@@ -48,6 +48,7 @@ import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVari
 import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { evaluateEffectParamValue, evaluateEffectStackAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
+import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffectStack, parseEffectStackTemplate } from './effectTemplates';
 import {
   parsePsdLayersFromBuffer,
   parseIllustratorLayersFromText,
@@ -94,6 +95,53 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   };
 }
 
+
+test('built-in effect templates use supported, unique and editable effect stacks', () => {
+  assert.ok(BUILT_IN_EFFECT_TEMPLATES.length >= 6);
+  for (const template of BUILT_IN_EFFECT_TEMPLATES) {
+    assert.ok(template.name.length > 0);
+    assert.ok(template.effects.length > 0);
+    assert.equal(new Set(template.effects.map((effect) => effect.type)).size, template.effects.length);
+    for (const effect of template.effects) {
+      assert.ok(EFFECT_LIBRARY.some((definition) => definition.type === effect.type));
+      assert.ok(Object.keys(effect.params).length > 0);
+    }
+  }
+});
+
+test('custom effect templates round-trip settings and create independent effect identities', () => {
+  const glow = createEffectInstance('glow');
+  glow.params.intensity = 82;
+  glow.keyframes = {
+    intensity: [{ id: 'source-kf', time: 0.5, value: 82, easing: 'ease-in-out' }],
+  };
+  const saved = createEffectStackTemplate('My Cinema Look', [glow], 'My custom colour and glow setup');
+  const imported = parseEffectStackTemplate(JSON.stringify(saved));
+  assert.equal(imported.name, 'My Cinema Look');
+  assert.equal(imported.effects[0].params.intensity, 82);
+  assert.equal(imported.effects[0].keyframes?.intensity?.[0].time, 0.5);
+
+  const firstUse = instantiateEffectStack(imported.effects);
+  const secondUse = instantiateEffectStack(imported.effects);
+  assert.notEqual(firstUse[0].id, secondUse[0].id);
+  assert.notEqual(firstUse[0].keyframes?.intensity?.[0].id, secondUse[0].keyframes?.intensity?.[0].id);
+  assert.equal(firstUse[0].params.intensity, secondUse[0].params.intensity);
+});
+
+test('effect template importer rejects foreign formats and ignores unknown effects', () => {
+  assert.throws(() => parseEffectStackTemplate({ format: 'premiere-project', version: 1, effects: [] }), /Unsupported template format/);
+  const parsed = parseEffectStackTemplate({
+    format: 'kinetix-effect-stack-template',
+    version: 1,
+    name: 'Mixed Template',
+    effects: [
+      { type: 'unknown-effect', params: {} },
+      { type: 'sharpen', params: { amount: 55, unsafeParam: 999 } },
+    ],
+  });
+  assert.equal(parsed.effects.length, 1);
+  assert.deepEqual(parsed.effects[0].params, { amount: 55 });
+});
 
 test('edit-point transitions resolve only adjacent clips on the same track', () => {
   const outgoing = makeClip({ id: 'outgoing', trackId: 'track_v1', start: 0, duration: 3 });
