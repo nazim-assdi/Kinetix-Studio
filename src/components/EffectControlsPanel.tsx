@@ -189,7 +189,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       <aside
         aria-label="Effect Controls"
         style={{ width: panelWidth }}
-        className="shrink-0 bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
+        className="shrink-0 h-full w-full bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
       >
         <div
           draggable
@@ -274,7 +274,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     <aside
       aria-label="Effect Controls"
       style={{ width: panelWidth }}
-      className="shrink-0 bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
+      className="shrink-0 h-full w-full bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
     >
       {/* Header */}
       <div
