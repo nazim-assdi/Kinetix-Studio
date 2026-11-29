@@ -43,6 +43,7 @@ interface TimelinePanelProps {
   clips: TimelineClip[];
   playheadTime: number;
   selectedClipId: string | null;
+  selectionIds?: string[];
   tool: ToolMode;
   snapEnabled: boolean;
   markers?: TimelineMarker[];
@@ -99,6 +100,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   clips,
   playheadTime,
   selectedClipId,
+  selectionIds,
   tool,
   snapEnabled,
   markers = [],
@@ -178,6 +180,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     setSelectedClipIds(ids);
     onSelectionChange?.(ids);
   };
+
+  useEffect(() => {
+    if (!selectionIds) return;
+    setSelectedClipIds((previous) => previous.length === selectionIds.length &&
+      previous.every((id, index) => id === selectionIds[index]) ? previous : selectionIds);
+  }, [selectionIds]);
 
   useEffect(() => {
     if (selectedClipId && !selectedClipIds.includes(selectedClipId)) {
