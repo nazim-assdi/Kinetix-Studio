@@ -152,6 +152,7 @@ interface ViewportSlotProps {
   zoomLevel: number;
   renderScale: number;
   viewportOrbit: ViewportOrbitState;
+  previewOverflow: number;
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
@@ -176,6 +177,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   zoomLevel,
   renderScale,
   viewportOrbit,
+  previewOverflow,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -1443,6 +1445,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 zoomLevel={viewportZooms[angle]}
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
+                previewOverflow={angle === 'active' ? previewOverflow : 0}
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
