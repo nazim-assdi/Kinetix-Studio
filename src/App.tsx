@@ -1700,7 +1700,8 @@ export default function App() {
     const ids = new Set(clipIds);
     const template = createEffectInstance(type);
     const next = clips.map((clip) => {
-      if (!ids.has(clip.id)) return clip;
+      const targetTrack = tracks.find((track) => track.id === clip.trackId);
+      if (!ids.has(clip.id) || targetTrack?.locked || ['audio', 'camera', 'light'].includes(clip.kind)) return clip;
       const effects = dedupeEffectStack(clip.effects ?? []);
       if (effects.some((effect) => effect.type === type)) return { ...clip, effects };
       const fx = { ...template, id: `fx_${Date.now()}_${clip.id}`, params: { ...template.params } };
@@ -2663,8 +2664,11 @@ export default function App() {
       if (modifier && !e.shiftKey && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         const allClipIds = clips.map((clip) => clip.id);
+        const primaryClip = [...clips].reverse().find((clip) =>
+          clip.kind !== 'audio' && clip.kind !== 'camera' && clip.kind !== 'light'
+        ) ?? clips[clips.length - 1];
         setSelectedClipIds(allClipIds);
-        setSelectedClipId(allClipIds[allClipIds.length - 1] ?? null);
+        setSelectedClipId(primaryClip?.id ?? null);
       } else if (modifier && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         setSequenceSetupOpen(true);
