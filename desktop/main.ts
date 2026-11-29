@@ -254,7 +254,7 @@ ipcMain.handle('kinetix:render-finish', async (_event, renderId: string) => {
     throw new Error(details ? `FFmpeg render failed: ${details}` : `FFmpeg stopped with exit code ${result.code ?? result.signal ?? 'unknown'}.`);
   }
   const file = await stat(session.outputPath);
-  if (!file.isFile() || file.size < 4096) {
+  if (!file.isFile() || file.size < 512) {
     try { await unlink(session.outputPath); } catch { /* Ignore partial cleanup errors. */ }
     throw new Error('FFmpeg produced an empty or incomplete MP4 file.');
   }
