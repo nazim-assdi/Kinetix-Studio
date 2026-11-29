@@ -272,10 +272,10 @@ const cameraEffects: EffectPluginEffect[] = [
     });
   }),
   effect('pinch-tunnel', 'Pinch / Tunnel', 'Distort', 'Radial pinch and tunnel perspective distortion for stylized transitions.', [
-    parameter('amount', 'Amount', 32, -80, 80), parameter('centerX', 'Center X', 50, 0, 100),
-    parameter('centerY', 'Center Y', 50, 0, 100),
+    parameter('amount', 'Amount', 32, -80, 80), parameter('centerx', 'Center X', 50, 0, 100),
+    parameter('centery', 'Center Y', 50, 0, 100),
   ], (input, out, frame, p) => {
-    const amount = value(p, 'amount', 32) / 100, cx = value(p, 'centerX', 50) / 100, cy = value(p, 'centerY', 50) / 100;
+    const amount = value(p, 'amount', 32) / 100, cx = value(p, 'centerx', 50) / 100, cy = value(p, 'centery', 50) / 100;
     warpPixels(input, out, frame, (x, y, w, h) => {
       const dx = x / w - cx, dy = y / h - cy, r = Math.hypot(dx, dy), f = 1 + amount * r;
       return [(cx + dx * f) * w, (cy + dy * f) * h];
@@ -283,11 +283,11 @@ const cameraEffects: EffectPluginEffect[] = [
   }),
   effect('lens-ripple', 'Lens Ripple', 'Distort', 'Concentric lens ripple with animatable speed, phase and amplitude.', [
     parameter('amount', 'Amount', 12, 0, 60), parameter('frequency', 'Frequency', 18, 1, 60),
-    parameter('speed', 'Speed', 3, 0, 20), parameter('centerX', 'Center X', 50, 0, 100),
-    parameter('centerY', 'Center Y', 50, 0, 100),
+    parameter('speed', 'Speed', 3, 0, 20), parameter('centerx', 'Center X', 50, 0, 100),
+    parameter('centery', 'Center Y', 50, 0, 100),
   ], (input, out, frame, p) => {
     const a = value(p, 'amount', 12), f = value(p, 'frequency', 18) / 100, s = value(p, 'speed', 3);
-    const cx = value(p, 'centerX', 50) / 100, cy = value(p, 'centerY', 50) / 100;
+    const cx = value(p, 'centerx', 50) / 100, cy = value(p, 'centery', 50) / 100;
     warpPixels(input, out, frame, (x, y, w, h, t) => {
       const dx = x - cx * w, dy = y - cy * h, r = Math.hypot(dx, dy);
       const wave = Math.sin(r * f - t * s * 5) * a;
@@ -430,10 +430,10 @@ const glitchEffects: EffectPluginEffect[] = [
     out.restore();
   }),
   effect('block-corruption', 'Block Corruption', 'Distort', 'Digital block displacement and compression-style image corruption.', [
-    parameter('amount', 'Amount', 38, 0, 100), parameter('blockSize', 'Block Size', 24, 4, 120),
+    parameter('amount', 'Amount', 38, 0, 100), parameter('blocksize', 'Block Size', 24, 4, 120),
     parameter('frequency', 'Frequency', 5, 0, 30),
   ], (input, out, frame, p) => {
-    copy(input, out); const size = Math.max(4, value(p, 'blockSize', 24)), count = Math.round(value(p, 'amount', 38) / 4);
+    copy(input, out); const size = Math.max(4, value(p, 'blocksize', 24)), count = Math.round(value(p, 'amount', 38) / 4);
     const tick = Math.floor(frame.time * value(p, 'frequency', 5));
     for (let i = 0; i < count; i++) {
       const x = hash(i, 5, tick) * Math.max(1, frame.width - size), y = hash(i, 9, tick) * Math.max(1, frame.height - size);
