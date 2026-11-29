@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     ipcRenderer.invoke('kinetix:render-start', options),
   writeRenderChunk: (renderId: string, stream: RenderStream, bytes: ArrayBuffer): Promise<boolean> =>
     ipcRenderer.invoke('kinetix:render-write-chunk', renderId, stream, bytes),
+  endRenderStream: (renderId: string, stream: RenderStream): Promise<boolean> =>
+    ipcRenderer.invoke('kinetix:render-end-stream', renderId, stream),
   finishNativeRender: (renderId: string): Promise<{
     id: string; name: string; width: number; height: number; fps: number;
     duration: number; size: number; src: string;
