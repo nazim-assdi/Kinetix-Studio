@@ -1195,6 +1195,8 @@ export interface RenderOptions {
   /** Preview backing-store scale; capped to avoid excessive GPU/CPU memory use. */
   renderScale?: number;
   viewportOrbit?: ViewportOrbitState;
+  /** Extra editable stage around the sequence frame, in composition pixels. Preview only. */
+  previewOverflow?: number;
 }
 
 export interface BoundingBox {
@@ -1533,6 +1535,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     activeTool = 'select',
     renderScale = 1,
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
+    previewOverflow = 0,
   } = options;
 
   const ctx = canvas.getContext('2d');
@@ -1542,26 +1545,31 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
   const { width, height } = composition;
   const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
+  const overflow = Math.max(0, Math.min(640, Math.round(previewOverflow)));
+  const stageWidth = width + overflow * 2;
+  const stageHeight = height + overflow * 2;
   const maxBackingPixels = 16_777_216;
   const safeScale = Math.min(
     requestedScale,
-    Math.sqrt(maxBackingPixels / Math.max(1, width * height)),
-    8192 / Math.max(1, width),
-    8192 / Math.max(1, height)
+    Math.sqrt(maxBackingPixels / Math.max(1, stageWidth * stageHeight)),
+    8192 / Math.max(1, stageWidth),
+    8192 / Math.max(1, stageHeight)
   );
-  const backingWidth = Math.max(1, Math.round(width * safeScale));
-  const backingHeight = Math.max(1, Math.round(height * safeScale));
+  const backingWidth = Math.max(1, Math.round(stageWidth * safeScale));
+  const backingHeight = Math.max(1, Math.round(stageHeight * safeScale));
   if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
     canvas.width = backingWidth;
     canvas.height = backingHeight;
   }
-  const scaleX = canvas.width / width;
-  const scaleY = canvas.height / height;
-  // Canvas resizing resets drawing state, so set interpolation quality after sizing.
+  const scaleX = canvas.width / stageWidth;
+  const scaleY = canvas.height / stageHeight;
+  // Canvas resizing resets drawing state. Clear the full padded stage, then
+  // translate the sequence origin inward so off-frame layers stay visible.
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
-  ctx.clearRect(0, 0, width, height);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.setTransform(scaleX, 0, 0, scaleY, overflow * scaleX, overflow * scaleY);
 
   if (cameraAngle !== 'active') {
     renderOrthographic3DView(
@@ -2907,6 +2915,17 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     ctx.arc(0, 0, 5, 0, Math.PI * 2);
     ctx.strokeStyle = '#3B82F6';
     ctx.stroke();
+    ctx.restore();
+  }
+
+  if (overflow > 0) {
+    // Dashed sequence boundary distinguishes the export frame from the
+    // surrounding editable workspace area.
+    ctx.save();
+    ctx.strokeStyle = 'rgba(226,232,240,0.88)';
+    ctx.lineWidth = Math.max(1.5, 2 / safeScale);
+    ctx.setLineDash([Math.max(5, 8 / safeScale), Math.max(4, 6 / safeScale)]);
+    ctx.strokeRect(0, 0, width, height);
     ctx.restore();
   }
 
