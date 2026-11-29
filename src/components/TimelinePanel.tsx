@@ -596,8 +596,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         {/* Draggable Keyframe FX + independent timeline zoom */}
         <div className="flex items-center gap-2">
           {selectedKf && (
-            <div className="flex items-center gap-1 bg-[#111215] border border-[#2B303A] rounded px-2 py-1">
-              <span className="text-[10px] text-[#9BA1AD] mr-1 whitespace-nowrap">KF FX</span>
+            <div className="flex items-center gap-1 rounded-lg border border-[#4A3C69] bg-gradient-to-r from-[#211B31] to-[#171923] px-2 py-1 shadow-[0_0_16px_rgba(139,92,246,0.08)]">
+              <span className="text-[9px] font-bold tracking-[0.12em] text-[#C4B5FD] whitespace-nowrap">KEYFRAME</span>
+              <span className="max-w-[70px] truncate rounded bg-[#2A243B] px-1.5 py-1 text-[9px] text-[#D8CCFF]" title={selectedKf.prop}>{selectedKf.prop}</span>
               {([
                 ['linear', 'Linear'],
                 ['ease-in', 'In'],
@@ -1066,17 +1067,26 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                           easing: kf.easing,
                                         });
                                       }}
+                                      onKeyDown={(event) => {
+                                        if ((event.key === 'Delete' || event.key === 'Backspace') && isKfSelected) {
+                                          event.preventDefault();
+                                          event.stopPropagation();
+                                          onDeleteKeyframe(clip.id, prop, kf.id);
+                                          setSelectedKf(null);
+                                        }
+                                      }}
                                       data-testid={`keyframe-${kf.id}`}
                                       data-keyframe="true"
                                       aria-pressed={isKfSelected}
-                                      style={{ left: Math.max(2, kfLeft - 5), touchAction: 'none' }}
-                                      className={`pointer-events-auto absolute top-0.5 cursor-ew-resize transition-transform hover:scale-125 ${
+                                      aria-keyshortcuts="Delete Backspace"
+                                      style={{ left: Math.max(0, kfLeft - 9), touchAction: 'none' }}
+                                      className={`pointer-events-auto absolute top-0 flex h-[18px] w-[18px] items-center justify-center rounded-full border cursor-ew-resize transition-all hover:scale-125 ${
                                         isKfSelected
-                                          ? 'text-white'
-                                          : 'text-[#F59E0B]'
+                                          ? 'border-white bg-[#7C3AED] text-white shadow-[0_0_0_3px_rgba(139,92,246,0.22),0_0_14px_rgba(167,139,250,0.55)] scale-110'
+                                          : 'border-[#8C5A18] bg-[#2B2012] text-[#FBBF24] hover:border-[#FDE68A] hover:bg-[#493316]'
                                       }`}
                                     >
-                                      <Diamond className="w-2.5 h-2.5 fill-current" />
+                                      <Diamond className="h-2.5 w-2.5 fill-current" />
                                     </button>
                                   );
                                 })
