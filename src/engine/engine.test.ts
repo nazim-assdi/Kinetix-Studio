@@ -110,6 +110,21 @@ test('built-in effect templates use supported, unique and editable effect stacks
   }
 });
 
+test('plug-in effect stack presets preserve extension ids through save, import and apply', () => {
+  const preset = BUILT_IN_EFFECT_TEMPLATES.find((template) => template.id === 'anamorphic-cinema');
+  assert.ok(preset);
+  const pluginEffect = preset?.effects.find((effect) => effect.pluginId === 'kinetix-optics');
+  assert.ok(pluginEffect);
+  assert.equal(pluginEffect?.pluginEffectId, 'anamorphic-bloom');
+  const saved = createEffectStackTemplate('Optics Stack', preset?.effects ?? []);
+  const imported = parseEffectStackTemplate(JSON.stringify(saved));
+  const restored = imported.effects.find((effect) => effect.pluginId === 'kinetix-optics');
+  assert.equal(restored?.pluginEffectId, 'anamorphic-bloom');
+  const applied = instantiateEffectStack(imported.effects);
+  assert.equal(applied[0].pluginId, imported.effects[0].pluginId);
+  assert.notEqual(applied[0].id, imported.effects[0].id);
+});
+
 test('custom effect templates round-trip settings and create independent effect identities', () => {
   const glow = createEffectInstance('glow');
   glow.params.intensity = 82;
