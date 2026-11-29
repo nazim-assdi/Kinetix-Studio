@@ -1075,7 +1075,8 @@ function applyAdvancedPostEffect(
     ctx.globalCompositeOperation = 'source-over';
     ctx.filter = 'none';
     ctx.clearRect(0, 0, width, height);
-    renderRegisteredPluginEffect(fx, input, ctx, { width, height, time, quality: 'preview' });
+    const rendered = renderRegisteredPluginEffect(fx, input, ctx, { width, height, time, quality: 'preview' });
+    if (!rendered) ctx.drawImage(input, 0, 0, width, height);
     ctx.restore();
     return true;
   }
