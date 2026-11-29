@@ -1190,7 +1190,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <span className="text-[11px] font-semibold text-[#C4B5FD]">3D Text Extrusion</span>
                   <span className="text-[10px] font-mono-tabular text-[#DDD6FE]">{selectedClip.textProps.extrusionDepth ?? 24}px</span>
                 </div>
-                <input type="range" aria-label="3D Text Extrusion Depth" min={0} max={120} step={1}
+                <input type="range" aria-label="3D Text Extrusion Depth" min={0} max={2000} step={1}
                   value={selectedClip.textProps.extrusionDepth ?? 24}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { extrusionDepth: Number(e.target.value) })}
                   className="w-full studio-slider" />
@@ -1931,6 +1931,11 @@ function getParamRange(
     sharpen: { amount: { min: 0, max: 200, step: 0.1 } },
     pixelate: { size: { min: 2, max: 100, step: 1 } },
     halation: { intensity: { min: 0, max: 150, step: 0.1 }, spread: { min: 0, max: 100, step: 0.1 } },
+    threshold: { level: { min: 0, max: 255, step: 1 } },
+    solarize: { threshold: { min: 0, max: 255, step: 1 } },
+    emboss: { strength: { min: 0, max: 100, step: 1 }, angle: { min: 0, max: 360, step: 1 } },
+    edges: { strength: { min: 0, max: 100, step: 1 }, invert: { min: 0, max: 1, step: 1 } },
+    radialblur: { amount: { min: 0, max: 100, step: 0.1 }, x: { min: 0, max: 100, step: 0.1 }, y: { min: 0, max: 100, step: 0.1 } },
   };
   return ranges[type]?.[key] ?? { min: 0, max: 100, step: 0.1 };
 }
