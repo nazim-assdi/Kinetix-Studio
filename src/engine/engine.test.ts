@@ -55,6 +55,7 @@ import {
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
 import { evaluateExpression, validateExpressionSyntax } from './expressions';
+import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin } from './effectPlugins';
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
 import { parseSrtSubtitles } from './srt';
 import { muxWebMVideo } from './webmMuxer';
@@ -686,7 +687,7 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
 });
 
 test('EFFECT_LIBRARY exposes 57 native effects across compositing, color, distortion, generators, matte and texture categories', () => {
-  assert.equal(EFFECT_LIBRARY.length, 57);
+  assert.equal(EFFECT_LIBRARY.length, 69);
   for (const type of ['lensflare', 'chromakey', 'halation', 'invert', 'threshold', 'solarize', 'emboss', 'edges', 'mirror', 'radialblur', 'fastboxblur', 'directionalblur', 'channelblur', 'unsharpmask', 'crossblur', 'blackwhite', 'exposure', 'vibrance', 'duotone', 'channelmixer', 'bulge', 'spherize', 'twirl', 'ripple', 'offset', 'kaleidoscope', 'turbulentdisplace', 'fourcolorgradient', 'checkerboard', 'grid', 'lightsweep', 'edgeglow', 'noise', 'fractalnoise', 'scanlines', 'halftone', 'filmdamage', 'vhs', 'lensdistortion', 'bevelalpha', 'channelshift', 'mattechoker'] as const) {
     assert.equal(createEffectInstance(type).type, type);
   }
@@ -694,6 +695,45 @@ test('EFFECT_LIBRARY exposes 57 native effects across compositing, color, distor
   const flipped = applyMotionPresetToClip(clip, 'flip_3d_in');
   assert.equal(flipped.is3D, true);
   assert.ok((flipped.keyframes.rotationY?.length ?? 0) >= 2);
+});
+
+
+test('Kinetix plug-in SDK registers bundled suites and exposes animatable effect definitions', () => {
+  assert.equal(KINETIX_EFFECT_SDK_VERSION, '1.0.0');
+  const plugins = listRegisteredEffectPlugins();
+  assert.equal(plugins.length, 3);
+  assert.ok(plugins.some((plugin) => plugin.id === 'kinetix-optics'));
+  const bloom = EFFECT_LIBRARY.find((effect) => effect.type === 'plugin:kinetix-optics/anamorphic-bloom');
+  assert.ok(bloom);
+  assert.deepEqual(bloom?.defaultParams, { intensity: 65, radius: 18, streak: 75 });
+  assert.equal(bloom?.pluginId, 'kinetix-optics');
+  const fx = createEffectInstance('plugin:kinetix-optics/anamorphic-bloom');
+  assert.equal(fx.pluginId, 'kinetix-optics');
+  assert.equal(fx.pluginEffectId, 'anamorphic-bloom');
+  assert.equal(fx.params.intensity, 65);
+});
+
+test('Kinetix plug-in SDK rejects duplicate ids and invalid parameter definitions', () => {
+  const invalid = {
+    id: 'bad-plugin',
+    name: 'Bad plugin',
+    version: '1.0',
+    author: 'NTech',
+    description: 'Invalid definition',
+    effects: [{
+      id: 'bad-effect',
+      name: 'Bad Effect',
+      category: 'Stylize' as const,
+      description: 'Bad default range',
+      parameters: [{ id: 'amount', label: 'Amount', min: 0, max: 1, step: 0, defaultValue: 2 }],
+      render: () => undefined,
+    }],
+  };
+  assert.throws(() => registerEffectPlugin(invalid), /Invalid numeric parameter range/);
+  assert.throws(() => registerEffectPlugin({
+    id: 'kinetix-optics', name: 'Duplicate', version: '1.0', author: 'NTech',
+    description: 'Duplicate plugin id', effects: [{ ...invalid.effects[0], parameters: [] }],
+  }), /already registered/);
 });
 
 test('duplicate effect instances are removed by shader type while different effects remain', () => {
