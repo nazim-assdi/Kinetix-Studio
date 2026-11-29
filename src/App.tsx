@@ -3205,6 +3205,7 @@ export default function App() {
           clips={clips}
           playheadTime={playheadTime}
           selectedClipId={selectedClipId}
+          selectionIds={selectedClipIds}
           tool={tool}
           snapEnabled={snapEnabled}
           markers={markers}
