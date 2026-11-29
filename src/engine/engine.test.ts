@@ -55,7 +55,7 @@ import {
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
 import { evaluateExpression, validateExpressionSyntax } from './expressions';
-import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin } from './effectPlugins';
+import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin, renderRegisteredPluginEffect } from './effectPlugins';
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
 import { parseSrtSubtitles } from './srt';
 import { muxWebMVideo } from './webmMuxer';
@@ -711,6 +711,42 @@ test('Kinetix plug-in SDK registers bundled suites and exposes animatable effect
   assert.equal(fx.pluginId, 'kinetix-optics');
   assert.equal(fx.pluginEffectId, 'anamorphic-bloom');
   assert.equal(fx.params.intensity, 65);
+});
+
+test('Kinetix plug-in renderer clamps input parameters and supports effect lifecycle', () => {
+  let receivedAmount = -1;
+  const unregister = registerEffectPlugin({
+    id: 'test-render-pack',
+    name: 'Test Render Pack',
+    version: '1.0.0',
+    author: 'NTech',
+    description: 'Test-only extension',
+    effects: [{
+      id: 'bounded-glow',
+      name: 'Bounded Glow',
+      category: 'Stylize',
+      description: 'Verifies safe parameter clamping.',
+      parameters: [{ id: 'amount', label: 'Amount', min: 0, max: 100, step: 1, defaultValue: 50 }],
+      render: (_input, _output, _frame, params) => { receivedAmount = params.amount; },
+    }],
+  });
+  const fx = createEffectInstance('plugin:test-render-pack/bounded-glow');
+  fx.params.amount = 999;
+  const rendered = renderRegisteredPluginEffect(
+    fx,
+    {} as HTMLCanvasElement,
+    {} as CanvasRenderingContext2D,
+    { width: 1280, height: 720, time: 1, quality: 'preview' }
+  );
+  assert.equal(rendered, true);
+  assert.equal(receivedAmount, 100);
+  unregister();
+  assert.equal(renderRegisteredPluginEffect(
+    fx,
+    {} as HTMLCanvasElement,
+    {} as CanvasRenderingContext2D,
+    { width: 1280, height: 720, time: 1, quality: 'preview' }
+  ), false);
 });
 
 test('Kinetix plug-in SDK rejects duplicate ids and invalid parameter definitions', () => {
