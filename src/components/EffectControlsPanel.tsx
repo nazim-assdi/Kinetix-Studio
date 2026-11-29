@@ -27,6 +27,7 @@ import {
   SpeedRampPoint,
 } from '../types/editor';
 import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
+import { evaluateEffectParamValue } from '../engine/effectKeyframes';
 import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
 import { TEXT_ANIMATORS } from '../data/textAnimators';
@@ -110,6 +111,8 @@ interface EffectControlsPanelProps {
     paramKey: string,
     value: number
   ) => void;
+  onToggleEffectParamKeyframing: (clipId: string, effectId: string, paramKey: string) => void;
+  onToggleEffectParamKeyframeAtPlayhead: (clipId: string, effectId: string, paramKey: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
   onUpdateMask: (clipId: string, mask: LayerMask) => void;
   onOpenGraphEditor: () => void;
@@ -172,6 +175,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onAddEffect,
   onToggleEffect,
   onUpdateEffectParam,
+  onToggleEffectParamKeyframing,
+  onToggleEffectParamKeyframeAtPlayhead,
   onRemoveEffect,
   onUpdateMask,
   onOpenGraphEditor,
@@ -196,7 +201,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             }
           }}
           title="Drag header to swap panel side"
-          className="h-9 shrink-0 px-3 bg-[#14161A] border-b border-[#2B303A] flex items-center gap-2 cursor-grab"
+          className="h-9 shrink-0 px-3 bg-[#14161A] border-b border-[#2B303A] flex items-center gap-2 cursor-grab sticky top-0 z-20"
         >
           <GripVertical className="w-3 h-3 text-[#6E7685]" />
           <Sliders className="w-3.5 h-3.5 text-[#8B5CF6]" />
@@ -1801,33 +1806,41 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       </div>
                     </div>
 
-                    {Object.entries(fx.params).map(([key, val]) => {
+                    {Object.entries(fx.params).map(([key]) => {
                       const range = getParamRange(fx.type, key);
+                      const value = evaluateEffectParamValue(fx, key, localTime);
+                      const keyframes = fx.keyframes?.[key] ?? [];
+                      const keyframingActive = keyframes.length > 0;
+                      const hasKeyframeHere = keyframes.some((item) => Math.abs(item.time - localTime) <= 0.0005);
                       return (
-                        <div key={key} className="space-y-1">
-                          <div className="flex justify-between text-[11px]">
-                            <span className="text-[#9BA1AD] capitalize">{key}</span>
-                            <span className="font-mono-tabular text-[#C8CDD6]">
-                              {val}
-                            </span>
+                        <div key={key} className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px]">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <button type="button"
+                                onClick={() => onToggleEffectParamKeyframing(selectedClip.id, fx.id, key)}
+                                title={`Toggle ${fx.name} ${key} animation`}
+                                aria-label={`Toggle ${fx.name} ${key} animation`}
+                                aria-pressed={keyframingActive}
+                                className={keyframingActive ? 'text-[#3B82F6]' : 'text-[#687181] hover:text-white'}>
+                                <Clock className="w-3 h-3" />
+                              </button>
+                              <button type="button"
+                                onClick={() => onToggleEffectParamKeyframeAtPlayhead(selectedClip.id, fx.id, key)}
+                                title={`Add or remove ${key} keyframe at playhead`}
+                                aria-label={`Add or remove ${fx.name} ${key} keyframe`}
+                                className={hasKeyframeHere ? 'text-[#F59E0B]' : 'text-[#687181] hover:text-white'}>
+                                <Diamond className={`w-3 h-3 ${hasKeyframeHere ? 'fill-current' : ''}`} />
+                              </button>
+                              <span className="text-[#9BA1AD] capitalize truncate">{key}</span>
+                              {keyframingActive && <span className="text-[9px] text-[#8B5CF6]">{keyframes.length} KF</span>}
+                            </div>
+                            <span className="font-mono-tabular text-[#C8CDD6]">{Number(value.toFixed(2))}</span>
                           </div>
-                          <input
-                            type="range"
-                            aria-label={`${fx.name} ${key}`}
-                            min={range.min}
-                            max={range.max}
-                            step={range.step}
-                            value={val}
-                            onChange={(e) =>
-                              onUpdateEffectParam(
-                                selectedClip.id,
-                                fx.id,
-                                key,
-                                Number(e.target.value)
-                              )
-                            }
-                            className="w-full studio-slider"
-                          />
+                          <input type="range" aria-label={`${fx.name} ${key}`}
+                            min={range.min} max={range.max} step={range.step}
+                            value={Math.min(range.max, Math.max(range.min, value))}
+                            onChange={(e) => onUpdateEffectParam(selectedClip.id, fx.id, key, Number(e.target.value))}
+                            className="w-full studio-slider" />
                         </div>
                       );
                     })}
