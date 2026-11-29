@@ -49,8 +49,8 @@ function makeCanvas(width: number, height: number): CanvasLike {
   return createCanvas(width, height) as unknown as CanvasLike;
 }
 
-function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(Buffer.from(bytes)).digest('hex');
+function sha256(bytes: Uint8Array | Uint8ClampedArray): string {
+  return createHash('sha256').update(Buffer.from(Array.from(bytes))).digest('hex');
 }
 
 function pixelMetrics(canvas: CanvasLike) {
