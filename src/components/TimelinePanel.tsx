@@ -1052,7 +1052,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                     onContextMenu={(event) => {
                                       event.preventDefault();
                                       event.stopPropagation();
-                                      setSelectedKf({ clipId: clip.id, prop: 'volume', kfId: keyframe.id, easing: keyframe.easing });
+                                      onSelectClip(clip.id);
+                                      const descriptor = { clipId: clip.id, prop: 'volume' as const, kfId: keyframe.id, easing: keyframe.easing };
+                                      setSelectedKf(descriptor);
+                                      setSelectedKfGroup([descriptor]);
                                       setKeyframeContextMenu({
                                         x: Math.max(8, Math.min(event.clientX, window.innerWidth - 176)),
                                         y: Math.max(8, Math.min(event.clientY, window.innerHeight - 164)),
@@ -1257,7 +1260,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           <div className="truncate px-2 py-1 text-[9px] font-bold uppercase tracking-[0.12em] text-[#BDADE8]">{keyframeContextMenu.prop} keyframe</div>
           <button type="button" role="menuitem" onClick={() => {
             const clip = clips.find((item) => item.id === keyframeContextMenu.clipId);
-            const sourceSelection = selectedKfGroup.length ? selectedKfGroup.filter((item) => item.clipId === keyframeContextMenu.clipId) : [selectedKf ?? keyframeContextMenu].filter(Boolean);
+            const matchingGroup = selectedKfGroup.filter((item) => item.clipId === keyframeContextMenu.clipId);
+            const sourceSelection = matchingGroup.length ? matchingGroup : [selectedKf ?? keyframeContextMenu];
             const keyframes = sourceSelection.flatMap((item) => {
               const keyframe = clip?.keyframes[item.prop]?.find((entry) => entry.id === item.kfId);
               return keyframe ? [{ prop: item.prop, time: keyframe.time, value: keyframe.value, easing: keyframe.easing }] : [];
