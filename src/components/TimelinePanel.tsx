@@ -80,6 +80,7 @@ interface TimelinePanelProps {
   onSetKeyframeAtTime?: (clipId: string, prop: AnimatableProperty, localTime: number, value: number) => void;
   onUpdateTrackAudio?: (trackId: string, patch: Partial<Pick<TimelineTrack, 'volumeDb'>>) => void;
   onDeleteKeyframe: (clipId: string, prop: AnimatableProperty, kfId: string) => void;
+  onPasteKeyframe?: (clipId: string, prop: AnimatableProperty, localTime: number, value: number, easing: EasingType) => void;
   onAddVoiceover?: (file: File) => void;
   onDropEffect?: (clipId: string, effectType: EffectType) => void;
   onDropEffectToSelection?: (clipIds: string[], effectType: EffectType) => void;
@@ -121,6 +122,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSetKeyframeAtTime,
   onUpdateTrackAudio,
   onDeleteKeyframe,
+  onPasteKeyframe,
   onAddVoiceover,
   onDropEffect,
   onDropEffectToSelection,
@@ -142,11 +144,36 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     kfId: string;
     easing: EasingType;
   } | null>(null);
+  const [keyframeClipboard, setKeyframeClipboard] = useState<{ prop: AnimatableProperty; value: number; easing: EasingType } | null>(null);
+  const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
 
   const lanesScrollRef = useRef<HTMLDivElement>(null);
   const keyframeDragDidMoveRef = useRef(false);
   const selectionAnchorRef = useRef<string | null>(selectedClipId);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>(selectedClipId ? [selectedClipId] : []);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      const modifier = event.ctrlKey || event.metaKey;
+      if (!modifier || !selectedKf) return;
+      if (event.key.toLowerCase() === 'c') {
+        const clip = clips.find((item) => item.id === selectedKf.clipId);
+        const keyframe = clip?.keyframes[selectedKf.prop]?.find((item) => item.id === selectedKf.kfId);
+        if (!keyframe) return;
+        event.preventDefault();
+        setKeyframeClipboard({ prop: selectedKf.prop, value: keyframe.value, easing: keyframe.easing });
+      } else if (event.key.toLowerCase() === 'v' && keyframeClipboard && selectedClipId && onPasteKeyframe) {
+        const targetClip = clips.find((item) => item.id === selectedClipId);
+        if (!targetClip) return;
+        event.preventDefault();
+        onPasteKeyframe(targetClip.id, keyframeClipboard.prop, clamp(playheadTime - targetClip.start, 0, targetClip.duration), keyframeClipboard.value, keyframeClipboard.easing);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedKf, keyframeClipboard, selectedClipId, clips, playheadTime, onPasteKeyframe]);
+
   const updateSelection = (ids: string[]) => {
     setSelectedClipIds(ids);
     onSelectionChange?.(ids);
@@ -1052,6 +1079,19 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                         setSelectedKf({ clipId: clip.id, prop, kfId: kf.id, easing });
                                       }}
                                       onPointerDown={(ev) => handleKeyframePointerDown(ev, clip, prop, kf)}
+                                      onContextMenu={(event) => {
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        onSelectClip(clip.id);
+                                        setSelectedKf({ clipId: clip.id, prop, kfId: kf.id, easing: kf.easing });
+                                        setKeyframeContextMenu({
+                                          x: Math.max(8, Math.min(event.clientX, window.innerWidth - 176)),
+                                          y: Math.max(8, Math.min(event.clientY, window.innerHeight - 164)),
+                                          clipId: clip.id,
+                                          prop,
+                                          kfId: kf.id,
+                                        });
+                                      }}
                                       onClick={(ev) => {
                                         ev.stopPropagation();
                                         if (keyframeDragDidMoveRef.current) {
@@ -1173,6 +1213,35 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </div>
         </div>
       </div>
+      {keyframeContextMenu && (
+        <div
+          role="menu"
+          aria-label="Keyframe actions"
+          onPointerDown={(event) => event.stopPropagation()}
+          className="fixed z-[10000] w-44 overflow-hidden rounded-lg border border-[#45405D] bg-[#191722] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.55)]"
+          style={{ left: keyframeContextMenu.x, top: keyframeContextMenu.y }}
+        >
+          <div className="truncate px-2 py-1 text-[9px] font-bold uppercase tracking-[0.12em] text-[#BDADE8]">{keyframeContextMenu.prop} keyframe</div>
+          <button type="button" role="menuitem" onClick={() => {
+            const clip = clips.find((item) => item.id === keyframeContextMenu.clipId);
+            const keyframe = clip?.keyframes[keyframeContextMenu.prop]?.find((item) => item.id === keyframeContextMenu.kfId);
+            if (keyframe) setKeyframeClipboard({ prop: keyframeContextMenu.prop, value: keyframe.value, easing: keyframe.easing });
+            setKeyframeContextMenu(null);
+          }} className="flex w-full items-center rounded px-2 py-1.5 text-left text-[11px] text-[#E4E2EC] hover:bg-[#302A40]">Copy keyframe <span className="ml-auto text-[9px] text-[#8C859F]">Ctrl+C</span></button>
+          <button type="button" role="menuitem" disabled={!keyframeClipboard || !selectedClipId || !onPasteKeyframe} onClick={() => {
+            const clip = clips.find((item) => item.id === selectedClipId);
+            if (clip && keyframeClipboard) onPasteKeyframe?.(clip.id, keyframeClipboard.prop, clamp(playheadTime - clip.start, 0, clip.duration), keyframeClipboard.value, keyframeClipboard.easing);
+            setKeyframeContextMenu(null);
+          }} className="flex w-full items-center rounded px-2 py-1.5 text-left text-[11px] text-[#E4E2EC] hover:bg-[#302A40] disabled:opacity-40">Paste at playhead <span className="ml-auto text-[9px] text-[#8C859F]">Ctrl+V</span></button>
+          <div className="my-1 border-t border-[#343044]" />
+          <button type="button" role="menuitem" onClick={() => {
+            onDeleteKeyframe(keyframeContextMenu.clipId, keyframeContextMenu.prop, keyframeContextMenu.kfId);
+            setSelectedKf(null);
+            setKeyframeContextMenu(null);
+          }} className="flex w-full items-center rounded px-2 py-1.5 text-left text-[11px] text-[#FCA5A5] hover:bg-[#3B2026]">Delete keyframe</button>
+          <button type="button" role="menuitem" onClick={() => setKeyframeContextMenu(null)} className="w-full rounded px-2 py-1 text-left text-[10px] text-[#8C859F] hover:bg-[#302A40]">Cancel</button>
+        </div>
+      )}
     </section>
   );
 };
