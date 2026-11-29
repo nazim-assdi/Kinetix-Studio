@@ -6,6 +6,7 @@ import {
   CompositionSettings,
   EasingType,
   EffectType,
+  EffectItem,
   LayerMask,
   MediaKind,
   MotionPresetItem,
@@ -46,6 +47,7 @@ import {
 } from './engine/keyframes';
 import {
   createEffectInstance,
+  EFFECT_LIBRARY,
   createCompanionAudioClip,
   dedupeEffectStack,
   duplicateClip,
@@ -1565,6 +1567,65 @@ export default function App() {
     }, true);
   };
 
+  const handleMoveEffect = (clipId: string, effectId: string, direction: 'up' | 'down') => {
+    updateClipById(clipId, (clip) => {
+      const from = clip.effects.findIndex((effect) => effect.id === effectId);
+      const to = from + (direction === 'up' ? -1 : 1);
+      if (from < 0 || to < 0 || to >= clip.effects.length) return clip;
+      const effects = [...clip.effects];
+      [effects[from], effects[to]] = [effects[to], effects[from]];
+      return { ...clip, effects };
+    }, true);
+  };
+
+  const handleResetEffect = (clipId: string, effectId: string) => {
+    updateClipById(clipId, (clip) => ({
+      ...clip,
+      effects: clip.effects.map((effect) => {
+        if (effect.id !== effectId) return effect;
+        const definition = EFFECT_LIBRARY.find((entry) => entry.type === effect.type);
+        return definition
+          ? { ...effect, params: { ...definition.defaultParams }, keyframes: undefined, enabled: true }
+          : effect;
+      }),
+    }), true);
+  };
+
+  const handleResetEffectParam = (clipId: string, effectId: string, paramKey: string) => {
+    updateClipById(clipId, (clip) => ({
+      ...clip,
+      effects: clip.effects.map((effect) => {
+        if (effect.id !== effectId) return effect;
+        const definition = EFFECT_LIBRARY.find((entry) => entry.type === effect.type);
+        if (!definition || !(paramKey in definition.defaultParams)) return effect;
+        const keyframes = { ...(effect.keyframes ?? {}) };
+        delete keyframes[paramKey];
+        return {
+          ...effect,
+          params: { ...effect.params, [paramKey]: definition.defaultParams[paramKey] },
+          keyframes: Object.keys(keyframes).length ? keyframes : undefined,
+        };
+      }),
+    }), true);
+  };
+
+  const handleApplyEffectStack = (
+    clipId: string,
+    incomingEffects: EffectItem[],
+    mode: 'replace' | 'merge'
+  ) => {
+    updateClipById(clipId, (clip) => {
+      if (mode === 'replace') return { ...clip, effects: incomingEffects.map((effect) => ({ ...effect })) };
+      const merged = [...clip.effects];
+      incomingEffects.forEach((effect) => {
+        const existingIndex = merged.findIndex((current) => current.type === effect.type);
+        if (existingIndex >= 0) merged[existingIndex] = effect;
+        else merged.push(effect);
+      });
+      return { ...clip, effects: merged };
+    }, true);
+  };
+
   const handleResetTransform = (clipId: string) => {
     updateClipById(
       clipId,
@@ -2975,6 +3036,10 @@ export default function App() {
                   true
                 )
               }
+              onMoveEffect={handleMoveEffect}
+              onResetEffect={handleResetEffect}
+              onResetEffectParam={handleResetEffectParam}
+              onApplyEffectStack={handleApplyEffectStack}
               onUpdateMask={handleUpdateMaskCanvas}
               onOpenGraphEditor={() => setGraphEditorOpen(true)}
               onDeleteClip={handleDeleteClip}
