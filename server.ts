@@ -244,7 +244,8 @@ export async function startServer(options: StartServerOptions = {}) {
       res.setHeader('Cache-Control', 'private, max-age=60');
       res.sendFile(filePath, (error) => {
         if (error && !res.headersSent) {
-          res.status(error.statusCode ?? 404).json({ error: 'Could not open the rendered media file.' });
+          const statusCode = (error as Error & { statusCode?: number }).statusCode ?? 404;
+          res.status(statusCode).json({ error: 'Could not open the rendered media file.' });
         }
       });
     });
