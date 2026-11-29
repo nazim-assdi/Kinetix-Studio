@@ -2693,7 +2693,7 @@ export default function App() {
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && e.shiftKey) {
         if (selectedClipId) handleRippleDeleteClip(selectedClipId);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        const selectedIds = selectedClipIds.includes(selectedClipId ?? '')
+        const selectedIds = selectedClipIds.length > 0
           ? selectedClipIds
           : selectedClipId ? [selectedClipId] : [];
         if (selectedIds.length > 1) {
