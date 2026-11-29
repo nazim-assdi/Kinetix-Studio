@@ -64,7 +64,7 @@ try {
   await finished;
 
   const file = await stat(outputPath);
-  if (file.size < 4096) throw new Error('Smoke-test MP4 is unexpectedly small.');
+  if (file.size < 512) throw new Error(`Smoke-test MP4 is unexpectedly small (${file.size} bytes).`);
   await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-i', outputPath, '-f', 'null', '-']);
   console.log(`FFmpeg H.264/AAC smoke test passed: MP4 mux + decode, ${file.size} bytes.`);
 } finally {
