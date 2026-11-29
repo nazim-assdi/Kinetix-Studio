@@ -113,7 +113,39 @@ export type EffectType =
   | 'emboss'
   | 'edges'
   | 'mirror'
-  | 'radialblur';
+  | 'radialblur'
+  | 'fastboxblur'
+  | 'directionalblur'
+  | 'channelblur'
+  | 'unsharpmask'
+  | 'crossblur'
+  | 'blackwhite'
+  | 'exposure'
+  | 'vibrance'
+  | 'duotone'
+  | 'channelmixer'
+  | 'bulge'
+  | 'spherize'
+  | 'twirl'
+  | 'ripple'
+  | 'offset'
+  | 'kaleidoscope'
+  | 'turbulentdisplace'
+  | 'fourcolorgradient'
+  | 'checkerboard'
+  | 'grid'
+  | 'lightsweep'
+  | 'edgeglow'
+  | 'noise'
+  | 'fractalnoise'
+  | 'scanlines'
+  | 'halftone'
+  | 'filmdamage'
+  | 'vhs'
+  | 'lensdistortion'
+  | 'bevelalpha'
+  | 'channelshift'
+  | 'mattechoker';
 
 export type TextAnimatorPreset =
   | 'none'
@@ -575,7 +607,14 @@ export interface EffectDefinition {
     | 'Color Correction'
     | 'Distort'
     | 'Generate'
-    | 'Keying';
+    | 'Keying'
+    | 'Channel'
+    | 'Perspective'
+    | 'Matte'
+    | 'Noise & Grain'
+    | 'Simulation'
+    | 'Immersive Video'
+    | 'Utility';
   description: string;
   defaultParams: Record<string, number>;
 }
