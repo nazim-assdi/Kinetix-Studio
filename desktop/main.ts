@@ -1,5 +1,10 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { createWriteStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import type { Writable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import { config as loadEnv } from 'dotenv';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -10,6 +15,77 @@ let localServer: Server | null = null;
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
+
+type RenderRequest = { width: number; height: number; fps: number; duration: number; projectName: string };
+type RenderSession = {
+  child: ReturnType<typeof spawn> | null;
+  audioInput: Writable;
+  audioPath: string;
+  ffmpegPath: string;
+  outputPath: string;
+  fileName: string;
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  stderr: string;
+  done: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | null;
+};
+
+const renderSessions = new Map<string, RenderSession>();
+const renderedMedia = new Map<string, string>();
+const renderLibraryRoot = () => path.join(app.getPath('userData'), 'Project Renders');
+const renderRegistryPath = () => path.join(renderLibraryRoot(), 'render-index.json');
+
+async function loadRenderRegistry(): Promise<void> {
+  try {
+    const entries = JSON.parse(await readFile(renderRegistryPath(), 'utf8')) as Array<{ id: string; path: string }>;
+    for (const entry of entries) {
+      if (!/^[a-f0-9-]{36}$/i.test(entry.id) || typeof entry.path !== 'string') continue;
+      const resolved = path.resolve(entry.path);
+      if (!resolved.startsWith(path.resolve(renderLibraryRoot()) + path.sep)) continue;
+      try { await access(resolved); renderedMedia.set(entry.id, resolved); } catch { /* Ignore removed renders. */ }
+    }
+  } catch { /* A first run has no render registry. */ }
+}
+
+async function saveRenderRegistry(): Promise<void> {
+  await mkdir(renderLibraryRoot(), { recursive: true });
+  const entries = [...renderedMedia.entries()].map(([id, filePath]) => ({ id, path: filePath }));
+  await writeFile(renderRegistryPath(), JSON.stringify(entries, null, 2), 'utf8');
+}
+
+function resolveRenderedMedia(id: string): string | null {
+  return renderedMedia.get(id) ?? null;
+}
+
+function safeProjectFolder(value: string): string {
+  const cleaned = value.normalize('NFKC').replace(/[^a-zA-Z0-9 _-]/g, '').trim().replace(/[ ._-]+/g, '-');
+  return (cleaned || 'Untitled-Project').slice(0, 64);
+}
+
+function ffmpegExecutablePath(): string {
+  const executable = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'ffmpeg', executable)
+    : path.join(app.getAppPath(), 'node_modules', 'ffmpeg-static', executable);
+}
+
+function assertRenderSession(id: string): RenderSession {
+  const session = renderSessions.get(id);
+  if (!session) throw new Error('Render session was not found or has already closed.');
+  return session;
+}
+
+function writePipeChunk(stream: Writable, bytes: ArrayBuffer): Promise<void> {
+  if (!(bytes instanceof ArrayBuffer) || bytes.byteLength === 0 || bytes.byteLength > 64 * 1024 * 1024) {
+    return Promise.reject(new Error('Invalid render data chunk.'));
+  }
+  if (stream.destroyed || !stream.writable) return Promise.reject(new Error('The FFmpeg encoder input is closed.'));
+  return new Promise((resolve, reject) => {
+    stream.write(Buffer.from(bytes), (error?: Error | null) => error ? reject(error) : resolve());
+  });
+}
 
 // Keep one stable renderer origin across launches. IndexedDB and localStorage are
 // scoped to the origin (including its port), so port: 0 silently made the Project
@@ -54,6 +130,162 @@ ipcMain.handle('kinetix:remove-gemini-key', async () => {
   return true;
 });
 
+
+function startFfmpegForSession(session: RenderSession): void {
+  if (session.child) throw new Error('The FFmpeg encoder has already started.');
+  const args = [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    '-thread_queue_size', '512',
+    '-f', 'rawvideo', '-pixel_format', 'rgba',
+    '-video_size', `${session.width}x${session.height}`,
+    '-framerate', String(session.fps), '-i', 'pipe:0',
+    '-thread_queue_size', '512',
+    '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', session.audioPath,
+    '-map', '0:v:0', '-map', '1:a:0',
+    '-c:v', 'libx264', '-preset', 'fast', '-crf', '18',
+    '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-tag:v', 'avc1',
+    '-g', String(session.fps * 2), '-keyint_min', String(session.fps),
+    '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
+    '-af', 'apad', '-t', session.duration.toFixed(3),
+    '-movflags', '+faststart', '-max_muxing_queue_size', '1024',
+    session.outputPath,
+  ];
+  const child = spawn(session.ffmpegPath, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+  if (!child.stdin) {
+    child.kill();
+    throw new Error('Could not open the FFmpeg video input stream.');
+  }
+  session.child = child;
+  session.done = new Promise((resolve) => {
+    child.once('close', (code, signal) => resolve({ code, signal }));
+  });
+  child.stderr?.on('data', (chunk: Buffer | string) => {
+    session.stderr = (session.stderr + String(chunk)).slice(-12_000);
+  });
+  child.once('error', (error) => {
+    session.stderr = `${session.stderr}\n${error.message}`.slice(-12_000);
+  });
+}
+
+ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) => {
+  if (!request || typeof request !== 'object') throw new Error('Invalid render settings.');
+  const width = Math.floor(Number(request.width));
+  const height = Math.floor(Number(request.height));
+  const fps = Math.floor(Number(request.fps));
+  const duration = Number(request.duration);
+  if (width < 16 || height < 16 || width > 3840 || height > 3840 || (width * height) > 8_294_400) {
+    throw new Error('Render dimensions are outside the supported range.');
+  }
+  if (![24, 25, 30, 50, 60].includes(fps)) throw new Error('Choose a supported frame rate (24, 25, 30, 50 or 60 FPS).');
+  if (!Number.isFinite(duration) || duration <= 0 || duration > 14_400) throw new Error('The render duration is invalid or exceeds four hours.');
+
+  const ffmpegPath = ffmpegExecutablePath();
+  try { await access(ffmpegPath); } catch {
+    throw new Error('The FFmpeg codec engine is missing. Reinstall Kinetix Editor or install the desktop build with its bundled FFmpeg runtime.');
+  }
+
+  const projectFolder = safeProjectFolder(String(request.projectName || 'Untitled Project'));
+  const outputDirectory = path.join(renderLibraryRoot(), projectFolder);
+  await mkdir(outputDirectory, { recursive: true });
+  const renderId = randomUUID();
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const fileName = `${projectFolder.slice(0, 48)}_${timestamp}.mp4`;
+  const outputPath = path.join(outputDirectory, fileName);
+  const audioPath = path.join(outputDirectory, `.${renderId}.audio.f32le.tmp`);
+  const audioInput = createWriteStream(audioPath, { flags: 'wx' });
+
+  const session: RenderSession = {
+    child: null,
+    audioInput,
+    audioPath,
+    ffmpegPath,
+    outputPath,
+    fileName,
+    width,
+    height,
+    fps,
+    duration,
+    stderr: '',
+    done: null,
+  };
+  renderSessions.set(renderId, session);
+  return { renderId, fileName, width, height, fps, duration };
+});
+
+ipcMain.handle('kinetix:render-write-chunk', async (_event, renderId: string, streamKind: 'video' | 'audio', bytes: ArrayBuffer) => {
+  const session = assertRenderSession(renderId);
+  const stream = streamKind === 'audio'
+    ? session.audioInput
+    : streamKind === 'video'
+      ? session.child?.stdin ?? null
+      : null;
+  if (!stream) throw new Error('Invalid or unopened render input stream.');
+  await writePipeChunk(stream, bytes);
+  return true;
+});
+
+ipcMain.handle('kinetix:render-end-stream', async (_event, renderId: string, streamKind: 'video' | 'audio') => {
+  const session = assertRenderSession(renderId);
+  if (streamKind === 'audio') {
+    if (!session.audioInput.writableEnded) session.audioInput.end();
+    await finished(session.audioInput);
+    // Audio is staged to disk before FFmpeg starts. This avoids dual-live-pipe
+    // blocking on Windows while keeping the large PCM buffer out of IPC memory.
+    startFfmpegForSession(session);
+  } else if (streamKind === 'video') {
+    if (!session.child?.stdin) throw new Error('The FFmpeg video input has not started.');
+    if (!session.child.stdin.writableEnded) session.child.stdin.end();
+  } else {
+    throw new Error('Invalid render input stream.');
+  }
+  return true;
+});
+
+ipcMain.handle('kinetix:render-finish', async (_event, renderId: string) => {
+  const session = assertRenderSession(renderId);
+  if (!session.child || !session.done) throw new Error('The FFmpeg render process did not start.');
+  if (session.child.stdin && !session.child.stdin.writableEnded) session.child.stdin.end();
+  const result = await session.done;
+  renderSessions.delete(renderId);
+  try { await unlink(session.audioPath); } catch { /* Remove temporary PCM after FFmpeg closes. */ }
+  if (result.code !== 0) {
+    try { await unlink(session.outputPath); } catch { /* Remove partial file when possible. */ }
+    const details = session.stderr.trim();
+    throw new Error(details ? `FFmpeg render failed: ${details}` : `FFmpeg stopped with exit code ${result.code ?? result.signal ?? 'unknown'}.`);
+  }
+  const file = await stat(session.outputPath);
+  if (!file.isFile() || file.size < 512) {
+    try { await unlink(session.outputPath); } catch { /* Ignore partial cleanup errors. */ }
+    throw new Error('FFmpeg produced an empty or incomplete MP4 file.');
+  }
+  renderedMedia.set(renderId, session.outputPath);
+  await saveRenderRegistry();
+  return {
+    id: renderId,
+    name: session.fileName,
+    width: session.width,
+    height: session.height,
+    fps: session.fps,
+    duration: session.duration,
+    size: file.size,
+    src: `http://127.0.0.1:${DESKTOP_SERVER_PORT}/api/rendered/${renderId}`,
+  };
+});
+
+ipcMain.handle('kinetix:render-cancel', async (_event, renderId: string) => {
+  const session = renderSessions.get(renderId);
+  if (!session) return true;
+  session.child?.kill();
+  session.child?.stdin?.destroy();
+  session.audioInput.destroy();
+  if (session.done) await session.done;
+  else await finished(session.audioInput).catch(() => undefined);
+  renderSessions.delete(renderId);
+  try { await unlink(session.audioPath); } catch { /* Ignore temporary cleanup errors. */ }
+  try { await unlink(session.outputPath); } catch { /* Ignore partial cleanup errors. */ }
+  return true;
+});
+
 async function createMainWindow(): Promise<void> {
   // Keep private API credentials in the per-user app data folder, not inside the installer.
   loadEnv({ path: path.join(app.getPath('userData'), '.env'), override: false });
@@ -75,7 +307,9 @@ async function createMainWindow(): Promise<void> {
     ? path.join(process.resourcesPath, 'kinetix-icon.png')
     : path.resolve(process.cwd(), 'public', 'kinetix-icon.png');
 
+  await loadRenderRegistry();
   localServer = await startServer({
+    resolveRenderedMedia,
     port: DESKTOP_SERVER_PORT,
     host: '127.0.0.1',
     staticDirectory: rendererDirectory,

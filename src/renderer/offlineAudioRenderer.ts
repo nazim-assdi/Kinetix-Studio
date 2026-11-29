@@ -1,0 +1,194 @@
+import type { TimelineClip, TimelineTrack } from '../types/editor';
+import { evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
+
+const SAMPLE_RATE = 48_000;
+
+function getOfflineContext(channels: number, length: number, sampleRate: number): OfflineAudioContext {
+  const Context = window.OfflineAudioContext ||
+    (window as Window & { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+  if (!Context) throw new Error('Offline audio rendering is not supported by this runtime.');
+  return new Context(channels, length, sampleRate);
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function makeReversedBuffer(context: OfflineAudioContext, input: AudioBuffer): AudioBuffer {
+  const output = context.createBuffer(input.numberOfChannels, input.length, input.sampleRate);
+  for (let channel = 0; channel < input.numberOfChannels; channel++) {
+    const source = input.getChannelData(channel);
+    const target = output.getChannelData(channel);
+    for (let i = 0, j = source.length - 1; i < source.length; i++, j--) target[i] = source[j];
+  }
+  return output;
+}
+
+/**
+ * Offline, timeline-accurate PCM mixer used by the native FFmpeg export path.
+ * The result is interleaved stereo Float32 PCM at 48 kHz (little-endian).
+ */
+export async function renderTimelineAudioPcm(options: {
+  clips: TimelineClip[];
+  tracks: TimelineTrack[];
+  startSec: number;
+  endSec: number;
+  fps: number;
+  onProgress?: (completed: number, total: number) => void;
+}): Promise<Float32Array> {
+  const duration = Math.max(0.05, options.endSec - options.startSec);
+  const frameCount = Math.ceil(duration * SAMPLE_RATE);
+  const context = getOfflineContext(2, frameCount, SAMPLE_RATE);
+  const master = context.createDynamicsCompressor();
+  master.threshold.value = -2;
+  master.knee.value = 4;
+  master.ratio.value = 8;
+  master.attack.value = 0.003;
+  master.release.value = 0.18;
+  master.connect(context.destination);
+
+  const hasSolo = options.tracks.some((track) => track.solo);
+  const audible = options.clips.filter((clip) =>
+    (clip.kind === 'audio' || clip.kind === 'video') &&
+    Boolean(clip.src) &&
+    clip.duration > 0 &&
+    options.tracks.some((track) => track.id === clip.trackId && !track.muted && (!hasSolo || track.solo)) &&
+    clip.start < options.endSec &&
+    clip.start + clip.duration > options.startSec
+  );
+  const decoded = new Map<string, Promise<AudioBuffer>>();
+  const sampleStep = 1 / Math.max(24, Math.min(60, options.fps || 30));
+
+  for (let clipIndex = 0; clipIndex < audible.length; clipIndex++) {
+    const clip = audible[clipIndex];
+    const track = options.tracks.find((item) => item.id === clip.trackId);
+    if (!track) continue;
+    try {
+      let decodeTask = decoded.get(clip.src!);
+      if (!decodeTask) {
+        decodeTask = (async () => {
+          const response = await fetch(clip.src!);
+          if (!response.ok) throw new Error(`Media request failed (${response.status}).`);
+          const bytes = await response.arrayBuffer();
+          return await context.decodeAudioData(bytes.slice(0));
+        })();
+        decoded.set(clip.src!, decodeTask);
+      }
+      let buffer: AudioBuffer;
+      try {
+        buffer = await decodeTask;
+      } catch (decodeError) {
+        // Many video files contain no audio track. Those clips contribute silence;
+        // a dedicated audio clip failing to decode is a genuine project error.
+        if (clip.kind === 'video') continue;
+        throw decodeError;
+      }
+      if (clip.reversed) buffer = makeReversedBuffer(context, buffer);
+
+      const timelineStart = Math.max(options.startSec, clip.start);
+      const timelineEnd = Math.min(options.endSec, clip.start + clip.duration);
+      const clipLocalStart = Math.max(0, timelineStart - clip.start);
+      const clipLocalEnd = Math.max(clipLocalStart, timelineEnd - clip.start);
+      const renderAt = timelineStart - options.startSec;
+      const sourceElapsedStart = getClipLocalTime(clip, timelineStart);
+      const sourceElapsedEnd = getClipLocalTime(clip, timelineEnd);
+      const sourceDuration = Math.max(0.001, sourceElapsedEnd - sourceElapsedStart);
+      let sourceOffset = Math.max(0, clip.sourceIn + sourceElapsedStart);
+      if (clip.reversed) {
+        sourceOffset = Math.max(0, buffer.duration - sourceOffset - sourceDuration);
+      }
+      if (sourceOffset >= buffer.duration) continue;
+      const safeSourceDuration = Math.min(sourceDuration, buffer.duration - sourceOffset);
+
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      const firstSpeed = clamp(getClipSpeedAtLocalTime(clip, clipLocalStart), 0.1, 8);
+      source.playbackRate.setValueAtTime(firstSpeed, renderAt);
+      if (clip.speedRamp?.length) {
+        for (let t = clipLocalStart; t <= clipLocalEnd; t += sampleStep) {
+          const at = Math.max(0, clip.start + t - options.startSec);
+          source.playbackRate.setValueAtTime(
+            clamp(getClipSpeedAtLocalTime(clip, t), 0.1, 8),
+            at
+          );
+        }
+      }
+
+      const rumble = context.createBiquadFilter();
+      rumble.type = 'highpass';
+      const noiseReduction = clamp(clip.noiseReduction ?? 0, 0, 100);
+      rumble.frequency.value = noiseReduction > 0 ? 30 + noiseReduction * 0.9 : 25;
+      rumble.Q.value = 0.7;
+
+      const low = context.createBiquadFilter();
+      low.type = 'lowshelf';
+      low.frequency.value = 120;
+      low.gain.value = track.eqLow ?? 0;
+      const mid = context.createBiquadFilter();
+      mid.type = 'peaking';
+      mid.frequency.value = 1000;
+      mid.Q.value = 1;
+      mid.gain.value = track.eqMid ?? 0;
+      const high = context.createBiquadFilter();
+      high.type = 'highshelf';
+      high.frequency.value = 6000;
+      high.gain.value = track.eqHigh ?? 0;
+
+      const trackCompressor = context.createDynamicsCompressor();
+      trackCompressor.threshold.value = track.compressor ? -20 : 0;
+      trackCompressor.ratio.value = track.compressor ? 4 : 1;
+      const pan = context.createStereoPanner();
+      pan.pan.value = clamp(track.pan ?? 0, -1, 1);
+      const gain = context.createGain();
+
+      source.connect(rumble);
+      rumble.connect(low);
+      low.connect(mid);
+      mid.connect(high);
+      high.connect(trackCompressor);
+      trackCompressor.connect(pan);
+      pan.connect(gain);
+      gain.connect(master);
+
+      const baseLevel = Math.pow(10, clamp(track.volumeDb ?? 0, -60, 12) / 20);
+      const steps = Math.max(1, Math.ceil((timelineEnd - timelineStart) / sampleStep));
+      for (let step = 0; step <= steps; step++) {
+        const localTime = Math.min(clipLocalEnd, clipLocalStart + step * sampleStep);
+        const timelineTime = clip.start + localTime;
+        const at = Math.max(0, timelineTime - options.startSec);
+        const transformed = evaluateClipTransform(clip, timelineTime);
+        const animatedVolume = transformed.volume ?? clip.volume;
+        let level = (clamp(animatedVolume, 0, 200) / 100) * baseLevel;
+        if (clip.fadeIn > 0) level *= clamp(localTime / clip.fadeIn, 0, 1);
+        if (clip.fadeOut > 0) level *= clamp((clip.duration - localTime) / clip.fadeOut, 0, 1);
+
+        const voiceoverDuck = audible.reduce((duck, voice) => {
+          if (!voice.isVoiceover || voice.duckingEnabled === false) return duck;
+          const voiceTrack = options.tracks.find((item) => item.id === voice.trackId);
+          const active = timelineTime >= voice.start &&
+            timelineTime < voice.start + voice.duration &&
+            voiceTrack && !voiceTrack.muted && (!hasSolo || voiceTrack.solo);
+          return active ? Math.max(duck, voice.duckingAmount ?? 12) : duck;
+        }, 0);
+        if (!clip.isVoiceover && voiceoverDuck > 0) level *= Math.pow(10, -voiceoverDuck / 20);
+        gain.gain.setValueAtTime(clamp(level, 0, 1.8), at);
+      }
+
+      source.start(renderAt, sourceOffset, safeSourceDuration);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Could not render audio from "${clip.name}": ${detail}`);
+    }
+    options.onProgress?.(clipIndex + 1, audible.length);
+  }
+
+  const rendered = await context.startRendering();
+  const left = rendered.getChannelData(0);
+  const right = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : left;
+  const interleaved = new Float32Array(rendered.length * 2);
+  for (let i = 0, out = 0; i < rendered.length; i++, out += 2) {
+    interleaved[out] = left[i];
+    interleaved[out + 1] = right[i];
+  }
+  return interleaved;
+}

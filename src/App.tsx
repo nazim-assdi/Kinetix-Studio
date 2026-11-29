@@ -175,7 +175,9 @@ async function makePortableMediaUrl(
   url: string | undefined,
   cache: Map<string, string>
 ): Promise<string | undefined> {
-  if (!url || !url.startsWith('blob:')) return url;
+  const isBlob = Boolean(url?.startsWith('blob:'));
+  const isManagedRender = Boolean(url?.startsWith('http://127.0.0.1:49327/api/rendered/'));
+  if (!url || (!isBlob && !isManagedRender)) return url;
   const cached = cache.get(url);
   if (cached) return cached;
 
@@ -3192,6 +3194,12 @@ export default function App() {
         mediaCache={mediaCache}
         playheadTime={playheadTime}
         workArea={workArea}
+        onRenderAdded={(asset) => {
+          setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
+          setLeftTab('bin');
+          setSaveBadgeText('Rendered video added to Project Bin');
+          window.setTimeout(() => setSaveBadgeText(null), 3000);
+        }}
       />
 
       <ProjectManagerModal

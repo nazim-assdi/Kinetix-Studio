@@ -13,7 +13,8 @@
     "test": "tsx --test src/engine/engine.test.ts",
     "desktop:build": "node scripts/build-desktop.mjs",
     "desktop:dev": "npm run desktop:build && electron .",
-    "dist:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-windows-icon.ps1 && npm run build && npm run desktop:build && electron-builder --win nsis --x64 --publish never"
+    "dist:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-windows-icon.ps1 && npm run build && npm run desktop:build && electron-builder --win nsis --x64 --publish never",
+    "test:ffmpeg": "node scripts/smoke-test-ffmpeg-pipes.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
@@ -26,7 +27,8 @@
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "vite": "^8.3.0",
-    "tsx": "^4.21.0"
+    "tsx": "^4.21.0",
+    "ffmpeg-static": "^5.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
@@ -63,6 +65,10 @@
       {
         "from": "public/kinetix-icon.png",
         "to": "kinetix-icon.png"
+      },
+      {
+        "from": "node_modules/ffmpeg-static/ffmpeg.exe",
+        "to": "ffmpeg/ffmpeg.exe"
       }
     ],
     "win": {
