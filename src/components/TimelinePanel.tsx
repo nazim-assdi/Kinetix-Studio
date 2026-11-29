@@ -11,6 +11,7 @@ import {
   Scissors,
   Volume2,
   VolumeX,
+  PenTool,
   Bookmark,
   Trash2,
   ArrowLeftRight,
@@ -133,6 +134,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
   const [verticalZoom, setVerticalZoom] = useState(100);
+  const [gainPenMode, setGainPenMode] = useState(false);
   const [showKeyframeDopeSheet, setShowKeyframeDopeSheet] = useState(true);
   const [selectedKf, setSelectedKf] = useState<{
     clipId: string;
@@ -413,7 +415,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     <section
       aria-label="Multi-Track Timeline"
       style={{ height: panelHeight }}
-      className="shrink-0 bg-[#14161A] border-t border-[#2B303A] flex flex-col select-none"
+      className="h-full w-full shrink-0 bg-[#14161A] border-t border-[#2B303A] flex flex-col select-none"
     >
       {/* Timeline Top Control Strip */}
       <div className="h-9 shrink-0 px-3 bg-[#181A1F] border-b border-[#2B303A] flex items-center justify-between gap-3">
@@ -452,6 +454,20 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           >
             <Diamond className="w-3 h-3" />
             <span>Keyframes</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setGainPenMode((enabled) => !enabled)}
+            aria-pressed={gainPenMode}
+            title="Gain Pen: click anywhere on an audio clip to add an automation point; drag points to shape the volume curve"
+            className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
+              gainPenMode
+                ? 'bg-[#0F766E] text-white border border-[#5EEAD4]/60'
+                : 'bg-[#232730] text-[#9BA1AD] hover:text-white'
+            }`}
+          >
+            <PenTool className="w-3 h-3" />
+            <span>Gain Pen</span>
           </button>
 
           {selectedClip && (
@@ -952,6 +968,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                 </div>
                               )}
                               <div className="absolute left-1 right-1 top-6 bottom-1 z-[5]"
+                                onPointerDown={(event) => {
+                                  if (!gainPenMode || !onSetKeyframeAtTime || track.locked) return;
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  const rect = event.currentTarget.getBoundingClientRect();
+                                  const progress = clamp((event.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+                                  const level = clamp(1 - (event.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+                                  onSetKeyframeAtTime(clip.id, 'volume', Number((progress * clip.duration).toFixed(4)), Number((level * 200).toFixed(1)));
+                                  onSelectClip(clip.id);
+                                  updateSelection([clip.id]);
+                                  setSelectedKf(null);
+                                }}
                                 onDoubleClick={(event) => {
                                   if (!onSetKeyframeAtTime) return;
                                   event.preventDefault(); event.stopPropagation();
@@ -961,7 +989,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                   onSetKeyframeAtTime(clip.id, 'volume', Number((progress * clip.duration).toFixed(4)), Number((level * 200).toFixed(1)));
                                   onSelectClip(clip.id);
                                 }}
-                                title="Double-click the gain line to add a keyframe; drag points to adjust volume.">
+                                title={gainPenMode ? "Gain Pen active · Click to add a point, drag a point to edit, right-click a point to delete." : "Double-click the gain line to add a keyframe; drag points to adjust volume."}>
                                 <svg viewBox="0 0 1000 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible pointer-events-none" aria-hidden="true">
                                   <polyline points={volumeEnvelope.map((point) => `${(point.time / Math.max(0.001, clip.duration)) * 1000},${100 - clamp(point.value / 200, 0, 1) * 100}`).join(' ')} fill="none" stroke="#5EEAD4" strokeWidth="2.2" vectorEffect="non-scaling-stroke" />
                                 </svg>
@@ -977,7 +1005,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                       setSelectedKf({ clipId: clip.id, prop: 'volume', kfId: keyframe.id, easing: keyframe.easing });
                                     }}
                                     style={{ left: `${(keyframe.time / Math.max(0.001, clip.duration)) * 100}%`, top: `${100 - clamp(keyframe.value / 200, 0, 1) * 100}%`, transform: 'translate(-50%, -50%)', touchAction: 'none' }}
-                                    className="absolute w-2.5 h-2.5 rounded-full border-2 border-[#D1FAE5] bg-[#0F766E] shadow-[0_0_0_2px_rgba(20,184,166,0.24)] cursor-ns-resize z-10" />
+                                    data-gain-point="true"
+                                    onContextMenu={(event) => {
+                                      event.preventDefault();
+                                      event.stopPropagation();
+                                      onDeleteKeyframe(clip.id, 'volume', keyframe.id);
+                                      setSelectedKf(null);
+                                    }}
+                                    className={`absolute w-2.5 h-2.5 rounded-full border-2 bg-[#0F766E] shadow-[0_0_0_2px_rgba(20,184,166,0.24)] cursor-ns-resize z-10 ${
+                                      selectedKf?.clipId === clip.id && selectedKf.prop === 'volume' && selectedKf.kfId === keyframe.id
+                                        ? 'border-white ring-2 ring-[#5EEAD4]'
+                                        : 'border-[#D1FAE5]'
+                                    }`} />
                                 ))}
                               </div>
                             </>
