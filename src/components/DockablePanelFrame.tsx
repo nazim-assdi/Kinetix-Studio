@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { Grip, RotateCcw } from 'lucide-react';
 
 export interface PanelRect {
@@ -32,6 +32,8 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
   children,
 }) => {
   const activePointer = useRef<number | null>(null);
+  const [previewRect, setPreviewRect] = useState<PanelRect | null>(null);
+  const displayRect = previewRect ?? rect;
 
   const startPointerAction = (
     event: React.PointerEvent<HTMLElement>,
@@ -46,8 +48,11 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
     const startX = event.clientX;
     const startY = event.clientY;
     const origin = { ...rect };
+    let finalRect = origin;
 
     const cleanup = () => {
+      onRectChange(finalRect);
+      setPreviewRect(null);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', cleanup);
       window.removeEventListener('pointercancel', cleanup);
@@ -62,17 +67,19 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
       if (mode === 'move') {
         const nextX = Math.max(80 - origin.w, Math.min(window.innerWidth - 80, origin.x + dx));
         const nextY = Math.max(0, Math.min(window.innerHeight - 56, origin.y + dy));
-        onRectChange({ ...origin, x: Math.round(nextX), y: Math.round(nextY) });
+        finalRect = { ...origin, x: Math.round(nextX), y: Math.round(nextY) };
+        setPreviewRect(finalRect);
         return;
       }
 
       const maxWidth = Math.max(240, window.innerWidth - origin.x - 8);
       const maxHeight = Math.max(170, window.innerHeight - origin.y - 62);
-      onRectChange({
+      finalRect = {
         ...origin,
         w: Math.round(Math.max(240, Math.min(maxWidth, origin.w + dx))),
         h: Math.round(Math.max(170, Math.min(maxHeight, origin.h + dy))),
-      });
+      };
+      setPreviewRect(finalRect);
     };
 
     window.addEventListener('pointermove', move);
@@ -87,10 +94,10 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
       onPointerDown={onFocus}
       style={{
         position: 'absolute',
-        left: rect.x,
-        top: rect.y,
-        width: rect.w,
-        height: rect.h,
+        left: displayRect.x,
+        top: displayRect.y,
+        width: displayRect.w,
+        height: displayRect.h,
         zIndex,
       }}
       className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-[#343B49] bg-[#181A1F] shadow-[0_12px_36px_rgba(0,0,0,0.38)]"
