@@ -123,7 +123,7 @@ ipcMain.handle('kinetix:list-system-fonts', async () => {
       timeout: 15000, maxBuffer: 2 * 1024 * 1024,
     });
     output = String(result.stdout ?? '');
-    const fonts = [...new Set(output.split(/\\r?\\n/).flatMap((line) =>
+    const fonts = [...new Set(output.split(/\r?\n/).flatMap((line) =>
       line.split(',').map((family) => family.trim()).filter(Boolean)
     ))].sort((a, b) => a.localeCompare(b));
     return fonts.length ? fonts : DEFAULT_SYSTEM_FONTS;
