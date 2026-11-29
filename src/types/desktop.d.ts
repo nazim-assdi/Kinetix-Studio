@@ -6,6 +6,7 @@ declare global {
       hasGeminiApiKey: () => Promise<boolean>;
       saveGeminiApiKey: (key: string) => Promise<boolean>;
       removeGeminiApiKey: () => Promise<boolean>;
+      listSystemFonts: () => Promise<string[]>;
       startNativeRender: (options: {
         width: number; height: number; fps: number; duration: number; projectName: string;
       }) => Promise<{
