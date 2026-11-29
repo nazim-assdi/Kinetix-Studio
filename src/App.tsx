@@ -79,7 +79,7 @@ import { ExportModal } from './components/ExportModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { BezierGraphEditorModal } from './components/BezierGraphEditorModal';
 import { SequenceSetupModal } from './components/SequenceSetupModal';
-import { DockablePanelFrame, PanelRect, StudioPanelId } from './components/DockablePanelFrame';
+import { DockablePanelFrame, type PanelRect, type StudioPanelId } from './components/DockablePanelFrame';
 
 
 const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v1';
