@@ -8,6 +8,7 @@ import {
 } from '../types/editor';
 import { clamp } from './timecode';
 import { getAnimatableBaseValue, interpolateKeyframes } from './keyframes';
+import { getRegisteredPluginEffectDefinitions } from './effectPlugins';
 
 export const EFFECT_LIBRARY: EffectDefinition[] = [
   {
@@ -345,6 +346,7 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
     description: 'Contract or expand the layer alpha with edge softness.',
     defaultParams: { amount: 6, softness: 2 },
   },
+  ...getRegisteredPluginEffectDefinitions(),
 ];
 
 /** Keep one live instance of each shader type on a clip. */
@@ -370,6 +372,7 @@ export function createEffectInstance(type: EffectType): EffectItem {
     name: def.name,
     enabled: true,
     params: { ...def.defaultParams },
+    ...(def.pluginId ? { pluginId: def.pluginId, pluginEffectId: def.pluginEffectId } : {}),
   };
 }
 
