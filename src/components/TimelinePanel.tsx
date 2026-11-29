@@ -27,7 +27,7 @@ import {
   ToolMode,
   WorkAreaRange,
 } from '../types/editor';
-import { findSnapTime, formatRulerTime, formatTimecode } from '../engine/timecode';
+import { clamp, findSnapTime, formatRulerTime, formatTimecode } from '../engine/timecode';
 import {
   DEFAULT_TIMELINE_TRANSITION,
   findAdjacentOutgoingClip,
@@ -76,6 +76,8 @@ interface TimelinePanelProps {
     time: number,
     value: number
   ) => void;
+  onSetKeyframeAtTime?: (clipId: string, prop: AnimatableProperty, localTime: number, value: number) => void;
+  onUpdateTrackAudio?: (trackId: string, patch: Partial<Pick<TimelineTrack, 'volumeDb'>>) => void;
   onDeleteKeyframe: (clipId: string, prop: AnimatableProperty, kfId: string) => void;
   onAddVoiceover?: (file: File) => void;
   onDropEffect?: (clipId: string, effectType: EffectType) => void;
@@ -115,6 +117,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onDropAssetOnTrack,
   onUpdateKeyframeEasing,
   onMoveKeyframe,
+  onSetKeyframeAtTime,
+  onUpdateTrackAudio,
   onDeleteKeyframe,
   onAddVoiceover,
   onDropEffect,
@@ -339,9 +343,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const startY = event.clientY;
     const startTime = keyframe.time;
     const startValue = keyframe.value;
+    const volumeGraphHeight = Math.max(16, Math.round((track?.height ?? 56) * verticalZoom / 100) - 30);
     const unitsPerPixel =
+      prop === 'volume' ? 200 / volumeGraphHeight :
       prop === 'rotation' || prop === 'rotationX' || prop === 'rotationY' ? 2 :
-      prop === 'scale' || prop === 'opacity' || prop === 'volume' ? 1 : 2;
+      prop === 'scale' || prop === 'opacity' ? 1 : 2;
 
     const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
@@ -646,18 +652,24 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             {tracks.map((track) => (
               <div
                 key={track.id}
-                style={{ height: Math.max(32, Math.round(track.height * verticalZoom / 100)) }}
+                style={{ height: Math.max(track.kind === 'audio' ? 56 : 32, Math.round(track.height * verticalZoom / 100)) }}
                 className="px-2.5 flex items-center justify-between gap-2 bg-[#181A1F]"
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    className={`w-1.5 h-6 rounded-sm shrink-0 ${
-                      track.kind === 'video' ? 'bg-[#3B82F6]' : 'bg-[#14B8A6]'
-                    }`}
-                  />
-                  <span className="text-xs font-medium text-[#E6E8EC] truncate">
-                    {track.name}
-                  </span>
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className={`w-1.5 h-7 rounded-sm shrink-0 ${track.kind === 'video' ? 'bg-[#3B82F6]' : 'bg-[#14B8A6]'}`} />
+                  <div className="min-w-0 flex-1">
+                    <span className="block text-[11px] font-medium text-[#E6E8EC] truncate">{track.name}</span>
+                    {track.kind === 'audio' && (
+                      <div className="flex items-center gap-1 mt-1" title={`Track gain ${(track.volumeDb ?? 0).toFixed(1)} dB`}>
+                        <span className="w-7 text-[8px] font-mono-tabular text-[#71DCCB]">{(track.volumeDb ?? 0).toFixed(0)}dB</span>
+                        <input type="range" aria-label={`${track.name} track gain`} min={-36} max={12} step={0.5}
+                          value={track.volumeDb ?? 0}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onChange={(event) => onUpdateTrackAudio?.(track.id, { volumeDb: Number(event.target.value) })}
+                          className="w-12 studio-slider" />
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0">
@@ -843,10 +855,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       const left = clip.start * pxPerSecond;
                       const width = Math.max(18, clip.duration * pxPerSecond);
                       const isSelected = selectedClipIds.includes(clip.id);
-                      const allKfs = Object.entries(clip.keyframes) as [
+                      const allKfs = Object.entries(clip.keyframes).filter(([prop]) => !(clip.kind === 'audio' && prop === 'volume')) as [
                         AnimatableProperty,
                         NonNullable<TimelineClip['keyframes'][AnimatableProperty]>
                       ][];
+                      const audioVolumeKeyframes = [...(clip.keyframes.volume ?? [])].sort((a, b) => a.time - b.time);
+                      const volumeEnvelope = audioVolumeKeyframes.length > 0
+                        ? [
+                            ...(audioVolumeKeyframes[0].time > 0 ? [{ time: 0, value: audioVolumeKeyframes[0].value }] : []),
+                            ...audioVolumeKeyframes,
+                            ...(audioVolumeKeyframes[audioVolumeKeyframes.length - 1].time < clip.duration ? [{ time: clip.duration, value: audioVolumeKeyframes[audioVolumeKeyframes.length - 1].value }] : []),
+                          ]
+                        : [{ time: 0, value: clip.volume }, { time: clip.duration, value: clip.volume }];
 
                       return (
                         <div
@@ -921,19 +941,46 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             </div>
                           </div>
 
-                          {/* Audio Waveform Bars */}
-                          {clip.kind === 'audio' && clip.waveform && (
-                            <div className="absolute inset-x-1 bottom-1 top-6 flex items-end gap-[2px] opacity-75 pointer-events-none">
-                              {clip.waveform
-                                .slice(0, Math.max(12, Math.floor(width / 5)))
-                                .map((peak, i) => (
-                                  <div
-                                    key={i}
-                                    style={{ height: `${Math.round(peak * 100)}%` }}
-                                    className="flex-1 bg-[#2DD4BF] rounded-t-[1px] min-w-[2px]"
-                                  />
+                          {/* Audio waveform and draggable gain envelope */}
+                          {clip.kind === 'audio' && (
+                            <>
+                              {clip.waveform && (
+                                <div className="absolute inset-x-1 bottom-1 top-6 flex items-end gap-[2px] opacity-45 pointer-events-none">
+                                  {clip.waveform.slice(0, Math.max(12, Math.floor(width / 5))).map((peak, i) => (
+                                    <div key={i} style={{ height: `${Math.round(peak * 100)}%` }} className="flex-1 bg-[#2DD4BF] rounded-t-[1px] min-w-[2px]" />
+                                  ))}
+                                </div>
+                              )}
+                              <div className="absolute left-1 right-1 top-6 bottom-1 z-[5]"
+                                onDoubleClick={(event) => {
+                                  if (!onSetKeyframeAtTime) return;
+                                  event.preventDefault(); event.stopPropagation();
+                                  const rect = event.currentTarget.getBoundingClientRect();
+                                  const progress = clamp((event.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+                                  const level = clamp(1 - (event.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+                                  onSetKeyframeAtTime(clip.id, 'volume', Number((progress * clip.duration).toFixed(4)), Number((level * 200).toFixed(1)));
+                                  onSelectClip(clip.id);
+                                }}
+                                title="Double-click the gain line to add a keyframe; drag points to adjust volume.">
+                                <svg viewBox="0 0 1000 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible pointer-events-none" aria-hidden="true">
+                                  <polyline points={volumeEnvelope.map((point) => `${(point.time / Math.max(0.001, clip.duration)) * 1000},${100 - clamp(point.value / 200, 0, 1) * 100}`).join(' ')} fill="none" stroke="#5EEAD4" strokeWidth="2.2" vectorEffect="non-scaling-stroke" />
+                                </svg>
+                                {audioVolumeKeyframes.map((keyframe) => (
+                                  <button key={keyframe.id} type="button"
+                                    aria-label={`Volume keyframe at ${keyframe.time.toFixed(2)} seconds, ${Math.round(keyframe.value)} percent`}
+                                    title={`Volume ${Math.round(keyframe.value)}% · ${keyframe.time.toFixed(2)}s · drag to edit`}
+                                    onPointerDown={(event) => handleKeyframePointerDown(event, clip, 'volume', keyframe)}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      if (keyframeDragDidMoveRef.current) { keyframeDragDidMoveRef.current = false; return; }
+                                      onSeek(clip.start + keyframe.time); onSelectClip(clip.id);
+                                      setSelectedKf({ clipId: clip.id, prop: 'volume', kfId: keyframe.id, easing: keyframe.easing });
+                                    }}
+                                    style={{ left: `${(keyframe.time / Math.max(0.001, clip.duration)) * 100}%`, top: `${100 - clamp(keyframe.value / 200, 0, 1) * 100}%`, transform: 'translate(-50%, -50%)', touchAction: 'none' }}
+                                    className="absolute w-2.5 h-2.5 rounded-full border-2 border-[#D1FAE5] bg-[#0F766E] shadow-[0_0_0_2px_rgba(20,184,166,0.24)] cursor-ns-resize z-10" />
                                 ))}
-                            </div>
+                              </div>
+                            </>
                           )}
 
                           {/* AE Keyframe Diamonds inside Clip */}
@@ -1057,7 +1104,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           role="group"
                         >
                           <ArrowLeftRight className="w-3.5 h-3.5" />
-                          <span className="text-[8px] font-bold tracking-wide">{existing ? `${existing.duration.toFixed(1)}s` : 'DROP'}</span>
+                          <span className="text-[8px] font-bold tracking-wide">{existing ? `${existing.duration.toFixed(1)}s` : ''}</span>
                         </div>
                       );
                     })}

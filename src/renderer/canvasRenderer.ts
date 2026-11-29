@@ -23,7 +23,8 @@ import {
   resolveWorldTransform,
   rotateVector3,
 } from '../engine/math3d';
-import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
+import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime } from '../engine/keyframes';
+import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
@@ -1710,6 +1711,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       : { brightnessFactor: 1, tintColor: '#ffffff', tintAlpha: 0 };
 
     const rotRad = projection?.rotationRad ?? (world.rotation * Math.PI) / 180;
+    const evaluatedEffects = evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
 
     if (clip.kind === 'null') {
       if (drawGizmo && (clip.id === selectedClipId || showWireframes)) {
@@ -1745,7 +1747,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderCtx.filter = 'none';
     renderCtx.shadowBlur = 0;
     let baseFilter = buildFilterString(
-      clip.effects,
+      evaluatedEffects,
       shading.brightnessFactor,
       clip.colorGrade
     );
@@ -1768,8 +1770,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     // Mask feather is applied to a separate alpha surface below, never to the artwork itself.
     renderCtx.filter = baseFilter;
 
-    const glowFx = clip.effects.find((f) => f.enabled && f.type === 'glow');
-    const shadowFx = clip.effects.find((f) => f.enabled && f.type === 'dropshadow');
+    const glowFx = evaluatedEffects.find((f) => f.enabled && f.type === 'glow');
+    const shadowFx = evaluatedEffects.find((f) => f.enabled && f.type === 'dropshadow');
     if (glowFx) {
       renderCtx.shadowColor = 'rgba(96, 165, 250, 0.8)';
       renderCtx.shadowBlur =
@@ -1802,7 +1804,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     let baseW = width;
     let baseH = height;
-    const chromaFx = clip.effects.find((f) => f.enabled && f.type === 'chromakey');
+    const chromaFx = evaluatedEffects.find((f) => f.enabled && f.type === 'chromakey');
     const localPlayT = getClipLocalTime(clip, playheadTime);
 
     if (clip.kind === 'solid' && clip.solidProps) {
@@ -2294,7 +2296,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderCtx.restore();
 
     if (
-      clip.effects.some(
+      evaluatedEffects.some(
         (f) =>
           f.enabled &&
           [
@@ -2310,7 +2312,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           ].includes(f.type)
       )
     ) {
-      applyPostOverlays(renderCtx, width, height, clip.effects, playheadTime, mediaCache);
+      applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache);
     }
 
     if (evaluatedMask?.enabled && maskTransform) {
@@ -2730,7 +2732,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
 
       if (clip.kind === 'adjustment') {
-        const filterStr = buildFilterString(clip.effects);
+        const adjustmentEffects = evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
+        const filterStr = buildFilterString(adjustmentEffects);
         if (filterStr !== 'none') {
           const temp = getScratchCanvas(mediaCache, 'adjustment_tmp', width, height);
           const tctx = temp.getContext('2d');
@@ -2742,7 +2745,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             ctx.drawImage(temp, 0, 0);
           }
         }
-        applyPostOverlays(ctx, width, height, clip.effects, playheadTime, mediaCache);
+        applyPostOverlays(ctx, width, height, adjustmentEffects, playheadTime, mediaCache);
         continue;
       }
 

@@ -47,6 +47,7 @@ import { findStaleAudioClipIds } from '../audio/audioEngine';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
 import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
+import { evaluateEffectParamValue, evaluateEffectStackAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
 import {
   parsePsdLayersFromBuffer,
   parseIllustratorLayersFromText,
@@ -1015,4 +1016,32 @@ test('Fusion node cable order controls effect processing order', () => {
   const ordered = orderFusionEffectIds(custom);
   assert.equal(ordered[0], second.effectId);
   assert.equal(ordered[1], first.effectId);
+});
+
+
+test('effect parameters interpolate and retain multiple independent keyframes', () => {
+  const effect = { id: 'fx_blur', type: 'blur' as const, name: 'Blur', enabled: true, params: { radius: 2 } };
+  const first = upsertEffectParamKeyframe(effect, 'radius', 0, 2);
+  const second = upsertEffectParamKeyframe(first, 'radius', 2, 18);
+  const third = upsertEffectParamKeyframe(second, 'radius', 3, 30);
+  assert.equal(third.keyframes?.radius?.length, 3);
+  assert.equal(evaluateEffectParamValue(third, 'radius', 1), 10);
+  assert.equal(evaluateEffectStackAtTime([third], 2.5)[0].params.radius, 24);
+  assert.equal('keyframes' in effect, false);
+});
+
+test('effect parameter stopwatch freezes current value and diamond toggles a keyframe', () => {
+  const animated = {
+    id: 'fx_glow', type: 'glow' as const, name: 'Glow', enabled: true, params: { radius: 4 },
+    keyframes: { radius: [
+      { id: 'start', time: 0, value: 4, easing: 'linear' as const },
+      { id: 'end', time: 2, value: 20, easing: 'linear' as const },
+    ] },
+  };
+  const frozen = toggleEffectParamKeyframing(animated, 'radius', 1);
+  assert.equal(frozen.params.radius, 12);
+  assert.equal(frozen.keyframes?.radius, undefined);
+  const oneKey = toggleEffectParamKeyframe(frozen, 'radius', 1);
+  assert.equal(oneKey.keyframes?.radius?.length, 1);
+  assert.equal(oneKey.keyframes?.radius?.[0].value, 12);
 });

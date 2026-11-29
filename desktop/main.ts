@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { config as loadEnv } from 'dotenv';
 import path from 'node:path';
@@ -89,9 +89,12 @@ async function createMainWindow(): Promise<void> {
     minWidth: 1100,
     minHeight: 700,
     show: false,
+    title: 'Kinetix Editor',
     backgroundColor: '#111215',
     icon: desktopIconPath,
-    autoHideMenuBar: false,
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#181A1F', symbolColor: '#E6E8EC', height: 48 },
+    autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -120,6 +123,8 @@ async function createMainWindow(): Promise<void> {
 
 app.whenReady().then(async () => {
   try {
+    app.setName('Kinetix Editor');
+    Menu.setApplicationMenu(null);
     app.setAppUserModelId('com.ntech.kinetixstudio');
     await createMainWindow();
   } catch (error) {
