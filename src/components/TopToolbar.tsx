@@ -176,7 +176,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   ];
 
   return (
-    <header className="h-12 shrink-0 bg-[#181A1F] border-b border-[#2B303A] px-2.5 flex items-center justify-between gap-2 select-none relative z-40">
+    <header className="h-12 shrink-0 bg-[#181A1F] border-b border-[#2B303A] pl-2.5 pr-36 flex items-center justify-between gap-2 select-none relative z-40 app-titlebar-drag-region">
       <input ref={loadInputRef} type="file" accept=".json,.kinetix,.kinetix.json" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) onLoadProjectFile(file); e.currentTarget.value = ''; }} />
       <input ref={mediaInputRef} type="file" multiple accept="video/*,image/*,audio/*,.psd,.ai,.svg,.srt" className="hidden" onChange={(e) => { if (e.currentTarget.files?.length) onImportMedia(e.currentTarget.files); e.currentTarget.value = ''; }} />
       <input ref={subtitleInputRef} type="file" accept=".srt,application/x-subrip,text/plain" className="hidden" onChange={(e) => { const file = e.currentTarget.files?.[0]; if (file) onImportSrt(file); e.currentTarget.value = ''; }} />
@@ -193,13 +193,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             />
           </div>
           <span className="text-xs font-semibold tracking-tight text-[#E6E8EC]">
-            Kinetix Studio
+            Kinetix Editor
           </span>
         </div>
 
         <div className="h-4 w-px bg-[#2B303A] shrink-0" />
 
-        <nav aria-label="Application Menus" className="flex items-center gap-0.5 shrink-0">
+        <nav aria-label="Application Menus" className="flex items-center gap-0.5 shrink-0 app-titlebar-no-drag">
           <div className="relative">
             <button type="button" onClick={() => setOpenMenu((m) => m === 'file' ? null : 'file')} aria-expanded={openMenu === 'file'} className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${openMenu === 'file' ? 'bg-[#303642] text-white' : 'text-[#C8CDD6] hover:bg-[#252932] hover:text-white'}`}>File</button>
             {openMenu === 'file' && (
@@ -251,7 +251,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
         <nav
           aria-label="Workspace Presets"
-          className="flex items-center gap-0.5 bg-[#111215] p-0.5 rounded-md border border-[#262B34]"
+          className="flex items-center gap-0.5 bg-[#111215] p-0.5 rounded-md border border-[#262B34] app-titlebar-no-drag"
         >
           {workspaces.map((ws) => (
             <button
@@ -271,7 +271,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       </div>
 
       {/* Center: Primary Tools + New AE Layer Menu */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 app-titlebar-no-drag">
         <div
           role="toolbar"
           aria-label="Editing Tools"
@@ -408,7 +408,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       </div>
 
       {/* Right: Save status and shortcuts */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0 app-titlebar-no-drag">
         {saveBadgeText && <span className="text-[10px] font-mono-tabular text-[#14B8A6] px-1.5 hidden xl:inline">{saveBadgeText}</span>}
         <button type="button" onClick={onOpenShortcuts} title="Keyboard Shortcuts" aria-label="Keyboard Shortcuts" className="p-1.5 rounded text-[#9BA1AD] hover:text-white hover:bg-[#252932] transition-colors"><HelpCircle className="w-4 h-4" /></button>
             </div>
