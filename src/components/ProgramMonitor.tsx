@@ -183,6 +183,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   onPointerUp,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -282,7 +283,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   });
   const [activeZoomAngle, setActiveZoomAngle] = useState<ViewportCameraAngle>('active');
   const zoomLevel = viewportZooms[activeZoomAngle];
-  const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
   const zoomMode = (zoomLevel === 100 ? 'fit' : String(zoomLevel)) as 'fit' | '50' | '75' | '100' | '125' | '150' | '200' | '250';
   const setZoomMode = (mode: 'fit' | '50' | '75' | '100' | '125' | '150' | '200' | '250') => {
     setViewportZooms((current) => ({ ...current, [activeZoomAngle]: mode === 'fit' ? 100 : Number(mode) }));
@@ -812,7 +812,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
   const handleCanvasPointerMove = (
     e: React.PointerEvent<HTMLCanvasElement>,
-    canvas: HTMLCanvasElement
+    canvas: HTMLCanvasElement,
+    angle: ViewportCameraAngle = 'active'
   ) => {
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     const scaleX = geometry.scaleX;
