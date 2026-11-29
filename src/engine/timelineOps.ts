@@ -139,7 +139,7 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
   {
     type: 'invert',
     name: 'Invert',
-    category: 'Channel',
+    category: 'Stylize',
     description: 'Invert RGB channels while retaining source alpha.',
     defaultParams: {},
   },
