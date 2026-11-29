@@ -172,6 +172,7 @@ const transitionEffects: EffectPluginEffect[] = [
     parameter('progress', 'Progress', 100, 0, 100), parameter('center_x', 'Center X', 50, 0, 100),
     parameter('center_y', 'Center Y', 50, 0, 100), parameter('feather', 'Feather', 3, 0, 20),
   ], (input, out, frame, v) => {
+    const progress = p(v, 'progress', 100) / 100;
     const cx = p(v, 'center_x', 50) / 100, cy = p(v, 'center_y', 50) / 100;
     const maxR = Math.max(Math.hypot(cx, cy), Math.hypot(1 - cx, cy), Math.hypot(cx, 1 - cy), Math.hypot(1 - cx, 1 - cy));
     const radius = maxR * p(v, 'progress', 100) / 100, feather = p(v, 'feather', 3) / 100;
@@ -201,6 +202,8 @@ const transitionEffects: EffectPluginEffect[] = [
     const dir = p(v, 'direction', 0) > 0.5;
     drawAlphaMask(input, out, frame, (x, y) => {
       const pos = (dir ? x : y) * count;
+      if (progress >= 1) return 1;
+      if (progress <= 0) return 0;
       const phase = pos - Math.floor(pos);
       const travel = progress * (1 + p(v, 'feather', 2) / 100);
       return 1 - smooth(travel - 0.02, travel + 0.02, phase);
