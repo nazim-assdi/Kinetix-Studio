@@ -1529,6 +1529,21 @@ export default function App() {
     }, true);
   };
 
+  const handlePasteTimelineKeyframe = useCallback((
+    clipId: string,
+    prop: AnimatableProperty,
+    localTime: number,
+    value: number,
+    easing: EasingType
+  ) => {
+    updateClipById(clipId, (clip) => {
+      let next = upsertKeyframe(clip, prop, clamp(localTime, 0, clip.duration), value);
+      const pasted = next.keyframes[prop]?.find((item) => Math.abs(item.time - localTime) < 0.0005);
+      if (pasted) next = updateKeyframeEasing(next, prop, pasted.id, easing);
+      return next;
+    }, true);
+  }, [updateClipById]);
+
   const handleToggleStopwatch = (clipId: string, prop: AnimatableProperty) => {
     updateClipById(
       clipId,
@@ -3222,6 +3237,7 @@ export default function App() {
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}
           onDeleteKeyframe={handleDeleteKeyframe}
+          onPasteKeyframe={handlePasteTimelineKeyframe}
           onAddVoiceover={handleAddVoiceoverFile}
           onUpdateKeyframeEasing={(clipId, prop, kfId, easing: EasingType) =>
             updateClipById(
