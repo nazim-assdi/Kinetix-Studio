@@ -63,6 +63,7 @@ import {
 import { applyTrackPointsToTargetClip } from './engine/motionTracker';
 import { clamp, snapToFrame } from './engine/timecode';
 import { parseSrtSubtitles } from './engine/srt';
+import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './engine/effectKeyframes';
 import { createMediaCache } from './renderer/canvasRenderer';
 import { loadNamedProject, loadProjectFromIndexedDb, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
 import { orderFusionEffectIds } from './engine/fusionGraph';
@@ -296,7 +297,7 @@ export default function App() {
 
   // Draggable & Resizable Panel Layout State
   const [leftWidth, setLeftWidth] = useState(320);
-  const [rightWidth, setRightWidth] = useState(320);
+  const [inspectorHeight, setInspectorHeight] = useState(300);
   const [timelineHeight, setTimelineHeight] = useState(300);
   const [panelsSwapped, setPanelsSwapped] = useState(false);
 
@@ -1437,6 +1438,33 @@ export default function App() {
     );
   };
 
+  const handleUpdateEffectParam = (clipId: string, effectId: string, paramKey: string, value: number) => {
+    updateClipById(clipId, (clip) => {
+      const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
+      return {
+        ...clip,
+        effects: clip.effects.map((effect) => effect.id !== effectId ? effect :
+          (effect.keyframes?.[paramKey]?.length ?? 0) > 0
+            ? upsertEffectParamKeyframe(effect, paramKey, localTime, value)
+            : { ...effect, params: { ...effect.params, [paramKey]: value } }),
+      };
+    });
+  };
+
+  const handleToggleEffectParamKeyframing = (clipId: string, effectId: string, paramKey: string) => {
+    updateClipById(clipId, (clip) => {
+      const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
+      return { ...clip, effects: clip.effects.map((effect) => effect.id === effectId ? toggleEffectParamKeyframing(effect, paramKey, localTime) : effect) };
+    }, true);
+  };
+
+  const handleToggleEffectParamKeyframeAtPlayhead = (clipId: string, effectId: string, paramKey: string) => {
+    updateClipById(clipId, (clip) => {
+      const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
+      return { ...clip, effects: clip.effects.map((effect) => effect.id === effectId ? toggleEffectParamKeyframe(effect, paramKey, localTime) : effect) };
+    }, true);
+  };
+
   const handleResetTransform = (clipId: string) => {
     updateClipById(
       clipId,
@@ -2044,23 +2072,23 @@ export default function App() {
   };
 
   const startResizeDrag = (
-    axis: 'left' | 'right' | 'timeline',
+    axis: 'left' | 'panelStack' | 'timeline',
     e: React.PointerEvent<HTMLDivElement>
   ) => {
     e.preventDefault();
     const startX = e.clientX;
     const startY = e.clientY;
     const origL = leftWidth;
-    const origR = rightWidth;
+    const origInspector = inspectorHeight;
     const origT = timelineHeight;
 
     const onMove = (ev: PointerEvent) => {
       if (axis === 'left') {
         const dx = ev.clientX - startX;
         setLeftWidth(clamp(origL + dx, 230, 480));
-      } else if (axis === 'right') {
-        const dx = startX - ev.clientX;
-        setRightWidth(clamp(origR + dx, 230, 480));
+      } else if (axis === 'panelStack') {
+        const dy = ev.clientY - startY;
+        setInspectorHeight(clamp(origInspector + dy, 160, 460));
       } else {
         const dy = startY - ev.clientY;
         setTimelineHeight(clamp(origT + dy, 180, 460));
@@ -2747,7 +2775,7 @@ export default function App() {
               }
               onRunAiPrompt={handleRunAiPrompt}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
-              panelWidth={panelsSwapped ? rightWidth : leftWidth}
+              panelWidth={leftWidth}
               onSwapDockPanels={() => setPanelsSwapped((s) => !s)}
             />
           );
@@ -2865,16 +2893,9 @@ export default function App() {
                   true
                 )
               }
-              onUpdateEffectParam={(clipId, effectId, key, value) =>
-                updateClipById(clipId, (c) => ({
-                  ...c,
-                  effects: c.effects.map((fx) =>
-                    fx.id === effectId
-                      ? { ...fx, params: { ...fx.params, [key]: value } }
-                      : fx
-                  ),
-                }))
-              }
+              onUpdateEffectParam={handleUpdateEffectParam}
+              onToggleEffectParamKeyframing={handleToggleEffectParamKeyframing}
+              onToggleEffectParamKeyframeAtPlayhead={handleToggleEffectParamKeyframeAtPlayhead}
               onRemoveEffect={(clipId, effectId) =>
                 updateClipById(
                   clipId,
@@ -2888,61 +2909,40 @@ export default function App() {
               onUpdateMask={handleUpdateMaskCanvas}
               onOpenGraphEditor={() => setGraphEditorOpen(true)}
               onDeleteClip={handleDeleteClip}
-              panelWidth={panelsSwapped ? leftWidth : rightWidth}
+              panelWidth={leftWidth}
               onSwapDockPanels={() => setPanelsSwapped((s) => !s)}
             />
           );
 
           return (
             <>
-              {panelsSwapped ? inspectorNode : dockNode}
-
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize Left Panel"
-                onPointerDown={(e) => startResizeDrag('left', e)}
-                className="w-1 shrink-0 bg-[#14161A] hover:bg-[#3B82F6] cursor-col-resize transition-colors"
-              />
-
+              <div className="shrink-0 flex flex-col min-h-0 bg-[#181A1F] border-r border-[#2B303A]" style={{ width: leftWidth }}>
+                <div className="min-h-0 overflow-hidden" style={{ height: inspectorHeight }}>
+                  {panelsSwapped ? dockNode : inspectorNode}
+                </div>
+                <div role="separator" aria-orientation="horizontal" aria-label="Resize Effect Controls Height"
+                  onPointerDown={(event) => startResizeDrag('panelStack', event)}
+                  className="h-1 shrink-0 bg-[#14161A] hover:bg-[#3B82F6] cursor-row-resize transition-colors" />
+                <div className="flex-1 min-h-0 overflow-hidden">
+                  {panelsSwapped ? inspectorNode : dockNode}
+                </div>
+              </div>
+              <div role="separator" aria-orientation="vertical" aria-label="Resize Left Panel"
+                onPointerDown={(event) => startResizeDrag('left', event)}
+                className="w-1 shrink-0 bg-[#14161A] hover:bg-[#3B82F6] cursor-col-resize transition-colors" />
               <ProgramMonitor
-                composition={composition}
-                tracks={tracks}
-                clips={clips}
-                playheadTime={playheadTime}
-                isPlaying={isPlaying}
-                loopEnabled={loopEnabled}
-                selectedClipId={selectedClipId}
-                tool={tool}
-                mediaCache={mediaCache}
-                previewPreset={previewPreset}
-                viewLayout={viewLayout}
-                onChangeViewLayout={setViewLayout}
-                onTogglePlay={() => setIsPlaying((p) => !p)}
-                onSeek={handleSeek}
-                onStepFrame={handleStepFrame}
-                onToggleLoop={() => setLoopEnabled((l) => !l)}
-                onSelectClip={setSelectedClipId}
-                onMoveClipCanvas={handleMoveClipCanvas}
-                onSetAnchorCanvas={handleSetAnchorCanvas}
-                onTransformClipCanvas={handleUpdateClipTransform}
-                onResizeShapeCanvas={handleResizeShapeCanvas}
-                onUpdateMaskCanvas={handleUpdateMaskCanvas}
+                composition={composition} tracks={tracks} clips={clips} playheadTime={playheadTime}
+                isPlaying={isPlaying} loopEnabled={loopEnabled} selectedClipId={selectedClipId}
+                tool={tool} mediaCache={mediaCache} previewPreset={previewPreset}
+                viewLayout={viewLayout} onChangeViewLayout={setViewLayout}
+                onTogglePlay={() => setIsPlaying((p) => !p)} onSeek={handleSeek}
+                onStepFrame={handleStepFrame} onToggleLoop={() => setLoopEnabled((l) => !l)}
+                onSelectClip={setSelectedClipId} onMoveClipCanvas={handleMoveClipCanvas}
+                onSetAnchorCanvas={handleSetAnchorCanvas} onTransformClipCanvas={handleUpdateClipTransform}
+                onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
                 onCreatePathClip={handleCreatePathClip}
-                onUpdateComposition={(patch) =>
-                  setComposition((prev) => ({ ...prev, ...patch }))
-                }
+                onUpdateComposition={(patch) => setComposition((prev) => ({ ...prev, ...patch }))}
               />
-
-              <div
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="Resize Right Panel"
-                onPointerDown={(e) => startResizeDrag('right', e)}
-                className="w-1 shrink-0 bg-[#14161A] hover:bg-[#3B82F6] cursor-col-resize transition-colors"
-              />
-
-              {panelsSwapped ? dockNode : inspectorNode}
             </>
           );
         })()}
@@ -2996,6 +2996,8 @@ export default function App() {
         onDropPresetToSelection={handleApplyCatalogPresetToClips}
         onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
         onMoveKeyframe={handleMoveKeyframe}
+        onSetKeyframeAtTime={(clipId, prop, localTime, value) => updateClipById(clipId, (clip) => upsertKeyframe(clip, prop, localTime, value), true)}
+        onUpdateTrackAudio={handleUpdateTrackAudio}
         onDeleteKeyframe={handleDeleteKeyframe}
         onAddVoiceover={handleAddVoiceoverFile}
         onUpdateKeyframeEasing={(clipId, prop, kfId, easing: EasingType) =>
