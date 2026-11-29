@@ -200,6 +200,8 @@ const transitionEffects: EffectPluginEffect[] = [
   ], (input, out, frame, v) => {
     const count = Math.round(p(v, 'slats', 12)), progress = p(v, 'progress', 100) / 100;
     const dir = p(v, 'direction', 0) > 0.5;
+    if (progress >= 1) { copy(input, out); return; }
+    if (progress <= 0) return;
     drawAlphaMask(input, out, frame, (x, y) => {
       const pos = (dir ? x : y) * count;
       if (progress >= 1) return 1;
@@ -242,7 +244,7 @@ const transitionEffects: EffectPluginEffect[] = [
     const progress = p(v, 'progress', 100) / 100, spread = p(v, 'spread', 22) / 100;
     if (progress >= 1) { copy(input, out); return; }
     if (progress <= 0) return;
-    drawAlphaMask(input, out, frame, (x, y) => smooth(progress - spread, progress + spread, x * 0.7 + y * 0.3));
+    drawAlphaMask(input, out, frame, (x, y) => 1 - smooth(progress - spread, progress + spread, x * 0.7 + y * 0.3));
     out.save(); out.globalCompositeOperation = 'screen'; out.globalAlpha = p(v, 'edge_glow', 60) / 220;
     out.fillStyle = p(v, 'warmth', 75) > 50 ? '#FF7C35' : '#FFC56C';
     const edge = frame.width * spread * 0.4; out.filter = 'blur(' + Math.max(1, edge * 0.08) + 'px)';
@@ -492,7 +494,7 @@ const textEffects: EffectPluginEffect[] = [
     if (progress <= 0) return;
     drawAlphaMask(input, out, frame, (x, y) => {
       const pos = (direction ? 1 - x : x) + p(v, 'offset', 0) / 100;
-      return smooth(progress - feather, progress + feather, pos);
+      return 1 - smooth(progress - feather, progress + feather, pos);
     });
   }),
   makeEffect('text-caret-pulse', 'Text Caret Pulse', 'Text', 'Adds an adjustable blinking caret for terminal and typewriter title designs.', [
