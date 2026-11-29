@@ -136,6 +136,55 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
     description: 'Warm red-orange analog highlight bloom halo.',
     defaultParams: { intensity: 40, spread: 24 },
   },
+  {
+    type: 'invert',
+    name: 'Invert',
+    category: 'Channel',
+    description: 'Invert RGB channels while retaining source alpha.',
+    defaultParams: {},
+  },
+  {
+    type: 'threshold',
+    name: 'Luma Threshold',
+    category: 'Stylize',
+    description: 'Convert luminance into a hard black and white matte.',
+    defaultParams: { level: 128 },
+  },
+  {
+    type: 'solarize',
+    name: 'Solarize',
+    category: 'Color Correction',
+    description: 'Invert highlights above a luminance threshold.',
+    defaultParams: { threshold: 128 },
+  },
+  {
+    type: 'emboss',
+    name: 'Emboss',
+    category: 'Stylize',
+    description: 'Create directional raised relief from image detail.',
+    defaultParams: { strength: 65, angle: 135 },
+  },
+  {
+    type: 'edges',
+    name: 'Find Edges',
+    category: 'Stylize',
+    description: 'Extract high contrast contours using a Sobel-style edge pass.',
+    defaultParams: { strength: 75, invert: 0 },
+  },
+  {
+    type: 'mirror',
+    name: 'Mirror',
+    category: 'Distort',
+    description: 'Mirror a layer horizontally around its center axis.',
+    defaultParams: {},
+  },
+  {
+    type: 'radialblur',
+    name: 'Radial Zoom Blur',
+    category: 'Blur & Sharpen',
+    description: 'Create a center-weighted zoom streak with an adjustable focal point.',
+    defaultParams: { amount: 24, x: 50, y: 50 },
+  },
 ];
 
 /** Keep one live instance of each shader type on a clip. */
