@@ -133,7 +133,7 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   const height = Math.floor(Number(request.height));
   const fps = Math.floor(Number(request.fps));
   const duration = Number(request.duration);
-  if (width < 16 || height < 16 || width > 7680 || height > 4320 || (width * height) > 33_177_600) {
+  if (width < 16 || height < 16 || width > 3840 || height > 3840 || (width * height) > 8_294_400) {
     throw new Error('Render dimensions are outside the supported range.');
   }
   if (![24, 25, 30, 50, 60].includes(fps)) throw new Error('Choose a supported frame rate (24, 25, 30, 50 or 60 FPS).');
@@ -197,6 +197,14 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   });
   renderSessions.set(renderId, session);
   return { renderId, fileName, width, height, fps, duration };
+});
+
+ipcMain.handle('kinetix:render-end-stream', async (_event, renderId: string, streamKind: 'video' | 'audio') => {
+  const session = assertRenderSession(renderId);
+  if (streamKind === 'video') session.child.stdin?.end();
+  else if (streamKind === 'audio') session.audioInput.end();
+  else throw new Error('Invalid FFmpeg input stream.');
+  return true;
 });
 
 ipcMain.handle('kinetix:render-write-chunk', async (_event, renderId: string, streamKind: 'video' | 'audio', bytes: ArrayBuffer) => {
