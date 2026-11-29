@@ -713,13 +713,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="p-4 space-y-3.5">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label htmlFor="export-engine-select" className="block text-[11px] text-[#9BA1AD] mb-1">Render Engine</label>
-              <select id="export-engine-select" disabled={status === 'rendering'} value={renderMode}
-                onChange={(e) => setRenderMode(e.target.value as 'standard' | 'fast-video')}
-                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white">
-                <option value="standard">Standard · Video + Audio</option>
-                <option value="fast-video">Fast WebCodecs · Video Only</option>
-              </select>
+              <label className="block text-[11px] text-[#9BA1AD] mb-1">Render Engine</label>
+              <div className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-2 text-xs text-white">
+                FFmpeg Native Codec · H.264 + AAC
+              </div>
             </div>
             <div>
               <label
@@ -806,30 +803,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
 
             <div>
-              <label
-                htmlFor="export-codec-select"
-                className="block text-[11px] text-[#9BA1AD] mb-1"
-              >
-                Container Format
-              </label>
-              <select
-                id="export-codec-select"
-                disabled={status === 'rendering'}
-                value={codecPref}
-                onChange={(e) => setCodecPref(e.target.value as 'webm' | 'mp4')}
-                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
-              >
-                <option value="webm">WebM (VP9 Master)</option>
-                <option value="mp4">MP4 (H.264 / Auto Fallback)</option>
-              </select>
+              <label className="block text-[11px] text-[#9BA1AD] mb-1">Output Codec</label>
+              <div className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-2 text-xs text-white">
+                MP4 · H.264 High · AAC 48 kHz
+              </div>
             </div>
           </div>
 
-          {renderMode === 'fast-video' && (
-            <div role="note" className="rounded border border-[#F59E0B]/40 bg-[#3A2A11]/40 p-2.5 text-[11px] leading-relaxed text-[#FCD34D]">
-              Fast WebCodecs encodes frames offline without waiting for realtime capture. It creates a silent WebM; timeline audio, including video sound, is not included. Choose Standard for a complete audio/video export.
-            </div>
-          )}
           <div className="rounded bg-[#111215] border border-[#262B34] p-3 text-xs text-[#9BA1AD] space-y-1">
             <div className="flex justify-between">
               <span>Output Dimensions</span>
@@ -840,7 +820,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="flex justify-between">
               <span>Target Bitrate</span>
               <span className="text-[#E6E8EC] font-mono-tabular">
-                {Math.round(preset.bitrate / 1_000_000)} Mbps ({codecPref.toUpperCase()})
+                H.264 CRF 18 · AAC 192 kbps
               </span>
             </div>
             <div className="flex justify-between">
@@ -870,20 +850,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
           )}
 
-          {status === 'done' && downloadUrl && (
-            <div className="p-3 rounded bg-[#14B8A6]/10 border border-[#14B8A6]/40 flex items-center justify-between gap-3">
+          {status === 'done' && completedRender && (
+            <div className="p-3 rounded bg-[#14B8A6]/10 border border-[#14B8A6]/40 space-y-1.5">
               <div className="flex items-center gap-2 text-xs text-[#5EEAD4]">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Render complete ({outW}×{outH})</span>
+                <span>Render complete · {outW}×{outH} · H.264/AAC MP4</span>
               </div>
-              <a
-                href={downloadUrl}
-                download={`${composition.name}_${resId}.${downloadExt}`}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#14B8A6] hover:bg-[#0D9488] text-[#042F2E] text-xs font-semibold whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download</span>
-              </a>
+              <div className="text-[11px] text-[#A7F3D0] break-all">{completedRender.name}</div>
+              <div className="text-[11px] text-[#9BA1AD]">
+                Stored in this project's Render Library and added to Project Bin ({(completedRender.size / (1024 * 1024)).toFixed(1)} MB).
+              </div>
             </div>
           )}
 
