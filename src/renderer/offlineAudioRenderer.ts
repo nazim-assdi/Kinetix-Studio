@@ -74,7 +74,15 @@ export async function renderTimelineAudioPcm(options: {
         })();
         decoded.set(clip.src!, decodeTask);
       }
-      let buffer = await decodeTask;
+      let buffer: AudioBuffer;
+      try {
+        buffer = await decodeTask;
+      } catch (decodeError) {
+        // Many video files contain no audio track. Those clips contribute silence;
+        // a dedicated audio clip failing to decode is a genuine project error.
+        if (clip.kind === 'video') continue;
+        throw decodeError;
+      }
       if (clip.reversed) buffer = makeReversedBuffer(context, buffer);
 
       const timelineStart = Math.max(options.startSec, clip.start);
@@ -154,18 +162,13 @@ export async function renderTimelineAudioPcm(options: {
         if (clip.fadeIn > 0) level *= clamp(localTime / clip.fadeIn, 0, 1);
         if (clip.fadeOut > 0) level *= clamp((clip.duration - localTime) / clip.fadeOut, 0, 1);
 
-        const voiceoverDuck = audible.reduce((duck, candidate) => {
-          if (candidate.isVoiceover || candidate.duckingEnabled === false) return duck;
-          const candidateTrack = options.tracks.find((item) => item.id === candidate.trackId);
-          const isVoiceoverActive = audible.some((voice) =>
-            voice.isVoiceover &&
-            timelineTime >= voice.start &&
+        const voiceoverDuck = audible.reduce((duck, voice) => {
+          if (!voice.isVoiceover || voice.duckingEnabled === false) return duck;
+          const voiceTrack = options.tracks.find((item) => item.id === voice.trackId);
+          const active = timelineTime >= voice.start &&
             timelineTime < voice.start + voice.duration &&
-            options.tracks.find((item) => item.id === voice.trackId)?.muted !== true
-          );
-          return isVoiceoverActive && candidateTrack?.id === track.id
-            ? Math.max(duck, candidate.duckingAmount ?? 12)
-            : duck;
+            voiceTrack && !voiceTrack.muted && (!hasSolo || voiceTrack.solo);
+          return active ? Math.max(duck, voice.duckingAmount ?? 12) : duck;
         }, 0);
         if (!clip.isVoiceover && voiceoverDuck > 0) level *= Math.pow(10, -voiceoverDuck / 20);
         gain.gain.setValueAtTime(clamp(level, 0, 1.8), at);
