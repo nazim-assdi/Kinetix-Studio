@@ -1529,17 +1529,21 @@ export default function App() {
     }, true);
   };
 
-  const handlePasteTimelineKeyframe = useCallback((
+  const handlePasteTimelineKeyframes = useCallback((
     clipId: string,
-    prop: AnimatableProperty,
-    localTime: number,
-    value: number,
-    easing: EasingType
+    keyframes: { prop: AnimatableProperty; time: number; value: number; easing: EasingType }[],
+    localStart: number
   ) => {
+    if (keyframes.length === 0) return;
     updateClipById(clipId, (clip) => {
-      let next = upsertKeyframe(clip, prop, clamp(localTime, 0, clip.duration), value);
-      const pasted = next.keyframes[prop]?.find((item) => Math.abs(item.time - localTime) < 0.0005);
-      if (pasted) next = updateKeyframeEasing(next, prop, pasted.id, easing);
+      let next = clip;
+      const sourceStart = Math.min(...keyframes.map((item) => item.time));
+      for (const item of keyframes) {
+        const targetTime = clamp(localStart + item.time - sourceStart, 0, clip.duration);
+        next = upsertKeyframe(next, item.prop, targetTime, item.value);
+        const pasted = next.keyframes[item.prop]?.find((entry) => Math.abs(entry.time - targetTime) < 0.0005);
+        if (pasted) next = updateKeyframeEasing(next, item.prop, pasted.id, item.easing);
+      }
       return next;
     }, true);
   }, [updateClipById]);
@@ -3243,7 +3247,7 @@ export default function App() {
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}
           onDeleteKeyframe={handleDeleteKeyframe}
-          onPasteKeyframe={handlePasteTimelineKeyframe}
+          onPasteKeyframes={handlePasteTimelineKeyframes}
           onAddVoiceover={handleAddVoiceoverFile}
           onUpdateKeyframeEasing={(clipId, prop, kfId, easing: EasingType) =>
             updateClipById(
