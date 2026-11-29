@@ -177,6 +177,8 @@ export interface EffectItem {
   name: string;
   enabled: boolean;
   params: Record<string, number>;
+  /** Per-parameter AE-style animation curves using clip-local timeline seconds. */
+  keyframes?: Record<string, Keyframe[]>;
 }
 
 export interface LayerMask {
