@@ -30,6 +30,9 @@ import {
   BarChart2,
   ArrowLeftRight,
   Star,
+  Trash2,
+  Check,
+  X,
 } from 'lucide-react';
 import {
   ColorWheelGrade,
@@ -43,6 +46,7 @@ import {
   ProjectAsset,
   TimelineClip,
   TimelineTrack,
+  TextLayerProps,
 } from '../types/editor';
 import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { MEGA_CATALOG } from '../data/megaCatalog';
@@ -66,6 +70,8 @@ interface ProjectBinPanelProps {
   activeTab: LeftDockTab;
   onChangeTab: (tab: LeftDockTab) => void;
   onImportFiles: (files: FileList) => void;
+  onRemoveAsset: (assetId: string) => void;
+  onUpdateSelectedTextProps: (patch: Partial<TextLayerProps>) => void;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
   onApplyEffectToSelected: (effectType: EffectType) => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
@@ -117,6 +123,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   activeTab,
   onChangeTab,
   onImportFiles,
+  onRemoveAsset,
+  onUpdateSelectedTextProps,
   onAddAssetToTimeline,
   onApplyEffectToSelected,
   onToggleEffect,
@@ -167,6 +175,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     0.16, 1, 0.3, 1,
   ]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [systemFonts, setSystemFonts] = useState<string[]>([
+    'Arial', 'Calibri', 'Cambria', 'Consolas', 'Georgia', 'Segoe UI', 'Times New Roman', 'Verdana',
+  ]);
+  const [confirmRemoveAssetId, setConfirmRemoveAssetId] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -193,8 +205,26 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const loadSystemFonts = async () => {
+      try {
+        const fonts = await window.kinetixDesktop?.listSystemFonts();
+        if (!cancelled && Array.isArray(fonts) && fonts.length > 0) {
+          setSystemFonts([...new Set(fonts)].sort((a, b) => a.localeCompare(b)));
+        }
+      } catch {
+        // The fallback list remains available when the desktop font service is unavailable.
+      }
+    };
+    void loadSystemFonts();
+    return () => { cancelled = true; };
+  }, []);
+
   const q = query.trim().toLowerCase();
   const filteredAssets = assets.filter((a) => a.name.toLowerCase().includes(q));
+  const filteredFonts = systemFonts.filter((font) => font.toLowerCase().includes(q));
+  const selectedTextProps = selectedClip?.kind === 'text' ? selectedClip.textProps ?? null : null;
   const filteredEffects = EFFECT_LIBRARY.filter(
     (e) =>
       e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q)
@@ -320,6 +350,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
   const tabs: { id: LeftDockTab; label: string; icon: React.ReactNode }[] = [
     { id: 'bin', label: 'Project', icon: <FolderOpen className="w-3 h-3" /> },
+    { id: 'fonts', label: 'Fonts', icon: <Type className="w-3 h-3" /> },
     { id: 'effects', label: 'Effects', icon: <Sparkles className="w-3 h-3" /> },
     { id: 'packs', label: 'Library', icon: <Package className="w-3 h-3" /> },
     { id: 'sfx', label: 'SFX', icon: <Volume2 className="w-3 h-3" /> },
@@ -338,7 +369,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     <aside
       aria-label="Project Bin, Effects, Packs, DaVinci Color, Fairlight Audio, Fusion, Tracker, Captions, and AI Studio"
       style={{ width: panelWidth }}
-      className="shrink-0 h-full w-full bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
+      className="shrink-0 h-full w-full bg-gradient-to-b from-[#1B2028] via-[#171B22] to-[#14171D] border-x border-[#303A49] shadow-[0_8px_28px_rgba(0,0,0,0.16)] flex flex-col min-h-0"
     >
       {/* Draggable Panel Swap Bar + Studio Tab Matrix */}
       <div
@@ -372,7 +403,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       </div>
 
       {/* Search Bar for Bin / Effects / Packs */}
-      {(['bin', 'effects', 'packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
+      {(['bin', 'fonts', 'effects', 'packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
         <div className="p-2.5 border-b border-[#242831] flex flex-col gap-2">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#6E7685] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -385,7 +416,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
               }}
               placeholder={
                 activeTab === 'bin'
-                  ? 'Search media, PSD, AI, SVG layers...'
+                  ? 'Search project media...'
+                  : activeTab === 'fonts'
+                  ? 'Search installed system fonts...'
                   : activeTab === 'effects'
                   ? `Search ${EFFECT_LIBRARY.length} core AE effects...`
                   : activeTab === 'sfx' ? 'Search procedural SFX...' : activeTab === 'transitions' ? 'Search transitions...' : `Search ${MEGA_CATALOG.length.toLocaleString()} library assets & presets...`
@@ -519,48 +552,169 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             </p>
           ) : (
             filteredAssets.map((asset) => (
-              <div
-                key={asset.id}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('application/x-kinetix-asset', asset.id);
-                }}
-                className="group flex items-center gap-2.5 p-1.5 rounded bg-[#14161A] hover:bg-[#20242C] border border-[#242831] hover:border-[#343A47] transition-colors"
-              >
-                <div className="w-11 h-8 rounded bg-[#0E1013] border border-[#262B34] overflow-hidden shrink-0 flex items-center justify-center">
-                  {asset.thumbnail ? (
-                    <img
-                      src={asset.thumbnail}
-                      alt={asset.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    renderAssetIcon(asset)
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="text-xs font-medium text-[#E6E8EC] truncate">
-                    {asset.name}
-                  </div>
-                  <div className="text-[11px] text-[#7E8594] font-mono-tabular">
-                    {asset.kind} · {asset.duration.toFixed(1)}s
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onAddAssetToTimeline(asset)}
-                  title={`Insert ${asset.name} at playhead`}
-                  aria-label={`Insert ${asset.name} to timeline`}
-                  className="p-1.5 rounded bg-[#232730] hover:bg-[#3B82F6] text-[#C8CDD6] hover:text-white transition-colors shrink-0"
+              <React.Fragment key={asset.id}>
+                <div
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('application/x-kinetix-asset', asset.id);
+                  }}
+                  className="group flex items-center gap-2.5 p-2 rounded-lg bg-gradient-to-r from-[#171A20] to-[#14161A] hover:from-[#202631] hover:to-[#1A1E26] border border-[#29303A] hover:border-[#3B82F6]/50 shadow-[0_2px_10px_rgba(0,0,0,0.12)] transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
+                  <div className="w-12 h-9 rounded-md bg-[#0B0D11] border border-[#303744] overflow-hidden shrink-0 flex items-center justify-center">
+                    {asset.thumbnail ? (
+                      <img
+                        src={asset.thumbnail}
+                        alt={asset.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      renderAssetIcon(asset)
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="text-xs font-medium text-[#E6E8EC] truncate">{asset.name}</div>
+                    <div className="text-[10px] text-[#8D95A5] font-mono-tabular">
+                      {asset.kind} · {asset.duration.toFixed(1)}s
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => onAddAssetToTimeline(asset)}
+                    title={`Insert ${asset.name} at playhead`}
+                    aria-label={`Insert ${asset.name} to timeline`}
+                    className="p-1.5 rounded-md bg-[#252B35] hover:bg-[#2563EB] text-[#C8CDD6] hover:text-white transition-colors shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRemoveAssetId((current) => current === asset.id ? null : asset.id)}
+                    title={`Remove ${asset.name} from this project`}
+                    aria-label={`Remove ${asset.name} from project`}
+                    aria-expanded={confirmRemoveAssetId === asset.id}
+                    className="p-1.5 rounded-md text-[#7E8796] hover:text-[#FCA5A5] hover:bg-[#3B2026] transition-colors shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {confirmRemoveAssetId === asset.id && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#8B343C]/60 bg-[#28191D] px-2.5 py-2">
+                    <span className="text-[10px] text-[#F5C2C7]">Remove from project bin?</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRemoveAsset(asset.id);
+                          setConfirmRemoveAssetId(null);
+                        }}
+                        className="flex items-center gap-1 rounded-md bg-[#8F303A] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#A63B47]"
+                      ><Check className="h-3 w-3" /> Remove</button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRemoveAssetId(null)}
+                        aria-label="Cancel media removal"
+                        className="rounded-md border border-[#45404A] p-1 text-[#C9B9BE] hover:bg-[#3A252B]"
+                      ><X className="h-3 w-3" /></button>
+                    </div>
+                  </div>
+                )}
+              </React.Fragment>
             ))
           ))}
+
+        {activeTab === 'fonts' && (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-[#303A49] bg-gradient-to-br from-[#202735] via-[#171C25] to-[#14171D] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.18)]">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#A9B8D0]">System Typography</div>
+                <span className="rounded-full border border-[#3A4A60] bg-[#202B3B] px-2 py-0.5 text-[10px] font-mono-tabular text-[#BBD4F5]">{systemFonts.length} fonts</span>
+              </div>
+              {selectedTextProps ? (
+                <>
+                  <div className="mt-3 rounded-lg border border-[#35445A] bg-[#0E1219] px-3 py-2.5">
+                    <div className="text-[10px] text-[#8493A8]">Selected typeface</div>
+                    <div className="mt-1 truncate text-xl text-[#F0F4FA]" style={{ fontFamily: selectedTextProps.fontFamily ?? 'Arial, sans-serif' }}>Aa Bb 123</div>
+                    <div className="mt-1 truncate text-[10px] text-[#9BAAC0]">{selectedTextProps.fontFamily ?? 'Arial'} · {selectedTextProps.fontSize}px</div>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <label className="text-[10px] text-[#9AA8BB]">Size
+                      <input
+                        aria-label="Text Font Size"
+                        type="number"
+                        min={8}
+                        max={512}
+                        value={selectedTextProps.fontSize}
+                        onChange={(event) => onUpdateSelectedTextProps({ fontSize: Math.max(8, Math.min(512, Number(event.target.value) || 8)) })}
+                        className="mt-1 w-full rounded-md border border-[#354052] bg-[#0E1219] px-2 py-1.5 text-xs text-white outline-none focus:border-[#5B8ED9]"
+                      />
+                    </label>
+                    <label className="text-[10px] text-[#9AA8BB]">Weight
+                      <select
+                        aria-label="Text Font Weight"
+                        value={String(selectedTextProps.fontWeight)}
+                        onChange={(event) => onUpdateSelectedTextProps({ fontWeight: Number(event.target.value) })}
+                        className="mt-1 w-full rounded-md border border-[#354052] bg-[#0E1219] px-2 py-1.5 text-xs text-white outline-none focus:border-[#5B8ED9]"
+                      >
+                        <option value="300">Light</option>
+                        <option value="400">Regular</option>
+                        <option value="500">Medium</option>
+                        <option value="600">Semibold</option>
+                        <option value="700">Bold</option>
+                        <option value="800">Extra Bold</option>
+                        <option value="900">Black</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="mt-2 grid grid-cols-3 gap-1">
+                    {(['left', 'center', 'right'] as const).map((align) => (
+                      <button
+                        key={align}
+                        type="button"
+                        onClick={() => onUpdateSelectedTextProps({ align })}
+                        aria-pressed={selectedTextProps.align === align}
+                        className={`rounded-md border px-2 py-1.5 text-[10px] capitalize transition-colors ${selectedTextProps.align === align ? 'border-[#5B8ED9] bg-[#263A57] text-white' : 'border-[#354052] bg-[#111720] text-[#9BAAC0] hover:text-white'}`}
+                      >{align}</button>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <div className="mt-3 rounded-lg border border-dashed border-[#3B4554] bg-[#111720] px-3 py-4 text-center text-[11px] text-[#9BA8BA]">
+                  Select a text layer to apply an installed font
+                </div>
+              )}
+            </div>
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#7E8CA1]">Installed on this PC</span>
+              <span className="text-[10px] text-[#68778B]">{filteredFonts.length} shown</span>
+            </div>
+            {filteredFonts.length === 0 ? (
+              <p className="py-5 text-center text-xs text-[#7E8796]">No matching fonts.</p>
+            ) : (
+              <div className="grid grid-cols-1 gap-1.5">
+                {filteredFonts.map((font) => {
+                  const active = selectedTextProps?.fontFamily === font;
+                  return (
+                    <button
+                      key={font}
+                      type="button"
+                      disabled={!selectedTextProps}
+                      onClick={() => onUpdateSelectedTextProps({ fontFamily: font })}
+                      aria-pressed={active}
+                      title={font}
+                      className={`flex min-w-0 items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${active ? 'border-[#5B8ED9]/80 bg-[#20314A]' : 'border-[#2B3340] bg-[#151A22] hover:border-[#536783] hover:bg-[#1C2430]'}`}
+                    >
+                      <span className="truncate text-xs text-[#DCE4F0]" style={{ fontFamily: font }}>{font}</span>
+                      <span className="shrink-0 text-lg leading-none text-[#A9B8D0]" style={{ fontFamily: font }}>Aa</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {activeTab === 'effects' && (
           <div className="space-y-1.5">
@@ -597,7 +751,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-[#E6E8EC]">{fx.name}</div>
                     <div className="text-[11px] text-[#7E8594] truncate">{fx.category} · {fx.description}</div>
-                    <div className="text-[10px] text-[#60A5FA] mt-1">Live canvas preview · Click to apply</div>
+                    
                   </div>
                   <Plus className="w-3.5 h-3.5 text-[#A78BFA] shrink-0 mt-0.5" />
                 </button>

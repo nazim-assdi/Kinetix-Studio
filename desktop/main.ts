@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { access, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createWriteStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { Writable } from 'node:stream';
@@ -93,6 +94,45 @@ function writePipeChunk(stream: Writable, bytes: ArrayBuffer): Promise<void> {
 const DESKTOP_SERVER_PORT = 49327;
 
 const encryptedGeminiKeyPath = () => path.join(app.getPath('userData'), 'gemini-api-key.bin');
+
+const execFileAsync = promisify(execFile);
+const DEFAULT_SYSTEM_FONTS = [
+  'Arial', 'Arial Black', 'Calibri', 'Cambria', 'Cascadia Code',
+  'Consolas', 'Courier New', 'Georgia', 'Segoe UI', 'Tahoma',
+  'Times New Roman', 'Trebuchet MS', 'Verdana',
+];
+
+ipcMain.handle('kinetix:list-system-fonts', async () => {
+  try {
+    let output = '';
+    if (process.platform === 'win32') {
+      const script = "Add-Type -AssemblyName System.Drawing; $families = [System.Drawing.FontFamily]::Families | ForEach-Object { $_.Name }; ConvertTo-Json -InputObject @($families) -Compress";
+      const result = await execFileAsync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script,
+      ], { windowsHide: true, timeout: 15000, maxBuffer: 2 * 1024 * 1024 });
+      output = String(result.stdout ?? '').trim();
+      const parsed: unknown = JSON.parse(output);
+      const entries = Array.isArray(parsed) ? parsed : [parsed];
+      const fonts = [...new Set(entries.filter((item): item is string =>
+        typeof item === 'string' && item.trim().length > 0
+      ).map((item) => item.trim()))].sort((a, b) => a.localeCompare(b));
+      return fonts.length ? fonts : DEFAULT_SYSTEM_FONTS;
+    }
+
+    const result = await execFileAsync('fc-list', ['--format', '%{family}\\n'], {
+      timeout: 15000, maxBuffer: 2 * 1024 * 1024,
+    });
+    output = String(result.stdout ?? '');
+    const fonts = [...new Set(output.split(/\r?\n/).flatMap((line) =>
+      line.split(',').map((family) => family.trim()).filter(Boolean)
+    ))].sort((a, b) => a.localeCompare(b));
+    return fonts.length ? fonts : DEFAULT_SYSTEM_FONTS;
+  } catch (error) {
+    console.warn('Could not enumerate installed system fonts:', error);
+    return DEFAULT_SYSTEM_FONTS;
+  }
+});
+
 
 ipcMain.handle('kinetix:has-gemini-key', async () => {
   if (process.env.GEMINI_API_KEY?.trim()) return true;

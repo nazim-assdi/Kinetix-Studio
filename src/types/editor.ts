@@ -52,6 +52,7 @@ export type ToolMode = 'select' | 'razor' | 'pen' | 'pin' | 'mask' | 'text' | 's
 
 export type LeftDockTab =
   | 'bin'
+  | 'fonts'
   | 'effects'
   | 'packs'
   | 'sfx'

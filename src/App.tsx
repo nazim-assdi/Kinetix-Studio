@@ -24,6 +24,7 @@ import {
   TrackMatteMode,
   WorkAreaRange,
   WorkspacePreset,
+  TextLayerProps,
 } from './types/editor';
 import {
   INITIAL_ASSETS,
@@ -1198,6 +1199,18 @@ export default function App() {
     });
   };
 
+  const handleRemoveAsset = useCallback((assetId: string) => {
+    const asset = assets.find((item) => item.id === assetId);
+    if (!asset) return;
+    const usedOnTimeline = clips.some((clip) => clip.assetId === assetId);
+    setAssets((previous) => previous.filter((item) => item.id !== assetId));
+    if (!usedOnTimeline && asset.src?.startsWith('blob:')) {
+      URL.revokeObjectURL(asset.src);
+    }
+    setSaveBadgeText(usedOnTimeline ? 'Removed from Project Bin · timeline media retained' : 'Media removed from project');
+    window.setTimeout(() => setSaveBadgeText(null), 2200);
+  }, [assets, clips]);
+
   const updateClipById = useCallback(
     (
       clipId: string,
@@ -1258,9 +1271,13 @@ export default function App() {
       const next = clips.filter((clip) => !deletableIds.has(clip.id));
       if (next.length === clips.length) return;
       commitHistory(tracks, next);
-      if (selectedClipId && deletableIds.has(selectedClipId)) setSelectedClipId(next[0]?.id ?? null);
+      const remainingSelection = selectedClipIds.filter((id) => !deletableIds.has(id));
+      setSelectedClipIds(remainingSelection);
+      if (selectedClipId && deletableIds.has(selectedClipId)) {
+        setSelectedClipId(remainingSelection[remainingSelection.length - 1] ?? next[0]?.id ?? null);
+      }
     },
-    [clips, tracks, selectedClipId, commitHistory]
+    [clips, tracks, selectedClipId, selectedClipIds, commitHistory]
   );
 
   const handleSetClipsSpeed = useCallback(
@@ -1302,6 +1319,7 @@ export default function App() {
       const nextClips = clips.filter((c) => c.id !== clipId);
       commitHistory(tracks, nextClips);
       if (selectedClipId === clipId) setSelectedClipId(null);
+      setSelectedClipIds((previous) => previous.filter((id) => id !== clipId));
     },
     [clips, tracks, selectedClipId, commitHistory]
   );
@@ -2675,7 +2693,16 @@ export default function App() {
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && e.shiftKey) {
         if (selectedClipId) handleRippleDeleteClip(selectedClipId);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selectedClipId) handleDeleteClip(selectedClipId);
+        const selectedIds = selectedClipIds.length > 0
+          ? selectedClipIds
+          : selectedClipId ? [selectedClipId] : [];
+        if (selectedIds.length > 1) {
+          e.preventDefault();
+          handleDeleteClips(selectedIds);
+        } else if (selectedIds.length === 1) {
+          e.preventDefault();
+          handleDeleteClip(selectedIds[0]);
+        }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         if (selectedClipId) handleDuplicateClip(selectedClipId);
@@ -2693,6 +2720,8 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     selectedClipId,
+    selectedClipIds,
+    handleDeleteClips,
     handleDeleteClip,
     handleRippleDeleteClip,
     handleDuplicateClip,
@@ -2794,6 +2823,13 @@ export default function App() {
               activeTab={leftTab}
               onChangeTab={setLeftTab}
               onImportFiles={handleImportFiles}
+              onRemoveAsset={handleRemoveAsset}
+              onUpdateSelectedTextProps={(patch: Partial<TextLayerProps>) => {
+                if (!selectedClip) return;
+                updateClipById(selectedClip.id, (clip) => clip.textProps
+                  ? { ...clip, textProps: { ...clip.textProps, ...patch } }
+                  : clip, true);
+              }}
               onAddAssetToTimeline={(asset) => insertAssetToTimeline(asset)}
               onApplyEffectToSelected={(fxType) => {
                 const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
@@ -3091,6 +3127,7 @@ export default function App() {
                 onTogglePlay={() => setIsPlaying((p) => !p)} onSeek={handleSeek}
                 onStepFrame={handleStepFrame} onToggleLoop={() => setLoopEnabled((l) => !l)}
                 onSelectClip={setSelectedClipId} onMoveClipCanvas={handleMoveClipCanvas}
+                onSetClip3D={(clipId, enabled) => updateClipById(clipId, (clip) => ({ ...clip, is3D: enabled }), true)}
                 onSetAnchorCanvas={handleSetAnchorCanvas} onTransformClipCanvas={handleUpdateClipTransform}
                 onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
                 onCreatePathClip={handleCreatePathClip}
@@ -3166,7 +3203,7 @@ export default function App() {
 </main>
       <footer
         aria-label="Application footer"
-        className="h-6 shrink-0 flex items-center justify-center border-t border-[#252A33] bg-[#14161A] text-[10px] tracking-[0.08em] text-[#8D95A3] select-none"
+        className="relative h-7 shrink-0 flex items-center justify-center border-t border-[#344052] bg-gradient-to-r from-[#11151B] via-[#1A2029] to-[#11151B] text-[10px] tracking-[0.12em] text-[#A6B2C4] shadow-[0_-5px_18px_rgba(0,0,0,0.18)] select-none"
       >
         <span>Developer: <strong className="font-semibold text-[#C7CBD3]">NTech</strong></span>
       </footer>

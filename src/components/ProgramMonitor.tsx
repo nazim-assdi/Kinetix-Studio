@@ -109,6 +109,7 @@ interface ProgramMonitorProps {
   onToggleLoop: () => void;
   onSelectClip: (clipId: string | null) => void;
   onMoveClipCanvas: (clipId: string, x: number, y: number, z?: number) => void;
+  onSetClip3D: (clipId: string, enabled: boolean) => void;
   onSetAnchorCanvas: (clipId: string, anchorX: number, anchorY: number) => void;
   onTransformClipCanvas: (clipId: string, patch: { scale?: number; rotation?: number; rotationX?: number; rotationY?: number }) => void;
   onResizeShapeCanvas: (clipId: string, width: number, height: number) => void;
@@ -247,6 +248,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onToggleLoop,
   onSelectClip,
   onMoveClipCanvas,
+  onSetClip3D,
   onSetAnchorCanvas,
   onTransformClipCanvas,
   onResizeShapeCanvas,
@@ -326,8 +328,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
   type CanvasDrag =
     | { mode: 'orbit'; startClientX: number; startClientY: number; origYaw: number; origPitch: number; origPanX: number; origPanY: number; panMode: boolean }
-    | { mode: 'move-camera' | 'move-ortho-object'; clipId: string; startClientX: number; startClientY: number; origX: number; origY: number; origZ: number; angle: Exclude<ViewportCameraAngle, 'active' | 'orbit'> }
-    | { mode: 'rotate-ortho-object'; clipId: string; startClientX: number; startClientY: number; origRotation: number; origRotationX: number; origRotationY: number; angle: Exclude<ViewportCameraAngle, 'active' | 'orbit'> }
+    | { mode: 'move-camera' | 'move-ortho-object'; clipId: string; startClientX: number; startClientY: number; origX: number; origY: number; origZ: number; angle: Exclude<ViewportCameraAngle, 'active'>; promoteTo3D?: boolean }
+    | { mode: 'rotate-ortho-object'; clipId: string; startClientX: number; startClientY: number; origRotation: number; origRotationX: number; origRotationY: number; angle: Exclude<ViewportCameraAngle, 'active'>; promoteTo3D?: boolean }
     | { mode: 'move'; clipId: string; startClientX: number; startClientY: number; origX: number; origY: number }
     | { mode: 'resize-shape'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'resize-text'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; origScale: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
@@ -344,11 +346,43 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   ) => {
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height);
     if (angle === 'orbit') {
-      dragRef.current = {
-        mode: 'orbit', startClientX: e.clientX, startClientY: e.clientY,
-        origYaw: orbitView.yaw, origPitch: orbitView.pitch,
-        origPanX: orbitView.panX, origPanY: orbitView.panY, panMode: e.shiftKey,
-      };
+      const selected = e.altKey ? clips.find((clip) =>
+        clip.id === selectedClipId &&
+        playheadTime >= clip.start &&
+        playheadTime <= clip.start + clip.duration
+      ) : null;
+      const selectedTrack = selected ? tracks.find((track) => track.id === selected.trackId) : null;
+      if (selected && selected.kind !== 'audio' && !selectedTrack?.locked) {
+        const promoteTo3D = !selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light';
+        const transform = evaluateClipTransform(selected, playheadTime);
+        dragRef.current = e.shiftKey ? {
+          mode: 'rotate-ortho-object',
+          clipId: selected.id,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origRotation: transform.rotation,
+          origRotationX: transform.rotationX,
+          origRotationY: transform.rotationY,
+          angle: 'orbit',
+          promoteTo3D,
+        } : {
+          mode: 'move-ortho-object',
+          clipId: selected.id,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          origX: transform.x,
+          origY: transform.y,
+          origZ: transform.z,
+          angle: 'orbit',
+          promoteTo3D,
+        };
+      } else {
+        dragRef.current = {
+          mode: 'orbit', startClientX: e.clientX, startClientY: e.clientY,
+          origYaw: orbitView.yaw, origPitch: orbitView.pitch,
+          origPanX: orbitView.panX, origPanY: orbitView.panY, panMode: e.shiftKey,
+        };
+      }
       canvas.setPointerCapture(e.pointerId);
       e.stopPropagation();
       return;
@@ -360,7 +394,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         playheadTime <= clip.start + clip.duration
       );
       const selectedTrack = selected ? tracks.find((track) => track.id === selected.trackId) : null;
-      if (!selected || !selected.is3D || selectedTrack?.locked) return;
+      if (!selected || selected.kind === 'audio' || selectedTrack?.locked) return;
+      const promoteTo3D = !selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light';
       const transform = evaluateClipTransform(selected, playheadTime);
       dragRef.current = e.altKey ? {
         mode: 'rotate-ortho-object',
@@ -371,6 +406,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         origRotationX: transform.rotationX,
         origRotationY: transform.rotationY,
         angle,
+        promoteTo3D,
       } : {
         mode: selected.kind === 'camera' ? 'move-camera' : 'move-ortho-object',
         clipId: selected.id,
@@ -380,6 +416,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         origY: transform.y,
         origZ: transform.z,
         angle,
+        promoteTo3D,
       };
       canvas.setPointerCapture(e.pointerId);
       e.stopPropagation();
@@ -773,6 +810,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }
     const drag = dragRef.current;
     if (!drag) return;
+    if ('promoteTo3D' in drag && drag.promoteTo3D) {
+      onSetClip3D(drag.clipId, true);
+      drag.promoteTo3D = false;
+    }
     if (drag.mode === 'orbit') {
       const dx = e.clientX - drag.startClientX;
       const dy = e.clientY - drag.startClientY;
@@ -793,7 +834,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       let x = drag.origX, y = drag.origY, z = drag.origZ;
       if (drag.angle === 'top') { x += dx; z += dy; }
       else if (drag.angle === 'front') { x += dx; y += dy; }
-      else { z += dx; y += dy; }
+      else if (drag.angle === 'right') { z += dx; y += dy; }
+      else { x += dx; if (e.shiftKey) z += dy; else y += dy; }
       onMoveClipCanvas(drag.clipId, Math.round(x), Math.round(y), Math.round(z));
       return;
     }
@@ -802,7 +844,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const dy = (e.clientY - drag.startClientY) * scaleY;
       const amountX = dx * 0.35;
       const amountY = dy * 0.35;
-      if (drag.angle === 'top') {
+      if (drag.angle === 'orbit') {
+        onTransformClipCanvas(drag.clipId, {
+          rotationY: drag.origRotationY + amountX,
+          rotationX: drag.origRotationX + amountY,
+        });
+      } else if (drag.angle === 'top') {
         onTransformClipCanvas(drag.clipId, {
           rotationY: drag.origRotationY + amountX,
           rotation: drag.origRotation + amountY,
@@ -1128,7 +1175,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <button
               type="button"
               onClick={() => onChangeViewLayout('4-views')}
-              title="4 Views Quad (Active Camera + Top + Front + Right)"
+              title="Quad View · Active Camera + Top + Front + Right"
               aria-label="4 Views Quad"
               aria-pressed={viewLayout === '4-views'}
               className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
@@ -1138,7 +1185,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               }`}
             >
               <LayoutGrid className="w-3 h-3" />
-              <span>4</span>
+              <span className="hidden xl:inline">Quad</span>
             </button>
           </div>
 
@@ -1340,7 +1387,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               )}
               {selectedClipId && angle !== 'active' && angle !== 'orbit' && (
                 <div className="pointer-events-none absolute bottom-2 right-2 z-20 rounded bg-[#111215]/85 border border-[#303744] px-2 py-1 text-[9px] text-[#9BA1AD]">
-                  Drag: Move · Alt + Drag: Rotate
+                  Move · Alt rotate
                 </div>
               )}
               <div
