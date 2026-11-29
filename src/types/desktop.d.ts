@@ -19,6 +19,7 @@ declare global {
         duration: number; size: number; src: string;
       }>;
       cancelNativeRender: (renderId: string) => Promise<boolean>;
+      revealRenderedMedia: (renderId: string) => Promise<boolean>;
     };
   }
 }
