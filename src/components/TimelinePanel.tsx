@@ -343,9 +343,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const startY = event.clientY;
     const startTime = keyframe.time;
     const startValue = keyframe.value;
+    const volumeGraphHeight = Math.max(16, Math.round((track?.height ?? 56) * verticalZoom / 100) - 30);
     const unitsPerPixel =
+      prop === 'volume' ? 200 / volumeGraphHeight :
       prop === 'rotation' || prop === 'rotationX' || prop === 'rotationY' ? 2 :
-      prop === 'scale' || prop === 'opacity' || prop === 'volume' ? 1 : 2;
+      prop === 'scale' || prop === 'opacity' ? 1 : 2;
 
     const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
