@@ -16,6 +16,58 @@ interface DaVinciColorPanelProps {
   onUpdateColorGrade: (clipId: string, grade: ColorWheelGrade) => void;
 }
 
+
+function clampColorUnit(value: number): number {
+  return Math.max(0, Math.min(255, Math.round(value)));
+}
+
+function wheelChannelToHex(channel: ColorWheelChannel): string {
+  const toHex = (value: number) => clampColorUnit((Math.max(-1, Math.min(1, value)) + 1) * 127.5).toString(16).padStart(2, '0');
+  return `#${toHex(channel.r)}${toHex(channel.g)}${toHex(channel.b)}`;
+}
+
+function hexToWheelChannel(hex: string): ColorWheelChannel {
+  const value = hex.replace('#', '');
+  const red = parseInt(value.slice(0, 2), 16);
+  const green = parseInt(value.slice(2, 4), 16);
+  const blue = parseInt(value.slice(4, 6), 16);
+  return {
+    r: Number(((red - 127.5) / 127.5).toFixed(3)),
+    g: Number(((green - 127.5) / 127.5).toFixed(3)),
+    b: Number(((blue - 127.5) / 127.5).toFixed(3)),
+    luma: 0,
+  };
+}
+
+function hexToHue(hex: string): number {
+  const value = hex.replace('#', '');
+  const r = parseInt(value.slice(0, 2), 16) / 255;
+  const g = parseInt(value.slice(2, 4), 16) / 255;
+  const b = parseInt(value.slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  if (delta === 0) return 0;
+  let hue = 0;
+  if (max === r) hue = ((g - b) / delta) % 6;
+  else if (max === g) hue = (b - r) / delta + 2;
+  else hue = (r - g) / delta + 4;
+  return Math.round((hue * 60 + 360) % 360);
+}
+
+function hueToHex(hue: number): string {
+  const h = ((hue % 360) + 360) % 360;
+  const chroma = 1;
+  const x = chroma * (1 - Math.abs((h / 60) % 2 - 1));
+  const [r, g, b] = h < 60 ? [chroma, x, 0]
+    : h < 120 ? [x, chroma, 0]
+    : h < 180 ? [0, chroma, x]
+    : h < 240 ? [0, x, chroma]
+    : h < 300 ? [x, 0, chroma]
+    : [chroma, 0, x];
+  return `#${[r, g, b].map((channel) => clampColorUnit(channel * 255).toString(16).padStart(2, '0')).join('')}`;
+}
+
 interface ColorWheelControlProps {
   label: string;
   channel: ColorWheelChannel;
@@ -60,14 +112,25 @@ const ColorWheelControl: React.FC<ColorWheelControlProps> = ({
     <div className="flex flex-col items-center gap-1.5 bg-[#14161A] border border-[#262B34] rounded p-2">
       <div className="w-full flex items-center justify-between text-[10px]">
         <span className="font-semibold text-[#E6E8EC]">{label}</span>
-        <button
+        <div className="flex items-center gap-1">
+          <label title={`Choose an exact ${label.toLowerCase()} tint color`} className="relative h-5 w-6 overflow-hidden rounded border border-[#4B5563] cursor-pointer">
+            <input
+              type="color"
+              aria-label={`Choose ${label} color`}
+              value={wheelChannelToHex(channel)}
+              onChange={(event) => onChange({ ...channel, ...hexToWheelChannel(event.target.value), luma: channel.luma })}
+              className="absolute -inset-2 h-9 w-10 cursor-pointer border-0 bg-transparent p-0"
+            />
+          </label>
+          <button
           type="button"
           onClick={() => onChange({ r: 0, g: 0, b: 0, luma: 0 })}
           title={`Reset ${label}`}
           className="text-[#7E8594] hover:text-white"
         >
           <RotateCcw className="w-2.5 h-2.5" />
-        </button>
+          </button>
+        </div>
       </div>
 
       <div
@@ -217,7 +280,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   const curveSignature = (['master', 'red', 'green', 'blue'] as const)
     .map((channel) => `${rgbCurves[channel].shadows},${rgbCurves[channel].midtones},${rgbCurves[channel].highlights}`)
     .join('_');
-  const gradeSig = `${selectedClip.id}_${grade.contrast}_${grade.saturation}_${grade.temp}_${grade.tint}_${grade.lift.luma}_${grade.gamma.luma}_${grade.gain.luma}_${grade.offset?.luma ?? 0}_${grade.exposureStops ?? 0}_${grade.hue ?? 0}_${grade.vibrance ?? 0}_${grade.colorBoost ?? 0}_${grade.midtoneDetail ?? 0}_${grade.shadows ?? 0}_${grade.highlights ?? 0}_${grade.blacks ?? 0}_${grade.whites ?? 0}_${grade.dehaze ?? 0}_${grade.clarity ?? 0}_${grade.sharpenAmount ?? 0}_${grade.curveBlacks ?? 0}_${grade.curveMidtones ?? 0}_${grade.curveWhites ?? 0}_${grade.vignetteAmount ?? 0}_${secondary.enabled}_${secondary.hueCenter}_${secondary.hueWidth}_${secondary.hueShift}_${secondary.saturation}_${secondary.luminance}_${curveSignature}_${grade.lut}`;
+  const gradeSig = `${selectedClip.id}_${grade.contrast}_${grade.saturation}_${grade.temp}_${grade.tint}_${grade.lift.r},${grade.lift.g},${grade.lift.b}_${grade.gamma.r},${grade.gamma.g},${grade.gamma.b}_${grade.gain.r},${grade.gain.g},${grade.gain.b}_${grade.offset?.r ?? 0},${grade.offset?.g ?? 0},${grade.offset?.b ?? 0}_${grade.lift.luma}_${grade.gamma.luma}_${grade.gain.luma}_${grade.offset?.luma ?? 0}_${grade.exposureStops ?? 0}_${grade.hue ?? 0}_${grade.vibrance ?? 0}_${grade.colorBoost ?? 0}_${grade.midtoneDetail ?? 0}_${grade.shadows ?? 0}_${grade.highlights ?? 0}_${grade.blacks ?? 0}_${grade.whites ?? 0}_${grade.dehaze ?? 0}_${grade.clarity ?? 0}_${grade.sharpenAmount ?? 0}_${grade.curveBlacks ?? 0}_${grade.curveMidtones ?? 0}_${grade.curveWhites ?? 0}_${grade.vignetteAmount ?? 0}_${secondary.enabled}_${secondary.hueCenter}_${secondary.hueWidth}_${secondary.hueShift}_${secondary.saturation}_${secondary.luminance}_${curveSignature}_${grade.lut}`;
   const importCubeLut = async (file: File) => {
     try {
       const parsed = parseCubeLut(await file.text(), file.name);
@@ -459,6 +522,23 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
             />
           </label>
           <div className="h-2 overflow-hidden rounded-full bg-gradient-to-r from-red-500 via-yellow-400 via-green-500 via-cyan-400 via-blue-500 via-purple-500 to-red-500" />
+          <div className="flex items-center justify-between gap-2 rounded border border-[#2B303A] bg-[#0E1013] px-2 py-1.5">
+            <div className="min-w-0">
+              <div className="text-[10px] font-medium text-[#C8CDD6]">Pick a key color</div>
+              <div className="text-[9px] text-[#7E8796]">Set the HSL qualifier hue from any color</div>
+            </div>
+            <label className="relative h-7 w-9 shrink-0 overflow-hidden rounded border border-[#596273] cursor-pointer">
+              <input
+                type="color"
+                aria-label="Pick HSL qualifier color"
+                value={hueToHex(secondary.hueCenter)}
+                onChange={(event) => patchGrade({
+                  hslSecondary: { ...secondary, enabled: true, hueCenter: hexToHue(event.target.value) },
+                })}
+                className="absolute -inset-2 h-11 w-12 cursor-pointer border-0 bg-transparent p-0"
+              />
+            </label>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             {([
               ['Hue Center', 'hueCenter', 0, 360],
