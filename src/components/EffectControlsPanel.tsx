@@ -1759,11 +1759,11 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <span className="text-xs font-semibold text-[#E6E8EC]">
                 Applied Effects ({selectedClip.effects.length})
               </span>
-              <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} effects · 3 plug-in suites</span>
+              <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} effects · {new Set(EFFECT_LIBRARY.map((effect) => effect.pluginId).filter(Boolean)).size} plug-in suites</span>
             </div>
             <input
               type="search"
-              aria-label="Search native effects"
+              aria-label="Search effects"
               placeholder="Search effects, categories or tools…"
               value={effectSearch}
               onChange={(event) => setEffectSearch(event.target.value)}
