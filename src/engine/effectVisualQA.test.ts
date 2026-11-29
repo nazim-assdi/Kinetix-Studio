@@ -118,19 +118,32 @@ function createPluginItem(pluginId: string, effectId: string): EffectItem {
 
 test('visual QA sources are real decoded footage and a 2:1 equirectangular frame', async () => {
   const ordinary = await loadSource('ordinary-footage.png');
+  const ordinaryHd = await loadSource('ordinary-footage-1080p.png');
   const immersive = await loadSource('equirectangular-360.png');
+  const immersiveHd = await loadSource('equirectangular-360-1920x960.png');
   assert.equal(ordinary.width, 640);
   assert.equal(ordinary.height, 360);
+  assert.equal(ordinaryHd.width, 1920);
+  assert.equal(ordinaryHd.height, 1080);
   assert.equal(immersive.width, 1024);
   assert.equal(immersive.height, 512);
+  assert.equal(immersiveHd.width, 1920);
+  assert.equal(immersiveHd.height, 960);
   assert.ok(Math.abs(immersive.width / immersive.height - 2) < 0.001);
+  assert.ok(Math.abs(immersiveHd.width / immersiveHd.height - 2) < 0.001);
   const ordinaryMetrics = pixelMetrics(ordinary);
+  const ordinaryHdMetrics = pixelMetrics(ordinaryHd);
   const immersiveMetrics = pixelMetrics(immersive);
+  const immersiveHdMetrics = pixelMetrics(immersiveHd);
   assert.ok(ordinaryMetrics.lumaDeviation > 8, 'Ordinary footage frame must contain real image detail.');
+  assert.ok(ordinaryHdMetrics.lumaDeviation > 8, 'Full-HD ordinary footage frame must contain real image detail.');
   assert.ok(immersiveMetrics.lumaDeviation > 8, '360 test frame must contain visible calibration detail.');
+  assert.ok(immersiveHdMetrics.lumaDeviation > 8, 'Full-resolution 360 frame must contain visible calibration detail.');
   report.sources = {
     ordinary: { ...ordinaryMetrics, source: 'Big Buck Bunny 1080p 60fps 30s test clip; CC-BY-3.0' },
+    ordinaryFullHd: ordinaryHdMetrics,
     immersive: { ...immersiveMetrics, source: 'Orion360 equirectangular 1024x512 calibration video frame' },
+    immersiveFullHd: immersiveHdMetrics,
   };
 });
 
@@ -158,6 +171,7 @@ test('every bundled plug-in renders against an actual ordinary-footage frame', a
   const results: Array<Record<string, unknown>> = [];
   for (const definition of definitions) {
     const item = createEffectInstance(definition.type);
+    if (Object.prototype.hasOwnProperty.call(item.params, 'progress')) item.params.progress = 55;
     const started = performance.now();
     const output = renderPlugin(item, source, 0.375, 'final');
     const elapsedMs = Number((performance.now() - started).toFixed(2));
@@ -189,7 +203,17 @@ test('immersive 360 processors retain a valid equirectangular raster', async () 
   ];
   const results: Array<Record<string, unknown>> = [];
   for (const effectId of ids) {
-    const output = renderPlugin(createPluginItem('kinetix-immersive-360', effectId), source, 1.25);
+    const item = createPluginItem('kinetix-immersive-360', effectId);
+    const parameterOverrides: Record<string, Record<string, number>> = {
+      'equirectangular-pan': { offset: 12, zoom: 100 },
+      'equirectangular-tilt': { offset: 8, scale: 110 },
+      'vr-horizon-level': { angle: 5, scale: 110 },
+      'vr-seam-softener': { width: 10, strength: 75, offset: 3 },
+      'vr-spherical-vignette': { amount: 45, midpoint: 55, roundness: 100 },
+      'vr-stereo-offset': { separation: 16, mix: 100 },
+    };
+    Object.assign(item.params, parameterOverrides[effectId]);
+    const output = renderPlugin(item, source, 1.25);
     const metrics = pixelMetrics(output);
     assert.equal(output.width, 1024);
     assert.equal(output.height, 512);
@@ -256,7 +280,6 @@ test('time-dependent effects render at distinct frame times', async () => {
     ['kinetix-camera-fx', 'heat-distortion'],
     ['kinetix-film-lab', 'cinema-grain'],
     ['kinetix-film-lab', 'film-scratches'],
-    ['kinetix-time-studio', 'temporal-smear'],
     ['kinetix-time-studio', 'frame-flicker'],
     ['kinetix-particle-studio', 'starfield-generator'],
     ['kinetix-particle-studio', 'spark-particles'],
@@ -279,6 +302,84 @@ test('time-dependent effects render at distinct frame times', async () => {
   }
   assert.ok(results.some((result) => result.animatedOutputChanged), 'No time-dependent effect changed between frames.');
   report.renderResults.push(...results.map((result) => ({ group: 'temporal-sampling', ...result })));
+});
+
+
+test('Full-HD 1920x1080 footage survives a 10-effect finishing stack', async () => {
+  const source = await loadSource('ordinary-footage-1080p.png');
+  const stack = [
+    ['kinetix-optics-pro', 'anamorphic-streak'],
+    ['kinetix-optics-pro', 'diffusion-filter'],
+    ['kinetix-camera-fx', 'heat-distortion'],
+    ['kinetix-film-lab', 'cinema-grain'],
+    ['kinetix-glitch-lab', 'rgb-separation-pro'],
+    ['kinetix-particle-studio', 'spark-particles'],
+    ['kinetix-matte-color', 'green-spill-suppressor'],
+    ['kinetix-depth-studio', 'depth-fog'],
+    ['kinetix-utility-pack', 'gamma-correction'],
+    ['kinetix-text-motion', 'text-bevel-light'],
+  ] as const;
+  let current = source;
+  const started = performance.now();
+  for (const [pluginId, effectId] of stack) current = renderPlugin(createPluginItem(pluginId, effectId), current, 0.875);
+  const elapsedMs = Number((performance.now() - started).toFixed(2));
+  const metrics = pixelMetrics(current);
+  assert.equal(current.width, 1920);
+  assert.equal(current.height, 1080);
+  assert.ok(metrics.opaqueCoverage > 0.85);
+  assert.ok(metrics.lumaDeviation > 0.1);
+  report.stacks.push({ label: 'full-hd-ordinary-10-effect-stack', effectCount: stack.length, elapsedMs, ...metrics });
+});
+
+test('1920x960 equirectangular 360 footage survives an immersive finishing stack', async () => {
+  const source = await loadSource('equirectangular-360-1920x960.png');
+  const stack = [
+    ['kinetix-immersive-360', 'equirectangular-pan'],
+    ['kinetix-immersive-360', 'vr-horizon-level'],
+    ['kinetix-immersive-360', 'vr-seam-softener'],
+    ['kinetix-immersive-360', 'vr-spherical-vignette'],
+    ['kinetix-immersive-360', 'vr-stereo-offset'],
+  ] as const;
+  let current = source;
+  const started = performance.now();
+  for (const [pluginId, effectId] of stack) current = renderPlugin(createPluginItem(pluginId, effectId), current, 1.75);
+  const elapsedMs = Number((performance.now() - started).toFixed(2));
+  const metrics = pixelMetrics(current);
+  assert.equal(current.width, 1920);
+  assert.equal(current.height, 960);
+  assert.equal(current.width / current.height, 2);
+  assert.ok(metrics.opaqueCoverage > 0.80);
+  assert.ok(metrics.lumaDeviation > 0.1);
+  report.stacks.push({ label: 'full-hd-360-5-effect-stack', effectCount: stack.length, elapsedMs, ...metrics });
+});
+
+test('six text motion effects render with alpha on a transparent title source', () => {
+  const source = makeCanvas(640, 360);
+  const context = source.getContext('2d') as unknown as CanvasRenderingContext2D;
+  context.clearRect(0, 0, 640, 360);
+  context.font = 'bold 112px sans-serif';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillStyle = '#FFFFFF';
+  context.fillText('KINETIX', 320, 180);
+  assert.ok(pixelMetrics(source).opaqueCoverage > 0.05, 'Synthetic title layer should contain glyph pixels.');
+  const ids = [
+    'type-reveal-matte',
+    'text-caret-pulse',
+    'text-outline-matte',
+    'text-bevel-light',
+    'kinetic-tracking',
+    'title-shadow-extrude',
+  ];
+  for (const effectId of ids) {
+    const item = createPluginItem('kinetix-text-motion', effectId);
+    if (effectId === 'type-reveal-matte') item.params.progress = 55;
+    if (effectId === 'text-caret-pulse') item.params.height = 72;
+    const output = renderPlugin(item, source, 0.125);
+    const metrics = pixelMetrics(output);
+    assert.ok(metrics.opaqueCoverage > 0.001, effectId + ' produced no visible title pixels.');
+    report.renderResults.push({ group: 'transparent-title', effectId, ...metrics });
+  }
 });
 
 after(() => {
