@@ -771,7 +771,7 @@ function applyPixelPostEffect(
   mediaCache: MediaCache,
   width: number,
   height: number,
-  type: 'threshold' | 'solarize' | 'emboss' | 'edges',
+  type: 'invert' | 'threshold' | 'solarize' | 'emboss' | 'edges',
   params: Record<string, number>
 ) {
   const scale = Math.min(1, 1280 / Math.max(1, width), 720 / Math.max(1, height));
@@ -795,7 +795,9 @@ function applyPixelPostEffect(
     for (let x = 0; x < sw; x++) {
       const i = (y * sw + x) * 4;
       if (source[i + 3] === 0) continue;
-      if (type === 'threshold') {
+      if (type === 'invert') {
+        data[i] = 255 - source[i]; data[i + 1] = 255 - source[i + 1]; data[i + 2] = 255 - source[i + 2];
+      } else if (type === 'threshold') {
         const level = luma(source[i], source[i + 1], source[i + 2]) >= threshold ? 255 : 0;
         data[i] = level; data[i + 1] = level; data[i + 2] = level;
       } else if (type === 'solarize') {
@@ -844,11 +846,7 @@ function applyPostOverlays(
     if (!fx.enabled) continue;
 
     if (fx.type === 'invert') {
-      ctx.save();
-      ctx.globalCompositeOperation = 'difference';
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, width, height);
-      ctx.restore();
+      applyPixelPostEffect(ctx, mediaCache, width, height, 'invert', fx.params);
     } else if (fx.type === 'mirror') {
       const snap = getScratchCanvas(mediaCache, 'mirror_snap', width, height);
       const sctx = snap.getContext('2d');
