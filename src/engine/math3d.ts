@@ -350,7 +350,7 @@ export function projectLayerThroughCamera(
 }
 
 export interface LightShading {
-  brightnessFactor: number; // 0.25 .. 1.6
+  brightnessFactor: number; // 0.25 .. 4
   tintColor: string;
   tintAlpha: number; // 0 .. 0.5
 }
@@ -375,7 +375,7 @@ export function computeLightShading(
     const props = light.lightProps;
     if (!props) continue;
     const lightWorld = resolveWorldTransform(light, allClips, globalTime);
-    const intensity = clamp(props.intensity / 100, 0, 2);
+    const intensity = clamp(props.intensity / 100, 0, 10);
 
     if (props.lightType === 'ambient') {
       totalLight += 0.65 * intensity;
@@ -419,11 +419,11 @@ export function computeLightShading(
   }
 
   return {
-    brightnessFactor: clamp(totalLight, 0.25, 1.65),
+    brightnessFactor: clamp(totalLight, 0.25, 4),
     tintColor: dominantTint,
     tintAlpha: dominantTint.toLowerCase() === '#ffffff'
       ? 0
-      : clamp(highestContribution * 0.24, 0, 0.42),
+      : clamp(highestContribution * 0.24, 0, 0.8),
   };
 }
 
