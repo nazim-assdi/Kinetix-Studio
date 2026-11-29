@@ -328,8 +328,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
   type CanvasDrag =
     | { mode: 'orbit'; startClientX: number; startClientY: number; origYaw: number; origPitch: number; origPanX: number; origPanY: number; panMode: boolean }
-    | { mode: 'move-camera' | 'move-ortho-object'; clipId: string; startClientX: number; startClientY: number; origX: number; origY: number; origZ: number; angle: Exclude<ViewportCameraAngle, 'active'> }
-    | { mode: 'rotate-ortho-object'; clipId: string; startClientX: number; startClientY: number; origRotation: number; origRotationX: number; origRotationY: number; angle: Exclude<ViewportCameraAngle, 'active'> }
+    | { mode: 'move-camera' | 'move-ortho-object'; clipId: string; startClientX: number; startClientY: number; origX: number; origY: number; origZ: number; angle: Exclude<ViewportCameraAngle, 'active'>; promoteTo3D?: boolean }
+    | { mode: 'rotate-ortho-object'; clipId: string; startClientX: number; startClientY: number; origRotation: number; origRotationX: number; origRotationY: number; angle: Exclude<ViewportCameraAngle, 'active'>; promoteTo3D?: boolean }
     | { mode: 'move'; clipId: string; startClientX: number; startClientY: number; origX: number; origY: number }
     | { mode: 'resize-shape'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'resize-text'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; origScale: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
@@ -353,9 +353,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       ) : null;
       const selectedTrack = selected ? tracks.find((track) => track.id === selected.trackId) : null;
       if (selected && selected.kind !== 'audio' && !selectedTrack?.locked) {
-        if (!selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light') {
-          onSetClip3D(selected.id, true);
-        }
+        const promoteTo3D = !selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light';
         const transform = evaluateClipTransform(selected, playheadTime);
         dragRef.current = e.shiftKey ? {
           mode: 'rotate-ortho-object',
@@ -366,6 +364,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           origRotationX: transform.rotationX,
           origRotationY: transform.rotationY,
           angle: 'orbit',
+          promoteTo3D,
         } : {
           mode: 'move-ortho-object',
           clipId: selected.id,
@@ -375,6 +374,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           origY: transform.y,
           origZ: transform.z,
           angle: 'orbit',
+          promoteTo3D,
         };
       } else {
         dragRef.current = {
@@ -395,9 +395,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       );
       const selectedTrack = selected ? tracks.find((track) => track.id === selected.trackId) : null;
       if (!selected || selected.kind === 'audio' || selectedTrack?.locked) return;
-      if (!selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light') {
-        onSetClip3D(selected.id, true);
-      }
+      const promoteTo3D = !selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light';
       const transform = evaluateClipTransform(selected, playheadTime);
       dragRef.current = e.altKey ? {
         mode: 'rotate-ortho-object',
@@ -408,6 +406,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         origRotationX: transform.rotationX,
         origRotationY: transform.rotationY,
         angle,
+        promoteTo3D,
       } : {
         mode: selected.kind === 'camera' ? 'move-camera' : 'move-ortho-object',
         clipId: selected.id,
@@ -417,6 +416,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         origY: transform.y,
         origZ: transform.z,
         angle,
+        promoteTo3D,
       };
       canvas.setPointerCapture(e.pointerId);
       e.stopPropagation();
@@ -810,6 +810,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }
     const drag = dragRef.current;
     if (!drag) return;
+    if ('promoteTo3D' in drag && drag.promoteTo3D) {
+      onSetClip3D(drag.clipId, true);
+      drag.promoteTo3D = false;
+    }
     if (drag.mode === 'orbit') {
       const dx = e.clientX - drag.startClientX;
       const dy = e.clientY - drag.startClientY;
