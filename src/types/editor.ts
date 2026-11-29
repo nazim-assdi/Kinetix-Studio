@@ -618,7 +618,11 @@ export interface EffectDefinition {
     | 'Noise & Grain'
     | 'Simulation'
     | 'Immersive Video'
-    | 'Utility';
+    | 'Utility'
+    | '3D Channel'
+    | 'Text'
+    | 'Time'
+    | 'Transition';
   description: string;
   defaultParams: Record<string, number>;
   pluginId?: string;
