@@ -908,7 +908,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   return (
     <section
       aria-label="Composition Program Monitor"
-      className="flex-1 min-w-0 bg-[#111215] flex flex-col min-h-0"
+      className="h-full w-full flex-1 min-w-0 bg-[#111215] flex flex-col min-h-0"
     >
       {/* Monitor Header Strip with View Modes (1 / 2H / 2V / 4 Quad) */}
       <div className="h-9 shrink-0 px-3 bg-[#16181D] border-b border-[#2B303A] flex items-center justify-between gap-2 relative z-30">

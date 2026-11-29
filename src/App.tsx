@@ -79,6 +79,72 @@ import { ExportModal } from './components/ExportModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { BezierGraphEditorModal } from './components/BezierGraphEditorModal';
 import { SequenceSetupModal } from './components/SequenceSetupModal';
+import { DockablePanelFrame, type PanelRect, type StudioPanelId } from './components/DockablePanelFrame';
+
+
+const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v1';
+type StudioPanelLayout = Record<StudioPanelId, PanelRect>;
+
+function createDefaultPanelLayout(): StudioPanelLayout {
+  const viewportWidth = typeof window === 'undefined' ? 1600 : window.innerWidth;
+  const viewportHeight = typeof window === 'undefined' ? 980 : window.innerHeight;
+  const stageHeight = Math.max(520, viewportHeight - 52);
+  const leftWidth = Math.round(Math.max(260, Math.min(340, viewportWidth * 0.22)));
+  const rightX = leftWidth + 18;
+  const rightWidth = Math.max(420, viewportWidth - rightX - 18);
+  const controlsHeight = Math.round(stageHeight * 0.34);
+  return {
+    controls: { x: 8, y: 8, w: leftWidth, h: controlsHeight },
+    project: {
+      x: 8,
+      y: controlsHeight + 16,
+      w: leftWidth,
+      h: Math.max(220, stageHeight - controlsHeight - 30),
+    },
+    preview: {
+      x: rightX,
+      y: 8,
+      w: rightWidth,
+      h: Math.round(stageHeight * 0.58),
+    },
+    timeline: {
+      x: rightX,
+      y: Math.round(stageHeight * 0.60),
+      w: rightWidth,
+      h: Math.round(stageHeight * 0.37),
+    },
+  };
+}
+
+function readPanelLayout(): StudioPanelLayout {
+  const defaults = createDefaultPanelLayout();
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(PANEL_LAYOUT_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<StudioPanelLayout>;
+    const result = { ...defaults };
+    (Object.keys(defaults) as StudioPanelId[]).forEach((id) => {
+      const rect = parsed[id];
+      if (
+        rect &&
+        [rect.x, rect.y, rect.w, rect.h].every((value) => Number.isFinite(value)) &&
+        rect.w >= 240 &&
+        rect.h >= 170
+      ) {
+        result[id] = {
+          x: Math.round(rect.x),
+          y: Math.round(rect.y),
+          w: Math.round(rect.w),
+          h: Math.round(rect.h),
+        };
+      }
+    });
+    return result;
+  } catch {
+    return defaults;
+  }
+}
 
 const AUTOSAVE_KEY = 'kinetix_studio_autosave_v1';
 
@@ -295,11 +361,26 @@ export default function App() {
   const [currentProjectName, setCurrentProjectName] = useState(initialSave?.composition.name ?? INITIAL_COMPOSITION.name);
   const [currentProjectFolder, setCurrentProjectFolder] = useState('My Projects');
 
-  // Draggable & Resizable Panel Layout State
-  const [leftWidth, setLeftWidth] = useState(320);
-  const [inspectorHeight, setInspectorHeight] = useState(300);
-  const [timelineHeight, setTimelineHeight] = useState(300);
-  const [panelsSwapped, setPanelsSwapped] = useState(false);
+  // Floating, resizable workspace panels. Geometry is remembered on this PC.
+  const [panelLayout, setPanelLayout] = useState<StudioPanelLayout>(() => readPanelLayout());
+  const [panelZOrder, setPanelZOrder] = useState<StudioPanelId[]>(['controls', 'project', 'preview', 'timeline']);
+  const focusPanel = useCallback((panelId: StudioPanelId) => {
+    setPanelZOrder((previous) => [...previous.filter((id) => id !== panelId), panelId]);
+  }, []);
+  const resetPanel = useCallback((panelId: StudioPanelId) => {
+    setPanelLayout((previous) => ({
+      ...previous,
+      [panelId]: createDefaultPanelLayout()[panelId],
+    }));
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PANEL_LAYOUT_KEY, JSON.stringify(panelLayout));
+    } catch {
+      // The workspace remains adjustable for the current session when storage is unavailable.
+    }
+  }, [panelLayout]);
 
   const mediaCache = useMemo(() => createMediaCache(), []);
   const portableMediaCacheRef = useRef(new Map<string, string>());
@@ -1407,6 +1488,25 @@ export default function App() {
     []
   );
 
+  const handleSetTimelineKeyframeAtTime = (
+    clipId: string,
+    prop: AnimatableProperty,
+    localTime: number,
+    value: number
+  ) => {
+    updateClipById(clipId, (clip) => {
+      let next = clip;
+      if (prop === 'volume' && (clip.keyframes.volume?.length ?? 0) === 0) {
+        // Seed neutral start/end handles so a first pen point creates an editable
+        // automation curve instead of changing the whole clip to one constant value.
+        next = upsertKeyframe(next, 'volume', 0, clip.volume);
+        next = upsertKeyframe(next, 'volume', clip.duration, clip.volume);
+      }
+      const safeValue = prop === 'volume' ? clamp(value, 0, 200) : value;
+      return upsertKeyframe(next, prop, clamp(localTime, 0, clip.duration), safeValue);
+    }, true);
+  };
+
   const handleToggleStopwatch = (clipId: string, prop: AnimatableProperty) => {
     updateClipById(
       clipId,
@@ -2071,37 +2171,6 @@ export default function App() {
     });
   };
 
-  const startResizeDrag = (
-    axis: 'left' | 'panelStack' | 'timeline',
-    e: React.PointerEvent<HTMLDivElement>
-  ) => {
-    e.preventDefault();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const origL = leftWidth;
-    const origInspector = inspectorHeight;
-    const origT = timelineHeight;
-
-    const onMove = (ev: PointerEvent) => {
-      if (axis === 'left') {
-        const dx = ev.clientX - startX;
-        setLeftWidth(clamp(origL + dx, 230, 480));
-      } else if (axis === 'panelStack') {
-        const dy = ev.clientY - startY;
-        setInspectorHeight(clamp(origInspector + dy, 160, 460));
-      } else {
-        const dy = startY - ev.clientY;
-        setTimelineHeight(clamp(origT + dy, 180, 460));
-      }
-    };
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
-
   // Real Server-Side AI Director Integration
   const handleRunAiPrompt = async (prompt: string) => {
     const selected = clips.find((c) => c.id === selectedClipId) ?? null;
@@ -2648,7 +2717,7 @@ export default function App() {
         onExportProjectFile={handleExportProjectFile}
         />
 
-      <main className="flex-1 flex min-h-0 overflow-hidden">
+      <main className="relative flex-1 min-h-0 overflow-hidden bg-[#101216]">
         {(() => {
           const dockNode = (
             <ProjectBinPanel
@@ -2775,8 +2844,8 @@ export default function App() {
               }
               onRunAiPrompt={handleRunAiPrompt}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
-              panelWidth={leftWidth}
-              onSwapDockPanels={() => setPanelsSwapped((s) => !s)}
+              panelWidth={panelLayout.project.w}
+              onSwapDockPanels={undefined}
             />
           );
 
@@ -2909,27 +2978,44 @@ export default function App() {
               onUpdateMask={handleUpdateMaskCanvas}
               onOpenGraphEditor={() => setGraphEditorOpen(true)}
               onDeleteClip={handleDeleteClip}
-              panelWidth={leftWidth}
-              onSwapDockPanels={() => setPanelsSwapped((s) => !s)}
+              panelWidth={panelLayout.controls.w}
+              onSwapDockPanels={undefined}
             />
           );
 
           return (
             <>
-              <div className="shrink-0 flex flex-col min-h-0 bg-[#181A1F] border-r border-[#2B303A]" style={{ width: leftWidth }}>
-                <div className="min-h-0 overflow-hidden" style={{ height: inspectorHeight }}>
-                  {panelsSwapped ? dockNode : inspectorNode}
-                </div>
-                <div role="separator" aria-orientation="horizontal" aria-label="Resize Effect Controls Height"
-                  onPointerDown={(event) => startResizeDrag('panelStack', event)}
-                  className="h-1 shrink-0 bg-[#14161A] hover:bg-[#3B82F6] cursor-row-resize transition-colors" />
-                <div className="flex-1 min-h-0 overflow-hidden">
-                  {panelsSwapped ? inspectorNode : dockNode}
-                </div>
-              </div>
-              <div role="separator" aria-orientation="vertical" aria-label="Resize Left Panel"
-                onPointerDown={(event) => startResizeDrag('left', event)}
-                className="w-1 shrink-0 bg-[#14161A] hover:bg-[#3B82F6] cursor-col-resize transition-colors" />
+              <DockablePanelFrame
+                panelId="controls"
+                title="Effect Controls"
+                rect={panelLayout.controls}
+                zIndex={20 + panelZOrder.indexOf('controls')}
+                onRectChange={(rect) => setPanelLayout((previous) => ({ ...previous, controls: rect }))}
+                onFocus={() => focusPanel('controls')}
+                onReset={() => resetPanel('controls')}
+              >
+                {inspectorNode}
+              </DockablePanelFrame>
+              <DockablePanelFrame
+                panelId="project"
+                title="Project · FX · SFX"
+                rect={panelLayout.project}
+                zIndex={20 + panelZOrder.indexOf('project')}
+                onRectChange={(rect) => setPanelLayout((previous) => ({ ...previous, project: rect }))}
+                onFocus={() => focusPanel('project')}
+                onReset={() => resetPanel('project')}
+              >
+                {dockNode}
+              </DockablePanelFrame>
+              <DockablePanelFrame
+                panelId="preview"
+                title="Preview Monitor"
+                rect={panelLayout.preview}
+                zIndex={20 + panelZOrder.indexOf('preview')}
+                onRectChange={(rect) => setPanelLayout((previous) => ({ ...previous, preview: rect }))}
+                onFocus={() => focusPanel('preview')}
+                onReset={() => resetPanel('preview')}
+              >
               <ProgramMonitor
                 composition={composition} tracks={tracks} clips={clips} playheadTime={playheadTime}
                 isPlaying={isPlaying} loopEnabled={loopEnabled} selectedClipId={selectedClipId}
@@ -2943,72 +3029,76 @@ export default function App() {
                 onCreatePathClip={handleCreatePathClip}
                 onUpdateComposition={(patch) => setComposition((prev) => ({ ...prev, ...patch }))}
               />
+              </DockablePanelFrame>
             </>
           );
         })()}
-      </main>
-
-      <div
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Resize Timeline Height"
-        onPointerDown={(e) => startResizeDrag('timeline', e)}
-        className="h-1 shrink-0 bg-[#14161A] hover:bg-[#3B82F6] cursor-row-resize transition-colors"
+            <DockablePanelFrame
+        panelId="timeline"
+        title="Timeline · Audio Gain / Keyframes"
+        rect={panelLayout.timeline}
+        zIndex={20 + panelZOrder.indexOf('timeline')}
+        onRectChange={(rect) => setPanelLayout((previous) => ({ ...previous, timeline: rect }))}
+        onFocus={() => focusPanel('timeline')}
+        onReset={() => resetPanel('timeline')}
+      >
+        <TimelinePanel
+          composition={composition}
+          tracks={tracks}
+          clips={clips}
+          playheadTime={playheadTime}
+          selectedClipId={selectedClipId}
+          tool={tool}
+          snapEnabled={snapEnabled}
+          markers={markers}
+          workArea={workArea}
+          onAddMarker={handleAddMarker}
+          onRemoveMarker={(id) =>
+            setMarkers((prev) => prev.filter((m) => m.id !== id))
+          }
+          onSetWorkArea={handleSetWorkArea}
+          onToggleWorkArea={() =>
+            setWorkArea((w) => ({ ...w, enabled: !w.enabled }))
+          }
+          onSeek={handleSeek}
+          onSelectClip={setSelectedClipId}
+          onSelectionChange={setSelectedClipIds}
+          onMoveClip={handleMoveClip}
+          onMoveClips={handleMoveClips}
+          onDeleteClips={handleDeleteClips}
+          onSetClipSpeed={handleSetClipsSpeed}
+          onTrimClip={handleTrimClip}
+          onSplitClip={handleSplitClip}
+          onRippleDeleteClip={handleRippleDeleteClip}
+          onToggleTrackFlag={handleToggleTrackFlag}
+          onAddTrack={handleAddTrack}
+          onDropAssetOnTrack={(assetId, trackId, time) => {
+            const asset = assets.find((a) => a.id === assetId);
+            if (asset) insertAssetToTimeline(asset, trackId, time);
+          }}
+          onDropEffect={(clipId, effectType) => handleAddEffect(clipId, effectType)}
+          onDropEffectToSelection={handleAddEffectToClips}
+          onDropPreset={(clipId, item) => handleApplyCatalogPreset(item, clipId)}
+          onDropPresetToSelection={handleApplyCatalogPresetToClips}
+          onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
+          onMoveKeyframe={handleMoveKeyframe}
+          onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
+          onUpdateTrackAudio={handleUpdateTrackAudio}
+          onDeleteKeyframe={handleDeleteKeyframe}
+          onAddVoiceover={handleAddVoiceoverFile}
+          onUpdateKeyframeEasing={(clipId, prop, kfId, easing: EasingType) =>
+            updateClipById(
+              clipId,
+              (c) => updateKeyframeEasing(c, prop, kfId, easing),
+              true
+            )
+          }
+          panelHeight={Math.max(140, panelLayout.timeline.h - 28)}
       />
+      </DockablePanelFrame>
+</main>
 
-      <TimelinePanel
-        composition={composition}
-        tracks={tracks}
-        clips={clips}
-        playheadTime={playheadTime}
-        selectedClipId={selectedClipId}
-        tool={tool}
-        snapEnabled={snapEnabled}
-        markers={markers}
-        workArea={workArea}
-        onAddMarker={handleAddMarker}
-        onRemoveMarker={(id) =>
-          setMarkers((prev) => prev.filter((m) => m.id !== id))
-        }
-        onSetWorkArea={handleSetWorkArea}
-        onToggleWorkArea={() =>
-          setWorkArea((w) => ({ ...w, enabled: !w.enabled }))
-        }
-        onSeek={handleSeek}
-        onSelectClip={setSelectedClipId}
-        onSelectionChange={setSelectedClipIds}
-        onMoveClip={handleMoveClip}
-        onMoveClips={handleMoveClips}
-        onDeleteClips={handleDeleteClips}
-        onSetClipSpeed={handleSetClipsSpeed}
-        onTrimClip={handleTrimClip}
-        onSplitClip={handleSplitClip}
-        onRippleDeleteClip={handleRippleDeleteClip}
-        onToggleTrackFlag={handleToggleTrackFlag}
-        onAddTrack={handleAddTrack}
-        onDropAssetOnTrack={(assetId, trackId, time) => {
-          const asset = assets.find((a) => a.id === assetId);
-          if (asset) insertAssetToTimeline(asset, trackId, time);
-        }}
-        onDropEffect={(clipId, effectType) => handleAddEffect(clipId, effectType)}
-        onDropEffectToSelection={handleAddEffectToClips}
-        onDropPreset={(clipId, item) => handleApplyCatalogPreset(item, clipId)}
-        onDropPresetToSelection={handleApplyCatalogPresetToClips}
-        onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
-        onMoveKeyframe={handleMoveKeyframe}
-        onSetKeyframeAtTime={(clipId, prop, localTime, value) => updateClipById(clipId, (clip) => upsertKeyframe(clip, prop, localTime, value), true)}
-        onUpdateTrackAudio={handleUpdateTrackAudio}
-        onDeleteKeyframe={handleDeleteKeyframe}
-        onAddVoiceover={handleAddVoiceoverFile}
-        onUpdateKeyframeEasing={(clipId, prop, kfId, easing: EasingType) =>
-          updateClipById(
-            clipId,
-            (c) => updateKeyframeEasing(c, prop, kfId, easing),
-            true
-          )
-        }
-        panelHeight={timelineHeight}
-      />
+
 
       <SequenceSetupModal
         isOpen={sequenceSetupOpen}
