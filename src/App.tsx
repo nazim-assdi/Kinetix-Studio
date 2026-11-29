@@ -2645,7 +2645,12 @@ export default function App() {
       }
 
       const modifier = e.ctrlKey || e.metaKey;
-      if (modifier && e.shiftKey && e.key.toLowerCase() === 'n') {
+      if (modifier && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        const allClipIds = clips.map((clip) => clip.id);
+        setSelectedClipIds(allClipIds);
+        setSelectedClipId(allClipIds[allClipIds.length - 1] ?? null);
+      } else if (modifier && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         setSequenceSetupOpen(true);
       } else if (modifier && e.shiftKey && e.key.toLowerCase() === 'e') {
@@ -2721,6 +2726,7 @@ export default function App() {
   }, [
     selectedClipId,
     selectedClipIds,
+    clips,
     handleDeleteClips,
     handleDeleteClip,
     handleRippleDeleteClip,
@@ -2768,6 +2774,31 @@ export default function App() {
     setSaveBadgeText('Sequence Created');
     window.setTimeout(() => setSaveBadgeText(null), 1800);
   };
+
+  const handleRecordSelectedPose = useCallback((clipId: string) => {
+    updateClipById(clipId, (clip) => {
+      if (clip.kind === 'audio') return clip;
+      const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
+      const current = evaluateClipTransform(clip, playheadRef.current);
+      let next = clip;
+      const values: [AnimatableProperty, number][] = [
+        ['x', current.x], ['y', current.y], ['z', current.z],
+        ['scale', current.scale], ['rotation', current.rotation],
+        ['rotationX', current.rotationX], ['rotationY', current.rotationY],
+        ['opacity', current.opacity],
+      ];
+      for (const [property, value] of values) {
+        next = upsertKeyframe(next, property, localTime, value);
+      }
+      if (clip.kind === 'shape') {
+        if (current.shapeWidth !== undefined) next = upsertKeyframe(next, 'shapeWidth', localTime, current.shapeWidth);
+        if (current.shapeHeight !== undefined) next = upsertKeyframe(next, 'shapeHeight', localTime, current.shapeHeight);
+      }
+      return next;
+    }, true);
+    setSaveBadgeText('Pose recorded · 8 transform keyframes');
+    window.setTimeout(() => setSaveBadgeText(null), 1800);
+  }, [updateClipById]);
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) ?? null;
 
@@ -3132,6 +3163,8 @@ export default function App() {
                 onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
                 onCreatePathClip={handleCreatePathClip}
                 onUpdateComposition={(patch) => setComposition((prev) => ({ ...prev, ...patch }))}
+                onQuickAddText={() => handleQuickAddLayer('text')}
+                onRecordSelectedPose={handleRecordSelectedPose}
               />
               </DockablePanelFrame>
             </>
