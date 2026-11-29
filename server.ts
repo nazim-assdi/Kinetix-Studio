@@ -220,11 +220,35 @@ export interface StartServerOptions {
   host?: string;
   staticDirectory?: string;
   useVite?: boolean;
+  resolveRenderedMedia?: (id: string) => string | null;
 }
 
 /** Starts the local API + Vite/static web server and resolves when it is listening. */
 export async function startServer(options: StartServerOptions = {}) {
   const useVite = options.useVite ?? process.env.NODE_ENV !== 'production';
+
+  // Completed desktop renders are served from the app-managed Project Renders
+  // folder. Express handles byte ranges so the editor preview can seek smoothly.
+  if (options.resolveRenderedMedia) {
+    app.get('/api/rendered/:id', (req, res) => {
+      const id = req.params.id;
+      if (!/^[a-f0-9-]{36}$/i.test(id)) {
+        res.status(400).json({ error: 'Invalid rendered media identifier.' });
+        return;
+      }
+      const filePath = options.resolveRenderedMedia?.(id);
+      if (!filePath) {
+        res.status(404).json({ error: 'This rendered file is not available in the local project library.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.sendFile(filePath, (error) => {
+        if (error && !res.headersSent) {
+          res.status(error.statusCode ?? 404).json({ error: 'Could not open the rendered media file.' });
+        }
+      });
+    });
+  }
 
   if (useVite) {
     const { createServer: createViteServer } = await import('vite');
