@@ -185,6 +185,166 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
     description: 'Create a center-weighted zoom streak with an adjustable focal point.',
     defaultParams: { amount: 24, x: 50, y: 50 },
   },
+  {
+    type: 'fastboxblur', name: 'Fast Box Blur', category: 'Blur & Sharpen',
+    description: 'Fast multi-pass box blur with separate radius and quality controls.',
+    defaultParams: { radius: 12, iterations: 2 },
+  },
+  {
+    type: 'directionalblur', name: 'Directional Blur', category: 'Blur & Sharpen',
+    description: 'Directional streak blur with an animatable angle.',
+    defaultParams: { amount: 18, angle: 0 },
+  },
+  {
+    type: 'channelblur', name: 'Channel Blur', category: 'Blur & Sharpen',
+    description: 'Independent red, green and blue channel blur.',
+    defaultParams: { red: 3, green: 0, blue: 3 },
+  },
+  {
+    type: 'unsharpmask', name: 'Unsharp Mask', category: 'Blur & Sharpen',
+    description: 'Edge-aware crispness with amount, radius and threshold.',
+    defaultParams: { amount: 65, radius: 2, threshold: 8 },
+  },
+  {
+    type: 'crossblur', name: 'Cross Blur', category: 'Blur & Sharpen',
+    description: 'Cross-axis optical blur for soft motion and diffusion.',
+    defaultParams: { amount: 18, angle: 0 },
+  },
+  {
+    type: 'blackwhite', name: 'Black & White', category: 'Color Correction',
+    description: 'Channel-weighted monochrome conversion with red, green and blue mix.',
+    defaultParams: { red: 40, green: 60, blue: 20 },
+  },
+  {
+    type: 'exposure', name: 'Exposure', category: 'Color Correction',
+    description: 'Exposure in stops with offset and gamma adjustment.',
+    defaultParams: { stops: 0, offset: 0, gamma: 1 },
+  },
+  {
+    type: 'vibrance', name: 'Vibrance', category: 'Color Correction',
+    description: 'Selective saturation that protects already-saturated colors.',
+    defaultParams: { amount: 35 },
+  },
+  {
+    type: 'duotone', name: 'Duotone', category: 'Color Correction',
+    description: 'Map luminance to two independently controlled color hues.',
+    defaultParams: { amount: 100, hue1: 220, hue2: 35 },
+  },
+  {
+    type: 'channelmixer', name: 'Channel Mixer', category: 'Channel',
+    description: 'Cross-mix RGB channels for creative color remapping.',
+    defaultParams: { red: 100, green: 100, blue: 100 },
+  },
+  {
+    type: 'bulge', name: 'Bulge', category: 'Distort',
+    description: 'Radial lens bulge with an animatable center and radius.',
+    defaultParams: { amount: 35, radius: 35, x: 50, y: 50 },
+  },
+  {
+    type: 'spherize', name: 'Spherize', category: 'Distort',
+    description: 'Spherical lens distortion around a selectable center.',
+    defaultParams: { amount: 40, x: 50, y: 50 },
+  },
+  {
+    type: 'twirl', name: 'Twirl', category: 'Distort',
+    description: 'Twist pixels around a controllable radial center.',
+    defaultParams: { angle: 60, radius: 40, x: 50, y: 50 },
+  },
+  {
+    type: 'ripple', name: 'Ripple', category: 'Distort',
+    description: 'Animate concentric wave displacement from a point.',
+    defaultParams: { amount: 18, frequency: 6, speed: 2 },
+  },
+  {
+    type: 'offset', name: 'Offset', category: 'Distort',
+    description: 'Translate image pixels horizontally and vertically with wraparound.',
+    defaultParams: { x: 0, y: 0 },
+  },
+  {
+    type: 'kaleidoscope', name: 'Kaleidoscope', category: 'Stylize',
+    description: 'Reflect a configurable number of image wedges around the center.',
+    defaultParams: { segments: 8, rotation: 0 },
+  },
+  {
+    type: 'turbulentdisplace', name: 'Turbulent Displace', category: 'Distort',
+    description: 'Organic animated displacement using layered sine fields.',
+    defaultParams: { amount: 18, size: 60, speed: 1 },
+  },
+  {
+    type: 'fourcolorgradient', name: '4-Color Gradient', category: 'Generate',
+    description: 'Generate a four-corner blended color field over the source.',
+    defaultParams: { blend: 70, rotation: 0 },
+  },
+  {
+    type: 'checkerboard', name: 'Checkerboard', category: 'Generate',
+    description: 'Overlay a configurable checkerboard pattern.',
+    defaultParams: { size: 40, opacity: 60 },
+  },
+  {
+    type: 'grid', name: 'Grid', category: 'Generate',
+    description: 'Generate an adjustable grid overlay.',
+    defaultParams: { size: 50, lineWidth: 1, opacity: 50 },
+  },
+  {
+    type: 'lightsweep', name: 'Light Sweep', category: 'Generate',
+    description: 'Animate a moving specular sweep across the layer.',
+    defaultParams: { intensity: 65, position: 50, width: 20, angle: 0, speed: 0 },
+  },
+  {
+    type: 'edgeglow', name: 'Edge Glow', category: 'Stylize',
+    description: 'Neon edge bloom generated from detected source contours.',
+    defaultParams: { intensity: 55, radius: 12, threshold: 150 },
+  },
+  {
+    type: 'noise', name: 'Noise', category: 'Noise & Grain',
+    description: 'Add controllable monochrome or chromatic sensor noise.',
+    defaultParams: { amount: 14, monochrome: 1 },
+  },
+  {
+    type: 'fractalnoise', name: 'Fractal Noise', category: 'Noise & Grain',
+    description: 'Generate layered animated noise with contrast and scale.',
+    defaultParams: { contrast: 120, brightness: 0, scale: 80, evolution: 1 },
+  },
+  {
+    type: 'scanlines', name: 'Scan Lines', category: 'Noise & Grain',
+    description: 'Overlay animated CRT scan lines.',
+    defaultParams: { spacing: 4, opacity: 25 },
+  },
+  {
+    type: 'halftone', name: 'Halftone', category: 'Stylize',
+    description: 'Convert luminance into a configurable print-dot pattern.',
+    defaultParams: { size: 5, angle: 45, contrast: 1 },
+  },
+  {
+    type: 'filmdamage', name: 'Film Damage', category: 'Noise & Grain',
+    description: 'Add dust, scratches, gate weave and analog flicker.',
+    defaultParams: { amount: 28, scratches: 0.4, dust: 0.5, flicker: 0.15 },
+  },
+  {
+    type: 'vhs', name: 'VHS Damage', category: 'Noise & Grain',
+    description: 'Analog tape tracking, chroma bleed and scan noise.',
+    defaultParams: { amount: 50, tracking: 35, noise: 35, colorBleed: 30 },
+  },
+  {
+    type: 'lensdistortion', name: 'Lens Distortion', category: 'Distort',
+    description: 'Barrel or pincushion lens distortion with edge compensation.',
+    defaultParams: { amount: 25, zoom: 100 },
+  },
+  {
+    type: 'bevelalpha', name: 'Bevel Alpha', category: 'Perspective',
+    description: 'Create a directional bevel from the layer alpha silhouette.',
+    defaultParams: { depth: 8, softness: 4 },
+  },
+  {
+    type: 'channelshift', name: 'RGB Channel Shift', category: 'Channel',
+    description: 'Offset red, green and blue channels independently.',
+    defaultParams: { redX: 2, redY: 0, greenX: 0, greenY: 0, blueX: -2, blueY: 0 },
+  },
+  {
+    type: 'mattechoker', name: 'Matte Choker', category: 'Matte',
+    description: 'Contract or expand the layer alpha with edge softness.',
+    defaultParams: { amount: 6, softness: 2 },
+  },
 ];
 
 /** Keep one live instance of each shader type on a clip. */
