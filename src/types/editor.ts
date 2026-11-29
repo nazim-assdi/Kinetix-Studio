@@ -145,7 +145,8 @@ export type EffectType =
   | 'lensdistortion'
   | 'bevelalpha'
   | 'channelshift'
-  | 'mattechoker';
+  | 'mattechoker'
+  | `plugin:${string}`;
 
 export type TextAnimatorPreset =
   | 'none'
@@ -219,6 +220,9 @@ export interface EffectItem {
   params: Record<string, number>;
   /** Per-parameter AE-style animation curves using clip-local timeline seconds. */
   keyframes?: Record<string, Keyframe[]>;
+  /** Registry identity for a compiled Kinetix effect extension. */
+  pluginId?: string;
+  pluginEffectId?: string;
 }
 
 export interface LayerMask {
@@ -617,6 +621,9 @@ export interface EffectDefinition {
     | 'Utility';
   description: string;
   defaultParams: Record<string, number>;
+  pluginId?: string;
+  pluginEffectId?: string;
+  parameterRanges?: Record<string, { min: number; max: number; step: number }>;
 }
 
 export type PresetPackVendor = 'FX';
