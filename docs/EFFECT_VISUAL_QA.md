@@ -8,8 +8,11 @@ The test suite verifies:
 
 - 156 catalogue entries remain registered: 57 native and 99 bundled effects across 15 suites.
 - Every bundled effect can render a frame decoded from real ordinary footage.
-- The six immersive processors can process a 2:1 equirectangular 360 calibration frame.
-- Ten-effect ordinary-footage stacks and five-effect 360 stacks produce non-empty raster output.
+- The six immersive processors can process 2:1 equirectangular 360 calibration frames at 1024×512 and 1920×960.
+- Ordinary footage is tested at 640×360 and full HD 1920×1080.
+- Ten-effect ordinary-footage stacks and five-effect 360 stacks produce non-empty raster output at both preview-size and full-HD rasters.
+- Transition progress parameters are forced to intermediate values to test reveals and partial wipes instead of only completed/default frames.
+- Transparent title artwork is passed through all six Text Motion effects and checked for visible alpha coverage.
 - Time-dependent effects are sampled at distinct composition times.
 - Output dimensions, alpha coverage, luminance spread, elapsed time and pixel digests are written to a machine-readable report.
 
