@@ -43,7 +43,7 @@
   "main": "dist-electron/main.cjs",
   "build": {
     "appId": "com.ntech.kinetixstudio",
-    "productName": "Kinetix Studio",
+    "productName": "Kinetix Editor",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -75,7 +75,7 @@
           ]
         }
       ],
-      "artifactName": "Kinetix-Studio-Setup-${version}-${arch}.${ext}"
+      "artifactName": "Kinetix-Editor-Setup-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -83,13 +83,13 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Kinetix Studio",
+      "shortcutName": "Kinetix Editor",
       "deleteAppDataOnUninstall": false,
       "runAfterFinish": true
     },
     "npmRebuild": false,
     "asar": true
   },
-  "description": "Professional video editing and motion graphics studio",
+  "description": "Kinetix Editor — professional video editing and motion graphics studio",
   "author": "NTech"
 }
