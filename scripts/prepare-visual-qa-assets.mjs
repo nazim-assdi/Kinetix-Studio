@@ -13,22 +13,22 @@ const sources = [
     id: 'ordinary-footage',
     filename: 'big-buck-bunny-1080p-60fps-30s.mp4',
     url: 'https://raw.githubusercontent.com/bower-media-samples/big-buck-bunny-1080p-60fps-30s/master/video.mp4',
-    frame: 'ordinary-footage.png',
+    frames: [
+      { frame: 'ordinary-footage.png', filter: 'scale=640:360:flags=lanczos', expectedWidth: 640, expectedHeight: 360 },
+      { frame: 'ordinary-footage-1080p.png', filter: 'scale=1920:1080:flags=lanczos', expectedWidth: 1920, expectedHeight: 1080 },
+    ],
     seek: '00:00:10',
-    filter: 'scale=640:360:flags=lanczos',
-    expectedWidth: 640,
-    expectedHeight: 360,
     attribution: '(c) copyright 2008, Blender Foundation / www.bigbuckbunny.org — Creative Commons Attribution 3.0',
   },
   {
     id: 'equirectangular-360',
     filename: 'Orion360_test_video_1024x512.mp4',
     url: 'https://raw.githubusercontent.com/sudotman/360testcontent/main/set1/equi/Orion360_test_video_1024x512.mp4',
-    frame: 'equirectangular-360.png',
+    frames: [
+      { frame: 'equirectangular-360.png', filter: 'scale=1024:512:flags=lanczos', expectedWidth: 1024, expectedHeight: 512 },
+      { frame: 'equirectangular-360-1920x960.png', filter: 'scale=1920:960:flags=lanczos', expectedWidth: 1920, expectedHeight: 960 },
+    ],
     seek: '00:00:10',
-    filter: 'scale=1024:512:flags=lanczos',
-    expectedWidth: 1024,
-    expectedHeight: 512,
     attribution: 'Orion360 equirectangular calibration test content from sudotman/360testcontent; used only as a CI test fixture',
   },
 ];
@@ -44,32 +44,39 @@ async function download(source) {
   return path;
 }
 
-function extractFrame(source, videoPath) {
-  const output = resolve(mediaDir, source.frame);
-  const result = spawnSync(ffmpegPath, [
-    '-hide_banner', '-loglevel', 'error',
-    '-ss', source.seek,
-    '-i', videoPath,
-    '-frames:v', '1',
-    '-vf', source.filter,
-    '-y', output,
-  ], { encoding: 'utf8' });
-  if (result.status !== 0) {
-    throw new Error('FFmpeg failed to extract ' + source.id + ' frame:\n' + (result.stderr || result.stdout || 'unknown error'));
-  }
-  return {
-    id: source.id,
-    frame: output,
-    width: source.expectedWidth,
-    height: source.expectedHeight,
-    attribution: source.attribution,
-  };
+function extractFrames(source, videoPath) {
+  return source.frames.map((frame) => {
+    const output = resolve(mediaDir, frame.frame);
+    const result = spawnSync(ffmpegPath, [
+      '-hide_banner', '-loglevel', 'error',
+      '-ss', source.seek,
+      '-i', videoPath,
+      '-frames:v', '1',
+      '-vf', frame.filter,
+      '-y', output,
+    ], { encoding: 'utf8' });
+    if (result.status !== 0) {
+      throw new Error('FFmpeg failed to extract ' + source.id + ' frame ' + frame.frame + ':\\n' + (result.stderr || result.stdout || 'unknown error'));
+    }
+    return {
+      id: source.id,
+      frame: output,
+      width: frame.expectedWidth,
+      height: frame.expectedHeight,
+      attribution: source.attribution,
+    };
+  });
 }
 
 const extracted = [];
+const downloadedVideos = new Map();
 for (const source of sources) {
-  const video = await download(source);
-  extracted.push(extractFrame(source, video));
+  let video = downloadedVideos.get(source.url);
+  if (!video) {
+    video = await download(source);
+    downloadedVideos.set(source.url, video);
+  }
+  extracted.push(...extractFrames(source, video));
 }
 
 const metadata = {
