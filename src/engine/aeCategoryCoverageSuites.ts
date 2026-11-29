@@ -163,6 +163,8 @@ const transitionEffects: EffectPluginEffect[] = [
     const progress = p(v, 'progress', 100) / 100, feather = p(v, 'feather', 18) * 2.55;
     drawAlphaMask(input, out, frame, (_x, _y, luma) => {
       const l = p(v, 'invert', 0) > 0.5 ? 255 - luma : luma;
+      if (progress >= 1) return 1;
+      if (progress <= 0) return 0;
       return smooth(255 * (1 - progress) - feather, 255 * (1 - progress) + feather, l);
     });
   }),
@@ -173,7 +175,9 @@ const transitionEffects: EffectPluginEffect[] = [
     const cx = p(v, 'center_x', 50) / 100, cy = p(v, 'center_y', 50) / 100;
     const maxR = Math.max(Math.hypot(cx, cy), Math.hypot(1 - cx, cy), Math.hypot(cx, 1 - cy), Math.hypot(1 - cx, 1 - cy));
     const radius = maxR * p(v, 'progress', 100) / 100, feather = p(v, 'feather', 3) / 100;
-    drawAlphaMask(input, out, frame, (x, y) => 1 - smooth(radius, radius + feather, Math.hypot(x - cx, y - cy)));
+    if (progress >= 1) { copy(input, out); return; }
+    if (progress <= 0) return;
+    drawAlphaMask(input, out, frame, (x, y) => 1 - smooth(radius - feather, radius + feather, Math.hypot(x - cx, y - cy)));
   }),
   makeEffect('radial-clock-wipe', 'Radial Clock Wipe', 'Transition', 'Clock-style angular reveal with an adjustable start angle.', [
     parameter('progress', 'Progress', 100, 0, 100), parameter('angle', 'Start Angle', -90, -180, 180),
@@ -181,6 +185,8 @@ const transitionEffects: EffectPluginEffect[] = [
   ], (input, out, frame, v) => {
     const start = (p(v, 'angle', -90) + 180) * Math.PI / 180, progress = p(v, 'progress', 100) / 100;
     const feather = p(v, 'feather', 5) * Math.PI / 180;
+    if (progress >= 1) { copy(input, out); return; }
+    if (progress <= 0) return;
     drawAlphaMask(input, out, frame, (x, y) => {
       const angle = (Math.atan2(y - 0.5, x - 0.5) + Math.PI * 2) % (Math.PI * 2);
       const relative = (angle - start + Math.PI * 2) % (Math.PI * 2);
@@ -208,7 +214,9 @@ const transitionEffects: EffectPluginEffect[] = [
     const softness = p(v, 'softness', 4) / 100;
     drawAlphaMask(input, out, frame, (x, y) => {
       const n = noise(Math.floor(x * frame.width / cell), Math.floor(y * frame.height / cell), p(v, 'seed', 1));
-      return smooth(progress - softness, progress + softness, n);
+      if (progress >= 1) return 1;
+      if (progress <= 0) return 0;
+      return smooth(n - softness, n + softness, progress);
     });
   }),
   makeEffect('checker-reveal', 'Checkerboard Reveal', 'Transition', 'Checker cell reveal with independently animated progress and tile density.', [
@@ -219,6 +227,8 @@ const transitionEffects: EffectPluginEffect[] = [
     drawAlphaMask(input, out, frame, (x, y) => {
       const ix = Math.min(cols - 1, Math.floor(x * cols)), iy = Math.min(rows - 1, Math.floor(y * rows));
       const n = ((ix + iy) % 2) * 0.45 + noise(ix, iy, 5) * 0.55;
+      if (progress >= 1) return 1;
+      if (progress <= 0) return 0;
       return smooth(n - p(v, 'softness', 0.08), n + p(v, 'softness', 0.08), progress);
     });
   }),
@@ -227,6 +237,8 @@ const transitionEffects: EffectPluginEffect[] = [
     parameter('spread', 'Spread', 22, 1, 100), parameter('edge_glow', 'Edge Glow', 60, 0, 100),
   ], (input, out, frame, v) => {
     const progress = p(v, 'progress', 100) / 100, spread = p(v, 'spread', 22) / 100;
+    if (progress >= 1) { copy(input, out); return; }
+    if (progress <= 0) return;
     drawAlphaMask(input, out, frame, (x, y) => smooth(progress - spread, progress + spread, x * 0.7 + y * 0.3));
     out.save(); out.globalCompositeOperation = 'screen'; out.globalAlpha = p(v, 'edge_glow', 60) / 220;
     out.fillStyle = p(v, 'warmth', 75) > 50 ? '#FF7C35' : '#FFC56C';
@@ -424,7 +436,10 @@ const utilityEffects: EffectPluginEffect[] = [
     parameter('gain', 'Gain', 100, 0, 200),
   ], (input, out, _frame, v) => {
     const inv = 1 / Math.max(0.2, p(v, 'gamma', 1)), lift = p(v, 'lift', 0) * 2.55, gain = p(v, 'gain', 100) / 100;
-    withPixels(input, out, (r, g, b, a) => [r, g, b].map(c => (Math.pow(unit((c + lift) / 255), inv) * 255 * gain)) as [number, number, number, number] extends never ? never : [number, number, number, number]);
+    withPixels(input, out, (r, g, b, a) => {
+      const correct = (channel: number) => Math.pow(unit((channel + lift) / 255), inv) * 255 * gain;
+      return [correct(r), correct(g), correct(b), a];
+    });
   }),
   makeEffect('rgb-channel-isolate', 'RGB Channel Isolate', 'Utility', 'Displays one selected channel and suppresses all other channels.', [
     parameter('channel', 'Channel (0=R, 1=G, 2=B)', 0, 0, 2, 1), parameter('gain', 'Gain', 100, 0, 300),
@@ -470,6 +485,8 @@ const textEffects: EffectPluginEffect[] = [
     parameter('direction', 'Direction', 0, 0, 1, 1), parameter('offset', 'Offset', 0, -100, 100),
   ], (input, out, frame, v) => {
     const progress = p(v, 'progress', 100) / 100, feather = p(v, 'feather', 4) / 100, direction = p(v, 'direction', 0) > 0.5;
+    if (progress >= 1) { copy(input, out); return; }
+    if (progress <= 0) return;
     drawAlphaMask(input, out, frame, (x, y) => {
       const pos = (direction ? 1 - x : x) + p(v, 'offset', 0) / 100;
       return smooth(progress - feather, progress + feather, pos);
