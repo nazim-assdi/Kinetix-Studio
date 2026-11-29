@@ -1,20 +1,32 @@
 # Kinetix Editor Effect System
 
-## Native effect catalogue
+## Searchable professional effect catalogue
 
-Kinetix currently ships 57 native effects across Blur & Sharpen, Color Correction, Channel, Distort, Generate, Keying, Matte, Perspective, Noise & Grain and Stylize. Effects are processed in the canvas renderer and use the editor's clip-local parameter keyframe curves. Numeric controls can therefore be animated in the same way as transform properties.
+Kinetix ships **117 searchable effects**:
 
-The effect browser searches effect names, ids, categories and descriptions. Each effect remains reorderable, bypassable, resettable, removable and compatible with saved effect-stack templates.
+- **57 native processors** across Blur & Sharpen, Color Correction, Channel, Distort, Generate, Keying, Matte, Perspective, Noise & Grain and Stylize.
+- **60 bundled Kinetix plug-in processors** across nine first-party suites.
 
-## Bundled effect suites
+The catalogue browser searches names, ids, categories and descriptions. Native and bundled plug-in effects use the same clip-local parameter keyframe curves. Numeric parameters can be animated, eased, copied and pasted with the timeline's normal keyframe workflow. Every effect remains reorderable, bypassable, resettable, removable and compatible with saved effect-stack templates.
 
-The first-party Kinetix Effect Plug-in SDK currently bundles 12 additional effects in three suites:
+## Bundled plug-in suites
+
+The original first-party suites remain available:
 
 - **Kinetix Optics Suite:** Anamorphic Bloom, Prism Bloom, Volumetric Rays and Lens Dirt.
 - **Kinetix Analogue Suite:** Film Halation Pro, Gate Weave, Tape Tracking and Chroma Bleed.
 - **Kinetix Design FX:** Neon Outline, Comic Ink, Print Dither and Spectral Split.
 
-The bundled suites bring the searchable effect library to 69 effects. Every plug-in effect uses the same numeric parameter/keyframe workflow as native effects.
+The expanded professional suites add 48 working processors:
+
+- **Kinetix Optics Pro:** Anamorphic Streak, Cinematic Diffusion, Bokeh Bloom, Light Wrap, Film Light Leak, Prism Fringe, Lens Vignette Glow and Optical Flare Orbs.
+- **Kinetix Camera FX:** Camera Jitter, Radial Zoom Blur, Fisheye Projection, Pinch / Tunnel, Lens Ripple, Rolling Shutter, Lens Breathing and Heat Haze.
+- **Kinetix Film Lab:** Cinema Grain, Exposure Flicker, Film Gate Jitter, Film Scratches & Dust, Red Halation, Print Emulsion, Soft Denoise and Detail Sharpen.
+- **Kinetix Glitch Lab:** RGB Separation Pro, CRT Scanlines, Block Corruption, Signal Tear, Kaleidoscope Mirror, Comic Halftone, Edge Drawing, Neon Flicker, Color Posterize and Pixel Mosaic.
+- **Kinetix Particle Studio:** Starfield Generator, Spark Particles, Snowfall, Rain Streaks, Floating Dust, Energy Rings, Radial Tech Grid and Gradient Ramp.
+- **Kinetix Matte & Color:** Green Spill Suppressor, Luma to Alpha, Edge Preserve, Film Deband, Chroma Neutralizer and Shadow / Highlight Recovery.
+
+These are Kinetix-authored processors with their own controls and implementations, not copied proprietary plug-ins. Some are procedural or CPU canvas implementations; render quality and performance depend on resolution, stacked effects, frame rate and available hardware.
 
 ## Plug-in SDK
 
@@ -26,10 +38,9 @@ A plug-in exports an `EffectPluginDefinition` and registers it with `registerEff
 - numeric parameters with min/max/default/step metadata;
 - a render function receiving an input canvas, output 2D context, frame information and validated parameters.
 
-Effects registered before `timelineOps` initializes are automatically exposed as entries in `EFFECT_LIBRARY`. A runtime-registered effect can be resolved and rendered through the SDK immediately; to have a new module appear in the browser at startup, bundle and import it before the effect library initializes. `createEffectInstance` attaches the plugin id and effect id to the clip's effect item. The render pipeline dispatches the effect to the registered implementation. Numeric parameters are clamped to the declared schema and can be animated through the existing effect keyframe engine.
+Effects registered before `timelineOps` initializes are automatically exposed as entries in `EFFECT_LIBRARY`. The expanded built-in suites are imported before the effect library is constructed. A runtime-registered effect can be resolved and rendered through the SDK immediately; to have a new module appear in the browser at startup, bundle and import it before the effect library initializes. `createEffectInstance` attaches the plug-in id and effect id to the clip's effect item. The render pipeline dispatches the effect to the registered implementation. Numeric parameters are clamped to the declared schema and can be animated through the existing effect keyframe engine.
 
 To bundle a new plug-in, add its TypeScript module to the desktop/web build, import it before the effect library is initialized, and call `registerEffectPlugin`. Keep plug-in ids and effect ids stable so saved projects continue to resolve the same processors.
-
 
 ### Minimal extension example
 
@@ -64,11 +75,10 @@ registerEffectPlugin({
 });
 ```
 
-
 ## Security and compatibility boundary
 
-The current host supports reviewed, compiled Kinetix TypeScript effect modules. It does **not** execute downloaded arbitrary scripts, native Adobe `.aex` binaries, OFX plug-ins, or proprietary Sapphire/Universe binaries. Those products use different host APIs and binary interfaces. Direct compatibility would require a separate native plug-in bridge, process isolation, licensing review and extensive compatibility testing; this SDK is the safe Kinetix-native extension point rather than a claim of drop-in compatibility.
+The current host supports reviewed, compiled Kinetix TypeScript effect modules bundled with the application. It does **not** execute downloaded arbitrary scripts, native Adobe `.aex` binaries, OFX plug-ins, or proprietary Sapphire, Continuum, Universe or Element 3D binaries. Those products use different host APIs and binary interfaces. Direct compatibility would require a separate native plug-in bridge, process isolation, licensing review and extensive compatibility testing. This SDK is the safe Kinetix-native extension point, not a claim of drop-in compatibility.
 
 ## Performance guidance
 
-CPU pixel-processing and coordinate-remap passes are downsampled to bounded preview resolutions before being composited back into the composition. The renderer uses cached scratch canvases for intermediate frames. For large stacks, prefer lower preview quality and render final output after checking the animation. Heavy processing still depends on source dimensions, number of stacked effects, frame rate and available RAM/GPU.
+Pixel-processing and coordinate-remap passes are downsampled to bounded preview resolutions before being composited back into the composition. Keep preview quality proportional to the machine, use fewer heavy effects on lower-memory PCs, and render final output after checking the animation. High-resolution stacks and particle-heavy comps can still require substantial CPU time and RAM.
