@@ -196,6 +196,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   panelWidth = 320,
   onSwapDockPanels,
 }) => {
+  const [effectSearch, setEffectSearch] = React.useState('');
   if (!selectedClip) {
     return (
       <aside
@@ -252,6 +253,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     (c) => c.id !== selectedClip.id && c.kind !== 'audio'
   );
   const speedRampPoints = selectedClip.speedRamp ?? [];
+  const effectSearchText = effectSearch.trim().toLowerCase();
+  const availableEffects = EFFECT_LIBRARY.filter((effect) => {
+    if (selectedClip.effects.some((applied) => applied.type === effect.type)) return false;
+    if (!effectSearchText) return true;
+    const haystack = [effect.name, effect.category, effect.description, effect.type].join(' ').toLowerCase();
+    return haystack.includes(effectSearchText);
+  });
   const updateSpeedRampPoint = (pointId: string, patch: Partial<SpeedRampPoint>) => {
     onUpdateSpeedRamp(
       selectedClip.id,
@@ -1751,24 +1759,34 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <span className="text-xs font-semibold text-[#E6E8EC]">
                 Applied Effects ({selectedClip.effects.length})
               </span>
+              <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} native FX</span>
+            </div>
+            <input
+              type="search"
+              aria-label="Search native effects"
+              placeholder="Search effects, categories or tools…"
+              value={effectSearch}
+              onChange={(event) => setEffectSearch(event.target.value)}
+              className="w-full bg-[#11151B] border border-[#303744] rounded px-2.5 py-2 text-[11px] text-[#E6E8EC] placeholder:text-[#687181] focus:border-[#4B75B5] focus:outline-none"
+            />
+            <div className="flex items-center gap-2">
               <select
                 aria-label="Add Effect"
                 value=""
                 onChange={(e) => {
                   if (e.target.value) {
                     onAddEffect(selectedClip.id, e.target.value as EffectType);
+                    setEffectSearch('');
                   }
                 }}
-                className="bg-[#232730] hover:bg-[#2B303A] border border-[#323845] rounded px-2 py-1 text-[11px] font-medium text-[#E6E8EC] focus:outline-none cursor-pointer"
+                className="flex-1 min-w-0 bg-[#232730] hover:bg-[#2B303A] border border-[#323845] rounded px-2 py-1.5 text-[11px] font-medium text-[#E6E8EC] focus:outline-none cursor-pointer"
               >
-                <option value="">{EFFECT_LIBRARY.some((fx) => !selectedClip.effects.some((applied) => applied.type === fx.type)) ? '+ Add Effect' : 'All Effects Added'}</option>
-                {[...new Set(EFFECT_LIBRARY
-                  .filter((fx) => !selectedClip.effects.some((applied) => applied.type === fx.type))
-                  .map((fx) => fx.category))].map((category) => (
+                <option value="">{availableEffects.length ? '+ Add matching effect' : 'No matching effects'}</option>
+                {[...new Set(availableEffects.map((fx) => fx.category))].map((category) => (
                   <optgroup key={category} label={category}>
-                    {EFFECT_LIBRARY
-                      .filter((fx) => fx.category === category && !selectedClip.effects.some((applied) => applied.type === fx.type))
-                      .map((fx) => <option key={fx.type} value={fx.type}>{fx.name}</option>)}
+                    {availableEffects.filter((fx) => fx.category === category).map((fx) => (
+                      <option key={fx.type} value={fx.type}>{fx.name}</option>
+                    ))}
                   </optgroup>
                 ))}
               </select>
@@ -1783,7 +1801,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             {selectedClip.effects.length === 0 ? (
               <div className="p-2.5 rounded bg-[#14161A] border border-[#242831] text-[11px] text-[#7E8594] flex items-center gap-2">
                 <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Add from {EFFECT_LIBRARY.length} AE effects or Packs tab.</span>
+                <span>Add from {EFFECT_LIBRARY.length} native effects or Packs tab.</span>
               </div>
             ) : (
               <div className="space-y-2">
