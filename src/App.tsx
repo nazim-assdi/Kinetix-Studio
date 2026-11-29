@@ -3192,6 +3192,12 @@ export default function App() {
         mediaCache={mediaCache}
         playheadTime={playheadTime}
         workArea={workArea}
+        onRenderAdded={(asset) => {
+          setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
+          setLeftTab('bin');
+          setSaveBadgeText('Rendered video added to Project Bin');
+          window.setTimeout(() => setSaveBadgeText(null), 3000);
+        }}
       />
 
       <ProjectManagerModal
