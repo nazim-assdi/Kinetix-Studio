@@ -1,4 +1,5 @@
 import React from 'react';
+import { EffectTemplateShelf } from './EffectTemplateShelf';
 import {
   Clock,
   Diamond,
@@ -15,11 +16,14 @@ import {
   Zap,
   Snowflake,
   FunctionSquare,
+  ArrowUp,
+  ArrowDown,
 } from 'lucide-react';
 import {
   AnimatableProperty,
   BlendMode,
   EffectType,
+  EffectItem,
   LayerMask,
   TextAnimatorPreset,
   TimelineClip,
@@ -114,6 +118,10 @@ interface EffectControlsPanelProps {
   onToggleEffectParamKeyframing: (clipId: string, effectId: string, paramKey: string) => void;
   onToggleEffectParamKeyframeAtPlayhead: (clipId: string, effectId: string, paramKey: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
+  onMoveEffect: (clipId: string, effectId: string, direction: 'up' | 'down') => void;
+  onResetEffect: (clipId: string, effectId: string) => void;
+  onResetEffectParam: (clipId: string, effectId: string, paramKey: string) => void;
+  onApplyEffectStack: (clipId: string, effects: EffectItem[], mode: 'replace' | 'merge') => void;
   onUpdateMask: (clipId: string, mask: LayerMask) => void;
   onOpenGraphEditor: () => void;
   onDeleteClip: (clipId: string) => void;
@@ -178,6 +186,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onToggleEffectParamKeyframing,
   onToggleEffectParamKeyframeAtPlayhead,
   onRemoveEffect,
+  onMoveEffect,
+  onResetEffect,
+  onResetEffectParam,
+  onApplyEffectStack,
   onUpdateMask,
   onOpenGraphEditor,
   onDeleteClip,
@@ -1762,6 +1774,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </select>
             </div>
 
+            <EffectTemplateShelf
+              effects={selectedClip.effects}
+              disabled={false}
+              onApply={(effects, mode) => onApplyEffectStack(selectedClip.id, effects, mode)}
+            />
+
             {selectedClip.effects.length === 0 ? (
               <div className="p-2.5 rounded bg-[#14161A] border border-[#242831] text-[11px] text-[#7E8594] flex items-center gap-2">
                 <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -1769,7 +1787,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </div>
             ) : (
               <div className="space-y-2">
-                {selectedClip.effects.map((fx) => (
+                {selectedClip.effects.map((fx, effectIndex) => (
                   <div
                     key={fx.id}
                     className="rounded bg-[#14161A] border border-[#262B34] p-2.5 space-y-2"
@@ -1779,6 +1797,24 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         {fx.name}
                       </span>
                       <div className="flex items-center gap-1">
+                        <button type="button" disabled={effectIndex === 0}
+                          onClick={() => onMoveEffect(selectedClip.id, fx.id, 'up')}
+                          aria-label={`Move ${fx.name} up`} title="Move effect earlier in stack"
+                          className="rounded p-1 text-[#758195] hover:bg-[#252C37] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed">
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button type="button" disabled={effectIndex === selectedClip.effects.length - 1}
+                          onClick={() => onMoveEffect(selectedClip.id, fx.id, 'down')}
+                          aria-label={`Move ${fx.name} down`} title="Move effect later in stack"
+                          className="rounded p-1 text-[#758195] hover:bg-[#252C37] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed">
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button type="button" onClick={() => onResetEffect(selectedClip.id, fx.id)}
+                          title="Reset this effect and clear its animation"
+                          aria-label={`Reset ${fx.name}`}
+                          className="rounded p-1 text-[#758195] hover:bg-[#252C37] hover:text-[#FBBF24]">
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => onToggleEffect(selectedClip.id, fx.id)}
@@ -1834,7 +1870,24 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               <span className="text-[#9BA1AD] capitalize truncate">{key}</span>
                               {keyframingActive && <span className="text-[9px] text-[#8B5CF6]">{keyframes.length} KF</span>}
                             </div>
-                            <span className="font-mono-tabular text-[#C8CDD6]">{Number(value.toFixed(2))}</span>
+                            <div className="flex items-center gap-1">
+                              <input type="number" aria-label={`${fx.name} ${key} numeric value`}
+                                min={range.min} max={range.max} step={range.step}
+                                value={Number(value.toFixed(2))}
+                                onChange={(event) => {
+                                  const next = Number(event.target.value);
+                                  if (event.target.value !== '' && Number.isFinite(next)) {
+                                    onUpdateEffectParam(selectedClip.id, fx.id, key, Math.max(range.min, Math.min(range.max, next)));
+                                  }
+                                }}
+                                className="w-[68px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#E0E6F0] focus:border-[#4B75B5] focus:outline-none" />
+                              <button type="button"
+                                onClick={() => onResetEffectParam(selectedClip.id, fx.id, key)}
+                                title={`Reset ${key} to default`} aria-label={`Reset ${fx.name} ${key}`}
+                                className="rounded p-1 text-[#697486] hover:bg-[#252C37] hover:text-[#FBBF24]">
+                                <RotateCcw className="h-3 w-3" />
+                              </button>
+                            </div>
                           </div>
                           <input type="range" aria-label={`${fx.name} ${key}`}
                             min={range.min} max={range.max} step={range.step}
@@ -1859,19 +1912,25 @@ function getParamRange(
   type: EffectType,
   key: string
 ): { min: number; max: number; step: number } {
-  if (type === 'blur' && key === 'radius') return { min: 0, max: 40, step: 1 };
-  if (type === 'color' || type === 'hue_sat') {
-    if (key === 'hue') return { min: -180, max: 180, step: 1 };
-    return { min: 0, max: 200, step: 1 };
-  }
-  if (type === 'tint' && key === 'warmth') return { min: -100, max: 100, step: 1 };
-  if (type === 'chromatic') return { min: 0, max: 24, step: 1 };
-  if (type === 'glitch' && key === 'slices') return { min: 2, max: 24, step: 1 };
-  if (type === 'posterize') return { min: 2, max: 16, step: 1 };
-  if (type === 'chromakey') {
-    if (key === 'hueTarget') return { min: 80, max: 260, step: 5 };
-    return { min: 5, max: 120, step: 1 };
-  }
-  if (type === 'pixelate') return { min: 4, max: 48, step: 2 };
-  return { min: 0, max: 100, step: 1 };
+  const ranges: Partial<Record<EffectType, Record<string, { min: number; max: number; step: number }>>> = {
+    blur: { radius: { min: 0, max: 100, step: 0.1 } },
+    motionblur: { amount: { min: 0, max: 100, step: 0.1 }, angle: { min: -180, max: 180, step: 1 } },
+    glow: { intensity: { min: 0, max: 200, step: 0.1 }, radius: { min: 0, max: 100, step: 0.1 } },
+    color: { exposure: { min: 0, max: 300, step: 0.1 }, contrast: { min: 0, max: 300, step: 0.1 }, saturation: { min: 0, max: 300, step: 0.1 }, hue: { min: -180, max: 180, step: 0.1 } },
+    hue_sat: { hue: { min: -180, max: 180, step: 0.1 }, saturation: { min: 0, max: 300, step: 0.1 }, lightness: { min: 0, max: 200, step: 0.1 } },
+    tint: { warmth: { min: -100, max: 100, step: 0.1 }, amount: { min: 0, max: 100, step: 0.1 } },
+    vignette: { amount: { min: 0, max: 100, step: 0.1 }, softness: { min: 0, max: 100, step: 0.1 } },
+    chromatic: { shift: { min: 0, max: 40, step: 0.1 } },
+    glitch: { amount: { min: 0, max: 100, step: 0.1 }, slices: { min: 2, max: 64, step: 1 } },
+    dropshadow: { blur: { min: 0, max: 100, step: 0.1 }, distance: { min: 0, max: 200, step: 0.1 }, opacity: { min: 0, max: 100, step: 0.1 } },
+    filmgrain: { amount: { min: 0, max: 100, step: 0.1 }, size: { min: 0.1, max: 10, step: 0.1 } },
+    lensflare: { brightness: { min: 0, max: 200, step: 0.1 }, x: { min: 0, max: 100, step: 0.1 }, y: { min: 0, max: 100, step: 0.1 } },
+    wavewarp: { height: { min: 0, max: 100, step: 0.1 }, width: { min: 1, max: 200, step: 0.1 }, speed: { min: 0, max: 20, step: 0.1 } },
+    posterize: { levels: { min: 2, max: 64, step: 1 } },
+    chromakey: { hueTarget: { min: 0, max: 360, step: 1 }, tolerance: { min: 0, max: 180, step: 0.1 }, softness: { min: 0, max: 100, step: 0.1 } },
+    sharpen: { amount: { min: 0, max: 200, step: 0.1 } },
+    pixelate: { size: { min: 2, max: 100, step: 1 } },
+    halation: { intensity: { min: 0, max: 150, step: 0.1 }, spread: { min: 0, max: 100, step: 0.1 } },
+  };
+  return ranges[type]?.[key] ?? { min: 0, max: 100, step: 0.1 };
 }
