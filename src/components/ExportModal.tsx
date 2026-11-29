@@ -70,19 +70,25 @@ function createSafeMediaRecorder(
     (c) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(c.mime)
   ) ?? { mime: 'video/webm', ext: 'webm' as const };
 
+  const describeRecorder = (recorder: MediaRecorder) => {
+    // Chromium may silently select a different container when constructor options
+    // are rejected. Always derive the filename and Blob MIME from the actual encoder.
+    const actualMime = (recorder.mimeType || supported.mime).toLowerCase();
+    const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
+    return { recorder, mimeType: actualMime, ext } as const;
+  };
+
   try {
-    const recorder = new MediaRecorder(stream, {
+    return describeRecorder(new MediaRecorder(stream, {
       mimeType: supported.mime,
       videoBitsPerSecond: bitrate,
-    });
-    return { recorder, mimeType: supported.mime, ext: supported.ext };
+      audioBitsPerSecond: 192_000,
+    }));
   } catch {
     try {
-      const recorder = new MediaRecorder(stream, { mimeType: supported.mime });
-      return { recorder, mimeType: supported.mime, ext: supported.ext };
+      return describeRecorder(new MediaRecorder(stream, { mimeType: supported.mime }));
     } catch {
-      const recorder = new MediaRecorder(stream);
-      return { recorder, mimeType: 'video/webm', ext: 'webm' };
+      return describeRecorder(new MediaRecorder(stream));
     }
   }
 }
@@ -450,7 +456,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [resId, setResId] = useState<string>('1080p');
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
-  const [codecPref, setCodecPref] = useState<'webm' | 'mp4'>('webm');
+  const [codecPref, setCodecPref] = useState<'webm' | 'mp4'>('mp4');
   const [renderMode, setRenderMode] = useState<'standard' | 'fast-video'>('standard');
   const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>(
     workArea?.enabled ? 'workArea' : 'full'
@@ -612,7 +618,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         };
       });
 
-      recorder.start(250);
+      recorder.start(1000);
 
       const totalFrames = Math.max(1, Math.ceil(exportDuration * exportFps));
       const frameIntervalMs = 1000 / exportFps;
@@ -649,7 +655,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (recorder.state === 'recording') {
         recorder.stop();
       }
-      const blob = await donePromise;
+      const recordedBlob = await donePromise;
+      const actualMime = (recorder.mimeType || mimeType).toLowerCase();
+      const actualExt = actualMime.includes('mp4') ? 'mp4' : 'webm';
+      if (recordedBlob.size < 1024) {
+        throw new Error('Render output is empty or incomplete. Please lower the resolution and render again.');
+      }
+      // Re-wrap using the encoder-reported MIME so browsers and media players
+      // can identify the container correctly instead of trusting the requested codec.
+      const blob = new Blob([recordedBlob], { type: actualMime });
+      setDownloadExt(actualExt);
       await audioSession?.dispose();
       audioSessionRef.current = null;
       stream.getTracks().forEach((tr) => tr.stop());
