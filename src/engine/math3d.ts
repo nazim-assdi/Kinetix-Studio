@@ -182,8 +182,8 @@ export function resolveCameraViewState(
     const props = cameraClip.cameraProps;
     const cameraWorld = resolveWorldTransform(cameraClip, allClips, globalTime);
     position = { x: cameraWorld.x, y: cameraWorld.y, z: -900 + cameraWorld.z };
-    focalLength = clamp(props.focalLength || 35, 8, 300);
-    sensorWidth = clamp(props.sensorWidth ?? 36, 18, 70);
+    focalLength = clamp(props.focalLength || 35, 4, 500);
+    sensorWidth = clamp(props.sensorWidth ?? 36, 8, 100);
     nearClip = clamp(props.nearClip ?? 10, 0.1, 1000);
     farClip = Math.max(nearClip + 1, props.farClip ?? 100000);
     lensShiftX = clamp(props.lensShiftX ?? 0, -20, 20) / 100 * compWidth;
