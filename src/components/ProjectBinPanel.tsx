@@ -338,7 +338,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     <aside
       aria-label="Project Bin, Effects, Packs, DaVinci Color, Fairlight Audio, Fusion, Tracker, Captions, and AI Studio"
       style={{ width: panelWidth }}
-      className="shrink-0 bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
+      className="shrink-0 h-full w-full bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
     >
       {/* Draggable Panel Swap Bar + Studio Tab Matrix */}
       <div
