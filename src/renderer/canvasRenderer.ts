@@ -834,6 +834,379 @@ function applyPixelPostEffect(
   ctx.restore();
 }
 
+
+type AdvancedEffectType =
+  | 'fastboxblur' | 'directionalblur' | 'channelblur' | 'unsharpmask' | 'crossblur'
+  | 'blackwhite' | 'exposure' | 'vibrance' | 'duotone' | 'channelmixer'
+  | 'bulge' | 'spherize' | 'twirl' | 'ripple' | 'offset' | 'kaleidoscope'
+  | 'turbulentdisplace' | 'fourcolorgradient' | 'checkerboard' | 'grid' | 'lightsweep'
+  | 'edgeglow' | 'noise' | 'fractalnoise' | 'scanlines' | 'halftone'
+  | 'filmdamage' | 'vhs' | 'lensdistortion' | 'bevelalpha' | 'channelshift' | 'mattechoker';
+
+function renderAdvancedPixelEffect(
+  ctx: CanvasRenderingContext2D,
+  mediaCache: MediaCache,
+  width: number,
+  height: number,
+  fx: EffectItem,
+  time: number
+): boolean {
+  const supported: AdvancedEffectType[] = [
+    'blackwhite', 'exposure', 'vibrance', 'duotone', 'channelmixer',
+    'noise', 'scanlines', 'halftone', 'channelshift', 'bevelalpha', 'mattechoker',
+  ];
+  if (!supported.includes(fx.type as AdvancedEffectType)) return false;
+  const scale = Math.min(1, 960 / Math.max(1, width), 540 / Math.max(1, height));
+  const sw = Math.max(1, Math.round(width * scale));
+  const sh = Math.max(1, Math.round(height * scale));
+  const scratch = getScratchCanvas(mediaCache, 'advanced-pixels-' + fx.type, sw, sh);
+  const work = scratch.getContext('2d', { willReadFrequently: true });
+  if (!work) return true;
+  work.drawImage(ctx.canvas, 0, 0, sw, sh);
+  const image = work.getImageData(0, 0, sw, sh);
+  const source = new Uint8ClampedArray(image.data);
+  const data = image.data;
+  const p = fx.params;
+  const luma = (i: number) => source[i] * 0.2126 + source[i + 1] * 0.7152 + source[i + 2] * 0.0722;
+  const hueColor = (hue: number): number[] => {
+    const h = ((hue % 360) + 360) % 360 / 60;
+    const x = 1 - Math.abs(h % 2 - 1);
+    const rgb = h < 1 ? [1, x, 0] : h < 2 ? [x, 1, 0] : h < 3 ? [0, 1, x] : h < 4 ? [0, x, 1] : h < 5 ? [x, 0, 1] : [1, 0, x];
+    return rgb.map((v) => v * 255);
+  };
+  const low = hueColor(p.hue1 ?? 220);
+  const high = hueColor(p.hue2 ?? 35);
+  const amount = Math.max(0, Math.min(100, p.amount ?? 35)) / 100;
+  const offsets = [
+    [p.redX ?? 2, p.redY ?? 0],
+    [p.greenX ?? 0, p.greenY ?? 0],
+    [p.blueX ?? -2, p.blueY ?? 0],
+  ];
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const i = (y * sw + x) * 4;
+      if (source[i + 3] === 0) continue;
+      const r = source[i], g = source[i + 1], b = source[i + 2];
+      if (fx.type === 'blackwhite') {
+        const wr = p.red ?? 40, wg = p.green ?? 60, wb = p.blue ?? 20;
+        const value = (r * wr + g * wg + b * wb) / Math.max(1, wr + wg + wb);
+        data[i] = data[i + 1] = data[i + 2] = value;
+      } else if (fx.type === 'exposure') {
+        const gain = Math.pow(2, Math.max(-10, Math.min(10, p.stops ?? 0)));
+        const offset = (p.offset ?? 0) * 255;
+        const gamma = Math.max(0.1, Math.min(4, p.gamma ?? 1));
+        for (let channel = 0; channel < 3; channel++) {
+          const value = Math.max(0, Math.min(1, source[i + channel] / 255 * gain + offset / 255));
+          data[i + channel] = Math.pow(value, 1 / gamma) * 255;
+        }
+      } else if (fx.type === 'vibrance') {
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const saturation = max === 0 ? 0 : (max - min) / max;
+        const value = luma(i);
+        const boost = 1 + ((p.amount ?? 35) / 100) * (1 - saturation);
+        for (let channel = 0; channel < 3; channel++) data[i + channel] = value + (source[i + channel] - value) * boost;
+      } else if (fx.type === 'duotone') {
+        const t = luma(i) / 255;
+        const blend = Math.max(0, Math.min(1, (p.amount ?? 100) / 100));
+        for (let channel = 0; channel < 3; channel++) {
+          const mapped = low[channel] * (1 - t) + high[channel] * t;
+          data[i + channel] = source[i + channel] * (1 - blend) + mapped * blend;
+        }
+      } else if (fx.type === 'channelmixer') {
+        data[i] = r * (p.red ?? 100) / 100;
+        data[i + 1] = g * (p.green ?? 100) / 100;
+        data[i + 2] = b * (p.blue ?? 100) / 100;
+      } else if (fx.type === 'noise') {
+        const seed = Math.sin((i * 0.00073 + time * 19.13) * 12.9898) * 43758.5453;
+        const grain = ((seed - Math.floor(seed)) * 2 - 1) * ((p.amount ?? 14) * 1.25);
+        for (let channel = 0; channel < 3; channel++) {
+          data[i + channel] = source[i + channel] + (p.monochrome === 1 ? grain : grain * (0.6 + channel * 0.2));
+        }
+      } else if (fx.type === 'scanlines') {
+        const spacing = Math.max(2, Math.round(p.spacing ?? 4));
+        if (y % spacing === 0) {
+          const factor = 1 - Math.max(0, Math.min(1, (p.opacity ?? 25) / 100)) * 0.78;
+          data[i] = r * factor; data[i + 1] = g * factor; data[i + 2] = b * factor;
+        }
+      } else if (fx.type === 'halftone') {
+        const cell = Math.max(2, Math.round((p.size ?? 5) * scale));
+        const sx = Math.max(0, Math.min(sw - 1, Math.floor(x / cell) * cell + Math.floor(cell / 2)));
+        const sy = Math.max(0, Math.min(sh - 1, Math.floor(y / cell) * cell + Math.floor(cell / 2)));
+        const sample = (sy * sw + sx) * 4;
+        const radius = (1 - luma(sample) / 255) * cell * 0.48 * Math.max(0.1, p.contrast ?? 1);
+        const angle = (p.angle ?? 45) * Math.PI / 180;
+        const dx = x - sx, dy = y - sy;
+        const rx = dx * Math.cos(angle) - dy * Math.sin(angle);
+        const ry = dx * Math.sin(angle) + dy * Math.cos(angle);
+        const dot = Math.hypot(rx, ry) <= radius ? 0 : 255;
+        data[i] = data[i + 1] = data[i + 2] = dot;
+      } else if (fx.type === 'channelshift') {
+        for (let channel = 0; channel < 3; channel++) {
+          const sx = Math.max(0, Math.min(sw - 1, x - Math.round(offsets[channel][0] * scale)));
+          const sy = Math.max(0, Math.min(sh - 1, y - Math.round(offsets[channel][1] * scale)));
+          data[i + channel] = source[(sy * sw + sx) * 4 + channel];
+        }
+      } else if (fx.type === 'mattechoker' || fx.type === 'bevelalpha') {
+        const left = (y * sw + Math.max(0, x - 1)) * 4 + 3;
+        const right = (y * sw + Math.min(sw - 1, x + 1)) * 4 + 3;
+        const up = (Math.max(0, y - 1) * sw + x) * 4 + 3;
+        const down = (Math.min(sh - 1, y + 1) * sw + x) * 4 + 3;
+        if (fx.type === 'mattechoker') {
+          const edge = (p.amount ?? 6) >= 0
+            ? Math.min(source[left], source[right], source[up], source[down])
+            : Math.max(source[left], source[right], source[up], source[down]);
+          data[i + 3] = Math.max(0, Math.min(255, edge + (p.softness ?? 2) * 3));
+        } else {
+          const shade = Math.max(-90, Math.min(90, (source[left] - source[right] + source[up] - source[down]) * (p.depth ?? 8) / 80));
+          data[i] = r + shade; data[i + 1] = g + shade; data[i + 2] = b + shade;
+        }
+      }
+    }
+  }
+  work.putImageData(image, 0, 0);
+  ctx.save();
+  ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = fx.type !== 'halftone' && fx.type !== 'scanlines';
+  ctx.drawImage(scratch, 0, 0, width, height);
+  ctx.restore();
+  return true;
+}
+
+function renderAdvancedWarpEffect(
+  ctx: CanvasRenderingContext2D,
+  mediaCache: MediaCache,
+  width: number,
+  height: number,
+  fx: EffectItem,
+  time: number
+): boolean {
+  const supported: AdvancedEffectType[] = ['bulge', 'spherize', 'twirl', 'ripple', 'offset', 'kaleidoscope', 'turbulentdisplace', 'lensdistortion'];
+  if (!supported.includes(fx.type as AdvancedEffectType)) return false;
+  const scale = Math.min(1, 800 / Math.max(1, width), 450 / Math.max(1, height));
+  const sw = Math.max(1, Math.round(width * scale));
+  const sh = Math.max(1, Math.round(height * scale));
+  const scratch = getScratchCanvas(mediaCache, 'advanced-warp-' + fx.type, sw, sh);
+  const work = scratch.getContext('2d', { willReadFrequently: true });
+  if (!work) return true;
+  work.drawImage(ctx.canvas, 0, 0, sw, sh);
+  const src = work.getImageData(0, 0, sw, sh).data;
+  const out = work.createImageData(sw, sh);
+  const dst = out.data, p = fx.params;
+  const cx = (p.x ?? 50) / 100 * sw;
+  const cy = (p.y ?? 50) / 100 * sh;
+  const radiusMax = Math.max(1, Math.min(sw, sh) * ((p.radius ?? 40) / 100));
+  const sample = (sx: number, sy: number, target: number) => {
+    const ix = Math.max(0, Math.min(sw - 1, Math.round(sx)));
+    const iy = Math.max(0, Math.min(sh - 1, Math.round(sy)));
+    const at = (iy * sw + ix) * 4;
+    dst[target] = src[at]; dst[target + 1] = src[at + 1];
+    dst[target + 2] = src[at + 2]; dst[target + 3] = src[at + 3];
+  };
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      let sx = x, sy = y;
+      const dx = x - cx, dy = y - cy;
+      const radius = Math.hypot(dx, dy);
+      const normalized = radius / radiusMax;
+      if (fx.type === 'offset') {
+        sx = (x - (p.x ?? 0) / 100 * sw + sw) % sw;
+        sy = (y - (p.y ?? 0) / 100 * sh + sh) % sh;
+      } else if (fx.type === 'twirl' && normalized < 1) {
+        const angle = (p.angle ?? 60) * Math.PI / 180 * (1 - normalized) * (1 - normalized);
+        sx = cx + dx * Math.cos(angle) + dy * Math.sin(angle);
+        sy = cy - dx * Math.sin(angle) + dy * Math.cos(angle);
+      } else if ((fx.type === 'bulge' || fx.type === 'spherize') && normalized < 1) {
+        const strength = (p.amount ?? 35) / 100;
+        const factor = fx.type === 'bulge'
+          ? 1 - strength * (1 - normalized) * (1 - normalized) * 0.75
+          : 1 - strength * (1 - normalized * normalized) * 0.55;
+        sx = cx + dx * factor; sy = cy + dy * factor;
+      } else if (fx.type === 'ripple') {
+        const displacement = Math.sin(normalized * (p.frequency ?? 6) * Math.PI - time * (p.speed ?? 2)) * (p.amount ?? 18) * scale;
+        sx -= dx / Math.max(1, radius) * displacement;
+        sy -= dy / Math.max(1, radius) * displacement;
+      } else if (fx.type === 'turbulentdisplace') {
+        const amount = (p.amount ?? 18) * scale;
+        const size = Math.max(2, (p.size ?? 60) * scale);
+        sx += (Math.sin(y / size + time * (p.speed ?? 1) * 2) + Math.cos(x / (size * 0.73) - time)) * amount;
+        sy += (Math.cos(x / size + time * (p.speed ?? 1) * 1.7) + Math.sin(y / (size * 0.61) + time)) * amount;
+      } else if (fx.type === 'lensdistortion') {
+        const radial = radius / Math.max(1, Math.hypot(sw, sh) * 0.55);
+        const factor = 1 + (p.amount ?? 25) / 100 * radial * radial * 0.65;
+        sx = cx + dx / Math.max(0.2, factor); sy = cy + dy / Math.max(0.2, factor);
+      } else if (fx.type === 'kaleidoscope') {
+        const segments = Math.max(2, Math.round(p.segments ?? 8));
+        const wedge = Math.PI * 2 / segments;
+        let angle = Math.atan2(dy, dx) - (p.rotation ?? 0) * Math.PI / 180;
+        angle = ((angle % wedge) + wedge) % wedge;
+        if (angle > wedge / 2) angle = wedge - angle;
+        sx = cx + Math.cos(angle) * radius; sy = cy + Math.sin(angle) * radius;
+      }
+      sample(sx, sy, (y * sw + x) * 4);
+    }
+  }
+  work.putImageData(out, 0, 0);
+  ctx.save();
+  ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(scratch, 0, 0, width, height);
+  ctx.restore();
+  return true;
+}
+
+function applyAdvancedPostEffect(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fx: EffectItem,
+  time: number,
+  mediaCache: MediaCache
+): boolean {
+  const type = fx.type as AdvancedEffectType;
+  if (renderAdvancedPixelEffect(ctx, mediaCache, width, height, fx, time)) return true;
+  if (renderAdvancedWarpEffect(ctx, mediaCache, width, height, fx, time)) return true;
+  const p = fx.params;
+  const sourceCanvas = (key: string) => {
+    const canvas = getScratchCanvas(mediaCache, key, width, height);
+    const sourceCtx = canvas.getContext('2d');
+    if (sourceCtx) sourceCtx.drawImage(ctx.canvas, 0, 0, width, height);
+    return canvas;
+  };
+  if (type === 'fastboxblur' || type === 'directionalblur' || type === 'crossblur' || type === 'channelblur' || type === 'unsharpmask') {
+    const source = sourceCanvas('advanced-blur-' + type);
+    ctx.save();
+    if (type === 'fastboxblur') {
+      ctx.clearRect(0, 0, width, height);
+      const passes = Math.max(1, Math.min(8, Math.round(p.iterations ?? 2)));
+      ctx.filter = 'blur(' + (Math.max(0, p.radius ?? 12) / Math.sqrt(passes)) + 'px)';
+      for (let index = 0; index < passes; index++) ctx.drawImage(source, 0, 0);
+    } else if (type === 'directionalblur' || type === 'crossblur') {
+      ctx.clearRect(0, 0, width, height);
+      const passes = type === 'crossblur' ? 14 : 18;
+      const angle = (p.angle ?? 0) * Math.PI / 180;
+      ctx.globalAlpha = 1 / passes;
+      for (let index = 0; index < passes; index++) {
+        const distance = (index / (passes - 1) - 0.5) * Math.max(0, p.amount ?? 18);
+        const dx = Math.cos(angle) * distance, dy = Math.sin(angle) * distance;
+        ctx.drawImage(source, dx, dy);
+        if (type === 'crossblur') ctx.drawImage(source, -dy, dx);
+      }
+      ctx.globalAlpha = 1;
+    } else if (type === 'channelblur') {
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = 0.34;
+      const red = Math.max(0, p.red ?? 3), green = Math.max(0, p.green ?? 0), blue = Math.max(0, p.blue ?? 3);
+      ctx.filter = 'blur(' + red + 'px)'; ctx.drawImage(source, -red * 0.25, 0);
+      ctx.filter = 'blur(' + green + 'px)'; ctx.drawImage(source, 0, 0);
+      ctx.filter = 'blur(' + blue + 'px)'; ctx.drawImage(source, blue * 0.25, 0);
+    } else {
+      ctx.filter = 'contrast(' + (100 + Math.max(0, p.amount ?? 65) * 0.5) + '%)';
+      ctx.drawImage(source, 0, 0);
+    }
+    ctx.restore();
+    return true;
+  }
+  if (type === 'fourcolorgradient') {
+    const colors = ['rgba(255,72,72,0.9)', 'rgba(60,130,255,0.9)', 'rgba(90,220,160,0.9)', 'rgba(245,190,70,0.9)'];
+    const points = [[0, 0], [width, 0], [0, height], [width, height]];
+    ctx.save(); ctx.globalCompositeOperation = 'soft-light';
+    ctx.globalAlpha = Math.max(0, Math.min(1, (p.blend ?? 70) / 100));
+    for (let index = 0; index < 4; index++) {
+      const point = points[index];
+      const gradient = ctx.createRadialGradient(point[0], point[1], 0, point[0], point[1], Math.max(width, height) * 0.85);
+      gradient.addColorStop(0, colors[index]); gradient.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = gradient; ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore(); return true;
+  }
+  if (type === 'checkerboard' || type === 'grid') {
+    const size = Math.max(4, p.size ?? 40);
+    ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, (p.opacity ?? 50) / 100)); ctx.fillStyle = '#FFFFFF';
+    if (type === 'checkerboard') {
+      for (let y = 0; y < height; y += size) for (let x = 0; x < width; x += size) {
+        if (((Math.floor(x / size) + Math.floor(y / size)) & 1) === 0) ctx.fillRect(x, y, size, size);
+      }
+    } else {
+      const line = Math.max(1, p.lineWidth ?? 1);
+      for (let x = 0; x < width; x += size) ctx.fillRect(x, 0, line, height);
+      for (let y = 0; y < height; y += size) ctx.fillRect(0, y, width, line);
+    }
+    ctx.restore(); return true;
+  }
+  if (type === 'lightsweep') {
+    const intensity = Math.max(0, Math.min(2, (p.intensity ?? 65) / 100));
+    const position = ((p.position ?? 50) + (p.speed ?? 0) * time * 10) / 100;
+    const span = Math.max(2, Math.min(100, p.width ?? 20)) / 100 * Math.max(width, height);
+    ctx.save(); ctx.translate(width * position, height / 2); ctx.rotate((p.angle ?? 0) * Math.PI / 180);
+    const beam = ctx.createLinearGradient(-span, 0, span, 0);
+    beam.addColorStop(0, 'rgba(255,255,255,0)'); beam.addColorStop(0.45, 'rgba(255,255,255,' + (intensity * 0.08) + ')');
+    beam.addColorStop(0.5, 'rgba(255,255,255,' + (intensity * 0.75) + ')'); beam.addColorStop(0.55, 'rgba(255,255,255,' + (intensity * 0.08) + ')'); beam.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = beam; ctx.fillRect(-span, -height, span * 2, height * 2);
+    ctx.restore(); return true;
+  }
+  if (type === 'edgeglow') {
+    const source = sourceCanvas('advanced-edgeglow');
+    ctx.save(); ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = Math.max(0, Math.min(2, (p.intensity ?? 55) / 100));
+    ctx.filter = 'blur(' + Math.max(1, p.radius ?? 12) + 'px)'; ctx.drawImage(source, 0, 0); ctx.restore(); return true;
+  }
+  if (type === 'fractalnoise') {
+    const side = 128;
+    const noiseCanvas = getScratchCanvas(mediaCache, 'advanced-fractal-noise', side, side);
+    const noiseCtx = noiseCanvas.getContext('2d');
+    if (noiseCtx) {
+      const image = noiseCtx.createImageData(side, side);
+      const contrast = Math.max(0, Math.min(300, p.contrast ?? 120)) / 100;
+      const brightness = (p.brightness ?? 0) / 100;
+      const scale = Math.max(2, p.scale ?? 80);
+      for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+        let value = 0, total = 0;
+        for (let octave = 0; octave < 4; octave++) {
+          const frequency = (2 ** octave) / (scale / 80);
+          const seed = Math.sin((x * frequency + time * (p.evolution ?? 1) + octave * 33) * 12.9898 + y * 78.233) * 43758.5453;
+          value += (seed - Math.floor(seed)) / (2 ** octave); total += 1 / (2 ** octave);
+        }
+        const value8 = Math.max(0, Math.min(255, ((value / total - 0.5) * contrast + 0.5 + brightness) * 255));
+        const i = (y * side + x) * 4;
+        image.data[i] = image.data[i + 1] = image.data[i + 2] = value8; image.data[i + 3] = 255;
+      }
+      noiseCtx.putImageData(image, 0, 0);
+      ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.globalAlpha = 0.48; ctx.drawImage(noiseCanvas, 0, 0, width, height); ctx.restore();
+    }
+    return true;
+  }
+  if (type === 'filmdamage' || type === 'vhs') {
+    const source = sourceCanvas('advanced-analog-' + type);
+    const amount = Math.max(0, Math.min(100, p.amount ?? 30)) / 100;
+    ctx.save();
+    if (type === 'vhs') {
+      const tracking = Math.max(0, Math.min(100, p.tracking ?? 35)) / 100;
+      const lines = 3 + Math.round(tracking * 12);
+      for (let index = 0; index < lines; index++) {
+        const y = ((Math.sin(time * 1.7 + index * 7.3) + 1) / 2) * height;
+        const bandHeight = Math.max(2, height * (0.002 + tracking * 0.006));
+        const dx = Math.sin(time * 12 + index * 4.1) * amount * 28;
+        ctx.drawImage(source, 0, y, width, bandHeight, dx, y, width, bandHeight);
+      }
+      ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = (p.colorBleed ?? 30) / 300; ctx.drawImage(source, amount * 4, 0);
+    } else {
+      ctx.globalAlpha = amount * (p.flicker ?? 0.15); ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0, 0, width, height);
+      ctx.globalAlpha = 0.4 * (p.scratches ?? 0.4);
+      for (let index = 0; index < 5; index++) {
+        const x = (Math.sin(time * 2 + index * 19) * 0.5 + 0.5) * width;
+        ctx.fillRect(x, 0, 1 + amount * 2, height);
+      }
+      ctx.globalAlpha = 0.45 * (p.dust ?? 0.5);
+      for (let index = 0; index < 80; index++) {
+        const x = (Math.sin(index * 91.7 + time * 2) * 0.5 + 0.5) * width;
+        const y = (Math.cos(index * 47.3 + time * 3) * 0.5 + 0.5) * height;
+        ctx.fillRect(x, y, 1 + index % 3, 1 + index % 2);
+      }
+    }
+    ctx.restore(); return true;
+  }
+  return false;
+}
+
 function applyPostOverlays(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -844,6 +1217,7 @@ function applyPostOverlays(
 ) {
   for (const fx of effects) {
     if (!fx.enabled) continue;
+    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache)) continue;
 
     if (fx.type === 'invert') {
       applyPixelPostEffect(ctx, mediaCache, width, height, 'invert', fx.params);
