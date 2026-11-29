@@ -16,6 +16,12 @@ import {
   Square,
   Check,
   X,
+  Expand,
+  Minimize2,
+  Type,
+  Diamond,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   CompositionSettings,
@@ -63,12 +69,19 @@ function pointInProjectedQuad(
   return inside;
 }
 
-function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, width: number, height: number) {
+function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, width: number, height: number, overflow = 0) {
   const rect = canvas.getBoundingClientRect();
-  const fitScale = Math.max(0.0001, Math.min(rect.width / width, rect.height / height));
-  const offsetX = (rect.width - width * fitScale) / 2;
-  const offsetY = (rect.height - height * fitScale) / 2;
-  return { x: (event.clientX - rect.left - offsetX) / fitScale, y: (event.clientY - rect.top - offsetY) / fitScale, scaleX: 1 / fitScale, scaleY: 1 / fitScale };
+  const stageWidth = width + overflow * 2;
+  const stageHeight = height + overflow * 2;
+  const fitScale = Math.max(0.0001, Math.min(rect.width / stageWidth, rect.height / stageHeight));
+  const offsetX = (rect.width - stageWidth * fitScale) / 2;
+  const offsetY = (rect.height - stageHeight * fitScale) / 2;
+  return {
+    x: (event.clientX - rect.left - offsetX) / fitScale - overflow,
+    y: (event.clientY - rect.top - offsetY) / fitScale - overflow,
+    scaleX: 1 / fitScale,
+    scaleY: 1 / fitScale,
+  };
 }
 
 const SEQUENCE_PRESETS = [
@@ -116,6 +129,8 @@ interface ProgramMonitorProps {
   onUpdateMaskCanvas: (clipId: string, mask: LayerMask) => void;
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
   onUpdateComposition?: (patch: Partial<CompositionSettings>) => void;
+  onQuickAddText?: () => void;
+  onRecordSelectedPose?: (clipId: string) => void;
 }
 
 interface ViewportSlotProps {
@@ -137,6 +152,7 @@ interface ViewportSlotProps {
   zoomLevel: number;
   renderScale: number;
   viewportOrbit: ViewportOrbitState;
+  previewOverflow: number;
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
@@ -161,11 +177,13 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   zoomLevel,
   renderScale,
   viewportOrbit,
+  previewOverflow,
   onPointerDown,
   onPointerMove,
   onPointerUp,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -189,6 +207,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       activeTool: tool,
       renderScale,
       viewportOrbit,
+      previewOverflow: angle === 'active' ? previewOverflow : 0,
     });
   }, [
     angle,
@@ -208,6 +227,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     onMediaLoaded,
     renderScale,
     viewportOrbit,
+    previewOverflow,
   ]);
 
   return (
@@ -219,8 +239,8 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       onPointerUp={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
       onPointerCancel={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
       style={{
-        width: `${Math.min(100, zoomLevel)}%`,
-        height: `${Math.min(100, zoomLevel)}%`,
+        width: `calc(${Math.min(100, zoomLevel)}% + ${scaledPreviewOverflow * 2}px)`,
+        height: `calc(${Math.min(100, zoomLevel)}% + ${scaledPreviewOverflow * 2}px)`,
         flex: 'none',
         objectFit: 'contain',
       }}
@@ -255,6 +275,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onUpdateMaskCanvas,
   onCreatePathClip,
   onUpdateComposition,
+  onQuickAddText,
+  onRecordSelectedPose,
 }) => {
   const [viewportZooms, setViewportZooms] = useState<Record<ViewportCameraAngle, number>>({
     active: 100, top: 100, front: 100, right: 100, orbit: 100,
@@ -273,6 +295,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   };
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
+  const [showOutsideFrame, setShowOutsideFrame] = useState(true);
+  const previewOverflow = showOutsideFrame
+    ? Math.round(Math.min(240, Math.max(80, composition.width * 0.1)))
+    : 0;
   const previewRenderScale = previewQuality === 'draft' ? 0.5
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
@@ -285,8 +311,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     if (event.altKey || event.shiftKey) return;
     event.preventDefault();
     if (angle === 'orbit') {
-      const factor = event.deltaY < 0 ? 1.1 : 0.9;
-      setOrbitView((current) => ({ ...current, zoom: Math.max(0.2, Math.min(5, current.zoom * factor)) }));
+      const factor = event.deltaY < 0 ? 1.12 : 0.89;
+      setOrbitView((current) => ({ ...current, zoom: Math.max(0.2, Math.min(15, current.zoom * factor)) }));
       return;
     }
     setViewportZooms((current) => ({
@@ -344,7 +370,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     canvas: HTMLCanvasElement,
     angle: ViewportCameraAngle = 'active'
   ) => {
-    const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height);
+    const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     if (angle === 'orbit') {
       const selected = e.altKey ? clips.find((clip) =>
         clip.id === selectedClipId &&
@@ -426,8 +452,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     const scaleY = geometry.scaleY;
     const compX = geometry.x;
     const compY = geometry.y;
-    if (compX < 0 || compY < 0 || compX > composition.width || compY > composition.height) return;
-
     if (tool === 'pen') {
       const relX = Math.round(compX - composition.width / 2);
       const relY = Math.round(compY - composition.height / 2);
@@ -788,9 +812,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
   const handleCanvasPointerMove = (
     e: React.PointerEvent<HTMLCanvasElement>,
-    canvas: HTMLCanvasElement
+    canvas: HTMLCanvasElement,
+    angle: ViewportCameraAngle = 'active'
   ) => {
-    const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height);
+    const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     const scaleX = geometry.scaleX;
     const scaleY = geometry.scaleY;
     if (tool === 'pen' && penHandleRef.current) {
@@ -1206,7 +1231,13 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             </select>
           )}
           {viewLayout === '1-view' && singleAngle === 'orbit' && (
-            <button type="button" onClick={() => setOrbitView(DEFAULT_ORBIT_VIEW)} title="Reset 3D Orbit View" className="px-2 py-0.5 rounded border border-[#2B303A] bg-[#111215] text-[10px] text-[#C8CDD6] hover:border-[#8B5CF6]">Reset 3D</button>
+            <div className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#191521] px-1.5 py-1">
+              <button type="button" onClick={() => setOrbitView((current) => ({ ...current, zoom: Math.max(0.2, current.zoom / 1.2) }))} title="3D Zoom Out" aria-label="3D Zoom Out" className="rounded p-1 text-[#C4B5FD] hover:bg-[#332747]"><ZoomOut className="h-3 w-3" /></button>
+              <input aria-label="3D Orbit Zoom" title={`3D Orbit Zoom · ${orbitView.zoom.toFixed(1)}×`} type="range" min={0.2} max={15} step={0.1} value={orbitView.zoom} onChange={(event) => setOrbitView((current) => ({ ...current, zoom: Number(event.target.value) }))} className="w-20 studio-slider" />
+              <span className="w-8 text-center font-mono-tabular text-[9px] text-[#D8C8F9]">{orbitView.zoom.toFixed(1)}×</span>
+              <button type="button" onClick={() => setOrbitView((current) => ({ ...current, zoom: Math.min(15, current.zoom * 1.2) }))} title="3D Zoom In" aria-label="3D Zoom In" className="rounded p-1 text-[#C4B5FD] hover:bg-[#332747]"><ZoomIn className="h-3 w-3" /></button>
+              <button type="button" onClick={() => setOrbitView(DEFAULT_ORBIT_VIEW)} title="Reset Orbit Camera" className="rounded border border-[#493A61] px-1.5 py-1 text-[9px] text-[#D8C8F9] hover:bg-[#332747]">Reset</button>
+            </div>
           )}
 
           <select
@@ -1219,6 +1250,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <option value="100">100%</option><option value="125">125%</option><option value="150">150%</option>
             <option value="200">200%</option><option value="250">250%</option>
           </select>
+          <button type="button" onClick={() => setShowOutsideFrame((value) => !value)} aria-pressed={showOutsideFrame} title="Toggle editable workspace outside the sequence frame" className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${showOutsideFrame ? 'border-[#3B82F6]/60 bg-[#1B2A40] text-[#BFDBFE]' : 'border-[#343A46] bg-[#111215] text-[#9BA1AD] hover:text-white'}`}>
+            {showOutsideFrame ? <Minimize2 className="h-3 w-3" /> : <Expand className="h-3 w-3" />}
+            <span className="hidden 2xl:inline">Outside Frame</span>
+          </button>
+          <button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
+          <button type="button" onClick={() => selectedClipId && onRecordSelectedPose?.(selectedClipId)} disabled={!selectedClipId || !onRecordSelectedPose} title="Record transform keyframes at the current playhead" className="flex items-center gap-1 rounded-md border border-[#654B22] bg-[#2B2114] px-2 py-1 text-[10px] font-semibold text-[#FDE68A] hover:bg-[#423019] disabled:opacity-40"><Diamond className="h-3 w-3" /><span className="hidden 2xl:inline">Record Pose</span></button>
           <select
             aria-label="Preview Render Quality"
             title="Adaptive preview resolution balances playback speed and image detail"
@@ -1422,6 +1459,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 zoomLevel={viewportZooms[angle]}
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
+                previewOverflow={angle === 'active' ? previewOverflow : 0}
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}

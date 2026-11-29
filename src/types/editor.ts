@@ -106,7 +106,14 @@ export type EffectType =
   | 'chromakey'
   | 'sharpen'
   | 'pixelate'
-  | 'halation';
+  | 'halation'
+  | 'invert'
+  | 'threshold'
+  | 'solarize'
+  | 'emboss'
+  | 'edges'
+  | 'mirror'
+  | 'radialblur';
 
 export type TextAnimatorPreset =
   | 'none'

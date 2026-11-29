@@ -21,4 +21,6 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   }> => ipcRenderer.invoke('kinetix:render-finish', renderId),
   cancelNativeRender: (renderId: string): Promise<boolean> =>
     ipcRenderer.invoke('kinetix:render-cancel', renderId),
+  revealRenderedMedia: (renderId: string): Promise<boolean> =>
+    ipcRenderer.invoke('kinetix:render-reveal', renderId),
 });

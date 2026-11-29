@@ -36,15 +36,18 @@ type RenderSession = {
 const renderSessions = new Map<string, RenderSession>();
 const renderedMedia = new Map<string, string>();
 const renderLibraryRoot = () => path.join(app.getPath('userData'), 'Project Renders');
+const renderOutputRoot = () => path.join(app.getPath('videos'), 'Kinetix Editor Renders');
 const renderRegistryPath = () => path.join(renderLibraryRoot(), 'render-index.json');
 
 async function loadRenderRegistry(): Promise<void> {
   try {
     const entries = JSON.parse(await readFile(renderRegistryPath(), 'utf8')) as Array<{ id: string; path: string }>;
+    const allowedRoots = [renderOutputRoot(), renderLibraryRoot()].map((root) => path.resolve(root) + path.sep);
     for (const entry of entries) {
       if (!/^[a-f0-9-]{36}$/i.test(entry.id) || typeof entry.path !== 'string') continue;
       const resolved = path.resolve(entry.path);
-      if (!resolved.startsWith(path.resolve(renderLibraryRoot()) + path.sep)) continue;
+      // Accept new Videos-folder renders and legacy AppData renders created by older builds.
+      if (!allowedRoots.some((root) => resolved.startsWith(root))) continue;
       try { await access(resolved); renderedMedia.set(entry.id, resolved); } catch { /* Ignore removed renders. */ }
     }
   } catch { /* A first run has no render registry. */ }
@@ -225,7 +228,7 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   }
 
   const projectFolder = safeProjectFolder(String(request.projectName || 'Untitled Project'));
-  const outputDirectory = path.join(renderLibraryRoot(), projectFolder);
+  const outputDirectory = path.join(renderOutputRoot(), projectFolder);
   await mkdir(outputDirectory, { recursive: true });
   const renderId = randomUUID();
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -310,6 +313,14 @@ ipcMain.handle('kinetix:render-finish', async (_event, renderId: string) => {
     size: file.size,
     src: `http://127.0.0.1:${DESKTOP_SERVER_PORT}/api/rendered/${renderId}`,
   };
+});
+
+ipcMain.handle('kinetix:render-reveal', async (_event, renderId: string) => {
+  const filePath = resolveRenderedMedia(renderId);
+  if (!filePath) throw new Error('The rendered file could not be found. Re-render this project to create it again.');
+  await access(filePath);
+  shell.showItemInFolder(filePath);
+  return true;
 });
 
 ipcMain.handle('kinetix:render-cancel', async (_event, renderId: string) => {

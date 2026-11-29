@@ -1529,6 +1529,25 @@ export default function App() {
     }, true);
   };
 
+  const handlePasteTimelineKeyframes = useCallback((
+    clipId: string,
+    keyframes: { prop: AnimatableProperty; time: number; value: number; easing: EasingType }[],
+    localStart: number
+  ) => {
+    if (keyframes.length === 0) return;
+    updateClipById(clipId, (clip) => {
+      let next = clip;
+      const sourceStart = Math.min(...keyframes.map((item) => item.time));
+      for (const item of keyframes) {
+        const targetTime = clamp(localStart + item.time - sourceStart, 0, clip.duration);
+        next = upsertKeyframe(next, item.prop, targetTime, item.value);
+        const pasted = next.keyframes[item.prop]?.find((entry) => Math.abs(entry.time - targetTime) < 0.0005);
+        if (pasted) next = updateKeyframeEasing(next, item.prop, pasted.id, item.easing);
+      }
+      return next;
+    }, true);
+  }, [updateClipById]);
+
   const handleToggleStopwatch = (clipId: string, prop: AnimatableProperty) => {
     updateClipById(
       clipId,
@@ -1685,7 +1704,8 @@ export default function App() {
     const ids = new Set(clipIds);
     const template = createEffectInstance(type);
     const next = clips.map((clip) => {
-      if (!ids.has(clip.id)) return clip;
+      const targetTrack = tracks.find((track) => track.id === clip.trackId);
+      if (!ids.has(clip.id) || targetTrack?.locked || ['audio', 'camera', 'light'].includes(clip.kind)) return clip;
       const effects = dedupeEffectStack(clip.effects ?? []);
       if (effects.some((effect) => effect.type === type)) return { ...clip, effects };
       const fx = { ...template, id: `fx_${Date.now()}_${clip.id}`, params: { ...template.params } };
@@ -2639,13 +2659,22 @@ export default function App() {
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT')
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
       ) {
         return;
       }
 
       const modifier = e.ctrlKey || e.metaKey;
-      if (modifier && e.shiftKey && e.key.toLowerCase() === 'n') {
+      if (modifier && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        const allClipIds = clips.map((clip) => clip.id);
+        const primaryClip = [...clips].reverse().find((clip) =>
+          clip.kind !== 'audio' && clip.kind !== 'camera' && clip.kind !== 'light'
+        ) ?? clips[clips.length - 1];
+        setSelectedClipIds(allClipIds);
+        setSelectedClipId(primaryClip?.id ?? null);
+      } else if (modifier && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         setSequenceSetupOpen(true);
       } else if (modifier && e.shiftKey && e.key.toLowerCase() === 'e') {
@@ -2721,6 +2750,7 @@ export default function App() {
   }, [
     selectedClipId,
     selectedClipIds,
+    clips,
     handleDeleteClips,
     handleDeleteClip,
     handleRippleDeleteClip,
@@ -2768,6 +2798,31 @@ export default function App() {
     setSaveBadgeText('Sequence Created');
     window.setTimeout(() => setSaveBadgeText(null), 1800);
   };
+
+  const handleRecordSelectedPose = useCallback((clipId: string) => {
+    updateClipById(clipId, (clip) => {
+      if (clip.kind === 'audio') return clip;
+      const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
+      const current = evaluateClipTransform(clip, playheadRef.current);
+      let next = clip;
+      const values: [AnimatableProperty, number][] = [
+        ['x', current.x], ['y', current.y], ['z', current.z],
+        ['scale', current.scale], ['rotation', current.rotation],
+        ['rotationX', current.rotationX], ['rotationY', current.rotationY],
+        ['opacity', current.opacity],
+      ];
+      for (const [property, value] of values) {
+        next = upsertKeyframe(next, property, localTime, value);
+      }
+      if (clip.kind === 'shape') {
+        if (current.shapeWidth !== undefined) next = upsertKeyframe(next, 'shapeWidth', localTime, current.shapeWidth);
+        if (current.shapeHeight !== undefined) next = upsertKeyframe(next, 'shapeHeight', localTime, current.shapeHeight);
+      }
+      return next;
+    }, true);
+    setSaveBadgeText('Pose recorded · 8 transform keyframes');
+    window.setTimeout(() => setSaveBadgeText(null), 1800);
+  }, [updateClipById]);
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) ?? null;
 
@@ -3132,6 +3187,8 @@ export default function App() {
                 onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
                 onCreatePathClip={handleCreatePathClip}
                 onUpdateComposition={(patch) => setComposition((prev) => ({ ...prev, ...patch }))}
+                onQuickAddText={() => handleQuickAddLayer('text')}
+                onRecordSelectedPose={handleRecordSelectedPose}
               />
               </DockablePanelFrame>
             </>
@@ -3152,6 +3209,7 @@ export default function App() {
           clips={clips}
           playheadTime={playheadTime}
           selectedClipId={selectedClipId}
+          selectionIds={selectedClipIds}
           tool={tool}
           snapEnabled={snapEnabled}
           markers={markers}
@@ -3189,6 +3247,7 @@ export default function App() {
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}
           onDeleteKeyframe={handleDeleteKeyframe}
+          onPasteKeyframes={handlePasteTimelineKeyframes}
           onAddVoiceover={handleAddVoiceoverFile}
           onUpdateKeyframeEasing={(clipId, prop, kfId, easing: EasingType) =>
             updateClipById(

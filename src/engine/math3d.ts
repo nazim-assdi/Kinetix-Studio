@@ -182,8 +182,8 @@ export function resolveCameraViewState(
     const props = cameraClip.cameraProps;
     const cameraWorld = resolveWorldTransform(cameraClip, allClips, globalTime);
     position = { x: cameraWorld.x, y: cameraWorld.y, z: -900 + cameraWorld.z };
-    focalLength = clamp(props.focalLength || 35, 8, 300);
-    sensorWidth = clamp(props.sensorWidth ?? 36, 18, 70);
+    focalLength = clamp(props.focalLength || 35, 4, 500);
+    sensorWidth = clamp(props.sensorWidth ?? 36, 8, 100);
     nearClip = clamp(props.nearClip ?? 10, 0.1, 1000);
     farClip = Math.max(nearClip + 1, props.farClip ?? 100000);
     lensShiftX = clamp(props.lensShiftX ?? 0, -20, 20) / 100 * compWidth;
@@ -350,7 +350,7 @@ export function projectLayerThroughCamera(
 }
 
 export interface LightShading {
-  brightnessFactor: number; // 0.25 .. 1.6
+  brightnessFactor: number; // 0.25 .. 4
   tintColor: string;
   tintAlpha: number; // 0 .. 0.5
 }
@@ -375,7 +375,7 @@ export function computeLightShading(
     const props = light.lightProps;
     if (!props) continue;
     const lightWorld = resolveWorldTransform(light, allClips, globalTime);
-    const intensity = clamp(props.intensity / 100, 0, 2);
+    const intensity = clamp(props.intensity / 100, 0, 10);
 
     if (props.lightType === 'ambient') {
       totalLight += 0.65 * intensity;
@@ -419,11 +419,11 @@ export function computeLightShading(
   }
 
   return {
-    brightnessFactor: clamp(totalLight, 0.25, 1.65),
+    brightnessFactor: clamp(totalLight, 0.25, 4),
     tintColor: dominantTint,
     tintAlpha: dominantTint.toLowerCase() === '#ffffff'
       ? 0
-      : clamp(highestContribution * 0.24, 0, 0.42),
+      : clamp(highestContribution * 0.24, 0, 0.8),
   };
 }
 
