@@ -1759,7 +1759,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <span className="text-xs font-semibold text-[#E6E8EC]">
                 Applied Effects ({selectedClip.effects.length})
               </span>
-              <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} native FX</span>
+              <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} effects · 3 plug-in suites</span>
             </div>
             <input
               type="search"
@@ -1801,7 +1801,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             {selectedClip.effects.length === 0 ? (
               <div className="p-2.5 rounded bg-[#14161A] border border-[#242831] text-[11px] text-[#7E8594] flex items-center gap-2">
                 <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Add from {EFFECT_LIBRARY.length} native effects or Packs tab.</span>
+                <span>Add from {EFFECT_LIBRARY.length} native and plug-in effects or Packs tab.</span>
               </div>
             ) : (
               <div className="space-y-2">
@@ -1987,5 +1987,6 @@ function getParamRange(
     channelshift: { redX: { min: -40, max: 40, step: 0.1 }, redY: { min: -40, max: 40, step: 0.1 }, greenX: { min: -40, max: 40, step: 0.1 }, greenY: { min: -40, max: 40, step: 0.1 }, blueX: { min: -40, max: 40, step: 0.1 }, blueY: { min: -40, max: 40, step: 0.1 } },
     mattechoker: { amount: { min: -40, max: 40, step: 0.1 }, softness: { min: 0, max: 30, step: 0.1 } },
   };
-  return ranges[type]?.[key] ?? { min: 0, max: 100, step: 0.1 };
+  const registeredRange = EFFECT_LIBRARY.find((effect) => effect.type === type)?.parameterRanges?.[key];
+  return registeredRange ?? ranges[type]?.[key] ?? { min: 0, max: 100, step: 0.1 };
 }
