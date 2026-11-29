@@ -1,7 +1,21 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+type RenderStream = 'video' | 'audio';
+
 contextBridge.exposeInMainWorld('kinetixDesktop', {
   hasGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:has-gemini-key'),
   saveGeminiApiKey: (key: string): Promise<boolean> => ipcRenderer.invoke('kinetix:save-gemini-key', key),
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
+  startNativeRender: (options: {
+    width: number; height: number; fps: number; duration: number; projectName: string;
+  }): Promise<{ renderId: string; fileName: string; width: number; height: number; fps: number; duration: number }> =>
+    ipcRenderer.invoke('kinetix:render-start', options),
+  writeRenderChunk: (renderId: string, stream: RenderStream, bytes: ArrayBuffer): Promise<boolean> =>
+    ipcRenderer.invoke('kinetix:render-write-chunk', renderId, stream, bytes),
+  finishNativeRender: (renderId: string): Promise<{
+    id: string; name: string; width: number; height: number; fps: number;
+    duration: number; size: number; src: string;
+  }> => ipcRenderer.invoke('kinetix:render-finish', renderId),
+  cancelNativeRender: (renderId: string): Promise<boolean> =>
+    ipcRenderer.invoke('kinetix:render-cancel', renderId),
 });
