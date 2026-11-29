@@ -766,6 +766,72 @@ function applyDaVinciToneOverlay(
   }
 }
 
+function applyPixelPostEffect(
+  ctx: CanvasRenderingContext2D,
+  mediaCache: MediaCache,
+  width: number,
+  height: number,
+  type: 'threshold' | 'solarize' | 'emboss' | 'edges',
+  params: Record<string, number>
+) {
+  const scale = Math.min(1, 1280 / Math.max(1, width), 720 / Math.max(1, height));
+  const sw = Math.max(1, Math.round(width * scale));
+  const sh = Math.max(1, Math.round(height * scale));
+  const key = `pixelpass_${type}`;
+  const buffer = getScratchCanvas(mediaCache, key, sw, sh);
+  const bctx = buffer.getContext('2d', { willReadFrequently: true });
+  if (!bctx) return;
+  bctx.drawImage(ctx.canvas, 0, 0, sw, sh);
+  const image = bctx.getImageData(0, 0, sw, sh);
+  const data = image.data;
+  const source = new Uint8ClampedArray(data);
+  const strength = Math.max(0, Math.min(100, params.strength ?? 65)) / 100;
+  const threshold = Math.max(0, Math.min(255, params.level ?? params.threshold ?? 128));
+  const angle = ((params.angle ?? 135) * Math.PI) / 180;
+  const offsetX = Math.round(Math.cos(angle));
+  const offsetY = Math.round(Math.sin(angle));
+  const luma = (r: number, g: number, b: number) => r * 0.2126 + g * 0.7152 + b * 0.0722;
+  for (let y = 0; y < sh; y++) {
+    for (let x = 0; x < sw; x++) {
+      const i = (y * sw + x) * 4;
+      if (source[i + 3] === 0) continue;
+      if (type === 'threshold') {
+        const level = luma(source[i], source[i + 1], source[i + 2]) >= threshold ? 255 : 0;
+        data[i] = level; data[i + 1] = level; data[i + 2] = level;
+      } else if (type === 'solarize') {
+        for (let channel = 0; channel < 3; channel++) {
+          const value = source[i + channel];
+          data[i + channel] = value >= threshold ? 255 - value : value;
+        }
+      } else if (type === 'emboss') {
+        const nx = Math.max(0, Math.min(sw - 1, x - offsetX));
+        const ny = Math.max(0, Math.min(sh - 1, y - offsetY));
+        const neighbour = (ny * sw + nx) * 4;
+        for (let channel = 0; channel < 3; channel++) {
+          const relief = 128 + (source[i + channel] - source[neighbour + channel]) * (0.5 + strength);
+          data[i + channel] = Math.max(0, Math.min(255, relief));
+        }
+      } else {
+        const left = (y * sw + Math.max(0, x - 1)) * 4;
+        const right = (y * sw + Math.min(sw - 1, x + 1)) * 4;
+        const up = (Math.max(0, y - 1) * sw + x) * 4;
+        const down = (Math.min(sh - 1, y + 1) * sw + x) * 4;
+        const horizontal = Math.abs(luma(source[right], source[right + 1], source[right + 2]) - luma(source[left], source[left + 1], source[left + 2]));
+        const vertical = Math.abs(luma(source[down], source[down + 1], source[down + 2]) - luma(source[up], source[up + 1], source[up + 2]));
+        const edge = Math.max(0, Math.min(255, (horizontal + vertical) * (0.65 + strength * 1.6)));
+        const result = params.invert === 1 ? 255 - edge : edge;
+        data[i] = result; data[i + 1] = result; data[i + 2] = result;
+      }
+    }
+  }
+  bctx.putImageData(image, 0, 0);
+  ctx.save();
+  ctx.clearRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = type !== 'edges' && type !== 'threshold';
+  ctx.drawImage(buffer, 0, 0, width, height);
+  ctx.restore();
+}
+
 function applyPostOverlays(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -777,7 +843,50 @@ function applyPostOverlays(
   for (const fx of effects) {
     if (!fx.enabled) continue;
 
-    if (fx.type === 'vignette') {
+    if (fx.type === 'invert') {
+      ctx.save();
+      ctx.globalCompositeOperation = 'difference';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    } else if (fx.type === 'mirror') {
+      const snap = getScratchCanvas(mediaCache, 'mirror_snap', width, height);
+      const sctx = snap.getContext('2d');
+      if (sctx) {
+        sctx.drawImage(ctx.canvas, 0, 0, width, height);
+        ctx.save();
+        ctx.clearRect(0, 0, width, height);
+        ctx.translate(width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(snap, 0, 0);
+        ctx.restore();
+      }
+    } else if (fx.type === 'threshold' || fx.type === 'solarize' || fx.type === 'emboss' || fx.type === 'edges') {
+      applyPixelPostEffect(ctx, mediaCache, width, height, fx.type, fx.params);
+    } else if (fx.type === 'radialblur') {
+      const snap = getScratchCanvas(mediaCache, 'radial_blur_snap', width, height);
+      const sctx = snap.getContext('2d');
+      if (sctx) {
+        sctx.drawImage(ctx.canvas, 0, 0, width, height);
+        const cx = ((fx.params.x ?? 50) / 100) * width;
+        const cy = ((fx.params.y ?? 50) / 100) * height;
+        const amount = Math.max(0, Math.min(100, fx.params.amount ?? 24)) / 100;
+        ctx.save();
+        ctx.clearRect(0, 0, width, height);
+        ctx.globalAlpha = 0.72;
+        ctx.drawImage(snap, 0, 0);
+        ctx.translate(cx, cy);
+        for (let pass = 1; pass <= 8; pass++) {
+          ctx.globalAlpha = 0.075;
+          const scale = 1 + amount * pass * 0.012;
+          ctx.save();
+          ctx.scale(scale, scale);
+          ctx.drawImage(snap, -cx, -cy);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+    } else if (fx.type === 'vignette') {
       const amount = Math.min(1, Math.max(0, (fx.params.amount ?? 50) / 100));
       const softness = Math.min(1, Math.max(0.1, (fx.params.softness ?? 65) / 100));
       const outerRadius = Math.hypot(width, height) * 0.54;
@@ -2317,6 +2426,13 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             'filmgrain',
             'halation',
             'pixelate',
+            'invert',
+            'threshold',
+            'solarize',
+            'emboss',
+            'edges',
+            'mirror',
+            'radialblur',
           ].includes(f.type)
       )
     ) {
