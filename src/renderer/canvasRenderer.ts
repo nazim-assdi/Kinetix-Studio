@@ -2169,9 +2169,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
       // 3D text uses a controllable stacked extrusion on its local plane.
       // The resulting text texture is then projected by the scene camera with the other 3D layers.
-      const extrusionDepth = clip.is3D ? Math.max(0, Math.min(120, tp.extrusionDepth ?? 24)) : 0;
+      const extrusionDepth = clip.is3D ? Math.max(0, Math.min(2000, tp.extrusionDepth ?? 24)) : 0;
       if (extrusionDepth > 0) {
-        const steps = Math.min(48, Math.max(1, Math.ceil(extrusionDepth)));
+        const steps = Math.min(96, Math.max(1, Math.ceil(extrusionDepth / 8)));
         const sideColor = tp.extrusionColor ?? '#334155';
         renderCtx.fillStyle = sideColor;
         for (let step = steps; step >= 1; step--) {
@@ -2456,7 +2456,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         ? Math.max(0, Math.min(2000, clip.shapeProps?.depth ?? 0))
         : 0;
       const textExtrusion = clip.kind === 'text'
-        ? Math.max(0, Math.min(120, clip.textProps?.extrusionDepth ?? 0))
+        ? Math.max(0, Math.min(2000, clip.textProps?.extrusionDepth ?? 0))
         : 0;
       const planeDepth = -(shapeExtrusion || textExtrusion);
 
