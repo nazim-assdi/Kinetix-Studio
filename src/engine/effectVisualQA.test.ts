@@ -1,0 +1,390 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { createEffectInstance, EFFECT_LIBRARY } from './timelineOps';
+import { renderRegisteredPluginEffect, listRegisteredEffectPlugins } from './effectPlugins';
+import type { EffectItem } from '../types/editor';
+
+const mediaDir = resolve(process.env.KINETIX_QA_MEDIA_DIR ?? 'artifacts/visual-qa-media');
+const reportPath = resolve(process.env.KINETIX_QA_REPORT_PATH ?? 'artifacts/effect-visual-qa-report.json');
+const report: {
+  startedAt: string;
+  finishedAt?: string;
+  sources: Record<string, unknown>;
+  catalogue: Record<string, unknown>;
+  renderResults: Array<Record<string, unknown>>;
+  stacks: Array<Record<string, unknown>>;
+} = {
+  startedAt: new Date().toISOString(),
+  sources: {},
+  catalogue: {},
+  renderResults: [],
+  stacks: [],
+};
+
+Object.defineProperty(globalThis, 'document', {
+  configurable: true,
+  writable: true,
+  value: {
+    createElement(tagName: string) {
+      if (tagName.toLowerCase() !== 'canvas') throw new Error('Visual QA only supports canvas elements.');
+      return makeCanvas(1, 1);
+    },
+  },
+});
+
+interface QA2dContext {
+  getImageData(x: number, y: number, width: number, height: number): { data: Uint8ClampedArray };
+  drawImage(image: unknown, ...coordinates: number[]): void;
+}
+interface CanvasLike {
+  width: number;
+  height: number;
+  getContext(contextId: string, options?: unknown): QA2dContext;
+}
+function makeCanvas(width: number, height: number): CanvasLike {
+  return createCanvas(width, height) as unknown as CanvasLike;
+}
+
+function sha256(bytes: Uint8Array | Uint8ClampedArray): string {
+  return createHash('sha256').update(Buffer.from(Array.from(bytes))).digest('hex');
+}
+
+function pixelMetrics(canvas: CanvasLike) {
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  const image = context.getImageData(0, 0, canvas.width, canvas.height);
+  let alphaPixels = 0;
+  let sumLuma = 0;
+  let sumLumaSquared = 0;
+  let checksum = 0;
+  for (let i = 0; i < image.data.length; i += 4) {
+    const r = image.data[i], g = image.data[i + 1], b = image.data[i + 2], a = image.data[i + 3];
+    if (a > 8) alphaPixels++;
+    const luma = r * 0.2126 + g * 0.7152 + b * 0.0722;
+    sumLuma += luma;
+    sumLumaSquared += luma * luma;
+    checksum = (checksum + r * 3 + g * 5 + b * 7 + a * 11) >>> 0;
+  }
+  const count = canvas.width * canvas.height;
+  const mean = sumLuma / count;
+  return {
+    width: canvas.width,
+    height: canvas.height,
+    opaqueCoverage: Number((alphaPixels / count).toFixed(5)),
+    meanLuma: Number(mean.toFixed(3)),
+    lumaDeviation: Number(Math.sqrt(Math.max(0, sumLumaSquared / count - mean * mean)).toFixed(3)),
+    checksum,
+    pixelSha256: sha256(image.data),
+  };
+}
+
+async function loadSource(filename: string): Promise<CanvasLike> {
+  const path = resolve(mediaDir, filename);
+  const imageBytes = readFileSync(path);
+  const image = await loadImage(imageBytes);
+  const canvas = makeCanvas(image.width, image.height);
+  canvas.getContext('2d').drawImage(image, 0, 0);
+  return canvas;
+}
+
+function renderPlugin(
+  item: EffectItem,
+  input: CanvasLike,
+  time: number,
+  quality: 'preview' | 'final' = 'final'
+): CanvasLike {
+  const output = makeCanvas(input.width, input.height);
+  const context = output.getContext('2d');
+  const handled = renderRegisteredPluginEffect(
+    item,
+    input as unknown as HTMLCanvasElement,
+    context as unknown as CanvasRenderingContext2D,
+    { width: input.width, height: input.height, time, quality }
+  );
+  assert.equal(handled, true, 'Renderer did not resolve ' + item.pluginId + '/' + item.pluginEffectId);
+  return output;
+}
+
+function createPluginItem(pluginId: string, effectId: string): EffectItem {
+  const type = 'plugin:' + pluginId + '/' + effectId;
+  const item = createEffectInstance(type as never);
+  assert.equal(item.pluginId, pluginId, 'Incorrect plug-in identity for ' + type);
+  assert.equal(item.pluginEffectId, effectId, 'Incorrect effect identity for ' + type);
+  return item;
+}
+
+test('visual QA sources are real decoded footage and a 2:1 equirectangular frame', async () => {
+  const ordinary = await loadSource('ordinary-footage.png');
+  const ordinaryHd = await loadSource('ordinary-footage-1080p.png');
+  const immersive = await loadSource('equirectangular-360.png');
+  const immersiveHd = await loadSource('equirectangular-360-1920x960.png');
+  assert.equal(ordinary.width, 640);
+  assert.equal(ordinary.height, 360);
+  assert.equal(ordinaryHd.width, 1920);
+  assert.equal(ordinaryHd.height, 1080);
+  assert.equal(immersive.width, 1024);
+  assert.equal(immersive.height, 512);
+  assert.equal(immersiveHd.width, 1920);
+  assert.equal(immersiveHd.height, 960);
+  assert.ok(Math.abs(immersive.width / immersive.height - 2) < 0.001);
+  assert.ok(Math.abs(immersiveHd.width / immersiveHd.height - 2) < 0.001);
+  const ordinaryMetrics = pixelMetrics(ordinary);
+  const ordinaryHdMetrics = pixelMetrics(ordinaryHd);
+  const immersiveMetrics = pixelMetrics(immersive);
+  const immersiveHdMetrics = pixelMetrics(immersiveHd);
+  assert.ok(ordinaryMetrics.lumaDeviation > 8, 'Ordinary footage frame must contain real image detail.');
+  assert.ok(ordinaryHdMetrics.lumaDeviation > 8, 'Full-HD ordinary footage frame must contain real image detail.');
+  assert.ok(immersiveMetrics.lumaDeviation > 8, '360 test frame must contain visible calibration detail.');
+  assert.ok(immersiveHdMetrics.lumaDeviation > 8, 'Full-resolution 360 frame must contain visible calibration detail.');
+  report.sources = {
+    ordinary: { ...ordinaryMetrics, source: 'Big Buck Bunny 1080p 60fps 30s test clip; CC-BY-3.0' },
+    ordinaryFullHd: ordinaryHdMetrics,
+    immersive: { ...immersiveMetrics, source: 'Orion360 equirectangular 1024x512 calibration video frame' },
+    immersiveFullHd: immersiveHdMetrics,
+  };
+});
+
+test('catalogue registers 99 bundled plug-in effects across 15 suites', () => {
+  const bundled = EFFECT_LIBRARY.filter((definition) => Boolean(definition.pluginId));
+  const native = EFFECT_LIBRARY.filter((definition) => !definition.pluginId);
+  const plugins = listRegisteredEffectPlugins();
+  assert.equal(native.length, 57);
+  assert.equal(bundled.length, 99);
+  assert.equal(EFFECT_LIBRARY.length, 156);
+  assert.equal(plugins.length, 15);
+  assert.equal(new Set(bundled.map((effect) => String(effect.pluginId) + '/' + String(effect.pluginEffectId ?? effect.type))).size, 99);
+  assert.ok(bundled.every((effect) => effect.pluginId && effect.pluginEffectId && Object.keys(effect.defaultParams).length > 0));
+  report.catalogue = {
+    totalEffects: EFFECT_LIBRARY.length,
+    nativeEffects: native.length,
+    bundledPluginEffects: bundled.length,
+    bundledSuites: plugins.map((plugin) => ({ id: plugin.id, name: plugin.name, effectCount: bundled.filter((effect) => effect.pluginId === plugin.id).length })),
+  };
+});
+
+test('every bundled plug-in renders against an actual ordinary-footage frame', async () => {
+  const source = await loadSource('ordinary-footage.png');
+  const definitions = EFFECT_LIBRARY.filter((definition) => Boolean(definition.pluginId));
+  const results: Array<Record<string, unknown>> = [];
+  for (const definition of definitions) {
+    const item = createEffectInstance(definition.type);
+    if (Object.prototype.hasOwnProperty.call(item.params, 'progress')) item.params.progress = 55;
+    const started = performance.now();
+    const output = renderPlugin(item, source, 0.375, 'final');
+    const elapsedMs = Number((performance.now() - started).toFixed(2));
+    const metrics = pixelMetrics(output);
+    assert.ok(metrics.opaqueCoverage > 0.001, definition.name + ' produced an empty/transparent frame.');
+    assert.ok(metrics.lumaDeviation > 0.01 || metrics.meanLuma > 0.01, definition.name + ' produced a blank frame.');
+    results.push({
+      pluginId: definition.pluginId,
+      effectId: definition.pluginEffectId,
+      name: definition.name,
+      category: definition.category,
+      elapsedMs,
+      ...metrics,
+    });
+  }
+  assert.equal(results.length, 99);
+  report.renderResults = results;
+});
+
+test('immersive 360 processors retain a valid equirectangular raster', async () => {
+  const source = await loadSource('equirectangular-360.png');
+  const ids = [
+    'equirectangular-pan',
+    'equirectangular-tilt',
+    'vr-horizon-level',
+    'vr-seam-softener',
+    'vr-spherical-vignette',
+    'vr-stereo-offset',
+  ];
+  const results: Array<Record<string, unknown>> = [];
+  for (const effectId of ids) {
+    const item = createPluginItem('kinetix-immersive-360', effectId);
+    const parameterOverrides: Record<string, Record<string, number>> = {
+      'equirectangular-pan': { offset: 12, zoom: 100 },
+      'equirectangular-tilt': { offset: 8, scale: 110 },
+      'vr-horizon-level': { angle: 5, scale: 110 },
+      'vr-seam-softener': { width: 10, strength: 75, offset: 3 },
+      'vr-spherical-vignette': { amount: 45, midpoint: 55, roundness: 100 },
+      'vr-stereo-offset': { separation: 16, mix: 100 },
+    };
+    Object.assign(item.params, parameterOverrides[effectId]);
+    const output = renderPlugin(item, source, 1.25);
+    const metrics = pixelMetrics(output);
+    assert.equal(output.width, 1024);
+    assert.equal(output.height, 512);
+    assert.ok(metrics.opaqueCoverage > 0.90, effectId + ' lost most of its panoramic image.');
+    assert.ok(metrics.meanLuma > 0.01, effectId + ' returned a black panoramic frame.');
+    results.push({ effectId, ...metrics });
+  }
+  report.renderResults.push(...results.map((result) => ({ group: '360-immersive', ...result })));
+});
+
+test('complex real-footage stack renders 10 effects without black frames or invalid pixels', async () => {
+  const source = await loadSource('ordinary-footage.png');
+  const stack = [
+    ['kinetix-optics-pro', 'anamorphic-streak'],
+    ['kinetix-optics-pro', 'diffusion-filter'],
+    ['kinetix-camera-fx', 'heat-distortion'],
+    ['kinetix-camera-fx', 'camera-jitter'],
+    ['kinetix-film-lab', 'cinema-grain'],
+    ['kinetix-glitch-lab', 'rgb-separation-pro'],
+    ['kinetix-glitch-lab', 'signal-tear'],
+    ['kinetix-particle-studio', 'spark-particles'],
+    ['kinetix-matte-color', 'green-spill-suppressor'],
+    ['kinetix-depth-studio', 'depth-fog'],
+  ] as const;
+  let current = source;
+  const started = performance.now();
+  for (const [pluginId, effectId] of stack) {
+    current = renderPlugin(createPluginItem(pluginId, effectId), current, 0.875);
+  }
+  const elapsedMs = Number((performance.now() - started).toFixed(2));
+  const metrics = pixelMetrics(current);
+  assert.ok(metrics.opaqueCoverage > 0.85);
+  assert.ok(metrics.lumaDeviation > 0.1);
+  report.stacks.push({ label: 'ordinary-footage-10-effect-stack', effectCount: stack.length, elapsedMs, ...metrics });
+});
+
+test('360° stack renders multiple immersive effects in sequence', async () => {
+  const source = await loadSource('equirectangular-360.png');
+  const stack = [
+    ['kinetix-immersive-360', 'equirectangular-pan'],
+    ['kinetix-immersive-360', 'vr-horizon-level'],
+    ['kinetix-immersive-360', 'vr-seam-softener'],
+    ['kinetix-immersive-360', 'vr-spherical-vignette'],
+    ['kinetix-immersive-360', 'vr-stereo-offset'],
+  ] as const;
+  let current = source;
+  const started = performance.now();
+  for (const [pluginId, effectId] of stack) {
+    current = renderPlugin(createPluginItem(pluginId, effectId), current, 1.75);
+  }
+  const elapsedMs = Number((performance.now() - started).toFixed(2));
+  const metrics = pixelMetrics(current);
+  assert.equal(current.width / current.height, 2);
+  assert.ok(metrics.opaqueCoverage > 0.80);
+  assert.ok(metrics.lumaDeviation > 0.1);
+  report.stacks.push({ label: 'equirectangular-360-5-effect-stack', effectCount: stack.length, elapsedMs, ...metrics });
+});
+
+test('time-dependent effects render at distinct frame times', async () => {
+  const source = await loadSource('ordinary-footage.png');
+  const ids = [
+    ['kinetix-camera-fx', 'camera-jitter'],
+    ['kinetix-camera-fx', 'lens-breathing'],
+    ['kinetix-camera-fx', 'heat-distortion'],
+    ['kinetix-film-lab', 'cinema-grain'],
+    ['kinetix-film-lab', 'film-scratches'],
+    ['kinetix-time-studio', 'frame-flicker'],
+    ['kinetix-particle-studio', 'starfield-generator'],
+    ['kinetix-particle-studio', 'spark-particles'],
+    ['kinetix-particle-studio', 'snow-generator'],
+    ['kinetix-particle-studio', 'rain-generator'],
+    ['kinetix-particle-studio', 'energy-rings'],
+  ] as const;
+  const results: Array<Record<string, unknown>> = [];
+  for (const [pluginId, effectId] of ids) {
+    const item = createPluginItem(pluginId, effectId);
+    const first = pixelMetrics(renderPlugin(item, source, 0.125));
+    const later = pixelMetrics(renderPlugin(item, source, 1.625));
+    results.push({
+      pluginId,
+      effectId,
+      frame0Checksum: first.checksum,
+      frame1Checksum: later.checksum,
+      animatedOutputChanged: first.pixelSha256 !== later.pixelSha256,
+    });
+  }
+  assert.ok(results.some((result) => result.animatedOutputChanged), 'No time-dependent effect changed between frames.');
+  report.renderResults.push(...results.map((result) => ({ group: 'temporal-sampling', ...result })));
+});
+
+
+test('Full-HD 1920x1080 footage survives a 10-effect finishing stack', async () => {
+  const source = await loadSource('ordinary-footage-1080p.png');
+  const stack = [
+    ['kinetix-optics-pro', 'anamorphic-streak'],
+    ['kinetix-optics-pro', 'diffusion-filter'],
+    ['kinetix-camera-fx', 'heat-distortion'],
+    ['kinetix-film-lab', 'cinema-grain'],
+    ['kinetix-glitch-lab', 'rgb-separation-pro'],
+    ['kinetix-particle-studio', 'spark-particles'],
+    ['kinetix-matte-color', 'green-spill-suppressor'],
+    ['kinetix-depth-studio', 'depth-fog'],
+    ['kinetix-utility-pack', 'gamma-correction'],
+    ['kinetix-text-motion', 'text-bevel-light'],
+  ] as const;
+  let current = source;
+  const started = performance.now();
+  for (const [pluginId, effectId] of stack) current = renderPlugin(createPluginItem(pluginId, effectId), current, 0.875);
+  const elapsedMs = Number((performance.now() - started).toFixed(2));
+  const metrics = pixelMetrics(current);
+  assert.equal(current.width, 1920);
+  assert.equal(current.height, 1080);
+  assert.ok(metrics.opaqueCoverage > 0.85);
+  assert.ok(metrics.lumaDeviation > 0.1);
+  report.stacks.push({ label: 'full-hd-ordinary-10-effect-stack', effectCount: stack.length, elapsedMs, ...metrics });
+});
+
+test('1920x960 equirectangular 360 footage survives an immersive finishing stack', async () => {
+  const source = await loadSource('equirectangular-360-1920x960.png');
+  const stack = [
+    ['kinetix-immersive-360', 'equirectangular-pan'],
+    ['kinetix-immersive-360', 'vr-horizon-level'],
+    ['kinetix-immersive-360', 'vr-seam-softener'],
+    ['kinetix-immersive-360', 'vr-spherical-vignette'],
+    ['kinetix-immersive-360', 'vr-stereo-offset'],
+  ] as const;
+  let current = source;
+  const started = performance.now();
+  for (const [pluginId, effectId] of stack) current = renderPlugin(createPluginItem(pluginId, effectId), current, 1.75);
+  const elapsedMs = Number((performance.now() - started).toFixed(2));
+  const metrics = pixelMetrics(current);
+  assert.equal(current.width, 1920);
+  assert.equal(current.height, 960);
+  assert.equal(current.width / current.height, 2);
+  assert.ok(metrics.opaqueCoverage > 0.80);
+  assert.ok(metrics.lumaDeviation > 0.1);
+  report.stacks.push({ label: 'full-hd-360-5-effect-stack', effectCount: stack.length, elapsedMs, ...metrics });
+});
+
+test('six text motion effects render with alpha on a transparent title source', () => {
+  const source = makeCanvas(640, 360);
+  const context = source.getContext('2d') as unknown as CanvasRenderingContext2D;
+  context.clearRect(0, 0, 640, 360);
+  context.font = 'bold 112px sans-serif';
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillStyle = '#FFFFFF';
+  context.fillText('KINETIX', 320, 180);
+  assert.ok(pixelMetrics(source).opaqueCoverage > 0.05, 'Synthetic title layer should contain glyph pixels.');
+  const ids = [
+    'type-reveal-matte',
+    'text-caret-pulse',
+    'text-outline-matte',
+    'text-bevel-light',
+    'kinetic-tracking',
+    'title-shadow-extrude',
+  ];
+  for (const effectId of ids) {
+    const item = createPluginItem('kinetix-text-motion', effectId);
+    if (effectId === 'type-reveal-matte') item.params.progress = 55;
+    if (effectId === 'text-caret-pulse') item.params.height = 72;
+    const output = renderPlugin(item, source, 0.125);
+    const metrics = pixelMetrics(output);
+    assert.ok(metrics.opaqueCoverage > 0.001, effectId + ' produced no visible title pixels.');
+    report.renderResults.push({ group: 'transparent-title', effectId, ...metrics });
+  }
+});
+
+after(() => {
+  report.finishedAt = new Date().toISOString();
+  report.renderResults.sort((a, b) => String(a.name ?? a.effectId).localeCompare(String(b.name ?? b.effectId)));
+  mkdirSync(dirname(reportPath), { recursive: true });
+  writeFileSync(reportPath, JSON.stringify(report, null, 2));
+});
