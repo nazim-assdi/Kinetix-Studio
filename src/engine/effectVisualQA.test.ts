@@ -31,15 +31,26 @@ Object.defineProperty(globalThis, 'document', {
   value: {
     createElement(tagName: string) {
       if (tagName.toLowerCase() !== 'canvas') throw new Error('Visual QA only supports canvas elements.');
-      return createCanvas(1, 1);
+      return makeCanvas(1, 1);
     },
   },
 });
 
-type CanvasLike = ReturnType<typeof createCanvas>;
+interface QA2dContext {
+  getImageData(x: number, y: number, width: number, height: number): { data: Uint8ClampedArray };
+  drawImage(image: unknown, ...coordinates: number[]): void;
+}
+interface CanvasLike {
+  width: number;
+  height: number;
+  getContext(contextId: string, options?: unknown): QA2dContext;
+}
+function makeCanvas(width: number, height: number): CanvasLike {
+  return createCanvas(width, height) as unknown as CanvasLike;
+}
 
 function sha256(bytes: Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
+  return createHash('sha256').update(Buffer.from(bytes)).digest('hex');
 }
 
 function pixelMetrics(canvas: CanvasLike) {
@@ -74,7 +85,7 @@ async function loadSource(filename: string): Promise<CanvasLike> {
   const path = resolve(mediaDir, filename);
   const imageBytes = readFileSync(path);
   const image = await loadImage(imageBytes);
-  const canvas = createCanvas(image.width, image.height);
+  const canvas = makeCanvas(image.width, image.height);
   canvas.getContext('2d').drawImage(image, 0, 0);
   return canvas;
 }
@@ -85,7 +96,7 @@ function renderPlugin(
   time: number,
   quality: 'preview' | 'final' = 'final'
 ): CanvasLike {
-  const output = createCanvas(input.width, input.height);
+  const output = makeCanvas(input.width, input.height);
   const context = output.getContext('2d');
   const handled = renderRegisteredPluginEffect(
     item,
@@ -137,7 +148,7 @@ test('catalogue registers 99 bundled plug-in effects across 15 suites', () => {
     totalEffects: EFFECT_LIBRARY.length,
     nativeEffects: native.length,
     bundledPluginEffects: bundled.length,
-    bundledSuites: plugins.map((plugin) => ({ id: plugin.id, name: plugin.name, effectCount: plugin.effects.length })),
+    bundledSuites: plugins.map((plugin) => ({ id: plugin.id, name: plugin.name, effectCount: bundled.filter((effect) => effect.pluginId === plugin.id).length })),
   };
 });
 
