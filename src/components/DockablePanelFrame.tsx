@@ -116,7 +116,7 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
           <RotateCcw className="h-3 w-3" />
         </button>
       </header>
-      <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-[#14161A]">
+      <div className="min-h-0 min-w-0 flex flex-1 flex-col overflow-hidden bg-[#14161A]">
         {children}
       </div>
       <div
