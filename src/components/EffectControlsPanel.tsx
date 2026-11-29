@@ -753,8 +753,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <input
                 type="range"
                 aria-label="Camera FOV"
-                min={12}
-                max={110}
+                min={5}
+                max={140}
                 step={0.5}
                 value={selectedClip.cameraProps.fov}
                 onChange={(e) => {
@@ -774,8 +774,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <input
                 type="range"
                 aria-label="Focal Length"
-                min={8}
-                max={200}
+                min={4}
+                max={500}
                 step={1}
                 value={selectedClip.cameraProps.focalLength}
                 onChange={(e) => {
@@ -796,7 +796,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 type="range"
                 aria-label="Camera Sensor Width"
                 min={18}
-                max={70}
+                max={100}
                 step={1}
                 value={selectedClip.cameraProps.sensorWidth ?? 36}
                 onChange={(e) => {
@@ -910,7 +910,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       type="range"
                       aria-label="Camera Focus Distance"
                       min={20}
-                      max={10000}
+                      max={50000}
                       step={10}
                       value={selectedClip.cameraProps.focusDistance ?? 900}
                       onChange={(e) => onUpdateCameraProps(selectedClip.id, { focusDistance: Number(e.target.value) })}
@@ -926,7 +926,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       type="range"
                       aria-label="Camera Aperture"
                       min={0.7}
-                      max={16}
+                      max={32}
                       step={0.1}
                       value={selectedClip.cameraProps.aperture}
                       onChange={(e) => onUpdateCameraProps(selectedClip.id, { aperture: Number(e.target.value) })}
@@ -976,7 +976,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 type="range"
                 aria-label="Light Intensity"
                 min={0}
-                max={200}
+                max={1000}
                 value={selectedClip.lightProps.intensity}
                 onChange={(e) =>
                   onUpdateLightProps(selectedClip.id, {
