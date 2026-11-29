@@ -12,6 +12,7 @@ declare global {
         renderId: string; fileName: string; width: number; height: number; fps: number; duration: number;
       }>;
       writeRenderChunk: (renderId: string, stream: 'video' | 'audio', bytes: ArrayBuffer) => Promise<boolean>;
+      endRenderStream: (renderId: string, stream: 'video' | 'audio') => Promise<boolean>;
       finishNativeRender: (renderId: string) => Promise<{
         id: string; name: string; width: number; height: number; fps: number;
         duration: number; size: number; src: string;
