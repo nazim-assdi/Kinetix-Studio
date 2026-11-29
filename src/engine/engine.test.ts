@@ -1027,7 +1027,7 @@ test('effect parameters interpolate and retain multiple independent keyframes', 
   assert.equal(third.keyframes?.radius?.length, 3);
   assert.equal(evaluateEffectParamValue(third, 'radius', 1), 10);
   assert.equal(evaluateEffectStackAtTime([third], 2.5)[0].params.radius, 24);
-  assert.equal(effect.keyframes, undefined);
+  assert.equal('keyframes' in effect, false);
 });
 
 test('effect parameter stopwatch freezes current value and diamond toggles a keyframe', () => {
