@@ -33,6 +33,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+.app-titlebar-drag-region { -webkit-app-region: drag; }
+.app-titlebar-no-drag { -webkit-app-region: no-drag; }
+
 /* Pro NLE Studio dark scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
