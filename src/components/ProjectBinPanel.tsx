@@ -369,7 +369,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     <aside
       aria-label="Project Bin, Effects, Packs, DaVinci Color, Fairlight Audio, Fusion, Tracker, Captions, and AI Studio"
       style={{ width: panelWidth }}
-      className="shrink-0 h-full w-full bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
+      className="shrink-0 h-full w-full bg-gradient-to-b from-[#1B2028] via-[#171B22] to-[#14171D] border-x border-[#303A49] shadow-[0_8px_28px_rgba(0,0,0,0.16)] flex flex-col min-h-0"
     >
       {/* Draggable Panel Swap Bar + Studio Tab Matrix */}
       <div
@@ -751,7 +751,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-[#E6E8EC]">{fx.name}</div>
                     <div className="text-[11px] text-[#7E8594] truncate">{fx.category} · {fx.description}</div>
-                    <div className="text-[10px] text-[#60A5FA] mt-1">Live canvas preview · Click to apply</div>
+                    
                   </div>
                   <Plus className="w-3.5 h-3.5 text-[#A78BFA] shrink-0 mt-0.5" />
                 </button>
