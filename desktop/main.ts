@@ -11,6 +11,11 @@ let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
 
+// Keep one stable renderer origin across launches. IndexedDB and localStorage are
+// scoped to the origin (including its port), so port: 0 silently made the Project
+// Library and autosaves look empty every time the app restarted.
+const DESKTOP_SERVER_PORT = 49327;
+
 const encryptedGeminiKeyPath = () => path.join(app.getPath('userData'), 'gemini-api-key.bin');
 
 ipcMain.handle('kinetix:has-gemini-key', async () => {
@@ -71,7 +76,7 @@ async function createMainWindow(): Promise<void> {
     : path.resolve(process.cwd(), 'public', 'kinetix-icon.png');
 
   localServer = await startServer({
-    port: 0,
+    port: DESKTOP_SERVER_PORT,
     host: '127.0.0.1',
     staticDirectory: rendererDirectory,
     useVite: !app.isPackaged,
@@ -79,7 +84,7 @@ async function createMainWindow(): Promise<void> {
 
   const address = localServer.address() as AddressInfo | null;
   if (!address || typeof address.port !== 'number') {
-    throw new Error('Kinetix Studio local server did not provide a valid port.');
+    throw new Error('Kinetix Editor local server did not provide a valid port.');
   }
   const appUrl = `http://127.0.0.1:${address.port}`;
 
@@ -128,8 +133,8 @@ app.whenReady().then(async () => {
     app.setAppUserModelId('com.ntech.kinetixstudio');
     await createMainWindow();
   } catch (error) {
-    console.error('Kinetix Studio desktop startup failed:', error);
-    dialog.showErrorBox('Kinetix Studio could not start', error instanceof Error ? error.message : String(error));
+    console.error('Kinetix Editor desktop startup failed:', error);
+    dialog.showErrorBox('Kinetix Editor could not start', error instanceof Error ? error.message : String(error));
     app.quit();
   }
 });
@@ -137,7 +142,7 @@ app.whenReady().then(async () => {
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && !quitting) {
     void createMainWindow().catch((error) => {
-      console.error('Could not reopen Kinetix Studio:', error);
+      console.error('Could not reopen Kinetix Editor:', error);
     });
   }
 });
