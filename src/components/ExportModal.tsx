@@ -13,6 +13,8 @@ import {
 } from '../renderer/canvasRenderer';
 import { evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
 import { muxWebMVideo, WebMVideoFrame } from '../engine/webmMuxer';
+import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
+import type { ProjectAsset } from '../types/editor';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -23,6 +25,7 @@ interface ExportModalProps {
   mediaCache: MediaCache;
   playheadTime?: number;
   workArea?: WorkAreaRange;
+  onRenderAdded?: (asset: ProjectAsset) => void;
 }
 
 const RESOLUTION_PRESETS = [
@@ -30,8 +33,6 @@ const RESOLUTION_PRESETS = [
   { id: '1080p', label: '1080p Full HD (1920×1080)', width: 1920, height: 1080, bitrate: 24_000_000 },
   { id: '2k', label: '2K QHD (2560×1440)', width: 2560, height: 1440, bitrate: 38_000_000 },
   { id: '4k', label: '4K UHD (3840×2160)', width: 3840, height: 2160, bitrate: 70_000_000 },
-  { id: '6k', label: '6K Cinema (6144×3160)', width: 6144, height: 3160, bitrate: 115_000_000 },
-  { id: '8k', label: '8K UHD (7680×4320)', width: 7680, height: 4320, bitrate: 160_000_000 },
 ] as const;
 
 const ASPECT_PRESETS = [
@@ -452,12 +453,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   mediaCache,
   playheadTime = 0,
   workArea,
+  onRenderAdded,
 }) => {
   const [resId, setResId] = useState<string>('1080p');
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
-  const [codecPref, setCodecPref] = useState<'webm' | 'mp4'>('mp4');
-  const [renderMode, setRenderMode] = useState<'standard' | 'fast-video'>('standard');
   const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>(
     workArea?.enabled ? 'workArea' : 'full'
   );
@@ -466,12 +466,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   );
   const [progress, setProgress] = useState(0);
   const [frameLabel, setFrameLabel] = useState<string>('');
-  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
-  const [downloadExt, setDownloadExt] = useState<'webm' | 'mp4'>('webm');
+  const [completedRender, setCompletedRender] = useState<{ name: string; size: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const abortRef = useRef(false);
-  const activeRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioSessionRef = useRef<ExportAudioSession | null>(null);
+  const activeRenderIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setExportFps(composition.fps);
@@ -480,17 +478,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   useEffect(() => {
     return () => {
       abortRef.current = true;
-      if (activeRecorderRef.current && activeRecorderRef.current.state === 'recording') {
-        try {
-          activeRecorderRef.current.stop();
-        } catch {
-          // ignore
-        }
-      }
-      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
-      void audioSessionRef.current?.dispose();
+      const renderId = activeRenderIdRef.current;
+      if (renderId) void window.kinetixDesktop?.cancelNativeRender(renderId);
     };
-  }, [downloadUrl]);
+  }, []);
 
   if (!isOpen) return null;
 
@@ -546,96 +537,86 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleStartRender = async () => {
-    setStatus('rendering');
-    setProgress(0);
-    setFrameLabel('');
-    setErrorMsg(null);
-    abortRef.current = false;
-
-    if (downloadUrl) {
-      URL.revokeObjectURL(downloadUrl);
-      setDownloadUrl(null);
+    const desktop = window.kinetixDesktop;
+    if (!desktop?.startNativeRender || !desktop.writeRenderChunk || !desktop.endRenderStream || !desktop.finishNativeRender) {
+      setErrorMsg('The native FFmpeg codec engine is available in the Windows desktop build. Open Kinetix Editor from its installer to render.');
+      setStatus('error');
+      return;
     }
 
-    let stream: MediaStream | null = null;
-    let audioSession: ExportAudioSession | null = null;
+    setStatus('rendering');
+    setProgress(0);
+    setFrameLabel('Preparing audio mix...');
+    setErrorMsg(null);
+    setCompletedRender(null);
+    abortRef.current = false;
+    let renderId: string | null = null;
+
     try {
-      if (renderMode === 'fast-video') {
-        const canvas = document.createElement('canvas');
-        canvas.width = outW;
-        canvas.height = outH;
-        const fastBlob = await renderFastWebM({
-          canvas, composition, tracks, clips, mediaCache, startSec, endSec,
-          fps: exportFps, bitrate: preset.bitrate, isAborted: () => abortRef.current,
-          onProgress: (frame, total) => {
-            setProgress(Math.round((frame / total) * 100));
-            setFrameLabel(`${frame} / ${total} frames · offline encode`);
-          },
-        });
-        if (!fastBlob || abortRef.current) { setStatus('idle'); return; }
-        setDownloadExt('webm');
-        setDownloadUrl(URL.createObjectURL(fastBlob));
-        setStatus('done');
-        return;
-      }
-      audioSession = await createExportAudioSession(clips, tracks);
-      audioSessionRef.current = audioSession;
+      const canvas = document.createElement('canvas');
+      canvas.width = outW;
+      canvas.height = outH;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('Could not create the off-screen render canvas.');
 
-      const offscreen = document.createElement('canvas');
-      offscreen.width = outW;
-      offscreen.height = outH;
-
-      // Test canvas probe for requestFrame support so offline rendering doesn't drop slow 4K/8K frames
-      const manualStream = offscreen.captureStream(0);
-      const manualTrack = manualStream.getVideoTracks()[0] as CaptureVideoTrack | undefined;
-      const supportsRequestFrame = Boolean(manualTrack && typeof manualTrack.requestFrame === 'function');
-      if (!supportsRequestFrame) {
-        manualStream.getTracks().forEach((t) => t.stop());
-      }
-      stream = supportsRequestFrame ? manualStream : offscreen.captureStream(exportFps);
-      audioSession?.destination.stream.getAudioTracks().forEach((track) => stream?.addTrack(track));
-      const activeVideoTrack = stream.getVideoTracks()[0] as CaptureVideoTrack | undefined;
-
-      const { recorder, mimeType, ext } = createSafeMediaRecorder(
-        stream,
-        codecPref,
-        preset.bitrate
-      );
-      activeRecorderRef.current = recorder;
-      setDownloadExt(ext);
-
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-
-      const donePromise = new Promise<Blob>((resolve, reject) => {
-        recorder.onstop = () => {
-          resolve(new Blob(chunks, { type: mimeType }));
-        };
-        recorder.onerror = () => {
-          reject(new Error('MediaRecorder encoding error during export.'));
-        };
+      // Mix all timeline audio offline at a fixed 48 kHz clock. FFmpeg muxes this
+      // PCM stream with H.264 video, so the final MP4 has one consistent timeline.
+      setFrameLabel('Mixing timeline audio...');
+      const pcm = await renderTimelineAudioPcm({
+        clips,
+        tracks,
+        startSec,
+        endSec,
+        fps: exportFps,
+        onProgress: (done, total) => {
+          setProgress(total > 0 ? Math.min(8, Math.round((done / total) * 8)) : 8);
+          setFrameLabel(`Mixing audio ${done}/${total}`);
+        },
       });
+      if (abortRef.current) { setStatus('idle'); return; }
 
-      recorder.start(1000);
+      const renderSession = await desktop.startNativeRender({
+        width: outW,
+        height: outH,
+        fps: exportFps,
+        duration: exportDuration,
+        projectName: composition.name,
+      });
+      renderId = renderSession.renderId;
+      activeRenderIdRef.current = renderId;
+
+      // Feed PCM first and close that input. FFmpeg can then read video frames
+      // continuously without waiting on an audio pipe that has not been written.
+      const audioChunkFloats = 512 * 1024;
+      const audioTotalChunks = Math.ceil(pcm.length / audioChunkFloats);
+      for (let offset = 0, chunkIndex = 0; offset < pcm.length; offset += audioChunkFloats, chunkIndex++) {
+        if (abortRef.current) throw new Error('Render cancelled.');
+        const chunk = pcm.slice(offset, Math.min(pcm.length, offset + audioChunkFloats));
+        await desktop.writeRenderChunk(renderId, 'audio', chunk.buffer as ArrayBuffer);
+        setProgress(8 + Math.round(((chunkIndex + 1) / Math.max(1, audioTotalChunks)) * 4));
+      }
+      await desktop.endRenderStream(renderId, 'audio');
 
       const totalFrames = Math.max(1, Math.ceil(exportDuration * exportFps));
-      const frameIntervalMs = 1000 / exportFps;
+      const frameComposition = {
+        ...composition,
+        width: outW,
+        height: outH,
+        fitMode: aspectId === 'sequence' ? composition.fitMode ?? 'contain' : 'cover',
+      };
 
-      for (let f = 0; f < totalFrames; f++) {
-        if (abortRef.current) break;
-        const t = Math.min(endSec, startSec + f / exportFps);
-        await awaitMediaReadyForFrame(mediaCache, clips, t, exportFps);
-        if (abortRef.current) break;
-        audioSession?.updateAt(t);
+      for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
+        if (abortRef.current) throw new Error('Render cancelled.');
+        const time = Math.min(endSec, startSec + frameIndex / exportFps);
+        await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
+        if (abortRef.current) throw new Error('Render cancelled.');
 
         renderCompositionFrame({
-          canvas: offscreen,
-          composition: { ...composition, width: outW, height: outH },
+          canvas,
+          composition: frameComposition,
           tracks,
           clips,
-          playheadTime: t,
+          playheadTime: time,
           selectedClipId: null,
           showSafeMargins: false,
           showTransparencyGrid: false,
@@ -645,61 +626,58 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           drawGizmo: false,
         });
 
-        activeVideoTrack?.requestFrame?.();
-        setProgress(Math.round((f / totalFrames) * 100));
-        setFrameLabel(`${f} / ${totalFrames} frames`);
-        await new Promise((r) => setTimeout(r, Math.min(32, Math.max(8, Math.round(frameIntervalMs)))));
+        const pixels = context.getImageData(0, 0, outW, outH);
+        // IPC sends a compact transferable payload per frame and waits for the
+        // native pipe write to complete, preventing an unbounded frame queue.
+        const frameBytes = pixels.data.slice();
+        await desktop.writeRenderChunk(renderId, 'video', frameBytes.buffer as ArrayBuffer);
+
+        if (frameIndex % 2 === 0 || frameIndex === totalFrames - 1) {
+          const percent = 12 + Math.round(((frameIndex + 1) / totalFrames) * 87);
+          setProgress(Math.min(99, percent));
+          setFrameLabel(`Encoding frame ${frameIndex + 1}/${totalFrames} · H.264/AAC`);
+        }
+        await new Promise<void>((resolve) => {
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
+          else setTimeout(resolve, 0);
+        });
       }
 
-      audioSession?.updateAt(endSec);
-      if (recorder.state === 'recording') {
-        recorder.stop();
-      }
-      const recordedBlob = await donePromise;
-      const actualMime = (recorder.mimeType || mimeType).toLowerCase();
-      const actualExt = actualMime.includes('mp4') ? 'mp4' : 'webm';
-      if (recordedBlob.size < 1024) {
-        throw new Error('Render output is empty or incomplete. Please lower the resolution and render again.');
-      }
-      // Re-wrap using the encoder-reported MIME so browsers and media players
-      // can identify the container correctly instead of trusting the requested codec.
-      const blob = new Blob([recordedBlob], { type: actualMime });
-      setDownloadExt(actualExt);
-      await audioSession?.dispose();
-      audioSessionRef.current = null;
-      stream.getTracks().forEach((tr) => tr.stop());
-      activeRecorderRef.current = null;
+      await desktop.endRenderStream(renderId, 'video');
+      setFrameLabel('Finalizing MP4 container...');
+      const result = await desktop.finishNativeRender(renderId);
+      activeRenderIdRef.current = null;
+      renderId = null;
 
-      if (!abortRef.current) {
-        const url = URL.createObjectURL(blob);
-        setDownloadUrl(url);
-        setStatus('done');
-      } else {
-        setStatus('idle');
-      }
+      const asset: ProjectAsset = {
+        id: `render_${result.id}`,
+        name: result.name,
+        kind: 'video',
+        src: result.src,
+        duration: result.duration,
+        width: result.width,
+        height: result.height,
+      };
+      onRenderAdded?.(asset);
+      setProgress(100);
+      setFrameLabel('Saved to Project Renders');
+      setCompletedRender({ name: result.name, size: result.size });
+      setStatus('done');
     } catch (err) {
-      stream?.getTracks().forEach((tr) => tr.stop());
-      await audioSession?.dispose();
-      audioSessionRef.current = null;
-      activeRecorderRef.current = null;
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Browser MediaRecorder failed.'
-      );
+      if (renderId) {
+        await desktop.cancelNativeRender(renderId).catch(() => false);
+        if (activeRenderIdRef.current === renderId) activeRenderIdRef.current = null;
+      }
+      setErrorMsg(err instanceof Error ? err.message : 'Native FFmpeg render failed.');
       setStatus('error');
     }
   };
 
   const handleClose = () => {
     abortRef.current = true;
-    void audioSessionRef.current?.dispose();
-    audioSessionRef.current = null;
-    if (activeRecorderRef.current && activeRecorderRef.current.state === 'recording') {
-      try {
-        activeRecorderRef.current.stop();
-      } catch {
-        // ignore
-      }
-    }
+    const renderId = activeRenderIdRef.current;
+    activeRenderIdRef.current = null;
+    if (renderId) void window.kinetixDesktop?.cancelNativeRender(renderId);
     setStatus('idle');
     onClose();
   };
