@@ -16,6 +16,12 @@ import {
   Square,
   Check,
   X,
+  Expand,
+  Minimize2,
+  Type,
+  Diamond,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   CompositionSettings,
@@ -63,12 +69,19 @@ function pointInProjectedQuad(
   return inside;
 }
 
-function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, width: number, height: number) {
+function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, width: number, height: number, overflow = 0) {
   const rect = canvas.getBoundingClientRect();
-  const fitScale = Math.max(0.0001, Math.min(rect.width / width, rect.height / height));
-  const offsetX = (rect.width - width * fitScale) / 2;
-  const offsetY = (rect.height - height * fitScale) / 2;
-  return { x: (event.clientX - rect.left - offsetX) / fitScale, y: (event.clientY - rect.top - offsetY) / fitScale, scaleX: 1 / fitScale, scaleY: 1 / fitScale };
+  const stageWidth = width + overflow * 2;
+  const stageHeight = height + overflow * 2;
+  const fitScale = Math.max(0.0001, Math.min(rect.width / stageWidth, rect.height / stageHeight));
+  const offsetX = (rect.width - stageWidth * fitScale) / 2;
+  const offsetY = (rect.height - stageHeight * fitScale) / 2;
+  return {
+    x: (event.clientX - rect.left - offsetX) / fitScale - overflow,
+    y: (event.clientY - rect.top - offsetY) / fitScale - overflow,
+    scaleX: 1 / fitScale,
+    scaleY: 1 / fitScale,
+  };
 }
 
 const SEQUENCE_PRESETS = [
@@ -116,6 +129,8 @@ interface ProgramMonitorProps {
   onUpdateMaskCanvas: (clipId: string, mask: LayerMask) => void;
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
   onUpdateComposition?: (patch: Partial<CompositionSettings>) => void;
+  onQuickAddText?: () => void;
+  onRecordSelectedPose?: (clipId: string) => void;
 }
 
 interface ViewportSlotProps {
@@ -189,6 +204,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       activeTool: tool,
       renderScale,
       viewportOrbit,
+      previewOverflow: angle === 'active' ? previewOverflow : 0,
     });
   }, [
     angle,
@@ -208,6 +224,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     onMediaLoaded,
     renderScale,
     viewportOrbit,
+    previewOverflow,
   ]);
 
   return (
@@ -219,8 +236,8 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       onPointerUp={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
       onPointerCancel={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
       style={{
-        width: `${Math.min(100, zoomLevel)}%`,
-        height: `${Math.min(100, zoomLevel)}%`,
+        width: `calc(${Math.min(100, zoomLevel)}% + ${previewOverflow * 2}px)`,
+        height: `calc(${Math.min(100, zoomLevel)}% + ${previewOverflow * 2}px)`,
         flex: 'none',
         objectFit: 'contain',
       }}
@@ -255,6 +272,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onUpdateMaskCanvas,
   onCreatePathClip,
   onUpdateComposition,
+  onQuickAddText,
+  onRecordSelectedPose,
 }) => {
   const [viewportZooms, setViewportZooms] = useState<Record<ViewportCameraAngle, number>>({
     active: 100, top: 100, front: 100, right: 100, orbit: 100,
@@ -273,6 +292,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   };
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
+  const [showOutsideFrame, setShowOutsideFrame] = useState(true);
+  const previewOverflow = showOutsideFrame
+    ? Math.round(Math.min(240, Math.max(80, composition.width * 0.1)))
+    : 0;
   const previewRenderScale = previewQuality === 'draft' ? 0.5
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
@@ -285,8 +308,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     if (event.altKey || event.shiftKey) return;
     event.preventDefault();
     if (angle === 'orbit') {
-      const factor = event.deltaY < 0 ? 1.1 : 0.9;
-      setOrbitView((current) => ({ ...current, zoom: Math.max(0.2, Math.min(5, current.zoom * factor)) }));
+      const factor = event.deltaY < 0 ? 1.12 : 0.89;
+      setOrbitView((current) => ({ ...current, zoom: Math.max(0.2, Math.min(15, current.zoom * factor)) }));
       return;
     }
     setViewportZooms((current) => ({
@@ -344,7 +367,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     canvas: HTMLCanvasElement,
     angle: ViewportCameraAngle = 'active'
   ) => {
-    const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height);
+    const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     if (angle === 'orbit') {
       const selected = e.altKey ? clips.find((clip) =>
         clip.id === selectedClipId &&
@@ -426,8 +449,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     const scaleY = geometry.scaleY;
     const compX = geometry.x;
     const compY = geometry.y;
-    if (compX < 0 || compY < 0 || compX > composition.width || compY > composition.height) return;
-
     if (tool === 'pen') {
       const relX = Math.round(compX - composition.width / 2);
       const relY = Math.round(compY - composition.height / 2);
@@ -790,7 +811,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     e: React.PointerEvent<HTMLCanvasElement>,
     canvas: HTMLCanvasElement
   ) => {
-    const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height);
+    const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     const scaleX = geometry.scaleX;
     const scaleY = geometry.scaleY;
     if (tool === 'pen' && penHandleRef.current) {
