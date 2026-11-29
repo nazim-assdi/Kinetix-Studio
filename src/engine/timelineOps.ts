@@ -10,6 +10,7 @@ import { clamp } from './timecode';
 import { getAnimatableBaseValue, interpolateKeyframes } from './keyframes';
 import { getRegisteredPluginEffectDefinitions } from './effectPlugins';
 import './advancedEffectSuites';
+import './aeCategoryCoverageSuites';
 
 export const EFFECT_LIBRARY: EffectDefinition[] = [
   {
