@@ -31,6 +31,9 @@ jobs:
       - name: Run engine tests
         run: npm test
 
+      - name: Verify FFmpeg H.264/AAC pipe renderer
+        run: npm run test:ffmpeg
+
       - name: Type-check
         run: npm run lint
 
