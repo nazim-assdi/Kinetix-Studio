@@ -1378,7 +1378,7 @@ function renderOrthographic3DView(
       const pitchZ = dy * Math.sin(pitch) + yawZ * Math.cos(pitch);
       const cameraDistance = 2400;
       const perspective = cameraDistance / Math.max(420, cameraDistance + pitchZ);
-      const orbitScale = scale * Math.max(0.2, Math.min(5, orbit.zoom)) * perspective;
+      const orbitScale = scale * Math.max(0.2, Math.min(15, orbit.zoom)) * perspective;
       return { x: width / 2 + yawX * orbitScale, y: height / 2 + pitchY * orbitScale };
     }
     if (angle === 'top') {
