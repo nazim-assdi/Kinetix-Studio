@@ -362,7 +362,7 @@ export function dedupeEffectStack(effects: EffectItem[] = []): EffectItem[] {
 }
 
 export function createEffectInstance(type: EffectType): EffectItem {
-  const def = EFFECT_LIBRARY.find((e) => e.type === type);
+  const def = EFFECT_LIBRARY.find((e) => e.type === type) ?? getRegisteredPluginEffectDefinitions().find((e) => e.type === type);
   if (!def) {
     throw new Error(`Unknown effect type: ${type}`);
   }
