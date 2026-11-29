@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Film, CheckCircle2, AlertCircle, Camera } from 'lucide-react';
+import { X, Film, CheckCircle2, AlertCircle, Camera, FolderOpen } from 'lucide-react';
 import {
   CompositionSettings,
   TimelineClip,
@@ -65,7 +65,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   );
   const [progress, setProgress] = useState(0);
   const [frameLabel, setFrameLabel] = useState<string>('');
-  const [completedRender, setCompletedRender] = useState<{ name: string; size: number } | null>(null);
+  const [completedRender, setCompletedRender] = useState<{ id: string; name: string; size: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const abortRef = useRef(false);
   const activeRenderIdRef = useRef<string | null>(null);
@@ -264,8 +264,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       };
       onRenderAdded?.(asset);
       setProgress(100);
-      setFrameLabel('Saved to Project Renders');
-      setCompletedRender({ name: result.name, size: result.size });
+      setFrameLabel('Saved to Videos · Kinetix Editor Renders');
+      setCompletedRender({ id: result.id, name: result.name, size: result.size });
       setStatus('done');
     } catch (err) {
       if (renderId) {
@@ -463,8 +463,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
               <div className="text-[11px] text-[#A7F3D0] break-all">{completedRender.name}</div>
               <div className="text-[11px] text-[#9BA1AD]">
-                Stored in this project's Render Library and added to Project Bin ({(completedRender.size / (1024 * 1024)).toFixed(1)} MB).
+                Saved to Videos \\ Kinetix Editor Renders and added to Project Bin ({(completedRender.size / (1024 * 1024)).toFixed(1)} MB). No folder permission prompt is required.
               </div>
+              <button type="button" onClick={() => void window.kinetixDesktop?.revealRenderedMedia(completedRender.id)} className="mt-1 flex items-center gap-1.5 rounded-md border border-[#278779]/60 bg-[#173B36] px-2.5 py-1.5 text-[11px] font-semibold text-[#A7F3D0] hover:bg-[#1D5148]">
+                <FolderOpen className="h-3.5 w-3.5" /> Show in Folder
+              </button>
             </div>
           )}
 
