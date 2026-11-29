@@ -981,7 +981,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                   setSelectedKf(null);
                                 }}
                                 onDoubleClick={(event) => {
-                                  if (!onSetKeyframeAtTime) return;
+                                  if (gainPenMode || !onSetKeyframeAtTime) return;
                                   event.preventDefault(); event.stopPropagation();
                                   const rect = event.currentTarget.getBoundingClientRect();
                                   const progress = clamp((event.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
