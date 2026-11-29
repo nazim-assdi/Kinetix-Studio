@@ -29,6 +29,7 @@ import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/trans
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import { applyHslSecondaryToPixels, applyLumetriRgbCurvesToPixels, applyLumetriSharpenToPixels } from '../engine/lumetri';
+import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
@@ -1063,6 +1064,21 @@ function applyAdvancedPostEffect(
   mediaCache: MediaCache
 ): boolean {
   const type = fx.type as AdvancedEffectType;
+  if (fx.pluginId && fx.pluginEffectId) {
+    const input = getScratchCanvas(mediaCache, 'plugin-input-' + fx.id, width, height);
+    const inputContext = input.getContext('2d');
+    if (!inputContext) return true;
+    inputContext.drawImage(ctx.canvas, 0, 0, width, height);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.filter = 'none';
+    ctx.clearRect(0, 0, width, height);
+    renderRegisteredPluginEffect(fx, input, ctx, { width, height, time, quality: 'preview' });
+    ctx.restore();
+    return true;
+  }
   if (renderAdvancedPixelEffect(ctx, mediaCache, width, height, fx, time)) return true;
   if (renderAdvancedWarpEffect(ctx, mediaCache, width, height, fx, time)) return true;
   const p = fx.params;
