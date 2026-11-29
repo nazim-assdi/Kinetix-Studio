@@ -2,10 +2,10 @@
 
 ## Searchable professional effect catalogue
 
-Kinetix ships **117 searchable effects**:
+Kinetix ships **156 searchable effects**:
 
 - **57 native processors** across Blur & Sharpen, Color Correction, Channel, Distort, Generate, Keying, Matte, Perspective, Noise & Grain and Stylize.
-- **60 bundled Kinetix plug-in processors** across nine first-party suites.
+- **99 bundled Kinetix plug-in processors** across fifteen first-party suites.
 
 The catalogue browser searches names, ids, categories and descriptions. Native and bundled plug-in effects use the same clip-local parameter keyframe curves. Numeric parameters can be animated, eased, copied and pasted with the timeline's normal keyframe workflow. Every effect remains reorderable, bypassable, resettable, removable and compatible with saved effect-stack templates.
 
@@ -17,7 +17,7 @@ The original first-party suites remain available:
 - **Kinetix Analogue Suite:** Film Halation Pro, Gate Weave, Tape Tracking and Chroma Bleed.
 - **Kinetix Design FX:** Neon Outline, Comic Ink, Print Dither and Spectral Split.
 
-The expanded professional suites add 48 working processors:
+The first expansion added 48 working processors:
 
 - **Kinetix Optics Pro:** Anamorphic Streak, Cinematic Diffusion, Bokeh Bloom, Light Wrap, Film Light Leak, Prism Fringe, Lens Vignette Glow and Optical Flare Orbs.
 - **Kinetix Camera FX:** Camera Jitter, Radial Zoom Blur, Fisheye Projection, Pinch / Tunnel, Lens Ripple, Rolling Shutter, Lens Breathing and Heat Haze.
@@ -26,7 +26,18 @@ The expanded professional suites add 48 working processors:
 - **Kinetix Particle Studio:** Starfield Generator, Spark Particles, Snowfall, Rain Streaks, Floating Dust, Energy Rings, Radial Tech Grid and Gradient Ramp.
 - **Kinetix Matte & Color:** Green Spill Suppressor, Luma to Alpha, Edge Preserve, Film Deband, Chroma Neutralizer and Shadow / Highlight Recovery.
 
-These are Kinetix-authored processors with their own controls and implementations, not copied proprietary plug-ins. Some are procedural or CPU canvas implementations; render quality and performance depend on resolution, stacked effects, frame rate and available hardware.
+The second expansion adds 39 more processors across the remaining major visual-effect categories:
+
+- **Kinetix Time Studio:** Frame Strobe, Offset Echo Trails, Rolling Scan Slice, Temporal Smear, Time Warp Ripple and Frame Flicker.
+- **Kinetix Transition Lab:** Luma Wipe, Iris Reveal, Radial Clock Wipe, Shutter Reveal, Pixel Dissolve, Checkerboard Reveal, Film Burn Transition and Zoom Flash Transition.
+- **Kinetix Depth Studio:** Depth / Channel Extract, Depth Fog, Depth Colorize, Normal Map Relight, Depth Edge Relief, Focus Plane Defocus and Depth Highlight Map.
+- **Kinetix Immersive 360:** 360° Equirectangular Pan, 360° Equirectangular Tilt, VR Horizon Level, VR Seam Softener, VR Spherical Vignette and VR Stereo Offset.
+- **Kinetix Utility Pack:** Alpha Channel View, Broadcast Legalizer, Gamma Correction, RGB Channel Isolate, Luma Range Compressor and Chroma Gamut Compress.
+- **Kinetix Text Motion:** Type Reveal Matte, Text Caret Pulse, Text Outline Matte, Text Bevel Light, Kinetic Tracking Pulse and Title Shadow Extrude.
+
+The effect browser now exposes dedicated **3D Channel, Text, Time and Transition** categories, alongside the existing Immersive Video, Simulation, Utility, colour, blur, distortion and keying categories. The suite count displayed by Effect Controls is derived from the actual registered catalogue.
+
+All 87 bundled processors are Kinetix-authored implementations with their own numeric controls; they are not copies of proprietary plug-ins. Some advanced looks are deliberately marked by their implementation: for example, the depth tools derive approximate depth from image channels/luminance unless real depth media is supplied, and the 360 tools expect equirectangular source footage. Some processors are procedural or CPU canvas implementations; render quality and performance depend on resolution, stacked effects, frame rate and available hardware.
 
 ## Plug-in SDK
 
