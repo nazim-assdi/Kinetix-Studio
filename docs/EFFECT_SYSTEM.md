@@ -37,7 +37,7 @@ The second expansion adds 39 more processors across the remaining major visual-e
 
 The effect browser now exposes dedicated **3D Channel, Text, Time and Transition** categories, alongside the existing Immersive Video, Simulation, Utility, colour, blur, distortion and keying categories. The suite count displayed by Effect Controls is derived from the actual registered catalogue.
 
-All 87 bundled processors are Kinetix-authored implementations with their own numeric controls; they are not copies of proprietary plug-ins. Some advanced looks are deliberately marked by their implementation: for example, the depth tools derive approximate depth from image channels/luminance unless real depth media is supplied, and the 360 tools expect equirectangular source footage. Some processors are procedural or CPU canvas implementations; render quality and performance depend on resolution, stacked effects, frame rate and available hardware.
+All 99 bundled processors are Kinetix-authored implementations with their own numeric controls; they are not copies of proprietary plug-ins. Some advanced looks are deliberately marked by their implementation: for example, the depth tools derive approximate depth from image channels/luminance unless real depth media is supplied, and the 360 tools expect equirectangular source footage. Some processors are procedural or CPU canvas implementations; render quality and performance depend on resolution, stacked effects, frame rate and available hardware.
 
 ## Plug-in SDK
 
