@@ -685,11 +685,11 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
   assert.equal(shade.tintColor, '#60A5FA');
 });
 
-test('EFFECT_LIBRARY has 18 effects including Chroma Key and Halation, and applyMotionPresetToClip configures presets', () => {
-  assert.equal(EFFECT_LIBRARY.length, 18);
-  assert.ok(createEffectInstance('lensflare').type === 'lensflare');
-  assert.ok(createEffectInstance('chromakey').type === 'chromakey');
-  assert.ok(createEffectInstance('halation').type === 'halation');
+test('EFFECT_LIBRARY exposes 25 native effects including channel, matte, distortion and 3D-style processing', () => {
+  assert.equal(EFFECT_LIBRARY.length, 25);
+  for (const type of ['lensflare', 'chromakey', 'halation', 'invert', 'threshold', 'solarize', 'emboss', 'edges', 'mirror', 'radialblur'] as const) {
+    assert.equal(createEffectInstance(type).type, type);
+  }
   const clip = makeClip({ duration: 4 });
   const flipped = applyMotionPresetToClip(clip, 'flip_3d_in');
   assert.equal(flipped.is3D, true);
