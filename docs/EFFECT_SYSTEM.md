@@ -26,9 +26,44 @@ A plug-in exports an `EffectPluginDefinition` and registers it with `registerEff
 - numeric parameters with min/max/default/step metadata;
 - a render function receiving an input canvas, output 2D context, frame information and validated parameters.
 
-Registered effects are automatically exposed as entries in `EFFECT_LIBRARY`. `createEffectInstance` attaches the plugin id and effect id to the clip's effect item. The render pipeline dispatches the effect to the registered implementation. Numeric parameters are clamped to the declared schema and can be animated through the existing effect keyframe engine.
+Effects registered before `timelineOps` initializes are automatically exposed as entries in `EFFECT_LIBRARY`. A runtime-registered effect can be resolved and rendered through the SDK immediately; to have a new module appear in the browser at startup, bundle and import it before the effect library initializes. `createEffectInstance` attaches the plugin id and effect id to the clip's effect item. The render pipeline dispatches the effect to the registered implementation. Numeric parameters are clamped to the declared schema and can be animated through the existing effect keyframe engine.
 
 To bundle a new plug-in, add its TypeScript module to the desktop/web build, import it before the effect library is initialized, and call `registerEffectPlugin`. Keep plug-in ids and effect ids stable so saved projects continue to resolve the same processors.
+
+
+### Minimal extension example
+
+```ts
+import { registerEffectPlugin } from './engine/effectPlugins';
+
+registerEffectPlugin({
+  id: 'studio-custom-fx',
+  name: 'Studio Custom FX',
+  version: '1.0.0',
+  author: 'Your Studio',
+  description: 'Custom production effects.',
+  effects: [{
+    id: 'soft-bloom',
+    name: 'Soft Bloom',
+    category: 'Stylize',
+    description: 'A soft animated bloom.',
+    parameters: [
+      { id: 'radius', label: 'Radius', min: 1, max: 80, step: 0.5, defaultValue: 18 },
+      { id: 'intensity', label: 'Intensity', min: 0, max: 200, step: 1, defaultValue: 60 },
+    ],
+    render(input, output, frame, params) {
+      output.drawImage(input, 0, 0);
+      output.save();
+      output.globalCompositeOperation = 'screen';
+      output.globalAlpha = params.intensity / 200;
+      output.filter = 'blur(' + params.radius + 'px)';
+      output.drawImage(input, 0, 0);
+      output.restore();
+    },
+  }],
+});
+```
+
 
 ## Security and compatibility boundary
 
