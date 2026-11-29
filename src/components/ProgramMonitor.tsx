@@ -238,8 +238,8 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       onPointerUp={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
       onPointerCancel={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
       style={{
-        width: `calc(${Math.min(100, zoomLevel)}% + ${previewOverflow * 2}px)`,
-        height: `calc(${Math.min(100, zoomLevel)}% + ${previewOverflow * 2}px)`,
+        width: `calc(${Math.min(100, zoomLevel)}% + ${scaledPreviewOverflow * 2}px)`,
+        height: `calc(${Math.min(100, zoomLevel)}% + ${scaledPreviewOverflow * 2}px)`,
         flex: 'none',
         objectFit: 'contain',
       }}
@@ -282,6 +282,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   });
   const [activeZoomAngle, setActiveZoomAngle] = useState<ViewportCameraAngle>('active');
   const zoomLevel = viewportZooms[activeZoomAngle];
+  const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
   const zoomMode = (zoomLevel === 100 ? 'fit' : String(zoomLevel)) as 'fit' | '50' | '75' | '100' | '125' | '150' | '200' | '250';
   const setZoomMode = (mode: 'fit' | '50' | '75' | '100' | '125' | '150' | '200' | '250') => {
     setViewportZooms((current) => ({ ...current, [activeZoomAngle]: mode === 'fit' ? 100 : Number(mode) }));
