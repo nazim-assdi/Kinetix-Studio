@@ -2801,30 +2801,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     renderCtx.restore();
 
-    if (
-      evaluatedEffects.some(
-        (f) =>
-          f.enabled &&
-          [
-            'vignette',
-            'tint',
-            'chromatic',
-            'glitch',
-            'wavewarp',
-            'lensflare',
-            'filmgrain',
-            'halation',
-            'pixelate',
-            'invert',
-            'threshold',
-            'solarize',
-            'emboss',
-            'edges',
-            'mirror',
-            'radialblur',
-          ].includes(f.type)
-      )
-    ) {
+    if (evaluatedEffects.some((effect) => effect.enabled)) {
+      // The renderer owns both legacy post effects and the extensible native plug-in stack.
       applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache);
     }
 
