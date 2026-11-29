@@ -1037,8 +1037,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                     onContextMenu={(event) => {
                                       event.preventDefault();
                                       event.stopPropagation();
-                                      onDeleteKeyframe(clip.id, 'volume', keyframe.id);
-                                      setSelectedKf(null);
+                                      setSelectedKf({ clipId: clip.id, prop: 'volume', kfId: keyframe.id, easing: keyframe.easing });
+                                      setKeyframeContextMenu({
+                                        x: Math.max(8, Math.min(event.clientX, window.innerWidth - 176)),
+                                        y: Math.max(8, Math.min(event.clientY, window.innerHeight - 164)),
+                                        clipId: clip.id,
+                                        prop: 'volume',
+                                        kfId: keyframe.id,
+                                      });
                                     }}
                                     className={`absolute w-2.5 h-2.5 rounded-full border-2 bg-[#0F766E] shadow-[0_0_0_2px_rgba(20,184,166,0.24)] cursor-ns-resize z-10 ${
                                       selectedKf?.clipId === clip.id && selectedKf.prop === 'volume' && selectedKf.kfId === keyframe.id
