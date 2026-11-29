@@ -217,8 +217,8 @@ ipcMain.handle('kinetix:render-write-chunk', async (_event, renderId: string, st
 
 ipcMain.handle('kinetix:render-finish', async (_event, renderId: string) => {
   const session = assertRenderSession(renderId);
-  session.child.stdin?.end();
-  session.audioInput.end();
+  if (session.child.stdin && !session.child.stdin.writableEnded) session.child.stdin.end();
+  if (!session.audioInput.writableEnded) session.audioInput.end();
   const result = await session.done;
   renderSessions.delete(renderId);
   if (result.code !== 0) {
