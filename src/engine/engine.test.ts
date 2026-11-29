@@ -55,6 +55,7 @@ import {
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
 import { evaluateExpression, validateExpressionSyntax } from './expressions';
+import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin, renderRegisteredPluginEffect } from './effectPlugins';
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
 import { parseSrtSubtitles } from './srt';
 import { muxWebMVideo } from './webmMuxer';
@@ -107,6 +108,21 @@ test('built-in effect templates use supported, unique and editable effect stacks
       assert.ok(Object.keys(effect.params).length > 0);
     }
   }
+});
+
+test('plug-in effect stack presets preserve extension ids through save, import and apply', () => {
+  const preset = BUILT_IN_EFFECT_TEMPLATES.find((template) => template.id === 'anamorphic-cinema');
+  assert.ok(preset);
+  const pluginEffect = preset?.effects.find((effect) => effect.pluginId === 'kinetix-optics');
+  assert.ok(pluginEffect);
+  assert.equal(pluginEffect?.pluginEffectId, 'anamorphic-bloom');
+  const saved = createEffectStackTemplate('Optics Stack', preset?.effects ?? []);
+  const imported = parseEffectStackTemplate(JSON.stringify(saved));
+  const restored = imported.effects.find((effect) => effect.pluginId === 'kinetix-optics');
+  assert.equal(restored?.pluginEffectId, 'anamorphic-bloom');
+  const applied = instantiateEffectStack(imported.effects);
+  assert.equal(applied[0].pluginId, imported.effects[0].pluginId);
+  assert.notEqual(applied[0].id, imported.effects[0].id);
 });
 
 test('custom effect templates round-trip settings and create independent effect identities', () => {
@@ -685,15 +701,92 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
   assert.equal(shade.tintColor, '#60A5FA');
 });
 
-test('EFFECT_LIBRARY exposes 25 native effects including channel, matte, distortion and 3D-style processing', () => {
-  assert.equal(EFFECT_LIBRARY.length, 25);
-  for (const type of ['lensflare', 'chromakey', 'halation', 'invert', 'threshold', 'solarize', 'emboss', 'edges', 'mirror', 'radialblur'] as const) {
+test('EFFECT_LIBRARY exposes 57 native effects and 12 bundled plug-in effects', () => {
+  assert.equal(EFFECT_LIBRARY.length, 69);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 57);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 12);
+  for (const type of ['lensflare', 'chromakey', 'halation', 'invert', 'threshold', 'solarize', 'emboss', 'edges', 'mirror', 'radialblur', 'fastboxblur', 'directionalblur', 'channelblur', 'unsharpmask', 'crossblur', 'blackwhite', 'exposure', 'vibrance', 'duotone', 'channelmixer', 'bulge', 'spherize', 'twirl', 'ripple', 'offset', 'kaleidoscope', 'turbulentdisplace', 'fourcolorgradient', 'checkerboard', 'grid', 'lightsweep', 'edgeglow', 'noise', 'fractalnoise', 'scanlines', 'halftone', 'filmdamage', 'vhs', 'lensdistortion', 'bevelalpha', 'channelshift', 'mattechoker'] as const) {
     assert.equal(createEffectInstance(type).type, type);
   }
   const clip = makeClip({ duration: 4 });
   const flipped = applyMotionPresetToClip(clip, 'flip_3d_in');
   assert.equal(flipped.is3D, true);
   assert.ok((flipped.keyframes.rotationY?.length ?? 0) >= 2);
+});
+
+
+test('Kinetix plug-in SDK registers bundled suites and exposes animatable effect definitions', () => {
+  assert.equal(KINETIX_EFFECT_SDK_VERSION, '1.0.0');
+  const plugins = listRegisteredEffectPlugins();
+  assert.equal(plugins.length, 3);
+  assert.ok(plugins.some((plugin) => plugin.id === 'kinetix-optics'));
+  const bloom = EFFECT_LIBRARY.find((effect) => effect.type === 'plugin:kinetix-optics/anamorphic-bloom');
+  assert.ok(bloom);
+  assert.deepEqual(bloom?.defaultParams, { intensity: 65, radius: 18, streak: 75 });
+  assert.equal(bloom?.pluginId, 'kinetix-optics');
+  const fx = createEffectInstance('plugin:kinetix-optics/anamorphic-bloom');
+  assert.equal(fx.pluginId, 'kinetix-optics');
+  assert.equal(fx.pluginEffectId, 'anamorphic-bloom');
+  assert.equal(fx.params.intensity, 65);
+});
+
+test('Kinetix plug-in renderer clamps input parameters and supports effect lifecycle', () => {
+  let receivedAmount = -1;
+  const unregister = registerEffectPlugin({
+    id: 'test-render-pack',
+    name: 'Test Render Pack',
+    version: '1.0.0',
+    author: 'NTech',
+    description: 'Test-only extension',
+    effects: [{
+      id: 'bounded-glow',
+      name: 'Bounded Glow',
+      category: 'Stylize',
+      description: 'Verifies safe parameter clamping.',
+      parameters: [{ id: 'amount', label: 'Amount', min: 0, max: 100, step: 1, defaultValue: 50 }],
+      render: (_input, _output, _frame, params) => { receivedAmount = params.amount; },
+    }],
+  });
+  const fx = createEffectInstance('plugin:test-render-pack/bounded-glow');
+  fx.params.amount = 999;
+  const rendered = renderRegisteredPluginEffect(
+    fx,
+    {} as HTMLCanvasElement,
+    {} as CanvasRenderingContext2D,
+    { width: 1280, height: 720, time: 1, quality: 'preview' }
+  );
+  assert.equal(rendered, true);
+  assert.equal(receivedAmount, 100);
+  unregister();
+  assert.equal(renderRegisteredPluginEffect(
+    fx,
+    {} as HTMLCanvasElement,
+    {} as CanvasRenderingContext2D,
+    { width: 1280, height: 720, time: 1, quality: 'preview' }
+  ), false);
+});
+
+test('Kinetix plug-in SDK rejects duplicate ids and invalid parameter definitions', () => {
+  const invalid = {
+    id: 'bad-plugin',
+    name: 'Bad plugin',
+    version: '1.0',
+    author: 'NTech',
+    description: 'Invalid definition',
+    effects: [{
+      id: 'bad-effect',
+      name: 'Bad Effect',
+      category: 'Stylize' as const,
+      description: 'Bad default range',
+      parameters: [{ id: 'amount', label: 'Amount', min: 0, max: 1, step: 0, defaultValue: 2 }],
+      render: () => undefined,
+    }],
+  };
+  assert.throws(() => registerEffectPlugin(invalid), /Invalid numeric parameter range/);
+  assert.throws(() => registerEffectPlugin({
+    id: 'kinetix-optics', name: 'Duplicate', version: '1.0', author: 'NTech',
+    description: 'Duplicate plugin id', effects: [{ ...invalid.effects[0], parameters: [] }],
+  }), /already registered/);
 });
 
 test('duplicate effect instances are removed by shader type while different effects remain', () => {

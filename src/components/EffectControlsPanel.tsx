@@ -196,6 +196,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   panelWidth = 320,
   onSwapDockPanels,
 }) => {
+  const [effectSearch, setEffectSearch] = React.useState('');
   if (!selectedClip) {
     return (
       <aside
@@ -252,6 +253,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     (c) => c.id !== selectedClip.id && c.kind !== 'audio'
   );
   const speedRampPoints = selectedClip.speedRamp ?? [];
+  const effectSearchText = effectSearch.trim().toLowerCase();
+  const availableEffects = EFFECT_LIBRARY.filter((effect) => {
+    if (selectedClip.effects.some((applied) => applied.type === effect.type)) return false;
+    if (!effectSearchText) return true;
+    const haystack = [effect.name, effect.category, effect.description, effect.type].join(' ').toLowerCase();
+    return haystack.includes(effectSearchText);
+  });
   const updateSpeedRampPoint = (pointId: string, patch: Partial<SpeedRampPoint>) => {
     onUpdateSpeedRamp(
       selectedClip.id,
@@ -1751,24 +1759,34 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <span className="text-xs font-semibold text-[#E6E8EC]">
                 Applied Effects ({selectedClip.effects.length})
               </span>
+              <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} effects · 3 plug-in suites</span>
+            </div>
+            <input
+              type="search"
+              aria-label="Search native effects"
+              placeholder="Search effects, categories or tools…"
+              value={effectSearch}
+              onChange={(event) => setEffectSearch(event.target.value)}
+              className="w-full bg-[#11151B] border border-[#303744] rounded px-2.5 py-2 text-[11px] text-[#E6E8EC] placeholder:text-[#687181] focus:border-[#4B75B5] focus:outline-none"
+            />
+            <div className="flex items-center gap-2">
               <select
                 aria-label="Add Effect"
                 value=""
                 onChange={(e) => {
                   if (e.target.value) {
                     onAddEffect(selectedClip.id, e.target.value as EffectType);
+                    setEffectSearch('');
                   }
                 }}
-                className="bg-[#232730] hover:bg-[#2B303A] border border-[#323845] rounded px-2 py-1 text-[11px] font-medium text-[#E6E8EC] focus:outline-none cursor-pointer"
+                className="flex-1 min-w-0 bg-[#232730] hover:bg-[#2B303A] border border-[#323845] rounded px-2 py-1.5 text-[11px] font-medium text-[#E6E8EC] focus:outline-none cursor-pointer"
               >
-                <option value="">{EFFECT_LIBRARY.some((fx) => !selectedClip.effects.some((applied) => applied.type === fx.type)) ? '+ Add Effect' : 'All Effects Added'}</option>
-                {[...new Set(EFFECT_LIBRARY
-                  .filter((fx) => !selectedClip.effects.some((applied) => applied.type === fx.type))
-                  .map((fx) => fx.category))].map((category) => (
+                <option value="">{availableEffects.length ? '+ Add matching effect' : 'No matching effects'}</option>
+                {[...new Set(availableEffects.map((fx) => fx.category))].map((category) => (
                   <optgroup key={category} label={category}>
-                    {EFFECT_LIBRARY
-                      .filter((fx) => fx.category === category && !selectedClip.effects.some((applied) => applied.type === fx.type))
-                      .map((fx) => <option key={fx.type} value={fx.type}>{fx.name}</option>)}
+                    {availableEffects.filter((fx) => fx.category === category).map((fx) => (
+                      <option key={fx.type} value={fx.type}>{fx.name}</option>
+                    ))}
                   </optgroup>
                 ))}
               </select>
@@ -1783,7 +1801,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             {selectedClip.effects.length === 0 ? (
               <div className="p-2.5 rounded bg-[#14161A] border border-[#242831] text-[11px] text-[#7E8594] flex items-center gap-2">
                 <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Add from {EFFECT_LIBRARY.length} AE effects or Packs tab.</span>
+                <span>Add from {EFFECT_LIBRARY.length} native and plug-in effects or Packs tab.</span>
               </div>
             ) : (
               <div className="space-y-2">
@@ -1936,6 +1954,39 @@ function getParamRange(
     emboss: { strength: { min: 0, max: 100, step: 1 }, angle: { min: 0, max: 360, step: 1 } },
     edges: { strength: { min: 0, max: 100, step: 1 }, invert: { min: 0, max: 1, step: 1 } },
     radialblur: { amount: { min: 0, max: 100, step: 0.1 }, x: { min: 0, max: 100, step: 0.1 }, y: { min: 0, max: 100, step: 0.1 } },
+    fastboxblur: { radius: { min: 0, max: 120, step: 0.1 }, iterations: { min: 1, max: 8, step: 1 } },
+    directionalblur: { amount: { min: 0, max: 120, step: 0.1 }, angle: { min: -180, max: 180, step: 1 } },
+    channelblur: { red: { min: 0, max: 40, step: 0.1 }, green: { min: 0, max: 40, step: 0.1 }, blue: { min: 0, max: 40, step: 0.1 } },
+    unsharpmask: { amount: { min: 0, max: 200, step: 0.1 }, radius: { min: 0, max: 20, step: 0.1 }, threshold: { min: 0, max: 100, step: 1 } },
+    crossblur: { amount: { min: 0, max: 100, step: 0.1 }, angle: { min: -180, max: 180, step: 1 } },
+    blackwhite: { red: { min: 0, max: 200, step: 1 }, green: { min: 0, max: 200, step: 1 }, blue: { min: 0, max: 200, step: 1 } },
+    exposure: { stops: { min: -10, max: 10, step: 0.01 }, offset: { min: -1, max: 1, step: 0.01 }, gamma: { min: 0.1, max: 4, step: 0.01 } },
+    vibrance: { amount: { min: -100, max: 200, step: 0.1 } },
+    duotone: { amount: { min: 0, max: 100, step: 0.1 }, hue1: { min: 0, max: 360, step: 1 }, hue2: { min: 0, max: 360, step: 1 } },
+    channelmixer: { red: { min: -200, max: 200, step: 1 }, green: { min: -200, max: 200, step: 1 }, blue: { min: -200, max: 200, step: 1 } },
+    bulge: { amount: { min: -100, max: 100, step: 0.1 }, radius: { min: 1, max: 100, step: 0.1 }, x: { min: 0, max: 100, step: 0.1 }, y: { min: 0, max: 100, step: 0.1 } },
+    spherize: { amount: { min: -100, max: 100, step: 0.1 }, x: { min: 0, max: 100, step: 0.1 }, y: { min: 0, max: 100, step: 0.1 } },
+    twirl: { angle: { min: -720, max: 720, step: 1 }, radius: { min: 1, max: 100, step: 0.1 }, x: { min: 0, max: 100, step: 0.1 }, y: { min: 0, max: 100, step: 0.1 } },
+    ripple: { amount: { min: 0, max: 100, step: 0.1 }, frequency: { min: 1, max: 30, step: 0.1 }, speed: { min: 0, max: 20, step: 0.1 } },
+    offset: { x: { min: -100, max: 100, step: 0.1 }, y: { min: -100, max: 100, step: 0.1 } },
+    kaleidoscope: { segments: { min: 2, max: 32, step: 1 }, rotation: { min: -180, max: 180, step: 1 } },
+    turbulentdisplace: { amount: { min: 0, max: 100, step: 0.1 }, size: { min: 2, max: 240, step: 0.1 }, speed: { min: 0, max: 10, step: 0.1 } },
+    fourcolorgradient: { blend: { min: 0, max: 100, step: 0.1 }, rotation: { min: -180, max: 180, step: 1 } },
+    checkerboard: { size: { min: 4, max: 300, step: 1 }, opacity: { min: 0, max: 100, step: 0.1 } },
+    grid: { size: { min: 4, max: 300, step: 1 }, lineWidth: { min: 1, max: 12, step: 1 }, opacity: { min: 0, max: 100, step: 0.1 } },
+    lightsweep: { intensity: { min: 0, max: 200, step: 0.1 }, position: { min: -100, max: 200, step: 0.1 }, width: { min: 1, max: 100, step: 0.1 }, angle: { min: -180, max: 180, step: 1 }, speed: { min: -20, max: 20, step: 0.1 } },
+    edgeglow: { intensity: { min: 0, max: 200, step: 0.1 }, radius: { min: 0, max: 100, step: 0.1 }, threshold: { min: 0, max: 255, step: 1 } },
+    noise: { amount: { min: 0, max: 100, step: 0.1 }, monochrome: { min: 0, max: 1, step: 1 } },
+    fractalnoise: { contrast: { min: 0, max: 300, step: 0.1 }, brightness: { min: -100, max: 100, step: 0.1 }, scale: { min: 2, max: 300, step: 0.1 }, evolution: { min: 0, max: 100, step: 0.1 } },
+    scanlines: { spacing: { min: 2, max: 20, step: 1 }, opacity: { min: 0, max: 100, step: 0.1 } },
+    halftone: { size: { min: 2, max: 24, step: 1 }, angle: { min: -180, max: 180, step: 1 }, contrast: { min: 0.1, max: 3, step: 0.1 } },
+    filmdamage: { amount: { min: 0, max: 100, step: 0.1 }, scratches: { min: 0, max: 1, step: 0.01 }, dust: { min: 0, max: 1, step: 0.01 }, flicker: { min: 0, max: 1, step: 0.01 } },
+    vhs: { amount: { min: 0, max: 100, step: 0.1 }, tracking: { min: 0, max: 100, step: 0.1 }, noise: { min: 0, max: 100, step: 0.1 }, colorBleed: { min: 0, max: 100, step: 0.1 } },
+    lensdistortion: { amount: { min: -100, max: 100, step: 0.1 }, zoom: { min: 50, max: 200, step: 0.1 } },
+    bevelalpha: { depth: { min: 0, max: 40, step: 0.1 }, softness: { min: 0, max: 30, step: 0.1 } },
+    channelshift: { redX: { min: -40, max: 40, step: 0.1 }, redY: { min: -40, max: 40, step: 0.1 }, greenX: { min: -40, max: 40, step: 0.1 }, greenY: { min: -40, max: 40, step: 0.1 }, blueX: { min: -40, max: 40, step: 0.1 }, blueY: { min: -40, max: 40, step: 0.1 } },
+    mattechoker: { amount: { min: -40, max: 40, step: 0.1 }, softness: { min: 0, max: 30, step: 0.1 } },
   };
-  return ranges[type]?.[key] ?? { min: 0, max: 100, step: 0.1 };
+  const registeredRange = EFFECT_LIBRARY.find((effect) => effect.type === type)?.parameterRanges?.[key];
+  return registeredRange ?? ranges[type]?.[key] ?? { min: 0, max: 100, step: 0.1 };
 }

@@ -23,13 +23,17 @@ function makeTemplate(id: string, name: string, description: string, specs: Effe
     id,
     name,
     description,
-    effects: specs.map((spec, index) => ({
-      id: `builtin_${id}_${index}`,
-      type: spec.type,
-      name: spec.name ?? EFFECT_LIBRARY.find((entry) => entry.type === spec.type)?.name ?? spec.type,
-      enabled: true,
-      params: { ...spec.params },
-    })),
+    effects: specs.map((spec, index) => {
+      const definition = EFFECT_LIBRARY.find((entry) => entry.type === spec.type);
+      return {
+        id: `builtin_${id}_${index}`,
+        type: spec.type,
+        name: spec.name ?? definition?.name ?? spec.type,
+        enabled: true,
+        params: { ...spec.params },
+        ...(definition?.pluginId ? { pluginId: definition.pluginId, pluginEffectId: definition.pluginEffectId } : {}),
+      };
+    }),
   };
 }
 
@@ -76,6 +80,38 @@ export const BUILT_IN_EFFECT_TEMPLATES: EffectStackTemplate[] = [
     { type: 'chromatic', params: { shift: 13 } },
     { type: 'filmgrain', params: { amount: 34, size: 3 } },
     { type: 'posterize', params: { levels: 18 } },
+  ]),
+  makeTemplate('anamorphic-cinema', 'Anamorphic Cinema', 'Wide cinematic bloom, streak and colour-separated highlights.', [
+    { type: 'plugin:kinetix-optics/anamorphic-bloom', params: { intensity: 80, radius: 26, streak: 88 } },
+    { type: 'plugin:kinetix-optics/lens-dirt', params: { amount: 22, scale: 1.1 } },
+    { type: 'vignette', params: { amount: 24, softness: 80 } },
+  ]),
+  makeTemplate('prism-dream', 'Prism Dream', 'Soft prism bloom with a subtle RGB spectral split.', [
+    { type: 'plugin:kinetix-optics/prism-bloom', params: { amount: 58, spread: 12 } },
+    { type: 'plugin:kinetix-design/spectral-split', params: { distance: 4, mix: 28 } },
+  ]),
+  makeTemplate('volumetric-sun', 'Volumetric Sun', 'A controllable radial light source with restrained cinema bloom.', [
+    { type: 'plugin:kinetix-optics/volumetric-rays', params: { x: 50, y: 22, intensity: 60 } },
+    { type: 'glow', params: { intensity: 32, radius: 24 } },
+  ]),
+  makeTemplate('analogue-film-pro', 'Analogue Film Pro', 'Warm halation, gate weave, fine grain and subtle gate vignette.', [
+    { type: 'plugin:kinetix-analogue/film-halation-pro', params: { intensity: 48, spread: 30 } },
+    { type: 'plugin:kinetix-analogue/gate-weave', params: { amount: 1.5, frequency: 1.2 } },
+    { type: 'filmgrain', params: { amount: 18, size: 1.5 } },
+    { type: 'vignette', params: { amount: 28, softness: 74 } },
+  ]),
+  makeTemplate('tape-archive', 'Tape Archive', 'VHS tracking, chroma bleed and a little analogue texture.', [
+    { type: 'plugin:kinetix-analogue/tape-tracking', params: { amount: 48, bands: 8 } },
+    { type: 'plugin:kinetix-analogue/chroma-bleed', params: { amount: 9, opacity: 55 } },
+    { type: 'noise', params: { amount: 12, monochrome: 1 } },
+  ]),
+  makeTemplate('neon-sign', 'Neon Sign', 'Cyan neon outline with a spectral edge for titles and graphic layers.', [
+    { type: 'plugin:kinetix-design/neon-outline', params: { intensity: 90, radius: 14 } },
+    { type: 'plugin:kinetix-design/spectral-split', params: { distance: 3, mix: 22 } },
+  ]),
+  makeTemplate('comic-print', 'Comic Print', 'High contrast comic treatment with a printed dither finish.', [
+    { type: 'plugin:kinetix-design/comic-ink', params: { contrast: 175, saturation: 145 } },
+    { type: 'plugin:kinetix-design/print-dither', params: { cell: 3, contrast: 1.4 } },
   ]),
 ];
 
@@ -170,6 +206,7 @@ export function parseEffectStackTemplate(input: string | unknown): EffectStackTe
       enabled: typeof candidate.enabled === 'boolean' ? candidate.enabled : true,
       params,
       keyframes: safeKeyframes(candidate.keyframes, id),
+      ...(definition.pluginId ? { pluginId: definition.pluginId, pluginEffectId: definition.pluginEffectId } : {}),
     });
   }
   if (!effects.length) throw new Error('This template contains no supported effects.');
