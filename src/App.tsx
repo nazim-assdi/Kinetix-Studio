@@ -3162,8 +3162,12 @@ export default function App() {
       />
       </DockablePanelFrame>
 </main>
-
-
+      <footer
+        aria-label="Application footer"
+        className="h-6 shrink-0 flex items-center justify-center border-t border-[#252A33] bg-[#14161A] text-[10px] tracking-[0.08em] text-[#8D95A3] select-none"
+      >
+        <span>Developer: <strong className="font-semibold text-[#C7CBD3]">NTech</strong></span>
+      </footer>
 
       <SequenceSetupModal
         isOpen={sequenceSetupOpen}
