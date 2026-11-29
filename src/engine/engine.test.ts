@@ -701,8 +701,10 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
   assert.equal(shade.tintColor, '#60A5FA');
 });
 
-test('EFFECT_LIBRARY exposes 57 native effects across compositing, color, distortion, generators, matte and texture categories', () => {
+test('EFFECT_LIBRARY exposes 57 native effects and 12 bundled plug-in effects', () => {
   assert.equal(EFFECT_LIBRARY.length, 69);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 57);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 12);
   for (const type of ['lensflare', 'chromakey', 'halation', 'invert', 'threshold', 'solarize', 'emboss', 'edges', 'mirror', 'radialblur', 'fastboxblur', 'directionalblur', 'channelblur', 'unsharpmask', 'crossblur', 'blackwhite', 'exposure', 'vibrance', 'duotone', 'channelmixer', 'bulge', 'spherize', 'twirl', 'ripple', 'offset', 'kaleidoscope', 'turbulentdisplace', 'fourcolorgradient', 'checkerboard', 'grid', 'lightsweep', 'edgeglow', 'noise', 'fractalnoise', 'scanlines', 'halftone', 'filmdamage', 'vhs', 'lensdistortion', 'bevelalpha', 'channelshift', 'mattechoker'] as const) {
     assert.equal(createEffectInstance(type).type, type);
   }
