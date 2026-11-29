@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Download, Film, CheckCircle2, AlertCircle, Camera } from 'lucide-react';
+import { X, Film, CheckCircle2, AlertCircle, Camera } from 'lucide-react';
 import {
   CompositionSettings,
   TimelineClip,
@@ -11,8 +11,6 @@ import {
   MediaCache,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
-import { evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
-import { muxWebMVideo, WebMVideoFrame } from '../engine/webmMuxer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import type { ProjectAsset } from '../types/editor';
 
@@ -44,405 +42,6 @@ const ASPECT_PRESETS = [
   { id: '4:3', label: 'Classic · 4:3', ratio: 4 / 3 },
   { id: '2.39:1', label: 'Cinema · 2.39:1', ratio: 2.39 },
 ] as const;
-
-type CaptureVideoTrack = MediaStreamTrack & { requestFrame?: () => void };
-
-function createSafeMediaRecorder(
-  stream: MediaStream,
-  preferredCodec: 'webm' | 'mp4',
-  bitrate: number
-): { recorder: MediaRecorder; mimeType: string; ext: 'webm' | 'mp4' } {
-  const candidates: { mime: string; ext: 'webm' | 'mp4' }[] =
-    preferredCodec === 'mp4'
-      ? [
-          { mime: 'video/mp4', ext: 'mp4' },
-          { mime: 'video/webm;codecs=vp9', ext: 'webm' },
-          { mime: 'video/webm;codecs=vp8', ext: 'webm' },
-          { mime: 'video/webm', ext: 'webm' },
-        ]
-      : [
-          { mime: 'video/webm;codecs=vp9', ext: 'webm' },
-          { mime: 'video/webm;codecs=vp8', ext: 'webm' },
-          { mime: 'video/webm', ext: 'webm' },
-          { mime: 'video/mp4', ext: 'mp4' },
-        ];
-
-  const supported = candidates.find(
-    (c) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(c.mime)
-  ) ?? { mime: 'video/webm', ext: 'webm' as const };
-
-  const describeRecorder = (recorder: MediaRecorder) => {
-    // Chromium may silently select a different container when constructor options
-    // are rejected. Always derive the filename and Blob MIME from the actual encoder.
-    const actualMime = (recorder.mimeType || supported.mime).toLowerCase();
-    const ext = actualMime.includes('mp4') ? 'mp4' : 'webm';
-    return { recorder, mimeType: actualMime, ext } as const;
-  };
-
-  try {
-    return describeRecorder(new MediaRecorder(stream, {
-      mimeType: supported.mime,
-      videoBitsPerSecond: bitrate,
-      audioBitsPerSecond: 192_000,
-    }));
-  } catch {
-    try {
-      return describeRecorder(new MediaRecorder(stream, { mimeType: supported.mime }));
-    } catch {
-      return describeRecorder(new MediaRecorder(stream));
-    }
-  }
-}
-
-type WebCodecsChunk = { timestamp: number; type: 'key' | 'delta'; byteLength: number; copyTo: (destination: Uint8Array) => void };
-type WebCodecsVideoFrame = { close: () => void };
-type WebCodecsEncoder = {
-  configure: (config: Record<string, unknown>) => void;
-  encode: (frame: WebCodecsVideoFrame, options?: { keyFrame?: boolean }) => void;
-  flush: () => Promise<void>;
-  close: () => void;
-  encodeQueueSize: number;
-};
-type WebCodecsEncoderConstructor = {
-  new (init: { output: (chunk: WebCodecsChunk) => void; error: (error: Error) => void }): WebCodecsEncoder;
-  isConfigSupported: (config: Record<string, unknown>) => Promise<{ supported?: boolean }>;
-};
-type WebCodecsFrameConstructor = new (
-  source: CanvasImageSource,
-  options: { timestamp: number; duration: number }
-) => WebCodecsVideoFrame;
-
-async function renderFastWebM(options: {
-  canvas: HTMLCanvasElement;
-  composition: CompositionSettings;
-  tracks: TimelineTrack[];
-  clips: TimelineClip[];
-  mediaCache: MediaCache;
-  startSec: number;
-  endSec: number;
-  fps: number;
-  bitrate: number;
-  isAborted: () => boolean;
-  onProgress: (frame: number, total: number) => void;
-}): Promise<Blob | null> {
-  const encoderHost = globalThis as unknown as { VideoEncoder?: WebCodecsEncoderConstructor; VideoFrame?: WebCodecsFrameConstructor };
-  const Encoder = encoderHost.VideoEncoder;
-  const Frame = encoderHost.VideoFrame;
-  if (!Encoder || !Frame) {
-    throw new Error('Fast WebCodecs render is unavailable in this browser or Electron runtime. Use Standard render instead.');
-  }
-
-  const width = options.canvas.width;
-  const height = options.canvas.height;
-  const candidates = [
-    { codec: 'vp09.00.10.08', id: 'vp9' as const },
-    { codec: 'vp8', id: 'vp8' as const },
-  ];
-  let selected: { codec: string; id: 'vp8' | 'vp9' } | null = null;
-  for (const candidate of candidates) {
-    try {
-      const result = await Encoder.isConfigSupported({
-        codec: candidate.codec, width, height, bitrate: options.bitrate,
-        framerate: options.fps, latencyMode: 'quality', hardwareAcceleration: 'prefer-hardware',
-      });
-      if (result.supported) { selected = candidate; break; }
-    } catch { /* Try the next browser-supported codec. */ }
-  }
-  if (!selected) throw new Error('This device does not report a supported VP9/VP8 WebCodecs encoder. Use Standard render.');
-
-  const frames: WebMVideoFrame[] = [];
-  let encoderError: Error | null = null;
-  const encoder = new Encoder({
-    output(chunk) {
-      const bytes = new Uint8Array(chunk.byteLength);
-      chunk.copyTo(bytes);
-      frames.push({ timestamp: chunk.timestamp, keyFrame: chunk.type === 'key', data: bytes });
-    },
-    error(error) { encoderError = error; },
-  });
-
-  const duration = Math.max(0.1, options.endSec - options.startSec);
-  const totalFrames = Math.max(1, Math.ceil(duration * options.fps));
-  const frameDurationUs = Math.round(1_000_000 / options.fps);
-  try {
-    encoder.configure({
-      codec: selected.codec, width, height, bitrate: options.bitrate,
-      framerate: options.fps, latencyMode: 'quality', hardwareAcceleration: 'prefer-hardware',
-    });
-    for (let index = 0; index < totalFrames; index++) {
-      if (options.isAborted()) break;
-      const time = Math.min(options.endSec, options.startSec + index / options.fps);
-      await awaitMediaReadyForFrame(options.mediaCache, options.clips, time, options.fps);
-      if (options.isAborted()) break;
-      renderCompositionFrame({
-        canvas: options.canvas,
-        composition: { ...options.composition, width, height },
-        tracks: options.tracks,
-        clips: options.clips,
-        playheadTime: time,
-        selectedClipId: null,
-        showSafeMargins: false,
-        showTransparencyGrid: false,
-        cameraAngle: 'active',
-        isPlaying: false,
-        mediaCache: options.mediaCache,
-        drawGizmo: false,
-      });
-      const videoFrame = new Frame(options.canvas, {
-        timestamp: index * frameDurationUs,
-        duration: frameDurationUs,
-      });
-      try {
-        encoder.encode(videoFrame, { keyFrame: index === 0 || index % Math.max(1, options.fps * 2) === 0 });
-      } finally {
-        videoFrame.close();
-      }
-      if (encoderError) throw encoderError;
-      while (encoder.encodeQueueSize > 6) {
-        if (options.isAborted()) break;
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      }
-      if (index % 3 === 0 || index === totalFrames - 1) {
-        options.onProgress(index + 1, totalFrames);
-        await new Promise<void>((resolve) => {
-          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
-          else setTimeout(resolve, 0);
-        });
-      }
-    }
-    if (options.isAborted()) return null;
-    await encoder.flush();
-    if (encoderError) throw encoderError;
-    frames.sort((a, b) => a.timestamp - b.timestamp);
-    if (frames.length === 0) throw new Error('The video encoder did not return any frames.');
-    const bytes = muxWebMVideo(frames, width, height, options.fps, selected.id);
-    const outputBuffer = new ArrayBuffer(bytes.byteLength);
-    new Uint8Array(outputBuffer).set(bytes);
-    return new Blob([outputBuffer], { type: 'video/webm' });
-  } finally {
-    try { encoder.close(); } catch { /* Ignore an already-closed encoder. */ }
-  }
-}
-
-interface ExportAudioChannel {
-  clip: TimelineClip;
-  element: HTMLAudioElement | HTMLVideoElement;
-  gain: GainNode;
-  rumbleCut: BiquadFilterNode;
-  noiseAnalyser: AnalyserNode;
-  noiseGate: GainNode;
-  track: TimelineTrack;
-}
-
-interface ExportAudioSession {
-  destination: MediaStreamAudioDestinationNode;
-  updateAt: (time: number) => void;
-  dispose: () => Promise<void>;
-}
-
-async function createExportAudioSession(
-  clips: TimelineClip[],
-  tracks: TimelineTrack[]
-): Promise<ExportAudioSession | null> {
-  const soundClips = clips.filter(
-    (clip) => (clip.kind === 'audio' || clip.kind === 'video') && Boolean(clip.src)
-  );
-  if (soundClips.length === 0) return null;
-
-  const AudioContextConstructor =
-    window.AudioContext ||
-    (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioContextConstructor) {
-    throw new Error('This browser does not support audio mixing for video export.');
-  }
-
-  const context = new AudioContextConstructor();
-  const destination = context.createMediaStreamDestination();
-  const hasSolo = tracks.some((track) => track.solo);
-  const channels: ExportAudioChannel[] = [];
-
-  try {
-    for (const clip of soundClips) {
-      const track = tracks.find((item) => item.id === clip.trackId);
-      if (!track || track.muted || (hasSolo && !track.solo)) continue;
-
-      const element =
-        clip.kind === 'video'
-          ? document.createElement('video')
-          : new Audio();
-      element.preload = 'auto';
-      element.crossOrigin = 'anonymous';
-      element.src = clip.src!;
-      if (element instanceof HTMLVideoElement) {
-        element.playsInline = true;
-        element.muted = false;
-      }
-      element.volume = 1;
-      element.playbackRate = Math.max(0.25, Math.min(4, clip.speed ?? 1));
-
-      const source = context.createMediaElementSource(element);
-      const low = context.createBiquadFilter();
-      low.type = 'lowshelf';
-      low.frequency.value = 120;
-      low.gain.value = track.eqLow ?? 0;
-
-      const mid = context.createBiquadFilter();
-      mid.type = 'peaking';
-      mid.frequency.value = 1000;
-      mid.Q.value = 1;
-      mid.gain.value = track.eqMid ?? 0;
-
-      const high = context.createBiquadFilter();
-      high.type = 'highshelf';
-      high.frequency.value = 6000;
-      high.gain.value = track.eqHigh ?? 0;
-
-      const rumbleCut = context.createBiquadFilter();
-      rumbleCut.type = 'highpass';
-      rumbleCut.frequency.value = 30;
-      rumbleCut.Q.value = 0.7;
-
-      const noiseAnalyser = context.createAnalyser();
-      noiseAnalyser.fftSize = 512;
-      noiseAnalyser.smoothingTimeConstant = 0.35;
-      const noiseGate = context.createGain();
-      noiseGate.gain.value = 1;
-
-      const compressor = context.createDynamicsCompressor();
-      compressor.threshold.value = track.compressor ? -20 : 0;
-      compressor.ratio.value = track.compressor ? 4 : 1;
-
-      const pan = context.createStereoPanner();
-      pan.pan.value = track.pan ?? 0;
-      const gain = context.createGain();
-      gain.gain.value = 0;
-
-      source.connect(rumbleCut);
-      rumbleCut.connect(noiseAnalyser);
-      noiseAnalyser.connect(noiseGate);
-      noiseGate.connect(low);
-      low.connect(mid);
-      mid.connect(high);
-      high.connect(compressor);
-      compressor.connect(pan);
-      pan.connect(gain);
-      gain.connect(destination);
-
-      channels.push({ clip, element, gain, rumbleCut, noiseAnalyser, noiseGate, track });
-    }
-
-    if (channels.length === 0) {
-      await context.close();
-      return null;
-    }
-    await context.resume();
-  } catch (error) {
-    channels.forEach(({ element }) => {
-      element.pause();
-      element.removeAttribute('src');
-      element.load();
-    });
-    await context.close();
-    throw error;
-  }
-
-  let disposed = false;
-  return {
-    destination,
-    updateAt(time: number) {
-      if (disposed) return;
-      const activeVoiceovers = channels.filter(({ clip, track }) =>
-        clip.isVoiceover &&
-        clip.duckingEnabled !== false &&
-        time >= clip.start &&
-        time < clip.start + clip.duration &&
-        !track.muted
-      );
-      const duckDb = activeVoiceovers.reduce(
-        (maximum, { clip }) => Math.max(maximum, clip.duckingAmount ?? 12),
-        0
-      );
-      for (const { clip, element, gain, track, rumbleCut, noiseAnalyser, noiseGate } of channels) {
-        const clipEnd = clip.start + clip.duration;
-        const active = time >= clip.start && time < clipEnd;
-        if (!active) {
-          if (!element.paused) element.pause();
-          gain.gain.setTargetAtTime(0, context.currentTime, 0.015);
-          continue;
-        }
-
-        const localTimeline = Math.max(0, Math.min(clip.duration, time - clip.start));
-        const speed = getClipSpeedAtLocalTime(clip, localTimeline);
-        const targetTime = Math.max(0, clip.sourceIn + getClipLocalTime(clip, time));
-        element.playbackRate = Math.max(0.1, Math.min(8, speed));
-        const reduction = Math.max(0, Math.min(100, clip.noiseReduction ?? 0));
-        rumbleCut.frequency.value = reduction > 0 ? 80 + reduction * 1.25 : 30;
-        if (reduction <= 0) {
-          noiseGate.gain.setTargetAtTime(1, context.currentTime, 0.04);
-        } else {
-          const samples = new Uint8Array(noiseAnalyser.fftSize);
-          noiseAnalyser.getByteTimeDomainData(samples);
-          let sumSquares = 0;
-          for (const sample of samples) {
-            const normalized = (sample - 128) / 128;
-            sumSquares += normalized * normalized;
-          }
-          const rms = Math.sqrt(sumSquares / samples.length);
-          const threshold = Math.pow(10, (-72 + reduction * 0.32) / 20);
-          const gateGain = rms >= threshold ? 1 : 0.035;
-          noiseGate.gain.setTargetAtTime(
-            gateGain,
-            context.currentTime,
-            gateGain > 0.5 ? 0.012 : 0.09
-          );
-        }
-        if (Number.isFinite(element.duration) && element.duration > 0) {
-          const safeTime = Math.min(targetTime, Math.max(0, element.duration - 0.04));
-          if (Math.abs(element.currentTime - safeTime) > 0.22) {
-            try {
-              element.currentTime = safeTime;
-            } catch {
-              // Metadata may not be ready yet; the next frame will retry.
-            }
-          }
-        } else if (Math.abs(element.currentTime - targetTime) > 0.22) {
-          try {
-            element.currentTime = targetTime;
-          } catch {
-            // Metadata may not be ready yet; the next frame will retry.
-          }
-        }
-
-        const animatedVolume = (clip.keyframes.volume?.length ?? 0) > 0
-          ? evaluateClipTransform(clip, time).volume ?? clip.volume
-          : clip.volume;
-        let level = (animatedVolume / 100) * Math.pow(10, (track.volumeDb ?? 0) / 20);
-        if (clip.fadeIn > 0) level *= Math.min(1, Math.max(0, (time - clip.start) / clip.fadeIn));
-        if (clip.fadeOut > 0) level *= Math.min(1, Math.max(0, (clipEnd - time) / clip.fadeOut));
-        if (activeVoiceovers.length > 0 && !clip.isVoiceover) level *= Math.pow(10, -duckDb / 20);
-        gain.gain.setTargetAtTime(Math.max(0, Math.min(1.6, level)), context.currentTime, 0.035);
-
-        if (element.paused) {
-          void element.play().catch(() => {
-            // Media can be unavailable due to an unsupported codec or remote CORS policy.
-          });
-        }
-      }
-    },
-    async dispose() {
-      if (disposed) return;
-      disposed = true;
-      channels.forEach(({ element, gain }) => {
-        element.pause();
-        gain.disconnect();
-        element.removeAttribute('src');
-        element.load();
-      });
-      destination.stream.getTracks().forEach((track) => track.stop());
-      await context.close().catch(() => {});
-    },
-  };
-}
 
 export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
@@ -598,6 +197,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       await desktop.endRenderStream(renderId, 'audio');
 
       const totalFrames = Math.max(1, Math.ceil(exportDuration * exportFps));
+      let renderThumbnail: string | undefined;
       const frameComposition = {
         ...composition,
         width: outW,
@@ -627,6 +227,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         });
 
         const pixels = context.getImageData(0, 0, outW, outH);
+        if (frameIndex === 0) {
+          try { renderThumbnail = canvas.toDataURL('image/jpeg', 0.72); } catch { /* Thumbnail is optional. */ }
+        }
         // IPC sends a compact transferable payload per frame and waits for the
         // native pipe write to complete, preventing an unbounded frame queue.
         const frameBytes = pixels.data.slice();
@@ -657,6 +260,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         duration: result.duration,
         width: result.width,
         height: result.height,
+        thumbnail: renderThumbnail,
       };
       onRenderAdded?.(asset);
       setProgress(100);
@@ -668,6 +272,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         await desktop.cancelNativeRender(renderId).catch(() => false);
         if (activeRenderIdRef.current === renderId) activeRenderIdRef.current = null;
       }
+      if (abortRef.current) { setStatus('idle'); return; }
       setErrorMsg(err instanceof Error ? err.message : 'Native FFmpeg render failed.');
       setStatus('error');
     }
@@ -697,7 +302,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               id="export-modal-title"
               className="text-sm font-semibold text-white"
             >
-              Export Master Render (Up to 8K)
+              Export Master Render (Up to 4K)
             </h2>
           </div>
           <button
@@ -742,7 +347,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 htmlFor="export-res-select"
                 className="block text-[11px] text-[#9BA1AD] mb-1"
               >
-                Resolution (HD → 8K)
+                Resolution (HD → 4K)
               </label>
               <select
                 id="export-res-select"
@@ -818,7 +423,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </span>
             </div>
             <div className="flex justify-between">
-              <span>Target Bitrate</span>
+              <span>Codec / Quality</span>
               <span className="text-[#E6E8EC] font-mono-tabular">
                 H.264 CRF 18 · AAC 192 kbps
               </span>
