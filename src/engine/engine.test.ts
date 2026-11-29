@@ -701,10 +701,18 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
   assert.equal(shade.tintColor, '#60A5FA');
 });
 
-test('EFFECT_LIBRARY exposes 57 native effects and 12 bundled plug-in effects', () => {
-  assert.equal(EFFECT_LIBRARY.length, 69);
+test('EFFECT_LIBRARY exposes 57 native effects and 60 bundled plug-in effects', () => {
+  assert.equal(EFFECT_LIBRARY.length, 117);
   assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 57);
-  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 12);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 60);
+  const addedEffects = EFFECT_LIBRARY.filter((effect) =>
+    ['kinetix-optics-pro', 'kinetix-camera-fx', 'kinetix-film-lab', 'kinetix-glitch-lab', 'kinetix-particle-studio', 'kinetix-matte-color'].includes(effect.pluginId ?? '')
+  );
+  assert.equal(addedEffects.length, 48);
+  assert.ok(addedEffects.every((effect) =>
+    effect.pluginEffectId && Object.keys(effect.defaultParams).length > 0 &&
+    Object.keys(effect.parameterRanges ?? {}).length === Object.keys(effect.defaultParams).length
+  ));
   for (const type of ['lensflare', 'chromakey', 'halation', 'invert', 'threshold', 'solarize', 'emboss', 'edges', 'mirror', 'radialblur', 'fastboxblur', 'directionalblur', 'channelblur', 'unsharpmask', 'crossblur', 'blackwhite', 'exposure', 'vibrance', 'duotone', 'channelmixer', 'bulge', 'spherize', 'twirl', 'ripple', 'offset', 'kaleidoscope', 'turbulentdisplace', 'fourcolorgradient', 'checkerboard', 'grid', 'lightsweep', 'edgeglow', 'noise', 'fractalnoise', 'scanlines', 'halftone', 'filmdamage', 'vhs', 'lensdistortion', 'bevelalpha', 'channelshift', 'mattechoker'] as const) {
     assert.equal(createEffectInstance(type).type, type);
   }
@@ -718,7 +726,10 @@ test('EFFECT_LIBRARY exposes 57 native effects and 12 bundled plug-in effects', 
 test('Kinetix plug-in SDK registers bundled suites and exposes animatable effect definitions', () => {
   assert.equal(KINETIX_EFFECT_SDK_VERSION, '1.0.0');
   const plugins = listRegisteredEffectPlugins();
-  assert.equal(plugins.length, 3);
+  assert.equal(plugins.length, 9);
+  for (const id of ['kinetix-optics', 'kinetix-analogue', 'kinetix-design', 'kinetix-optics-pro', 'kinetix-camera-fx', 'kinetix-film-lab', 'kinetix-glitch-lab', 'kinetix-particle-studio', 'kinetix-matte-color']) {
+    assert.ok(plugins.some((plugin) => plugin.id === id), 'Missing bundled suite: ' + id);
+  }
   assert.ok(plugins.some((plugin) => plugin.id === 'kinetix-optics'));
   const bloom = EFFECT_LIBRARY.find((effect) => effect.type === 'plugin:kinetix-optics/anamorphic-bloom');
   assert.ok(bloom);
