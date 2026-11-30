@@ -773,6 +773,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   }, [spaceMode]);
 
   useEffect(() => {
+    // Free the primary pointer gesture for sculpt and mask strokes/selections.
+    if (orbitRef.current) orbitRef.current.enabled = !sculptMode && !maskMode;
+  }, [sculptMode, maskMode]);
+
+  useEffect(() => {
     if (gridRef.current) gridRef.current.visible = showGrid;
     if (axesRef.current) axesRef.current.visible = showAxes;
   }, [showGrid, showAxes]);
