@@ -9,6 +9,7 @@ declare global {
       listSystemFonts: () => Promise<string[]>;
       startNativeRender: (options: {
         width: number; height: number; fps: number; duration: number; projectName: string;
+        quality: 'compact' | 'balanced' | 'master' | 'fast';
       }) => Promise<{
         renderId: string; fileName: string; width: number; height: number; fps: number; duration: number;
       }>;
