@@ -124,6 +124,7 @@ interface EffectControlsPanelProps {
   onApplyEffectStack: (clipId: string, effects: EffectItem[], mode: 'replace' | 'merge') => void;
   onUpdateMask: (clipId: string, mask: LayerMask) => void;
   onOpenGraphEditor: () => void;
+  onOpen3DStudio?: () => void;
   onDeleteClip: (clipId: string) => void;
   panelWidth?: number;
   onSwapDockPanels?: () => void;
@@ -238,6 +239,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onApplyEffectStack,
   onUpdateMask,
   onOpenGraphEditor,
+  onOpen3DStudio,
   onDeleteClip,
   panelWidth = 320,
   onSwapDockPanels,
@@ -1817,24 +1819,15 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </span>
               <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} 2D effects · {new Set(EFFECT_LIBRARY.map((effect) => effect.pluginId).filter(Boolean)).size} plug-in suites</span>
             </div>
-            <div className="grid grid-cols-2 gap-1 rounded-md border border-[#2B303A] bg-[#11151B] p-1">
-              <button
-                type="button"
-                onClick={() => { setEffectMode('2D'); setEffectSearch(''); }}
-                aria-pressed={effectMode === '2D'}
-                className={`rounded px-2.5 py-2 text-[11px] font-semibold transition-colors ${effectMode === '2D' ? 'bg-[#24456A] text-white shadow-sm' : 'text-[#9BA6B6] hover:bg-[#202833] hover:text-white'}`}
-              >
-                2D Effects
-              </button>
-              <button
-                type="button"
-                onClick={() => { setEffectMode('3D'); setEffectSearch(''); }}
-                aria-pressed={effectMode === '3D'}
-                className={`rounded px-2.5 py-2 text-[11px] font-semibold transition-colors ${effectMode === '3D' ? 'bg-[#24456A] text-white shadow-sm' : 'text-[#9BA6B6] hover:bg-[#202833] hover:text-white'}`}
-              >
-                3D Effects & Tools
-              </button>
-            </div>
+            <label className="flex items-center gap-2 rounded-md border border-[#2B303A] bg-[#11151B] px-2 py-1.5">
+              <span className="shrink-0 text-[9px] font-semibold uppercase tracking-wide text-[#7E899A]">Library</span>
+              <select aria-label="Effect library mode" value={effectMode}
+                onChange={(event) => { setEffectMode(event.target.value as '2D' | '3D'); setEffectSearch(''); }}
+                className="min-w-0 flex-1 bg-transparent text-[11px] font-semibold text-[#E6E8EC] outline-none">
+                <option value="2D">All 2D Effects</option>
+                <option value="3D">3D Scene Effects & Tools</option>
+              </select>
+            </label>
             <input
               type="search"
               aria-label={effectMode === '2D' ? 'Search 2D effects' : 'Search 3D effects and tools'}
@@ -1876,21 +1869,22 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </>
             ) : (
               <div className="space-y-3">
-                <div className="rounded border border-[#34445A] bg-[#131D29] p-3">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-[#E4EDF8]">3D Scene Effects & Tools</span>
-                    <span className="rounded bg-[#26384C] px-1.5 py-0.5 text-[9px] font-semibold text-[#BFD7F4]">3D STUDIO</span>
+                <div className="flex items-center justify-between gap-2 rounded border border-[#34445A] bg-[#131D29] px-2.5 py-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-[#E4EDF8]">3D Scene Effects & Tools</div>
+                    <p className="text-[9px] leading-4 text-[#94A6BC]">Scene geometry, materials, cameras, lighting and simulation controls.</p>
                   </div>
-                  <p className="text-[10px] leading-4 text-[#94A6BC]">These operate on 3D scene geometry, materials, cameras or simulation. Existing clip effects stay in the separate 2D Effects tab.</p>
+                  <button type="button" onClick={onOpen3DStudio} disabled={!onOpen3DStudio}
+                    className="shrink-0 rounded bg-[#26384C] px-2 py-1 text-[9px] font-semibold text-[#BFD7F4] hover:bg-[#35506D] disabled:opacity-40">Open 3D</button>
                 </div>
                 {visibleThreeDEffectGroups.length === 0 ? (
                   <div className="rounded border border-[#2B303A] bg-[#14161A] p-3 text-[10px] text-[#8993A3]">No matching 3D tools.</div>
                 ) : visibleThreeDEffectGroups.map((group) => (
-                  <section key={group.category} className="overflow-hidden rounded border border-[#2B303A] bg-[#14161A]">
-                    <div className="border-b border-[#252B35] bg-[#171C24] px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wide text-[#AEBBCB]">{group.category}</div>
+                  <details key={group.category} className="overflow-hidden rounded border border-[#2B303A] bg-[#14161A]">
+                    <summary className="cursor-pointer list-none bg-[#171C24] px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wide text-[#AEBBCB] hover:bg-[#202833]">{group.category}<span className="float-right text-[#7E899A]">▾</span></summary>
                     <div className="divide-y divide-[#242831]">
                       {group.items.map((item) => (
-                        <div key={item.name} className="flex items-start gap-2 px-2.5 py-2">
+                        <div key={item.name} className="flex items-start gap-2 px-2.5 py-1.5">
                           <span className={item.status === 'Available' ? 'mt-0.5 shrink-0 rounded bg-[#15372B] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AE6C1]' : item.status === 'Limited' ? 'mt-0.5 shrink-0 rounded bg-[#3A3020] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#F0D19A]' : 'mt-0.5 shrink-0 rounded bg-[#252A33] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AA4B2]'}>
                             {item.status}
                           </span>
@@ -1901,10 +1895,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </div>
                       ))}
                     </div>
-                  </section>
+                  </details>
                 ))}
                 <div className="rounded border border-[#2B303A] bg-[#11151B] p-2.5 text-[9px] leading-4 text-[#7F8B9C]">
-                  Open the 3D workspace from <span className="font-semibold text-[#B8C9DE]">View → Open Kinetix 3D Studio</span> to use the tools marked Available or Limited. Items marked Not available are not yet implemented.
+                  Implementation status is shown honestly. Items marked Not available are not active yet; open 3D Studio for the working scene editor.
                 </div>
               </div>
             )}
