@@ -1250,3 +1250,22 @@ test('procedural graph can merge a second primitive into the existing output bra
   assert.ok(result.triangleCount > 12);
   result.geometry.dispose();
 });
+
+import { applySculptBrush } from './sculpt3d';
+
+test('BVH sculpt brush updates nearby mesh vertices and refits spatial bounds', () => {
+  const geometry = new THREE.SphereGeometry(1, 24, 16);
+  const position = geometry.getAttribute('position');
+  const before = position.getZ(0);
+  const result = applySculptBrush(geometry, {
+    center: new THREE.Vector3(0, 0, 1),
+    radius: 0.65,
+    strength: 0.4,
+    mode: 'inflate',
+  });
+  assert.ok(result.touchedVertices > 0);
+  assert.ok(result.refitNodes > 0);
+  assert.ok(position.getZ(0) > before);
+  assert.ok((geometry as THREE.BufferGeometry & { boundsTree?: unknown }).boundsTree);
+  geometry.dispose();
+});
