@@ -15,7 +15,7 @@ import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
   Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
   Rotate3D, Scaling, Play, Pause, KeyRound, Home, RefreshCw, Save, FolderOpen,
-  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch,
+  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch, Brush,
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
