@@ -1,0 +1,1543 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
+import { resolveGeminiApiKey } from './aiConfig';
+import { applyCubeLutToCanvas, parseCubeLut, sampleCubeLut } from './lut';
+import {
+  applyHslSecondaryToPixels,
+  applyLumetriBuiltInLookToPixels,
+  applyLumetriCreativeToPixels,
+  applyLumetriRgbCurvesToPixels,
+  applyLumetriSecondaryCurvesToPixels,
+  applyLumetriSharpenToPixels,
+  resolveActiveColorGrade,
+} from './lumetri';
+import { DEFAULT_TIMELINE_TRANSITION, createTimelineTransition, findAdjacentOutgoingClip, findNearestTransitionPair, resolveTransitionPairForClip, getTransitionProgress } from './transitions';
+import {
+  interpolateKeyframes,
+  evaluateAnimatableValue,
+  evaluateClipMask,
+  evaluateClipTransform,
+  moveKeyframe,
+  upsertKeyframe,
+  upsertAutoKeyframe,
+  togglePropertyKeyframing,
+  solveCubicBezier,
+  getClipLocalTime,
+  getClipSpeedAtLocalTime,
+  getClipSourceElapsedTime,
+  updateMaskAtTime,
+} from './keyframes';
+import {
+  splitClipAtTime,
+  splitClipsAtTime,
+  createCompanionAudioClip,
+  trimClipEdge,
+  createEffectInstance,
+  dedupeEffectStack,
+  EFFECT_LIBRARY,
+  rippleDeleteClip,
+  duplicateClip,
+  freezeFrameClip,
+} from './timelineOps';
+import {
+  resolveWorldTransform,
+  projectLayerThroughCamera,
+  projectLayerPointThroughCamera,
+  resolveCameraViewState,
+  computeLightShading,
+  computeAnchorScreenCenter,
+  applyLumaMatteToPixels,
+  quaternionFromEuler,
+  rotateVector3,
+} from './math3d';
+import { applyMotionPresetToClip } from '../data/motionPresets';
+import { findStaleAudioClipIds } from '../audio/audioEngine';
+import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
+import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
+import { SFX_LIBRARY } from '../data/sfxLibrary';
+import { evaluateEffectParamValue, evaluateEffectStackAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
+import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffectStack, parseEffectStackTemplate } from './effectTemplates';
+import {
+  parsePsdLayersFromBuffer,
+  parseIllustratorLayersFromText,
+} from './layerImporter';
+import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
+import { evaluateExpression, validateExpressionSyntax } from './expressions';
+import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin, renderRegisteredPluginEffect } from './effectPlugins';
+import { computeVideoScopes, generateSrtSubtitles } from './scopes';
+import { parseSrtSubtitles } from './srt';
+import { muxWebMVideo } from './webmMuxer';
+import { TimelineClip } from '../types/editor';
+import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
+import { COLOR_PALETTES } from '../data/colorPalettes';
+import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
+
+function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
+  return {
+    id: 'clip_test',
+    assetId: 'asset_1',
+    trackId: 'track_v1',
+    name: 'Test Clip',
+    kind: 'image',
+    start: 2,
+    duration: 4,
+    sourceIn: 0,
+    is3D: false,
+    blendMode: 'normal',
+    transform: {
+      x: 0,
+      y: 0,
+      z: 0,
+      scale: 100,
+      rotation: 0,
+      rotationX: 0,
+      rotationY: 0,
+      opacity: 100,
+    },
+    keyframes: {},
+    effects: [],
+    volume: 100,
+    fadeIn: 0,
+    fadeOut: 0,
+    colorLabel: '#3B82F6',
+    ...overrides,
+  };
+}
+
+
+test('built-in effect templates use supported, unique and editable effect stacks', () => {
+  assert.ok(BUILT_IN_EFFECT_TEMPLATES.length >= 6);
+  for (const template of BUILT_IN_EFFECT_TEMPLATES) {
+    assert.ok(template.name.length > 0);
+    assert.ok(template.effects.length > 0);
+    assert.equal(new Set(template.effects.map((effect) => effect.type)).size, template.effects.length);
+    for (const effect of template.effects) {
+      assert.ok(EFFECT_LIBRARY.some((definition) => definition.type === effect.type));
+      assert.ok(Object.keys(effect.params).length > 0);
+    }
+  }
+});
+
+test('plug-in effect stack presets preserve extension ids through save, import and apply', () => {
+  const preset = BUILT_IN_EFFECT_TEMPLATES.find((template) => template.id === 'anamorphic-cinema');
+  assert.ok(preset);
+  const pluginEffect = preset?.effects.find((effect) => effect.pluginId === 'kinetix-optics');
+  assert.ok(pluginEffect);
+  assert.equal(pluginEffect?.pluginEffectId, 'anamorphic-bloom');
+  const saved = createEffectStackTemplate('Optics Stack', preset?.effects ?? []);
+  const imported = parseEffectStackTemplate(JSON.stringify(saved));
+  const restored = imported.effects.find((effect) => effect.pluginId === 'kinetix-optics');
+  assert.equal(restored?.pluginEffectId, 'anamorphic-bloom');
+  const applied = instantiateEffectStack(imported.effects);
+  assert.equal(applied[0].pluginId, imported.effects[0].pluginId);
+  assert.notEqual(applied[0].id, imported.effects[0].id);
+});
+
+test('custom effect templates round-trip settings and create independent effect identities', () => {
+  const glow = createEffectInstance('glow');
+  glow.params.intensity = 82;
+  glow.keyframes = {
+    intensity: [{ id: 'source-kf', time: 0.5, value: 82, easing: 'ease-in-out' }],
+  };
+  const saved = createEffectStackTemplate('My Cinema Look', [glow], 'My custom colour and glow setup');
+  const imported = parseEffectStackTemplate(JSON.stringify(saved));
+  assert.equal(imported.name, 'My Cinema Look');
+  assert.equal(imported.effects[0].params.intensity, 82);
+  assert.equal(imported.effects[0].keyframes?.intensity?.[0].time, 0.5);
+
+  const firstUse = instantiateEffectStack(imported.effects);
+  const secondUse = instantiateEffectStack(imported.effects);
+  assert.notEqual(firstUse[0].id, secondUse[0].id);
+  assert.notEqual(firstUse[0].keyframes?.intensity?.[0].id, secondUse[0].keyframes?.intensity?.[0].id);
+  assert.equal(firstUse[0].params.intensity, secondUse[0].params.intensity);
+});
+
+test('effect template importer rejects foreign formats and ignores unknown effects', () => {
+  assert.throws(() => parseEffectStackTemplate({ format: 'premiere-project', version: 1, effects: [] }), /Unsupported template format/);
+  const parsed = parseEffectStackTemplate({
+    format: 'kinetix-effect-stack-template',
+    version: 1,
+    name: 'Mixed Template',
+    effects: [
+      { type: 'unknown-effect', params: {} },
+      { type: 'sharpen', params: { amount: 55, unsafeParam: 999 } },
+    ],
+  });
+  assert.equal(parsed.effects.length, 1);
+  assert.deepEqual(parsed.effects[0].params, { amount: 55 });
+});
+
+test('edit-point transitions resolve only adjacent clips on the same track', () => {
+  const outgoing = makeClip({ id: 'outgoing', trackId: 'track_v1', start: 0, duration: 3 });
+  const incoming = makeClip({ id: 'incoming', trackId: 'track_v1', start: 3, duration: 4 });
+  const wrongTrack = makeClip({ id: 'wrong-track', trackId: 'track_v2', start: 3, duration: 2 });
+  assert.equal(findAdjacentOutgoingClip([outgoing, incoming, wrongTrack], incoming, 30)?.id, 'outgoing');
+  assert.equal(resolveTransitionPairForClip([outgoing, incoming], outgoing, 30)?.incoming.id, 'incoming');
+  const separatedIncoming = { ...incoming, start: 3.2 };
+  assert.equal(findAdjacentOutgoingClip([outgoing, separatedIncoming], separatedIncoming, 30), null);
+});
+
+test('default transition is a usable Cross Dissolve and forgiving drop finds the nearest cut', () => {
+  const outgoing = makeClip({ id: 'outgoing-near', trackId: 'track_v1', start: 0, duration: 3 });
+  const incoming = makeClip({ id: 'incoming-near', trackId: 'track_v1', start: 3, duration: 4 });
+  const wrongTrackIncoming = makeClip({ id: 'wrong-track-incoming', trackId: 'track_v2', start: 3, duration: 4 });
+
+  assert.equal(DEFAULT_TIMELINE_TRANSITION.category, 'Transition');
+  assert.equal(createTimelineTransition(DEFAULT_TIMELINE_TRANSITION, 30).style, 'cross-dissolve');
+  assert.equal(
+    findNearestTransitionPair([outgoing, incoming, wrongTrackIncoming], 'track_v1', 3.25, 30, 0.3)?.incoming.id,
+    'incoming-near'
+  );
+  assert.equal(
+    findNearestTransitionPair([outgoing, incoming], 'track_v1', 3.5, 30, 0.2),
+    null
+  );
+});
+
+test('transition preset maps to a real edit-point style and computes centered progress', () => {
+  const transition = createTimelineTransition({
+    id: 'mega_tr_test',
+    name: 'Cyber Glitch Cut · From Left · Medium',
+    vendor: 'FX',
+    category: 'Transition',
+    description: 'test transition',
+    accentColor: '#F43F5E',
+    motionVariant: { direction: 'left', duration: 0.6, intensity: 1 },
+  }, 30);
+  assert.equal(transition.style, 'wipe');
+  assert.equal(transition.duration, 0.6);
+  assert.equal(getTransitionProgress(transition, 5, 4.7), 0);
+  assert.ok(Math.abs(getTransitionProgress(transition, 5, 5) - 0.5) < 1e-9);
+  assert.equal(getTransitionProgress(transition, 5, 5.3), 1);
+});
+
+test('Gemini AI key resolver prefers server configuration and supports per-user fallback', () => {
+  assert.equal(resolveGeminiApiKey('server-secret', 'browser-secret'), 'server-secret');
+  assert.equal(resolveGeminiApiKey('   ', 'browser-secret'), 'browser-secret');
+  assert.equal(resolveGeminiApiKey(undefined, '  browser-secret  '), 'browser-secret');
+  assert.equal(resolveGeminiApiKey(null, '  '), null);
+});
+
+test('CUBE LUT parser validates sample count and trilinear sampler preserves identity', () => {
+  const identityCube = [
+    'TITLE "Identity"',
+    'LUT_3D_SIZE 2',
+    'DOMAIN_MIN 0 0 0',
+    'DOMAIN_MAX 1 1 1',
+    '0 0 0',
+    '1 0 0',
+    '0 1 0',
+    '1 1 0',
+    '0 0 1',
+    '1 0 1',
+    '0 1 1',
+    '1 1 1',
+  ].join('\n');
+  const lut = parseCubeLut(identityCube, 'identity.cube');
+  assert.equal(lut.name, 'Identity');
+  assert.equal(lut.size, 2);
+  const midpoint = sampleCubeLut(lut, 0.25, 0.5, 0.75);
+  assert.ok(Math.abs(midpoint[0] - 0.25) < 1e-9);
+  assert.ok(Math.abs(midpoint[1] - 0.5) < 1e-9);
+  assert.ok(Math.abs(midpoint[2] - 0.75) < 1e-9);
+  assert.throws(() => parseCubeLut('LUT_3D_SIZE 3\n0 0 0'), /Expected 27 LUT samples/);
+});
+
+test('video audio companion stays independently editable on a dedicated audio track', () => {
+  const video = makeClip({ kind: 'video', id: 'clip_camera_take', assetId: 'asset_camera_take', volume: 0 });
+  const audio = createCompanionAudioClip(video, 'track_audio_1', [0.2, 0.8, 0.4]);
+  assert.equal(audio.kind, 'audio');
+  assert.equal(audio.trackId, 'track_audio_1');
+  assert.equal(audio.src, video.src);
+  assert.equal(audio.start, video.start);
+  assert.equal(audio.duration, video.duration);
+  assert.equal(audio.volume, 100);
+  assert.deepEqual(audio.waveform, [0.2, 0.8, 0.4]);
+  assert.equal(audio.id, 'clip_camera_take_audio');
+  assert.deepEqual(audio.effects, []);
+  const split = splitClipAtTime(audio, audio.start + audio.duration / 2);
+  assert.ok(split);
+  assert.equal(split[0].kind, 'audio');
+  assert.equal(split[1].kind, 'audio');
+  assert.equal(split[0].trackId, 'track_audio_1');
+  assert.equal(split[1].trackId, 'track_audio_1');
+});
+
+test('removed audio clips are identified for playback-node cleanup', () => {
+  const audio = makeClip({ id: 'old-audio', kind: 'audio', src: 'blob:old-audio' });
+  const video = makeClip({ id: 'kept-video', kind: 'video', src: 'blob:kept-video' });
+  assert.deepEqual(
+    findStaleAudioClipIds(['old-audio', 'kept-video', 'already-gone'], [video]),
+    ['old-audio', 'already-gone']
+  );
+  assert.deepEqual(findStaleAudioClipIds(['still-live'], [makeClip({ id: 'still-live', kind: 'audio', src: 'blob:audio' })]), []);
+});
+
+test('Lumetri master switch bypasses the entire grade stack when disabled', () => {
+  const enabled = { enabled: true } as import('../types/editor').ColorWheelGrade;
+  const disabled = { ...enabled, enabled: false };
+  assert.equal(resolveActiveColorGrade(enabled), enabled);
+  assert.equal(resolveActiveColorGrade(disabled), null);
+  assert.equal(resolveActiveColorGrade(undefined), null);
+  assert.equal(resolveActiveColorGrade(null), null);
+});
+
+test('Lumetri HSL secondary shifts only the selected feathered hue range', () => {
+  const pixels = new Uint8ClampedArray([
+    255, 0, 0, 255,     // red: selected
+    0, 255, 0, 255,     // green: outside the red range
+  ]);
+  applyHslSecondaryToPixels(pixels, {
+    enabled: true,
+    hueCenter: 0,
+    hueWidth: 40,
+    hueShift: 180,
+    saturation: 0,
+    luminance: 0,
+    softness: 15,
+  });
+  assert.ok(pixels[0] < 20, 'red channel should fall after red rotates toward cyan');
+  assert.ok(pixels[2] > 220, 'blue channel should rise after red rotates toward cyan');
+  assert.ok(pixels[4] < 10 && pixels[5] > 245 && pixels[6] < 10, 'green pixels outside the selected hue should remain unchanged');
+});
+
+test('Lumetri Master and RGB curves alter only enabled tonal channels', () => {
+  const pixels = new Uint8ClampedArray([120, 120, 120, 255]);
+  applyLumetriRgbCurvesToPixels(pixels, {
+    master: { shadows: 0, midtones: 0, highlights: 0 },
+    red: { shadows: 0, midtones: 90, highlights: 0 },
+    green: { shadows: 0, midtones: 0, highlights: 0 },
+    blue: { shadows: 0, midtones: 0, highlights: 0 },
+  });
+  assert.ok(pixels[0] > 120, 'red midtone curve should lift the red channel');
+  assert.equal(pixels[1], 120, 'green channel should remain unchanged');
+  assert.equal(pixels[2], 120, 'blue channel should remain unchanged');
+});
+
+test('Lumetri sharpen increases local edge contrast while retaining image boundaries', () => {
+  const width = 3, height = 3;
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < pixels.length; i += 4) {
+    pixels[i] = 100; pixels[i + 1] = 100; pixels[i + 2] = 100; pixels[i + 3] = 255;
+  }
+  const center = (width + 1) * 4;
+  pixels[center] = 180;
+  pixels[center + 1] = 180;
+  pixels[center + 2] = 180;
+  applyLumetriSharpenToPixels(pixels, width, height, 100);
+  assert.ok(pixels[center] > 180);
+  assert.equal(pixels[0], 100, 'outer border remains unchanged');
+});
+
+test('SMPTE timecode formats 30fps accurately', () => {
+  assert.equal(formatTimecode(0, 30), '00:00:00:00');
+  assert.equal(formatTimecode(1.5, 30), '00:00:01:15');
+  assert.equal(formatTimecode(65.1, 30), '00:01:05:03');
+});
+
+test('snapToFrame rounds to nearest frame boundary', () => {
+  assert.equal(snapToFrame(1.01, 30), 1);
+  assert.equal(Math.abs(snapToFrame(0.5, 30) - 0.5) < 1e-6, true);
+});
+
+test('findSnapTime snaps to playhead and adjacent clip edges', () => {
+  const other = makeClip({ id: 'other', start: 5, duration: 3 });
+  assert.equal(findSnapTime(4.92, [other], 'moving', 10, 0.15), 5);
+  assert.equal(findSnapTime(7.9, [other], 'moving', 10, 0.15), 8);
+  assert.equal(findSnapTime(2.92, [other], 'moving', 10, 0.15, 2), 3);
+});
+
+test('interpolateKeyframes and solveCubicBezier compute linear and custom curves', () => {
+  const kfs = [
+    { id: 'k1', time: 0, value: 0, easing: 'linear' as const },
+    { id: 'k2', time: 2, value: 100, easing: 'linear' as const },
+  ];
+  assert.equal(interpolateKeyframes(kfs, 1, 50), 50);
+
+  const bez = solveCubicBezier(0.5, 0.16, 1, 0.3, 1);
+  assert.ok(bez > 0.8 && bez <= 1);
+});
+
+test('moveKeyframe updates one keyframe repeatedly and keeps the list ordered', () => {
+  let clip = makeClip({
+    keyframes: {
+      x: [
+        { id: 'left', time: 0, value: 0, easing: 'linear' },
+        { id: 'middle', time: 1, value: 100, easing: 'bezier', bezier: [0.16, 1, 0.3, 1] },
+        { id: 'right', time: 2, value: 200, easing: 'linear' },
+      ],
+    },
+  });
+
+  clip = moveKeyframe(clip, 'x', 'middle', 1.5, 140);
+  assert.deepEqual(clip.keyframes.x?.map((keyframe) => [keyframe.id, keyframe.time, keyframe.value]), [
+    ['left', 0, 0],
+    ['right', 2, 200],
+    ['middle', 1.5, 140],
+  ].sort((a, b) => Number(a[1]) - Number(b[1])));
+
+  clip = moveKeyframe(clip, 'x', 'middle', 0.5, 60);
+  assert.deepEqual(clip.keyframes.x?.map((keyframe) => [keyframe.id, keyframe.time, keyframe.value]), [
+    ['left', 0, 0],
+    ['middle', 0.5, 60],
+    ['right', 2, 200],
+  ]);
+  assert.deepEqual(clip.keyframes.x?.[1].bezier, [0.16, 1, 0.3, 1]);
+  assert.equal(moveKeyframe(clip, 'x', 'missing', 1, 50), clip);
+});
+
+test('togglePropertyKeyframing seeds and freezes keyframes cleanly', () => {
+  let clip = makeClip({
+    transform: { x: 120, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  clip = togglePropertyKeyframing(clip, 'x', 1.0);
+  assert.equal(clip.keyframes.x?.length, 1);
+  clip = upsertKeyframe(clip, 'x', 3.0, 240);
+  assert.equal(evaluateClipTransform(clip, 4.0).x, 180);
+  clip = togglePropertyKeyframing(clip, 'x', 2.0);
+  assert.equal(clip.keyframes.x, undefined);
+  assert.equal(clip.transform.x, 180);
+});
+
+test('auto-keyframing preserves the base value and interpolates monitor edits', () => {
+  const original = makeClip({
+    transform: { x: 20, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  let clip = upsertAutoKeyframe(original, 'x', 2, 80);
+  assert.equal(clip.keyframes.x?.length, 2);
+  assert.equal(clip.keyframes.x?.[0].time, 0);
+  assert.equal(clip.keyframes.x?.[0].value, 20);
+  assert.equal(clip.keyframes.x?.[1].time, 2);
+  assert.equal(clip.keyframes.x?.[1].value, 80);
+  assert.equal(evaluateClipTransform(clip, clip.start + 1).x, 50);
+  clip = upsertAutoKeyframe(clip, 'x', 3, 110);
+  assert.equal(clip.keyframes.x?.length, 3);
+  assert.equal(evaluateClipTransform(clip, clip.start + 2.5).x, 95);
+});
+
+test('mask edits start auto-keyframing and keep the original mask as the baseline', () => {
+  const initialMask = {
+    enabled: true, shape: 'rect' as const, x: 10, y: 20,
+    width: 60, height: 50, feather: 4, inverted: false, opacity: 100,
+  };
+  const original = makeClip({ mask: initialMask });
+  const edited = updateMaskAtTime(original, { ...initialMask, x: 70 }, original.start + 2);
+  assert.equal(edited.keyframes.maskX?.length, 2);
+  assert.equal(edited.keyframes.maskX?.[0].value, 10);
+  assert.equal(edited.keyframes.maskX?.[1].value, 70);
+  assert.equal(evaluateClipMask(edited, original.start + 1)?.x, 40);
+  assert.equal(edited.mask?.x, 10);
+});
+
+test('adjacent-frame keyframes are preserved and shape dimensions can be animated', () => {
+  const shape = makeClip({
+    kind: 'shape',
+    shapeProps: {
+      shapeType: 'rect',
+      width: 200,
+      height: 120,
+      fillColor: '#FFFFFF',
+      strokeColor: '#000000',
+      strokeWidth: 0,
+      cornerRadius: 0,
+    },
+  });
+  let clip = upsertKeyframe(shape, 'x', 1, 10, 'linear');
+  clip = upsertKeyframe(clip, 'x', 1 + 1 / 60, 20, 'linear');
+  assert.equal(clip.keyframes.x?.length, 2, 'a 60fps neighbouring frame must not overwrite the prior key');
+
+  clip = upsertKeyframe(clip, 'shapeWidth', 0, 100, 'linear');
+  clip = upsertKeyframe(clip, 'shapeWidth', 2, 300, 'linear');
+  assert.equal(evaluateClipTransform(clip, 3).shapeWidth, 200);
+  clip = togglePropertyKeyframing(clip, 'shapeWidth', 1);
+  assert.equal(clip.keyframes.shapeWidth, undefined);
+  assert.ok(Math.abs((clip.shapeProps?.width ?? 0) - 200) < 0.01, 'stopping size keyframing must freeze the evaluated width into the shape');
+});
+
+test('mask geometry, feather and opacity can be keyframed, edited and evaluated at playhead', () => {
+  const initialMask = {
+    enabled: true,
+    shape: 'rect' as const,
+    x: 0,
+    y: 10,
+    width: 60,
+    height: 50,
+    feather: 4,
+    inverted: false,
+    opacity: 100,
+  };
+  let clip = makeClip({ mask: initialMask });
+
+  clip = togglePropertyKeyframing(clip, 'maskX', 0);
+  clip = togglePropertyKeyframing(clip, 'maskWidth', 0);
+  clip = togglePropertyKeyframing(clip, 'maskFeather', 0);
+  clip = togglePropertyKeyframing(clip, 'maskOpacity', 0);
+  assert.equal(clip.keyframes.maskX?.[0].value, 0);
+  assert.equal(clip.keyframes.maskWidth?.[0].value, 60);
+  assert.equal(clip.keyframes.maskFeather?.[0].value, 4);
+  assert.equal(clip.keyframes.maskOpacity?.[0].value, 100);
+
+  clip = upsertKeyframe(clip, 'maskX', 4, 80, 'linear');
+  clip = upsertKeyframe(clip, 'maskWidth', 4, 100, 'linear');
+  clip = upsertKeyframe(clip, 'maskFeather', 4, 20, 'linear');
+  clip = upsertKeyframe(clip, 'maskOpacity', 4, 40, 'linear');
+
+  const middle = evaluateClipMask(clip, clip.start + 2);
+  assert.ok(middle);
+  assert.equal(middle.x, 40);
+  assert.equal(middle.width, 80);
+  assert.equal(middle.feather, 12);
+  assert.equal(middle.opacity, 70);
+  assert.equal(evaluateAnimatableValue(clip, 'maskWidth', clip.start + 2), 80);
+
+  clip = updateMaskAtTime(clip, { ...middle, x: 120, width: 130, feather: 30, opacity: 25 }, clip.start + 3);
+  assert.equal(clip.mask?.x, 0, 'editing an animated mask must not overwrite its base value');
+  assert.equal(clip.mask?.width, 60);
+  assert.equal(clip.keyframes.maskX?.find((key) => key.time === 3)?.value, 120);
+  assert.equal(clip.keyframes.maskWidth?.find((key) => key.time === 3)?.value, 130);
+  assert.equal(clip.keyframes.maskFeather?.find((key) => key.time === 3)?.value, 30);
+  assert.equal(clip.keyframes.maskOpacity?.find((key) => key.time === 3)?.value, 25);
+
+  clip = togglePropertyKeyframing(clip, 'maskWidth', 3);
+  assert.equal(clip.keyframes.maskWidth, undefined);
+  assert.equal(clip.mask?.width, 130, 'stopping mask keyframing freezes the evaluated value');
+});
+
+test('mask edits without an enabled stopwatch remain static', () => {
+  const clip = makeClip({
+    mask: {
+      enabled: true, shape: 'ellipse', x: 0, y: 0, width: 50, height: 50,
+      feather: 0, inverted: false, opacity: 100,
+    },
+  });
+  const updated = updateMaskAtTime(clip, { ...clip.mask!, x: 35, width: 75 }, clip.start + 2);
+  assert.equal(updated.mask?.x, 35);
+  assert.equal(updated.mask?.width, 75);
+  assert.equal(updated.keyframes.maskX, undefined);
+  assert.equal(updated.keyframes.maskWidth, undefined);
+});
+
+test('changing mask shape does not create unrelated numeric keyframes', () => {
+  const mask = {
+    enabled: true, shape: 'rect' as const, x: 0, y: 0, width: 60, height: 60,
+    feather: 0, inverted: false, opacity: 100,
+  };
+  let clip = makeClip({ mask });
+  clip = togglePropertyKeyframing(clip, 'maskX', 0);
+  const moved = updateMaskAtTime(clip, { ...mask, shape: 'ellipse' }, clip.start + 2);
+  assert.equal(moved.mask?.shape, 'ellipse');
+  assert.equal(moved.keyframes.maskX?.length, 1, 'changing mask type must not insert an accidental position key');
+  assert.equal(moved.keyframes.maskX?.[0].time, 0);
+});
+
+test('splitClipAtTime splits clip and preserves 3D keyframes', () => {
+  let clip = makeClip({ start: 1, duration: 4, is3D: true });
+  clip = upsertKeyframe(clip, 'rotationY', 0, 0, 'linear');
+  clip = upsertKeyframe(clip, 'rotationY', 4, 90, 'linear');
+
+  const result = splitClipAtTime(clip, 3);
+  assert.ok(result);
+  const [left, right] = result;
+  assert.equal(evaluateClipTransform(left, 3).rotationY, 45);
+  assert.equal(evaluateClipTransform(right, 3).rotationY, 45);
+});
+
+test('splitClipsAtTime splits multiple selected video and audio clips at one playhead and leaves invalid selections untouched', () => {
+  const video = makeClip({ id: 'linked-video', kind: 'video', trackId: 'track_v1', start: 0, duration: 6 });
+  const audio = createCompanionAudioClip(video, 'track_a1');
+  const outside = makeClip({ id: 'outside', kind: 'video', trackId: 'track_v1', start: 8, duration: 2 });
+  const result = splitClipsAtTime([video, audio, outside], [video.id, audio.id, outside.id], 3);
+
+  assert.equal(result.splitCount, 2);
+  assert.equal(result.clips.length, 5);
+  assert.equal(result.rightClipIds.length, 2);
+  assert.deepEqual(result.clips.map((clip) => clip.id).filter((id) => id.startsWith('outside')), ['outside']);
+  const rightSegments = result.clips.filter((clip) => result.rightClipIds.includes(clip.id));
+  assert.deepEqual(rightSegments.map((clip) => clip.kind).sort(), ['audio', 'video']);
+  assert.ok(rightSegments.every((clip) => clip.start === 3 && clip.duration === 3));
+});
+
+test('splitting a clip keeps its incoming transition only on the original left segment', () => {
+  const incomingTransition = {
+    id: 'transition_existing',
+    presetId: 'crossfade',
+    name: 'Cross Dissolve',
+    style: 'cross-dissolve' as const,
+    direction: 'left' as const,
+    duration: 0.6,
+    intensity: 1,
+  };
+  const clip = makeClip({ start: 2, duration: 6, transitionIn: incomingTransition });
+  const result = splitClipAtTime(clip, 5);
+  assert.ok(result);
+  const [left, right] = result;
+  assert.equal(left.transitionIn?.id, 'transition_existing');
+  assert.equal(right.transitionIn, undefined);
+});
+
+test('trimClipEdge adjusts right and left edges while shifting keyframes', () => {
+  let clip = makeClip({ start: 2, duration: 6, sourceIn: 1 });
+  clip = upsertKeyframe(clip, 'scale', 2, 120, 'linear');
+  const trimmedLeft = trimClipEdge(clip, 'left', 3);
+  assert.equal(trimmedLeft.start, 3);
+  assert.equal(trimmedLeft.keyframes.scale?.[0].time, 1);
+});
+
+test('resolveWorldTransform inherits Null parent position and scale', () => {
+  const nullParent = makeClip({
+    id: 'null_1',
+    kind: 'null',
+    transform: { x: 100, y: -50, z: 20, scale: 150, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  const child = makeClip({
+    id: 'child_1',
+    parentId: 'null_1',
+    transform: { x: 40, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 80 },
+  });
+  const world = resolveWorldTransform(child, [nullParent, child], 3);
+  assert.equal(world.x, 160); // 100 + 40 * 1.5
+  assert.equal(world.y, -50);
+  assert.equal(world.scale, 150);
+  assert.equal(world.opacity, 80);
+});
+
+test('3D parent hierarchy composes pitch, yaw and roll in world space', () => {
+  const parent = makeClip({
+    id: 'parent_3d',
+    kind: 'null',
+    transform: { x: 10, y: 20, z: 30, scale: 150, rotation: 0, rotationX: 0, rotationY: 90, opacity: 100 },
+  });
+  const child = makeClip({
+    id: 'child_3d',
+    parentId: 'parent_3d',
+    is3D: true,
+    transform: { x: 100, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  const world = resolveWorldTransform(child, [parent, child], 2);
+  assert.ok(Math.abs(world.x - 10) < 0.001);
+  assert.ok(Math.abs(world.y - 20) < 0.001);
+  assert.ok(Math.abs(world.z + 120) < 0.001, 'parent yaw must rotate child X offset into world depth');
+  assert.ok(Math.abs(world.rotationY - 90) < 0.001);
+
+  const rotated = rotateVector3({ x: 0, y: 1, z: 0 }, quaternionFromEuler(90, 0, 0));
+  assert.ok(Math.abs(rotated.y) < 0.001);
+  assert.ok(Math.abs(rotated.z - 1) < 0.001);
+});
+
+test('physical camera lens, near/far clipping, roll and target aim affect projection', () => {
+  const makeCamera = (overrides: Partial<NonNullable<TimelineClip['cameraProps']>> = {}) =>
+    makeClip({
+      id: 'physical_camera',
+      kind: 'camera',
+      is3D: true,
+      cameraProps: {
+        fov: 60,
+        focalLength: 36,
+        sensorWidth: 36,
+        lookAtX: 0,
+        lookAtY: 0,
+        lookAtZ: 0,
+        depthOfField: false,
+        aperture: 2.8,
+        ...overrides,
+      },
+    });
+  const world = resolveWorldTransform(makeClip({ is3D: true }), [], 2);
+  const normalCamera = makeCamera();
+  const base = projectLayerThroughCamera(world, normalCamera, [normalCamera], 2, 1280, 720);
+  assert.equal(base.visible, true);
+  assert.ok(Math.abs(base.screenX - 640) < 0.001);
+  assert.ok(Math.abs(base.screenY - 360) < 0.001);
+
+  const shiftedCamera = makeCamera({ lensShiftX: 10, lensShiftY: -5 });
+  const shifted = projectLayerThroughCamera(world, shiftedCamera, [shiftedCamera], 2, 1280, 720);
+  assert.ok(Math.abs(shifted.screenX - 768) < 0.001, '10% horizontal lens shift should offset the optical center by 128px');
+  assert.ok(Math.abs(shifted.screenY - 324) < 0.001, '-5% vertical lens shift should offset the optical center by -36px');
+
+  const telephoto = makeCamera({ focalLength: 100 });
+  const tele = projectLayerThroughCamera(world, telephoto, [telephoto], 2, 1280, 720);
+  assert.ok(tele.perspectiveScale > base.perspectiveScale, 'longer focal length must magnify');
+
+  const clipped = makeCamera({ nearClip: 950, farClip: 1200 });
+  assert.equal(projectLayerThroughCamera(world, clipped, [clipped], 2, 1280, 720).visible, false);
+  const beyondFar = makeCamera({ nearClip: 10, farClip: 800 });
+  assert.equal(projectLayerThroughCamera(world, beyondFar, [beyondFar], 2, 1280, 720).visible, false);
+
+  const rollCamera = makeCamera();
+  rollCamera.transform.rotation = 90;
+  const rolled = projectLayerThroughCamera(
+    world,
+    rollCamera,
+    [rollCamera],
+    2,
+    1280,
+    720
+  );
+  const rightOfCenter = resolveWorldTransform(makeClip({
+    transform: { x: 100, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+    is3D: true,
+  }), [], 2);
+  const rollProbe = projectLayerThroughCamera(rightOfCenter, rollCamera, [rollCamera], 2, 1280, 720);
+  assert.ok(rollProbe.screenY < 360, 'camera roll rotates horizontal world motion into screen vertical motion');
+
+  const targetCamera = makeCamera({
+    useTarget: true,
+    lookAtX: 500,
+    lookAtY: 0,
+    lookAtZ: 0,
+  });
+  const targetWorld = resolveWorldTransform(makeClip({
+    transform: { x: 500, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+    is3D: true,
+  }), [], 2);
+  const targetProjection = projectLayerThroughCamera(targetWorld, targetCamera, [targetCamera], 2, 1280, 720);
+  assert.ok(Math.abs(targetProjection.screenX - 640) < 0.01, 'look-at target should sit on the optical axis');
+});
+
+test('3D plane vertices project with local depth and shared physical camera state', () => {
+  const camera = makeClip({
+    id: 'mesh_camera',
+    kind: 'camera',
+    is3D: true,
+    cameraProps: {
+      fov: 60,
+      focalLength: 36,
+      sensorWidth: 36,
+      lookAtX: 0,
+      lookAtY: 0,
+      lookAtZ: 0,
+      depthOfField: false,
+      aperture: 2.8,
+    },
+  });
+  const layer = resolveWorldTransform(makeClip({ is3D: true }), [], 0);
+  const cameraState = resolveCameraViewState(camera, [camera], 0, 1280);
+  const flat = projectLayerPointThroughCamera(
+    layer, camera, [camera], 0, 1280, 720, 120, 0, 0, cameraState
+  );
+  const extrudedFront = projectLayerPointThroughCamera(
+    layer, camera, [camera], 0, 1280, 720, 120, 0, 100, cameraState
+  );
+  assert.equal(flat.visible, true);
+  assert.equal(extrudedFront.visible, true);
+  assert.ok(extrudedFront.depth > flat.depth, 'positive local Z moves vertices away from the camera');
+  assert.ok(extrudedFront.x < flat.x, 'greater depth reduces the apparent offset of off-center vertices');
+  assert.ok(extrudedFront.y === 360);
+});
+
+test('projectLayerThroughCamera and computeLightShading compute 3D depth and light', () => {
+  const cam = makeClip({
+    id: 'cam_1',
+    kind: 'camera',
+    is3D: true,
+    cameraProps: { fov: 60, focalLength: 35, lookAtX: 0, lookAtY: 0, lookAtZ: 0, depthOfField: false, aperture: 2.8 },
+  });
+  const light = makeClip({
+    id: 'light_1',
+    kind: 'light',
+    is3D: true,
+    lightProps: { lightType: 'spot', color: '#60A5FA', intensity: 120, coneAngle: 70, falloff: 40, castShadows: true },
+  });
+  const layerWorld = { x: 0, y: 0, z: 100, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 };
+  const proj = projectLayerThroughCamera(layerWorld, cam, [cam], 3, 1280, 720);
+  assert.equal(proj.visible, true);
+  assert.ok(proj.screenX === 640 && proj.screenY === 360);
+
+  const shade = computeLightShading(layerWorld, [light], [light], 3);
+  assert.ok(shade.brightnessFactor > 0.5);
+  assert.equal(shade.tintColor, '#60A5FA');
+});
+
+test('EFFECT_LIBRARY exposes 57 native effects and 99 bundled plug-in effects', () => {
+  assert.equal(EFFECT_LIBRARY.length, 156);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 57);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 99);
+  const categoryEffects = EFFECT_LIBRARY.filter((effect) =>
+    ['kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion'].includes(effect.pluginId ?? '')
+  );
+  assert.equal(categoryEffects.length, 39);
+  assert.ok(categoryEffects.some((effect) => effect.category === '3D Channel'));
+  assert.ok(categoryEffects.some((effect) => effect.category === 'Immersive Video'));
+  assert.ok(categoryEffects.some((effect) => effect.category === 'Time'));
+  assert.ok(categoryEffects.some((effect) => effect.category === 'Transition'));
+  assert.ok(categoryEffects.some((effect) => effect.category === 'Text'));
+  assert.ok(categoryEffects.every((effect) => Object.keys(effect.parameterRanges ?? {}).length === Object.keys(effect.defaultParams).length));
+
+  const addedEffects = EFFECT_LIBRARY.filter((effect) =>
+    ['kinetix-optics-pro', 'kinetix-camera-fx', 'kinetix-film-lab', 'kinetix-glitch-lab', 'kinetix-particle-studio', 'kinetix-matte-color'].includes(effect.pluginId ?? '')
+  );
+  assert.equal(addedEffects.length, 48);
+  assert.ok(addedEffects.every((effect) =>
+    effect.pluginEffectId && Object.keys(effect.defaultParams).length > 0 &&
+    Object.keys(effect.parameterRanges ?? {}).length === Object.keys(effect.defaultParams).length
+  ));
+  for (const type of ['lensflare', 'chromakey', 'halation', 'invert', 'threshold', 'solarize', 'emboss', 'edges', 'mirror', 'radialblur', 'fastboxblur', 'directionalblur', 'channelblur', 'unsharpmask', 'crossblur', 'blackwhite', 'exposure', 'vibrance', 'duotone', 'channelmixer', 'bulge', 'spherize', 'twirl', 'ripple', 'offset', 'kaleidoscope', 'turbulentdisplace', 'fourcolorgradient', 'checkerboard', 'grid', 'lightsweep', 'edgeglow', 'noise', 'fractalnoise', 'scanlines', 'halftone', 'filmdamage', 'vhs', 'lensdistortion', 'bevelalpha', 'channelshift', 'mattechoker'] as const) {
+    assert.equal(createEffectInstance(type).type, type);
+  }
+  const clip = makeClip({ duration: 4 });
+  const flipped = applyMotionPresetToClip(clip, 'flip_3d_in');
+  assert.equal(flipped.is3D, true);
+  assert.ok((flipped.keyframes.rotationY?.length ?? 0) >= 2);
+});
+
+
+test('Kinetix plug-in SDK registers bundled suites and exposes animatable effect definitions', () => {
+  assert.equal(KINETIX_EFFECT_SDK_VERSION, '1.0.0');
+  const plugins = listRegisteredEffectPlugins();
+  assert.equal(plugins.length, 15);
+  for (const id of ['kinetix-optics', 'kinetix-analogue', 'kinetix-design', 'kinetix-optics-pro', 'kinetix-camera-fx', 'kinetix-film-lab', 'kinetix-glitch-lab', 'kinetix-particle-studio', 'kinetix-matte-color', 'kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion']) {
+    assert.ok(plugins.some((plugin) => plugin.id === id), 'Missing bundled suite: ' + id);
+  }
+  assert.ok(plugins.some((plugin) => plugin.id === 'kinetix-optics'));
+  const bloom = EFFECT_LIBRARY.find((effect) => effect.type === 'plugin:kinetix-optics/anamorphic-bloom');
+  assert.ok(bloom);
+  assert.deepEqual(bloom?.defaultParams, { intensity: 65, radius: 18, streak: 75 });
+  assert.equal(bloom?.pluginId, 'kinetix-optics');
+  const fx = createEffectInstance('plugin:kinetix-optics/anamorphic-bloom');
+  assert.equal(fx.pluginId, 'kinetix-optics');
+  assert.equal(fx.pluginEffectId, 'anamorphic-bloom');
+  assert.equal(fx.params.intensity, 65);
+});
+
+test('Kinetix plug-in renderer clamps input parameters and supports effect lifecycle', () => {
+  let receivedAmount = -1;
+  const unregister = registerEffectPlugin({
+    id: 'test-render-pack',
+    name: 'Test Render Pack',
+    version: '1.0.0',
+    author: 'NTech',
+    description: 'Test-only extension',
+    effects: [{
+      id: 'bounded-glow',
+      name: 'Bounded Glow',
+      category: 'Stylize',
+      description: 'Verifies safe parameter clamping.',
+      parameters: [{ id: 'amount', label: 'Amount', min: 0, max: 100, step: 1, defaultValue: 50 }],
+      render: (_input, _output, _frame, params) => { receivedAmount = params.amount; },
+    }],
+  });
+  const fx = createEffectInstance('plugin:test-render-pack/bounded-glow');
+  fx.params.amount = 999;
+  const rendered = renderRegisteredPluginEffect(
+    fx,
+    {} as HTMLCanvasElement,
+    {} as CanvasRenderingContext2D,
+    { width: 1280, height: 720, time: 1, quality: 'preview' }
+  );
+  assert.equal(rendered, true);
+  assert.equal(receivedAmount, 100);
+  unregister();
+  assert.equal(renderRegisteredPluginEffect(
+    fx,
+    {} as HTMLCanvasElement,
+    {} as CanvasRenderingContext2D,
+    { width: 1280, height: 720, time: 1, quality: 'preview' }
+  ), false);
+});
+
+test('Kinetix plug-in SDK rejects duplicate ids and invalid parameter definitions', () => {
+  const invalid = {
+    id: 'bad-plugin',
+    name: 'Bad plugin',
+    version: '1.0',
+    author: 'NTech',
+    description: 'Invalid definition',
+    effects: [{
+      id: 'bad-effect',
+      name: 'Bad Effect',
+      category: 'Stylize' as const,
+      description: 'Bad default range',
+      parameters: [{ id: 'amount', label: 'Amount', min: 0, max: 1, step: 0, defaultValue: 2 }],
+      render: () => undefined,
+    }],
+  };
+  assert.throws(() => registerEffectPlugin(invalid), /Invalid numeric parameter range/);
+  assert.throws(() => registerEffectPlugin({
+    id: 'kinetix-optics', name: 'Duplicate', version: '1.0', author: 'NTech',
+    description: 'Duplicate plugin id', effects: [{ ...invalid.effects[0], parameters: [] }],
+  }), /already registered/);
+});
+
+test('duplicate effect instances are removed by shader type while different effects remain', () => {
+  const firstBlur = createEffectInstance('blur');
+  const secondBlur = { ...createEffectInstance('blur'), name: 'Duplicate Blur' };
+  const glow = createEffectInstance('glow');
+  const unique = dedupeEffectStack([firstBlur, secondBlur, glow]);
+  assert.deepEqual(unique.map((effect) => effect.type), ['blur', 'glow']);
+  assert.equal(unique[0].id, firstBlur.id);
+});
+
+test('MEGA_CATALOG contains 1000+ presets, transitions with SFX, and DaVinci LUTs', () => {
+  assert.ok(MEGA_CATALOG.length >= 1000, `Expected >=1000 items, got ${MEGA_CATALOG.length}`);
+  const sfxTransitions = MEGA_CATALOG.filter(
+    (item) => item.category === 'Transition' && Boolean(item.sfxPreset)
+  );
+  assert.ok(sfxTransitions.length >= 100);
+  assert.ok(DAVINCI_LUTS.length >= 6);
+  assert.ok(MEGA_CATALOG.every((item) => item.vendor === 'FX'));
+});
+
+test('creative library exposes thousands of unique catalog entries with expanded asset categories', () => {
+  assert.ok(MEGA_CATALOG.length > 8000 && MEGA_CATALOG.length <= 8474, `Expected duplicate-free catalog, got ${MEGA_CATALOG.length}`);
+  const effectSignatures = MEGA_CATALOG
+    .filter((item) => item.category === 'Effects' && item.effectType)
+    .map((item) => `${item.effectType}:${JSON.stringify(Object.entries(item.effectParams ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`);
+  assert.equal(new Set(effectSignatures).size, effectSignatures.length, 'Effect presets must not repeat identical shader settings');
+  assert.equal(new Set(MEGA_CATALOG.map((item) => item.id)).size, MEGA_CATALOG.length);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Shapes').length, 1680);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Titles').length, 100);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Particles').length, 300);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Visualizers').length, 120);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Backgrounds').length, 340);
+  assert.equal(MEGA_CATALOG.filter((item) => item.assetTemplate || item.assetTemplates?.length).length, 6220);
+  assert.equal(MEGA_CATALOG.filter((item) => item.assetTemplates?.length).length, 3920);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Icons').length, 640);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Frames').length, 480);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Callouts').length, 560);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Dividers').length, 640);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Captions').length, 160);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Infographics').length, 240);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Social Kits').length, 240);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'UI Elements').length, 240);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Decorative').length, 480);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Backgrounds').length, 340);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Textures').length, 192);
+  assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Icons').every((item) => item.assetTemplates?.some((layer) => layer.kind === 'path')));
+  assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Captions').every((item) => item.assetTemplates?.some((layer) => layer.kind === 'caption')));
+  assert.ok(MEGA_CATALOG.filter((item) => item.assetTemplates && item.assetTemplates.length > 1).length > 2500);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Animation' && item.motionVariant).length, 1400);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Transition' && item.motionVariant).length, 240);
+});
+
+test('catalog motion variants change direction, strength, timing and LUT grade', () => {
+  const leftPreset = MEGA_CATALOG.find((item) =>
+    item.category === 'Animation' && item.motionVariant?.direction === 'left'
+  );
+  assert.ok(leftPreset?.basePresetId && leftPreset.motionVariant);
+  const source = makeClip({ duration: 4, transform: { ...makeClip().transform, x: 30, y: -20 } });
+  const animated = applyCatalogMotionVariant(
+    applyMotionPresetToClip(source, leftPreset.basePresetId),
+    leftPreset.motionVariant
+  );
+  assert.equal(animated.keyframes.x?.length, 2);
+  assert.ok((animated.keyframes.x?.[0].value ?? 0) < source.transform.x);
+  assert.equal(animated.keyframes.x?.[1].value, source.transform.x);
+  assert.equal(animated.keyframes.x?.[1].time, leftPreset.motionVariant.duration);
+
+  const lutPreset = MEGA_CATALOG.find((item) =>
+    item.category === 'Color LUT' && item.lutStrength === 0.5 && item.lutMood === 'sci-fi'
+  );
+  assert.ok(lutPreset?.lutName);
+  const lut = DAVINCI_LUTS.find((item) => item.name === lutPreset.lutName);
+  assert.ok(lut);
+  const grade = buildCatalogColorGrade(lutPreset, lut.grade);
+  assert.equal(grade.enabled, true);
+  assert.ok(grade.lut.includes('sci-fi'));
+  assert.ok(grade.lut.includes('50%'));
+  assert.notEqual(grade.contrast, lut.grade.contrast);
+});
+
+test('SFX library contains 100 unique draggable presets', () => {
+  assert.equal(SFX_LIBRARY.length, 100);
+  assert.equal(new Set(SFX_LIBRARY.map((item) => item.id)).size, 100);
+  assert.equal(new Set(SFX_LIBRARY.map((item) => item.name)).size, 100);
+  assert.ok(SFX_LIBRARY.every((item) => item.sfxPreset?.startsWith('sfx-pack-')));
+});
+
+test('parsePsdLayersFromBuffer extracts binary 8BPS PSD layers and parseIllustratorLayersFromText extracts AI vector paths', () => {
+  // Construct minimal valid 8BPS PSD buffer with 1 layer ("HeroTitle")
+  const buf = new ArrayBuffer(128);
+  const view = new DataView(buf);
+  // '8BPS'
+  view.setUint8(0, 56);
+  view.setUint8(1, 66);
+  view.setUint8(2, 80);
+  view.setUint8(3, 83);
+  view.setUint16(4, 1, false); // version 1
+  view.setUint16(12, 4, false); // channels
+  view.setUint32(14, 720, false); // height
+  view.setUint32(18, 1280, false); // width
+  view.setUint16(22, 8, false); // depth
+  view.setUint32(26, 0, false); // color mode len = 0
+  view.setUint32(30, 0, false); // img resources len = 0
+
+  // Layer & Mask Info section at offset 34
+  let p = 34;
+  view.setUint32(p, 64, false); p += 4; // layerMaskLen
+  view.setUint32(p, 56, false); p += 4; // layerInfoLen
+  view.setInt16(p, 1, false); p += 2;   // layerCount = 1
+  view.setInt32(p, 10, false); p += 4;  // top
+  view.setInt32(p, 20, false); p += 4;  // left
+  view.setInt32(p, 210, false); p += 4; // bottom
+  view.setInt32(p, 420, false); p += 4; // right
+  view.setUint16(p, 0, false); p += 2;  // 0 channels for metadata test
+  p += 12; // 8BIM + blend + opacity + flags
+  view.setUint32(p, 20, false); p += 4; // extraLen
+  view.setUint32(p, 0, false); p += 4;  // maskDataLen
+  view.setUint32(p, 0, false); p += 4;  // blendRangeLen
+  const name = 'HeroTitle';
+  view.setUint8(p++, name.length);
+  for (let i = 0; i < name.length; i++) {
+    view.setUint8(p++, name.charCodeAt(i));
+  }
+
+  const psdLayers = parsePsdLayersFromBuffer(buf, 'banner.psd');
+  assert.equal(psdLayers.length, 1);
+  assert.ok(psdLayers[0].name.includes('HeroTitle'));
+
+  const aiText = `%!PS-Adobe-3.0\n100 200 m\n300 200 l\n300 400 l\nf\n`;
+  const aiLayers = parseIllustratorLayersFromText(aiText, 'logo.ai');
+  assert.equal(aiLayers.length, 1);
+  assert.equal(aiLayers[0].kind, 'path');
+  assert.equal(aiLayers[0].defaultPath?.points.length, 3);
+});
+
+test('analyzeMotionTrack and applyTrackPointsToTargetClip generate tracking keyframes', () => {
+  const source = makeClip({ start: 0, duration: 4 });
+  const points = analyzeMotionTrack(source, 50, -30, 30);
+  assert.ok(points.length >= 4);
+  const overlay = makeClip({ id: 'overlay_txt', kind: 'text', duration: 4 });
+  const tracked = applyTrackPointsToTargetClip(overlay, points);
+  assert.equal(tracked.keyframes.x?.length, points.length);
+  assert.equal(tracked.keyframes.y?.length, points.length);
+});
+
+test('AE expression engine evaluates wiggle, loopOut, math, and rejects unsafe syntax', () => {
+  const ctx = { time: 1.5, localTime: 1.5, duration: 4, value: 100 };
+  const wig = evaluateExpression('value + wiggle(3, 25)', ctx);
+  assert.ok(Number.isFinite(wig) && wig >= 75 && wig <= 125 && wig !== 100);
+
+  const looped = evaluateExpression('loopOut(2) * 10', { ...ctx, localTime: 3.0 });
+  assert.equal(looped, 1250);
+
+  assert.equal(validateExpressionSyntax('wiggle(4, 20)'), true);
+  assert.equal(validateExpressionSyntax('window.location'), false);
+  assert.equal(evaluateExpression('globalThis.process', ctx), 100);
+});
+
+test('computeVideoScopes computes luma histogram/waveform/parade/vectorscope and generateSrtSubtitles formats SRT', () => {
+  const rgba = new Uint8ClampedArray([
+    255, 0, 0, 255,
+    0, 255, 0, 255,
+    0, 0, 255, 255,
+    255, 255, 255, 255,
+  ]);
+  const scopes = computeVideoScopes(rgba, 2, 2);
+  assert.equal(scopes.histogram.luma.length, 32);
+  assert.equal(scopes.waveform.length, 48);
+  assert.ok(scopes.peakLuma >= 90);
+  assert.ok(scopes.vectorscope.length > 0);
+
+  const srt = generateSrtSubtitles([
+    { id: 'c1', start: 0.5, end: 2.25, text: 'Hello Kinetix' },
+  ]);
+  assert.ok(srt.includes('00:00:00,500 --> 00:00:02,250'));
+  assert.ok(srt.includes('Hello Kinetix'));
+});
+
+test('parseSrtSubtitles imports numbered, multi-line and cue-settings SRT blocks', () => {
+  const cues = parseSrtSubtitles(
+    '\uFEFF1\r\n00:00:01,250 --> 00:00:03,500\r\n<i>Hello</i> &amp; welcome\r\nsecond line\r\n\r\n' +
+    '00:01:02.5 --> 00:01:04.000 align:start position:10%\r\nGoodbye\r\n\r\n' +
+    '3\r\n00:00:05,000 --> 00:00:04,000\r\nInvalid timing\r\n'
+  );
+
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].start, 1.25);
+  assert.equal(cues[0].end, 3.5);
+  assert.equal(cues[0].text, 'Hello & welcome\nsecond line');
+  assert.equal(cues[1].start, 62.5);
+  assert.equal(cues[1].end, 64);
+});
+
+test('rippleDeleteClip, duplicateClip, and freezeFrameClip preserve NLE invariants', () => {
+  const c1 = makeClip({ id: 'c1', start: 0, duration: 2, trackId: 'track_v1' });
+  const c2 = makeClip({ id: 'c2', start: 3, duration: 2, trackId: 'track_v1' });
+  const cOther = makeClip({ id: 'c3', start: 4, duration: 2, trackId: 'track_v2' });
+
+  const rippled = rippleDeleteClip([c1, c2, cOther], 'c1');
+  assert.equal(rippled.length, 2);
+  assert.equal(rippled.find((c) => c.id === 'c2')?.start, 1);
+  assert.equal(rippled.find((c) => c.id === 'c3')?.start, 4);
+
+  const dup = duplicateClip(c1);
+  assert.notEqual(dup.id, c1.id);
+  assert.ok(dup.start > c1.start);
+
+  const fz = freezeFrameClip(c1, 1.2, {
+    x: 42,
+    y: 0,
+    z: 0,
+    scale: 100,
+    rotation: 0,
+    rotationX: 0,
+    rotationY: 0,
+    opacity: 100,
+  });
+  assert.equal(fz.transform.x, 42);
+  assert.equal(fz.speed, 0.25);
+});
+
+test('computeAnchorScreenCenter and applyLumaMatteToPixels compute accurate geometry center and luma mattes', () => {
+  const noAnchor = computeAnchorScreenCenter(640, 360, 0, 0, 1, 1, 0);
+  assert.equal(noAnchor.screenCx, 640);
+  assert.equal(noAnchor.screenCy, 360);
+
+  // Anchor offset (100, 0) rotated 90 deg at scale 1.5 -> (-150, 0) rotated 90 deg = (0, -150)
+  const rotated = computeAnchorScreenCenter(640, 360, 100, 0, 1.5, 1.5, Math.PI / 2);
+  assert.ok(Math.abs(rotated.screenCx - 640) < 1e-6);
+  assert.ok(Math.abs(rotated.screenCy - 210) < 1e-6);
+
+  const target = new Uint8ClampedArray([
+    255, 255, 255, 255,
+    255, 255, 255, 255,
+  ]);
+  const matte = new Uint8ClampedArray([
+    255, 255, 255, 255, // Full white opaque -> keeps 255 alpha
+    0, 0, 0, 255,       // Black opaque -> 0 alpha
+  ]);
+  applyLumaMatteToPixels(target, matte);
+  assert.equal(target[3], 255);
+  assert.equal(target[7], 0);
+});
+
+test('getClipLocalTime handles speed multiplier and reversed playback', () => {
+  const fast = makeClip({ start: 2, duration: 4, speed: 2 });
+  assert.equal(getClipLocalTime(fast, 3), 2);
+
+  const rev = makeClip({ start: 2, duration: 4, reversed: true, speed: 1 });
+  assert.equal(getClipLocalTime(rev, 3), 3);
+});
+
+
+
+test('smooth speed ramps integrate source time and expose varying playback rates', () => {
+  const clip = makeClip({
+    start: 10,
+    duration: 4,
+    speed: 1,
+    speedRamp: [
+      { id: 'ramp-start', time: 0, speed: 1 },
+      { id: 'ramp-mid', time: 2, speed: 2 },
+      { id: 'ramp-end', time: 4, speed: 1 },
+    ],
+  });
+
+  assert.equal(getClipSpeedAtLocalTime(clip, 0), 1);
+  assert.equal(getClipSpeedAtLocalTime(clip, 2), 2);
+  assert.equal(getClipSpeedAtLocalTime(clip, 4), 1);
+  assert.ok(Math.abs(getClipSpeedAtLocalTime(clip, 1) - 1.5) < 0.0001);
+  assert.ok(Math.abs(getClipSourceElapsedTime(clip, 2) - 3) < 0.0001);
+  assert.ok(Math.abs(getClipLocalTime(clip, 12) - 3) < 0.0001);
+  assert.ok(Math.abs(getClipSourceElapsedTime(clip, 4) - 6) < 0.0001);
+
+  const reversed = { ...clip, reversed: true };
+  assert.ok(Math.abs(getClipLocalTime(reversed, 12) - 1) < 0.0001);
+});
+
+test('volume keyframes evaluate independently from transform properties', () => {
+  const clip = makeClip({ volume: 80 });
+  const keyed = upsertKeyframe(clip, 'volume', 0, 20, 'linear');
+  const keyed2 = upsertKeyframe(keyed, 'volume', 4, 100, 'linear');
+  assert.equal(evaluateClipTransform(keyed2, 2).volume, 20);
+  assert.equal(evaluateClipTransform(keyed2, 4).volume, 60);
+  const frozen = togglePropertyKeyframing(keyed2, 'volume', 2);
+  assert.equal(frozen.volume, 60);
+  assert.equal(frozen.keyframes.volume, undefined);
+});
+
+test('text animator catalogue has 100 distinct usable animation presets', () => {
+  assert.equal(TEXT_ANIMATORS.length, 100);
+  assert.equal(new Set(TEXT_ANIMATORS.map((item) => item.id)).size, 100);
+  assert.ok(TEXT_ANIMATORS.every((item) => item.duration > 0 && item.intensity > 0));
+  assert.equal(getTextAnimatorDefinition('animator-100')?.variant, 10);
+  assert.equal(getTextAnimatorDefinition('none'), undefined);
+});
+
+test('color palette library provides named five-color palettes', () => {
+  assert.ok(COLOR_PALETTES.length >= 15);
+  assert.equal(new Set(COLOR_PALETTES.map((palette) => palette.id)).size, COLOR_PALETTES.length);
+  assert.ok(COLOR_PALETTES.every((palette) =>
+    palette.name.length > 0 &&
+    palette.colors.length === 5 &&
+    palette.colors.every((color) => /^#[0-9A-F]{6}$/i.test(color))
+  ));
+});
+
+
+test('WebM muxer writes an EBML document with VP9 video track, clusters and seek cues', () => {
+  const bytes = muxWebMVideo([
+    { timestamp: 0, keyFrame: true, data: new Uint8Array([1, 2, 3, 4]) },
+    { timestamp: 33_333, keyFrame: false, data: new Uint8Array([5, 6, 7]) },
+    { timestamp: 66_666, keyFrame: false, data: new Uint8Array([8, 9]) },
+  ], 1920, 1080, 30, 'vp9');
+  const text = Array.from(bytes.slice(0, 4)).map((value) => value.toString(16).padStart(2, '0')).join('');
+  assert.equal(text, '1a45dfa3');
+  const document = new TextDecoder('latin1').decode(bytes);
+  assert.ok(document.includes('webm'));
+  assert.ok(document.includes('V_VP9'));
+  assert.ok(document.includes('Kinetix Studio WebCodecs Renderer'));
+  const containsBytes = (needle: number[]) => bytes.some((_, offset) =>
+    needle.every((value, index) => bytes[offset + index] === value)
+  );
+  assert.ok(containsBytes([0x1f, 0x43, 0xb6, 0x75]));
+  assert.ok(containsBytes([0x1c, 0x53, 0xbb, 0x6b]));
+  assert.ok(bytes.length > 100);
+});
+
+test('WebM muxer rejects empty frame lists and invalid dimensions', () => {
+  assert.throws(() => muxWebMVideo([], 1920, 1080, 30, 'vp9'), /no encoded video frames/i);
+  assert.throws(() => muxWebMVideo([{ timestamp: 0, keyFrame: true, data: new Uint8Array([1]) }], 0, 1080, 30, 'vp9'), /invalid webm video/i);
+});
+
+test('Fusion graph persists draggable node positions and validates cable cycles', () => {
+  const clip = makeClip({ effects: [createEffectInstance('glow'), createEffectInstance('blur')] });
+  const graph = createDefaultFusionGraph(clip);
+  const mediaIn = graph.nodes.find((node) => node.type === 'media-in')!;
+  const mediaOut = graph.nodes.find((node) => node.type === 'media-out')!;
+  assert.equal(wouldCreateFusionCycle(graph, mediaOut.id, mediaIn.id), true);
+  assert.throws(() => addFusionConnection(graph, mediaOut.id, mediaIn.id), /feedback loop/i);
+  const withConnection = addFusionConnection(graph, mediaIn.id, mediaOut.id);
+  assert.ok(withConnection.connections.some((edge) => edge.from === mediaIn.id && edge.to === mediaOut.id));
+  const moved = { ...graph, nodes: graph.nodes.map((node) => node.id === mediaIn.id ? { ...node, x: 420, y: 90 } : node) };
+  const restored = mergeFusionGraphWithClip(moved, clip);
+  assert.equal(restored.nodes.find((node) => node.id === mediaIn.id)?.x, 420);
+});
+
+test('Fusion graph merge preserves intentionally disconnected cables', () => {
+  const clip = makeClip({ effects: [createEffectInstance('glow'), createEffectInstance('blur')] });
+  const graph = createDefaultFusionGraph(clip);
+  const disconnected = { ...graph, connections: graph.connections.slice(1) };
+  const restored = mergeFusionGraphWithClip(disconnected, clip);
+  assert.deepEqual(restored.connections, disconnected.connections);
+  assert.equal(restored.nodes.length, graph.nodes.length);
+});
+
+test('Fusion node cable order controls effect processing order', () => {
+  const clip = makeClip({ effects: [createEffectInstance('glow'), createEffectInstance('blur')] });
+  const graph = createDefaultFusionGraph(clip);
+  const effectNodes = graph.nodes.filter((node) => node.type === 'effect');
+  const [first, second] = effectNodes;
+  const custom = {
+    ...graph,
+    connections: graph.connections.filter((edge) => edge.from !== first.id && edge.to !== second.id)
+      .concat([{ id: 'custom-reorder', from: second.id, to: first.id }]),
+  };
+  const ordered = orderFusionEffectIds(custom);
+  assert.equal(ordered[0], second.effectId);
+  assert.equal(ordered[1], first.effectId);
+});
+
+
+test('effect parameters interpolate and retain multiple independent keyframes', () => {
+  const effect = { id: 'fx_blur', type: 'blur' as const, name: 'Blur', enabled: true, params: { radius: 2 } };
+  const first = upsertEffectParamKeyframe(effect, 'radius', 0, 2);
+  const second = upsertEffectParamKeyframe(first, 'radius', 2, 18);
+  const third = upsertEffectParamKeyframe(second, 'radius', 3, 30);
+  assert.equal(third.keyframes?.radius?.length, 3);
+  assert.equal(evaluateEffectParamValue(third, 'radius', 1), 10);
+  assert.equal(evaluateEffectStackAtTime([third], 2.5)[0].params.radius, 24);
+  assert.equal('keyframes' in effect, false);
+});
+
+test('effect parameter stopwatch freezes current value and diamond toggles a keyframe', () => {
+  const animated = {
+    id: 'fx_glow', type: 'glow' as const, name: 'Glow', enabled: true, params: { radius: 4 },
+    keyframes: { radius: [
+      { id: 'start', time: 0, value: 4, easing: 'linear' as const },
+      { id: 'end', time: 2, value: 20, easing: 'linear' as const },
+    ] },
+  };
+  const frozen = toggleEffectParamKeyframing(animated, 'radius', 1);
+  assert.equal(frozen.params.radius, 12);
+  assert.equal(frozen.keyframes?.radius, undefined);
+  const oneKey = toggleEffectParamKeyframe(frozen, 'radius', 1);
+  assert.equal(oneKey.keyframes?.radius?.length, 1);
+  assert.equal(oneKey.keyframes?.radius?.[0].value, 12);
+});
+
+
+import {
+  addProceduralNode,
+  connectProceduralNodes,
+  createDefaultProceduralGraph,
+  evaluateProceduralGraph,
+  topologicalOrder,
+  subdivideBufferGeometry,
+} from './procedural3d';
+
+test('procedural DAG evaluates geometry through transform, subdivision and noise nodes', () => {
+  let graph = createDefaultProceduralGraph();
+  graph = addProceduralNode(graph, 'subdivide');
+  graph = addProceduralNode(graph, 'noise');
+  const result = evaluateProceduralGraph(graph);
+  assert.ok(result.vertexCount > 24);
+  assert.ok(result.triangleCount > 12);
+  assert.equal(result.instances.length, 0);
+  assert.ok(result.order.includes('output-main'));
+  result.geometry.dispose();
+});
+
+test('procedural DAG creates instanced cloner matrices and validates cycles', () => {
+  let graph = createDefaultProceduralGraph();
+  graph = addProceduralNode(graph, 'cloner');
+  const result = evaluateProceduralGraph(graph);
+  assert.equal(result.instances.length, 25);
+  assert.equal(result.vertexCount, 24);
+  result.geometry.dispose();
+
+  assert.throws(() => connectProceduralNodes(graph, 'output-main', 'source-box'), /cycle/i);
+});
+
+test('procedural graph can merge a second primitive into the existing output branch', () => {
+  const graph = addProceduralNode(createDefaultProceduralGraph(), 'sphere');
+  assert.ok(graph.nodes.some((node) => node.type === 'merge'));
+  const order = topologicalOrder(graph);
+  const result = evaluateProceduralGraph(graph);
+  assert.equal(order.length, graph.nodes.length);
+  assert.ok(result.triangleCount > 12);
+  result.geometry.dispose();
+});
+
+import { applySculptBrush } from './sculpt3d';
+import {
+  applyBitmapSculptMask,
+  applyColorIdSculptMask,
+  applyFaceSetMask,
+  applyProjectedMaskShape,
+  ensureSculptMask,
+  generateProceduralSculptMask,
+  processSculptMask,
+  paintSculptMaskBrush,
+} from './sculptMasks3d';
+
+test('BVH sculpt brush updates nearby mesh vertices and refits spatial bounds', () => {
+  const geometry = new THREE.SphereGeometry(1, 24, 16);
+  const position = geometry.getAttribute('position');
+  const before = Float32Array.from(position.array as ArrayLike<number>);
+  const result = applySculptBrush(geometry, {
+    center: new THREE.Vector3(0, 0, 1),
+    radius: 0.65,
+    strength: 0.4,
+    mode: 'inflate',
+  });
+  assert.ok(result.touchedVertices > 0);
+  assert.ok(result.refitNodes > 0);
+  assert.ok(Array.from(position.array as ArrayLike<number>).some((value, index) => Math.abs(value - before[index]) > 1e-6));
+  assert.ok((geometry as THREE.BufferGeometry & { boundsTree?: unknown }).boundsTree);
+  geometry.dispose();
+});
+
+
+test('procedural vertex attribute node emits per-vertex color data', () => {
+  const graph = addProceduralNode(createDefaultProceduralGraph(), 'attribute');
+  const result = evaluateProceduralGraph(graph);
+  const color = result.geometry.getAttribute('color');
+  assert.ok(color);
+  assert.equal(color.count, result.vertexCount);
+  result.geometry.dispose();
+});
+
+
+test('3D mask brush paints, erases and blocks sculpt deformation', () => {
+  const geometry = new THREE.SphereGeometry(1, 24, 16);
+  const position = geometry.getAttribute('position');
+  const mask = ensureSculptMask(geometry);
+  const painted = paintSculptMaskBrush(geometry, {
+    center: new THREE.Vector3(0, 0, 1),
+    radius: 0.7,
+    strength: 1,
+    mode: 'add',
+  });
+  assert.ok(painted > 0);
+  assert.ok(Array.from(mask.array as ArrayLike<number>).some((value) => value > 0.9));
+
+  const before = Float32Array.from(position.array as ArrayLike<number>);
+  const sculpt = applySculptBrush(geometry, {
+    center: new THREE.Vector3(0, 0, 1),
+    radius: 0.7,
+    strength: 1,
+    mode: 'inflate',
+  });
+  assert.ok(sculpt.touchedVertices < painted);
+  const after = Float32Array.from(position.array as ArrayLike<number>);
+  for (let index = 0; index < mask.count; index++) {
+    if (mask.getX(index) >= 0.999) {
+      for (let axis = 0; axis < 3; axis++) assert.equal(after[index * 3 + axis], before[index * 3 + axis]);
+    }
+  }
+
+  const erased = paintSculptMaskBrush(geometry, {
+    center: new THREE.Vector3(0, 0, 1),
+    radius: 0.7,
+    strength: 1,
+    mode: 'remove',
+  });
+  assert.ok(erased > 0);
+  geometry.dispose();
+});
+
+test('3D mask operations invert, fill, clear, blur and expand/shrink mask edges', () => {
+  const geometry = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3);
+  const mask = ensureSculptMask(geometry);
+  mask.setX(0, 1);
+  mask.needsUpdate = true;
+
+  assert.ok(processSculptMask(geometry, 'grow', 1) > 0);
+  assert.ok(Array.from(mask.array as ArrayLike<number>).filter((value) => value > 0).length > 1);
+  assert.ok(processSculptMask(geometry, 'shrink', 1) >= 0);
+  processSculptMask(geometry, 'blur', 0.5);
+  processSculptMask(geometry, 'sharpen', 0.5);
+  processSculptMask(geometry, 'fill');
+  processSculptMask(geometry, 'invert');
+  assert.ok(Array.from(mask.array as ArrayLike<number>).every((value) => value === 0));
+  processSculptMask(geometry, 'invert');
+  assert.ok(Array.from(mask.array as ArrayLike<number>).every((value) => value === 1));
+  processSculptMask(geometry, 'clear');
+  assert.ok(Array.from(mask.array as ArrayLike<number>).every((value) => value === 0));
+  geometry.dispose();
+});
+
+test('procedural geometry masks can be generated from curvature, AO proxy, topology, normal and noise', () => {
+  const geometry = new THREE.SphereGeometry(1, 18, 12);
+  for (const mode of ['cavity', 'curvature', 'ambient-occlusion', 'topology', 'normal', 'noise', 'attribute', 'field'] as const) {
+    processSculptMask(geometry, 'clear');
+    const changed = generateProceduralSculptMask(geometry, mode, { threshold: 0.2, strength: 1 });
+    assert.ok(changed > 0, mode + ' should change mask weights');
+  }
+  geometry.dispose();
+});
+
+test('projected shape, polygon group and bitmap masks target mesh vertices', () => {
+  const geometry = new THREE.PlaneGeometry(2, 2, 8, 8);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  camera.position.set(0, 0, 5);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld(true);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  mesh.updateMatrixWorld(true);
+  const shapeTouched = applyProjectedMaskShape(
+    geometry, mesh.matrixWorld, camera,
+    { left: 0, top: 0, width: 100, height: 100 },
+    [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }],
+    { mode: 'add' }
+  );
+  assert.ok(shapeTouched > 0);
+  assert.ok(applyFaceSetMask(geometry, 0, false) > 0);
+  processSculptMask(geometry, 'clear');
+
+  const uv = geometry.getAttribute('uv');
+  assert.ok(uv);
+  const pixels = new Uint8ClampedArray(2 * 2 * 4).fill(255);
+  assert.ok(applyBitmapSculptMask(geometry, 2, 2, pixels) > 0);
+  geometry.dispose();
+  mesh.material.dispose();
+});
+
+test('Color ID masks select vertices by their source vertex color', () => {
+  const geometry = new THREE.BoxGeometry(1, 1, 1, 2, 2, 2);
+  const colors = new THREE.Float32BufferAttribute(geometry.getAttribute('position').count * 3, 3);
+  for (let index = 0; index < colors.count; index++) colors.setXYZ(index, index % 2 ? 1 : 0, 0, index % 2 ? 0 : 1);
+  geometry.setAttribute('color', colors);
+  const touched = applyColorIdSculptMask(geometry, new THREE.Color(1, 0, 0), 0.1);
+  assert.ok(touched > 0);
+  assert.ok(Array.from(ensureSculptMask(geometry).array as ArrayLike<number>).some((value) => value === 1));
+  geometry.dispose();
+});
+
+
+test('mask morphology crosses duplicated vertices in non-indexed mesh geometry', () => {
+  const geometry = new THREE.PlaneGeometry(1, 1, 3, 3).toNonIndexed();
+  const mask = ensureSculptMask(geometry);
+  mask.setX(0, 1);
+  mask.needsUpdate = true;
+  const changed = processSculptMask(geometry, 'grow', 1);
+  assert.ok(changed > 1);
+  assert.ok(Array.from(mask.array as ArrayLike<number>).filter((value) => value > 0.99).length > 1);
+  geometry.dispose();
+});
+
+test('mesh subdivision preserves vertex masks, UVs and source color attributes', () => {
+  const geometry = new THREE.BoxGeometry(1, 1, 1, 2, 2, 2);
+  const mask = ensureSculptMask(geometry);
+  mask.setX(0, 1);
+  mask.setX(1, 0.4);
+  mask.needsUpdate = true;
+  const colors = new THREE.Float32BufferAttribute(geometry.getAttribute('position').count * 3, 3);
+  for (let index = 0; index < colors.count; index++) colors.setXYZ(index, index / colors.count, 0.25, 0.75);
+  geometry.setAttribute('color', colors);
+
+  const subdivided = subdivideBufferGeometry(geometry, 1);
+  assert.ok(subdivided.getAttribute('kinetixMask'));
+  assert.ok(subdivided.getAttribute('uv'));
+  assert.ok(subdivided.getAttribute('color'));
+  assert.equal(subdivided.getAttribute('position').count, (geometry.index?.count ?? geometry.getAttribute('position').count) * 4);
+  assert.ok(Array.from(subdivided.getAttribute('kinetixMask').array as ArrayLike<number>).some((value) => value > 0 && value < 1));
+  geometry.dispose();
+  subdivided.dispose();
+});
+
+
+test('Lumetri secondary hue/luma/saturation curves transform pixels', () => {
+  const pixels = new Uint8ClampedArray([210, 95, 55, 255, 30, 80, 190, 255]);
+  const before = [...pixels];
+  applyLumetriSecondaryCurvesToPixels(pixels, {
+    hueVsSat: [15, 0, 0, 0, -10],
+    hueVsHue: [12, 0, 0, 0, 0],
+    hueVsLuma: [10, 0, 0, 0, 0],
+    lumaVsSat: [0, 5, 0, -5, 0],
+    satVsSat: [0, 0, 10, 0, 0],
+  });
+  assert.notDeepEqual([...pixels], before);
+  assert.ok(pixels.every((value) => Number.isFinite(value) && value >= 0 && value <= 255));
+});
+
+test('Lumetri HSL secondary refines key ranges and applies local correction', () => {
+  const pixels = new Uint8ClampedArray([
+    220, 80, 45, 255,
+    220, 80, 45, 255,
+    220, 80, 45, 255,
+    25, 70, 205, 255,
+    25, 70, 205, 255,
+    25, 70, 205, 255,
+  ]);
+  const before = [...pixels];
+  applyHslSecondaryToPixels(pixels, {
+    enabled: true,
+    hueCenter: 18,
+    hueWidth: 70,
+    hueShift: 18,
+    saturation: 20,
+    luminance: 8,
+    softness: 30,
+    saturationCenter: 75,
+    saturationWidth: 70,
+    luminanceCenter: 55,
+    luminanceWidth: 90,
+    denoise: 0,
+    blur: 20,
+    correctionTint: { r: 0.2, g: 0, b: -0.1, luma: 0 },
+    correctionTemp: 8,
+    correctionTintShift: 4,
+    correctionContrast: 10,
+    correctionSharpen: 30,
+    correctionSaturation: 12,
+  }, 3, 2);
+  assert.notDeepEqual([...pixels], before);
+  assert.deepEqual([...pixels.slice(12)], before.slice(12));
+});
+
+test('Lumetri creative looks, faded film and shadow/highlight tints modify pixels', () => {
+  const pixels = new Uint8ClampedArray([25, 35, 48, 255, 200, 130, 65, 255]);
+  const before = [...pixels];
+  applyLumetriCreativeToPixels(pixels, 55,
+    { r: 0.25, g: 0.05, b: -0.1, luma: 0 },
+    { r: 0.1, g: 0.05, b: -0.15, luma: 0 }
+  );
+  assert.notDeepEqual([...pixels], before);
+  const lookBefore = [...pixels];
+  applyLumetriBuiltInLookToPixels(pixels, 'Teal & Orange Blockbuster', 70);
+  assert.notDeepEqual([...pixels], lookBefore);
+});
