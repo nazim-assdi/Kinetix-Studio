@@ -185,6 +185,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSplitClip,
   onRippleDeleteClip,
   onToggleTrackFlag,
+  onRenameTrack,
+  onResizeTrack,
   onAddTrack,
   onDropAssetOnTrack,
   onUpdateKeyframeEasing,
@@ -1336,7 +1338,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                     }}
                                     className={`absolute w-2.5 h-2.5 rounded-full border-2 bg-[#0F766E] shadow-[0_0_0_2px_rgba(20,184,166,0.24)] cursor-ns-resize z-10 ${
                                       (selectedKfGroup.some((item) => item.clipId === clip.id && item.prop === 'volume' && item.kfId === keyframe.id) ||
-                                        (selectedKfGroup.length === 0 && selectedKf?.clipId === clip.id && selectedKf.prop === 'volume' && selectedKf.kfId === keyframe.id))
+                                        (selectedKfGroup.length === 0 && selectedKf && selectedKf.clipId === clip.id && selectedKf.prop === 'volume' && selectedKf.kfId === keyframe.id))
                                         ? 'border-white ring-2 ring-[#5EEAD4]'
                                         : 'border-[#D1FAE5]'
                                     }`} />
@@ -1448,7 +1450,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             item.clipId === clip.id && item.prop === property && item.kfId === kf.id
                           ) || (
                             selectedKfGroup.length === 0 &&
-                            selectedKf?.clipId === clip.id &&
+                            selectedKf && selectedKf.clipId === clip.id &&
                             selectedKf.prop === property &&
                             selectedKf.kfId === kf.id
                           );
