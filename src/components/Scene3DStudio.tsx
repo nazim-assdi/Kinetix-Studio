@@ -13,6 +13,20 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { applySculptBrush, type SculptBrushMode } from '../engine/sculpt3d';
+import {
+  applyBitmapSculptMask,
+  applyColorIdSculptMask,
+  applyFaceSetMask,
+  applyProjectedMaskShape,
+  ensureSculptMask,
+  generateProceduralSculptMask,
+  getSculptMaskValues,
+  paintSculptMaskBrush,
+  processSculptMask,
+  type MaskPaintMode,
+  type SculptMaskGenerator,
+  type SculptMaskOperation,
+} from '../engine/sculptMasks3d';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
@@ -24,6 +38,7 @@ import {
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
+type SculptMaskTool = 'brush' | 'rectangle' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
 type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model';
 type TransformKey = {
   time: number;
@@ -60,6 +75,76 @@ const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1
 const KIND_LABELS: Record<SceneKind, string> = {
   mesh: 'Mesh', text: '3D Text', group: 'Group', light: 'Light', camera: 'Camera', model: 'Imported Model',
 };
+
+function restoreSculptMaskPreview(mesh: THREE.Mesh): void {
+  const geometry = mesh.geometry;
+  const base = geometry.userData.kinetixMaskBaseColorArray as Float32Array | undefined;
+  if (!base) return;
+  if (geometry.userData.kinetixMaskHadColor) {
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(base.slice(), 3));
+  } else {
+    geometry.deleteAttribute('color');
+  }
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const originalFlags = geometry.userData.kinetixMaskMaterialVertexColors as boolean[] | undefined;
+  materials.forEach((material, index) => {
+    const colorMaterial = material as THREE.Material & { vertexColors?: boolean };
+    colorMaterial.vertexColors = originalFlags?.[index] ?? false;
+    colorMaterial.needsUpdate = true;
+  });
+  delete geometry.userData.kinetixMaskBaseColorArray;
+  delete geometry.userData.kinetixMaskHadColor;
+  delete geometry.userData.kinetixMaskMaterialVertexColors;
+}
+
+function updateSculptMaskPreview(mesh: THREE.Mesh): number {
+  const geometry = mesh.geometry;
+  const mask = geometry.getAttribute('kinetixMask') as THREE.BufferAttribute | undefined;
+  if (!mask || mask.count !== geometry.getAttribute('position')?.count) {
+    restoreSculptMaskPreview(mesh);
+    return 0;
+  }
+  let masked = 0;
+  for (let index = 0; index < mask.count; index++) if (mask.getX(index) > 0.01) masked += 1;
+  if (!masked) {
+    restoreSculptMaskPreview(mesh);
+    return 0;
+  }
+
+  const existing = geometry.getAttribute('color');
+  if (!geometry.userData.kinetixMaskBaseColorArray) {
+    const base = new Float32Array(mask.count * 3);
+    for (let index = 0; index < mask.count; index++) {
+      base[index * 3] = existing ? existing.getX(index) : 1;
+      base[index * 3 + 1] = existing ? existing.getY(index) : 1;
+      base[index * 3 + 2] = existing ? existing.getZ(index) : 1;
+    }
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    geometry.userData.kinetixMaskBaseColorArray = base;
+    geometry.userData.kinetixMaskHadColor = Boolean(existing);
+    geometry.userData.kinetixMaskMaterialVertexColors = materials.map((material) =>
+      Boolean((material as THREE.Material & { vertexColors?: boolean }).vertexColors)
+    );
+  }
+
+  const base = geometry.userData.kinetixMaskBaseColorArray as Float32Array;
+  const colors = new Float32Array(mask.count * 3);
+  for (let index = 0; index < mask.count; index++) {
+    const amount = THREE.MathUtils.clamp(mask.getX(index), 0, 1);
+    const offset = index * 3;
+    colors[offset] = THREE.MathUtils.lerp(base[offset], 1, amount);
+    colors[offset + 1] = THREE.MathUtils.lerp(base[offset + 1], 0.08, amount);
+    colors[offset + 2] = THREE.MathUtils.lerp(base[offset + 2], 0.06, amount);
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  materials.forEach((material) => {
+    const colorMaterial = material as THREE.Material & { vertexColors?: boolean };
+    colorMaterial.vertexColors = true;
+    colorMaterial.needsUpdate = true;
+  });
+  return masked;
+}
 
 function createId(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -311,6 +396,20 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [sculptBrushMode, setSculptBrushMode] = useState<SculptBrushMode>('inflate');
   const [sculptRadius, setSculptRadius] = useState(0.35);
   const [sculptStrength, setSculptStrength] = useState(0.25);
+  const [maskMode, setMaskMode] = useState(false);
+  const [maskTool, setMaskTool] = useState<SculptMaskTool>('brush');
+  const [maskPaintMode, setMaskPaintMode] = useState<MaskPaintMode>('add');
+  const [maskRadius, setMaskRadius] = useState(0.38);
+  const [maskStrength, setMaskStrength] = useState(0.8);
+  const [maskBackface, setMaskBackface] = useState(true);
+  const [maskGenerator, setMaskGenerator] = useState<SculptMaskGenerator>('cavity');
+  const [maskThreshold, setMaskThreshold] = useState(0.35);
+  const [maskColorId, setMaskColorId] = useState('#ff0000');
+  const [maskVertexCount, setMaskVertexCount] = useState(0);
+  const maskDragRef = useRef(false);
+  const maskShapeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const maskShapePointsRef = useRef<Array<{ x: number; y: number }>>([]);
+  const maskImageInputRef = useRef<HTMLInputElement>(null);
   const [sculptLevelInfo, setSculptLevelInfo] = useState({ current: 0, count: 1 });
 
   const refreshScene = useCallback(() => {
@@ -329,6 +428,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const selectObject = useCallback((object: THREE.Object3D | null) => {
     selectedRef.current = object;
     setSelectedId(object ? String(object.userData.kinetixId) : null);
+    if (object && (object as THREE.Mesh).isMesh && !(object as THREE.InstancedMesh).isInstancedMesh) {
+      const mesh = object as THREE.Mesh;
+      setMaskVertexCount(updateSculptMaskPreview(mesh));
+    } else setMaskVertexCount(0);
     if (object && (object as THREE.Mesh).isMesh && !(object as THREE.InstancedMesh).isInstancedMesh) {
       const mesh = object as THREE.Mesh;
       const levels = sculptLevelsRef.current.get(mesh) ?? [mesh.geometry];
@@ -1143,6 +1246,178 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setStatus('Procedural graph applied · ' + geometry.getAttribute('position').count.toLocaleString() + ' vertices');
   }, [markObject, selectObject]);
 
+  const applyMaskBrushAtPointer = useCallback((clientX: number, clientY: number) => {
+    const mount = mountRef.current;
+    const camera = cameraRef.current;
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!mount || !camera || !selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) {
+      setStatus('Select one mesh before painting a mask');
+      return;
+    }
+    const rect = mount.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    pointerRef.current.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    camera.updateMatrixWorld(true);
+    selected.updateMatrixWorld(true);
+    raycasterRef.current.setFromCamera(pointerRef.current, camera);
+    const geometryWithBvh = selected.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH };
+    const tree = geometryWithBvh.boundsTree ?? new MeshBVH(selected.geometry);
+    geometryWithBvh.boundsTree = tree;
+    const inverse = selected.matrixWorld.clone().invert();
+    const localRay = raycasterRef.current.ray.clone().applyMatrix4(inverse);
+    const hit = tree.raycastFirst(localRay, THREE.DoubleSide);
+    if (!hit) return;
+    const cameraLocal = camera.getWorldPosition(new THREE.Vector3()).applyMatrix4(inverse);
+    const viewDirection = cameraLocal.sub(hit.point).normalize();
+    const touched = paintSculptMaskBrush(selected.geometry, {
+      center: hit.point,
+      radius: maskRadius / Math.max(0.001, selected.getWorldScale(new THREE.Vector3()).length() / Math.sqrt(3)),
+      strength: maskStrength,
+      mode: maskPaintMode,
+      backface: maskBackface,
+      viewDirection,
+    });
+    if (touched > 0) {
+      const count = updateSculptMaskPreview(selected);
+      setMaskVertexCount(count);
+      setStatus('Mask painted · ' + touched.toLocaleString() + ' vertices · ' + count.toLocaleString() + ' masked');
+    }
+  }, [maskBackface, maskPaintMode, maskRadius, maskStrength]);
+
+  const applyMaskShapeFromPointer = useCallback((start: { x: number; y: number }, end: { x: number; y: number }, path: Array<{ x: number; y: number }>) => {
+    const mount = mountRef.current;
+    const camera = cameraRef.current;
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!mount || !camera || !selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) {
+      setStatus('Select one mesh before applying a shape mask');
+      return;
+    }
+    const rect = mount.getBoundingClientRect();
+    const left = Math.min(start.x, end.x), right = Math.max(start.x, end.x);
+    const top = Math.min(start.y, end.y), bottom = Math.max(start.y, end.y);
+    let points: Array<{ x: number; y: number }> = [];
+    if (maskTool === 'rectangle') {
+      points = [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+    } else if (maskTool === 'ellipse') {
+      const cx = (left + right) / 2, cy = (top + bottom) / 2;
+      for (let index = 0; index < 48; index++) {
+        const angle = (index / 48) * Math.PI * 2;
+        points.push({ x: cx + Math.cos(angle) * (right - left) / 2, y: cy + Math.sin(angle) * (bottom - top) / 2 });
+      }
+    } else if (maskTool === 'line') {
+      points = [start, end];
+    } else {
+      points = path.length >= 3 ? path : [start, end];
+    }
+    camera.updateMatrixWorld(true);
+    selected.updateMatrixWorld(true);
+    const touched = applyProjectedMaskShape(selected.geometry, selected.matrixWorld, camera, rect, points, {
+      mode: maskPaintMode === 'remove' ? 'remove' : 'add',
+      backface: maskBackface,
+      lineHalfPlane: maskTool === 'line',
+    });
+    const count = updateSculptMaskPreview(selected);
+    setMaskVertexCount(count);
+    setStatus(touched
+      ? (maskTool + ' mask applied · ' + touched.toLocaleString() + ' vertices')
+      : 'No mesh vertices inside the mask shape · increase mesh resolution');
+  }, [maskBackface, maskPaintMode, maskTool]);
+
+  const applyMaskFaceAtPointer = useCallback((clientX: number, clientY: number) => {
+    const mount = mountRef.current;
+    const camera = cameraRef.current;
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!mount || !camera || !selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) {
+      setStatus('Select a mesh with polygon groups first');
+      return;
+    }
+    const rect = mount.getBoundingClientRect();
+    pointerRef.current.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    camera.updateMatrixWorld(true);
+    selected.updateMatrixWorld(true);
+    raycasterRef.current.setFromCamera(pointerRef.current, camera);
+    const hit = raycasterRef.current.intersectObject(selected, false)[0];
+    if (!hit || hit.faceIndex === undefined) return;
+    const touched = applyFaceSetMask(selected.geometry, hit.faceIndex, true);
+    const count = updateSculptMaskPreview(selected);
+    setMaskVertexCount(count);
+    setStatus('Polygon / face-set mask · ' + touched.toLocaleString() + ' vertices');
+  }, []);
+
+  const runMaskOperation = useCallback((operation: SculptMaskOperation) => {
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) {
+      setStatus('Select one mesh to edit its mask');
+      return;
+    }
+    const changed = processSculptMask(selected.geometry, operation, maskStrength);
+    const count = updateSculptMaskPreview(selected);
+    setMaskVertexCount(count);
+    setStatus(operation.charAt(0).toUpperCase() + operation.slice(1) + ' mask · ' + changed.toLocaleString() + ' vertices changed');
+  }, [maskStrength]);
+
+  const runMaskGenerator = useCallback(() => {
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) {
+      setStatus('Select one mesh to generate a procedural mask');
+      return;
+    }
+    const changed = generateProceduralSculptMask(selected.geometry, maskGenerator, {
+      threshold: maskThreshold,
+      strength: maskStrength,
+      axis: new THREE.Vector3(0, 1, 0),
+    });
+    const count = updateSculptMaskPreview(selected);
+    setMaskVertexCount(count);
+    setStatus(maskGenerator + ' mask generated · ' + changed.toLocaleString() + ' vertices');
+  }, [maskGenerator, maskStrength, maskThreshold]);
+
+  const importBitmapMask = useCallback(async (file: File) => {
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) {
+      setStatus('Select a UV-mapped mesh before importing an image mask');
+      return;
+    }
+    const uv = selected.geometry.getAttribute('uv');
+    if (!uv) { setStatus('Image mask requires UV coordinates on the selected mesh'); return; }
+    try {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.min(4096, bitmap.width);
+      canvas.height = Math.min(4096, bitmap.height);
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('Canvas image reader is unavailable');
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const image = context.getImageData(0, 0, canvas.width, canvas.height);
+      const touched = applyBitmapSculptMask(selected.geometry, canvas.width, canvas.height, image.data);
+      bitmap.close();
+      const count = updateSculptMaskPreview(selected);
+      setMaskVertexCount(count);
+      setStatus('Bitmap mask imported · ' + touched.toLocaleString() + ' UV vertices');
+    } catch (cause) {
+      setStatus(cause instanceof Error ? cause.message : 'Could not import image mask');
+    }
+  }, []);
+
+  const runColorIdMask = useCallback(() => {
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) return;
+    const touched = applyColorIdSculptMask(selected.geometry, new THREE.Color(maskColorId));
+    if (!touched && !selected.geometry.getAttribute('color')) {
+      setStatus('Color ID mask requires imported vertex colors / a baked color-ID attribute');
+      return;
+    }
+    const count = updateSculptMaskPreview(selected);
+    setMaskVertexCount(count);
+    setStatus('Color ID mask applied · ' + touched.toLocaleString() + ' vertices');
+  }, [maskColorId]);
+
+  const clearSelectedMaskPreview = useCallback(() => {
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!selected?.isMesh) return;
+    runMaskOperation('clear');
+  }, [runMaskOperation]);
+
   const applySculptAtPointer = useCallback((clientX: number, clientY: number) => {
     const mount = mountRef.current;
     const camera = cameraRef.current;
@@ -1276,7 +1551,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
           <button type="button" onClick={() => void importAlembic()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import ABC</button>
           <button type="button" onClick={() => void startPhysics()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (physicsActive ? 'border-[#9A5A5A] bg-[#351D24] text-[#FFD0D0]' : 'border-[#3B7961] bg-[#173329] text-[#C6F2DF] hover:bg-[#204A3A]')}><Activity className="h-3.5 w-3.5" />{physicsActive ? 'Stop Physics' : 'Simulate Physics'}</button>
-          <button type="button" onClick={() => { setSculptMode((enabled) => !enabled); transformRef.current?.detach(); previousSculptPointRef.current = null; }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
+          <button type="button" onClick={() => { setMaskMode(false); setSculptMode((enabled) => !enabled); transformRef.current?.detach(); previousSculptPointRef.current = null; }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
+          <button type="button" onClick={() => { const next = !maskMode; setMaskMode(next); setSculptMode(false); maskDragRef.current = false; maskShapeStartRef.current = null; transformRef.current?.detach(); }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (maskMode ? 'border-[#A34E58] bg-[#3C2028] text-[#FFD9DE]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{maskMode ? 'Exit Mask' : 'Mask'}</button>
           <button type="button" onClick={subdivideSelectedMesh} disabled={!selectedId} title="Add one subdivision level to selected mesh" className="rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D] disabled:opacity-40">Subdivide</button>
           <div className="flex items-center gap-1 rounded border border-[#34445A] bg-[#121D29] px-1 py-0.5">
             <button type="button" onClick={() => changeSculptLevel(-1)} disabled={!selectedId || sculptLevelInfo.current <= 0} className="rounded px-1.5 py-1 text-[10px] text-[#B8C9DC] hover:bg-[#26384C] disabled:opacity-35">−</button>
@@ -1301,6 +1577,57 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           }} />
         </div>
       </header>
+
+      {maskMode && (
+        <div className="shrink-0 border-b border-[#3A3038] bg-[#17151B] px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-[#D9AEB5]">Mesh Mask</span>
+            <select aria-label="Mask tool" value={maskTool} onChange={(event) => setMaskTool(event.target.value as SculptMaskTool)} className="rounded border border-[#54404B] bg-[#241B23] px-2 py-1.5 text-[10px] text-[#F3DDE1]">
+              <optgroup label="Paint">
+                <option value="brush">Mask Pen / Brush</option>
+                <option value="blur">Blur Brush</option>
+                <option value="smudge">Smudge Brush</option>
+              </optgroup>
+              <optgroup label="Selection & Shape">
+                <option value="rectangle">Box / Rectangle</option>
+                <option value="lasso">Lasso</option>
+                <option value="ellipse">Circle / Ellipse</option>
+                <option value="curve">Curve (closed path)</option>
+                <option value="line">Line / Half-plane</option>
+                <option value="face-set">PolyGroup / Face Set / Polygon Fill</option>
+              </optgroup>
+            </select>
+            <select aria-label="Mask operation" value={maskPaintMode} onChange={(event) => setMaskPaintMode(event.target.value as MaskPaintMode)} className="rounded border border-[#54404B] bg-[#241B23] px-2 py-1.5 text-[10px] text-[#F3DDE1]">
+              <option value="add">Add Mask</option><option value="remove">Erase Mask</option><option value="blur">Blur Mask Brush</option><option value="smudge">Smudge Mask</option>
+            </select>
+            <label className="flex items-center gap-1 text-[9px] text-[#D7C0C7]">Size <input aria-label="Mask brush size" type="range" min="0.05" max="2" step="0.05" value={maskRadius} onChange={(event) => setMaskRadius(Number(event.target.value))} className="w-16 accent-[#D47D8B]" /></label>
+            <label className="flex items-center gap-1 text-[9px] text-[#D7C0C7]">Strength <input aria-label="Mask strength" type="range" min="0.01" max="1" step="0.01" value={maskStrength} onChange={(event) => setMaskStrength(Number(event.target.value))} className="w-16 accent-[#D47D8B]" /></label>
+            <label className="flex items-center gap-1 text-[9px] text-[#D7C0C7]"><input type="checkbox" checked={maskBackface} onChange={(event) => setMaskBackface(event.target.checked)} className="accent-[#D47D8B]" />Backface</label>
+            <span className="rounded bg-[#36242C] px-2 py-1 text-[9px] text-[#F0C7D0]">{maskVertexCount.toLocaleString()} masked vertices</span>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="text-[9px] text-[#BCA8B0]">Auto Mask</span>
+            <select aria-label="Procedural mask generator" value={maskGenerator} onChange={(event) => setMaskGenerator(event.target.value as SculptMaskGenerator)} className="rounded border border-[#453541] bg-[#211A23] px-2 py-1.5 text-[10px] text-[#EBDDE7]">
+              <option value="cavity">Cavity Mask</option><option value="curvature">Edge / Curvature</option><option value="ambient-occlusion">Ambient Occlusion (approx.)</option><option value="topology">Topology / Valence</option><option value="normal">Normal / Slope</option><option value="noise">Noise / Alpha Pattern</option>
+            </select>
+            <label className="flex items-center gap-1 text-[9px] text-[#D7C0C7]">Threshold <input aria-label="Procedural mask threshold" type="range" min="0" max="1" step="0.01" value={maskThreshold} onChange={(event) => setMaskThreshold(Number(event.target.value))} className="w-16 accent-[#D47D8B]" /></label>
+            <button type="button" onClick={runMaskGenerator} className="rounded border border-[#694856] bg-[#392733] px-2 py-1.5 text-[10px] text-[#F5D9E1] hover:bg-[#4A3040]">Generate</button>
+            <button type="button" onClick={() => runMaskOperation('invert')} className="rounded border border-[#453541] px-2 py-1.5 text-[10px] text-[#DCCDD6] hover:bg-[#29202A]">Invert</button>
+            <button type="button" onClick={() => runMaskOperation('blur')} className="rounded border border-[#453541] px-2 py-1.5 text-[10px] text-[#DCCDD6] hover:bg-[#29202A]">Blur / Smooth</button>
+            <button type="button" onClick={() => runMaskOperation('sharpen')} className="rounded border border-[#453541] px-2 py-1.5 text-[10px] text-[#DCCDD6] hover:bg-[#29202A]">Sharpen</button>
+            <button type="button" onClick={() => runMaskOperation('grow')} className="rounded border border-[#453541] px-2 py-1.5 text-[10px] text-[#DCCDD6] hover:bg-[#29202A]">Grow</button>
+            <button type="button" onClick={() => runMaskOperation('shrink')} className="rounded border border-[#453541] px-2 py-1.5 text-[10px] text-[#DCCDD6] hover:bg-[#29202A]">Shrink</button>
+            <button type="button" onClick={() => runMaskOperation('clear')} className="rounded border border-[#6B3C46] px-2 py-1.5 text-[10px] text-[#F0B5C0] hover:bg-[#3A2229]">Clear</button>
+            <button type="button" onClick={() => runMaskOperation('clear')} className="rounded border border-[#453541] px-2 py-1.5 text-[10px] text-[#DCCDD6] hover:bg-[#29202A]">Black Mask</button>
+            <button type="button" onClick={() => runMaskOperation('fill')} className="rounded border border-[#453541] px-2 py-1.5 text-[10px] text-[#DCCDD6] hover:bg-[#29202A]">White Mask</button>
+            <button type="button" onClick={() => maskImageInputRef.current?.click()} className="rounded border border-[#453541] px-2 py-1.5 text-[10px] text-[#DCCDD6] hover:bg-[#29202A]">Bitmap / Image Mask</button>
+            <input ref={maskImageInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importBitmapMask(file); event.currentTarget.value = ''; }} />
+            <input aria-label="Color ID mask target" type="color" value={maskColorId} onChange={(event) => setMaskColorId(event.target.value)} className="h-7 w-8 cursor-pointer rounded border border-[#453541] bg-transparent" />
+            <button type="button" onClick={runColorIdMask} className="rounded border border-[#453541] px-2 py-1.5 text-[10px] text-[#DCCDD6] hover:bg-[#29202A]">Color ID Mask</button>
+            <span className="text-[9px] text-[#8F818A]">AO is a geometry approximation · image masks require UVs · Color ID requires vertex colors.</span>
+          </div>
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-[220px] shrink-0 flex-col border-r border-[#263242] bg-[#0F151E]">
@@ -1371,43 +1698,86 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" onClick={frameSelection} title="Frame selected object" className="rounded p-1.5 text-[#91A4BA] hover:bg-[#253446]"><Home className="h-3.5 w-3.5" /></button>
           </div>
 
-          <div ref={mountRef} className="min-h-0 flex-1" onPointerDown={(event) => {
-            pointerDownRef.current = { x: event.clientX, y: event.clientY };
-            if (sculptMode && event.button === 0) {
-              sculptDragRef.current = true;
-              previousSculptPointRef.current = null;
-              event.currentTarget.setPointerCapture(event.pointerId);
-              applySculptAtPointer(event.clientX, event.clientY);
-            }
-          }} onPointerMove={(event) => {
-            if (sculptDragRef.current) applySculptAtPointer(event.clientX, event.clientY);
-          }} onPointerUp={(event) => {
-            if (sculptDragRef.current) {
-              sculptDragRef.current = false;
-              previousSculptPointRef.current = null;
+          <div ref={mountRef} className="min-h-0 flex-1"
+            onPointerDown={(event) => {
+              pointerDownRef.current = { x: event.clientX, y: event.clientY };
+              if (event.button !== 0) return;
+              if (maskMode) {
+                if (maskTool === 'brush' || maskTool === 'blur' || maskTool === 'smudge') {
+                  maskDragRef.current = true;
+                  maskShapeStartRef.current = null;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  if (maskTool === 'blur') setMaskPaintMode('blur');
+                  if (maskTool === 'smudge') setMaskPaintMode('smudge');
+                  applyMaskBrushAtPointer(event.clientX, event.clientY);
+                } else {
+                  maskShapeStartRef.current = { x: event.clientX, y: event.clientY };
+                  maskShapePointsRef.current = [{ x: event.clientX, y: event.clientY }];
+                  if (maskTool === 'face-set') applyMaskFaceAtPointer(event.clientX, event.clientY);
+                }
+                return;
+              }
+              if (sculptMode) {
+                sculptDragRef.current = true;
+                previousSculptPointRef.current = null;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                applySculptAtPointer(event.clientX, event.clientY);
+              }
+            }}
+            onPointerMove={(event) => {
+              if (maskDragRef.current) applyMaskBrushAtPointer(event.clientX, event.clientY);
+              else if (maskMode && maskShapeStartRef.current && (maskTool === 'lasso' || maskTool === 'curve')) {
+                const points = maskShapePointsRef.current;
+                const last = points[points.length - 1];
+                if (!last || Math.hypot(event.clientX - last.x, event.clientY - last.y) >= 4) points.push({ x: event.clientX, y: event.clientY });
+              } else if (sculptDragRef.current) applySculptAtPointer(event.clientX, event.clientY);
+            }}
+            onPointerUp={(event) => {
+              if (maskDragRef.current) {
+                maskDragRef.current = false;
+                pointerDownRef.current = null;
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+                return;
+              }
+              if (maskMode && maskShapeStartRef.current) {
+                const start = maskShapeStartRef.current;
+                const end = { x: event.clientX, y: event.clientY };
+                const pathPoints = maskShapePointsRef.current;
+                maskShapeStartRef.current = null;
+                maskShapePointsRef.current = [];
+                pointerDownRef.current = null;
+                if (maskTool !== 'face-set' && Math.hypot(end.x - start.x, end.y - start.y) > 4) {
+                  applyMaskShapeFromPointer(start, end, [...pathPoints, end]);
+                }
+                return;
+              }
+              if (sculptDragRef.current) {
+                sculptDragRef.current = false;
+                previousSculptPointRef.current = null;
+                pointerDownRef.current = null;
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+                return;
+              }
+              const start = pointerDownRef.current;
               pointerDownRef.current = null;
-              if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-              return;
-            }
-            const start = pointerDownRef.current;
-            pointerDownRef.current = null;
-            if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
-            if (transformRef.current?.dragging || event.button !== 0 || !rendererRef.current || !cameraRef.current || !sceneRef.current) return;
-            const rect = event.currentTarget.getBoundingClientRect();
-            pointerRef.current.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
-            raycasterRef.current.setFromCamera(pointerRef.current, cameraRef.current);
-            const targets: THREE.Object3D[] = [];
-            sceneRef.current.traverse((object) => {
-              if (object.userData.kinetixObject && object.visible) targets.push(object);
-            });
-            const hit = raycasterRef.current.intersectObjects(targets, true)[0];
-            if (hit) {
-              let root: THREE.Object3D | null = hit.object;
-              while (root && !root.userData.kinetixObject) root = root.parent;
-              if (root) selectObject(root);
-            }
-          }} />
+              if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
+              if (transformRef.current?.dragging || event.button !== 0 || !rendererRef.current || !cameraRef.current || !sceneRef.current) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              pointerRef.current.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+              raycasterRef.current.setFromCamera(pointerRef.current, cameraRef.current);
+              const targets: THREE.Object3D[] = [];
+              sceneRef.current.traverse((object) => {
+                if (object.userData.kinetixObject && object.visible) targets.push(object);
+              });
+              const hit = raycasterRef.current.intersectObjects(targets, true)[0];
+              if (hit) {
+                let root: THREE.Object3D | null = hit.object;
+                while (root && !root.userData.kinetixObject) root = root.parent;
+                if (root) selectObject(root);
+              }
+            }} />
           {sculptMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A3D] bg-[#2A2118]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9B6]">Sculpt: {sculptBrushMode} · drag on the selected mesh · BVH accelerated</div>}
+          {maskMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A5D] bg-[#2A1C25]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9E1]">Mask: {maskTool} · {maskPaintMode} · red overlay = masked · drag on selected mesh</div>}
           {error && <div className="absolute bottom-3 left-3 right-3 z-20 rounded border border-[#8D4A4A] bg-[#381D22]/95 px-3 py-2 text-[11px] text-[#FFC5C5]">{error}</div>}
           {!error && <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-[#2D3B4C] bg-[#101925]/85 px-2.5 py-1.5 text-[10px] text-[#8DA1BA]">{status} · Drag orbit · Scroll zoom · Right-drag pan</div>}
         </section>
