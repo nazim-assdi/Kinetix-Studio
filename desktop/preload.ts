@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
   startNativeRender: (options: {
     width: number; height: number; fps: number; duration: number; projectName: string;
+    quality: 'compact' | 'balanced' | 'master' | 'fast';
   }): Promise<{ renderId: string; fileName: string; width: number; height: number; fps: number; duration: number }> =>
     ipcRenderer.invoke('kinetix:render-start', options),
   writeRenderChunk: (renderId: string, stream: RenderStream, bytes: ArrayBuffer): Promise<boolean> =>
