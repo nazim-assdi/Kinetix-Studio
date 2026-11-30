@@ -45,7 +45,7 @@ export const BezierCurveEditor3D: React.FC<BezierCurveEditor3DProps> = ({
                 </g>
               ))}
               <path d="M 30 250 L 330 50" fill="none" stroke="#53677F" strokeDasharray="4 4" strokeWidth="1.2" />
-              <path d="M 30 250 L {mapX(x1)} {mapY(y1)} M 330 50 L {mapX(x2)} {mapY(y2)}" fill="none" stroke="#D19B60" strokeWidth="1.5" />
+              <path d={'M 30 250 L ' + mapX(x1) + ' ' + mapY(y1) + ' M 330 50 L ' + mapX(x2) + ' ' + mapY(y2)} fill="none" stroke="#D19B60" strokeWidth="1.5" />
               <path d={curve} fill="none" stroke="#8FC4FF" strokeWidth="3" strokeLinecap="round" />
               <circle cx={mapX(x1)} cy={mapY(y1)} r="5" fill="#D19B60" />
               <circle cx={mapX(x2)} cy={mapY(y2)} r="5" fill="#D19B60" />
