@@ -1467,12 +1467,15 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (knownLevels.length >= 5) { setStatus('Multi-resolution limit reached · 5 levels'); return; }
     const retained = knownLevels.slice(0, currentIndex + 1);
     knownLevels.slice(currentIndex + 1).forEach((geometry) => geometry.dispose());
+    // Restore the source vertex colours before copying attributes to the new resolution level.
+    restoreSculptMaskPreview(selected);
     const next = subdivideBufferGeometry(selected.geometry, 1);
     (next as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(next);
     retained.push(next);
     sculptLevelsRef.current.set(selected, retained);
     selected.geometry = next;
     setSculptLevelInfo({ current: retained.length - 1, count: retained.length });
+    setMaskVertexCount(updateSculptMaskPreview(selected));
     if (selectionHelperRef.current) selectionHelperRef.current.update();
     refreshScene();
     const faces = next.index ? next.index.count / 3 : next.getAttribute('position').count / 3;
@@ -1487,8 +1490,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     const currentIndex = Math.max(0, levels.indexOf(selected.geometry));
     const nextIndex = THREE.MathUtils.clamp(currentIndex + direction, 0, levels.length - 1);
     if (nextIndex === currentIndex) return;
+    restoreSculptMaskPreview(selected);
     selected.geometry = levels[nextIndex];
     setSculptLevelInfo({ current: nextIndex, count: levels.length });
+    setMaskVertexCount(updateSculptMaskPreview(selected));
     if (selectionHelperRef.current) selectionHelperRef.current.update();
     refreshScene();
     setStatus('Switched to sculpt resolution level ' + nextIndex);
