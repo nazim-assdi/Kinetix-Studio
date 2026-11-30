@@ -97,7 +97,8 @@ function getClipKeyframeValue(clip: TimelineClip, property: AnimatableProperty):
     const fallback = property === 'maskWidth' || property === 'maskHeight' ? 70 : property === 'maskOpacity' ? 100 : 0;
     return clip.mask?.[maskKey] ?? fallback;
   }
-  return clip.transform[property as keyof TimelineClip['transform']] as number ?? 0;
+  const value = clip.transform[property as keyof TimelineClip['transform']];
+  return typeof value === 'number' ? value : 0;
 }
 
 interface TimelinePanelProps {
@@ -216,8 +217,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [editingClipName, setEditingClipName] = useState('');
+  const renameCancelledRef = useRef(false);
   const commitClipRename = (clipId: string | null = editingClipId) => {
-    if (clipId && editingClipName.trim()) onRenameClip?.(clipId, editingClipName.trim().slice(0, 120));
+    if (!renameCancelledRef.current && clipId && editingClipName.trim()) {
+      onRenameClip?.(clipId, editingClipName.trim().slice(0, 120));
+    }
+    renameCancelledRef.current = false;
     setEditingClipId(null);
   };
 
@@ -504,10 +509,16 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       const snapDelta = snapEnabled
         ? Math.round((keyframe.time + deltaX) * composition.fps) / composition.fps - keyframe.time
         : deltaX;
+      const minimumGroupDelta = Math.max(...dragKeyframes.map((item) => -item.time));
+      const maximumGroupDelta = Math.min(...dragKeyframes.map((item) => {
+        const targetClip = clips.find((candidate) => candidate.id === item.clipId);
+        return targetClip ? targetClip.duration - item.time : 0;
+      }));
+      const groupDelta = clamp(snapDelta, minimumGroupDelta, maximumGroupDelta);
       for (const item of dragKeyframes) {
         const targetClip = clips.find((candidate) => candidate.id === item.clipId);
         if (!targetClip) continue;
-        let nextTime = Math.max(0, Math.min(targetClip.duration, item.time + snapDelta));
+        const nextTime = item.time + groupDelta;
         let nextValue = item.value;
         if (item.clipId === clip.id && item.prop === prop && item.kfId === keyframe.id) {
           nextValue -= pixelDeltaY * unitsPerPixel;
@@ -757,9 +768,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 </button>
               ))}
               <button type="button" onClick={() => {
-                onDeleteKeyframe(selectedKf.clipId, selectedKf.prop, selectedKf.kfId);
+                const targets = selectedKfGroup.filter((item) => item.clipId === selectedKf.clipId);
+                const keysToDelete = targets.length > 1 ? targets : [selectedKf];
+                keysToDelete.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
                 setSelectedKf(null);
-              }} title="Delete selected keyframe" aria-label="Delete selected keyframe"
+                setSelectedKfGroup([]);
+              }} title={selectedKfGroup.length > 1 ? "Delete selected keyframes" : "Delete selected keyframe"} aria-label="Delete selected keyframe"
                 className="ml-1 p-1 rounded text-[#F87171] hover:bg-[#3A2024] hover:text-white"><Trash2 className="w-3 h-3" /></button>
             </div>
           )}
@@ -1099,9 +1113,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                   event.stopPropagation();
                                   if (event.key === 'Enter') {
                                     event.preventDefault();
-                                    commitClipRename(clip.id);
+                                    event.currentTarget.blur();
                                   } else if (event.key === 'Escape') {
                                     event.preventDefault();
+                                    renameCancelledRef.current = true;
                                     setEditingClipId(null);
                                   }
                                 }}
@@ -1115,6 +1130,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                 onDoubleClick={(event) => {
                                   event.preventDefault();
                                   event.stopPropagation();
+                                  renameCancelledRef.current = false;
                                   setEditingClipId(clip.id);
                                   setEditingClipName(clip.name);
                                 }}
@@ -1271,7 +1287,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             : 'Drop a transition on this edit point'}
                           style={{
                             left: incoming.start * pxPerSecond - 27,
-                            top: '50%',
+                            top: baseHeight / 2,
                             transform: 'translateY(-50%)',
                           }}
                           className={`absolute z-30 w-[54px] h-8 rounded-md border shadow-lg flex items-center justify-center gap-1 cursor-copy transition-colors ${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#25203A]/95 border-[#A78BFA]/80 text-[#DDD6FE] hover:bg-[#7C3AED] hover:text-white'} ${track.locked ? 'opacity-40 pointer-events-none' : ''}`}
@@ -1332,6 +1348,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                               title={`${clip.name} · ${KEYFRAME_PROPERTY_LABELS[property]} · ${kf.time.toFixed(3)}s · ${kf.easing}`}
                               aria-label={`${clip.name} ${KEYFRAME_PROPERTY_LABELS[property]} keyframe at ${kf.time.toFixed(3)} seconds`}
                               onPointerDown={(event) => handleKeyframePointerDown(event, clip, property, kf)}
+                              onDoubleClick={(event) => event.stopPropagation()}
                               onClick={(event) => {
                                 event.stopPropagation();
                                 if (keyframeDragDidMoveRef.current) {
