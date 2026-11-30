@@ -128,21 +128,23 @@ function getCubeLookupTable(lut: CubeLut): Uint8Array {
   return table;
 }
 
-export function applyCubeLutToCanvas(canvas: HTMLCanvasElement, lut: CubeLut): void {
+export function applyCubeLutToCanvas(canvas: HTMLCanvasElement, lut: CubeLut, intensity = 100): void {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   const table = getCubeLookupTable(lut);
   const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const pixels = image.data;
+  const amount = clamp(intensity, 0, 100) / 100;
+  if (amount <= 0.001) return;
   const maxIndex = LOOKUP_SIZE - 1;
   for (let index = 0; index < pixels.length; index += 4) {
     const red = Math.round((pixels[index] / 255) * maxIndex);
     const green = Math.round((pixels[index + 1] / 255) * maxIndex);
     const blue = Math.round((pixels[index + 2] / 255) * maxIndex);
     const tableOffset = ((blue * LOOKUP_SIZE + green) * LOOKUP_SIZE + red) * 3;
-    pixels[index] = table[tableOffset];
-    pixels[index + 1] = table[tableOffset + 1];
-    pixels[index + 2] = table[tableOffset + 2];
+    pixels[index] = Math.round(pixels[index] + (table[tableOffset] - pixels[index]) * amount);
+    pixels[index + 1] = Math.round(pixels[index + 1] + (table[tableOffset + 1] - pixels[index + 1]) * amount);
+    pixels[index + 2] = Math.round(pixels[index + 2] + (table[tableOffset + 2] - pixels[index + 2]) * amount);
   }
   ctx.putImageData(image, 0, 0);
 }
