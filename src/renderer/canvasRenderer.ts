@@ -35,6 +35,7 @@ import {
   applyLumetriRgbCurvesToPixels,
   applyLumetriSecondaryCurvesToPixels,
   applyLumetriSharpenToPixels,
+  resolveActiveColorGrade,
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 
@@ -2773,7 +2774,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     // One master switch controls the complete Lumetri stack. A disabled grade
     // must bypass imported LUTs and pixel-level passes as well as Basic Correction.
-    const activeColorGrade = clip.colorGrade?.enabled ? clip.colorGrade : null;
+    const activeColorGrade = resolveActiveColorGrade(clip.colorGrade);
     if (activeColorGrade?.inputLutData) {
       // Camera/input transform is applied before the creative grade controls.
       applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.inputLutData);
