@@ -9,6 +9,16 @@ Kinetix ships **156 searchable effects**:
 
 The catalogue browser searches names, ids, categories and descriptions. Native and bundled plug-in effects use the same clip-local parameter keyframe curves. Numeric parameters can be animated, eased, copied and pasted with the timeline's normal keyframe workflow. Every effect remains reorderable, bypassable, resettable, removable and compatible with saved effect-stack templates.
 
+## 2D and 3D browser separation
+
+The Effect Controls inspector separates **2D Effects** from **3D Effects & Tools**:
+
+- **2D Effects** contains the current clip-effect catalogue. These processors render through the canvas-based clip pipeline, so every item added to a clip is labelled 2D. The `3D Channel` category means depth/channel-aware image processing; it does not mean a native 3D scene shader.
+- **3D Effects & Tools** is a capability browser for Kinetix 3D Studio. It distinguishes available, limited and not-yet-implemented scene features. Available/limited tools include PBR materials, real-time lights and shadows, camera lens controls, procedural geometry and Cloner, BVH sculpt brushes, and basic Rapier rigid-body simulation.
+- Soft-body/cloth, fluids, volumetric fire/smoke, hair/fur, 3D particle simulation, global illumination, ray/path tracing, dedicated 3D ambient occlusion, volumetric lighting, depth-buffer 3D DoF, and 3D motion blur are not currently implemented. They are shown as unavailable rather than exposed as non-working clip effects.
+
+The 3D tab is a status/reference view, not a native 3D effect-stack editor. Use **View → Open Kinetix 3D Studio** for the scene tools that are marked Available or Limited.
+
 ## Bundled plug-in suites
 
 The original first-party suites remain available:
