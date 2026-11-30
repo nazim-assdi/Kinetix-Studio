@@ -114,7 +114,7 @@ function cloneGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
   return geometry.clone();
 }
 
-function subdivideGeometry(source: THREE.BufferGeometry, levels: number): THREE.BufferGeometry {
+export function subdivideBufferGeometry(source: THREE.BufferGeometry, levels: number): THREE.BufferGeometry {
   let geometry = source.toNonIndexed();
   const iterations = clamp(Math.round(levels), 1, 3);
   for (let level = 0; level < iterations; level++) {
@@ -267,7 +267,7 @@ export function evaluateProceduralGraph(graph: ProceduralGraph): ProceduralEvalu
       }
       case 'subdivide': {
         const input = requireInput(node, inputs);
-        result = { geometry: subdivideGeometry(input.geometry, p.levels ?? 1), instances: input.instances };
+        result = { geometry: subdivideBufferGeometry(input.geometry, p.levels ?? 1), instances: input.instances };
         break;
       }
       case 'noise': {
