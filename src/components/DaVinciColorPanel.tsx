@@ -323,14 +323,37 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
     }
   };
 
+  const signatureForWheel = (channel?: ColorWheelChannel) =>
+    channel ? [channel.r, channel.g, channel.b, channel.luma].join(',') : '';
+  const signatureForLut = (lut: ColorWheelGrade['inputLutData']) => {
+    if (!lut) return '';
+    const middle = Math.floor(lut.data.length / 2);
+    return [
+      lut.name, lut.size, lut.data.length,
+      lut.data[0]?.join(','), lut.data[middle]?.join(','), lut.data[lut.data.length - 1]?.join(','),
+    ].join(':');
+  };
+  // Scopes sample the Program Monitor canvas. Include every grade family so a
+  // wheel, creative tint, secondary correction or newly loaded LUT refreshes
+  // the waveform/parade/vectorscope immediately, not only the preview image.
   const gradeSignature = [
-    selectedClip.id, grade.enabled, grade.lut, grade.inputLut, grade.look, grade.lookIntensity,
-    grade.temp, grade.tint, grade.exposureStops, grade.contrast, grade.saturation, grade.creativeSaturation,
-    grade.highlights, grade.shadows, grade.whites, grade.blacks, grade.fadedFilm, grade.sharpenAmount,
-    grade.vibrance, grade.vignetteAmount, grade.vignetteMidpoint, grade.vignetteRoundness, grade.vignetteFeather,
-    secondary.enabled, secondary.hueCenter, secondary.hueWidth, secondary.hueShift, secondary.saturation,
-    secondary.luminance, secondary.saturationCenter, secondary.saturationWidth, secondary.luminanceCenter,
-    secondary.luminanceWidth, secondary.denoise, secondary.blur,
+    selectedClip.id, grade.enabled,
+    grade.lut, signatureForLut(grade.lutData),
+    grade.inputLut, signatureForLut(grade.inputLutData),
+    grade.look, grade.lookIntensity, signatureForLut(grade.lookLutData),
+    grade.temp, grade.tint, grade.exposureStops, grade.pivot, grade.hue,
+    grade.contrast, grade.saturation, grade.creativeSaturation, grade.vibrance, grade.colorBoost,
+    grade.highlights, grade.shadows, grade.whites, grade.blacks, grade.dehaze, grade.clarity,
+    grade.midtoneDetail, grade.sharpenAmount, grade.curveBlacks, grade.curveMidtones, grade.curveWhites,
+    grade.fadedFilm, grade.vignetteAmount, grade.vignetteMidpoint, grade.vignetteRoundness, grade.vignetteFeather,
+    signatureForWheel(grade.lift), signatureForWheel(grade.gamma), signatureForWheel(grade.gain),
+    signatureForWheel(grade.offset), signatureForWheel(grade.shadowTint), signatureForWheel(grade.highlightTint),
+    secondary.enabled, secondary.hueCenter, secondary.hueWidth, secondary.hueShift,
+    secondary.saturation, secondary.luminance, secondary.softness,
+    secondary.saturationCenter, secondary.saturationWidth, secondary.luminanceCenter, secondary.luminanceWidth,
+    secondary.denoise, secondary.blur, signatureForWheel(secondary.correctionTint),
+    secondary.correctionTemp, secondary.correctionTintShift, secondary.correctionContrast,
+    secondary.correctionSharpen, secondary.correctionSaturation,
     ...Object.values(rgbCurves).flatMap((channel) => [channel.shadows, channel.midtones, channel.highlights]),
     ...Object.values(secondaryCurves).flat(),
   ].join('|');
