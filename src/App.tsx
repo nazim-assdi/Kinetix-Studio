@@ -2295,11 +2295,15 @@ export default function App() {
       prompt,
       context: {
         playheadTime,
+        selectedClipId: selected?.id ?? null,
         selectedClipName: selected?.name ?? null,
         selectedClipKind: selected?.kind ?? null,
         clipCount: clips.length,
         duration: composition.duration,
-        layers: clips.slice(0, 80).map((clip) => ({
+        layers: [
+          ...(selected ? [selected] : []),
+          ...clips.filter((clip) => clip.id !== selected?.id),
+        ].slice(0, 80).map((clip) => ({
           id: clip.id,
           name: clip.name,
           kind: clip.kind,
