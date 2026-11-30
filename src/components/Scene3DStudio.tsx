@@ -276,6 +276,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const sculptDragRef = useRef(false);
   const previousSculptPointRef = useRef<THREE.Vector3 | null>(null);
+  const sculptLevelsRef = useRef<WeakMap<THREE.Mesh, THREE.BufferGeometry[]>>(new WeakMap());
   const physicsWorldRef = useRef<RAPIER.World | null>(null);
   const physicsBodiesRef = useRef<Map<THREE.Object3D, RAPIER.RigidBody>>(new Map());
   const physicsFrameRef = useRef<number | null>(null);
@@ -305,6 +306,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [sculptBrushMode, setSculptBrushMode] = useState<SculptBrushMode>('inflate');
   const [sculptRadius, setSculptRadius] = useState(0.35);
   const [sculptStrength, setSculptStrength] = useState(0.25);
+  const [sculptLevelInfo, setSculptLevelInfo] = useState({ current: 0, count: 1 });
 
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
@@ -322,6 +324,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const selectObject = useCallback((object: THREE.Object3D | null) => {
     selectedRef.current = object;
     setSelectedId(object ? String(object.userData.kinetixId) : null);
+    if (object && (object as THREE.Mesh).isMesh && !(object as THREE.InstancedMesh).isInstancedMesh) {
+      const mesh = object as THREE.Mesh;
+      const levels = sculptLevelsRef.current.get(mesh) ?? [mesh.geometry];
+      const currentLevel = Math.max(0, levels.indexOf(mesh.geometry));
+      setSculptLevelInfo({ current: currentLevel, count: levels.length });
+    } else setSculptLevelInfo({ current: 0, count: 1 });
     const transform = transformRef.current;
     if (transform) {
       if (object) transform.attach(object);
@@ -1088,14 +1096,36 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const subdivideSelectedMesh = useCallback(() => {
     const selected = selectedRef.current as THREE.Mesh | null;
     if (!selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) return;
-    const previous = selected.geometry;
-    const next = subdivideBufferGeometry(previous, 1);
-    selected.geometry = next;
+    const knownLevels = sculptLevelsRef.current.get(selected) ?? [selected.geometry];
+    const currentIndex = Math.max(0, knownLevels.indexOf(selected.geometry));
+    if (knownLevels.length >= 5) { setStatus('Multi-resolution limit reached · 5 levels'); return; }
+    const retained = knownLevels.slice(0, currentIndex + 1);
+    knownLevels.slice(currentIndex + 1).forEach((geometry) => geometry.dispose());
+    const next = subdivideBufferGeometry(selected.geometry, 1);
     (next as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(next);
-    previous.dispose();
+    retained.push(next);
+    sculptLevelsRef.current.set(selected, retained);
+    selected.geometry = next;
+    setSculptLevelInfo({ current: retained.length - 1, count: retained.length });
     if (selectionHelperRef.current) selectionHelperRef.current.update();
     refreshScene();
-    setStatus('Mesh subdivided · BVH rebuilt for sculpting');
+    const faces = next.index ? next.index.count / 3 : next.getAttribute('position').count / 3;
+    setStatus('Sculpt level ' + (retained.length - 1) + ' created · ' + Math.round(faces).toLocaleString() + ' triangles');
+  }, [refreshScene]);
+
+  const changeSculptLevel = useCallback((direction: -1 | 1) => {
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) return;
+    const levels = sculptLevelsRef.current.get(selected);
+    if (!levels?.length) return;
+    const currentIndex = Math.max(0, levels.indexOf(selected.geometry));
+    const nextIndex = THREE.MathUtils.clamp(currentIndex + direction, 0, levels.length - 1);
+    if (nextIndex === currentIndex) return;
+    selected.geometry = levels[nextIndex];
+    setSculptLevelInfo({ current: nextIndex, count: levels.length });
+    if (selectionHelperRef.current) selectionHelperRef.current.update();
+    refreshScene();
+    setStatus('Switched to sculpt resolution level ' + nextIndex);
   }, [refreshScene]);
 
   const exportSceneObj = useCallback(() => {
