@@ -18,6 +18,7 @@ const NODE_OPTIONS: { type: ProceduralNodeType; label: string; icon: React.React
   { type: 'transform', label: 'Transform', icon: <ArrowRight className="h-3.5 w-3.5" /> },
   { type: 'subdivide', label: 'Subdivide', icon: <GitBranch className="h-3.5 w-3.5" /> },
   { type: 'noise', label: 'Noise', icon: <Waves className="h-3.5 w-3.5" /> },
+  { type: 'attribute', label: 'Attribute', icon: <GitBranch className="h-3.5 w-3.5" /> },
   { type: 'cloner', label: 'Cloner', icon: <Plus className="h-3.5 w-3.5" /> },
   { type: 'merge', label: 'Merge', icon: <GitBranch className="h-3.5 w-3.5" /> },
 ];
