@@ -1270,3 +1270,13 @@ test('BVH sculpt brush updates nearby mesh vertices and refits spatial bounds', 
   assert.ok((geometry as THREE.BufferGeometry & { boundsTree?: unknown }).boundsTree);
   geometry.dispose();
 });
+
+
+test('procedural vertex attribute node emits per-vertex color data', () => {
+  const graph = addProceduralNode(createDefaultProceduralGraph(), 'attribute');
+  const result = evaluateProceduralGraph(graph);
+  const color = result.geometry.getAttribute('color');
+  assert.ok(color);
+  assert.equal(color.count, result.vertexCount);
+  result.geometry.dispose();
+});
