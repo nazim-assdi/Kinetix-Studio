@@ -7,11 +7,12 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
   Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
   Rotate3D, Scaling, Play, Pause, KeyRound, Home, RefreshCw, Save, FolderOpen,
-  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2,
+  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch,
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
@@ -251,6 +252,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [keyframeCount, setKeyframeCount] = useState(0);
   const [background, setBackground] = useState('#101722');
   const [showAddMenu, setShowAddMenu] = useState(false);
+  const [showProceduralGraph, setShowProceduralGraph] = useState(false);
 
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
@@ -843,6 +845,29 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }, { binary: true, onlyVisible: true, animations, trs: false });
   }, []);
 
+  const applyProceduralGeometry = useCallback((geometry: THREE.BufferGeometry, instances: THREE.Matrix4[]) => {
+    const scene = sceneRef.current;
+    if (!scene) { geometry.dispose(); return; }
+    const selectedMaterial = selectedRef.current ? getEditableMaterial(selectedRef.current) : null;
+    const sourceMaterial = selectedMaterial?.clone() ?? new THREE.MeshPhysicalMaterial({ color: '#8aa9d5', roughness: 0.38, metalness: 0.12 });
+    const object = instances.length
+      ? new THREE.InstancedMesh(geometry, sourceMaterial, instances.length)
+      : new THREE.Mesh(geometry, sourceMaterial);
+    if (object instanceof THREE.InstancedMesh) {
+      instances.forEach((matrix, index) => object.setMatrixAt(index, matrix));
+      object.instanceMatrix.needsUpdate = true;
+      object.computeBoundingSphere();
+    }
+    markObject(object, 'mesh', instances.length ? 'Procedural Cloner' : 'Procedural Geometry');
+    object.userData.proceduralGenerated = true;
+    object.castShadow = true;
+    object.receiveShadow = true;
+    scene.add(object);
+    selectObject(object);
+    setShowProceduralGraph(false);
+    setStatus('Procedural graph applied · ' + geometry.getAttribute('position').count.toLocaleString() + ' vertices');
+  }, [markObject, selectObject]);
+
   const selectedMesh = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
   const isLight = inspector?.kind === 'light';
 
@@ -882,7 +907,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB</button>
+          <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import Model</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
           <input ref={fileInputRef} type="file" accept=".glb,model/gltf-binary" className="hidden" onChange={(event) => {
@@ -1064,6 +1090,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           </div>
         </aside>
       </div>
+
+      <ProceduralGraphEditor isOpen={showProceduralGraph} onClose={() => setShowProceduralGraph(false)} onApply={applyProceduralGeometry} />
 
       <footer className="flex h-[116px] shrink-0 flex-col border-t border-[#263242] bg-[#0E151E]">
         <div className="flex items-center justify-between border-b border-[#253244] px-3 py-2">
