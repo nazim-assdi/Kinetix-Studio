@@ -1450,9 +1450,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             item.clipId === clip.id && item.prop === property && item.kfId === kf.id
                           ) || (
                             selectedKfGroup.length === 0 &&
-                            selectedKf && selectedKf.clipId === clip.id &&
+                            Boolean(selectedKf && selectedKf.clipId === clip.id &&
                             selectedKf.prop === property &&
-                            selectedKf.kfId === kf.id
+                            selectedKf.kfId === kf.id)
                           );
                           return (
                             <button
