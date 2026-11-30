@@ -1,11 +1,7 @@
 import React, { useRef, useState } from 'react';
-import { RotateCcw, Palette, Upload } from 'lucide-react';
-import {
-  ColorWheelChannel,
-  ColorWheelGrade,
-  TimelineClip,
-} from '../types/editor';
-import { DAVINCI_LUTS, DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
+import { RotateCcw, Palette, Upload, Pipette, Camera, Eye, EyeOff, SlidersHorizontal } from 'lucide-react';
+import type { ColorWheelChannel, ColorWheelGrade, HslSecondaryGrade, LumetriRgbCurves, LumetriSecondaryCurves, TimelineClip } from '../types/editor';
+import { DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
 import { VideoScopesPanel } from './VideoScopesPanel';
 import { parseCubeLut } from '../engine/lut';
 
@@ -16,13 +12,16 @@ interface DaVinciColorPanelProps {
   onUpdateColorGrade: (clipId: string, grade: ColorWheelGrade) => void;
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
 
 function clampColorUnit(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
 function wheelChannelToHex(channel: ColorWheelChannel): string {
-  const toHex = (value: number) => clampColorUnit((Math.max(-1, Math.min(1, value)) + 1) * 127.5).toString(16).padStart(2, '0');
+  const toHex = (value: number) => clampColorUnit((clamp(value, -1, 1) + 1) * 127.5).toString(16).padStart(2, '0');
   return `#${toHex(channel.r)}${toHex(channel.g)}${toHex(channel.b)}`;
 }
 
@@ -39,14 +38,19 @@ function hexToWheelChannel(hex: string): ColorWheelChannel {
   };
 }
 
-function hexToHue(hex: string): number {
+function hexToRgb(hex: string): [number, number, number] {
   const value = hex.replace('#', '');
-  const r = parseInt(value.slice(0, 2), 16) / 255;
-  const g = parseInt(value.slice(2, 4), 16) / 255;
-  const b = parseInt(value.slice(4, 6), 16) / 255;
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const delta = max - min;
+  return [
+    parseInt(value.slice(0, 2), 16),
+    parseInt(value.slice(2, 4), 16),
+    parseInt(value.slice(4, 6), 16),
+  ];
+}
+
+function hexToHue(hex: string): number {
+  const [r8, g8, b8] = hexToRgb(hex);
+  const r = r8 / 255, g = g8 / 255, b = b8 / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
   if (delta === 0) return 0;
   let hue = 0;
   if (max === r) hue = ((g - b) / delta) % 6;
@@ -74,152 +78,164 @@ interface ColorWheelControlProps {
   onChange: (next: ColorWheelChannel) => void;
 }
 
-const ColorWheelControl: React.FC<ColorWheelControlProps> = ({
-  label,
-  channel,
-  onChange,
-}) => {
+const ColorWheelControl: React.FC<ColorWheelControlProps> = ({ label, channel, onChange }) => {
   const wheelRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
-
-  // Convert channel r/b/g approx into 2D puck x, y (-1..1)
-  const puckX = Math.max(-0.85, Math.min(0.85, channel.r - channel.b * 0.6));
-  const puckY = Math.max(-0.85, Math.min(0.85, -channel.g + channel.b * 0.4));
-
+  const puckX = clamp(channel.r - channel.b * 0.6, -0.85, 0.85);
+  const puckY = clamp(-channel.g + channel.b * 0.4, -0.85, 0.85);
   const updateFromPointer = (clientX: number, clientY: number) => {
-    const el = wheelRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
+    const element = wheelRef.current;
+    if (!element) return;
+    const rect = element.getBoundingClientRect();
     const radius = rect.width / 2;
-    let dx = (clientX - cx) / radius;
-    let dy = (clientY - cy) / radius;
-    const dist = Math.hypot(dx, dy);
-    if (dist > 0.9) {
-      dx = (dx / dist) * 0.9;
-      dy = (dy / dist) * 0.9;
-    }
+    let dx = (clientX - (rect.left + radius)) / radius;
+    let dy = (clientY - (rect.top + radius)) / radius;
+    const distance = Math.hypot(dx, dy);
+    if (distance > 0.9) { dx = dx / distance * 0.9; dy = dy / distance * 0.9; }
     const angle = Math.atan2(dy, dx);
-    const mag = Math.min(1, Math.hypot(dx, dy));
-    const r = Number((Math.cos(angle) * mag).toFixed(2));
-    const g = Number((-Math.sin(angle) * mag * 0.85).toFixed(2));
-    const b = Number((-Math.cos(angle - Math.PI / 3) * mag).toFixed(2));
-    onChange({ ...channel, r, g, b });
+    const magnitude = Math.min(1, Math.hypot(dx, dy));
+    onChange({
+      ...channel,
+      r: Number((Math.cos(angle) * magnitude).toFixed(2)),
+      g: Number((-Math.sin(angle) * magnitude * 0.85).toFixed(2)),
+      b: Number((-Math.cos(angle - Math.PI / 3) * magnitude).toFixed(2)),
+    });
   };
 
   return (
-    <div className="flex flex-col items-center gap-1.5 bg-[#14161A] border border-[#262B34] rounded p-2">
-      <div className="w-full flex items-center justify-between text-[10px]">
+    <div className="flex min-w-0 flex-col items-center gap-1.5 rounded border border-[#262B34] bg-[#14161A] p-2">
+      <div className="flex w-full items-center justify-between text-[10px]">
         <span className="font-semibold text-[#E6E8EC]">{label}</span>
         <div className="flex items-center gap-1">
-          <label title={`Choose an exact ${label.toLowerCase()} tint color`} className="relative h-5 w-6 overflow-hidden rounded border border-[#4B5563] cursor-pointer">
-            <input
-              type="color"
-              aria-label={`Choose ${label} color`}
-              value={wheelChannelToHex(channel)}
+          <label title={`Choose ${label.toLowerCase()} tint`} className="relative h-5 w-6 cursor-pointer overflow-hidden rounded border border-[#4B5563]">
+            <input type="color" aria-label={`Choose ${label} color`} value={wheelChannelToHex(channel)}
               onChange={(event) => onChange({ ...channel, ...hexToWheelChannel(event.target.value), luma: channel.luma })}
-              className="absolute -inset-2 h-9 w-10 cursor-pointer border-0 bg-transparent p-0"
-            />
+              className="absolute -inset-2 h-9 w-10 cursor-pointer border-0 bg-transparent p-0" />
           </label>
-          <button
-          type="button"
-          onClick={() => onChange({ r: 0, g: 0, b: 0, luma: 0 })}
-          title={`Reset ${label}`}
-          className="text-[#7E8594] hover:text-white"
-        >
-          <RotateCcw className="w-2.5 h-2.5" />
+          <button type="button" onClick={() => onChange({ r: 0, g: 0, b: 0, luma: 0 })} title={`Reset ${label}`} className="text-[#7E8594] hover:text-white">
+            <RotateCcw className="h-2.5 w-2.5" />
           </button>
         </div>
       </div>
-
-      <div
-        ref={wheelRef}
-        role="slider"
-        aria-label={`${label} Color Wheel`}
-        aria-valuenow={Math.round(channel.luma)}
-        tabIndex={0}
-        onPointerDown={(e) => {
-          setDragging(true);
-          e.currentTarget.setPointerCapture(e.pointerId);
-          updateFromPointer(e.clientX, e.clientY);
-        }}
-        onPointerMove={(e) => {
-          if (dragging) updateFromPointer(e.clientX, e.clientY);
-        }}
-        onPointerUp={(e) => {
-          if (dragging) {
-            setDragging(false);
-            try {
-              e.currentTarget.releasePointerCapture(e.pointerId);
-            } catch {
-              // ignore
-            }
-          }
-        }}
-        style={{
-          background:
-            'conic-gradient(#ef4444, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444)',
-        }}
-        className="relative w-[5.5rem] h-[5.5rem] rounded-full border border-[#46505F] cursor-crosshair shadow-inner ring-1 ring-white/5"
-      >
-        <div
-          style={{
-            background:
-              'radial-gradient(circle, rgba(24,26,31,0.92) 10%, rgba(24,26,31,0.35) 68%, rgba(24,26,31,0.08) 100%)',
-          }}
-          className="absolute inset-0 rounded-full pointer-events-none"
-        />
-        <div
-          style={{
-            left: `${50 + puckX * 42}%`,
-            top: `${50 + puckY * 42}%`,
-          }}
-          className="absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white border-2 border-[#111215] shadow-[0_0_0_2px_rgba(255,255,255,0.2)] pointer-events-none"
-        />
+      <div ref={wheelRef} role="slider" aria-label={`${label} Color Wheel`} tabIndex={0}
+        onPointerDown={(event) => { setDragging(true); event.currentTarget.setPointerCapture(event.pointerId); updateFromPointer(event.clientX, event.clientY); }}
+        onPointerMove={(event) => { if (dragging) updateFromPointer(event.clientX, event.clientY); }}
+        onPointerUp={(event) => { if (dragging) { setDragging(false); if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); } }}
+        style={{ background: 'conic-gradient(#ef4444, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444)' }}
+        className="relative h-[5.4rem] w-[5.4rem] cursor-crosshair rounded-full border border-[#46505F] shadow-inner ring-1 ring-white/5">
+        <div className="pointer-events-none absolute inset-0 rounded-full" style={{ background: 'radial-gradient(circle, rgba(24,26,31,0.92) 10%, rgba(24,26,31,0.35) 68%, rgba(24,26,31,0.08) 100%)' }} />
+        <div className="pointer-events-none absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#111215] bg-white shadow-[0_0_0_2px_rgba(255,255,255,0.2)]"
+          style={{ left: `${50 + puckX * 42}%`, top: `${50 + puckY * 42}%` }} />
       </div>
-
-      <div className="w-full grid grid-cols-3 gap-1">
-        {(['r', 'g', 'b'] as const).map((component) => (
-          <label key={component} className="block min-w-0">
-            <span className="block text-[9px] uppercase text-[#8D95A5] mb-0.5">{component}</span>
-            <input
-              type="number"
-              aria-label={`${label} ${component.toUpperCase()} value`}
-              min={-1}
-              max={1}
-              step={0.01}
-              value={Number(channel[component].toFixed(2))}
-              onChange={(event) => {
-                const value = Number(event.target.value);
-                if (Number.isFinite(value)) onChange({ ...channel, [component]: Math.max(-1, Math.min(1, value)) });
-              }}
-              className="w-full min-w-0 bg-[#0E1013] border border-[#2B303A] rounded px-1 py-1 text-[10px] text-[#E6E8EC] font-mono-tabular"
-            />
+      <div className="grid w-full grid-cols-3 gap-1">
+        {(['r', 'g', 'b'] as const).map((key) => (
+          <label key={key} className="block min-w-0">
+            <span className="mb-0.5 block text-[9px] uppercase text-[#8D95A5]">{key}</span>
+            <input type="number" aria-label={`${label} ${key.toUpperCase()} value`} min={-1} max={1} step={0.01}
+              value={Number(channel[key].toFixed(2))}
+              onChange={(event) => { const value = Number(event.target.value); if (Number.isFinite(value)) onChange({ ...channel, [key]: clamp(value, -1, 1) }); }}
+              className="w-full min-w-0 rounded border border-[#2B303A] bg-[#0E1013] px-1 py-1 font-mono text-[10px] text-[#E6E8EC]" />
           </label>
         ))}
       </div>
-
       <div className="w-full space-y-0.5">
-        <div className="flex justify-between text-[9px] text-[#8D95A5] font-mono-tabular">
-          <span>Luma</span>
-          <span>{channel.luma > 0 ? `+${channel.luma}` : channel.luma}</span>
-        </div>
-        <input
-          type="range"
-          aria-label={`${label} Master Luma`}
-          min={-60}
-          max={60}
-          value={channel.luma}
-          onChange={(e) =>
-            onChange({ ...channel, luma: Number(e.target.value) })
-          }
-          className="w-full studio-slider"
-        />
+        <div className="flex justify-between font-mono text-[9px] text-[#8D95A5]"><span>Luma</span><span>{channel.luma > 0 ? `+${channel.luma}` : channel.luma}</span></div>
+        <input type="range" aria-label={`${label} Luma`} min={-60} max={60} value={channel.luma}
+          onChange={(event) => onChange({ ...channel, luma: Number(event.target.value) })} className="studio-slider w-full" />
       </div>
     </div>
   );
 };
+
+interface GradeSliderProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+}
+
+const GradeSlider: React.FC<GradeSliderProps> = ({ label, value, min, max, step = 1, disabled, onChange }) => (
+  <label className="block min-w-0 text-[10px] text-[#9BA1AD]">
+    <span className="mb-1 flex items-center justify-between gap-2">
+      <span className="truncate">{label}</span>
+      <span className="shrink-0 font-mono tabular-nums text-[#E6E8EC]">{Number(value.toFixed(step < 1 ? 2 : 0))}</span>
+    </span>
+    <input type="range" aria-label={label} min={min} max={max} step={step} value={clamp(value, min, max)} disabled={disabled}
+      onChange={(event) => onChange(Number(event.target.value))}
+      className="studio-slider w-full disabled:opacity-35" />
+  </label>
+);
+
+const DEFAULT_HSL_SECONDARY: HslSecondaryGrade = {
+  enabled: false, hueCenter: 45, hueWidth: 45, hueShift: 0, saturation: 0, luminance: 0, softness: 35,
+  saturationCenter: 50, saturationWidth: 100, luminanceCenter: 50, luminanceWidth: 100,
+  denoise: 0, blur: 0, correctionTint: { r: 0, g: 0, b: 0, luma: 0 },
+  correctionTemp: 0, correctionTintShift: 0, correctionContrast: 0, correctionSharpen: 0, correctionSaturation: 0,
+};
+
+const DEFAULT_RGB_CURVES: LumetriRgbCurves = {
+  master: { shadows: 0, midtones: 0, highlights: 0 },
+  red: { shadows: 0, midtones: 0, highlights: 0 },
+  green: { shadows: 0, midtones: 0, highlights: 0 },
+  blue: { shadows: 0, midtones: 0, highlights: 0 },
+};
+
+const DEFAULT_SECONDARY_CURVES: LumetriSecondaryCurves = {
+  hueVsSat: [0, 0, 0, 0, 0],
+  hueVsHue: [0, 0, 0, 0, 0],
+  hueVsLuma: [0, 0, 0, 0, 0],
+  lumaVsSat: [0, 0, 0, 0, 0],
+  satVsSat: [0, 0, 0, 0, 0],
+};
+
+const CURVE_NAMES: { key: keyof LumetriSecondaryCurves; label: string; min: number; max: number }[] = [
+  { key: 'hueVsSat', label: 'Hue vs Sat', min: -100, max: 100 },
+  { key: 'hueVsHue', label: 'Hue vs Hue', min: -180, max: 180 },
+  { key: 'hueVsLuma', label: 'Hue vs Luma', min: -100, max: 100 },
+  { key: 'lumaVsSat', label: 'Luma vs Sat', min: -100, max: 100 },
+  { key: 'satVsSat', label: 'Sat vs Sat', min: -100, max: 100 },
+];
+
+interface CurveControlProps {
+  label: string;
+  values: number[];
+  min: number;
+  max: number;
+  onChange: (values: number[]) => void;
+}
+
+const CurveControl: React.FC<CurveControlProps> = ({ label, values, min, max, onChange }) => (
+  <div className="rounded border border-[#2B303A] bg-[#0E1013] p-2">
+    <div className="mb-2 flex items-center justify-between text-[10px] font-semibold text-[#D2D8E2]">
+      <span>{label}</span>
+      <button type="button" onClick={() => onChange([0, 0, 0, 0, 0])} className="text-[9px] text-[#8390A1] hover:text-white">Reset</button>
+    </div>
+    <div className="grid grid-cols-5 gap-1">
+      {values.slice(0, 5).map((value, index) => (
+        <label key={index} className="min-w-0 text-center">
+          <span className="mb-0.5 block text-[8px] text-[#788394]">{['0', '25', '50', '75', '100'][index]}</span>
+          <input type="number" aria-label={`${label} point ${index + 1}`} min={min} max={max} step={1} value={Math.round(value)}
+            onChange={(event) => {
+              const next = [...values];
+              next[index] = clamp(Number(event.target.value) || 0, min, max);
+              onChange(next);
+            }}
+            className="w-full min-w-0 rounded border border-[#303744] bg-[#171B22] px-0.5 py-1 text-center font-mono text-[9px] text-[#E6E8EC]" />
+        </label>
+      ))}
+    </div>
+    <div className="mt-2 grid grid-cols-5 gap-1">
+      {values.slice(0, 5).map((value, index) => (
+        <input key={index} type="range" aria-label={`${label} curve point ${index + 1}`} min={min} max={max} value={value}
+          onChange={(event) => { const next = [...values]; next[index] = Number(event.target.value); onChange(next); }}
+          className="h-3 w-full accent-[#70A8EA]" />
+      ))}
+    </div>
+  </div>
+);
 
 export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   selectedClip,
@@ -227,510 +243,299 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   scopeRefreshKey = '',
   onUpdateColorGrade,
 }) => {
-  const lutInputRef = useRef<HTMLInputElement>(null);
-  const [lutStatus, setLutStatus] = useState<string | null>(null);
-  if (
-    !selectedClip ||
-    selectedClip.kind === 'audio' ||
-    selectedClip.kind === 'camera' ||
-    selectedClip.kind === 'light' ||
-    selectedClip.kind === 'null'
-  ) {
+  const inputLutRef = useRef<HTMLInputElement>(null);
+  const lookLutRef = useRef<HTMLInputElement>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [referenceFrame, setReferenceFrame] = useState<string | null>(null);
+  const [comparisonFrame, setComparisonFrame] = useState<string | null>(null);
+
+  if (!selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light' || selectedClip.kind === 'null') {
     return (
       <div className="space-y-3 p-1">
-        <VideoScopesPanel
-          playheadTime={playheadTime}
-          gradeSignature="idle"
-          scopeRefreshKey={scopeRefreshKey}
-        />
-        <div className="p-3 text-center space-y-1.5 bg-[#14161A] border border-[#262B34] rounded">
-          <Palette className="w-6 h-6 text-[#4B5261] mx-auto" />
-          <p className="text-xs font-medium text-[#C8CDD6]">
-            Select a Visual Layer or Adjustment Layer
-          </p>
-          <p className="text-[11px] text-[#7E8594]">
-            DaVinci primary wheels (Lift / Gamma / Gain / Offset), log controls and Film LUTs grade
-            any selected footage or title layer live.
-          </p>
+        <VideoScopesPanel playheadTime={playheadTime} gradeSignature="idle" scopeRefreshKey={scopeRefreshKey} />
+        <div className="space-y-1.5 rounded border border-dashed border-[#303744] bg-[#14161A] p-3 text-center">
+          <Palette className="mx-auto h-6 w-6 text-[#66758B]" />
+          <p className="text-xs font-medium text-[#D6DDE8]">Select a visual layer</p>
+          <p className="text-[10px] leading-4 text-[#8C97A7]">Lumetri Color controls grade the selected footage, image, title, shape or adjustment layer.</p>
         </div>
       </div>
     );
   }
 
-  const grade: ColorWheelGrade = selectedClip.colorGrade ?? {
-    ...DEFAULT_COLOR_GRADE,
-    enabled: true,
-  };
+  const grade: ColorWheelGrade = selectedClip.colorGrade ?? { ...DEFAULT_COLOR_GRADE, enabled: true };
+  const patchGrade = (patch: Partial<ColorWheelGrade>) => onUpdateColorGrade(selectedClip.id, { ...grade, ...patch, enabled: true });
+  const secondary = { ...DEFAULT_HSL_SECONDARY, ...(grade.hslSecondary ?? {}) };
+  const rgbCurves = grade.rgbCurves ?? DEFAULT_RGB_CURVES;
+  const secondaryCurves = grade.lumetriCurves ?? DEFAULT_SECONDARY_CURVES;
 
-  const patchGrade = (patch: Partial<ColorWheelGrade>) => {
-    onUpdateColorGrade(selectedClip.id, {
-      ...grade,
-      ...patch,
-      enabled: true,
-    });
-  };
-
-  const secondary = grade.hslSecondary ?? { enabled: false, hueCenter: 45, hueWidth: 45, hueShift: 0, saturation: 0, luminance: 0, softness: 35 };
-  const rgbCurves = grade.rgbCurves ?? {
-    master: { shadows: 0, midtones: 0, highlights: 0 },
-    red: { shadows: 0, midtones: 0, highlights: 0 },
-    green: { shadows: 0, midtones: 0, highlights: 0 },
-    blue: { shadows: 0, midtones: 0, highlights: 0 },
-  };
-  const curveSignature = (['master', 'red', 'green', 'blue'] as const)
-    .map((channel) => `${rgbCurves[channel].shadows},${rgbCurves[channel].midtones},${rgbCurves[channel].highlights}`)
-    .join('_');
-  const gradeSig = `${selectedClip.id}_${grade.contrast}_${grade.saturation}_${grade.temp}_${grade.tint}_${grade.lift.r},${grade.lift.g},${grade.lift.b}_${grade.gamma.r},${grade.gamma.g},${grade.gamma.b}_${grade.gain.r},${grade.gain.g},${grade.gain.b}_${grade.offset?.r ?? 0},${grade.offset?.g ?? 0},${grade.offset?.b ?? 0}_${grade.lift.luma}_${grade.gamma.luma}_${grade.gain.luma}_${grade.offset?.luma ?? 0}_${grade.exposureStops ?? 0}_${grade.hue ?? 0}_${grade.vibrance ?? 0}_${grade.colorBoost ?? 0}_${grade.midtoneDetail ?? 0}_${grade.shadows ?? 0}_${grade.highlights ?? 0}_${grade.blacks ?? 0}_${grade.whites ?? 0}_${grade.dehaze ?? 0}_${grade.clarity ?? 0}_${grade.sharpenAmount ?? 0}_${grade.curveBlacks ?? 0}_${grade.curveMidtones ?? 0}_${grade.curveWhites ?? 0}_${grade.vignetteAmount ?? 0}_${secondary.enabled}_${secondary.hueCenter}_${secondary.hueWidth}_${secondary.hueShift}_${secondary.saturation}_${secondary.luminance}_${curveSignature}_${grade.lut}`;
-  const importCubeLut = async (file: File) => {
+  const importInputLut = async (file: File) => {
     try {
       const parsed = parseCubeLut(await file.text(), file.name);
-      onUpdateColorGrade(selectedClip.id, {
-        ...grade,
-        enabled: true,
-        lut: parsed.name,
-        lutData: parsed,
-      });
-      setLutStatus(`Imported ${parsed.name} · ${parsed.size}³`);
+      patchGrade({ inputLut: parsed.name, inputLutData: parsed });
+      setStatus(`Input LUT loaded · ${parsed.name} · ${parsed.size}³`);
     } catch (error) {
-      setLutStatus(error instanceof Error ? error.message : 'Could not read the .cube LUT.');
+      setStatus(error instanceof Error ? error.message : 'Could not read the input .cube LUT.');
     }
+  };
+
+  const importLookLut = async (file: File) => {
+    try {
+      const parsed = parseCubeLut(await file.text(), file.name);
+      patchGrade({ look: parsed.name, lookLutData: parsed });
+      setStatus(`Creative look loaded · ${parsed.name} · ${parsed.size}³`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not read the creative .cube LUT.');
+    }
+  };
+
+  const pickWhiteBalance = async () => {
+    type EyeDropperResult = { sRGBHex: string };
+    type EyeDropperLike = { open: () => Promise<EyeDropperResult> };
+    const constructor = (window as unknown as { EyeDropper?: new () => EyeDropperLike }).EyeDropper;
+    if (!constructor) {
+      setStatus('White Balance Selector is not supported by this browser. Use Temperature and Tint sliders instead.');
+      return;
+    }
+    try {
+      const result = await new constructor().open();
+      const [red, green, blue] = hexToRgb(result.sRGBHex);
+      // Neutralize a sampled patch: blue/red difference adjusts temperature;
+      // green-magenta difference adjusts tint.
+      const temperature = clamp(((blue - red) / 255) * 110, -100, 100);
+      const tint = clamp((((red + blue) / 2 - green) / 255) * 150, -100, 100);
+      patchGrade({ temp: Math.round(temperature), tint: Math.round(tint) });
+      setStatus(`White balance sampled from ${result.sRGBHex} · Temperature/Tint adjusted`);
+    } catch {
+      setStatus('White Balance Selector cancelled.');
+    }
+  };
+
+  const captureComparison = (target: 'reference' | 'current') => {
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="composition-canvas"]');
+    if (!canvas) { setStatus('Composition preview canvas was not found.'); return; }
+    try {
+      const data = canvas.toDataURL('image/png');
+      if (target === 'reference') setReferenceFrame(data);
+      else setComparisonFrame(data);
+      setStatus(target === 'reference' ? 'Reference comparison frame captured.' : 'Current graded comparison frame captured.');
+    } catch {
+      setStatus('Could not capture the preview canvas. Try again after the preview updates.');
+    }
+  };
+
+  const gradeSignature = [
+    selectedClip.id, grade.enabled, grade.lut, grade.inputLut, grade.look, grade.lookIntensity,
+    grade.temp, grade.tint, grade.exposureStops, grade.contrast, grade.saturation, grade.creativeSaturation,
+    grade.highlights, grade.shadows, grade.whites, grade.blacks, grade.fadedFilm, grade.sharpenAmount,
+    grade.vibrance, grade.vignetteAmount, grade.vignetteMidpoint, grade.vignetteRoundness, grade.vignetteFeather,
+    secondary.enabled, secondary.hueCenter, secondary.hueWidth, secondary.hueShift, secondary.saturation,
+    secondary.luminance, secondary.saturationCenter, secondary.saturationWidth, secondary.luminanceCenter,
+    secondary.luminanceWidth, secondary.denoise, secondary.blur,
+    ...Object.values(rgbCurves).flatMap((channel) => [channel.shadows, channel.midtones, channel.highlights]),
+    ...Object.values(secondaryCurves).flat(),
+  ].join('|');
+
+  const updateRgbCurve = (channel: keyof LumetriRgbCurves, key: 'shadows' | 'midtones' | 'highlights', value: number) => {
+    patchGrade({ rgbCurves: { ...rgbCurves, [channel]: { ...rgbCurves[channel], [key]: value } } });
   };
 
   return (
     <div className="space-y-2.5 p-1" data-testid="davinci-color-panel">
-      <VideoScopesPanel
-        playheadTime={playheadTime}
-        gradeSignature={gradeSig}
-        scopeRefreshKey={scopeRefreshKey}
-      />
+      <VideoScopesPanel playheadTime={playheadTime} gradeSignature={gradeSignature} scopeRefreshKey={scopeRefreshKey} />
 
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <Palette className="w-3.5 h-3.5 text-[#F59E0B]" />
-          <span className="text-xs font-semibold text-[#E6E8EC]">
-            DaVinci Color · Primary &amp; Log
-          </span>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Palette className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
+          <span className="truncate text-xs font-semibold text-[#E6E8EC]">Lumetri Color</span>
+          <span className="rounded bg-[#243246] px-1.5 py-0.5 text-[8px] font-semibold text-[#B9D5F7]">6 SECTIONS</span>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            onUpdateColorGrade(selectedClip.id, {
-              ...DEFAULT_COLOR_GRADE,
-              enabled: false,
-            })
-          }
-          className="flex items-center gap-1 text-[10px] text-[#9BA1AD] hover:text-white"
-        >
-          <RotateCcw className="w-3 h-3" />
-          <span>Reset</span>
-        </button>
-      </div>
-
-      {/* LUT Selector and .cube Import */}
-      <div className="rounded border border-[#262B34] bg-[#14161A] p-2 space-y-2">
-        <input
-          ref={lutInputRef}
-          type="file"
-          accept=".cube,text/plain"
-          className="hidden"
-          aria-label="Import 3D LUT file"
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            if (file) void importCubeLut(file);
-            event.currentTarget.value = '';
-          }}
-        />
-        <div className="flex items-center justify-between gap-2">
-          <label className="text-[10px] text-[#8D95A5]">3D LUT</label>
-          <button
-            type="button"
-            onClick={() => lutInputRef.current?.click()}
-            className="flex items-center gap-1 rounded border border-[#384254] px-2 py-1 text-[10px] font-semibold text-[#C8D7F0] hover:bg-[#202B3B]"
-          >
-            <Upload className="w-3 h-3" /> Import .cube
-          </button>
-        </div>
-        <select
-          aria-label="DaVinci Film LUT"
-          value={grade.lut}
-          onChange={(event) => {
-            const selected = event.target.value;
-            if (selected === 'None') {
-              onUpdateColorGrade(selectedClip.id, { ...grade, enabled: true, lut: 'None', lutData: undefined });
-              setLutStatus('LUT bypassed · RGB controls remain active');
-              return;
-            }
-            const preset = DAVINCI_LUTS.find((item) => item.name === selected);
-            if (preset) {
-              onUpdateColorGrade(selectedClip.id, {
-                ...preset.grade,
-                enabled: preset.id !== 'lut_neutral',
-                lutData: undefined,
-              });
-              setLutStatus(null);
-            }
-          }}
-          className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC] focus:outline-none"
-        >
-          <option value="None">None · No LUT</option>
-          {DAVINCI_LUTS.map((item) => (
-            <option key={item.id} value={item.name}>{item.name}</option>
-          ))}
-          {grade.lutData && !DAVINCI_LUTS.some((item) => item.name === grade.lut) && (
-            <option value={grade.lut}>{grade.lut} · Imported</option>
-          )}
-        </select>
-        {lutStatus && <p className="text-[9px] leading-snug text-[#9BA1AD]">{lutStatus}</p>}
-      </div>
-
-      {/* 3-Way Color Wheels */}
-      <div className="grid grid-cols-2 gap-2">
-        <ColorWheelControl
-          label="Lift"
-          channel={grade.lift}
-          onChange={(lift) => patchGrade({ lift })}
-        />
-        <ColorWheelControl
-          label="Gamma"
-          channel={grade.gamma}
-          onChange={(gamma) => patchGrade({ gamma })}
-        />
-        <ColorWheelControl
-          label="Gain"
-          channel={grade.gain}
-          onChange={(gain) => patchGrade({ gain })}
-        />
-        <ColorWheelControl
-          label="Offset"
-          channel={grade.offset ?? { r: 0, g: 0, b: 0, luma: 0 }}
-          onChange={(offset) => patchGrade({ offset })}
-        />
+        <button type="button" onClick={() => { onUpdateColorGrade(selectedClip.id, { ...DEFAULT_COLOR_GRADE, enabled: false }); setStatus('Lumetri Color reset.'); }}
+          className="flex shrink-0 items-center gap-1 text-[10px] text-[#9BA1AD] hover:text-white"><RotateCcw className="h-3 w-3" />Reset</button>
       </div>
 
       <details open className="rounded border border-[#303744] bg-[#12151A]">
-        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#D6D9E0]">
-          Lumetri · Basic Correction
-        </summary>
-        <div className="grid grid-cols-2 gap-3 border-t border-[#272E39] p-2.5">
-          {([
-            ['Blacks', 'blacks', -100, 100, 1],
-            ['Whites', 'whites', -100, 100, 1],
-            ['Dehaze', 'dehaze', -100, 100, 1],
-            ['Clarity', 'clarity', -100, 100, 1],
-            ['Sharpen', 'sharpenAmount', 0, 100, 1],
-          ] as const).map(([label, key, min, max, step]) => (
-            <label key={key} className="block text-[10px] text-[#9BA1AD]">
-              <span className="mb-1 flex justify-between gap-2">
-                <span>{label}</span>
-                <span className="font-mono-tabular text-[#E6E8EC]">{Number(grade[key] ?? 0).toFixed(0)}</span>
-              </span>
-              <input
-                type="range"
-                aria-label={`Lumetri ${label}`}
-                min={min}
-                max={max}
-                step={step}
-                value={grade[key] ?? 0}
-                onChange={(event) => patchGrade({ [key]: Number(event.target.value) })}
-                className="w-full studio-slider"
-              />
-            </label>
-          ))}
+        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">1 · Basic Correction</summary>
+        <div className="space-y-3 border-t border-[#272E39] p-2.5">
+          <div className="space-y-2 rounded border border-[#2B303A] bg-[#0E1013] p-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[10px] font-semibold text-[#B9C7D9]">Input LUT</label>
+              <button type="button" onClick={() => inputLutRef.current?.click()} className="flex items-center gap-1 rounded border border-[#384254] px-2 py-1 text-[9px] font-semibold text-[#C8D7F0] hover:bg-[#202B3B]"><Upload className="h-3 w-3" />Import .cube</button>
+            </div>
+            <input ref={inputLutRef} type="file" accept=".cube,text/plain" className="hidden" aria-label="Import camera input LUT" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importInputLut(file); event.currentTarget.value = ''; }} />
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-[9px] text-[#8D95A5]">{grade.inputLutData?.name ?? grade.lutData?.name ?? grade.inputLut ?? 'No camera LUT loaded'}</span>
+              {(grade.inputLutData || grade.lutData) && <button type="button" onClick={() => patchGrade({ inputLut: 'None', inputLutData: undefined, lut: 'None', lutData: undefined })} className="text-[9px] text-[#A8B6C8] hover:text-white">Clear</button>}
+            </div>
+          </div>
+          <button type="button" onClick={() => void pickWhiteBalance()} className="flex w-full items-center justify-center gap-2 rounded border border-[#34445A] bg-[#1A2431] px-2.5 py-2 text-[10px] font-semibold text-[#D5E4F5] hover:bg-[#223246]"><Pipette className="h-3.5 w-3.5" />White Balance Selector · Eyedropper</button>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+            <GradeSlider label="Temperature" value={grade.temp} min={-100} max={100} onChange={(temp) => patchGrade({ temp })} />
+            <GradeSlider label="Tint" value={grade.tint} min={-100} max={100} onChange={(tint) => patchGrade({ tint })} />
+            <GradeSlider label="Exposure" value={grade.exposureStops ?? 0} min={-5} max={5} step={0.1} onChange={(exposureStops) => patchGrade({ exposureStops })} />
+            <GradeSlider label="Contrast" value={grade.contrast} min={50} max={180} onChange={(contrast) => patchGrade({ contrast })} />
+            <GradeSlider label="Highlights" value={grade.highlights ?? 0} min={-100} max={100} onChange={(highlights) => patchGrade({ highlights })} />
+            <GradeSlider label="Shadows" value={grade.shadows ?? 0} min={-100} max={100} onChange={(shadows) => patchGrade({ shadows })} />
+            <GradeSlider label="Whites" value={grade.whites ?? 0} min={-100} max={100} onChange={(whites) => patchGrade({ whites })} />
+            <GradeSlider label="Blacks" value={grade.blacks ?? 0} min={-100} max={100} onChange={(blacks) => patchGrade({ blacks })} />
+            <div className="col-span-2"><GradeSlider label="Saturation" value={grade.saturation} min={0} max={200} onChange={(saturation) => patchGrade({ saturation })} /></div>
+          </div>
         </div>
       </details>
 
       <details className="rounded border border-[#303744] bg-[#12151A]">
-        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#D6D9E0]">
-          RGB Curves · Shadows / Midtones / Highlights
-        </summary>
-        <div className="grid grid-cols-3 gap-2 border-t border-[#272E39] p-2.5">
-          {([
-            ['Shadows', 'curveBlacks'],
-            ['Midtones', 'curveMidtones'],
-            ['Highlights', 'curveWhites'],
-          ] as const).map(([label, key]) => (
-            <label key={key} className="block min-w-0 text-[9px] text-[#9BA1AD]">
-              <span className="mb-1 block text-center">{label}</span>
-              <input
-                type="range"
-                aria-label={`RGB Curve ${label}`}
-                min={-100}
-                max={100}
-                value={grade[key] ?? 0}
-                onChange={(event) => patchGrade({ [key]: Number(event.target.value) })}
-                className="w-full studio-slider"
-              />
-              <span className="block text-center font-mono-tabular text-[#C8CDD6]">{grade[key] ?? 0}</span>
-            </label>
-          ))}
+        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">2 · Creative</summary>
+        <div className="space-y-3 border-t border-[#272E39] p-2.5">
+          <div className="space-y-2 rounded border border-[#2B303A] bg-[#0E1013] p-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[10px] font-semibold text-[#B9C7D9]">Look</label>
+              <button type="button" onClick={() => lookLutRef.current?.click()} className="flex items-center gap-1 rounded border border-[#384254] px-2 py-1 text-[9px] font-semibold text-[#C8D7F0] hover:bg-[#202B3B]"><Upload className="h-3 w-3" />Import .cube</button>
+            </div>
+            <input ref={lookLutRef} type="file" accept=".cube,text/plain" className="hidden" aria-label="Import creative look LUT" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importLookLut(file); event.currentTarget.value = ''; }} />
+            <select aria-label="Creative Look" value={grade.look ?? 'None'} onChange={(event) => patchGrade({ look: event.target.value, lookLutData: undefined })}
+              className="w-full rounded border border-[#303744] bg-[#171B22] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
+              <option value="None">None · No Look</option>
+              <option value="Kodak Film Print">Kodak Film Print</option>
+              <option value="Fuji Eterna Soft">Fuji Eterna Soft</option>
+              <option value="Teal & Orange Blockbuster">Teal & Orange Blockbuster</option>
+              <option value="Bleach Bypass">Bleach Bypass</option>
+              <option value="Cyberpunk Neon">Cyberpunk Neon</option>
+              <option value="Noir Monochrome">Noir Monochrome</option>
+              <option value="Vintage Fade">Vintage Fade</option>
+              {grade.lookLutData && <option value={grade.lookLutData.name}>{grade.lookLutData.name} · Imported .cube</option>}
+            </select>
+            {grade.lookLutData && <p className="text-[9px] text-[#8D95A5]">Imported look: {grade.lookLutData.name}</p>}
+          </div>
+          <GradeSlider label="Intensity" value={grade.lookIntensity ?? 100} min={0} max={100} onChange={(lookIntensity) => patchGrade({ lookIntensity })} />
+          <GradeSlider label="Faded Film" value={grade.fadedFilm ?? 0} min={0} max={100} onChange={(fadedFilm) => patchGrade({ fadedFilm })} />
+          <GradeSlider label="Sharpen" value={grade.sharpenAmount ?? 0} min={0} max={100} onChange={(sharpenAmount) => patchGrade({ sharpenAmount })} />
+          <GradeSlider label="Vibrance" value={grade.vibrance ?? 0} min={-100} max={100} onChange={(vibrance) => patchGrade({ vibrance })} />
+          <GradeSlider label="Saturation" value={grade.creativeSaturation ?? 100} min={0} max={200} onChange={(creativeSaturation) => patchGrade({ creativeSaturation })} />
+          <div className="grid grid-cols-2 gap-2">
+            <ColorWheelControl label="Shadow Tint" channel={grade.shadowTint ?? { r: 0, g: 0, b: 0, luma: 0 }} onChange={(shadowTint) => patchGrade({ shadowTint })} />
+            <ColorWheelControl label="Highlight Tint" channel={grade.highlightTint ?? { r: 0, g: 0, b: 0, luma: 0 }} onChange={(highlightTint) => patchGrade({ highlightTint })} />
+          </div>
         </div>
-        <div className="grid grid-cols-2 gap-2 border-t border-[#272E39] p-2.5">
-          {([
-            ['Master', 'master'],
-            ['Red', 'red'],
-            ['Green', 'green'],
-            ['Blue', 'blue'],
-          ] as const).map(([label, channel]) => (
-            <details key={channel} className="rounded border border-[#2B303A] bg-[#0E1013]">
-              <summary className="cursor-pointer select-none px-2 py-1.5 text-[10px] font-semibold text-[#C8CDD6]">{label}</summary>
-              <div className="space-y-2 px-2 pb-2 pt-1">
+      </details>
+
+      <details className="rounded border border-[#303744] bg-[#12151A]">
+        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">3 · Curves</summary>
+        <div className="space-y-2.5 border-t border-[#272E39] p-2.5">
+          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#9EADC0]">RGB Curves · Master / Red / Green / Blue</div>
+          {(['master', 'red', 'green', 'blue'] as const).map((channel) => (
+            <div key={channel} className="rounded border border-[#2B303A] bg-[#0E1013] p-2">
+              <div className="mb-2 text-[10px] font-semibold capitalize text-[#D0D8E4]">{channel}</div>
+              <div className="grid grid-cols-3 gap-2">
                 {([
                   ['Shadows', 'shadows'],
                   ['Midtones', 'midtones'],
                   ['Highlights', 'highlights'],
-                ] as const).map(([tone, key]) => (
-                  <label key={key} className="block text-[9px] text-[#8D95A5]">
-                    <span className="mb-0.5 flex justify-between">
-                      <span>{tone}</span>
-                      <span className="font-mono-tabular text-[#E6E8EC]">{rgbCurves[channel][key]}</span>
-                    </span>
-                    <input
-                      type="range"
-                      aria-label={`${label} curve ${tone}`}
-                      min={-100}
-                      max={100}
-                      value={rgbCurves[channel][key]}
-                      onChange={(event) => patchGrade({
-                        rgbCurves: {
-                          ...rgbCurves,
-                          [channel]: { ...rgbCurves[channel], [key]: Number(event.target.value) },
-                        },
-                      })}
-                      className="w-full studio-slider"
-                    />
-                  </label>
+                ] as const).map(([label, key]) => (
+                  <GradeSlider key={key} label={label} value={rgbCurves[channel][key]} min={-100} max={100}
+                    onChange={(value) => updateRgbCurve(channel, key, value)} />
                 ))}
               </div>
-            </details>
-          ))}
-        </div>
-      </details>
-
-      <details className="rounded border border-[#303744] bg-[#12151A]">
-        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#D6D9E0]">
-          HSL Secondary · Qualifier
-        </summary>
-        <div className="space-y-3 border-t border-[#272E39] p-2.5">
-          <label className="flex items-center justify-between text-[10px] text-[#C8CDD6]">
-            <span>Enable HSL Secondary</span>
-            <input
-              type="checkbox"
-              aria-label="Enable HSL Secondary"
-              checked={secondary.enabled}
-              onChange={(event) => patchGrade({ hslSecondary: { ...secondary, enabled: event.target.checked } })}
-              className="accent-[#60A5FA]"
-            />
-          </label>
-          <div className="h-2 overflow-hidden rounded-full bg-gradient-to-r from-red-500 via-yellow-400 via-green-500 via-cyan-400 via-blue-500 via-purple-500 to-red-500" />
-          <div className="flex items-center justify-between gap-2 rounded border border-[#2B303A] bg-[#0E1013] px-2 py-1.5">
-            <div className="min-w-0">
-              <div className="text-[10px] font-medium text-[#C8CDD6]">Pick a key color</div>
-              <div className="text-[9px] text-[#7E8796]">Set the HSL qualifier hue from any color</div>
             </div>
-            <label className="relative h-7 w-9 shrink-0 overflow-hidden rounded border border-[#596273] cursor-pointer">
-              <input
-                type="color"
-                aria-label="Pick HSL qualifier color"
-                value={hueToHex(secondary.hueCenter)}
-                onChange={(event) => patchGrade({
-                  hslSecondary: { ...secondary, enabled: true, hueCenter: hexToHue(event.target.value) },
-                })}
-                className="absolute -inset-2 h-11 w-12 cursor-pointer border-0 bg-transparent p-0"
-              />
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {([
-              ['Hue Center', 'hueCenter', 0, 360],
-              ['Hue Width', 'hueWidth', 5, 180],
-              ['Hue Shift', 'hueShift', -180, 180],
-              ['Saturation', 'saturation', -100, 100],
-              ['Luminance', 'luminance', -100, 100],
-              ['Softness', 'softness', 0, 100],
-            ] as const).map(([label, key, min, max]) => (
-              <label key={key} className="block text-[9px] text-[#9BA1AD]">
-                <span className="mb-1 flex justify-between gap-1">
-                  <span>{label}</span>
-                  <span className="font-mono-tabular text-[#E6E8EC]">{secondary[key]}</span>
-                </span>
-                <input
-                  type="range"
-                  aria-label={`HSL Secondary ${label}`}
-                  min={min}
-                  max={max}
-                  step={1}
-                  disabled={!secondary.enabled}
-                  value={secondary[key]}
-                  onChange={(event) => patchGrade({ hslSecondary: { ...secondary, [key]: Number(event.target.value) } })}
-                  className="w-full studio-slider disabled:opacity-40"
-                />
-              </label>
+          ))}
+          <div className="border-t border-[#303744] pt-2">
+            <div className="mb-2 text-[9px] font-semibold uppercase tracking-wider text-[#9EADC0]">Secondary Curves</div>
+            {CURVE_NAMES.map((curve) => (
+              <CurveControl key={curve.key} label={curve.label} min={curve.min} max={curve.max}
+                values={secondaryCurves[curve.key]}
+                onChange={(values) => patchGrade({ lumetriCurves: { ...secondaryCurves, [curve.key]: values } })} />
             ))}
           </div>
-          <p className="text-[9px] leading-snug text-[#7F8795]">Feathered hue selection changes only matching colors; tune hue width and softness to avoid hard edges</p>
         </div>
       </details>
 
       <details className="rounded border border-[#303744] bg-[#12151A]">
-        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#D6D9E0]">
-          Lumetri · Vignette
-        </summary>
-        <div className="grid grid-cols-2 gap-3 border-t border-[#272E39] p-2.5">
-          {([
-            ['Amount', 'vignetteAmount', -100, 100],
-            ['Midpoint', 'vignetteMidpoint', 0, 100],
-            ['Feather', 'vignetteFeather', 0, 100],
-            ['Roundness', 'vignetteRoundness', -100, 100],
-          ] as const).map(([label, key, min, max]) => (
-            <label key={key} className="block text-[10px] text-[#9BA1AD]">
-              <span className="mb-1 flex justify-between">
-                <span>{label}</span>
-                <span className="font-mono-tabular text-[#E6E8EC]">{grade[key] ?? 0}</span>
-              </span>
-              <input
-                type="range"
-                aria-label={`Lumetri Vignette ${label}`}
-                min={min}
-                max={max}
-                value={grade[key] ?? (key === 'vignetteMidpoint' ? 50 : key === 'vignetteFeather' ? 70 : 0)}
-                onChange={(event) => patchGrade({ [key]: Number(event.target.value) })}
-                className="w-full studio-slider"
-              />
-            </label>
-          ))}
+        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">4 · Color Wheels &amp; Match</summary>
+        <div className="space-y-3 border-t border-[#272E39] p-2.5">
+          <div className="rounded border border-[#2B303A] bg-[#0E1013] p-2">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold text-[#D6DDE8]">Color Match · Neutral Reference</span>
+              <button type="button" onClick={() => void pickWhiteBalance()} className="flex items-center gap-1 rounded border border-[#384254] px-2 py-1 text-[9px] text-[#C8D7F0] hover:bg-[#202B3B]"><Pipette className="h-3 w-3" />Sample</button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" onClick={() => captureComparison('reference')} className="flex items-center gap-1 rounded border border-[#384254] px-2 py-1.5 text-[9px] text-[#C8D7F0] hover:bg-[#202B3B]"><Camera className="h-3 w-3" />Capture Reference</button>
+              <button type="button" onClick={() => captureComparison('current')} className="flex items-center gap-1 rounded border border-[#384254] px-2 py-1.5 text-[9px] text-[#C8D7F0] hover:bg-[#202B3B]"><Eye className="h-3 w-3" />Capture Current</button>
+              {(referenceFrame || comparisonFrame) && <button type="button" onClick={() => { setReferenceFrame(null); setComparisonFrame(null); }} className="flex items-center gap-1 rounded border border-[#384254] px-2 py-1.5 text-[9px] text-[#AAB5C4] hover:bg-[#202B3B]"><EyeOff className="h-3 w-3" />Clear Compare</button>}
+            </div>
+            {(referenceFrame || comparisonFrame) && (
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <div className="min-w-0"><div className="mb-1 text-[9px] text-[#8794A6]">Reference</div>{referenceFrame ? <img src={referenceFrame} alt="Captured color reference frame" className="aspect-video w-full rounded border border-[#303744] object-contain" /> : <div className="flex aspect-video items-center justify-center rounded border border-dashed border-[#303744] text-[9px] text-[#68778B]">Not captured</div>}</div>
+                <div className="min-w-0"><div className="mb-1 text-[9px] text-[#8794A6]">Current Grade</div>{comparisonFrame ? <img src={comparisonFrame} alt="Captured current graded frame" className="aspect-video w-full rounded border border-[#303744] object-contain" /> : <div className="flex aspect-video items-center justify-center rounded border border-dashed border-[#303744] text-[9px] text-[#68778B]">Capture after grading</div>}</div>
+              </div>
+            )}
+            <p className="mt-2 text-[9px] leading-4 text-[#7F8998]">Capture the preview before and after adjustments for visual comparison. Neutral sample matching uses the browser eyedropper; automatic face detection is not included.</p>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <ColorWheelControl label="Shadows · Lift" channel={grade.lift} onChange={(lift) => patchGrade({ lift })} />
+            <ColorWheelControl label="Midtones · Gamma" channel={grade.gamma} onChange={(gamma) => patchGrade({ gamma })} />
+            <ColorWheelControl label="Highlights · Gain" channel={grade.gain} onChange={(gain) => patchGrade({ gain })} />
+          </div>
         </div>
       </details>
 
-      {/* Primary / Log controls */}
-      <div className="bg-[#14161A] border border-[#262B34] rounded p-2.5 space-y-3">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-[#8D95A5]">Primary &amp; Log Controls</div>
-        <div className="grid grid-cols-2 gap-3">
-          {([
-            ['Exposure', 'exposureStops', -5, 5, 0.1],
-            ['Pivot', 'pivot', 0.1, 0.9, 0.01],
-            ['Hue', 'hue', -180, 180, 1],
-            ['Vibrance', 'vibrance', -100, 100, 1],
-            ['Color Boost', 'colorBoost', -100, 100, 1],
-            ['Midtone Detail', 'midtoneDetail', -100, 100, 1],
-          ] as const).map(([label, key, min, max, step]) => (
-            <label key={key} className="block text-[10px] text-[#9BA1AD]">
-              <span className="flex justify-between mb-1"><span>{label}</span><span className="font-mono-tabular text-[#E6E8EC]">{Number(grade[key] ?? (key === 'pivot' ? 0.5 : 0)).toFixed(key === 'exposureStops' || key === 'pivot' ? 2 : 0)}</span></span>
-              <input type="range" aria-label={label} min={min} max={max} step={step}
-                value={grade[key] ?? (key === 'pivot' ? 0.5 : 0)}
-                onChange={(event) => patchGrade({ [key]: Number(event.target.value) })}
-                className="w-full studio-slider" />
-            </label>
-          ))}
+      <details className="rounded border border-[#303744] bg-[#12151A]">
+        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">5 · HSL Secondary</summary>
+        <div className="space-y-3 border-t border-[#272E39] p-2.5">
+          <label className="flex items-center justify-between text-[10px] text-[#D6DDE8]">
+            <span>Enable HSL Secondary</span>
+            <input type="checkbox" checked={secondary.enabled} onChange={(event) => patchGrade({ hslSecondary: { ...secondary, enabled: event.target.checked } })} className="accent-[#60A5FA]" />
+          </label>
+          <div className="h-2 rounded-full bg-gradient-to-r from-red-500 via-yellow-400 via-green-500 via-cyan-400 via-blue-500 via-purple-500 to-red-500" />
+          <div className="rounded border border-[#2B303A] bg-[#0E1013] p-2">
+            <div className="mb-2 text-[10px] font-semibold text-[#CBD5E1]">Key · Hue / Saturation / Luminance</div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+              <GradeSlider label="Hue Center" value={secondary.hueCenter} min={0} max={360} disabled={!secondary.enabled} onChange={(hueCenter) => patchGrade({ hslSecondary: { ...secondary, hueCenter } })} />
+              <GradeSlider label="Hue Range" value={secondary.hueWidth} min={5} max={180} disabled={!secondary.enabled} onChange={(hueWidth) => patchGrade({ hslSecondary: { ...secondary, hueWidth } })} />
+              <GradeSlider label="Saturation Center" value={secondary.saturationCenter ?? 50} min={0} max={100} disabled={!secondary.enabled} onChange={(saturationCenter) => patchGrade({ hslSecondary: { ...secondary, saturationCenter } })} />
+              <GradeSlider label="Saturation Range" value={secondary.saturationWidth ?? 100} min={1} max={100} disabled={!secondary.enabled} onChange={(saturationWidth) => patchGrade({ hslSecondary: { ...secondary, saturationWidth } })} />
+              <GradeSlider label="Luminance Center" value={secondary.luminanceCenter ?? 50} min={0} max={100} disabled={!secondary.enabled} onChange={(luminanceCenter) => patchGrade({ hslSecondary: { ...secondary, luminanceCenter } })} />
+              <GradeSlider label="Luminance Range" value={secondary.luminanceWidth ?? 100} min={1} max={100} disabled={!secondary.enabled} onChange={(luminanceWidth) => patchGrade({ hslSecondary: { ...secondary, luminanceWidth } })} />
+            </div>
+          </div>
+          <div className="rounded border border-[#2B303A] bg-[#0E1013] p-2">
+            <div className="mb-2 text-[10px] font-semibold text-[#CBD5E1]">Refine · Denoise / Blur / Feather</div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+              <GradeSlider label="Denoise" value={secondary.denoise ?? 0} min={0} max={100} disabled={!secondary.enabled} onChange={(denoise) => patchGrade({ hslSecondary: { ...secondary, denoise } })} />
+              <GradeSlider label="Blur" value={secondary.blur ?? 0} min={0} max={100} disabled={!secondary.enabled} onChange={(blur) => patchGrade({ hslSecondary: { ...secondary, blur } })} />
+              <div className="col-span-2"><GradeSlider label="Feather / Softness" value={secondary.softness} min={0} max={100} disabled={!secondary.enabled} onChange={(softness) => patchGrade({ hslSecondary: { ...secondary, softness } })} /></div>
+            </div>
+          </div>
+          <div className="rounded border border-[#2B303A] bg-[#0E1013] p-2">
+            <div className="mb-2 text-[10px] font-semibold text-[#CBD5E1]">Correction</div>
+            <div className="grid grid-cols-2 gap-2">
+              <ColorWheelControl label="Correction Wheel" channel={secondary.correctionTint ?? { r: 0, g: 0, b: 0, luma: 0 }} onChange={(correctionTint) => patchGrade({ hslSecondary: { ...secondary, correctionTint } })} />
+              <div className="space-y-2">
+                <GradeSlider label="Temperature" value={secondary.correctionTemp ?? 0} min={-100} max={100} disabled={!secondary.enabled} onChange={(correctionTemp) => patchGrade({ hslSecondary: { ...secondary, correctionTemp } })} />
+                <GradeSlider label="Tint" value={secondary.correctionTintShift ?? 0} min={-100} max={100} disabled={!secondary.enabled} onChange={(correctionTintShift) => patchGrade({ hslSecondary: { ...secondary, correctionTintShift } })} />
+                <GradeSlider label="Contrast" value={secondary.correctionContrast ?? 0} min={-100} max={100} disabled={!secondary.enabled} onChange={(correctionContrast) => patchGrade({ hslSecondary: { ...secondary, correctionContrast } })} />
+                <GradeSlider label="Sharpen" value={secondary.correctionSharpen ?? 0} min={0} max={100} disabled={!secondary.enabled} onChange={(correctionSharpen) => patchGrade({ hslSecondary: { ...secondary, correctionSharpen } })} />
+                <GradeSlider label="Saturation" value={secondary.correctionSaturation ?? 0} min={-100} max={100} disabled={!secondary.enabled} onChange={(correctionSaturation) => patchGrade({ hslSecondary: { ...secondary, correctionSaturation } })} />
+              </div>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <GradeSlider label="Hue Shift" value={secondary.hueShift} min={-180} max={180} disabled={!secondary.enabled} onChange={(hueShift) => patchGrade({ hslSecondary: { ...secondary, hueShift } })} />
+              <GradeSlider label="Saturation" value={secondary.saturation} min={-100} max={100} disabled={!secondary.enabled} onChange={(saturation) => patchGrade({ hslSecondary: { ...secondary, saturation } })} />
+              <GradeSlider label="Luminance" value={secondary.luminance} min={-100} max={100} disabled={!secondary.enabled} onChange={(luminance) => patchGrade({ hslSecondary: { ...secondary, luminance } })} />
+            </div>
+          </div>
         </div>
-      </div>
+      </details>
 
-      {/* Primary Bars + Luma Curve Shadows/Highlights */}
-      <div className="bg-[#14161A] border border-[#262B34] rounded p-2.5 space-y-2">
-        <div className="grid grid-cols-2 gap-2.5">
-          <div>
-            <div className="flex justify-between text-[10px] mb-1">
-              <span className="text-[#9BA1AD]">Temp</span>
-              <span className="font-mono-tabular text-[#60A5FA]">{grade.temp}</span>
-            </div>
-            <input
-              type="range"
-              aria-label="Color Temp"
-              min={-100}
-              max={100}
-              value={grade.temp}
-              onChange={(e) => patchGrade({ temp: Number(e.target.value) })}
-              className="w-full studio-slider"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] mb-1">
-              <span className="text-[#9BA1AD]">Tint</span>
-              <span className="font-mono-tabular text-[#A78BFA]">{grade.tint}</span>
-            </div>
-            <input
-              type="range"
-              aria-label="Color Tint"
-              min={-100}
-              max={100}
-              value={grade.tint}
-              onChange={(e) => patchGrade({ tint: Number(e.target.value) })}
-              className="w-full studio-slider"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] mb-1">
-              <span className="text-[#9BA1AD]">Contrast</span>
-              <span className="font-mono-tabular text-[#C8CDD6]">
-                {grade.contrast}%
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Color Contrast"
-              min={50}
-              max={180}
-              value={grade.contrast}
-              onChange={(e) => patchGrade({ contrast: Number(e.target.value) })}
-              className="w-full studio-slider"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] mb-1">
-              <span className="text-[#9BA1AD]">Saturation</span>
-              <span className="font-mono-tabular text-[#C8CDD6]">
-                {grade.saturation}%
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Color Saturation"
-              min={0}
-              max={200}
-              value={grade.saturation}
-              onChange={(e) =>
-                patchGrade({ saturation: Number(e.target.value) })
-              }
-              className="w-full studio-slider"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] mb-1">
-              <span className="text-[#9BA1AD]">Shadows</span>
-              <span className="font-mono-tabular text-[#60A5FA]">
-                {grade.shadows ?? 0}
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Color Shadows"
-              min={-50}
-              max={50}
-              value={grade.shadows ?? 0}
-              onChange={(e) => patchGrade({ shadows: Number(e.target.value) })}
-              className="w-full studio-slider"
-            />
-          </div>
-          <div>
-            <div className="flex justify-between text-[10px] mb-1">
-              <span className="text-[#9BA1AD]">Highlights</span>
-              <span className="font-mono-tabular text-[#FBBF24]">
-                {grade.highlights ?? 0}
-              </span>
-            </div>
-            <input
-              type="range"
-              aria-label="Color Highlights"
-              min={-50}
-              max={50}
-              value={grade.highlights ?? 0}
-              onChange={(e) =>
-                patchGrade({ highlights: Number(e.target.value) })
-              }
-              className="w-full studio-slider"
-            />
-          </div>
+      <details className="rounded border border-[#303744] bg-[#12151A]">
+        <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">6 · Vignette</summary>
+        <div className="grid grid-cols-2 gap-3 border-t border-[#272E39] p-2.5">
+          <GradeSlider label="Amount" value={grade.vignetteAmount ?? 0} min={-100} max={100} onChange={(vignetteAmount) => patchGrade({ vignetteAmount })} />
+          <GradeSlider label="Midpoint" value={grade.vignetteMidpoint ?? 50} min={0} max={100} onChange={(vignetteMidpoint) => patchGrade({ vignetteMidpoint })} />
+          <GradeSlider label="Roundness" value={grade.vignetteRoundness ?? 0} min={-100} max={100} onChange={(vignetteRoundness) => patchGrade({ vignetteRoundness })} />
+          <GradeSlider label="Feather" value={grade.vignetteFeather ?? 70} min={0} max={100} onChange={(vignetteFeather) => patchGrade({ vignetteFeather })} />
         </div>
-      </div>
+      </details>
+
+      {status && <div role="status" className="rounded border border-[#2D3D50] bg-[#121D29] px-2.5 py-2 text-[9px] leading-4 text-[#A9BDD5]">{status}</div>}
+      <div className="flex items-center gap-1 text-[9px] text-[#778496]"><SlidersHorizontal className="h-3 w-3" />Lumetri grades are clip-based and saved with the project.</div>
     </div>
   );
 };
