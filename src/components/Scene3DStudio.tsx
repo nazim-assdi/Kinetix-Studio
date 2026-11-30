@@ -15,6 +15,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { applySculptBrush, type SculptBrushMode } from '../engine/sculpt3d';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
+import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
 import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
   Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
@@ -29,6 +30,8 @@ type TransformKey = {
   position: [number, number, number];
   quaternion: [number, number, number, number];
   scale: [number, number, number];
+  easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
+  bezier?: BezierPoints;
 };
 type SceneEntry = { id: string; name: string; kind: SceneKind; visible: boolean; depth: number };
 type InspectorSnapshot = {
@@ -143,6 +146,35 @@ function collectSceneEntries(scene: THREE.Scene): SceneEntry[] {
   return entries;
 }
 
+function bezierCoordinate(t: number, a: number, b: number): number {
+  const inverse = 1 - t;
+  return 3 * inverse * inverse * t * a + 3 * inverse * t * t * b + t * t * t;
+}
+
+function bezierProgress(x: number, points: BezierPoints): number {
+  const [x1, y1, x2, y2] = points;
+  let low = 0;
+  let high = 1;
+  let parameter = THREE.MathUtils.clamp(x, 0, 1);
+  for (let iteration = 0; iteration < 12; iteration++) {
+    const estimate = bezierCoordinate(parameter, x1, x2);
+    if (Math.abs(estimate - x) < 0.0005) break;
+    if (estimate < x) low = parameter;
+    else high = parameter;
+    parameter = (low + high) * 0.5;
+  }
+  return bezierCoordinate(parameter, y1, y2);
+}
+
+function easeKeyframeProgress(progress: number, key: TransformKey): number {
+  const t = THREE.MathUtils.clamp(progress, 0, 1);
+  if (key.easing === 'ease-in') return t * t;
+  if (key.easing === 'ease-out') return 1 - Math.pow(1 - t, 2);
+  if (key.easing === 'ease-in-out') return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  if (key.easing === 'bezier') return bezierProgress(t, key.bezier ?? [0.42, 0, 0.58, 1]);
+  return t;
+}
+
 function applyKeyframes(scene: THREE.Scene, time: number): void {
   scene.traverse((object) => {
     const keys = object.userData.transformKeys as TransformKey[] | undefined;
@@ -160,7 +192,8 @@ function applyKeyframes(scene: THREE.Scene, time: number): void {
       if (time > sorted[sorted.length - 1].time) before = sorted[sorted.length - 1];
     }
     const span = Math.max(0.000001, after.time - before.time);
-    const t = THREE.MathUtils.clamp((time - before.time) / span, 0, 1);
+    const linearT = THREE.MathUtils.clamp((time - before.time) / span, 0, 1);
+    const t = easeKeyframeProgress(linearT, before);
     object.position.set(
       THREE.MathUtils.lerp(before.position[0], after.position[0], t),
       THREE.MathUtils.lerp(before.position[1], after.position[1], t),
@@ -247,6 +280,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const physicsBodiesRef = useRef<Map<THREE.Object3D, RAPIER.RigidBody>>(new Map());
   const physicsFrameRef = useRef<number | null>(null);
   const [physicsActive, setPhysicsActive] = useState(false);
+  const [curveEditorOpen, setCurveEditorOpen] = useState(false);
+  const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fontRef = useRef<Font | null>(null);
   const [entries, setEntries] = useState<SceneEntry[]>([]);
@@ -762,6 +797,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       position: [object.position.x, object.position.y, object.position.z],
       quaternion: [object.quaternion.x, object.quaternion.y, object.quaternion.z, object.quaternion.w],
       scale: [object.scale.x, object.scale.y, object.scale.z],
+      easing: 'bezier',
+      bezier: [0.42, 0, 0.58, 1],
     };
     const previous = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
     const next = previous.filter((item) => Math.abs(item.time - currentTime) > 0.015);
@@ -770,6 +807,27 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     refreshScene();
     setStatus('Transform keyframe recorded at ' + currentTime.toFixed(2) + 's');
   }, [currentTime, refreshScene]);
+
+  const openCurveEditor = useCallback(() => {
+    const object = selectedRef.current;
+    if (!object) return;
+    const keys = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
+    const existing = keys.find((key) => key.easing === 'bezier' && key.bezier)?.bezier;
+    setCurvePoints(existing ? [...existing] as BezierPoints : [0.42, 0, 0.58, 1]);
+    setCurveEditorOpen(true);
+  }, []);
+
+  const applyCurveToSelectedKeys = useCallback(() => {
+    const object = selectedRef.current;
+    if (!object) return;
+    const keys = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
+    object.userData.transformKeys = keys.map((key, index) => index < keys.length - 1
+      ? { ...key, easing: 'bezier' as const, bezier: [...curvePoints] as BezierPoints }
+      : key);
+    setCurveEditorOpen(false);
+    refreshScene();
+    setStatus('Bezier curve applied to ' + Math.max(0, keys.length - 1) + ' animation segment(s)');
+  }, [curvePoints, refreshScene]);
 
   const setView = useCallback((view: 'perspective' | 'top' | 'front' | 'right') => {
     const camera = cameraRef.current;
@@ -1306,6 +1364,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       </div>
 
       <ProceduralGraphEditor isOpen={showProceduralGraph} onClose={() => setShowProceduralGraph(false)} onApply={applyProceduralGeometry} />
+      <BezierCurveEditor3D isOpen={curveEditorOpen} points={curvePoints} onChange={setCurvePoints} onApply={applyCurveToSelectedKeys} onClose={() => setCurveEditorOpen(false)} />
 
       <footer className="flex h-[116px] shrink-0 flex-col border-t border-[#263242] bg-[#0E151E]">
         <div className="flex items-center justify-between border-b border-[#253244] px-3 py-2">
@@ -1317,6 +1376,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" onClick={() => setCurrentTime(0)} className="rounded border border-[#34445A] px-2 py-1 text-[10px] text-[#B9C9DC] hover:bg-[#233247]">Start</button>
             <button type="button" onClick={() => setIsPlaying((value) => !value)} className="flex items-center gap-1 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1 text-[10px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]">{isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}{isPlaying ? 'Pause' : 'Play'}</button>
             <button type="button" onClick={recordKeyframe} disabled={!selectedId} className="flex items-center gap-1 rounded border border-[#4B536D] px-2.5 py-1 text-[10px] text-[#D6D9F3] hover:bg-[#282D45] disabled:opacity-40"><KeyRound className="h-3 w-3" />Record Keyframe</button>
+            <button type="button" onClick={openCurveEditor} disabled={!selectedId || keyframeCount < 2} className="flex items-center gap-1 rounded border border-[#4B536D] px-2.5 py-1 text-[10px] text-[#D6D9F3] hover:bg-[#282D45] disabled:opacity-40"><GitBranch className="h-3 w-3" />Bezier Graph</button>
           </div>
         </div>
         <div className="flex flex-1 items-center gap-3 px-3">
