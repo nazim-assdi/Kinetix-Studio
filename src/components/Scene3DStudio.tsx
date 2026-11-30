@@ -971,6 +971,15 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         </div>
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
+          <button type="button" onClick={() => { setSculptMode((enabled) => !enabled); transformRef.current?.detach(); previousSculptPointRef.current = null; }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
+          <button type="button" onClick={subdivideSelectedMesh} disabled={!selectedId} title="Add one subdivision level to selected mesh" className="rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D] disabled:opacity-40">Subdivide</button>
+          {sculptMode && <>
+            <select value={sculptBrushMode} onChange={(event) => setSculptBrushMode(event.target.value as SculptBrushMode)} className="max-w-[105px] rounded border border-[#5E4B35] bg-[#251D15] px-2 py-1.5 text-[10px] text-[#F4D8B2]">
+              <option value="inflate">Inflate</option><option value="deflate">Deflate</option><option value="smooth">Smooth</option><option value="flatten">Flatten</option><option value="grab">Grab</option>
+            </select>
+            <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Size <input aria-label="Sculpt brush size" type="range" min="0.05" max="2" step="0.05" value={sculptRadius} onChange={(event) => setSculptRadius(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
+            <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Strength <input aria-label="Sculpt brush strength" type="range" min="0.01" max="1" step="0.01" value={sculptStrength} onChange={(event) => setSculptStrength(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
+          </>}
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import Model</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
@@ -1053,7 +1062,22 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
 
           <div ref={mountRef} className="min-h-0 flex-1" onPointerDown={(event) => {
             pointerDownRef.current = { x: event.clientX, y: event.clientY };
+            if (sculptMode && event.button === 0) {
+              sculptDragRef.current = true;
+              previousSculptPointRef.current = null;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              applySculptAtPointer(event.clientX, event.clientY);
+            }
+          }} onPointerMove={(event) => {
+            if (sculptDragRef.current) applySculptAtPointer(event.clientX, event.clientY);
           }} onPointerUp={(event) => {
+            if (sculptDragRef.current) {
+              sculptDragRef.current = false;
+              previousSculptPointRef.current = null;
+              pointerDownRef.current = null;
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+              return;
+            }
             const start = pointerDownRef.current;
             pointerDownRef.current = null;
             if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
@@ -1072,6 +1096,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               if (root) selectObject(root);
             }
           }} />
+          {sculptMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A3D] bg-[#2A2118]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9B6]">Sculpt: {sculptBrushMode} · drag on the selected mesh · BVH accelerated</div>}
           {error && <div className="absolute bottom-3 left-3 right-3 z-20 rounded border border-[#8D4A4A] bg-[#381D22]/95 px-3 py-2 text-[11px] text-[#FFC5C5]">{error}</div>}
           {!error && <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-[#2D3B4C] bg-[#101925]/85 px-2.5 py-1.5 text-[10px] text-[#8DA1BA]">{status} · Drag orbit · Scroll zoom · Right-drag pan</div>}
         </section>
