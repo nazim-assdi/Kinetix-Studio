@@ -197,7 +197,7 @@ function downloadBlob(blob: Blob, filename: string): void {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1200);
 }
 
 interface Scene3DStudioProps {
@@ -224,6 +224,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const lastUiRef = useRef(0);
   const raycasterRef = useRef(new THREE.Raycaster());
   const pointerRef = useRef(new THREE.Vector2());
+  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fontRef = useRef<THREE.Font | null>(null);
   const [entries, setEntries] = useState<SceneEntry[]>([]);
@@ -548,7 +549,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       selectedRef.current = null;
       selectionHelperRef.current = null;
     };
-  }, [isOpen, background, shadows, refreshScene]);
+  }, [isOpen, refreshScene]);
 
   useEffect(() => {
     playingRef.current = isPlaying;
@@ -562,6 +563,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       refreshScene();
     }
   }, [currentTime, isPlaying, refreshScene]);
+
+  useEffect(() => {
+    if (sceneRef.current) sceneRef.current.background = new THREE.Color(background);
+  }, [background]);
+
+  useEffect(() => {
+    transformRef.current?.setSpace(spaceMode);
+  }, [spaceMode]);
 
   useEffect(() => {
     if (gridRef.current) gridRef.current.visible = showGrid;
@@ -908,8 +917,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" onClick={frameSelection} title="Frame selected object" className="rounded p-1.5 text-[#91A4BA] hover:bg-[#253446]"><Home className="h-3.5 w-3.5" /></button>
           </div>
 
-          <div ref={mountRef} className="min-h-0 flex-1" onPointerUp={(event) => {
-            if (event.button !== 0 || !rendererRef.current || !cameraRef.current || !sceneRef.current) return;
+          <div ref={mountRef} className="min-h-0 flex-1" onPointerDown={(event) => {
+            pointerDownRef.current = { x: event.clientX, y: event.clientY };
+          }} onPointerUp={(event) => {
+            const start = pointerDownRef.current;
+            pointerDownRef.current = null;
+            if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return;
+            if (transformRef.current?.dragging || event.button !== 0 || !rendererRef.current || !cameraRef.current || !sceneRef.current) return;
             const rect = event.currentTarget.getBoundingClientRect();
             pointerRef.current.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
             raycasterRef.current.setFromCamera(pointerRef.current, cameraRef.current);
