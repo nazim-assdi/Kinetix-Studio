@@ -1,4 +1,4 @@
-import type { HslSecondaryGrade, LumetriRgbCurves } from '../types/editor';
+import type { ColorWheelChannel, HslSecondaryGrade, LumetriRgbCurves, LumetriSecondaryCurves } from '../types/editor';
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -46,19 +46,119 @@ function hslToRgb(hue: number, saturation: number, lightness: number): [number, 
  * Hue is circular (0° and 360° are identical); luminance and saturation are
  * changed only where the selected hue range is strong.
  */
+function sampleFivePointCurve(values: number[] | undefined, position: number): number {
+  if (!values?.length) return 0;
+  const safe = Array.from({ length: 5 }, (_, index) => Number.isFinite(values[index]) ? values[index] : 0);
+  const normalized = clamp(position, 0, 1) * 4;
+  const index = Math.min(3, Math.floor(normalized));
+  const t = normalized - index;
+  return safe[index] + (safe[index + 1] - safe[index]) * t;
+}
+
+/** Hue, luma and saturation secondary curves. Each curve uses five evenly spaced control points. */
+export function applyLumetriSecondaryCurvesToPixels(
+  pixels: Uint8ClampedArray,
+  curves: LumetriSecondaryCurves
+): void {
+  const entries = [curves.hueVsSat, curves.hueVsHue, curves.hueVsLuma, curves.lumaVsSat, curves.satVsSat];
+  if (entries.every((values) => !values?.some((value) => Math.abs(value) > 0.01))) return;
+
+  for (let index = 0; index < pixels.length; index += 4) {
+    if (pixels[index + 3] === 0) continue;
+    let [hue, saturation, lightness] = rgbToHsl(
+      pixels[index] / 255,
+      pixels[index + 1] / 255,
+      pixels[index + 2] / 255
+    );
+    const huePosition = hue / 360;
+    const hueSat = sampleFivePointCurve(curves.hueVsSat, huePosition) / 100;
+    const hueHue = sampleFivePointCurve(curves.hueVsHue, huePosition);
+    const hueLuma = sampleFivePointCurve(curves.hueVsLuma, huePosition) / 100 * 0.3;
+    const lumaSat = sampleFivePointCurve(curves.lumaVsSat, lightness) / 100;
+    const satSat = sampleFivePointCurve(curves.satVsSat, saturation) / 100;
+    saturation = clamp(saturation * (1 + hueSat + lumaSat + satSat), 0, 1);
+    lightness = clamp(lightness + hueLuma, 0, 1);
+    const mapped = hslToRgb(hue + hueHue, saturation, lightness);
+    pixels[index] = clamp(Math.round(mapped[0]), 0, 255);
+    pixels[index + 1] = clamp(Math.round(mapped[1]), 0, 255);
+    pixels[index + 2] = clamp(Math.round(mapped[2]), 0, 255);
+  }
+}
+
+/** Creative faded-film and tonal tint wheels applied to rendered RGBA pixels. */
+export function applyLumetriCreativeToPixels(
+  pixels: Uint8ClampedArray,
+  fadedFilm: number,
+  shadowTint?: ColorWheelChannel,
+  highlightTint?: ColorWheelChannel
+): void {
+  const fade = clamp(fadedFilm, 0, 100) / 100;
+  const hasShadowTint = shadowTint && Math.hypot(shadowTint.r, shadowTint.g, shadowTint.b) > 0.001;
+  const hasHighlightTint = highlightTint && Math.hypot(highlightTint.r, highlightTint.g, highlightTint.b) > 0.001;
+  if (fade <= 0.001 && !hasShadowTint && !hasHighlightTint) return;
+
+  for (let index = 0; index < pixels.length; index += 4) {
+    if (pixels[index + 3] === 0) continue;
+    const red = pixels[index] / 255;
+    const green = pixels[index + 1] / 255;
+    const blue = pixels[index + 2] / 255;
+    const luma = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+    const shadowWeight = 1 - smoothstep(0.08, 0.68, luma);
+    const highlightWeight = smoothstep(0.38, 0.94, luma);
+    const channels = [red, green, blue];
+    if (fade > 0.001) {
+      for (let channel = 0; channel < 3; channel++) {
+        channels[channel] += (0.12 - channels[channel] * 0.12) * fade;
+      }
+    }
+    if (shadowTint) {
+      channels[0] += shadowTint.r * shadowWeight * 0.12;
+      channels[1] += shadowTint.g * shadowWeight * 0.12;
+      channels[2] += shadowTint.b * shadowWeight * 0.12;
+    }
+    if (highlightTint) {
+      channels[0] += highlightTint.r * highlightWeight * 0.12;
+      channels[1] += highlightTint.g * highlightWeight * 0.12;
+      channels[2] += highlightTint.b * highlightWeight * 0.12;
+    }
+    pixels[index] = clamp(Math.round(channels[0] * 255), 0, 255);
+    pixels[index + 1] = clamp(Math.round(channels[1] * 255), 0, 255);
+    pixels[index + 2] = clamp(Math.round(channels[2] * 255), 0, 255);
+  }
+}
+
+/**
+ * Applies a feathered HSL secondary key and its local correction in-place.
+ * H/S/L key ranges, denoise and blur refine the selection without affecting
+ * non-selected hues. Optional dimensions enable a localized unsharp pass.
+ */
 export function applyHslSecondaryToPixels(
   pixels: Uint8ClampedArray,
-  settings: HslSecondaryGrade
+  settings: HslSecondaryGrade,
+  width?: number,
+  height?: number
 ): void {
   if (!settings.enabled) return;
   const center = ((settings.hueCenter % 360) + 360) % 360;
   const halfWidth = clamp(settings.hueWidth, 5, 180) / 2;
-  const feather = Math.max(0.5, (clamp(settings.softness, 0, 100) / 100) * 40);
+  const feather = Math.max(0.5, (clamp(settings.softness, 0, 100) + clamp(settings.blur ?? 0, 0, 100) * 0.65) / 100 * 40);
   const hueShift = clamp(settings.hueShift, -180, 180);
   const saturationShift = clamp(settings.saturation, -100, 100) / 100;
   const luminanceShift = clamp(settings.luminance, -100, 100) / 100 * 0.35;
+  const saturationCenter = clamp(settings.saturationCenter ?? 50, 0, 100) / 100;
+  const saturationHalfWidth = clamp(settings.saturationWidth ?? 100, 1, 100) / 200;
+  const luminanceCenter = clamp(settings.luminanceCenter ?? 50, 0, 100) / 100;
+  const luminanceHalfWidth = clamp(settings.luminanceWidth ?? 100, 1, 100) / 200;
+  const denoise = clamp(settings.denoise ?? 0, 0, 100) / 100 * 0.22;
+  const contrast = clamp(settings.correctionContrast ?? 0, -100, 100) / 100;
+  const temp = clamp(settings.correctionTemp ?? 0, -100, 100) / 100 * 0.12;
+  const tint = clamp(settings.correctionTintShift ?? 0, -100, 100) / 100 * 0.12;
+  const correctionSat = clamp(settings.correctionSaturation ?? 0, -100, 100) / 100;
+  const wheel = settings.correctionTint ?? { r: 0, g: 0, b: 0, luma: 0 };
+  const weights = new Float32Array(pixels.length / 4);
+  const source = (settings.correctionSharpen ?? 0) > 0 ? new Uint8ClampedArray(pixels) : null;
 
-  for (let index = 0; index < pixels.length; index += 4) {
+  for (let index = 0, pixel = 0; index < pixels.length; index += 4, pixel++) {
     if (pixels[index + 3] === 0) continue;
     const [hue, saturation, lightness] = rgbToHsl(
       pixels[index] / 255,
@@ -67,16 +167,50 @@ export function applyHslSecondaryToPixels(
     );
     const rawDistance = Math.abs(hue - center);
     const distance = Math.min(rawDistance, 360 - rawDistance);
-    const weight = 1 - smoothstep(halfWidth, halfWidth + feather, distance);
-    if (weight <= 0.001) continue;
+    const hueWeight = 1 - smoothstep(halfWidth, halfWidth + feather, distance);
+    const satWeight = saturationHalfWidth >= 0.5
+      ? 1
+      : 1 - smoothstep(saturationHalfWidth, saturationHalfWidth + 0.16, Math.abs(saturation - saturationCenter));
+    const lumaWeight = luminanceHalfWidth >= 0.5
+      ? 1
+      : 1 - smoothstep(luminanceHalfWidth, luminanceHalfWidth + 0.16, Math.abs(lightness - luminanceCenter));
+    const weight = hueWeight * satWeight * lumaWeight;
+    if (weight <= denoise || weight <= 0.001) continue;
+    weights[pixel] = weight;
     const mapped = hslToRgb(
       hue + hueShift * weight,
-      saturation + saturationShift * weight * Math.max(0.25, 1 - saturationShift * 0.4),
+      saturation + (saturationShift + correctionSat) * weight * Math.max(0.25, 1 - saturationShift * 0.4),
       lightness + luminanceShift * weight
     );
-    pixels[index] = clamp(Math.round(mapped[0]), 0, 255);
-    pixels[index + 1] = clamp(Math.round(mapped[1]), 0, 255);
-    pixels[index + 2] = clamp(Math.round(mapped[2]), 0, 255);
+    const red = mapped[0] / 255;
+    const green = mapped[1] / 255;
+    const blue = mapped[2] / 255;
+    const corrected = [
+      (red - 0.5) * (1 + contrast * 0.8) + 0.5 + temp + wheel.r * 0.1 + wheel.luma * 0.001,
+      (green - 0.5) * (1 + contrast * 0.8) + 0.5 + tint * 0.45 + wheel.g * 0.1 + wheel.luma * 0.001,
+      (blue - 0.5) * (1 + contrast * 0.8) + 0.5 - temp + tint * 0.2 + wheel.b * 0.1 + wheel.luma * 0.001,
+    ];
+    pixels[index] = clamp(Math.round(corrected[0] * 255), 0, 255);
+    pixels[index + 1] = clamp(Math.round(corrected[1] * 255), 0, 255);
+    pixels[index + 2] = clamp(Math.round(corrected[2] * 255), 0, 255);
+  }
+
+  const sharpen = clamp(settings.correctionSharpen ?? 0, 0, 100) / 100;
+  if (source && sharpen > 0.001 && width && height && width * height === weights.length && width > 2 && height > 2) {
+    for (let y = 1; y < height - 1; y++) {
+      for (let x = 1; x < width - 1; x++) {
+        const pixel = y * width + x;
+        const weight = weights[pixel];
+        if (weight <= 0.001) continue;
+        const index = pixel * 4;
+        const neighbors = [index - width * 4, index + width * 4, index - 4, index + 4];
+        for (let channel = 0; channel < 3; channel++) {
+          const blur = neighbors.reduce((sum, neighbor) => sum + source![neighbor + channel], 0) / 4;
+          const sharpened = source![index + channel] + (source![index + channel] - blur) * sharpen * 1.15;
+          pixels[index + channel] = clamp(Math.round(pixels[index + channel] + (sharpened - pixels[index + channel]) * weight), 0, 255);
+        }
+      }
+    }
   }
 }
 
