@@ -29,6 +29,7 @@ import {
   LayoutGrid,
   Upload,
   FileText,
+  Cuboid,
 } from 'lucide-react';
 import { LeftDockTab, MediaKind, ShapeLayerProps, ToolMode, ViewLayoutMode, WorkspacePreset } from '../types/editor';
 
@@ -59,6 +60,7 @@ interface TopToolbarProps {
   onChangeLeftTab: (tab: LeftDockTab) => void;
   viewLayout: ViewLayoutMode;
   onChangeViewLayout: (layout: ViewLayoutMode) => void;
+  onOpen3DStudio: () => void;
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
@@ -88,6 +90,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onChangeLeftTab,
   viewLayout,
   onChangeViewLayout,
+  onOpen3DStudio,
 }) => {
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [selectedShapeType, setSelectedShapeType] = useState<ShapeLayerProps['shapeType']>('rect');
@@ -233,7 +236,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <div className="relative">
             <button type="button" onClick={() => setOpenMenu((m) => m === 'view' ? null : 'view')} aria-expanded={openMenu === 'view'} className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${openMenu === 'view' ? 'bg-[#303642] text-white' : 'text-[#C8CDD6] hover:bg-[#252932] hover:text-white'}`}>View</button>
             {openMenu === 'view' && (
-              <div role="menu" aria-label="View Menu" className="absolute left-0 top-full mt-1 w-48 rounded-md border border-[#303744] bg-[#181A1F] p-1 shadow-2xl z-[80]">
+              <div role="menu" aria-label="View Menu" className="absolute left-0 top-full mt-1 w-52 rounded-md border border-[#303744] bg-[#181A1F] p-1 shadow-2xl z-[80]">
+                <button type="button" role="menuitem" onClick={() => { onOpen3DStudio(); setOpenMenu(null); }} className="mb-1 flex w-full items-center gap-2 rounded border border-[#344A63] bg-[#1B2D42] px-2.5 py-2 text-left text-xs font-semibold text-[#DCEBFF] hover:bg-[#29425F]"><Cuboid className="h-3.5 w-3.5" />Open Kinetix 3D Studio</button>
+                <div className="mb-1 border-t border-[#2B303A]" />
                 {([
                   ['1-view', 'Single View', <Eye className="h-3.5 w-3.5" />],
                   ['2-views-h', 'Two Views Horizontal', <Columns2 className="h-3.5 w-3.5" />],
