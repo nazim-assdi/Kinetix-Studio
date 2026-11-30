@@ -1,4 +1,9 @@
-import type { ColorWheelChannel, HslSecondaryGrade, LumetriRgbCurves, LumetriSecondaryCurves } from '../types/editor';
+import type { ColorWheelChannel, ColorWheelGrade, HslSecondaryGrade, LumetriRgbCurves, LumetriSecondaryCurves } from '../types/editor';
+
+/** Returns a grade only while the Lumetri master switch is enabled. */
+export function resolveActiveColorGrade(grade?: ColorWheelGrade | null): ColorWheelGrade | null {
+  return grade?.enabled ? grade : null;
+}
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
