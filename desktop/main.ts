@@ -17,7 +17,22 @@ let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
 
-type RenderRequest = { width: number; height: number; fps: number; duration: number; projectName: string };
+const RENDER_QUALITY = {
+  compact: { preset: 'slow', crf: 22, audioBitrate: '160k' },
+  balanced: { preset: 'medium', crf: 20, audioBitrate: '192k' },
+  master: { preset: 'slow', crf: 16, audioBitrate: '256k' },
+  fast: { preset: 'veryfast', crf: 21, audioBitrate: '160k' },
+} as const;
+
+type RenderQualityId = keyof typeof RENDER_QUALITY;
+type RenderRequest = {
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  projectName: string;
+  quality?: RenderQualityId;
+};
 type RenderSession = {
   child: ReturnType<typeof spawn> | null;
   audioInput: Writable;
@@ -29,6 +44,7 @@ type RenderSession = {
   height: number;
   fps: number;
   duration: number;
+  quality: RenderQualityId;
   stderr: string;
   done: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | null;
 };
@@ -176,6 +192,7 @@ ipcMain.handle('kinetix:remove-gemini-key', async () => {
 
 function startFfmpegForSession(session: RenderSession): void {
   if (session.child) throw new Error('The FFmpeg encoder has already started.');
+  const quality = RENDER_QUALITY[session.quality];
   const args = [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-thread_queue_size', '512',
@@ -185,10 +202,10 @@ function startFfmpegForSession(session: RenderSession): void {
     '-thread_queue_size', '512',
     '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', session.audioPath,
     '-map', '0:v:0', '-map', '1:a:0',
-    '-c:v', 'libx264', '-preset', 'fast', '-crf', '18',
+    '-c:v', 'libx264', '-preset', quality.preset, '-crf', String(quality.crf),
     '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-tag:v', 'avc1',
     '-g', String(session.fps * 2), '-keyint_min', String(session.fps),
-    '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
+    '-c:a', 'aac', '-b:a', quality.audioBitrate, '-ar', '48000',
     '-af', 'apad', '-t', session.duration.toFixed(3),
     '-movflags', '+faststart', '-max_muxing_queue_size', '1024',
     session.outputPath,
@@ -236,6 +253,7 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   const outputPath = path.join(outputDirectory, fileName);
   const audioPath = path.join(outputDirectory, `.${renderId}.audio.f32le.tmp`);
   const audioInput = createWriteStream(audioPath, { flags: 'wx' });
+  const quality = request.quality && request.quality in RENDER_QUALITY ? request.quality : 'compact';
 
   const session: RenderSession = {
     child: null,
@@ -248,6 +266,7 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
     height,
     fps,
     duration,
+    quality,
     stderr: '',
     done: null,
   };
