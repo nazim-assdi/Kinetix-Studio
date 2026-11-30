@@ -1,0 +1,373 @@
+import * as THREE from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
+
+export type MaskPaintMode = 'add' | 'remove' | 'blur' | 'smudge';
+export type SculptMaskGenerator = 'cavity' | 'curvature' | 'ambient-occlusion' | 'topology' | 'normal' | 'noise';
+export type SculptMaskOperation = 'invert' | 'clear' | 'fill' | 'blur' | 'sharpen' | 'grow' | 'shrink';
+
+type GeometryWithBVH = THREE.BufferGeometry & { boundsTree?: MeshBVH };
+const MASK_ATTRIBUTE = 'kinetixMask';
+
+export function ensureSculptMask(geometry: THREE.BufferGeometry): THREE.BufferAttribute {
+  const existing = geometry.getAttribute(MASK_ATTRIBUTE);
+  if (existing && existing.count === geometry.getAttribute('position')?.count) {
+    return existing as THREE.BufferAttribute;
+  }
+  const count = geometry.getAttribute('position')?.count ?? 0;
+  const attribute = new THREE.Float32BufferAttribute(new Float32Array(count), 1);
+  geometry.setAttribute(MASK_ATTRIBUTE, attribute);
+  return attribute;
+}
+
+export function getSculptMaskValues(geometry: THREE.BufferGeometry): Float32Array {
+  const attribute = ensureSculptMask(geometry);
+  return Float32Array.from({ length: attribute.count }, (_, index) => attribute.getX(index));
+}
+
+export function paintSculptMaskBrush(
+  geometry: THREE.BufferGeometry,
+  options: {
+    center: THREE.Vector3;
+    radius: number;
+    strength: number;
+    mode?: MaskPaintMode;
+    backface?: boolean;
+    viewDirection?: THREE.Vector3;
+  }
+): number {
+  const position = geometry.getAttribute('position');
+  if (!position || position.count === 0) return 0;
+  const mask = ensureSculptMask(geometry);
+  const treeGeometry = geometry as GeometryWithBVH;
+  const tree = treeGeometry.boundsTree ?? new MeshBVH(geometry);
+  treeGeometry.boundsTree = tree;
+  const radius = Math.max(0.0001, options.radius);
+  const strength = THREE.MathUtils.clamp(options.strength, 0, 1);
+  const mode = options.mode ?? 'add';
+  const brushSphere = new THREE.Sphere(options.center, radius);
+  const index = geometry.index;
+  const normalAttribute = geometry.getAttribute('normal');
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const view = options.viewDirection?.clone().normalize() ?? new THREE.Vector3(0, 0, 1);
+  const seen = new Set<number>();
+  let touched = 0;
+
+  tree.shapecast({
+    intersectsBounds: (box) => box.intersectsSphere(brushSphere),
+    intersectsTriangle: (_triangle, triangleIndex) => {
+      const resolved = tree.resolveTriangleIndex(triangleIndex);
+      const offset = resolved * 3;
+      const ids = index
+        ? [index.getX(offset), index.getX(offset + 1), index.getX(offset + 2)]
+        : [offset, offset + 1, offset + 2];
+      a.fromBufferAttribute(position, ids[0]);
+      b.fromBufferAttribute(position, ids[1]);
+      c.fromBufferAttribute(position, ids[2]);
+      const faceNormal = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+      if (options.backface && faceNormal.dot(view) <= 0) return false;
+
+      for (const vertexIndex of ids) {
+        if (seen.has(vertexIndex)) continue;
+        seen.add(vertexIndex);
+        const vertex = new THREE.Vector3().fromBufferAttribute(position, vertexIndex);
+        const distance = vertex.distanceTo(options.center);
+        if (distance >= radius) continue;
+        const falloff = Math.pow(1 - distance / radius, 2);
+        const amount = strength * falloff;
+        const current = mask.getX(vertexIndex);
+        const neighborAverage = mode === 'blur' || mode === 'smudge'
+          ? averageNeighborMask(geometry, vertexIndex, mask)
+          : current;
+        let next = current;
+        if (mode === 'add') next = THREE.MathUtils.lerp(current, 1, amount);
+        else if (mode === 'remove') next = THREE.MathUtils.lerp(current, 0, amount);
+        else if (mode === 'blur') next = THREE.MathUtils.lerp(current, neighborAverage, amount);
+        else if (mode === 'smudge') next = THREE.MathUtils.lerp(current, neighborAverage, amount * 0.75);
+        if (Math.abs(next - current) > 1e-5) {
+          mask.setX(vertexIndex, THREE.MathUtils.clamp(next, 0, 1));
+          touched += 1;
+        }
+      }
+      return false;
+    },
+  });
+
+  if (touched) mask.needsUpdate = true;
+  return touched;
+}
+
+export function applyProjectedMaskShape(
+  geometry: THREE.BufferGeometry,
+  objectMatrixWorld: THREE.Matrix4,
+  camera: THREE.Camera,
+  viewport: { left: number; top: number; width: number; height: number },
+  points: Array<{ x: number; y: number }>,
+  options: { mode?: 'add' | 'remove'; backface?: boolean; lineHalfPlane?: boolean } = {}
+): number {
+  const position = geometry.getAttribute('position');
+  if (!position || position.count === 0 || points.length < 2 || viewport.width <= 0 || viewport.height <= 0) return 0;
+  const mask = ensureSculptMask(geometry);
+  const projected = new THREE.Vector3();
+  const world = new THREE.Vector3();
+  const normalAttr = geometry.getAttribute('normal');
+  const normalMatrix = new THREE.Matrix3().getNormalMatrix(objectMatrixWorld);
+  const cameraWorld = new THREE.Vector3();
+  camera.getWorldPosition(cameraWorld);
+  const mode = options.mode ?? 'add';
+  let touched = 0;
+  const polygon = points.map((point) => ({ x: point.x, y: point.y }));
+  const lineA = polygon[0], lineB = polygon[1];
+
+  for (let index = 0; index < position.count; index++) {
+    world.fromBufferAttribute(position, index).applyMatrix4(objectMatrixWorld);
+    projected.copy(world).project(camera);
+    if (projected.z < -1 || projected.z > 1) continue;
+    const screen = {
+      x: viewport.left + (projected.x + 1) * 0.5 * viewport.width,
+      y: viewport.top + (1 - projected.y) * 0.5 * viewport.height,
+    };
+    let inside = false;
+    if (options.lineHalfPlane) {
+      const side = (lineB.x - lineA.x) * (screen.y - lineA.y) - (lineB.y - lineA.y) * (screen.x - lineA.x);
+      inside = side >= 0;
+    } else {
+      inside = pointInPolygon(screen, polygon);
+    }
+    if (!inside) continue;
+
+    if (options.backface && normalAttr) {
+      const normal = new THREE.Vector3().fromBufferAttribute(normalAttr, index).applyMatrix3(normalMatrix).normalize();
+      const toCamera = cameraWorld.clone().sub(world).normalize();
+      if (normal.dot(toCamera) <= 0) continue;
+    }
+    const current = mask.getX(index);
+    const next = mode === 'remove' ? 0 : 1;
+    if (Math.abs(current - next) > 1e-5) {
+      mask.setX(index, next);
+      touched += 1;
+    }
+  }
+  if (touched) mask.needsUpdate = true;
+  return touched;
+}
+
+function pointInPolygon(point: { x: number; y: number }, polygon: Array<{ x: number; y: number }>): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const a = polygon[i], b = polygon[j];
+    const intersects = ((a.y > point.y) !== (b.y > point.y)) &&
+      (point.x < ((b.x - a.x) * (point.y - a.y)) / ((b.y - a.y) || 1e-9) + a.x);
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+export function applyFaceSetMask(geometry: THREE.BufferGeometry, faceIndex: number, wholeGroup = true): number {
+  const position = geometry.getAttribute('position');
+  if (!position || faceIndex < 0) return 0;
+  const mask = ensureSculptMask(geometry);
+  const index = geometry.index;
+  const group = wholeGroup
+    ? geometry.groups.find((entry) => faceIndex * 3 >= entry.start && faceIndex * 3 < entry.start + entry.count)
+    : undefined;
+  const start = group?.start ?? faceIndex * 3;
+  const end = group ? group.start + group.count : start + 3;
+  const touched = new Set<number>();
+  for (let offset = start; offset < end; offset++) {
+    const vertexIndex = index ? index.getX(offset) : offset;
+    if (vertexIndex >= 0 && vertexIndex < position.count) {
+      mask.setX(vertexIndex, 1);
+      touched.add(vertexIndex);
+    }
+  }
+  if (touched.size) mask.needsUpdate = true;
+  return touched.size;
+}
+
+export function generateProceduralSculptMask(
+  geometry: THREE.BufferGeometry,
+  generator: SculptMaskGenerator,
+  options: { threshold?: number; strength?: number; axis?: THREE.Vector3; scale?: number } = {}
+): number {
+  const position = geometry.getAttribute('position');
+  if (!position || position.count === 0) return 0;
+  const mask = ensureSculptMask(geometry);
+  const normals = geometry.getAttribute('normal');
+  if (!normals) geometry.computeVertexNormals();
+  const normalAttribute = geometry.getAttribute('normal');
+  const neighbors = buildVertexNeighbors(geometry, position.count);
+  const axis = options.axis?.clone().normalize() ?? new THREE.Vector3(0, 1, 0);
+  const threshold = THREE.MathUtils.clamp(options.threshold ?? 0.35, 0, 1);
+  const strength = THREE.MathUtils.clamp(options.strength ?? 1, 0, 1);
+  const scale = Math.max(0.001, options.scale ?? 4);
+  const averageNormal = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+  const vertex = new THREE.Vector3();
+  let touched = 0;
+
+  for (let index = 0; index < position.count; index++) {
+    normal.fromBufferAttribute(normalAttribute, index).normalize();
+    let value = 0;
+    const adjacent = neighbors[index];
+    if (generator === 'normal') {
+      value = THREE.MathUtils.clamp((normal.dot(axis) - threshold) / Math.max(0.001, 1 - threshold), 0, 1);
+    } else if (generator === 'noise') {
+      vertex.fromBufferAttribute(position, index);
+      const noise = Math.sin(vertex.x * 12.9898 * scale + vertex.y * 78.233 + vertex.z * 37.719) * 43758.5453;
+      value = (noise - Math.floor(noise));
+      value = value >= threshold ? 1 : 0;
+    } else if (generator === 'topology') {
+      const valence = adjacent.length;
+      value = valence <= 4 || valence >= 8 ? 1 : 0;
+    } else {
+      averageNormal.set(0, 0, 0);
+      for (const neighbor of adjacent) averageNormal.add(new THREE.Vector3().fromBufferAttribute(normalAttribute, neighbor).normalize());
+      if (adjacent.length) averageNormal.multiplyScalar(1 / adjacent.length).normalize();
+      const curvature = adjacent.length ? THREE.MathUtils.clamp((1 - normal.dot(averageNormal)) * 2.5, 0, 1) : 0;
+      if (generator === 'curvature') value = curvature;
+      else if (generator === 'cavity') value = curvature;
+      else if (generator === 'ambient-occlusion') {
+        // Fast geometry-only AO approximation: concavity + downward-facing bias, not a ray-traced AO bake.
+        value = THREE.MathUtils.clamp(curvature * 0.72 + Math.max(0, -normal.dot(axis)) * 0.28, 0, 1);
+      }
+    }
+    value = value >= threshold ? 1 : value;
+    const next = THREE.MathUtils.lerp(mask.getX(index), value, strength);
+    if (Math.abs(next - mask.getX(index)) > 1e-5) {
+      mask.setX(index, next);
+      touched += 1;
+    }
+  }
+  if (touched) mask.needsUpdate = true;
+  return touched;
+}
+
+export function applyBitmapSculptMask(
+  geometry: THREE.BufferGeometry,
+  width: number,
+  height: number,
+  rgba: Uint8ClampedArray,
+  invert = false
+): number {
+  const position = geometry.getAttribute('position');
+  const uv = geometry.getAttribute('uv');
+  if (!position || !uv || width <= 0 || height <= 0 || rgba.length < width * height * 4) return 0;
+  const mask = ensureSculptMask(geometry);
+  let touched = 0;
+  for (let index = 0; index < position.count; index++) {
+    const u = THREE.MathUtils.clamp(uv.getX(index), 0, 0.999999);
+    const v = THREE.MathUtils.clamp(1 - uv.getY(index), 0, 0.999999);
+    const x = Math.floor(u * width), y = Math.floor(v * height);
+    const offset = (y * width + x) * 4;
+    const luminance = (rgba[offset] * 0.2126 + rgba[offset + 1] * 0.7152 + rgba[offset + 2] * 0.0722) / 255;
+    const next = invert ? 1 - luminance : luminance;
+    if (Math.abs(mask.getX(index) - next) > 1e-5) {
+      mask.setX(index, next);
+      touched += 1;
+    }
+  }
+  if (touched) mask.needsUpdate = true;
+  return touched;
+}
+
+export function applyColorIdSculptMask(
+  geometry: THREE.BufferGeometry,
+  target: THREE.Color,
+  tolerance = 0.12
+): number {
+  const position = geometry.getAttribute('position');
+  const color = geometry.getAttribute('color');
+  if (!position || !color || color.itemSize < 3) return 0;
+  const mask = ensureSculptMask(geometry);
+  const threshold = THREE.MathUtils.clamp(tolerance, 0.001, 1.5);
+  let touched = 0;
+  const sample = new THREE.Color();
+  for (let index = 0; index < position.count; index++) {
+    sample.setRGB(color.getX(index), color.getY(index), color.getZ(index));
+    const next = sample.distanceTo(target) <= threshold ? 1 : 0;
+    if (mask.getX(index) !== next) {
+      mask.setX(index, next);
+      touched += 1;
+    }
+  }
+  if (touched) mask.needsUpdate = true;
+  return touched;
+}
+
+export function processSculptMask(
+  geometry: THREE.BufferGeometry,
+  operation: SculptMaskOperation,
+  strength = 1
+): number {
+  const position = geometry.getAttribute('position');
+  if (!position || position.count === 0) return 0;
+  const mask = ensureSculptMask(geometry);
+  const amount = THREE.MathUtils.clamp(strength, 0, 1);
+  if (operation === 'clear' || operation === 'fill') {
+    const value = operation === 'fill' ? 1 : 0;
+    let changed = 0;
+    for (let index = 0; index < mask.count; index++) {
+      if (Math.abs(mask.getX(index) - value) > 1e-5) changed += 1;
+      mask.setX(index, value);
+    }
+    mask.needsUpdate = true;
+    return changed;
+  }
+  if (operation === 'invert') {
+    for (let index = 0; index < mask.count; index++) mask.setX(index, 1 - mask.getX(index));
+    mask.needsUpdate = true;
+    return mask.count;
+  }
+
+  const neighbors = buildVertexNeighbors(geometry, position.count);
+  const source = Float32Array.from({ length: mask.count }, (_, index) => mask.getX(index));
+  let changed = 0;
+  for (let index = 0; index < mask.count; index++) {
+    const current = source[index];
+    const adjacent = neighbors[index];
+    let next = current;
+    if (operation === 'blur') {
+      if (adjacent.length) {
+        const average = adjacent.reduce((sum, neighbor) => sum + source[neighbor], 0) / adjacent.length;
+        next = THREE.MathUtils.lerp(current, average, amount);
+      }
+    } else if (operation === 'sharpen') {
+      const delta = current - 0.5;
+      next = THREE.MathUtils.clamp(0.5 + delta * (1 + amount * 3), 0, 1);
+    } else if (operation === 'grow') {
+      const maxNeighbor = adjacent.reduce((max, neighbor) => Math.max(max, source[neighbor]), current);
+      next = THREE.MathUtils.lerp(current, maxNeighbor, amount);
+    } else if (operation === 'shrink') {
+      const minNeighbor = adjacent.reduce((min, neighbor) => Math.min(min, source[neighbor]), current);
+      next = THREE.MathUtils.lerp(current, minNeighbor, amount);
+    }
+    if (Math.abs(next - current) > 1e-5) changed += 1;
+    mask.setX(index, next);
+  }
+  if (changed) mask.needsUpdate = true;
+  return changed;
+}
+
+function averageNeighborMask(geometry: THREE.BufferGeometry, vertexIndex: number, mask: THREE.BufferAttribute): number {
+  const neighbors = buildVertexNeighbors(geometry, geometry.getAttribute('position')?.count ?? 0)[vertexIndex] ?? [];
+  if (!neighbors.length) return mask.getX(vertexIndex);
+  let total = 0;
+  for (const neighbor of neighbors) total += mask.getX(neighbor);
+  return total / neighbors.length;
+}
+
+function buildVertexNeighbors(geometry: THREE.BufferGeometry, vertexCount: number): number[][] {
+  const links = Array.from({ length: vertexCount }, () => new Set<number>());
+  const index = geometry.index;
+  const count = index ? index.count : vertexCount;
+  for (let offset = 0; offset + 2 < count; offset += 3) {
+    const a = index ? index.getX(offset) : offset;
+    const b = index ? index.getX(offset + 1) : offset + 1;
+    const c = index ? index.getX(offset + 2) : offset + 2;
+    if (a >= vertexCount || b >= vertexCount || c >= vertexCount) continue;
+    links[a].add(b); links[a].add(c);
+    links[b].add(a); links[b].add(c);
+    links[c].add(a); links[c].add(b);
+  }
+  return links.map((set) => Array.from(set));
+}
