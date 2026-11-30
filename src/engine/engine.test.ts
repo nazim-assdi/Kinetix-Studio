@@ -21,6 +21,7 @@ import {
   evaluateClipTransform,
   moveKeyframe,
   upsertKeyframe,
+  upsertAutoKeyframe,
   togglePropertyKeyframing,
   solveCubicBezier,
   getClipLocalTime,
@@ -398,6 +399,36 @@ test('togglePropertyKeyframing seeds and freezes keyframes cleanly', () => {
   clip = togglePropertyKeyframing(clip, 'x', 2.0);
   assert.equal(clip.keyframes.x, undefined);
   assert.equal(clip.transform.x, 180);
+});
+
+test('auto-keyframing preserves the base value and interpolates monitor edits', () => {
+  const original = makeClip({
+    transform: { x: 20, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  let clip = upsertAutoKeyframe(original, 'x', 2, 80);
+  assert.equal(clip.keyframes.x?.length, 2);
+  assert.equal(clip.keyframes.x?.[0].time, 0);
+  assert.equal(clip.keyframes.x?.[0].value, 20);
+  assert.equal(clip.keyframes.x?.[1].time, 2);
+  assert.equal(clip.keyframes.x?.[1].value, 80);
+  assert.equal(evaluateClipTransform(clip, clip.start + 1).x, 50);
+  clip = upsertAutoKeyframe(clip, 'x', 3, 110);
+  assert.equal(clip.keyframes.x?.length, 3);
+  assert.equal(evaluateClipTransform(clip, clip.start + 2.5).x, 95);
+});
+
+test('mask edits start auto-keyframing and keep the original mask as the baseline', () => {
+  const initialMask = {
+    enabled: true, shape: 'rect' as const, x: 10, y: 20,
+    width: 60, height: 50, feather: 4, inverted: false, opacity: 100,
+  };
+  const original = makeClip({ mask: initialMask });
+  const edited = updateMaskAtTime(original, { ...initialMask, x: 70 }, original.start + 2);
+  assert.equal(edited.keyframes.maskX?.length, 2);
+  assert.equal(edited.keyframes.maskX?.[0].value, 10);
+  assert.equal(edited.keyframes.maskX?.[1].value, 70);
+  assert.equal(evaluateClipMask(edited, original.start + 1)?.x, 40);
+  assert.equal(edited.mask?.x, 10);
 });
 
 test('adjacent-frame keyframes are preserved and shape dimensions can be animated', () => {
