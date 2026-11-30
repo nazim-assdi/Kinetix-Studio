@@ -28,7 +28,14 @@ import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
-import { applyHslSecondaryToPixels, applyLumetriRgbCurvesToPixels, applyLumetriSharpenToPixels } from '../engine/lumetri';
+import {
+  applyHslSecondaryToPixels,
+  applyLumetriBuiltInLookToPixels,
+  applyLumetriCreativeToPixels,
+  applyLumetriRgbCurvesToPixels,
+  applyLumetriSecondaryCurvesToPixels,
+  applyLumetriSharpenToPixels,
+} from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 
 export interface MediaCache {
@@ -551,7 +558,7 @@ function buildFilterString(
       dehaze * 0.62 +
       (colorGrade.curveMidtones ?? 0) * 0.45;
     const exposureMultiplier = Math.pow(2, Math.max(-5, Math.min(5, colorGrade.exposureStops ?? 0)));
-    const saturation = Math.max(0, Math.min(300, colorGrade.saturation + (colorGrade.vibrance ?? 0) * 0.55 + (colorGrade.colorBoost ?? 0) * 0.35 + dehaze * 0.12));
+    const saturation = Math.max(0, Math.min(300, (colorGrade.saturation + (colorGrade.vibrance ?? 0) * 0.55 + (colorGrade.colorBoost ?? 0) * 0.35 + dehaze * 0.12) * ((colorGrade.creativeSaturation ?? 100) / 100)));
     const tempShift = (colorGrade.temp ?? 0) * 0.035;
     const tintShift = (colorGrade.tint ?? 0) * -0.025;
     const pivot = Math.max(0.1, Math.min(0.9, colorGrade.pivot ?? 0.5));
@@ -2764,6 +2771,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderCtx.shadowColor = 'transparent';
     renderCtx.filter = 'none';
 
+    if (clip.colorGrade?.inputLutData) {
+      // Camera/input transform is applied before the creative grade controls.
+      applyCubeLutToCanvas(renderCtx.canvas, clip.colorGrade.inputLutData);
+    }
     if (clip.colorGrade?.enabled) {
       applyDaVinciToneOverlay(renderCtx, clip.colorGrade, baseW, baseH);
     }
@@ -2773,8 +2784,13 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       applyCubeLutToCanvas(renderCtx.canvas, clip.colorGrade.lutData);
     }
 
+    if (clip.colorGrade?.lookLutData) {
+      applyCubeLutToCanvas(renderCtx.canvas, clip.colorGrade.lookLutData, clip.colorGrade.lookIntensity ?? 100);
+    }
+
     const hslSecondary = clip.colorGrade?.hslSecondary;
     const rgbCurves = clip.colorGrade?.rgbCurves;
+    const secondaryCurves = clip.colorGrade?.lumetriCurves;
     const curveValues = rgbCurves ? [
       rgbCurves.master.shadows, rgbCurves.master.midtones, rgbCurves.master.highlights,
       rgbCurves.red.shadows, rgbCurves.red.midtones, rgbCurves.red.highlights,
@@ -2782,13 +2798,25 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       rgbCurves.blue.shadows, rgbCurves.blue.midtones, rgbCurves.blue.highlights,
     ] : [];
     const hasRgbCurves = curveValues.some((value) => Math.abs(value) > 0.01);
+    const hasSecondaryCurves = Boolean(secondaryCurves && Object.values(secondaryCurves).some((values) => values.some((value) => Math.abs(value) > 0.01)));
     const sharpenAmount = clip.colorGrade?.sharpenAmount ?? 0;
-    if (hslSecondary?.enabled || hasRgbCurves || sharpenAmount > 0.1) {
-      // The pixel buffer is read once for curves, HSL secondary and sharpening.
+    const fadedFilm = clip.colorGrade?.fadedFilm ?? 0;
+    const hasCreativeTint = Math.hypot(
+      clip.colorGrade?.shadowTint?.r ?? 0, clip.colorGrade?.shadowTint?.g ?? 0, clip.colorGrade?.shadowTint?.b ?? 0,
+      clip.colorGrade?.highlightTint?.r ?? 0, clip.colorGrade?.highlightTint?.g ?? 0, clip.colorGrade?.highlightTint?.b ?? 0
+    ) > 0.001;
+    const hasCreativeLook = Boolean(clip.colorGrade?.look && clip.colorGrade.look !== 'None' && (clip.colorGrade.lookIntensity ?? 100) > 0);
+    if (hslSecondary?.enabled || hasRgbCurves || hasSecondaryCurves || sharpenAmount > 0.1 || fadedFilm > 0.1 || hasCreativeTint || hasCreativeLook) {
+      // Read pixels once for six curve families, HSL secondary, creative look and detail passes.
       const image = renderCtx.getImageData(0, 0, renderCtx.canvas.width, renderCtx.canvas.height);
       if (rgbCurves && hasRgbCurves) applyLumetriRgbCurvesToPixels(image.data, rgbCurves);
-      if (hslSecondary?.enabled) applyHslSecondaryToPixels(image.data, hslSecondary);
+      if (secondaryCurves && hasSecondaryCurves) applyLumetriSecondaryCurvesToPixels(image.data, secondaryCurves);
+      if (hslSecondary?.enabled) applyHslSecondaryToPixels(image.data, hslSecondary, image.width, image.height);
       if (sharpenAmount > 0.1) applyLumetriSharpenToPixels(image.data, image.width, image.height, sharpenAmount);
+      if (fadedFilm > 0.1 || hasCreativeTint) {
+        applyLumetriCreativeToPixels(image.data, fadedFilm, clip.colorGrade?.shadowTint, clip.colorGrade?.highlightTint);
+      }
+      if (hasCreativeLook) applyLumetriBuiltInLookToPixels(image.data, clip.colorGrade?.look ?? 'None', clip.colorGrade?.lookIntensity ?? 100);
       renderCtx.putImageData(image, 0, 0);
     }
 
