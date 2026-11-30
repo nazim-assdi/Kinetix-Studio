@@ -1273,7 +1273,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       center: hit.point,
       radius: maskRadius / Math.max(0.001, selected.getWorldScale(new THREE.Vector3()).length() / Math.sqrt(3)),
       strength: maskStrength,
-      mode: maskPaintMode,
+      mode: maskTool === 'blur' ? 'blur' : maskTool === 'smudge' ? 'smudge' : maskPaintMode,
       backface: maskBackface,
       viewDirection,
     });
@@ -1282,7 +1282,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       setMaskVertexCount(count);
       setStatus('Mask painted · ' + touched.toLocaleString() + ' vertices · ' + count.toLocaleString() + ' masked');
     }
-  }, [maskBackface, maskPaintMode, maskRadius, maskStrength]);
+  }, [maskBackface, maskPaintMode, maskRadius, maskStrength, maskTool]);
 
   const applyMaskShapeFromPointer = useCallback((start: { x: number; y: number }, end: { x: number; y: number }, path: Array<{ x: number; y: number }>) => {
     const mount = mountRef.current;
@@ -1707,8 +1707,6 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                   maskDragRef.current = true;
                   maskShapeStartRef.current = null;
                   event.currentTarget.setPointerCapture(event.pointerId);
-                  if (maskTool === 'blur') setMaskPaintMode('blur');
-                  if (maskTool === 'smudge') setMaskPaintMode('smudge');
                   applyMaskBrushAtPointer(event.clientX, event.clientY);
                 } else {
                   maskShapeStartRef.current = { x: event.clientX, y: event.clientY };
