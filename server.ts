@@ -82,6 +82,7 @@ app.post('/api/ai-edit', requireAiAccessKey, rateLimitAiRequests, async (req, re
       prompt?: string;
       context?: {
         playheadTime?: number;
+        selectedClipId?: string | null;
         selectedClipName?: string | null;
         selectedClipKind?: string | null;
         clipCount?: number;
@@ -132,7 +133,7 @@ Available presetIds: elastic_pop_in, smooth_slide_in, flip_3d_in, kinetic_scale_
 Keep edits narrowly scoped to the user's request. Return 1-12 actions, including one action per keyframe point. Do not claim that person-aware rotoscoping, generative object removal, audio transcription or proprietary third-party plug-in binaries are available unless an existing action explicitly supports them. For requests that need unavailable AI media operations, explain the limitation in summary and return only supported actions. Positions should usually be -400..400, scale 50..200, rotation -180..180, mask x/y -100..100, mask width/height 1..100, exposure -5..5, contrast 50..180, saturation 0..200. Keep the summary concise.`;
 
     const userMessage = `User request: ${JSON.stringify(prompt.trim())}
-Timeline context: playhead=${context?.playheadTime ?? 0}s, selectedClip=${context?.selectedClipName ?? 'none'} (${context?.selectedClipKind ?? 'none'}), totalClips=${context?.clipCount ?? 0}, compDuration=${context?.duration ?? 14}s.
+Timeline context: playhead=${context?.playheadTime ?? 0}s, selectedClipId=${context?.selectedClipId ?? 'none'}, selectedClip=${context?.selectedClipName ?? 'none'} (${context?.selectedClipKind ?? 'none'}), totalClips=${context?.clipCount ?? 0}, compDuration=${context?.duration ?? 14}s.
 Available layers (target by exact id where possible): ${JSON.stringify(context?.layers ?? [])}`;
 
     const response = await ai.models.generateContent({
