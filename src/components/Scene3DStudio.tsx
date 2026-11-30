@@ -1,0 +1,1021 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { FontLoader } from 'three/addons/loaders/FontLoader.js';
+import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+import {
+  Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
+  Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
+  Rotate3D, Scaling, Play, Pause, KeyRound, Home, RefreshCw, Save, FolderOpen,
+  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2,
+} from 'lucide-react';
+
+type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
+type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model';
+type TransformKey = {
+  time: number;
+  position: [number, number, number];
+  quaternion: [number, number, number, number];
+  scale: [number, number, number];
+};
+type SceneEntry = { id: string; name: string; kind: SceneKind; visible: boolean; depth: number };
+type InspectorSnapshot = {
+  id: string;
+  name: string;
+  kind: SceneKind;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  scale: [number, number, number];
+  color: string;
+  roughness: number;
+  metalness: number;
+  clearcoat: number;
+  opacity: number;
+  emissive: string;
+  intensity: number;
+  geometryKind: MeshKind | null;
+  geometry: { width: number; height: number; depth: number; radius: number; segments: number };
+};
+type MeshGeometryParams = { width: number; height: number; depth: number; radius: number; segments: number };
+
+const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1.5, radius: 0.72, segments: 48 };
+const KIND_LABELS: Record<SceneKind, string> = {
+  mesh: 'Mesh', text: '3D Text', group: 'Group', light: 'Light', camera: 'Camera', model: 'Imported Model',
+};
+
+function createId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : 'k3d-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+}
+
+function createGeometry(kind: MeshKind, p: MeshGeometryParams): THREE.BufferGeometry {
+  const w = Math.max(0.05, p.width);
+  const h = Math.max(0.05, p.height);
+  const d = Math.max(0.05, p.depth);
+  const r = Math.max(0.025, p.radius);
+  const segments = Math.max(8, Math.min(128, Math.round(p.segments)));
+  switch (kind) {
+    case 'sphere': return new THREE.SphereGeometry(r, segments, Math.max(8, Math.round(segments / 2)));
+    case 'cylinder': return new THREE.CylinderGeometry(r, r, h, segments, 1);
+    case 'cone': return new THREE.ConeGeometry(r, h, segments, 1);
+    case 'torus': return new THREE.TorusGeometry(r, Math.max(0.025, r * 0.25), 16, segments);
+    case 'plane': return new THREE.PlaneGeometry(w, h, Math.min(64, segments), Math.min(64, segments));
+    case 'torus-knot': return new THREE.TorusKnotGeometry(r, r * 0.22, segments * 4, 12, 2, 3);
+    case 'capsule': return new THREE.CapsuleGeometry(r * 0.65, h, 8, segments);
+    case 'dodecahedron': return new THREE.DodecahedronGeometry(r, 0);
+    case 'icosahedron': return new THREE.IcosahedronGeometry(r, 0);
+    case 'octahedron': return new THREE.OctahedronGeometry(r, 0);
+    default: return new THREE.BoxGeometry(w, h, d, 1, 1, 1);
+  }
+}
+
+function getEditableMaterial(object: THREE.Object3D): THREE.Material | null {
+  let found: THREE.Material | null = null;
+  object.traverse((node) => {
+    if (found || !(node as THREE.Mesh).isMesh) return;
+    const material = (node as THREE.Mesh).material;
+    found = Array.isArray(material) ? material[0] ?? null : material;
+  });
+  return found;
+}
+
+function readSnapshot(object: THREE.Object3D): InspectorSnapshot {
+  const material = getEditableMaterial(object);
+  const physical = material as THREE.MeshPhysicalMaterial | null;
+  const light = object as THREE.Light;
+  const params = (object.userData.geometryParams ?? DEFAULT_GEOMETRY) as MeshGeometryParams;
+  return {
+    id: object.userData.kinetixId as string,
+    name: object.name,
+    kind: object.userData.kinetixKind as SceneKind,
+    position: [object.position.x, object.position.y, object.position.z],
+    rotation: [THREE.MathUtils.radToDeg(object.rotation.x), THREE.MathUtils.radToDeg(object.rotation.y), THREE.MathUtils.radToDeg(object.rotation.z)],
+    scale: [object.scale.x, object.scale.y, object.scale.z],
+    color: physical?.color?.getHexString ? '#' + physical.color.getHexString() : (light.color?.getHexString ? '#' + light.color.getHexString() : '#d7e2f0'),
+    roughness: typeof physical?.roughness === 'number' ? physical.roughness : 0.55,
+    metalness: typeof physical?.metalness === 'number' ? physical.metalness : 0,
+    clearcoat: typeof physical?.clearcoat === 'number' ? physical.clearcoat : 0,
+    opacity: typeof physical?.opacity === 'number' ? physical.opacity : 1,
+    emissive: physical?.emissive?.getHexString ? '#' + physical.emissive.getHexString() : '#000000',
+    intensity: typeof light.intensity === 'number' ? light.intensity : 1,
+    geometryKind: (object.userData.geometryKind as MeshKind | undefined) ?? null,
+    geometry: { ...DEFAULT_GEOMETRY, ...params },
+  };
+}
+
+function collectSceneEntries(scene: THREE.Scene): SceneEntry[] {
+  const entries: SceneEntry[] = [];
+  scene.traverse((object) => {
+    if (!object.userData.kinetixObject) return;
+    let depth = 0;
+    let parent = object.parent;
+    while (parent && parent !== scene) {
+      depth += 1;
+      parent = parent.parent;
+    }
+    entries.push({
+      id: String(object.userData.kinetixId),
+      name: object.name || 'Object',
+      kind: object.userData.kinetixKind as SceneKind,
+      visible: object.visible,
+      depth,
+    });
+  });
+  return entries;
+}
+
+function applyKeyframes(scene: THREE.Scene, time: number): void {
+  scene.traverse((object) => {
+    const keys = object.userData.transformKeys as TransformKey[] | undefined;
+    if (!keys?.length) return;
+    const sorted = [...keys].sort((a, b) => a.time - b.time);
+    let before = sorted[0];
+    let after = sorted[sorted.length - 1];
+    for (let i = 0; i < sorted.length - 1; i++) {
+      if (time >= sorted[i].time && time <= sorted[i + 1].time) {
+        before = sorted[i];
+        after = sorted[i + 1];
+        break;
+      }
+      if (time < sorted[0].time) after = sorted[0];
+      if (time > sorted[sorted.length - 1].time) before = sorted[sorted.length - 1];
+    }
+    const span = Math.max(0.000001, after.time - before.time);
+    const t = THREE.MathUtils.clamp((time - before.time) / span, 0, 1);
+    object.position.set(
+      THREE.MathUtils.lerp(before.position[0], after.position[0], t),
+      THREE.MathUtils.lerp(before.position[1], after.position[1], t),
+      THREE.MathUtils.lerp(before.position[2], after.position[2], t)
+    );
+    const q1 = new THREE.Quaternion(...before.quaternion);
+    const q2 = new THREE.Quaternion(...after.quaternion);
+    object.quaternion.copy(q1).slerp(q2, t);
+    object.scale.set(
+      THREE.MathUtils.lerp(before.scale[0], after.scale[0], t),
+      THREE.MathUtils.lerp(before.scale[1], after.scale[1], t),
+      THREE.MathUtils.lerp(before.scale[2], after.scale[2], t)
+    );
+  });
+}
+
+function buildAnimationClips(scene: THREE.Scene): THREE.AnimationClip[] {
+  const tracks: THREE.KeyframeTrack[] = [];
+  let duration = 0;
+  scene.traverse((object) => {
+    const keys = object.userData.transformKeys as TransformKey[] | undefined;
+    if (!keys || keys.length < 2) return;
+    const sorted = [...keys].sort((a, b) => a.time - b.time);
+    const times = sorted.map((key) => key.time);
+    duration = Math.max(duration, times[times.length - 1] ?? 0);
+    const positions = sorted.flatMap((key) => key.position);
+    const rotations = sorted.flatMap((key) => key.quaternion);
+    const scales = sorted.flatMap((key) => key.scale);
+    tracks.push(new THREE.VectorKeyframeTrack(object.name + '.position', times, positions));
+    tracks.push(new THREE.QuaternionKeyframeTrack(object.name + '.quaternion', times, rotations));
+    tracks.push(new THREE.VectorKeyframeTrack(object.name + '.scale', times, scales));
+  });
+  return tracks.length ? [new THREE.AnimationClip('Kinetix Scene Animation', Math.max(0.1, duration), tracks)] : [];
+}
+
+function disposeObject(object: THREE.Object3D): void {
+  object.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (mesh.geometry) mesh.geometry.dispose();
+    const material = mesh.material;
+    if (Array.isArray(material)) material.forEach((item) => item.dispose());
+    else if (material) material.dispose();
+  });
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+interface Scene3DStudioProps {
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose }) => {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const helperSceneRef = useRef<THREE.Scene | null>(null);
+  const gizmoSceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const orbitRef = useRef<OrbitControls | null>(null);
+  const transformRef = useRef<TransformControls | null>(null);
+  const selectedRef = useRef<THREE.Object3D | null>(null);
+  const gridRef = useRef<THREE.GridHelper | null>(null);
+  const axesRef = useRef<THREE.AxesHelper | null>(null);
+  const selectionHelperRef = useRef<THREE.BoxHelper | null>(null);
+  const playingRef = useRef(false);
+  const timeRef = useRef(0);
+  const lastFrameRef = useRef(0);
+  const lastUiRef = useRef(0);
+  const raycasterRef = useRef(new THREE.Raycaster());
+  const pointerRef = useRef(new THREE.Vector2());
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fontRef = useRef<THREE.Font | null>(null);
+  const [entries, setEntries] = useState<SceneEntry[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('Ready');
+  const [toolMode, setToolMode] = useState<'select' | 'translate' | 'rotate' | 'scale'>('select');
+  const [spaceMode, setSpaceMode] = useState<'local' | 'world'>('local');
+  const [showGrid, setShowGrid] = useState(true);
+  const [showAxes, setShowAxes] = useState(true);
+  const [wireframe, setWireframe] = useState(false);
+  const [shadows, setShadows] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [keyframeCount, setKeyframeCount] = useState(0);
+  const [background, setBackground] = useState('#101722');
+  const [showAddMenu, setShowAddMenu] = useState(false);
+
+  const refreshScene = useCallback(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    setEntries(collectSceneEntries(scene));
+    const selected = selectedRef.current;
+    if (selected) setInspector(readSnapshot(selected));
+    else setInspector(null);
+    if (selected) {
+      const keys = selected.userData.transformKeys as TransformKey[] | undefined;
+      setKeyframeCount(keys?.length ?? 0);
+    } else setKeyframeCount(0);
+  }, []);
+
+  const selectObject = useCallback((object: THREE.Object3D | null) => {
+    selectedRef.current = object;
+    setSelectedId(object ? String(object.userData.kinetixId) : null);
+    const transform = transformRef.current;
+    if (transform) {
+      if (object) transform.attach(object);
+      else transform.detach();
+    }
+    const helperScene = gizmoSceneRef.current;
+    if (helperScene && selectionHelperRef.current) {
+      helperScene.remove(selectionHelperRef.current);
+      selectionHelperRef.current.dispose();
+      selectionHelperRef.current = null;
+    }
+    if (object && helperScene && !(object as THREE.Light).isLight && !(object as THREE.Camera).isCamera) {
+      const helper = new THREE.BoxHelper(object, 0x72a9ff);
+      selectionHelperRef.current = helper;
+      helperScene.add(helper);
+    }
+    refreshScene();
+  }, [refreshScene]);
+
+  const findById = useCallback((id: string): THREE.Object3D | null => {
+    let found: THREE.Object3D | null = null;
+    sceneRef.current?.traverse((object) => {
+      if (object.userData.kinetixId === id) found = object;
+    });
+    return found;
+  }, []);
+
+  const markObject = useCallback((object: THREE.Object3D, kind: SceneKind, name: string) => {
+    object.name = name;
+    object.userData.kinetixObject = true;
+    object.userData.kinetixId = createId();
+    object.userData.kinetixKind = kind;
+  }, []);
+
+  const addMesh = useCallback((kind: MeshKind) => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const params = { ...DEFAULT_GEOMETRY };
+    const material = new THREE.MeshPhysicalMaterial({
+      color: '#8aa9d5', roughness: 0.38, metalness: 0.12, clearcoat: 0.18,
+    });
+    const mesh = new THREE.Mesh(createGeometry(kind, params), material);
+    const label = kind.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
+    markObject(mesh, 'mesh', label);
+    mesh.userData.geometryKind = kind;
+    mesh.userData.geometryParams = params;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.position.y = kind === 'plane' ? 0 : 0.15;
+    const selected = selectedRef.current;
+    const parent = selected && selected.userData.kinetixKind === 'group' ? selected : scene;
+    parent.add(mesh);
+    selectObject(mesh);
+    setStatus('Added ' + label);
+    setShowAddMenu(false);
+  }, [markObject, selectObject]);
+
+  const addGroup = useCallback(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const group = new THREE.Group();
+    markObject(group, 'group', 'Group');
+    scene.add(group);
+    selectObject(group);
+    setShowAddMenu(false);
+  }, [markObject, selectObject]);
+
+  const addLight = useCallback((kind: 'ambient' | 'directional' | 'point' | 'spot') => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    let light: THREE.Light;
+    if (kind === 'ambient') light = new THREE.AmbientLight('#ffffff', 0.7);
+    else if (kind === 'directional') {
+      const directional = new THREE.DirectionalLight('#ffffff', 2.4);
+      directional.position.set(4, 7, 5);
+      directional.castShadow = true;
+      directional.shadow.mapSize.set(2048, 2048);
+      light = directional;
+    } else if (kind === 'spot') {
+      const spot = new THREE.SpotLight('#ffffff', 70, 25, Math.PI / 5, 0.3, 2);
+      spot.position.set(3, 5, 4);
+      spot.castShadow = true;
+      light = spot;
+    } else {
+      const point = new THREE.PointLight('#ffffff', 35, 20, 2);
+      point.position.set(2, 3, 2);
+      light = point;
+    }
+    markObject(light, 'light', kind.charAt(0).toUpperCase() + kind.slice(1) + ' Light');
+    scene.add(light);
+    if ((light as THREE.DirectionalLight).isDirectionalLight || (light as THREE.SpotLight).isSpotLight) {
+      const target = (light as THREE.DirectionalLight | THREE.SpotLight).target;
+      scene.add(target);
+    }
+    selectObject(light);
+    setStatus('Added ' + kind + ' light');
+    setShowAddMenu(false);
+  }, [markObject, selectObject]);
+
+  const addCamera = useCallback(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.01, 2000);
+    camera.position.set(4, 3, 6);
+    camera.lookAt(0, 0, 0);
+    markObject(camera, 'camera', 'Perspective Camera');
+    scene.add(camera);
+    selectObject(camera);
+    setStatus('Added Perspective Camera');
+    setShowAddMenu(false);
+  }, [markObject, selectObject]);
+
+  const addText = useCallback(async () => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    try {
+      if (!fontRef.current) {
+        setStatus('Loading bundled 3D font...');
+        const response = await fetch('/fonts/helvetiker_regular.typeface.json');
+        if (!response.ok) throw new Error('The bundled 3D font could not be loaded.');
+        const data = await response.json();
+        fontRef.current = new FontLoader().parse(data);
+      }
+      const geometry = new TextGeometry('Kinetix 3D', {
+        font: fontRef.current, size: 0.72, depth: 0.22, curveSegments: 12,
+        bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.012, bevelSegments: 3,
+      });
+      geometry.computeBoundingBox();
+      const width = geometry.boundingBox ? geometry.boundingBox.max.x - geometry.boundingBox.min.x : 0;
+      geometry.translate(-width / 2, 0, 0);
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({
+        color: '#c1d8ff', metalness: 0.48, roughness: 0.24, clearcoat: 0.45,
+      }));
+      markObject(mesh, 'text', '3D Text');
+      mesh.castShadow = true;
+      mesh.position.y = 0.1;
+      scene.add(mesh);
+      selectObject(mesh);
+      setStatus('Added editable 3D text');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not create 3D text.');
+    }
+    setShowAddMenu(false);
+  }, [markObject, selectObject]);
+
+  useEffect(() => {
+    if (!isOpen || !mountRef.current || rendererRef.current) return;
+    let renderer: THREE.WebGLRenderer;
+    try {
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(background);
+      const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 4000);
+      camera.position.set(6, 4.2, 7);
+      camera.lookAt(0, 0.3, 0);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      renderer.shadowMap.enabled = shadows;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.domElement.style.display = 'block';
+      renderer.domElement.style.width = '100%';
+      renderer.domElement.style.height = '100%';
+      renderer.domElement.style.outline = 'none';
+      mountRef.current.appendChild(renderer.domElement);
+
+      const helperScene = new THREE.Scene();
+      const gizmoScene = new THREE.Scene();
+      const grid = new THREE.GridHelper(30, 60, 0x49627e, 0x263548);
+      grid.position.y = -0.002;
+      helperScene.add(grid);
+      const axes = new THREE.AxesHelper(2.2);
+      helperScene.add(axes);
+
+      const hemisphere = new THREE.HemisphereLight(0xddeaff, 0x252b35, 1.2);
+      scene.add(hemisphere);
+      const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
+      keyLight.position.set(4, 8, 5);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(2048, 2048);
+      keyLight.shadow.camera.near = 0.1;
+      keyLight.shadow.camera.far = 50;
+      keyLight.shadow.camera.left = -12;
+      keyLight.shadow.camera.right = 12;
+      keyLight.shadow.camera.top = 12;
+      keyLight.shadow.camera.bottom = -12;
+      scene.add(keyLight);
+
+      const orbit = new OrbitControls(camera, renderer.domElement);
+      orbit.enableDamping = true;
+      orbit.dampingFactor = 0.065;
+      orbit.minDistance = 0.35;
+      orbit.maxDistance = 500;
+      orbit.target.set(0, 0.35, 0);
+
+      const transform = new TransformControls(camera, renderer.domElement);
+      transform.setMode('translate');
+      transform.setSpace('local');
+      transform.addEventListener('dragging-changed', (event) => {
+        orbit.enabled = !(event as unknown as { value: boolean }).value;
+      });
+      transform.addEventListener('objectChange', () => {
+        if (selectionHelperRef.current) selectionHelperRef.current.update();
+        refreshScene();
+      });
+      gizmoScene.add(transform.getHelper());
+
+      sceneRef.current = scene;
+      helperSceneRef.current = helperScene;
+      gizmoSceneRef.current = gizmoScene;
+      cameraRef.current = camera;
+      rendererRef.current = renderer;
+      orbitRef.current = orbit;
+      transformRef.current = transform;
+      gridRef.current = grid;
+      axesRef.current = axes;
+
+      const resize = () => {
+        if (!mountRef.current || !rendererRef.current || !cameraRef.current) return;
+        const width = Math.max(1, mountRef.current.clientWidth);
+        const height = Math.max(1, mountRef.current.clientHeight);
+        cameraRef.current.aspect = width / height;
+        cameraRef.current.updateProjectionMatrix();
+        rendererRef.current.setSize(width, height, false);
+      };
+      const observer = new ResizeObserver(resize);
+      observer.observe(mountRef.current);
+      resize();
+
+      let alive = true;
+      const tick = (now: number) => {
+        if (!alive || !rendererRef.current || !sceneRef.current || !cameraRef.current) return;
+        if (playingRef.current) {
+          const delta = lastFrameRef.current ? Math.min(0.06, (now - lastFrameRef.current) / 1000) : 0;
+          let nextTime = timeRef.current + delta;
+          if (nextTime > 10) nextTime = 0;
+          timeRef.current = nextTime;
+          applyKeyframes(scene, nextTime);
+          if (now - lastUiRef.current > 90) {
+            lastUiRef.current = now;
+            setCurrentTime(nextTime);
+            refreshScene();
+          }
+        }
+        lastFrameRef.current = now;
+        orbit.update();
+        rendererRef.current.autoClear = false;
+        rendererRef.current.clear();
+        rendererRef.current.render(helperScene, camera);
+        rendererRef.current.render(scene, camera);
+        rendererRef.current.clearDepth();
+        rendererRef.current.render(gizmoScene, camera);
+        rendererRef.current.autoClear = true;
+        requestAnimationFrame(tick);
+      };
+      const rafId = requestAnimationFrame(tick);
+      (renderer as THREE.WebGLRenderer & { __kinetixCleanup?: () => void }).__kinetixCleanup = () => {
+        alive = false;
+        cancelAnimationFrame(rafId);
+        observer.disconnect();
+      };
+
+      setError('');
+      refreshScene();
+    } catch (cause) {
+      setError(cause instanceof Error
+        ? '3D viewport could not start: ' + cause.message
+        : '3D viewport is unavailable on this graphics device.');
+    }
+    return () => {
+      const renderer = rendererRef.current as (THREE.WebGLRenderer & { __kinetixCleanup?: () => void }) | null;
+      renderer?.__kinetixCleanup?.();
+      transformRef.current?.dispose();
+      orbitRef.current?.dispose();
+      selectionHelperRef.current?.dispose();
+      renderer?.dispose();
+      if (renderer?.domElement.parentElement) renderer.domElement.parentElement.removeChild(renderer.domElement);
+      rendererRef.current = null;
+      sceneRef.current = null;
+      helperSceneRef.current = null;
+      gizmoSceneRef.current = null;
+      cameraRef.current = null;
+      orbitRef.current = null;
+      transformRef.current = null;
+      selectedRef.current = null;
+      selectionHelperRef.current = null;
+    };
+  }, [isOpen, background, shadows, refreshScene]);
+
+  useEffect(() => {
+    playingRef.current = isPlaying;
+    lastFrameRef.current = 0;
+  }, [isPlaying]);
+
+  useEffect(() => {
+    timeRef.current = currentTime;
+    if (!isPlaying && sceneRef.current) {
+      applyKeyframes(sceneRef.current, currentTime);
+      refreshScene();
+    }
+  }, [currentTime, isPlaying, refreshScene]);
+
+  useEffect(() => {
+    if (gridRef.current) gridRef.current.visible = showGrid;
+    if (axesRef.current) axesRef.current.visible = showAxes;
+  }, [showGrid, showAxes]);
+
+  useEffect(() => {
+    if (rendererRef.current) rendererRef.current.shadowMap.enabled = shadows;
+    sceneRef.current?.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = shadows;
+        mesh.receiveShadow = shadows;
+      }
+    });
+  }, [shadows]);
+
+  useEffect(() => {
+    sceneRef.current?.traverse((object) => {
+      const material = (object as THREE.Mesh).material;
+      if (!material) return;
+      const materials = Array.isArray(material) ? material : [material];
+      materials.forEach((item) => {
+        if ('wireframe' in item) (item as THREE.MeshBasicMaterial).wireframe = wireframe;
+      });
+    });
+  }, [wireframe]);
+
+  const setSelectedTransform = useCallback((axis: 0 | 1 | 2, field: 'position' | 'rotation' | 'scale', value: number) => {
+    const object = selectedRef.current;
+    if (!object) return;
+    if (field === 'position') object.position.setComponent(axis, value);
+    else if (field === 'scale') object.scale.setComponent(axis, Math.max(0.001, value));
+    else object.rotation.setComponent(axis, THREE.MathUtils.degToRad(value));
+    object.updateMatrixWorld(true);
+    if (selectionHelperRef.current) selectionHelperRef.current.update();
+    refreshScene();
+  }, [refreshScene]);
+
+  const setGeometryValue = useCallback((field: keyof MeshGeometryParams, value: number) => {
+    const object = selectedRef.current;
+    if (!object || !object.userData.geometryKind) return;
+    const current = { ...DEFAULT_GEOMETRY, ...(object.userData.geometryParams ?? {}) } as MeshGeometryParams;
+    current[field] = field === 'segments' ? Math.round(THREE.MathUtils.clamp(value, 8, 128)) : Math.max(0.025, value);
+    object.userData.geometryParams = current;
+    const mesh = object as THREE.Mesh;
+    mesh.geometry.dispose();
+    mesh.geometry = createGeometry(object.userData.geometryKind as MeshKind, current);
+    if (selectionHelperRef.current) selectionHelperRef.current.update();
+    refreshScene();
+  }, [refreshScene]);
+
+  const updateMaterial = useCallback((field: 'color' | 'roughness' | 'metalness' | 'clearcoat' | 'opacity' | 'emissive', value: string | number) => {
+    const object = selectedRef.current;
+    if (!object) return;
+    object.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      mats.forEach((material) => {
+        const physical = material as THREE.MeshPhysicalMaterial;
+        if (field === 'color') physical.color.set(String(value));
+        else if (field === 'emissive') physical.emissive.set(String(value));
+        else if (field === 'roughness') physical.roughness = THREE.MathUtils.clamp(Number(value), 0, 1);
+        else if (field === 'metalness') physical.metalness = THREE.MathUtils.clamp(Number(value), 0, 1);
+        else if (field === 'clearcoat') physical.clearcoat = THREE.MathUtils.clamp(Number(value), 0, 1);
+        else if (field === 'opacity') {
+          physical.opacity = THREE.MathUtils.clamp(Number(value), 0, 1);
+          physical.transparent = physical.opacity < 0.999;
+          physical.depthWrite = physical.opacity >= 0.999;
+        }
+        material.needsUpdate = true;
+      });
+    });
+    refreshScene();
+  }, [refreshScene]);
+
+  const renameSelected = useCallback((name: string) => {
+    if (!selectedRef.current) return;
+    selectedRef.current.name = name.trim().slice(0, 80) || 'Object';
+    refreshScene();
+  }, [refreshScene]);
+
+  const toggleSelectedVisibility = useCallback(() => {
+    const object = selectedRef.current;
+    if (!object) return;
+    object.visible = !object.visible;
+    refreshScene();
+  }, [refreshScene]);
+
+  const deleteSelected = useCallback(() => {
+    const object = selectedRef.current;
+    if (!object || !sceneRef.current) return;
+    object.parent?.remove(object);
+    disposeObject(object);
+    selectObject(null);
+    setStatus('Object deleted');
+  }, [selectObject]);
+
+  const duplicateSelected = useCallback(() => {
+    const object = selectedRef.current;
+    const scene = sceneRef.current;
+    if (!object || !scene) return;
+    const clone = object.clone(true);
+    clone.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (mesh.isMesh) {
+        if (Array.isArray(mesh.material)) mesh.material = mesh.material.map((item) => item.clone());
+        else mesh.material = mesh.material.clone();
+      }
+    });
+    markObject(clone, object.userData.kinetixKind as SceneKind, object.name + ' Copy');
+    clone.position.x += 0.7;
+    clone.position.z += 0.35;
+    scene.add(clone);
+    selectObject(clone);
+    setStatus('Object duplicated');
+  }, [markObject, selectObject]);
+
+  const recordKeyframe = useCallback(() => {
+    const object = selectedRef.current;
+    if (!object) return;
+    const key: TransformKey = {
+      time: currentTime,
+      position: [object.position.x, object.position.y, object.position.z],
+      quaternion: [object.quaternion.x, object.quaternion.y, object.quaternion.z, object.quaternion.w],
+      scale: [object.scale.x, object.scale.y, object.scale.z],
+    };
+    const previous = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
+    const next = previous.filter((item) => Math.abs(item.time - currentTime) > 0.015);
+    next.push(key);
+    object.userData.transformKeys = next.sort((a, b) => a.time - b.time);
+    refreshScene();
+    setStatus('Transform keyframe recorded at ' + currentTime.toFixed(2) + 's');
+  }, [currentTime, refreshScene]);
+
+  const setView = useCallback((view: 'perspective' | 'top' | 'front' | 'right') => {
+    const camera = cameraRef.current;
+    const orbit = orbitRef.current;
+    if (!camera || !orbit) return;
+    const target = orbit.target.clone();
+    if (view === 'top') {
+      camera.position.set(target.x, target.y + 12, target.z + 0.001);
+      camera.up.set(0, 0, -1);
+    } else if (view === 'front') {
+      camera.position.set(target.x, target.y, target.z + 12);
+      camera.up.set(0, 1, 0);
+    } else if (view === 'right') {
+      camera.position.set(target.x + 12, target.y, target.z);
+      camera.up.set(0, 1, 0);
+    } else {
+      camera.position.set(target.x + 6, target.y + 4.2, target.z + 7);
+      camera.up.set(0, 1, 0);
+    }
+    camera.lookAt(target);
+    orbit.update();
+  }, []);
+
+  const frameSelection = useCallback(() => {
+    const object = selectedRef.current;
+    const camera = cameraRef.current;
+    const orbit = orbitRef.current;
+    if (!object || !camera || !orbit) return;
+    const bounds = new THREE.Box3().setFromObject(object);
+    if (bounds.isEmpty()) return;
+    const center = bounds.getCenter(new THREE.Vector3());
+    const size = bounds.getSize(new THREE.Vector3());
+    const radius = Math.max(size.x, size.y, size.z, 1) * 1.65;
+    const direction = camera.position.clone().sub(orbit.target).normalize();
+    orbit.target.copy(center);
+    camera.position.copy(center).add(direction.multiplyScalar(radius));
+    camera.near = Math.max(0.01, radius / 1000);
+    camera.far = Math.max(4000, radius * 100);
+    camera.updateProjectionMatrix();
+    orbit.update();
+  }, []);
+
+  const importModel = useCallback(async (file: File) => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    setError('');
+    setStatus('Loading ' + file.name + '...');
+    try {
+      const data = await file.arrayBuffer();
+      new GLTFLoader().parse(data, '', (gltf) => {
+        const root = gltf.scene;
+        markObject(root, 'model', file.name.replace(/\.glb$/i, '').slice(0, 80));
+        root.traverse((node) => {
+          const mesh = node as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+          }
+        });
+        scene.add(root);
+        selectObject(root);
+        setStatus('Imported model: ' + file.name);
+        if (gltf.animations.length) setStatus('Imported model with ' + gltf.animations.length + ' animation clip(s)');
+      }, (cause) => {
+        setError(cause instanceof Error ? cause.message : 'Could not parse this GLB model.');
+        setStatus('Import failed');
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not open this model.');
+      setStatus('Import failed');
+    }
+  }, [markObject, selectObject]);
+
+  const exportScene = useCallback(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    setStatus('Building GLB scene...');
+    setError('');
+    const exporter = new GLTFExporter();
+    const animations = buildAnimationClips(scene);
+    exporter.parse(scene, (result) => {
+      const blob = result instanceof ArrayBuffer
+        ? new Blob([result], { type: 'model/gltf-binary' })
+        : new Blob([JSON.stringify(result)], { type: 'model/gltf+json' });
+      downloadBlob(blob, 'Kinetix-3D-Scene.glb');
+      setStatus('GLB export complete');
+    }, (cause) => {
+      setError(cause instanceof Error ? cause.message : 'GLB export failed.');
+      setStatus('Export failed');
+    }, { binary: true, onlyVisible: true, animations, trs: false });
+  }, []);
+
+  const selectedMesh = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
+  const isLight = inspector?.kind === 'light';
+
+  if (!isOpen) return null;
+
+  const numberField = (label: string, value: number, onChange: (next: number) => void, step = 0.1) => (
+    <label className="block min-w-0">
+      <span className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-[#7F8DA2]">{label}</span>
+      <input type="number" step={step} value={Number.isFinite(value) ? Number(value.toFixed(3)) : 0}
+        onChange={(event) => onChange(Number(event.target.value) || 0)}
+        className="w-full rounded border border-[#303B4B] bg-[#111821] px-2 py-1.5 text-xs text-[#EAF1FC] outline-none focus:border-[#65A5FF]" />
+    </label>
+  );
+
+  const axisFields = (field: 'position' | 'rotation' | 'scale', values: [number, number, number]) => (
+    <div className="grid grid-cols-3 gap-2">
+      {(['X', 'Y', 'Z'] as const).map((axis, index) => (
+        <div key={axis}>{numberField(axis, values[index], (next) => setSelectedTransform(index as 0 | 1 | 2, field, next), field === 'rotation' ? 1 : 0.1)}</div>
+      ))}
+    </div>
+  );
+
+  const addButton = (label: string, icon: React.ReactNode, action: () => void) => (
+    <button type="button" onClick={action} className="flex items-center gap-2 rounded border border-[#303B4B] bg-[#151D28] px-2.5 py-2 text-left text-[11px] text-[#D8E4F4] hover:border-[#5797E8] hover:bg-[#1D2A3B]">
+      {icon}<span>{label}</span>
+    </button>
+  );
+
+  return (
+    <div className="fixed inset-0 z-[120] flex flex-col bg-[#080B10] text-[#E8EEF8]" role="dialog" aria-modal="true" aria-label="Kinetix 3D Studio">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#263242] bg-[#101720] px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-7 w-7 items-center justify-center rounded-md border border-[#405777] bg-[#17263A] text-[#9CC7FF]"><Cuboid className="h-4 w-4" /></div>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold tracking-wide">KINETIX 3D STUDIO</div>
+            <div className="text-[9px] text-[#7E91AA]">Real-time mesh workspace · PBR · GLB</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB</button>
+          <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
+          <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
+          <input ref={fileInputRef} type="file" accept=".glb,model/gltf-binary" className="hidden" onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void importModel(file);
+            event.currentTarget.value = '';
+          }} />
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        <aside className="flex w-[220px] shrink-0 flex-col border-r border-[#263242] bg-[#0F151E]">
+          <div className="flex items-center justify-between border-b border-[#263242] px-3 py-2.5">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#9EADC0]">Scene Hierarchy</span>
+            <span className="rounded bg-[#1B2B3F] px-1.5 py-0.5 text-[9px] text-[#9BC7FF]">{entries.length} objects</span>
+          </div>
+          <div className="flex-1 overflow-y-auto p-1.5">
+            {entries.length === 0 && <div className="p-3 text-[11px] leading-5 text-[#718197]">Your scene is empty. Add a mesh, light, camera or text to begin.</div>}
+            {entries.map((entry) => (
+              <button key={entry.id} type="button" onClick={() => selectObject(findById(entry.id))}
+                className={'flex w-full items-center gap-2 rounded px-2 py-2 text-left text-[11px] ' + (selectedId === entry.id ? 'bg-[#203750] text-[#E6F1FF]' : 'text-[#A8B6C8] hover:bg-[#1A2634]')}
+                style={{ paddingLeft: 8 + Math.min(5, entry.depth) * 12 }}>
+                {entry.kind === 'light' ? <Lightbulb className="h-3.5 w-3.5 shrink-0 text-[#E7C77D]" />
+                  : entry.kind === 'camera' ? <Camera className="h-3.5 w-3.5 shrink-0 text-[#9EC6F5]" />
+                  : entry.kind === 'group' ? <Layers className="h-3.5 w-3.5 shrink-0 text-[#B6A1EF]" />
+                  : entry.kind === 'text' ? <Type className="h-3.5 w-3.5 shrink-0 text-[#A9D5C7]" />
+                  : entry.kind === 'model' ? <Cuboid className="h-3.5 w-3.5 shrink-0 text-[#D0B2ED]" />
+                  : <Box className="h-3.5 w-3.5 shrink-0 text-[#91B7E9]" />}
+                <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                {!entry.visible && <EyeOff className="h-3 w-3 shrink-0 text-[#708198]" />}
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 border-t border-[#263242] p-2">
+            {addButton('Group', <Layers className="h-3.5 w-3.5" />, addGroup)}
+            {addButton('3D Text', <Type className="h-3.5 w-3.5" />, () => void addText())}
+            {addButton('Camera', <Camera className="h-3.5 w-3.5" />, addCamera)}
+            {addButton('Light', <Lightbulb className="h-3.5 w-3.5" />, () => addLight('directional'))}
+          </div>
+        </aside>
+
+        <section className="relative flex min-w-0 flex-1 flex-col bg-[#0B1119]">
+          <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-1 rounded-lg border border-[#2E3B4D] bg-[#111A26]/95 p-1 shadow-xl backdrop-blur">
+            <div className="relative">
+              <button type="button" onClick={() => setShowAddMenu((value) => !value)} className="flex items-center gap-1 rounded bg-[#24456A] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#315D8C]"><Plus className="h-3.5 w-3.5" />Add Object<ChevronDown className="h-3 w-3" /></button>
+              {showAddMenu && <div className="absolute left-0 top-full mt-1 grid w-[250px] grid-cols-2 gap-1 rounded-lg border border-[#35465C] bg-[#121C29] p-2 shadow-2xl">
+                {(['box','sphere','cylinder','cone','torus','plane','torus-knot','capsule','dodecahedron','icosahedron','octahedron'] as MeshKind[]).map((kind) => (
+                  <button key={kind} type="button" onClick={() => addMesh(kind)} className="rounded px-2 py-1.5 text-left text-[11px] capitalize text-[#D5E2F2] hover:bg-[#26384C]">{kind.replace('-', ' ')}</button>
+                ))}
+                <div className="col-span-2 my-1 border-t border-[#2D3A4B]" />
+                {(['ambient','directional','point','spot'] as const).map((kind) => (
+                  <button key={kind} type="button" onClick={() => addLight(kind)} className="rounded px-2 py-1.5 text-left text-[11px] capitalize text-[#D5E2F2] hover:bg-[#26384C]">{kind} light</button>
+                ))}
+                <button type="button" onClick={addCamera} className="rounded px-2 py-1.5 text-left text-[11px] text-[#D5E2F2] hover:bg-[#26384C]">Perspective camera</button>
+                <button type="button" onClick={() => void addText()} className="rounded px-2 py-1.5 text-left text-[11px] text-[#D5E2F2] hover:bg-[#26384C]">Extruded 3D text</button>
+              </div>}
+            </div>
+            <div className="mx-1 h-5 w-px bg-[#344255]" />
+            <button type="button" onClick={() => { setToolMode('translate'); transformRef.current?.setMode('translate'); }} title="Move (W)" className={'rounded p-1.5 ' + (toolMode === 'translate' ? 'bg-[#2A4C70] text-white' : 'text-[#A8B9CD] hover:bg-[#253446]')}><Move3D className="h-4 w-4" /></button>
+            <button type="button" onClick={() => { setToolMode('rotate'); transformRef.current?.setMode('rotate'); }} title="Rotate (E)" className={'rounded p-1.5 ' + (toolMode === 'rotate' ? 'bg-[#2A4C70] text-white' : 'text-[#A8B9CD] hover:bg-[#253446]')}><Rotate3D className="h-4 w-4" /></button>
+            <button type="button" onClick={() => { setToolMode('scale'); transformRef.current?.setMode('scale'); }} title="Scale (R)" className={'rounded p-1.5 ' + (toolMode === 'scale' ? 'bg-[#2A4C70] text-white' : 'text-[#A8B9CD] hover:bg-[#253446]')}><Scaling className="h-4 w-4" /></button>
+            <button type="button" onClick={() => { setToolMode('select'); transformRef.current?.detach(); }} title="Select" className={'rounded p-1.5 ' + (toolMode === 'select' ? 'bg-[#2A4C70] text-white' : 'text-[#A8B9CD] hover:bg-[#253446]')}><Focus className="h-4 w-4" /></button>
+            <div className="mx-1 h-5 w-px bg-[#344255]" />
+            <button type="button" onClick={() => setSpaceMode((mode) => mode === 'local' ? 'world' : 'local')} title="Toggle Local / World transform space" className="rounded px-2 py-1.5 text-[10px] uppercase text-[#C5D5E9] hover:bg-[#253446]">{spaceMode}</button>
+          </div>
+
+          <div className="absolute right-3 top-3 z-10 flex flex-wrap items-center gap-1 rounded-lg border border-[#2E3B4D] bg-[#111A26]/95 p-1 shadow-xl backdrop-blur">
+            <button type="button" onClick={() => setView('perspective')} className="rounded px-2 py-1.5 text-[10px] text-[#C2D0E1] hover:bg-[#26384C]">Persp</button>
+            <button type="button" onClick={() => setView('top')} className="rounded px-2 py-1.5 text-[10px] text-[#C2D0E1] hover:bg-[#26384C]">Top</button>
+            <button type="button" onClick={() => setView('front')} className="rounded px-2 py-1.5 text-[10px] text-[#C2D0E1] hover:bg-[#26384C]">Front</button>
+            <button type="button" onClick={() => setView('right')} className="rounded px-2 py-1.5 text-[10px] text-[#C2D0E1] hover:bg-[#26384C]">Right</button>
+            <div className="mx-1 h-5 w-px bg-[#344255]" />
+            <button type="button" onClick={() => setShowGrid((value) => !value)} title="Toggle grid" className={'rounded p-1.5 ' + (showGrid ? 'bg-[#2A4C70] text-white' : 'text-[#91A4BA]')}><Grid3X3 className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => setShowAxes((value) => !value)} title="Toggle axes" className={'rounded p-1.5 ' + (showAxes ? 'bg-[#2A4C70] text-white' : 'text-[#91A4BA]')}><Axis3D className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => setWireframe((value) => !value)} title="Toggle wireframe" className={'rounded p-1.5 ' + (wireframe ? 'bg-[#2A4C70] text-white' : 'text-[#91A4BA]')}><Cuboid className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => setShadows((value) => !value)} title="Toggle real-time shadows" className={'rounded p-1.5 ' + (shadows ? 'bg-[#2A4C70] text-white' : 'text-[#91A4BA]')}><Sun className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={frameSelection} title="Frame selected object" className="rounded p-1.5 text-[#91A4BA] hover:bg-[#253446]"><Home className="h-3.5 w-3.5" /></button>
+          </div>
+
+          <div ref={mountRef} className="min-h-0 flex-1" onPointerUp={(event) => {
+            if (event.button !== 0 || !rendererRef.current || !cameraRef.current || !sceneRef.current) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            pointerRef.current.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+            raycasterRef.current.setFromCamera(pointerRef.current, cameraRef.current);
+            const targets: THREE.Object3D[] = [];
+            sceneRef.current.traverse((object) => {
+              if (object.userData.kinetixObject && object.visible) targets.push(object);
+            });
+            const hit = raycasterRef.current.intersectObjects(targets, true)[0];
+            if (hit) {
+              let root: THREE.Object3D | null = hit.object;
+              while (root && !root.userData.kinetixObject) root = root.parent;
+              if (root) selectObject(root);
+            }
+          }} />
+          {error && <div className="absolute bottom-3 left-3 right-3 z-20 rounded border border-[#8D4A4A] bg-[#381D22]/95 px-3 py-2 text-[11px] text-[#FFC5C5]">{error}</div>}
+          {!error && <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-[#2D3B4C] bg-[#101925]/85 px-2.5 py-1.5 text-[10px] text-[#8DA1BA]">{status} · Drag orbit · Scroll zoom · Right-drag pan</div>}
+        </section>
+
+        <aside className="flex w-[285px] shrink-0 flex-col border-l border-[#263242] bg-[#0F151E]">
+          <div className="border-b border-[#263242] px-3 py-2.5">
+            <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#9EADC0]"><SlidersHorizontal className="h-3.5 w-3.5" />Inspector</div>
+          </div>
+          <div className="flex-1 space-y-4 overflow-y-auto p-3">
+            {!inspector && <div className="rounded border border-dashed border-[#35465A] p-3 text-[11px] leading-5 text-[#7F91A8]">Select a scene object to edit transforms, mesh geometry and physically based materials.</div>}
+            {inspector && <>
+              <div>
+                <div className="mb-1 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#70839C]">Object</div>
+                <input value={inspector.name} onChange={(event) => renameSelected(event.target.value)} className="w-full rounded border border-[#303B4B] bg-[#111821] px-2.5 py-2 text-xs text-white outline-none focus:border-[#65A5FF]" />
+                <div className="mt-1.5 flex items-center justify-between text-[10px] text-[#8293A9]"><span>{KIND_LABELS[inspector.kind]}</span><span>{inspector.id.slice(0, 8)}</span></div>
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  <button type="button" onClick={toggleSelectedVisibility} className="flex items-center justify-center gap-1 rounded border border-[#303B4B] px-2 py-1.5 text-[10px] text-[#C5D2E2] hover:bg-[#223145]"><Eye className="h-3 w-3" />{selectedRef.current?.visible ? 'Hide' : 'Show'}</button>
+                  <button type="button" onClick={duplicateSelected} className="flex items-center justify-center gap-1 rounded border border-[#303B4B] px-2 py-1.5 text-[10px] text-[#C5D2E2] hover:bg-[#223145]"><Copy className="h-3 w-3" />Clone</button>
+                  <button type="button" onClick={deleteSelected} className="flex items-center justify-center gap-1 rounded border border-[#6B3C46] px-2 py-1.5 text-[10px] text-[#F4B4BE] hover:bg-[#3A2229]"><Trash2 className="h-3 w-3" />Delete</button>
+                </div>
+              </div>
+
+              <div className="border-t border-[#2A3747] pt-3">
+                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Transform · Position</div>
+                {axisFields('position', inspector.position)}
+                <div className="mb-2 mt-3 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Rotation · Degrees</div>
+                {axisFields('rotation', inspector.rotation)}
+                <div className="mb-2 mt-3 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Scale</div>
+                {axisFields('scale', inspector.scale)}
+              </div>
+
+              {selectedMesh && <>
+                <div className="border-t border-[#2A3747] pt-3">
+                  <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Geometry</div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {numberField('Width', inspector.geometry.width, (value) => setGeometryValue('width', value))}
+                    {numberField('Height', inspector.geometry.height, (value) => setGeometryValue('height', value))}
+                    {numberField('Depth', inspector.geometry.depth, (value) => setGeometryValue('depth', value))}
+                    {numberField('Radius', inspector.geometry.radius, (value) => setGeometryValue('radius', value))}
+                    {numberField('Segments', inspector.geometry.segments, (value) => setGeometryValue('segments', value), 1)}
+                  </div>
+                </div>
+                <div className="border-t border-[#2A3747] pt-3">
+                  <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">PBR Material</div>
+                  <label className="mb-3 flex items-center justify-between text-[11px] text-[#B5C4D7]">Base Color<input type="color" value={inspector.color} onChange={(event) => updateMaterial('color', event.target.value)} className="h-7 w-12 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
+                  <label className="mb-2 block text-[10px] text-[#A3B4C9]">Roughness · {inspector.roughness.toFixed(2)}<input type="range" min="0" max="1" step="0.01" value={inspector.roughness} onChange={(event) => updateMaterial('roughness', Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" /></label>
+                  <label className="mb-2 block text-[10px] text-[#A3B4C9]">Metalness · {inspector.metalness.toFixed(2)}<input type="range" min="0" max="1" step="0.01" value={inspector.metalness} onChange={(event) => updateMaterial('metalness', Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" /></label>
+                  <label className="mb-2 block text-[10px] text-[#A3B4C9]">Clearcoat · {inspector.clearcoat.toFixed(2)}<input type="range" min="0" max="1" step="0.01" value={inspector.clearcoat} onChange={(event) => updateMaterial('clearcoat', Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" /></label>
+                  <label className="mb-2 block text-[10px] text-[#A3B4C9]">Opacity · {Math.round(inspector.opacity * 100)}%<input type="range" min="0.05" max="1" step="0.01" value={inspector.opacity} onChange={(event) => updateMaterial('opacity', Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" /></label>
+                  <label className="flex items-center justify-between text-[10px] text-[#A3B4C9]">Emissive Color<input type="color" value={inspector.emissive} onChange={(event) => updateMaterial('emissive', event.target.value)} className="h-6 w-10 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
+                </div>
+              </>}
+
+              {isLight && <div className="border-t border-[#2A3747] pt-3">
+                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Light Properties</div>
+                <label className="mb-2 flex items-center justify-between text-[11px] text-[#B5C4D7]">Light Color<input type="color" value={inspector.color} onChange={(event) => {
+                  const light = selectedRef.current as THREE.Light | null;
+                  if (light) { light.color.set(event.target.value); refreshScene(); }
+                }} className="h-7 w-12 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
+                {numberField('Intensity', inspector.intensity, (value) => {
+                  const light = selectedRef.current as THREE.Light | null;
+                  if (light) { light.intensity = Math.max(0, value); refreshScene(); }
+                })}
+              </div>}
+            </>}
+            <div className="border-t border-[#2A3747] pt-3">
+              <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Scene Settings</div>
+              <label className="flex items-center justify-between text-[11px] text-[#B5C4D7]">Viewport Background<input type="color" value={background} onChange={(event) => setBackground(event.target.value)} className="h-7 w-12 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
+              <label className="mt-2 flex items-center gap-2 text-[10px] text-[#A3B4C9]"><input type="checkbox" checked={shadows} onChange={(event) => setShadows(event.target.checked)} />Real-time shadows</label>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <footer className="flex h-[116px] shrink-0 flex-col border-t border-[#263242] bg-[#0E151E]">
+        <div className="flex items-center justify-between border-b border-[#253244] px-3 py-2">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#9EADC0]">3D Animation Timeline</span>
+            <span className="rounded bg-[#1D2B3C] px-1.5 py-0.5 text-[9px] text-[#9BC7FF]">{keyframeCount} selected keyframes</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => setCurrentTime(0)} className="rounded border border-[#34445A] px-2 py-1 text-[10px] text-[#B9C9DC] hover:bg-[#233247]">Start</button>
+            <button type="button" onClick={() => setIsPlaying((value) => !value)} className="flex items-center gap-1 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1 text-[10px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]">{isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}{isPlaying ? 'Pause' : 'Play'}</button>
+            <button type="button" onClick={recordKeyframe} disabled={!selectedId} className="flex items-center gap-1 rounded border border-[#4B536D] px-2.5 py-1 text-[10px] text-[#D6D9F3] hover:bg-[#282D45] disabled:opacity-40"><KeyRound className="h-3 w-3" />Record Keyframe</button>
+          </div>
+        </div>
+        <div className="flex flex-1 items-center gap-3 px-3">
+          <span className="w-12 shrink-0 font-mono text-[11px] text-[#A6C9F4]">{currentTime.toFixed(2)}s</span>
+          <input type="range" min="0" max="10" step="0.01" value={currentTime} onChange={(event) => setCurrentTime(Number(event.target.value))} className="w-full accent-[#72A9EE]" />
+          <span className="w-10 shrink-0 text-right font-mono text-[10px] text-[#71849A]">10.00s</span>
+        </div>
+      </footer>
+    </div>
+  );
+};
