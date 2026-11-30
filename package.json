@@ -32,7 +32,8 @@
     "tsx": "^4.21.0",
     "ffmpeg-static": "^5.2.0",
     "three-mesh-bvh": "0.10.0",
-    "@dimforge/rapier3d-compat": "0.21.0"
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "@huggingface/usd-web-viewer": "0.2.1"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
