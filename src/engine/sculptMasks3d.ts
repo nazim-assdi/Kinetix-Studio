@@ -38,6 +38,7 @@ export function paintSculptMaskBrush(
   const position = geometry.getAttribute('position');
   if (!position || position.count === 0) return 0;
   const mask = ensureSculptMask(geometry);
+  const neighbors = buildVertexNeighbors(geometry, position.count);
   const treeGeometry = geometry as GeometryWithBVH;
   const tree = treeGeometry.boundsTree ?? new MeshBVH(geometry);
   treeGeometry.boundsTree = tree;
@@ -75,8 +76,9 @@ export function paintSculptMaskBrush(
         const falloff = Math.pow(1 - distance / radius, 2);
         const amount = strength * falloff;
         const current = mask.getX(vertexIndex);
+        const adjacent = neighbors[vertexIndex] ?? [];
         const neighborAverage = mode === 'blur' || mode === 'smudge'
-          ? averageNeighborMask(geometry, vertexIndex, mask)
+          ? (adjacent.length ? adjacent.reduce((sum, neighbor) => sum + mask.getX(neighbor), 0) / adjacent.length : current)
           : current;
         let next = current;
         if (mode === 'add') next = THREE.MathUtils.lerp(current, 1, amount);
@@ -346,14 +348,6 @@ export function processSculptMask(
   }
   if (changed) mask.needsUpdate = true;
   return changed;
-}
-
-function averageNeighborMask(geometry: THREE.BufferGeometry, vertexIndex: number, mask: THREE.BufferAttribute): number {
-  const neighbors = buildVertexNeighbors(geometry, geometry.getAttribute('position')?.count ?? 0)[vertexIndex] ?? [];
-  if (!neighbors.length) return mask.getX(vertexIndex);
-  let total = 0;
-  for (const neighbor of neighbors) total += mask.getX(neighbor);
-  return total / neighbors.length;
 }
 
 function buildVertexNeighbors(geometry: THREE.BufferGeometry, vertexCount: number): number[][] {
