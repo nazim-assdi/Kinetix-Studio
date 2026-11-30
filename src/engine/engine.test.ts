@@ -54,7 +54,7 @@ import {
 import { applyMotionPresetToClip } from '../data/motionPresets';
 import { findStaleAudioClipIds } from '../audio/audioEngine';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
-import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
+import { MEGA_CATALOG, DAVINCI_LUTS, DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { evaluateEffectParamValue, evaluateEffectStackAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
 import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffectStack, parseEffectStackTemplate } from './effectTemplates';
@@ -276,11 +276,21 @@ test('removed audio clips are identified for playback-node cleanup', () => {
 
 test('Lumetri master switch enables the complete grade and bypasses it when disabled', () => {
   const enabled = {
+    ...DEFAULT_COLOR_GRADE,
     enabled: true,
     inputLut: 'Camera Input',
     look: 'Kodak Film Print',
     lookIntensity: 65,
-    hslSecondary: { enabled: true, hueCenter: 28, hueWidth: 70, hueShift: 8, saturation: 12, luminance: 5, softness: 24 },
+    hslSecondary: {
+      ...(DEFAULT_COLOR_GRADE.hslSecondary ?? {}),
+      enabled: true,
+      hueCenter: 28,
+      hueWidth: 70,
+      hueShift: 8,
+      saturation: 12,
+      luminance: 5,
+      softness: 24,
+    },
     lumetriCurves: {
       hueVsSat: [0, 1, 0, 0, 0],
       hueVsHue: [0, 0, 0, 0, 0],
@@ -288,7 +298,7 @@ test('Lumetri master switch enables the complete grade and bypasses it when disa
       lumaVsSat: [0, 0, 0, 0, 0],
       satVsSat: [0, 0, 0, 0, 0],
     },
-  } as import('../types/editor').ColorWheelGrade;
+  };
   const active = resolveActiveColorGrade(enabled);
   assert.equal(active, enabled, 'enabled grade should be passed through intact');
   assert.equal(active?.inputLut, 'Camera Input');
