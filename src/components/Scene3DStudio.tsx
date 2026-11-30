@@ -1054,7 +1054,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   }, []);
 
-  const selectedMesh = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
+  const selectedMesh = inspector?.kind === 'mesh' || inspector?.kind === 'model';
+  const selectedPrimitive = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
   const isLight = inspector?.kind === 'light';
 
   if (!isOpen) return null;
@@ -1254,7 +1255,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               </div>
 
               {selectedMesh && <>
-                <div className="border-t border-[#2A3747] pt-3">
+                {selectedPrimitive && <div className="border-t border-[#2A3747] pt-3">
                   <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Geometry</div>
                   <div className="grid grid-cols-2 gap-2">
                     {numberField('Width', inspector.geometry.width, (value) => setGeometryValue('width', value))}
@@ -1263,7 +1264,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                     {numberField('Radius', inspector.geometry.radius, (value) => setGeometryValue('radius', value))}
                     {numberField('Segments', inspector.geometry.segments, (value) => setGeometryValue('segments', value), 1)}
                   </div>
-                </div>
+                </div>}
                 <div className="border-t border-[#2A3747] pt-3">
                   <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">PBR Material</div>
                   <label className="mb-3 flex items-center justify-between text-[11px] text-[#B5C4D7]">Base Color<input type="color" value={inspector.color} onChange={(event) => updateMaterial('color', event.target.value)} className="h-7 w-12 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
