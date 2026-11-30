@@ -1253,6 +1253,16 @@ test('procedural graph can merge a second primitive into the existing output bra
 });
 
 import { applySculptBrush } from './sculpt3d';
+import {
+  applyBitmapSculptMask,
+  applyColorIdSculptMask,
+  applyFaceSetMask,
+  applyProjectedMaskShape,
+  ensureSculptMask,
+  generateProceduralSculptMask,
+  processSculptMask,
+  paintSculptMaskBrush,
+} from './sculptMasks3d';
 
 test('BVH sculpt brush updates nearby mesh vertices and refits spatial bounds', () => {
   const geometry = new THREE.SphereGeometry(1, 24, 16);
@@ -1279,4 +1289,109 @@ test('procedural vertex attribute node emits per-vertex color data', () => {
   assert.ok(color);
   assert.equal(color.count, result.vertexCount);
   result.geometry.dispose();
+});
+
+
+test('3D mask brush paints, erases and blocks sculpt deformation', () => {
+  const geometry = new THREE.SphereGeometry(1, 24, 16);
+  const position = geometry.getAttribute('position');
+  const mask = ensureSculptMask(geometry);
+  const painted = paintSculptMaskBrush(geometry, {
+    center: new THREE.Vector3(0, 0, 1),
+    radius: 0.7,
+    strength: 1,
+    mode: 'add',
+  });
+  assert.ok(painted > 0);
+  assert.ok(Array.from(mask.array as ArrayLike<number>).some((value) => value > 0.9));
+
+  const before = Float32Array.from(position.array as ArrayLike<number>);
+  const sculpt = applySculptBrush(geometry, {
+    center: new THREE.Vector3(0, 0, 1),
+    radius: 0.7,
+    strength: 1,
+    mode: 'inflate',
+  });
+  assert.ok(sculpt.touchedVertices < painted);
+  const after = Float32Array.from(position.array as ArrayLike<number>);
+  for (let index = 0; index < mask.count; index++) {
+    if (mask.getX(index) >= 0.999) {
+      for (let axis = 0; axis < 3; axis++) assert.equal(after[index * 3 + axis], before[index * 3 + axis]);
+    }
+  }
+
+  const erased = paintSculptMaskBrush(geometry, {
+    center: new THREE.Vector3(0, 0, 1),
+    radius: 0.7,
+    strength: 1,
+    mode: 'remove',
+  });
+  assert.ok(erased > 0);
+  geometry.dispose();
+});
+
+test('3D mask operations invert, fill, clear, blur and expand/shrink mask edges', () => {
+  const geometry = new THREE.BoxGeometry(1, 1, 1, 3, 3, 3);
+  const mask = ensureSculptMask(geometry);
+  mask.setX(0, 1);
+  mask.needsUpdate = true;
+
+  assert.ok(processSculptMask(geometry, 'grow', 1) > 0);
+  assert.ok(Array.from(mask.array as ArrayLike<number>).filter((value) => value > 0).length > 1);
+  assert.ok(processSculptMask(geometry, 'shrink', 1) >= 0);
+  processSculptMask(geometry, 'blur', 0.5);
+  processSculptMask(geometry, 'sharpen', 0.5);
+  processSculptMask(geometry, 'invert');
+  assert.ok(Array.from(mask.array as ArrayLike<number>).some((value) => value < 0.01));
+  processSculptMask(geometry, 'fill');
+  assert.ok(Array.from(mask.array as ArrayLike<number>).every((value) => value === 1));
+  processSculptMask(geometry, 'clear');
+  assert.ok(Array.from(mask.array as ArrayLike<number>).every((value) => value === 0));
+  geometry.dispose();
+});
+
+test('procedural geometry masks can be generated from curvature, AO proxy, topology, normal and noise', () => {
+  const geometry = new THREE.SphereGeometry(1, 18, 12);
+  for (const mode of ['cavity', 'curvature', 'ambient-occlusion', 'topology', 'normal', 'noise'] as const) {
+    processSculptMask(geometry, 'clear');
+    const changed = generateProceduralSculptMask(geometry, mode, { threshold: 0.2, strength: 1 });
+    assert.ok(changed > 0, mode + ' should change mask weights');
+  }
+  geometry.dispose();
+});
+
+test('projected shape, polygon group and bitmap masks target mesh vertices', () => {
+  const geometry = new THREE.PlaneGeometry(2, 2, 8, 8);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  camera.position.set(0, 0, 5);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld(true);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  mesh.updateMatrixWorld(true);
+  const shapeTouched = applyProjectedMaskShape(
+    geometry, mesh.matrixWorld, camera,
+    { left: 0, top: 0, width: 100, height: 100 },
+    [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }],
+    { mode: 'add' }
+  );
+  assert.ok(shapeTouched > 0);
+  assert.ok(applyFaceSetMask(geometry, 0, false) > 0);
+
+  const uv = geometry.getAttribute('uv');
+  assert.ok(uv);
+  const pixels = new Uint8ClampedArray(2 * 2 * 4).fill(255);
+  assert.ok(applyBitmapSculptMask(geometry, 2, 2, pixels) > 0);
+  geometry.dispose();
+  mesh.material.dispose();
+});
+
+test('Color ID masks select vertices by their source vertex color', () => {
+  const geometry = new THREE.BoxGeometry(1, 1, 1, 2, 2, 2);
+  const colors = new THREE.Float32BufferAttribute(geometry.getAttribute('position').count * 3, 3);
+  for (let index = 0; index < colors.count; index++) colors.setXYZ(index, index % 2 ? 1 : 0, 0, index % 2 ? 0 : 1);
+  geometry.setAttribute('color', colors);
+  const touched = applyColorIdSculptMask(geometry, new THREE.Color(1, 0, 0), 0.1);
+  assert.ok(touched > 0);
+  assert.ok(Array.from(ensureSculptMask(geometry).array as ArrayLike<number>).some((value) => value === 1));
+  geometry.dispose();
 });
