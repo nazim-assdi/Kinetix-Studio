@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { loadUsd } from '@huggingface/usd-web-viewer';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -230,6 +231,11 @@ function buildAnimationClips(scene: THREE.Scene): THREE.AnimationClip[] {
 }
 
 function disposeObject(object: THREE.Object3D): void {
+  const disposeUsd = object.userData.kinetixUsdDispose;
+  if (typeof disposeUsd === 'function') {
+    try { disposeUsd(); } catch { /* Ignore USD worker cleanup errors. */ }
+    delete object.userData.kinetixUsdDispose;
+  }
   object.traverse((node) => {
     const mesh = node as THREE.Mesh;
     if (mesh.geometry) mesh.geometry.dispose();
@@ -883,9 +889,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (!scene) return;
     setError('');
     setStatus('Loading ' + file.name + '...');
-    const attachImportedModel = (root: THREE.Object3D, animationCount = 0) => {
+    const attachImportedModel = (root: THREE.Object3D, animationCount = 0, disposeUsd?: () => void) => {
       const name = file.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Imported Model';
       markObject(root, 'model', name);
+      if (disposeUsd) root.userData.kinetixUsdDispose = disposeUsd;
       root.traverse((node) => {
         const mesh = node as THREE.Mesh;
         if (mesh.isMesh) {
@@ -899,6 +906,25 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     };
     try {
       const extension = file.name.toLowerCase().split('.').pop();
+      if (extension === 'usd' || extension === 'usda' || extension === 'usdc' || extension === 'usdz') {
+        setStatus('Composing OpenUSD stage in WebAssembly...');
+        const loaded = await loadUsd(file.name, {
+          files: new Map([[file.name, file]]),
+          textures: 'preview',
+          maxTextureSize: 2048,
+          maxTriangles: 20_000_000,
+          maxInstances: 100_000,
+        });
+        try {
+          await loaded.complete;
+          attachImportedModel(loaded.root, 0, loaded.dispose);
+          setStatus('OpenUSD stage imported · ' + file.name);
+        } catch (cause) {
+          loaded.dispose();
+          throw cause;
+        }
+        return;
+      }
       if (extension === 'obj') {
         const root = new OBJLoader().parse(await file.text());
         attachImportedModel(root);
@@ -910,7 +936,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         return;
       }
       if (extension !== 'glb' && extension !== 'gltf') {
-        throw new Error('Supported formats are GLB, glTF, OBJ and FBX.');
+        throw new Error('Supported formats are USD, USDA, USDC, USDZ, GLB, glTF, OBJ and FBX.');
       }
       const data = extension === 'gltf' ? await file.text() : await file.arrayBuffer();
       new GLTFLoader().parse(data, '', (gltf) => {
@@ -1203,7 +1229,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
-          <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx" className="hidden" onChange={(event) => {
+          <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz" className="hidden" onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void importModel(file);
             event.currentTarget.value = '';
