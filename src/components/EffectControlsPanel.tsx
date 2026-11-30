@@ -1859,9 +1859,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 >
                   <option value="">{availableEffects.length ? '+ Add matching effect' : 'No matching effects'}</option>
                   {[...new Set(availableEffects.map((fx) => fx.category))].map((category) => (
-                    <optgroup key={category} label={category}>
+                    <optgroup key={category} label={`2D · ${category}`}>
                       {availableEffects.filter((fx) => fx.category === category).map((fx) => (
-                        <option key={fx.type} value={fx.type}>{fx.name}</option>
+                        <option key={fx.type} value={fx.type}>2D · {fx.name}</option>
                       ))}
                     </optgroup>
                   ))}
