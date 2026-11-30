@@ -2808,7 +2808,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       clip.colorGrade?.shadowTint?.r ?? 0, clip.colorGrade?.shadowTint?.g ?? 0, clip.colorGrade?.shadowTint?.b ?? 0,
       clip.colorGrade?.highlightTint?.r ?? 0, clip.colorGrade?.highlightTint?.g ?? 0, clip.colorGrade?.highlightTint?.b ?? 0
     ) > 0.001;
-    const hasCreativeLook = Boolean(clip.colorGrade?.look && clip.colorGrade.look !== 'None' && (clip.colorGrade.lookIntensity ?? 100) > 0);
+    const hasCreativeLook = Boolean(clip.colorGrade?.look && clip.colorGrade.look !== 'None' && !clip.colorGrade.lookLutData && (clip.colorGrade.lookIntensity ?? 100) > 0);
     if (hslSecondary?.enabled || hasRgbCurves || hasSecondaryCurves || sharpenAmount > 0.1 || fadedFilm > 0.1 || hasCreativeTint || hasCreativeLook) {
       // Read pixels once for six curve families, HSL secondary, creative look and detail passes.
       const image = renderCtx.getImageData(0, 0, renderCtx.canvas.width, renderCtx.canvas.height);
