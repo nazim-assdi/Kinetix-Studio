@@ -1034,6 +1034,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (!scene) { geometry.dispose(); return; }
     const selectedMaterial = selectedRef.current ? getEditableMaterial(selectedRef.current) : null;
     const sourceMaterial = selectedMaterial?.clone() ?? new THREE.MeshPhysicalMaterial({ color: '#8aa9d5', roughness: 0.38, metalness: 0.12 });
+    if (geometry.getAttribute('color')) (sourceMaterial as THREE.Material & { vertexColors?: boolean }).vertexColors = true;
     const object = instances.length
       ? new THREE.InstancedMesh(geometry, sourceMaterial, instances.length)
       : new THREE.Mesh(geometry, sourceMaterial);
