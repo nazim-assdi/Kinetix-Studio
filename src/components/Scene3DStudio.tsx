@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { FontLoader } from 'three/addons/loaders/FontLoader.js';
+import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
@@ -226,7 +226,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const pointerRef = useRef(new THREE.Vector2());
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const fontRef = useRef<THREE.Font | null>(null);
+  const fontRef = useRef<Font | null>(null);
   const [entries, setEntries] = useState<SceneEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
@@ -604,7 +604,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (!object) return;
     if (field === 'position') object.position.setComponent(axis, value);
     else if (field === 'scale') object.scale.setComponent(axis, Math.max(0.001, value));
-    else object.rotation.setComponent(axis, THREE.MathUtils.degToRad(value));
+    else {
+      const radians = THREE.MathUtils.degToRad(value);
+      if (axis === 0) object.rotation.set(radians, object.rotation.y, object.rotation.z);
+      else if (axis === 1) object.rotation.set(object.rotation.x, radians, object.rotation.z);
+      else object.rotation.set(object.rotation.x, object.rotation.y, radians);
+    }
     object.updateMatrixWorld(true);
     if (selectionHelperRef.current) selectionHelperRef.current.update();
     refreshScene();
