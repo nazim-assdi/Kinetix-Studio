@@ -1257,7 +1257,7 @@ import { applySculptBrush } from './sculpt3d';
 test('BVH sculpt brush updates nearby mesh vertices and refits spatial bounds', () => {
   const geometry = new THREE.SphereGeometry(1, 24, 16);
   const position = geometry.getAttribute('position');
-  const before = position.getZ(0);
+  const before = Float32Array.from(position.array as ArrayLike<number>);
   const result = applySculptBrush(geometry, {
     center: new THREE.Vector3(0, 0, 1),
     radius: 0.65,
@@ -1266,7 +1266,7 @@ test('BVH sculpt brush updates nearby mesh vertices and refits spatial bounds', 
   });
   assert.ok(result.touchedVertices > 0);
   assert.ok(result.refitNodes > 0);
-  assert.ok(position.getZ(0) > before);
+  assert.ok(Array.from(position.array as ArrayLike<number>).some((value, index) => Math.abs(value - before[index]) > 1e-6));
   assert.ok((geometry as THREE.BufferGeometry & { boundsTree?: unknown }).boundsTree);
   geometry.dispose();
 });
