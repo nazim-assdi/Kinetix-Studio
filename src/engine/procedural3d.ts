@@ -367,20 +367,52 @@ export function addProceduralNode(graph: ProceduralGraph, type: ProceduralNodeTy
     params: { ...template.params },
     position: { x: 40 + graph.nodes.length * 26, y: 80 + graph.nodes.length * 30 },
   };
+
   const output = graph.nodes.find((item) => item.type === 'output');
-  const currentSource = output
-    ? graph.connections.find((connection) => connection.to === output.id)?.from
-    : graph.nodes[graph.nodes.length - 1]?.id;
-  let connections = graph.connections.filter((connection) => !output || connection.to !== output.id);
-  if (currentSource && type !== 'box' && type !== 'sphere' && type !== 'cylinder') {
-    connections = [...connections, { id: createProceduralId('wire'), from: currentSource, to: node.id }];
-  }
-  graph.nodes.forEach((item) => {
-    if (item.type === 'output') {
-      connections = [...connections, { id: createProceduralId('wire'), from: node.id, to: item.id }];
+  const outputWire = output
+    ? graph.connections.find((connection) => connection.to === output.id)
+    : undefined;
+  const currentSource = outputWire?.from ?? graph.nodes.filter((item) => item.type !== 'output').at(-1)?.id;
+  let nodes = [...graph.nodes, node];
+  let connections = [...graph.connections];
+
+  if (type === 'output') {
+    if (currentSource) {
+      connections.push({ id: createProceduralId('wire'), from: currentSource, to: node.id });
     }
-  });
-  const next = { ...graph, nodes: [...graph.nodes, node], connections };
-  if (output && type !== 'box' && type !== 'sphere' && type !== 'cylinder') topologicalOrder(next);
+    return { ...graph, nodes, connections };
+  }
+
+  const isPrimitive = type === 'box' || type === 'sphere' || type === 'cylinder';
+  if (output) {
+    connections = connections.filter((connection) => connection.to !== output.id);
+    if (!currentSource) {
+      connections.push({ id: createProceduralId('wire'), from: node.id, to: output.id });
+    } else if (isPrimitive) {
+      const mergeNode: ProceduralNode = {
+        id: createProceduralId('merge'),
+        type: 'merge',
+        name: 'Merge',
+        params: {},
+        position: { x: Math.max(node.position.x, graph.nodes.find((item) => item.id === currentSource)?.position.x ?? 0) + 210, y: node.position.y + 90 },
+      };
+      nodes = [...nodes, mergeNode];
+      connections.push(
+        { id: createProceduralId('wire'), from: currentSource, to: mergeNode.id },
+        { id: createProceduralId('wire'), from: node.id, to: mergeNode.id },
+        { id: createProceduralId('wire'), from: mergeNode.id, to: output.id }
+      );
+    } else {
+      connections.push(
+        { id: createProceduralId('wire'), from: currentSource, to: node.id },
+        { id: createProceduralId('wire'), from: node.id, to: output.id }
+      );
+    }
+  } else if (currentSource && !isPrimitive) {
+    connections.push({ id: createProceduralId('wire'), from: currentSource, to: node.id });
+  }
+
+  const next = { ...graph, nodes, connections };
+  topologicalOrder(next);
   return next;
 }
