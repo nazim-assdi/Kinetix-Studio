@@ -6,6 +6,9 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    optimizeDeps: {
+      exclude: ['@huggingface/usd-web-viewer'],
+    },
     plugins: [
       react(),
       tailwindcss(),
