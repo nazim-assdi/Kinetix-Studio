@@ -39,7 +39,6 @@ import { VoiceoverRecorder } from './VoiceoverRecorder';
 
 
 const KEYFRAME_LANE_HEIGHT = 18;
-const KEYFRAME_BASE_HEIGHT = 36;
 const KEYFRAME_PROPERTY_ORDER: AnimatableProperty[] = [
   'x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity',
   'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight',
@@ -93,7 +92,7 @@ function getClipKeyframeValue(clip: TimelineClip, property: AnimatableProperty):
   if (property === 'shapeHeight') return clip.shapeProps?.height ?? 100;
   if (property === 'maskX' || property === 'maskY' || property === 'maskWidth' ||
       property === 'maskHeight' || property === 'maskFeather' || property === 'maskOpacity') {
-    const maskKey = property.slice(4, 5).toLowerCase() + property.slice(5) as
+    const maskKey = (property.slice(4, 5).toLowerCase() + property.slice(5)) as
       'x' | 'y' | 'width' | 'height' | 'feather' | 'opacity';
     const fallback = property === 'maskWidth' || property === 'maskHeight' ? 70 : property === 'maskOpacity' ? 100 : 0;
     return clip.mask?.[maskKey] ?? fallback;
@@ -584,7 +583,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             }`}
           >
             <Diamond className="w-3 h-3" />
-            <span>Keyframes</span>
+            <span>Keyframe Lanes</span>
           </button>
           <button
             type="button"
@@ -1025,10 +1024,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       const left = clip.start * pxPerSecond;
                       const width = Math.max(18, clip.duration * pxPerSecond);
                       const isSelected = selectedClipIds.includes(clip.id);
-                      const allKfs = Object.entries(clip.keyframes).filter(([prop]) => !(clip.kind === 'audio' && prop === 'volume')) as [
-                        AnimatableProperty,
-                        NonNullable<TimelineClip['keyframes'][AnimatableProperty]>
-                      ][];
                       const audioVolumeKeyframes = [...(clip.keyframes.volume ?? [])].sort((a, b) => a.time - b.time);
                       const volumeEnvelope = audioVolumeKeyframes.length > 0
                         ? [
@@ -1309,6 +1304,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             timelineTime <= candidate.start + candidate.duration + 0.0001
                           );
                           if (!targetClip) return;
+                          if ((property === 'shapeWidth' || property === 'shapeHeight') && !targetClip.shapeProps) return;
+                          if (property.startsWith('mask') && !targetClip.mask) return;
                           const localTime = clamp(timelineTime - targetClip.start, 0, targetClip.duration);
                           onSetKeyframeAtTime(targetClip.id, property, localTime, getClipKeyframeValue(targetClip, property));
                           onSelectClip(targetClip.id);
