@@ -153,6 +153,69 @@ ipcMain.handle('kinetix:list-system-fonts', async () => {
 });
 
 
+ipcMain.handle('kinetix:import-alembic', async () => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: 'Import Alembic Scene',
+    properties: ['openFile'],
+    filters: [{ name: 'Alembic Scene', extensions: ['abc'] }],
+  });
+  if (selection.canceled || !selection.filePaths[0]) return null;
+
+  const filePath = selection.filePaths[0];
+  const { AbcFile } = await import('alembic-js');
+  const archive = await AbcFile.openAsync(filePath);
+  try {
+    const info = archive.getInfo();
+    const sampleTime = typeof info.startTime === 'number' ? info.startTime : 0;
+    const objects = archive.getObjects();
+    const meshObjects = objects.filter((object) => object.type === 'mesh' || object.type === 'subd');
+    const meshes = [];
+    const errors: string[] = [];
+
+    for (const object of meshObjects) {
+      try {
+        const mesh = archive.getMesh(object.path, { time: sampleTime, mode: 'interpolate' });
+        if (!mesh.positions || mesh.positions.length < 9 || !mesh.indices || mesh.indices.length < 3) continue;
+        if (mesh.positions.length / 3 > 20_000_000 || mesh.indices.length / 3 > 20_000_000) {
+          throw new Error('This Alembic mesh exceeds the 20-million vertex/triangle import safety limit.');
+        }
+        meshes.push({
+          name: object.name || object.path.split('/').pop() || 'Alembic Mesh',
+          path: object.path,
+          positions: mesh.positions,
+          normals: mesh.normals ?? null,
+          uvs: mesh.uvs ?? null,
+          indices: mesh.indices,
+          transform: Array.from(mesh.transform ?? []),
+        });
+      } catch (error) {
+        errors.push(object.path + ': ' + (error instanceof Error ? error.message : String(error)));
+      }
+    }
+
+    if (meshes.length === 0) {
+      throw new Error(errors[0] ?? 'No supported polygon meshes were found in this Alembic archive.');
+    }
+
+    return {
+      fileName: path.basename(filePath),
+      info: {
+        appName: info.appName ?? '',
+        objectCount: info.objectCount ?? objects.length,
+        hasAnimation: Boolean(info.hasAnimation),
+        fps: info.fps ?? 24,
+        startTime: sampleTime,
+        endTime: info.endTime ?? sampleTime,
+      },
+      meshes,
+      warnings: errors.slice(0, 20),
+    };
+  } finally {
+    archive.close();
+  }
+});
+
 ipcMain.handle('kinetix:has-gemini-key', async () => {
   if (process.env.GEMINI_API_KEY?.trim()) return true;
   try {
