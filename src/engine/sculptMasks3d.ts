@@ -292,7 +292,8 @@ export function applyColorIdSculptMask(
       baseColors ? baseColors[offset + 1] : color!.getY(index),
       baseColors ? baseColors[offset + 2] : color!.getZ(index)
     );
-    const next = sample.distanceTo(target) <= threshold ? 1 : 0;
+    const distance = Math.hypot(sample.r - target.r, sample.g - target.g, sample.b - target.b);
+    const next = distance <= threshold ? 1 : 0;
     if (mask.getX(index) !== next) {
       mask.setX(index, next);
       touched += 1;
