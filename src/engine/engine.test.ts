@@ -505,7 +505,7 @@ test('mask geometry, feather and opacity can be keyframed, edited and evaluated 
   assert.equal(clip.mask?.width, 130, 'stopping mask keyframing freezes the evaluated value');
 });
 
-test('mask edits without an enabled stopwatch remain static', () => {
+test('mask edits automatically seed and animate numeric mask properties', () => {
   const clip = makeClip({
     mask: {
       enabled: true, shape: 'ellipse', x: 0, y: 0, width: 50, height: 50,
@@ -513,10 +513,16 @@ test('mask edits without an enabled stopwatch remain static', () => {
     },
   });
   const updated = updateMaskAtTime(clip, { ...clip.mask!, x: 35, width: 75 }, clip.start + 2);
-  assert.equal(updated.mask?.x, 35);
-  assert.equal(updated.mask?.width, 75);
-  assert.equal(updated.keyframes.maskX, undefined);
-  assert.equal(updated.keyframes.maskWidth, undefined);
+  assert.equal(updated.mask?.x, 0, 'the original mask remains the baseline value');
+  assert.equal(updated.mask?.width, 50, 'the original dimensions remain the baseline value');
+  assert.equal(updated.keyframes.maskX?.length, 2);
+  assert.equal(updated.keyframes.maskX?.[0].value, 0);
+  assert.equal(updated.keyframes.maskX?.[1].value, 35);
+  assert.equal(updated.keyframes.maskWidth?.length, 2);
+  assert.equal(updated.keyframes.maskWidth?.[0].value, 50);
+  assert.equal(updated.keyframes.maskWidth?.[1].value, 75);
+  assert.equal(evaluateClipMask(updated, clip.start + 1)?.x, 17.5);
+  assert.equal(evaluateClipMask(updated, clip.start + 1)?.width, 62.5);
 });
 
 test('changing mask shape does not create unrelated numeric keyframes', () => {
