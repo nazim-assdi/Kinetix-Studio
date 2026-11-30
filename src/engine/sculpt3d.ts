@@ -70,7 +70,10 @@ export function applySculptBrush(
         const distance = original.distanceTo(options.center);
         if (distance >= radius) continue;
         const falloff = Math.pow(1 - distance / radius, 2);
-        const amount = strength * falloff;
+        const maskAttribute = geometry.getAttribute('kinetixMask');
+        const unmaskedWeight = maskAttribute ? 1 - THREE.MathUtils.clamp(maskAttribute.getX(vertexIndex), 0, 1) : 1;
+        const amount = strength * falloff * unmaskedWeight;
+        if (amount <= 1e-5) continue;
         vertex.copy(original);
 
         if (options.mode === 'inflate' || options.mode === 'deflate') {
