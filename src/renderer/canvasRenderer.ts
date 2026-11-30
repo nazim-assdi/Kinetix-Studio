@@ -2798,7 +2798,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       rgbCurves.blue.shadows, rgbCurves.blue.midtones, rgbCurves.blue.highlights,
     ] : [];
     const hasRgbCurves = curveValues.some((value) => Math.abs(value) > 0.01);
-    const hasSecondaryCurves = Boolean(secondaryCurves && Object.values(secondaryCurves).some((values) => values.some((value) => Math.abs(value) > 0.01)));
+    const secondaryCurveArrays: number[][] = secondaryCurves
+      ? [secondaryCurves.hueVsSat, secondaryCurves.hueVsHue, secondaryCurves.hueVsLuma, secondaryCurves.lumaVsSat, secondaryCurves.satVsSat]
+      : [];
+    const hasSecondaryCurves = secondaryCurveArrays.some((values: number[]) => values.some((value: number) => Math.abs(value) > 0.01));
     const sharpenAmount = clip.colorGrade?.sharpenAmount ?? 0;
     const fadedFilm = clip.colorGrade?.fadedFilm ?? 0;
     const hasCreativeTint = Math.hypot(
