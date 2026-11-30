@@ -279,13 +279,19 @@ export function applyColorIdSculptMask(
 ): number {
   const position = geometry.getAttribute('position');
   const color = geometry.getAttribute('color');
-  if (!position || !color || color.itemSize < 3) return 0;
+  const baseColors = geometry.userData.kinetixMaskBaseColorArray as Float32Array | undefined;
+  if (!position || (!color && !baseColors) || (color && color.itemSize < 3)) return 0;
   const mask = ensureSculptMask(geometry);
   const threshold = THREE.MathUtils.clamp(tolerance, 0.001, 1.5);
   let touched = 0;
   const sample = new THREE.Color();
   for (let index = 0; index < position.count; index++) {
-    sample.setRGB(color.getX(index), color.getY(index), color.getZ(index));
+    const offset = index * 3;
+    sample.setRGB(
+      baseColors ? baseColors[offset] : color!.getX(index),
+      baseColors ? baseColors[offset + 1] : color!.getY(index),
+      baseColors ? baseColors[offset + 2] : color!.getZ(index)
+    );
     const next = sample.distanceTo(target) <= threshold ? 1 : 0;
     if (mask.getX(index) !== next) {
       mask.setX(index, next);
