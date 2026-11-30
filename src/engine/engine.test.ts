@@ -1352,7 +1352,7 @@ test('3D mask operations invert, fill, clear, blur and expand/shrink mask edges'
 
 test('procedural geometry masks can be generated from curvature, AO proxy, topology, normal and noise', () => {
   const geometry = new THREE.SphereGeometry(1, 18, 12);
-  for (const mode of ['cavity', 'curvature', 'ambient-occlusion', 'topology', 'normal', 'noise'] as const) {
+  for (const mode of ['cavity', 'curvature', 'ambient-occlusion', 'topology', 'normal', 'noise', 'attribute', 'field'] as const) {
     processSculptMask(geometry, 'clear');
     const changed = generateProceduralSculptMask(geometry, mode, { threshold: 0.2, strength: 1 });
     assert.ok(changed > 0, mode + ' should change mask weights');
