@@ -1400,6 +1400,17 @@ test('Color ID masks select vertices by their source vertex color', () => {
 });
 
 
+test('mask morphology crosses duplicated vertices in non-indexed mesh geometry', () => {
+  const geometry = new THREE.PlaneGeometry(1, 1, 3, 3).toNonIndexed();
+  const mask = ensureSculptMask(geometry);
+  mask.setX(0, 1);
+  mask.needsUpdate = true;
+  const changed = processSculptMask(geometry, 'grow', 1);
+  assert.ok(changed > 1);
+  assert.ok(Array.from(mask.array as ArrayLike<number>).filter((value) => value > 0.99).length > 1);
+  geometry.dispose();
+});
+
 test('mesh subdivision preserves vertex masks, UVs and source color attributes', () => {
   const geometry = new THREE.BoxGeometry(1, 1, 1, 2, 2, 2);
   const mask = ensureSculptMask(geometry);
