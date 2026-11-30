@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
 export type MaskPaintMode = 'add' | 'remove' | 'blur' | 'smudge';
-export type SculptMaskGenerator = 'cavity' | 'curvature' | 'ambient-occlusion' | 'topology' | 'normal' | 'noise';
+export type SculptMaskGenerator = 'cavity' | 'curvature' | 'ambient-occlusion' | 'topology' | 'normal' | 'noise' | 'attribute' | 'field';
 export type SculptMaskOperation = 'invert' | 'clear' | 'fill' | 'blur' | 'sharpen' | 'grow' | 'shrink';
 
 type GeometryWithBVH = THREE.BufferGeometry & { boundsTree?: MeshBVH };
@@ -218,6 +218,24 @@ export function generateProceduralSculptMask(
       const noise = Math.sin(vertex.x * 12.9898 * scale + vertex.y * 78.233 + vertex.z * 37.719) * 43758.5453;
       value = (noise - Math.floor(noise));
       value = value >= threshold ? 1 : 0;
+    } else if (generator === 'field') {
+      // Spherical falloff field centered at the mesh-local origin.
+      vertex.fromBufferAttribute(position, index);
+      value = THREE.MathUtils.clamp(1 - vertex.length() / scale, 0, 1);
+    } else if (generator === 'attribute') {
+      // Prefer source vertex color luminance, then the U coordinate as a scalar attribute.
+      const sourceColors = geometry.userData.kinetixMaskBaseColorArray as Float32Array | undefined;
+      const color = geometry.getAttribute('color');
+      const uv = geometry.getAttribute('uv');
+      if (sourceColors || color) {
+        const offset = index * 3;
+        const red = sourceColors ? sourceColors[offset] : color!.getX(index);
+        const green = sourceColors ? sourceColors[offset + 1] : color!.getY(index);
+        const blue = sourceColors ? sourceColors[offset + 2] : color!.getZ(index);
+        value = (red * 0.2126 + green * 0.7152 + blue * 0.0722);
+      } else if (uv) {
+        value = uv.getX(index);
+      }
     } else if (generator === 'topology') {
       const valence = adjacent.length;
       value = valence <= 4 || valence >= 8 ? 1 : 0;
