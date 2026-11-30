@@ -415,13 +415,23 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
 
   useEffect(() => {
     if (!isOpen || !mountRef.current || rendererRef.current) return;
-    let renderer: THREE.WebGLRenderer;
+    let renderer: THREE.WebGLRenderer | null = null;
     try {
+      const activeRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+      renderer = activeRenderer;
+      activeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      activeRenderer.outputColorSpace = THREE.SRGBColorSpace;
+      activeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+      activeRenderer.toneMappingExposure = 1.05;
+      activeRenderer.shadowMap.enabled = shadows;
+      activeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(background);
-      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      const pmremGenerator = new THREE.PMREMGenerator(activeRenderer);
       const roomEnvironment = new RoomEnvironment();
       const environmentTexture = pmremGenerator.fromScene(roomEnvironment, 0.04).texture;
+      roomEnvironment.dispose();
       scene.environment = environmentTexture;
       environmentTextureRef.current = environmentTexture;
       pmremGenerator.dispose();
@@ -429,18 +439,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       camera.position.set(6, 4.2, 7);
       camera.lookAt(0, 0.3, 0);
 
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.05;
-      renderer.shadowMap.enabled = shadows;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      renderer.domElement.style.display = 'block';
-      renderer.domElement.style.width = '100%';
-      renderer.domElement.style.height = '100%';
-      renderer.domElement.style.outline = 'none';
-      mountRef.current.appendChild(renderer.domElement);
+      activeRenderer.domElement.style.display = 'block';
+      activeRenderer.domElement.style.width = '100%';
+      activeRenderer.domElement.style.height = '100%';
+      activeRenderer.domElement.style.outline = 'none';
+      mountRef.current.appendChild(activeRenderer.domElement);
 
       const helperScene = new THREE.Scene();
       const gizmoScene = new THREE.Scene();
@@ -475,14 +478,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       ground.userData.kinetixStudioHelper = true;
       scene.add(ground);
 
-      const orbit = new OrbitControls(camera, renderer.domElement);
+      const orbit = new OrbitControls(camera, activeRenderer.domElement);
       orbit.enableDamping = true;
       orbit.dampingFactor = 0.065;
       orbit.minDistance = 0.35;
       orbit.maxDistance = 500;
       orbit.target.set(0, 0.35, 0);
 
-      const transform = new TransformControls(camera, renderer.domElement);
+      const transform = new TransformControls(camera, activeRenderer.domElement);
       transform.setMode('translate');
       transform.setSpace('local');
       transform.addEventListener('dragging-changed', (event) => {
@@ -498,7 +501,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       helperSceneRef.current = helperScene;
       gizmoSceneRef.current = gizmoScene;
       cameraRef.current = camera;
-      rendererRef.current = renderer;
+      rendererRef.current = activeRenderer;
       orbitRef.current = orbit;
       transformRef.current = transform;
       gridRef.current = grid;
@@ -543,7 +546,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         requestAnimationFrame(tick);
       };
       const rafId = requestAnimationFrame(tick);
-      (renderer as THREE.WebGLRenderer & { __kinetixCleanup?: () => void }).__kinetixCleanup = () => {
+      (activeRenderer as THREE.WebGLRenderer & { __kinetixCleanup?: () => void }).__kinetixCleanup = () => {
         alive = false;
         cancelAnimationFrame(rafId);
         observer.disconnect();
