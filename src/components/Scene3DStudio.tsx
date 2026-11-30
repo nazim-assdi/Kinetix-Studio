@@ -4,6 +4,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -814,24 +817,40 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (!scene) return;
     setError('');
     setStatus('Loading ' + file.name + '...');
+    const attachImportedModel = (root: THREE.Object3D, animationCount = 0) => {
+      const name = file.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Imported Model';
+      markObject(root, 'model', name);
+      root.traverse((node) => {
+        const mesh = node as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        }
+      });
+      scene.add(root);
+      selectObject(root);
+      setStatus(animationCount ? 'Imported ' + file.name + ' · ' + animationCount + ' animation clip(s)' : 'Imported model: ' + file.name);
+    };
     try {
-      const data = await file.arrayBuffer();
+      const extension = file.name.toLowerCase().split('.').pop();
+      if (extension === 'obj') {
+        const root = new OBJLoader().parse(await file.text());
+        attachImportedModel(root);
+        return;
+      }
+      if (extension === 'fbx') {
+        const root = new FBXLoader().parse(await file.arrayBuffer(), '');
+        attachImportedModel(root);
+        return;
+      }
+      if (extension !== 'glb' && extension !== 'gltf') {
+        throw new Error('Supported formats are GLB, glTF, OBJ and FBX.');
+      }
+      const data = extension === 'gltf' ? await file.text() : await file.arrayBuffer();
       new GLTFLoader().parse(data, '', (gltf) => {
-        const root = gltf.scene;
-        markObject(root, 'model', file.name.replace(/\.glb$/i, '').slice(0, 80));
-        root.traverse((node) => {
-          const mesh = node as THREE.Mesh;
-          if (mesh.isMesh) {
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-          }
-        });
-        scene.add(root);
-        selectObject(root);
-        setStatus('Imported model: ' + file.name);
-        if (gltf.animations.length) setStatus('Imported model with ' + gltf.animations.length + ' animation clip(s)');
+        attachImportedModel(gltf.scene, gltf.animations.length);
       }, (cause) => {
-        setError(cause instanceof Error ? cause.message : 'Could not parse this GLB model.');
+        setError(cause instanceof Error ? cause.message : 'Could not parse this glTF model.');
         setStatus('Import failed');
       });
     } catch (cause) {
@@ -1021,6 +1040,20 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setStatus('Mesh subdivided · BVH rebuilt for sculpting');
   }, [refreshScene]);
 
+  const exportSceneObj = useCallback(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    try {
+      const exporter = new OBJExporter();
+      const objText = exporter.parse(scene);
+      downloadBlob(new Blob([objText], { type: 'text/plain;charset=utf-8' }), 'Kinetix-3D-Scene.obj');
+      setStatus('OBJ export complete');
+      setError('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'OBJ export failed.');
+    }
+  }, []);
+
   const selectedMesh = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
   const isLight = inspector?.kind === 'light';
 
@@ -1071,10 +1104,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Size <input aria-label="Sculpt brush size" type="range" min="0.05" max="2" step="0.05" value={sculptRadius} onChange={(event) => setSculptRadius(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
             <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Strength <input aria-label="Sculpt brush strength" type="range" min="0.01" max="1" step="0.01" value={sculptStrength} onChange={(event) => setSculptStrength(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
           </>}
-          <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import Model</button>
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
+          <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
-          <input ref={fileInputRef} type="file" accept=".glb,model/gltf-binary" className="hidden" onChange={(event) => {
+          <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx" className="hidden" onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void importModel(file);
             event.currentTarget.value = '';
