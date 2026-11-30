@@ -1,12 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 type RenderStream = 'video' | 'audio';
+type AlembicImportResult = {
+  fileName: string;
+  info: { appName: string; objectCount: number; hasAnimation: boolean; fps: number; startTime: number; endTime: number };
+  meshes: Array<{
+    name: string; path: string; positions: Float32Array; normals: Float32Array | null;
+    uvs: Float32Array | null; indices: Uint32Array; transform: number[];
+  }>;
+  warnings: string[];
+};
 
 contextBridge.exposeInMainWorld('kinetixDesktop', {
   hasGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:has-gemini-key'),
   saveGeminiApiKey: (key: string): Promise<boolean> => ipcRenderer.invoke('kinetix:save-gemini-key', key),
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
+  importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
   startNativeRender: (options: {
     width: number; height: number; fps: number; duration: number; projectName: string;
     quality: 'compact' | 'balanced' | 'master' | 'fast';
