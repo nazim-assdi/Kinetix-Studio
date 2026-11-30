@@ -166,10 +166,11 @@ function mergeGeometries(sources: THREE.BufferGeometry[]): THREE.BufferGeometry 
   return merged;
 }
 
-function buildClonerMatrices(params: Record<string, number>): THREE.Matrix4[] {
+export function buildClonerMatrices(params: Record<string, number>): THREE.Matrix4[] {
   const countX = clamp(Math.round(params.countX ?? 5), 1, 100);
   const countY = clamp(Math.round(params.countY ?? 1), 1, 100);
   const countZ = clamp(Math.round(params.countZ ?? 5), 1, 100);
+  const maxInstances = clamp(Math.round(params.maxInstances ?? 50000), 1, 50000);
   const spacing = Math.max(0.01, params.spacing ?? 1.5);
   const effector = params.effector ?? 0;
   const amplitude = params.amplitude ?? 0.5;
@@ -182,9 +183,9 @@ function buildClonerMatrices(params: Record<string, number>): THREE.Matrix4[] {
   const quaternion = new THREE.Quaternion();
   const scale = new THREE.Vector3();
   const dummy = new THREE.Object3D();
-  for (let z = 0; z < countZ; z++) {
-    for (let y = 0; y < countY; y++) {
-      for (let x = 0; x < countX; x++) {
+  for (let z = 0; z < countZ && matrices.length < maxInstances; z++) {
+    for (let y = 0; y < countY && matrices.length < maxInstances; y++) {
+      for (let x = 0; x < countX && matrices.length < maxInstances; x++) {
         const index = matrices.length;
         const px = (x - centerX) * spacing;
         const py = (y - centerY) * spacing;
@@ -352,7 +353,7 @@ export function addProceduralNode(graph: ProceduralGraph, type: ProceduralNodeTy
     transform: { name: 'Transform', params: { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, scale: 1 } },
     subdivide: { name: 'Subdivide', params: { levels: 1 } },
     noise: { name: 'Noise', params: { strength: 0.15, frequency: 2, seed: 1 } },
-    cloner: { name: 'Cloner', params: { countX: 5, countY: 1, countZ: 5, spacing: 1.5, effector: 1, amplitude: 0.5, frequency: 1 } },
+    cloner: { name: 'Cloner', params: { countX: 5, countY: 1, countZ: 5, spacing: 1.5, effector: 1, amplitude: 0.5, frequency: 1, maxInstances: 50000 } },
     merge: { name: 'Merge', params: {} },
     output: { name: 'Output', params: {} },
   };
