@@ -951,6 +951,70 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   }, [markObject, selectObject]);
 
+  const importAlembic = useCallback(async () => {
+    const scene = sceneRef.current;
+    const desktop = window.kinetixDesktop;
+    if (!scene || !desktop?.importAlembic) {
+      setError('Alembic import is available in the installed Kinetix desktop app.');
+      return;
+    }
+    setError('');
+    setStatus('Choose an Alembic archive...');
+    try {
+      const imported = await desktop.importAlembic();
+      if (!imported) {
+        setStatus('Alembic import cancelled');
+        return;
+      }
+      const root = new THREE.Group();
+      root.name = imported.fileName.replace(/\\.[^.]+$/, '') || 'Alembic Scene';
+      for (const record of imported.meshes) {
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(record.positions), 3));
+        if (record.normals?.length) {
+          geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(record.normals), 3));
+        } else {
+          geometry.computeVertexNormals();
+        }
+        if (record.uvs?.length) {
+          geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(record.uvs), 2));
+        }
+        geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(record.indices), 1));
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+
+        const mesh = new THREE.Mesh(
+          geometry,
+          new THREE.MeshPhysicalMaterial({ color: '#9BACBF', roughness: 0.48, metalness: 0.08 })
+        );
+        mesh.name = record.name;
+        if (record.transform?.length === 16) {
+          mesh.matrix.fromArray(record.transform);
+          mesh.matrixAutoUpdate = false;
+          mesh.matrixWorldNeedsUpdate = true;
+        }
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        root.add(mesh);
+      }
+      markObject(root, 'model', root.name);
+      root.userData.alembicStaticSampleTime = imported.info.startTime;
+      root.userData.alembicFps = imported.info.fps;
+      root.userData.alembicHasAnimation = imported.info.hasAnimation;
+      scene.add(root);
+      selectObject(root);
+      setStatus('Alembic imported · ' + imported.meshes.length + ' meshes · ' + imported.info.fps + ' fps sample');
+      if (imported.info.hasAnimation) {
+        setError('Alembic contains animation. The current importer brings in its start-frame geometry; animated vertex/transform playback is not yet connected to the 3D timeline.');
+      } else if (imported.warnings.length) {
+        setError(imported.warnings.slice(0, 3).join(' · '));
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Alembic import failed.');
+      setStatus('Alembic import failed');
+    }
+  }, [markObject, selectObject]);
+
   const exportScene = useCallback(() => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -1210,6 +1274,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         </div>
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
+          <button type="button" onClick={() => void importAlembic()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import ABC</button>
           <button type="button" onClick={() => void startPhysics()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (physicsActive ? 'border-[#9A5A5A] bg-[#351D24] text-[#FFD0D0]' : 'border-[#3B7961] bg-[#173329] text-[#C6F2DF] hover:bg-[#204A3A]')}><Activity className="h-3.5 w-3.5" />{physicsActive ? 'Stop Physics' : 'Simulate Physics'}</button>
           <button type="button" onClick={() => { setSculptMode((enabled) => !enabled); transformRef.current?.detach(); previousSculptPointRef.current = null; }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
           <button type="button" onClick={subdivideSelectedMesh} disabled={!selectedId} title="Add one subdivision level to selected mesh" className="rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D] disabled:opacity-40">Subdivide</button>
