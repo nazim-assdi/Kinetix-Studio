@@ -153,6 +153,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [query, setQuery] = useState('');
   const [vendorFilter, setVendorFilter] = useState<'All' | PresetPackVendor>('All');
   const [categoryFilter, setCategoryFilter] = useState<'All' | PresetCategory>('All');
+  const [selectedTransitionId, setSelectedTransitionId] = useState('');
   const [packLimit, setPackLimit] = useState(60);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
@@ -264,6 +265,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     );
     return filtered;
   }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode]);
+  const selectedTransition = filteredPacks.find((preset) => preset.id === selectedTransitionId);
 
   const saveAiApiKey = async () => {
     const key = aiApiKey.trim();
@@ -717,50 +719,34 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         )}
 
         {activeTab === 'effects' && (
-          <div className="space-y-1.5">
-            {!selectedClip && (
-              <div className="p-2.5 rounded bg-[#14161A] border border-[#262B34] text-[11px] text-[#9BA1AD]">
-                Select any visual clip on the timeline to apply an effect.
-              </div>
-            )}
-            {filteredEffects.map((fx) => {
-              const disabled =
-                !selectedClip ||
-                selectedClip.kind === 'audio' ||
-                selectedClip.kind === 'camera' ||
-                selectedClip.kind === 'light';
-              const previewItem: MotionPresetItem = {
-                id: `core_${fx.type}`, name: fx.name, vendor: 'FX', category: 'Effects',
-                description: fx.description, accentColor: '#8B5CF6', effectType: fx.type,
-              };
-              return (
-                <button
-                  key={fx.type}
-                  type="button"
-                  disabled={disabled}
-                  draggable={!disabled}
-                  onDragStart={(event) => {
-                    event.dataTransfer.setData('application/x-kinetix-effect', fx.type);
-                    event.dataTransfer.effectAllowed = 'copy';
-                  }}
-                  onMouseEnter={() => onPreviewCatalogPreset(previewItem)}
-                  onMouseLeave={() => onPreviewCatalogPreset(null)}
-                  onClick={() => { onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
-                  className="w-full text-left p-2 rounded bg-[#14161A] hover:bg-[#21252E] border border-[#262B34] hover:border-[#8B5CF6]/50 disabled:opacity-45 disabled:pointer-events-none transition-colors flex items-start justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-[#E6E8EC]">{fx.name}</div>
-                    <div className="text-[11px] text-[#7E8594] truncate">{fx.category} · {fx.description}</div>
-                    
-                  </div>
-                  <Plus className="w-3.5 h-3.5 text-[#A78BFA] shrink-0 mt-0.5" />
-                </button>
-              );
-            })}
+          <div className="space-y-2">
+            <select
+              aria-label="Apply effect"
+              value=""
+              disabled={!selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light'}
+              onChange={(event) => {
+                const picked = filteredEffects.find((effect) => effect.type === event.target.value);
+                if (!picked) return;
+                onPreviewCatalogPreset(null);
+                onApplyEffectToSelected(picked.type);
+              }}
+              className="w-full rounded border border-[#323845] bg-[#11151B] px-2 py-2 text-[11px] text-[#E6E8EC] outline-none disabled:opacity-45">
+              <option value="">Choose effect ({filteredEffects.length})</option>
+              {[...new Set(filteredEffects.map((effect) => effect.category))].map((category) => (
+                <optgroup key={category} label={category}>
+                  {filteredEffects.filter((effect) => effect.category === category).map((effect) => (
+                    <option key={effect.type} value={effect.type}>{effect.name}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <p className="rounded border border-[#262B34] bg-[#14161A] px-2 py-1.5 text-[10px] text-[#8993A3]">
+              {selectedClip ? 'Choose an effect to apply it to the selected visual layer.' : 'Select a visual layer first. Effect categories are grouped in the dropdown.'}
+            </p>
           </div>
         )}
 
-        {(['packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
+        {(['packs', 'sfx'] as LeftDockTab[]).includes(activeTab) && (
           <div className="space-y-1.5">
             {filteredPacks.slice(0, packLimit).map((preset) => {
               const isFavorite = favoriteIds.includes(preset.id);
@@ -839,6 +825,53 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 Load More Presets ({filteredPacks.length - packLimit} remaining)
               </button>
             )}
+          </div>
+        )}
+
+        {activeTab === 'transitions' && (
+          <div className="space-y-2">
+            <select
+              aria-label="Choose transition"
+              value={selectedTransition && selectedTransition.id === selectedTransitionId ? selectedTransitionId : ''}
+              onChange={(event) => setSelectedTransitionId(event.target.value)}
+              className="w-full rounded border border-[#323845] bg-[#11151B] px-2 py-2 text-[11px] text-[#E6E8EC] outline-none">
+              <option value="">Choose transition ({filteredPacks.length})</option>
+              {[...new Set(filteredPacks.map((preset) => preset.vendor))].map((vendor) => (
+                <optgroup key={vendor} label={vendor}>
+                  {filteredPacks.filter((preset) => preset.vendor === vendor).map((preset) => (
+                    <option key={preset.id} value={preset.id}>{preset.name}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!selectedTransition || (!selectedClip && selectedClipIds.length === 0)}
+                onClick={() => {
+                  if (!selectedTransition) return;
+                  onPreviewCatalogPreset(null);
+                  onApplyCatalogPreset(selectedTransition);
+                }}
+                className="flex-1 rounded bg-[#26364D] px-2.5 py-2 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-40">
+                Apply Transition
+              </button>
+              <button
+                type="button"
+                draggable={Boolean(selectedTransition)}
+                disabled={!selectedTransition}
+                onDragStart={(event) => {
+                  if (!selectedTransition) return;
+                  event.dataTransfer.setData('application/x-kinetix-preset', JSON.stringify(selectedTransition));
+                  event.dataTransfer.effectAllowed = 'copy';
+                }}
+                className="rounded border border-[#323845] bg-[#141A23] px-2.5 py-2 text-[10px] font-semibold text-[#AFC4E0] disabled:opacity-40">
+                Drag to Cut
+              </button>
+            </div>
+            <p className="rounded border border-[#262B34] bg-[#14161A] px-2 py-1.5 text-[10px] text-[#8993A3]">
+              {selectedTransition ? selectedTransition.description : 'Choose a transition, then apply it to selected clips or drag it to an edit point.'}
+            </p>
           </div>
         )}
 
