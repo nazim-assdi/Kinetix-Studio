@@ -229,9 +229,16 @@ export const ProceduralGraphEditor: React.FC<ProceduralGraphEditorProps> = ({ is
               <div className="space-y-2">
                 {Object.entries(selectedNode.params).map(([key, value]) => (
                   <label key={key} className="block text-[10px] capitalize text-[#91A5BD]">{key.replace(/([A-Z])/g, ' $1')}
-                    <input type="number" step={key.toLowerCase().includes('segment') || key.toLowerCase().includes('count') || key === 'levels' ? 1 : 0.05} value={value}
-                      onChange={(event) => setParameter(selectedNode, key, Number(event.target.value))}
-                      className="mt-1 w-full rounded border border-[#34475D] bg-[#111B27] px-2 py-1.5 text-[11px] text-white" />
+                    {key === 'effector' ? (
+                      <select value={value} onChange={(event) => setParameter(selectedNode, key, Number(event.target.value))}
+                        className="mt-1 w-full rounded border border-[#34475D] bg-[#111B27] px-2 py-1.5 text-[11px] text-white">
+                        <option value={0}>None</option><option value={1}>Wave</option><option value={2}>Radial Field</option><option value={3}>Random</option>
+                      </select>
+                    ) : (
+                      <input type="number" step={key.toLowerCase().includes('segment') || key.toLowerCase().includes('count') || key === 'levels' ? 1 : 0.05} value={value}
+                        onChange={(event) => setParameter(selectedNode, key, Number(event.target.value))}
+                        className="mt-1 w-full rounded border border-[#34475D] bg-[#111B27] px-2 py-1.5 text-[11px] text-white" />
+                    )}
                   </label>
                 ))}
                 {Object.keys(selectedNode.params).length === 0 && <div className="text-[10px] text-[#71859D]">This node has no editable parameters.</div>}
