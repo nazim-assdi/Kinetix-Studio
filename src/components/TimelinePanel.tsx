@@ -908,6 +908,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     )}
                   </button>
                 </div>
+                </div>
                 {laneProperties.map((property) => (
                   <div
                     key={property}
