@@ -214,6 +214,69 @@ export function applyHslSecondaryToPixels(
   }
 }
 
+/** Built-in creative looks used when no custom creative .cube LUT is loaded. */
+export function applyLumetriBuiltInLookToPixels(
+  pixels: Uint8ClampedArray,
+  look: string,
+  intensity: number
+): void {
+  const amount = clamp(intensity, 0, 100) / 100;
+  if (!look || look === 'None' || amount <= 0.001) return;
+  const normalized = look.toLowerCase();
+
+  for (let index = 0; index < pixels.length; index += 4) {
+    if (pixels[index + 3] === 0) continue;
+    const source: [number, number, number] = [pixels[index] / 255, pixels[index + 1] / 255, pixels[index + 2] / 255];
+    const luma = source[0] * 0.2126 + source[1] * 0.7152 + source[2] * 0.0722;
+    let target: [number, number, number] = [...source];
+
+    if (normalized.includes('teal') || normalized.includes('orange') || normalized.includes('blockbuster')) {
+      const shadow = 1 - smoothstep(0.12, 0.62, luma);
+      const highlight = smoothstep(0.42, 0.92, luma);
+      target = [
+        source[0] + highlight * 0.105 - shadow * 0.035,
+        source[1] + highlight * 0.025 + shadow * 0.035,
+        source[2] + shadow * 0.11 - highlight * 0.045,
+      ];
+    } else if (normalized.includes('noir') || normalized.includes('mono') || normalized.includes('black')) {
+      const mono = luma;
+      target = [mono, mono, mono];
+    } else if (normalized.includes('bleach')) {
+      const mono = luma;
+      target = [
+        source[0] * 0.35 + mono * 0.65,
+        source[1] * 0.35 + mono * 0.65,
+        source[2] * 0.35 + mono * 0.65,
+      ].map((value) => (value - 0.5) * 1.42 + 0.5) as [number, number, number];
+    } else if (normalized.includes('cyber') || normalized.includes('neon')) {
+      const [hue, saturation, lightness] = rgbToHsl(...source);
+      target = hslToRgb(hue + 14, saturation * 1.28, lightness).map((value) => value / 255) as [number, number, number];
+    } else if (normalized.includes('eterna') || normalized.includes('soft')) {
+      target = source.map((value, channel) => {
+        const warm = channel === 0 ? 0.018 : channel === 2 ? -0.012 : 0;
+        return (value - 0.5) * 0.84 + 0.5 + warm + 0.025;
+      }) as [number, number, number];
+    } else if (normalized.includes('vintage') || normalized.includes('fade')) {
+      target = source.map((value, channel) => {
+        const tint = channel === 0 ? 0.025 : channel === 2 ? -0.012 : 0.008;
+        return value * 0.82 + 0.13 + tint;
+      }) as [number, number, number];
+    } else if (normalized.includes('kodak') || normalized.includes('film') || normalized.includes('print')) {
+      const shadow = 1 - smoothstep(0.08, 0.58, luma);
+      const highlight = smoothstep(0.45, 0.95, luma);
+      target = [
+        source[0] + shadow * 0.018 + highlight * 0.035,
+        source[1] + shadow * 0.008 + highlight * 0.012,
+        source[2] - shadow * 0.018 - highlight * 0.012,
+      ].map((value) => (value - 0.5) * 1.08 + 0.5) as [number, number, number];
+    }
+
+    pixels[index] = clamp(Math.round((source[0] + (target[0] - source[0]) * amount) * 255), 0, 255);
+    pixels[index + 1] = clamp(Math.round((source[1] + (target[1] - source[1]) * amount) * 255), 0, 255);
+    pixels[index + 2] = clamp(Math.round((source[2] + (target[2] - source[2]) * amount) * 255), 0, 255);
+  }
+}
+
 function toneCurveWeight(luma: number, channel: 'shadows' | 'midtones' | 'highlights'): number {
   if (channel === 'shadows') return 1 - smoothstep(0.08, 0.62, luma);
   if (channel === 'highlights') return smoothstep(0.38, 0.94, luma);
