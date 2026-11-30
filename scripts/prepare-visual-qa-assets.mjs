@@ -18,18 +18,18 @@ const sources = [
       { frame: 'ordinary-footage-1080p.png', filter: 'scale=1920:1080:flags=lanczos', expectedWidth: 1920, expectedHeight: 1080 },
     ],
     seek: '00:00:10',
-    attribution: '(c) copyright 2008, Blender Foundation / www.bigbuckbunny.org — Creative Commons Attribution 3.0',
+    attribution: '(c) copyright 2008, Blender Foundation / www.bigbuckbunny.org — CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/); 30-second 1080p/60fps test excerpt from bower-media-samples.',
   },
   {
     id: 'equirectangular-360',
-    filename: 'Orion360_test_video_1024x512.mp4',
-    url: 'https://raw.githubusercontent.com/sudotman/360testcontent/main/set1/equi/Orion360_test_video_1024x512.mp4',
+    filename: 'Orion360_test_video_1920x960.mp4',
+    url: 'https://raw.githubusercontent.com/FinweLtd/orion360-sdk-test-content/5aaaa09d996d5bcd5bd6d40f0854bc2e35122c10/set1/equi/Orion360_test_video_1920x960.mp4',
     frames: [
       { frame: 'equirectangular-360.png', filter: 'scale=1024:512:flags=lanczos', expectedWidth: 1024, expectedHeight: 512 },
       { frame: 'equirectangular-360-1920x960.png', filter: 'scale=1920:960:flags=lanczos', expectedWidth: 1920, expectedHeight: 960 },
     ],
     seek: '00:00:10',
-    attribution: 'Orion360 equirectangular calibration test content from sudotman/360testcontent; used only as a CI test fixture',
+    attribution: 'Orion360 equirectangular calibration test video by Finwe Ltd.; CC BY-ND 4.0 (https://creativecommons.org/licenses/by-nd/4.0/); original file redistributed unchanged.',
   },
 ];
 

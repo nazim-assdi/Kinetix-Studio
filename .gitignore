@@ -9,3 +9,6 @@ coverage/
 
 release/
 dist-electron/
+
+# Downloaded QA footage is included in the installer, not Git.
+qa-media/

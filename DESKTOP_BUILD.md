@@ -46,3 +46,12 @@ KINETIX_AI_ACCESS_KEY=your_long_random_access_key
 Never commit real API keys or access keys to Git.
 
 The app runs its Express API on a loopback-only ephemeral port and loads the packaged Vite build from the app's resources directory. No externally reachable server port is opened by the desktop shell.
+
+## Bundled QA sample footage
+
+`npm run dist:win` downloads and validates two redistributable QA sources before packaging:
+
+- Big Buck Bunny: Blender Foundation open-movie sample clip, CC BY 3.0.
+- Orion360: Finwe Ltd. 1920x960 (2:1) equirectangular calibration video, CC BY-ND 4.0, distributed unchanged.
+
+The Windows installer stores these files and their ATTRIBUTION.md under `resources/qa-media/`. Their SHA-256 checksums are recorded in `manifest.json`. The downloaded media folder is ignored by Git and is not committed to the source repository.
