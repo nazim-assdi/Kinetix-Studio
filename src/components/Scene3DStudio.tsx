@@ -7,6 +7,9 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { MeshBVH } from 'three-mesh-bvh';
+import { applySculptBrush, type SculptBrushMode } from '../engine/sculpt3d';
+import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
@@ -234,6 +237,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const raycasterRef = useRef(new THREE.Raycaster());
   const pointerRef = useRef(new THREE.Vector2());
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const sculptDragRef = useRef(false);
+  const previousSculptPointRef = useRef<THREE.Vector3 | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fontRef = useRef<Font | null>(null);
   const [entries, setEntries] = useState<SceneEntry[]>([]);
@@ -253,6 +258,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [background, setBackground] = useState('#101722');
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showProceduralGraph, setShowProceduralGraph] = useState(false);
+  const [sculptMode, setSculptMode] = useState(false);
+  const [sculptBrushMode, setSculptBrushMode] = useState<SculptBrushMode>('inflate');
+  const [sculptRadius, setSculptRadius] = useState(0.35);
+  const [sculptStrength, setSculptStrength] = useState(0.25);
 
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
@@ -867,6 +876,60 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setShowProceduralGraph(false);
     setStatus('Procedural graph applied · ' + geometry.getAttribute('position').count.toLocaleString() + ' vertices');
   }, [markObject, selectObject]);
+
+  const applySculptAtPointer = useCallback((clientX: number, clientY: number) => {
+    const mount = mountRef.current;
+    const camera = cameraRef.current;
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!mount || !camera || !selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) {
+      setStatus('Select a single mesh object before sculpting');
+      return;
+    }
+    const rect = mount.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    pointerRef.current.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycasterRef.current.setFromCamera(pointerRef.current, camera);
+    selected.updateMatrixWorld(true);
+    const geometryWithBvh = selected.geometry as THREE.BufferGeometry & { boundsTree?: MeshBVH };
+    const boundsTree = geometryWithBvh.boundsTree ?? new MeshBVH(selected.geometry);
+    geometryWithBvh.boundsTree = boundsTree;
+    const inverse = selected.matrixWorld.clone().invert();
+    const localRay = raycasterRef.current.ray.clone().applyMatrix4(inverse);
+    const hit = boundsTree.raycastFirst(localRay, THREE.DoubleSide);
+    if (!hit) return;
+    const localCenter = hit.point.clone();
+    const previous = previousSculptPointRef.current;
+    const direction = previous ? localCenter.clone().sub(previous).multiplyScalar(2.5) : new THREE.Vector3();
+    const worldScale = selected.getWorldScale(new THREE.Vector3());
+    const averageScale = Math.max(0.001, (Math.abs(worldScale.x) + Math.abs(worldScale.y) + Math.abs(worldScale.z)) / 3);
+    const flattenNormal = hit.face?.normal?.clone() ?? localCenter.clone().normalize();
+    const result = applySculptBrush(selected.geometry, {
+      center: localCenter,
+      radius: sculptRadius / averageScale,
+      strength: sculptStrength,
+      mode: sculptBrushMode,
+      direction,
+      flattenNormal,
+    });
+    previousSculptPointRef.current = localCenter;
+    if (result.touchedVertices > 0) {
+      if (selectionHelperRef.current) selectionHelperRef.current.update();
+      setStatus('Sculpted ' + result.touchedVertices.toLocaleString() + ' vertices · BVH refit');
+    }
+  }, [sculptBrushMode, sculptRadius, sculptStrength]);
+
+  const subdivideSelectedMesh = useCallback(() => {
+    const selected = selectedRef.current as THREE.Mesh | null;
+    if (!selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) return;
+    const previous = selected.geometry;
+    const next = subdivideBufferGeometry(previous, 1);
+    selected.geometry = next;
+    (next as THREE.BufferGeometry & { boundsTree?: MeshBVH }).boundsTree = new MeshBVH(next);
+    previous.dispose();
+    if (selectionHelperRef.current) selectionHelperRef.current.update();
+    refreshScene();
+    setStatus('Mesh subdivided · BVH rebuilt for sculpting');
+  }, [refreshScene]);
 
   const selectedMesh = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
   const isLight = inspector?.kind === 'light';
