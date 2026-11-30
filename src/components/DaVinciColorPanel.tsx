@@ -362,10 +362,15 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
               <button type="button" onClick={() => inputLutRef.current?.click()} className="flex items-center gap-1 rounded border border-[#384254] px-2 py-1 text-[9px] font-semibold text-[#C8D7F0] hover:bg-[#202B3B]"><Upload className="h-3 w-3" />Import .cube</button>
             </div>
             <input ref={inputLutRef} type="file" accept=".cube,text/plain" className="hidden" aria-label="Import camera input LUT" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importInputLut(file); event.currentTarget.value = ''; }} />
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-[9px] text-[#8D95A5]">{grade.inputLutData?.name ?? grade.lutData?.name ?? grade.inputLut ?? 'No camera LUT loaded'}</span>
-              {(grade.inputLutData || grade.lutData) && <button type="button" onClick={() => patchGrade({ inputLut: 'None', inputLutData: undefined, lut: 'None', lutData: undefined })} className="text-[9px] text-[#A8B6C8] hover:text-white">Clear</button>}
-            </div>
+            <select aria-label="Selected Input LUT" value={grade.inputLutData?.name ?? grade.lutData?.name ?? grade.inputLut ?? 'None'}
+              onChange={(event) => {
+                if (event.target.value === 'None') patchGrade({ inputLut: 'None', inputLutData: undefined, lut: 'None', lutData: undefined });
+              }}
+              className="w-full rounded border border-[#303744] bg-[#171B22] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
+              <option value="None">None · Bypass Input LUT</option>
+              {(grade.inputLutData || grade.lutData) && <option value={grade.inputLutData?.name ?? grade.lutData?.name ?? grade.inputLut ?? 'Imported'}>{grade.inputLutData?.name ?? grade.lutData?.name ?? grade.inputLut} · Imported .cube</option>}
+            </select>
+            {(grade.inputLutData || grade.lutData) && <button type="button" onClick={() => patchGrade({ inputLut: 'None', inputLutData: undefined, lut: 'None', lutData: undefined })} className="text-right text-[9px] text-[#A8B6C8] hover:text-white">Clear Input LUT</button>}
           </div>
           <button type="button" onClick={() => void pickWhiteBalance()} className="flex w-full items-center justify-center gap-2 rounded border border-[#34445A] bg-[#1A2431] px-2.5 py-2 text-[10px] font-semibold text-[#D5E4F5] hover:bg-[#223246]"><Pipette className="h-3.5 w-3.5" />White Balance Selector · Eyedropper</button>
           <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
