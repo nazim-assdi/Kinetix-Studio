@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export type ProceduralNodeType =
   | 'box' | 'sphere' | 'cylinder'
-  | 'transform' | 'subdivide' | 'noise'
+  | 'transform' | 'subdivide' | 'noise' | 'attribute'
   | 'cloner' | 'merge' | 'output';
 
 export type ProceduralNode = {
@@ -293,6 +293,32 @@ export function evaluateProceduralGraph(graph: ProceduralGraph): ProceduralEvalu
         result = { geometry, instances: input.instances };
         break;
       }
+      case 'attribute': {
+        const input = requireInput(node, inputs);
+        const geometry = cloneGeometry(input.geometry);
+        const position = geometry.getAttribute('position');
+        const colors = new Float32Array(position.count * 3);
+        const hue = ((p.hue ?? 0.56) % 1 + 1) % 1;
+        const saturation = clamp(p.saturation ?? 0.68, 0, 1);
+        const brightness = clamp(p.brightness ?? 0.82, 0, 1);
+        const gradient = clamp(p.verticalGradient ?? 1, 0, 3);
+        geometry.computeBoundingBox();
+        const minY = geometry.boundingBox?.min.y ?? -1;
+        const maxY = geometry.boundingBox?.max.y ?? 1;
+        const heightRange = Math.max(0.0001, maxY - minY);
+        const color = new THREE.Color();
+        for (let i = 0; i < position.count; i++) {
+          const height = clamp((position.getY(i) - minY) / heightRange, 0, 1);
+          const lift = Math.pow(height, gradient);
+          color.setHSL((hue + lift * 0.12) % 1, saturation, clamp(brightness * (0.42 + lift * 0.48), 0.02, 0.98));
+          colors[i * 3] = color.r;
+          colors[i * 3 + 1] = color.g;
+          colors[i * 3 + 2] = color.b;
+        }
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        result = { geometry, instances: input.instances };
+        break;
+      }
       case 'cloner': {
         const input = requireInput(node, inputs);
         result = { geometry: cloneGeometry(input.geometry), instances: buildClonerMatrices(p) };
@@ -353,6 +379,7 @@ export function addProceduralNode(graph: ProceduralGraph, type: ProceduralNodeTy
     transform: { name: 'Transform', params: { x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, scale: 1 } },
     subdivide: { name: 'Subdivide', params: { levels: 1 } },
     noise: { name: 'Noise', params: { strength: 0.15, frequency: 2, seed: 1 } },
+    attribute: { name: 'Vertex Attribute', params: { hue: 0.56, saturation: 0.68, brightness: 0.82, verticalGradient: 1 } },
     cloner: { name: 'Cloner', params: { countX: 5, countY: 1, countZ: 5, spacing: 1.5, effector: 1, amplitude: 0.5, frequency: 1, maxInstances: 50000 } },
     merge: { name: 'Merge', params: {} },
     output: { name: 'Output', params: {} },
