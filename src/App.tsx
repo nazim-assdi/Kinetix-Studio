@@ -74,6 +74,7 @@ import { createTimelineTransition, resolveTransitionPairForClip } from './engine
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { audioEngine } from './audio/audioEngine';
 import { TopToolbar } from './components/TopToolbar';
+import { Scene3DStudio } from './components/Scene3DStudio';
 import { LeftDockTab, ProjectBinPanel } from './components/ProjectBinPanel';
 import { ProgramMonitor } from './components/ProgramMonitor';
 import { EffectControlsPanel } from './components/EffectControlsPanel';
@@ -363,6 +364,7 @@ export default function App() {
   });
 
   const [exportOpen, setExportOpen] = useState(false);
+  const [threeDStudioOpen, setThreeDStudioOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [graphEditorOpen, setGraphEditorOpen] = useState(false);
   const [saveBadgeText, setSaveBadgeText] = useState<string | null>(null);
@@ -2960,6 +2962,7 @@ export default function App() {
         onChangeLeftTab={setLeftTab}
         viewLayout={viewLayout}
         onChangeViewLayout={setViewLayout}
+        onOpen3DStudio={() => { setIsPlaying(false); setThreeDStudioOpen(true); }}
         onExportProjectFile={handleExportProjectFile}
         />
 
@@ -3407,6 +3410,8 @@ export default function App() {
         onSaveAs={handleSaveProjectAs}
         onOpenProject={handleOpenLibraryProject}
       />
+
+      <Scene3DStudio isOpen={threeDStudioOpen} onClose={() => setThreeDStudioOpen(false)} />
 
       <ShortcutsModal
         isOpen={shortcutsOpen}
