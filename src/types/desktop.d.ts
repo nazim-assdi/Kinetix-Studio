@@ -7,6 +7,15 @@ declare global {
       saveGeminiApiKey: (key: string) => Promise<boolean>;
       removeGeminiApiKey: () => Promise<boolean>;
       listSystemFonts: () => Promise<string[]>;
+      importAlembic: () => Promise<{
+        fileName: string;
+        info: { appName: string; objectCount: number; hasAnimation: boolean; fps: number; startTime: number; endTime: number };
+        meshes: Array<{
+          name: string; path: string; positions: Float32Array; normals: Float32Array | null;
+          uvs: Float32Array | null; indices: Uint32Array; transform: number[];
+        }>;
+        warnings: string[];
+      } | null>;
       startNativeRender: (options: {
         width: number; height: number; fps: number; duration: number; projectName: string;
         quality: 'compact' | 'balanced' | 'master' | 'fast';
