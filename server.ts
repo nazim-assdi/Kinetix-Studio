@@ -86,6 +86,14 @@ app.post('/api/ai-edit', requireAiAccessKey, rateLimitAiRequests, async (req, re
         selectedClipKind?: string | null;
         clipCount?: number;
         duration?: number;
+        layers?: Array<{
+          id: string;
+          name: string;
+          kind: string;
+          start: number;
+          duration: number;
+          track: string;
+        }>;
       };
     };
 
@@ -113,17 +121,19 @@ app.post('/api/ai-edit', requireAiAccessKey, rateLimitAiRequests, async (req, re
 
     const ai = getAiClient(apiKey);
 
-    const systemInstruction = `You are the Kinetix Studio AI Editing Director. Produce a precise JSON plan that the editor executes on its real timeline.
-Choose only actions supported by the schema: add_layer, add_camera, add_light, add_effect, apply_preset, set_transform_3d, set_mask, add_transition, set_color_grade.
-For a new title, graphic, camera or light, use add_layer/add_camera/add_light. For a selected layer's effect use add_effect. For pivot/position or rotation edits use set_transform_3d. For masks use set_mask. For cuts between adjacent visual clips on the same track use add_transition. For color work use set_color_grade.
-If a user asks for a transition but no adjacent cut is in the selected context, add a useful title or effect only if the user also requested it; otherwise return an empty actions array and clearly explain that two adjacent clips are required.
+    const systemInstruction = `You are the Kinetix Editor AI Editing Director. Return a precise JSON edit plan that is executed on the real project timeline, not a tutorial.
+Use only these operations: add_layer, add_camera, add_light, add_effect, apply_preset, set_transform_3d, set_mask, add_transition, set_color_grade, rename_layer, delete_layer, move_layer, split_clip, set_keyframe.
+Address existing layers by copying their exact id into targetClipId from the supplied timeline context. Use targetLayerName only when the exact id is unavailable; never guess between duplicate names. Actions without a target default to the selected layer only for non-destructive operations. delete_layer MUST include an explicit targetClipId or unambiguous targetLayerName; never delete the selected layer merely because a name is omitted.
+rename_layer uses targetClipId/targetLayerName and newName. move_layer uses targetClipId/targetLayerName and startTime in absolute timeline seconds. split_clip uses targetClipId/targetLayerName and time in absolute timeline seconds, strictly inside the clip. set_keyframe uses targetClipId/targetLayerName, property, time in absolute timeline seconds, and numeric value. You can emit multiple set_keyframe actions to animate Position X/Y/Z, Scale, Rotation X/Y/Z, Opacity, Anchor, Shape and Mask channels; keep times inside the target clip. Do not use set_transform_3d when the user explicitly asks for animated keyframes.
+For a new title, graphic, camera or light, use add_layer/add_camera/add_light. For a selected layer's effect use add_effect. For masks use set_mask. For transitions use add_transition only when an adjacent edit point exists on the same track. For color work use set_color_grade.
 Available layer kinds: text, shape, solid, null, adjustment, camera, light, particles, visualizer, caption.
 Available effect types: blur, motionblur, glow, color, hue_sat, tint, vignette, chromatic, glitch, dropshadow, filmgrain, lensflare, wavewarp, posterize, chromakey, sharpen, pixelate, halation.
 Available presetIds: elastic_pop_in, smooth_slide_in, flip_3d_in, kinetic_scale_drop, glitch_flicker_in, parallax_float, whip_pan_transition, zoom_punch_transition, film_burn_flash, hud_callout_pack, lower_third_pack, cyber_neon_title.
-Return 1-4 relevant actions, not an essay. When targeting a selected clip, use the currently selected clip rather than adding a duplicate. Positions should usually be -400..400, scale 50..200, rotation -180..180, mask x/y -100..100, mask width/height 1..100, exposure -5..5, contrast 50..180, saturation 0..200. Keep the summary concise.`;
+Keep edits narrowly scoped to the user's request. Return 1-12 actions, including one action per keyframe point. Do not claim that person-aware rotoscoping, generative object removal, audio transcription or proprietary third-party plug-in binaries are available unless an existing action explicitly supports them. For requests that need unavailable AI media operations, explain the limitation in summary and return only supported actions. Positions should usually be -400..400, scale 50..200, rotation -180..180, mask x/y -100..100, mask width/height 1..100, exposure -5..5, contrast 50..180, saturation 0..200. Keep the summary concise.`;
 
-    const userMessage = `User request: "${prompt.trim()}"
-Timeline context: playhead=${context?.playheadTime ?? 0}s, selectedClip=${context?.selectedClipName ?? 'none'} (${context?.selectedClipKind ?? 'none'}), totalClips=${context?.clipCount ?? 0}, compDuration=${context?.duration ?? 14}s.`;
+    const userMessage = `User request: ${JSON.stringify(prompt.trim())}
+Timeline context: playhead=${context?.playheadTime ?? 0}s, selectedClip=${context?.selectedClipName ?? 'none'} (${context?.selectedClipKind ?? 'none'}), totalClips=${context?.clipCount ?? 0}, compDuration=${context?.duration ?? 14}s.
+Available layers (target by exact id where possible): ${JSON.stringify(context?.layers ?? [])}`;
 
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
@@ -146,7 +156,7 @@ Timeline context: playhead=${context?.playheadTime ?? 0}s, selectedClip=${contex
                 properties: {
                   actionType: {
                     type: Type.STRING,
-                    enum: ['add_layer', 'add_effect', 'apply_preset', 'set_transform_3d', 'add_camera', 'add_light', 'set_mask', 'add_transition', 'set_color_grade'],
+                    enum: ['add_layer', 'add_effect', 'apply_preset', 'set_transform_3d', 'add_camera', 'add_light', 'set_mask', 'add_transition', 'set_color_grade', 'rename_layer', 'delete_layer', 'move_layer', 'split_clip', 'set_keyframe'],
                   },
                   layerKind: {
                     type: Type.STRING,
@@ -175,6 +185,16 @@ Timeline context: playhead=${context?.playheadTime ?? 0}s, selectedClip=${contex
                   temp: { type: Type.NUMBER },
                   tint: { type: Type.NUMBER },
                   transitionDirection: { type: Type.STRING, enum: ['left', 'right', 'up', 'down'] },
+                  targetClipId: { type: Type.STRING },
+                  targetLayerName: { type: Type.STRING },
+                  newName: { type: Type.STRING },
+                  startTime: { type: Type.NUMBER },
+                  time: { type: Type.NUMBER },
+                  property: {
+                    type: Type.STRING,
+                    enum: ['x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity', 'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight', 'maskX', 'maskY', 'maskWidth', 'maskHeight', 'maskFeather', 'maskOpacity'],
+                  },
+                  value: { type: Type.NUMBER },
                   maskShape: { type: Type.STRING, enum: ['rect', 'rounded-rect', 'ellipse'] },
                   maskX: { type: Type.NUMBER },
                   maskY: { type: Type.NUMBER },
