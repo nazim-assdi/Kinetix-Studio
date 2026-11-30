@@ -1891,8 +1891,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     <div className="divide-y divide-[#242831]">
                       {group.items.map((item) => (
                         <div key={item.name} className="flex items-start gap-2 px-2.5 py-2">
-                          <span className="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide"
-                            className={item.status === 'Available' ? 'mt-0.5 shrink-0 rounded bg-[#15372B] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AE6C1]' : item.status === 'Limited' ? 'mt-0.5 shrink-0 rounded bg-[#3A3020] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#F0D19A]' : 'mt-0.5 shrink-0 rounded bg-[#252A33] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AA4B2]'}>
+                          <span className={item.status === 'Available' ? 'mt-0.5 shrink-0 rounded bg-[#15372B] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AE6C1]' : item.status === 'Limited' ? 'mt-0.5 shrink-0 rounded bg-[#3A3020] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#F0D19A]' : 'mt-0.5 shrink-0 rounded bg-[#252A33] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AA4B2]'}>
                             {item.status}
                           </span>
                           <div className="min-w-0 flex-1">
