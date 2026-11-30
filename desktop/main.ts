@@ -175,7 +175,7 @@ ipcMain.handle('kinetix:import-alembic', async () => {
 
     for (const object of meshObjects) {
       try {
-        const mesh = archive.getMesh(object.path, { time: sampleTime, mode: 'interpolate' });
+        const mesh = archive.getMesh(object.path, { time: sampleTime });
         if (!mesh.positions || mesh.positions.length < 9 || !mesh.indices || mesh.indices.length < 3) continue;
         if (mesh.positions.length / 3 > 20_000_000 || mesh.indices.length / 3 > 20_000_000) {
           throw new Error('This Alembic mesh exceeds the 20-million vertex/triangle import safety limit.');
@@ -204,7 +204,7 @@ ipcMain.handle('kinetix:import-alembic', async () => {
         appName: info.appName ?? '',
         objectCount: info.objectCount ?? objects.length,
         hasAnimation: Boolean(info.hasAnimation),
-        fps: info.fps ?? 24,
+        fps: (info as typeof info & { fps?: number }).fps ?? 24,
         startTime: sampleTime,
         endTime: info.endTime ?? sampleTime,
       },
