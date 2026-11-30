@@ -2555,9 +2555,10 @@ export default function App() {
           nextClips.push(newClip);
           latestSelected = newClip.id;
         }
-      } else if (act.actionType === 'add_effect' && act.effectType && latestSelected) {
-        nextClips = nextClips.map((c) => {
-          if (c.id !== latestSelected) return c;
+      } else if (act.actionType === 'add_effect' && act.effectType) {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((c) => {
+          if (c.id !== target.id) return c;
           try {
             const fx = createEffectInstance(act.effectType!);
             if (fx.type === 'color') {
@@ -2570,13 +2571,15 @@ export default function App() {
             return c;
           }
         });
-      } else if (act.actionType === 'apply_preset' && act.presetId && latestSelected) {
-        nextClips = nextClips.map((c) =>
-          c.id === latestSelected ? applyMotionPresetToClip(c, act.presetId!) : c
+      } else if (act.actionType === 'apply_preset' && act.presetId) {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((c) =>
+          c.id === target.id ? applyMotionPresetToClip(c, act.presetId!) : c
         );
-      } else if (act.actionType === 'set_transform_3d' && latestSelected) {
-        nextClips = nextClips.map((c) =>
-          c.id === latestSelected
+      } else if (act.actionType === 'set_transform_3d') {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((c) =>
+          c.id === target.id
             ? {
                 ...c,
                 is3D: act.is3D ?? true,
@@ -2594,9 +2597,10 @@ export default function App() {
             : c
         );
       }
-      else if (act.actionType === 'set_mask' && latestSelected) {
-        nextClips = nextClips.map((clip) => {
-          if (clip.id !== latestSelected) return clip;
+      else if (act.actionType === 'set_mask') {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((clip) => {
+          if (clip.id !== target.id) return clip;
           const previous = clip.mask;
           return {
             ...clip,
@@ -2613,8 +2617,8 @@ export default function App() {
             },
           };
         });
-      } else if (act.actionType === 'add_transition' && latestSelected) {
-        const anchor = nextClips.find((clip) => clip.id === latestSelected);
+      } else if (act.actionType === 'add_transition') {
+        const anchor = resolveAiTargetClip(act);
         const pair = anchor ? resolveTransitionPairForClip(nextClips, anchor, composition.fps) : null;
         if (pair) {
           const item: MotionPresetItem = {
@@ -2638,9 +2642,10 @@ export default function App() {
             );
           }
         }
-      } else if (act.actionType === 'set_color_grade' && latestSelected) {
-        nextClips = nextClips.map((clip) => {
-          if (clip.id !== latestSelected) return clip;
+      } else if (act.actionType === 'set_color_grade') {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((clip) => {
+          if (clip.id !== target.id) return clip;
           const grade = clip.colorGrade ?? { ...DEFAULT_COLOR_GRADE, enabled: true };
           return {
             ...clip,
