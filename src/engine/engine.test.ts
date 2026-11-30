@@ -274,11 +274,30 @@ test('removed audio clips are identified for playback-node cleanup', () => {
   assert.deepEqual(findStaleAudioClipIds(['still-live'], [makeClip({ id: 'still-live', kind: 'audio', src: 'blob:audio' })]), []);
 });
 
-test('Lumetri master switch bypasses the entire grade stack when disabled', () => {
-  const enabled = { enabled: true } as import('../types/editor').ColorWheelGrade;
+test('Lumetri master switch enables the complete grade and bypasses it when disabled', () => {
+  const enabled = {
+    enabled: true,
+    inputLut: 'Camera Input',
+    look: 'Kodak Film Print',
+    lookIntensity: 65,
+    hslSecondary: { enabled: true, hueCenter: 28, hueWidth: 70, hueShift: 8, saturation: 12, luminance: 5, softness: 24 },
+    lumetriCurves: {
+      hueVsSat: [0, 1, 0, 0, 0],
+      hueVsHue: [0, 0, 0, 0, 0],
+      hueVsLuma: [0, 0, 0, 0, 0],
+      lumaVsSat: [0, 0, 0, 0, 0],
+      satVsSat: [0, 0, 0, 0, 0],
+    },
+  } as import('../types/editor').ColorWheelGrade;
+  const active = resolveActiveColorGrade(enabled);
+  assert.equal(active, enabled, 'enabled grade should be passed through intact');
+  assert.equal(active?.inputLut, 'Camera Input');
+  assert.equal(active?.lookIntensity, 65);
+  assert.equal(active?.hslSecondary?.enabled, true);
+  assert.deepEqual(active?.lumetriCurves, enabled.lumetriCurves);
+
   const disabled = { ...enabled, enabled: false };
-  assert.equal(resolveActiveColorGrade(enabled), enabled);
-  assert.equal(resolveActiveColorGrade(disabled), null);
+  assert.equal(resolveActiveColorGrade(disabled), null, 'disabled grade must bypass LUTs, curves and secondary corrections');
   assert.equal(resolveActiveColorGrade(undefined), null);
   assert.equal(resolveActiveColorGrade(null), null);
 });
