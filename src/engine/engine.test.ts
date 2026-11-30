@@ -4,7 +4,14 @@ import * as THREE from 'three';
 import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
 import { resolveGeminiApiKey } from './aiConfig';
 import { applyCubeLutToCanvas, parseCubeLut, sampleCubeLut } from './lut';
-import { applyHslSecondaryToPixels, applyLumetriRgbCurvesToPixels, applyLumetriSharpenToPixels } from './lumetri';
+import {
+  applyHslSecondaryToPixels,
+  applyLumetriBuiltInLookToPixels,
+  applyLumetriCreativeToPixels,
+  applyLumetriRgbCurvesToPixels,
+  applyLumetriSecondaryCurvesToPixels,
+  applyLumetriSharpenToPixels,
+} from './lumetri';
 import { DEFAULT_TIMELINE_TRANSITION, createTimelineTransition, findAdjacentOutgoingClip, findNearestTransitionPair, resolveTransitionPairForClip, getTransitionProgress } from './transitions';
 import {
   interpolateKeyframes,
@@ -1429,4 +1436,67 @@ test('mesh subdivision preserves vertex masks, UVs and source color attributes',
   assert.ok(Array.from(subdivided.getAttribute('kinetixMask').array as ArrayLike<number>).some((value) => value > 0 && value < 1));
   geometry.dispose();
   subdivided.dispose();
+});
+
+
+test('Lumetri secondary hue/luma/saturation curves transform pixels', () => {
+  const pixels = new Uint8ClampedArray([210, 95, 55, 255, 30, 80, 190, 255]);
+  const before = [...pixels];
+  applyLumetriSecondaryCurvesToPixels(pixels, {
+    hueVsSat: [15, 0, 0, 0, -10],
+    hueVsHue: [12, 0, 0, 0, 0],
+    hueVsLuma: [10, 0, 0, 0, 0],
+    lumaVsSat: [0, 5, 0, -5, 0],
+    satVsSat: [0, 0, 10, 0, 0],
+  });
+  assert.notDeepEqual([...pixels], before);
+  assert.ok(pixels.every((value) => Number.isFinite(value) && value >= 0 && value <= 255));
+});
+
+test('Lumetri HSL secondary refines key ranges and applies local correction', () => {
+  const pixels = new Uint8ClampedArray([
+    220, 80, 45, 255,
+    220, 80, 45, 255,
+    220, 80, 45, 255,
+    25, 70, 205, 255,
+    25, 70, 205, 255,
+    25, 70, 205, 255,
+  ]);
+  const before = [...pixels];
+  applyHslSecondaryToPixels(pixels, {
+    enabled: true,
+    hueCenter: 18,
+    hueWidth: 70,
+    hueShift: 18,
+    saturation: 20,
+    luminance: 8,
+    softness: 30,
+    saturationCenter: 75,
+    saturationWidth: 70,
+    luminanceCenter: 55,
+    luminanceWidth: 90,
+    denoise: 0,
+    blur: 20,
+    correctionTint: { r: 0.2, g: 0, b: -0.1, luma: 0 },
+    correctionTemp: 8,
+    correctionTintShift: 4,
+    correctionContrast: 10,
+    correctionSharpen: 30,
+    correctionSaturation: 12,
+  }, 3, 2);
+  assert.notDeepEqual([...pixels], before);
+  assert.deepEqual([...pixels.slice(12)], before.slice(12));
+});
+
+test('Lumetri creative looks, faded film and shadow/highlight tints modify pixels', () => {
+  const pixels = new Uint8ClampedArray([25, 35, 48, 255, 200, 130, 65, 255]);
+  const before = [...pixels];
+  applyLumetriCreativeToPixels(pixels, 55,
+    { r: 0.25, g: 0.05, b: -0.1, luma: 0 },
+    { r: 0.1, g: 0.05, b: -0.15, luma: 0 }
+  );
+  assert.notDeepEqual([...pixels], before);
+  const lookBefore = [...pixels];
+  applyLumetriBuiltInLookToPixels(pixels, 'Teal & Orange Blockbuster', 70);
+  assert.notDeepEqual([...pixels], lookBefore);
 });
