@@ -1208,3 +1208,45 @@ test('effect parameter stopwatch freezes current value and diamond toggles a key
   assert.equal(oneKey.keyframes?.radius?.length, 1);
   assert.equal(oneKey.keyframes?.radius?.[0].value, 12);
 });
+
+
+import {
+  addProceduralNode,
+  connectProceduralNodes,
+  createDefaultProceduralGraph,
+  evaluateProceduralGraph,
+  topologicalOrder,
+} from './procedural3d';
+
+test('procedural DAG evaluates geometry through transform, subdivision and noise nodes', () => {
+  let graph = createDefaultProceduralGraph();
+  graph = addProceduralNode(graph, 'subdivide');
+  graph = addProceduralNode(graph, 'noise');
+  const result = evaluateProceduralGraph(graph);
+  assert.ok(result.vertexCount > 24);
+  assert.ok(result.triangleCount > 12);
+  assert.equal(result.instances.length, 0);
+  assert.ok(result.order.includes('output-main'));
+  result.geometry.dispose();
+});
+
+test('procedural DAG creates instanced cloner matrices and validates cycles', () => {
+  let graph = createDefaultProceduralGraph();
+  graph = addProceduralNode(graph, 'cloner');
+  const result = evaluateProceduralGraph(graph);
+  assert.equal(result.instances.length, 25);
+  assert.equal(result.vertexCount, 24);
+  result.geometry.dispose();
+
+  assert.throws(() => connectProceduralNodes(graph, 'output-main', 'source-box'), /cycle/i);
+});
+
+test('procedural graph can merge a second primitive into the existing output branch', () => {
+  const graph = addProceduralNode(createDefaultProceduralGraph(), 'sphere');
+  assert.ok(graph.nodes.some((node) => node.type === 'merge'));
+  const order = topologicalOrder(graph);
+  const result = evaluateProceduralGraph(graph);
+  assert.equal(order.length, graph.nodes.length);
+  assert.ok(result.triangleCount > 12);
+  result.geometry.dispose();
+});
