@@ -8,6 +8,7 @@ import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeshBVH } from 'three-mesh-bvh';
+import RAPIER from '@dimforge/rapier3d-compat';
 import { applySculptBrush, type SculptBrushMode } from '../engine/sculpt3d';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
@@ -239,6 +240,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const sculptDragRef = useRef(false);
   const previousSculptPointRef = useRef<THREE.Vector3 | null>(null);
+  const physicsWorldRef = useRef<RAPIER.World | null>(null);
+  const physicsBodiesRef = useRef<Map<THREE.Object3D, RAPIER.RigidBody>>(new Map());
+  const physicsFrameRef = useRef<number | null>(null);
+  const [physicsActive, setPhysicsActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fontRef = useRef<Font | null>(null);
   const [entries, setEntries] = useState<SceneEntry[]>([]);
@@ -854,6 +859,85 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }, { binary: true, onlyVisible: true, animations, trs: false });
   }, []);
 
+  const stopPhysics = useCallback(() => {
+    if (physicsFrameRef.current !== null) cancelAnimationFrame(physicsFrameRef.current);
+    physicsFrameRef.current = null;
+    physicsBodiesRef.current.clear();
+    physicsWorldRef.current?.free();
+    physicsWorldRef.current = null;
+    setPhysicsActive(false);
+    setStatus('Physics simulation stopped');
+  }, []);
+
+  const startPhysics = useCallback(async () => {
+    if (physicsWorldRef.current) { stopPhysics(); return; }
+    const scene = sceneRef.current;
+    if (!scene) return;
+    try {
+      setStatus('Initializing Rapier 3D physics...');
+      await RAPIER.init();
+      const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+      world.createCollider(RAPIER.ColliderDesc.cuboid(100, 0.05, 100).setTranslation(0, -1, 0));
+      const bodies = new Map<THREE.Object3D, RAPIER.RigidBody>();
+      scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || object.userData.kinetixStudioHelper || object.parent !== scene) return;
+        mesh.geometry.computeBoundingBox();
+        const bounds = mesh.geometry.boundingBox;
+        if (!bounds) return;
+        const localSize = bounds.getSize(new THREE.Vector3());
+        const worldScale = mesh.getWorldScale(new THREE.Vector3());
+        const half = localSize.multiply(worldScale).multiplyScalar(0.5);
+        const halfX = Math.max(0.025, Math.abs(half.x));
+        const halfY = Math.max(0.025, Math.abs(half.y));
+        const halfZ = Math.max(0.025, Math.abs(half.z));
+        const position = mesh.getWorldPosition(new THREE.Vector3());
+        const rotation = mesh.getWorldQuaternion(new THREE.Quaternion());
+        const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(position.x, position.y, position.z)
+          .setRotation({ x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w })
+          .setLinearDamping(0.08)
+          .setAngularDamping(0.12)
+          .setCcdEnabled(true);
+        const body = world.createRigidBody(bodyDesc);
+        world.createCollider(RAPIER.ColliderDesc.cuboid(halfX, halfY, halfZ).setFriction(0.65).setRestitution(0.08), body);
+        bodies.set(mesh, body);
+      });
+      physicsWorldRef.current = world;
+      physicsBodiesRef.current = bodies;
+      let previousTime = 0;
+      let accumulator = 0;
+      const fixedStep = 1 / 60;
+      const tick = (now: number) => {
+        if (physicsWorldRef.current !== world) return;
+        const delta = previousTime ? Math.min(0.05, (now - previousTime) / 1000) : fixedStep;
+        previousTime = now;
+        accumulator += delta;
+        while (accumulator >= fixedStep) {
+          world.step();
+          accumulator -= fixedStep;
+        }
+        bodies.forEach((body, object) => {
+          const translation = body.translation();
+          const rotation = body.rotation();
+          object.position.set(translation.x, translation.y, translation.z);
+          object.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
+          object.updateMatrixWorld(true);
+        });
+        if (now % 80 < 17) refreshScene();
+        physicsFrameRef.current = requestAnimationFrame(tick);
+      };
+      setPhysicsActive(true);
+      setStatus('Rapier rigid-body simulation running · ' + bodies.size + ' bodies');
+      physicsFrameRef.current = requestAnimationFrame(tick);
+    } catch (cause) {
+      stopPhysics();
+      setError(cause instanceof Error ? 'Physics initialization failed: ' + cause.message : 'Physics engine could not start.');
+    }
+  }, [refreshScene, stopPhysics]);
+
+  useEffect(() => () => stopPhysics(), [stopPhysics]);
+
   const applyProceduralGeometry = useCallback((geometry: THREE.BufferGeometry, instances: THREE.Matrix4[]) => {
     const scene = sceneRef.current;
     if (!scene) { geometry.dispose(); return; }
@@ -971,6 +1055,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         </div>
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
+          <button type="button" onClick={() => void startPhysics()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (physicsActive ? 'border-[#9A5A5A] bg-[#351D24] text-[#FFD0D0]' : 'border-[#3B7961] bg-[#173329] text-[#C6F2DF] hover:bg-[#204A3A]')}><Activity className="h-3.5 w-3.5" />{physicsActive ? 'Stop Physics' : 'Simulate Physics'}</button>
           <button type="button" onClick={() => { setSculptMode((enabled) => !enabled); transformRef.current?.detach(); previousSculptPointRef.current = null; }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
           <button type="button" onClick={subdivideSelectedMesh} disabled={!selectedId} title="Add one subdivision level to selected mesh" className="rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D] disabled:opacity-40">Subdivide</button>
           {sculptMode && <>
