@@ -11,6 +11,7 @@ import {
   applyLumetriRgbCurvesToPixels,
   applyLumetriSecondaryCurvesToPixels,
   applyLumetriSharpenToPixels,
+  resolveActiveColorGrade,
 } from './lumetri';
 import { DEFAULT_TIMELINE_TRANSITION, createTimelineTransition, findAdjacentOutgoingClip, findNearestTransitionPair, resolveTransitionPairForClip, getTransitionProgress } from './transitions';
 import {
@@ -271,6 +272,15 @@ test('removed audio clips are identified for playback-node cleanup', () => {
     ['old-audio', 'already-gone']
   );
   assert.deepEqual(findStaleAudioClipIds(['still-live'], [makeClip({ id: 'still-live', kind: 'audio', src: 'blob:audio' })]), []);
+});
+
+test('Lumetri master switch bypasses the entire grade stack when disabled', () => {
+  const enabled = { enabled: true } as import('../types/editor').ColorWheelGrade;
+  const disabled = { ...enabled, enabled: false };
+  assert.equal(resolveActiveColorGrade(enabled), enabled);
+  assert.equal(resolveActiveColorGrade(disabled), null);
+  assert.equal(resolveActiveColorGrade(undefined), null);
+  assert.equal(resolveActiveColorGrade(null), null);
 });
 
 test('Lumetri HSL secondary shifts only the selected feathered hue range', () => {
