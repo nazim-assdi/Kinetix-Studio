@@ -376,17 +376,56 @@ export function processSculptMask(
 }
 
 function buildVertexNeighbors(geometry: THREE.BufferGeometry, vertexCount: number): number[][] {
-  const links = Array.from({ length: vertexCount }, () => new Set<number>());
   const index = geometry.index;
-  const count = index ? index.count : vertexCount;
-  for (let offset = 0; offset + 2 < count; offset += 3) {
-    const a = index ? index.getX(offset) : offset;
-    const b = index ? index.getX(offset + 1) : offset + 1;
-    const c = index ? index.getX(offset + 2) : offset + 2;
-    if (a >= vertexCount || b >= vertexCount || c >= vertexCount) continue;
-    links[a].add(b); links[a].add(c);
-    links[b].add(a); links[b].add(c);
-    links[c].add(a); links[c].add(b);
+  if (index) {
+    const links = Array.from({ length: vertexCount }, () => new Set<number>());
+    for (let offset = 0; offset + 2 < index.count; offset += 3) {
+      const a = index.getX(offset);
+      const b = index.getX(offset + 1);
+      const c = index.getX(offset + 2);
+      if (a >= vertexCount || b >= vertexCount || c >= vertexCount) continue;
+      links[a].add(b); links[a].add(c);
+      links[b].add(a); links[b].add(c);
+      links[c].add(a); links[c].add(b);
+    }
+    return links.map((set) => Array.from(set));
   }
-  return links.map((set) => Array.from(set));
+
+  // Non-indexed meshes duplicate each triangle's corner vertices. Weld those
+  // duplicates by position so mask blur/grow/shrink can cross triangle seams.
+  const position = geometry.getAttribute('position');
+  const keys: string[] = new Array(vertexCount);
+  const verticesByKey = new Map<string, number[]>();
+  const adjacentKeys = new Map<string, Set<string>>();
+  for (let vertex = 0; vertex < vertexCount; vertex++) {
+    const key = [
+      Math.round(position.getX(vertex) * 1e6),
+      Math.round(position.getY(vertex) * 1e6),
+      Math.round(position.getZ(vertex) * 1e6),
+    ].join(':');
+    keys[vertex] = key;
+    const members = verticesByKey.get(key) ?? [];
+    members.push(vertex);
+    verticesByKey.set(key, members);
+  }
+
+  for (let offset = 0; offset + 2 < vertexCount; offset += 3) {
+    const a = keys[offset], b = keys[offset + 1], c = keys[offset + 2];
+    const add = (from: string, to: string) => {
+      const neighbors = adjacentKeys.get(from) ?? new Set<string>();
+      neighbors.add(to);
+      adjacentKeys.set(from, neighbors);
+    };
+    add(a, b); add(a, c);
+    add(b, a); add(b, c);
+    add(c, a); add(c, b);
+  }
+
+  return keys.map((key) => {
+    const neighbors = new Set<number>();
+    for (const adjacentKey of adjacentKeys.get(key) ?? []) {
+      for (const member of verticesByKey.get(adjacentKey) ?? []) neighbors.add(member);
+    }
+    return Array.from(neighbors);
+  });
 }
