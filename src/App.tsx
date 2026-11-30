@@ -263,6 +263,13 @@ interface TimelineSnapshot {
 
 interface AiAction {
   actionType: string;
+  targetClipId?: string;
+  targetLayerName?: string;
+  newName?: string;
+  startTime?: number;
+  time?: number;
+  property?: AnimatableProperty;
+  value?: number;
   layerKind?: MediaKind;
   name?: string;
   textContent?: string;
@@ -2292,6 +2299,14 @@ export default function App() {
         selectedClipKind: selected?.kind ?? null,
         clipCount: clips.length,
         duration: composition.duration,
+        layers: clips.slice(0, 80).map((clip) => ({
+          id: clip.id,
+          name: clip.name,
+          kind: clip.kind,
+          start: clip.start,
+          duration: clip.duration,
+          track: tracks.find((track) => track.id === clip.trackId)?.name ?? clip.trackId,
+        })),
       },
     });
     const sendRequest = (accessKey = '', geminiApiKey = '') =>
@@ -2347,9 +2362,70 @@ export default function App() {
     }
     let nextClips = [...clips];
     let latestSelected = selectedClipId;
+    const resolveAiTargetClip = (action: AiAction, allowSelected = true): TimelineClip | null => {
+      if (action.targetClipId) {
+        return nextClips.find((clip) => clip.id === action.targetClipId) ?? null;
+      }
+      if (action.targetLayerName?.trim()) {
+        const targetName = action.targetLayerName.trim().toLocaleLowerCase();
+        const exactMatches = nextClips.filter((clip) => clip.name.trim().toLocaleLowerCase() === targetName);
+        if (exactMatches.length === 1) return exactMatches[0];
+        if (exactMatches.length > 1) return null;
+        const partialMatches = nextClips.filter((clip) => clip.name.toLocaleLowerCase().includes(targetName));
+        return partialMatches.length === 1 ? partialMatches[0] : null;
+      }
+      return allowSelected && latestSelected
+        ? nextClips.find((clip) => clip.id === latestSelected) ?? null
+        : null;
+    };
+    const keyframeProperties = new Set<AnimatableProperty>([
+      'x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity',
+      'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight',
+      'maskX', 'maskY', 'maskWidth', 'maskHeight', 'maskFeather', 'maskOpacity',
+    ]);
 
     for (const act of actions) {
-      if (act.actionType === 'add_layer' || act.actionType === 'add_camera' || act.actionType === 'add_light') {
+      if (act.actionType === 'rename_layer') {
+        const target = resolveAiTargetClip(act);
+        const nextName = act.newName?.trim().slice(0, 120);
+        if (target && nextName) {
+          nextClips = nextClips.map((clip) => clip.id === target.id ? { ...clip, name: nextName } : clip);
+        }
+      } else if (act.actionType === 'delete_layer') {
+        const target = resolveAiTargetClip(act, false);
+        if (target) {
+          nextClips = nextClips.filter((clip) => clip.id !== target.id);
+          if (latestSelected === target.id) latestSelected = nextClips[nextClips.length - 1]?.id ?? null;
+        }
+      } else if (act.actionType === 'move_layer') {
+        const target = resolveAiTargetClip(act);
+        if (target && Number.isFinite(act.startTime)) {
+          const newStart = Math.max(0, Math.min(24 * 60 * 60, act.startTime!));
+          nextClips = nextClips.map((clip) => clip.id === target.id ? { ...clip, start: newStart } : clip);
+        }
+      } else if (act.actionType === 'split_clip') {
+        const target = resolveAiTargetClip(act);
+        if (target && Number.isFinite(act.time)) {
+          const splitTime = act.time!;
+          if (splitTime > target.start + 0.001 && splitTime < target.start + target.duration - 0.001) {
+            const result = splitClipsAtTime(nextClips, [target.id], splitTime);
+            if (result.splitCount > 0) {
+              nextClips = result.clips;
+              latestSelected = result.rightClipIds[0] ?? target.id;
+            }
+          }
+        }
+      } else if (act.actionType === 'set_keyframe') {
+        const target = resolveAiTargetClip(act);
+        const property = act.property;
+        if (target && property && keyframeProperties.has(property) && Number.isFinite(act.value)) {
+          const globalTime = Number.isFinite(act.time) ? act.time! : playheadTime;
+          const localTime = clamp(globalTime - target.start, 0, target.duration);
+          nextClips = nextClips.map((clip) => clip.id === target.id
+            ? upsertKeyframe(clip, property, localTime, act.value!)
+            : clip);
+        }
+      } else if (act.actionType === 'add_layer' || act.actionType === 'add_camera' || act.actionType === 'add_light') {
         const kind: MediaKind =
           act.actionType === 'add_camera'
             ? 'camera'
@@ -2580,6 +2656,11 @@ export default function App() {
 
     commitHistory(tracks, nextClips);
     setSelectedClipId(latestSelected);
+    setSelectedClipIds(latestSelected ? [latestSelected] : []);
+    const latestEnd = nextClips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0);
+    if (latestEnd > composition.duration) {
+      setComposition((previous) => ({ ...previous, duration: Math.ceil(latestEnd) }));
+    }
     return { summary: data.summary || 'Applied AI Director edits.' };
   };
 
