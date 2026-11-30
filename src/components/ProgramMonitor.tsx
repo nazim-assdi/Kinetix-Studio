@@ -130,7 +130,6 @@ interface ProgramMonitorProps {
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
   onUpdateComposition?: (patch: Partial<CompositionSettings>) => void;
   onQuickAddText?: () => void;
-  onRecordSelectedPose?: (clipId: string) => void;
 }
 
 interface ViewportSlotProps {
@@ -276,7 +275,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onCreatePathClip,
   onUpdateComposition,
   onQuickAddText,
-  onRecordSelectedPose,
 }) => {
   const [viewportZooms, setViewportZooms] = useState<Record<ViewportCameraAngle, number>>({
     active: 100, top: 100, front: 100, right: 100, orbit: 100,
@@ -295,10 +293,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   };
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
-  const [showOutsideFrame, setShowOutsideFrame] = useState(true);
-  const previewOverflow = showOutsideFrame
-    ? Math.round(Math.min(240, Math.max(80, composition.width * 0.1)))
-    : 0;
+  const previewOverflow = 0;
   const previewRenderScale = previewQuality === 'draft' ? 0.5
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
@@ -1250,13 +1245,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <option value="100">100%</option><option value="125">125%</option><option value="150">150%</option>
             <option value="200">200%</option><option value="250">250%</option>
           </select>
-          <button type="button" onClick={() => setShowOutsideFrame((value) => !value)} aria-pressed={showOutsideFrame} title="Toggle editable workspace outside the sequence frame" className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${showOutsideFrame ? 'border-[#3B82F6]/60 bg-[#1B2A40] text-[#BFDBFE]' : 'border-[#343A46] bg-[#111215] text-[#9BA1AD] hover:text-white'}`}>
-            {showOutsideFrame ? <Minimize2 className="h-3 w-3" /> : <Expand className="h-3 w-3" />}
-            <span className="hidden 2xl:inline">Outside Frame</span>
-          </button>
-          <button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
-          <button type="button" onClick={() => selectedClipId && onRecordSelectedPose?.(selectedClipId)} disabled={!selectedClipId || !onRecordSelectedPose} title="Record transform keyframes at the current playhead" className="flex items-center gap-1 rounded-md border border-[#654B22] bg-[#2B2114] px-2 py-1 text-[10px] font-semibold text-[#FDE68A] hover:bg-[#423019] disabled:opacity-40"><Diamond className="h-3 w-3" /><span className="hidden 2xl:inline">Record Pose</span></button>
-          <select
+<button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
+<select
             aria-label="Preview Render Quality"
             title="Adaptive preview resolution balances playback speed and image detail"
             value={previewQuality}
@@ -1379,7 +1369,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       )}
 
       {/* Viewport Grid (1 / 2H / 2V / 4 Quad) */}
-      <div className="flex-1 min-h-0 p-3 overflow-hidden bg-[#0D0E11] flex items-center justify-center">
+      <div className="flex-1 min-h-0 p-0 overflow-hidden bg-[#0D0E11] flex items-center justify-center">
         <div
           data-testid="viewport-grid"
           data-layout={viewLayout}
