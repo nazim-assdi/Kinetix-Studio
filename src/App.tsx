@@ -1314,6 +1314,15 @@ export default function App() {
     [clips, tracks, commitHistory]
   );
 
+  const handleRenameClip = useCallback(
+    (clipId: string, name: string) => {
+      const nextName = name.trim().slice(0, 120);
+      if (!nextName) return;
+      updateClipById(clipId, (clip) => clip.name === nextName ? clip : { ...clip, name: nextName }, true);
+    },
+    [updateClipById]
+  );
+
   const handleDeleteClip = useCallback(
     (clipId: string) => {
       const nextClips = clips.filter((c) => c.id !== clipId);
@@ -3224,6 +3233,7 @@ export default function App() {
           }
           onSeek={handleSeek}
           onSelectClip={setSelectedClipId}
+          onRenameClip={handleRenameClip}
           onSelectionChange={setSelectedClipIds}
           onMoveClip={handleMoveClip}
           onMoveClips={handleMoveClips}
