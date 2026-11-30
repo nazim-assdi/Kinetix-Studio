@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
-type SculptMaskTool = 'brush' | 'rectangle' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
+type SculptMaskTool = 'brush' | 'blur' | 'smudge' | 'rectangle' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
 type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model';
 type TransformKey = {
   time: number;
@@ -1337,7 +1337,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     selected.updateMatrixWorld(true);
     raycasterRef.current.setFromCamera(pointerRef.current, camera);
     const hit = raycasterRef.current.intersectObject(selected, false)[0];
-    if (!hit || hit.faceIndex === undefined) return;
+    if (!hit || hit.faceIndex == null) return;
     const touched = applyFaceSetMask(selected.geometry, hit.faceIndex, true);
     const count = updateSculptMaskPreview(selected);
     setMaskVertexCount(count);
