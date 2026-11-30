@@ -119,30 +119,61 @@ export function subdivideBufferGeometry(source: THREE.BufferGeometry, levels: nu
   const iterations = clamp(Math.round(levels), 1, 3);
   for (let level = 0; level < iterations; level++) {
     const position = geometry.getAttribute('position');
+    const preservedNames = Object.keys(geometry.attributes).filter((name) => name !== 'position' && name !== 'normal');
     const vertices: number[] = [];
-    const midpointCache = new Map<string, THREE.Vector3>();
-    const getMidpoint = (a: THREE.Vector3, b: THREE.Vector3) => {
-      const key = [a.x, a.y, a.z, b.x, b.y, b.z].join(',');
-      const reverse = [b.x, b.y, b.z, a.x, a.y, a.z].join(',');
-      const cached = midpointCache.get(key) ?? midpointCache.get(reverse);
-      if (cached) return cached;
-      const midpoint = a.clone().add(b).multiplyScalar(0.5);
-      midpointCache.set(key, midpoint);
-      return midpoint;
+    const attributes: Record<string, number[]> = Object.fromEntries(preservedNames.map((name) => [name, []]));
+
+    type VertexSample = { position: [number, number, number]; attributes: Record<string, number[]> };
+    const sampleVertex = (vertexIndex: number): VertexSample => {
+      const sampleAttributes: Record<string, number[]> = {};
+      for (const name of preservedNames) {
+        const attribute = geometry.getAttribute(name);
+        const values: number[] = [];
+        for (let component = 0; component < attribute.itemSize; component++) {
+          values.push(attribute.getComponent(vertexIndex, component));
+        }
+        sampleAttributes[name] = values;
+      }
+      return {
+        position: [position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)],
+        attributes: sampleAttributes,
+      };
     };
-    for (let i = 0; i < position.count; i += 3) {
-      const a = new THREE.Vector3().fromBufferAttribute(position, i);
-      const b = new THREE.Vector3().fromBufferAttribute(position, i + 1);
-      const c = new THREE.Vector3().fromBufferAttribute(position, i + 2);
-      const ab = getMidpoint(a, b);
-      const bc = getMidpoint(b, c);
-      const ca = getMidpoint(c, a);
-      for (const point of [a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]) {
-        vertices.push(point.x, point.y, point.z);
+    const midpoint = (a: VertexSample, b: VertexSample): VertexSample => {
+      const sampleAttributes: Record<string, number[]> = {};
+      for (const name of preservedNames) {
+        sampleAttributes[name] = a.attributes[name].map((value, index) => (value + b.attributes[name][index]) * 0.5);
+      }
+      return {
+        position: [
+          (a.position[0] + b.position[0]) * 0.5,
+          (a.position[1] + b.position[1]) * 0.5,
+          (a.position[2] + b.position[2]) * 0.5,
+        ],
+        attributes: sampleAttributes,
+      };
+    };
+
+    for (let index = 0; index < position.count; index += 3) {
+      const a = sampleVertex(index);
+      const b = sampleVertex(index + 1);
+      const c = sampleVertex(index + 2);
+      const ab = midpoint(a, b);
+      const bc = midpoint(b, c);
+      const ca = midpoint(c, a);
+      for (const sample of [a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]) {
+        vertices.push(...sample.position);
+        for (const name of preservedNames) attributes[name].push(...sample.attributes[name]);
       }
     }
+
     const next = new THREE.BufferGeometry();
     next.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    for (const name of preservedNames) {
+      const original = geometry.getAttribute(name);
+      next.setAttribute(name, new THREE.Float32BufferAttribute(attributes[name], original.itemSize, original.normalized));
+    }
+    geometry.groups.forEach((group) => next.addGroup(group.start * 4, group.count * 4, group.materialIndex));
     next.computeVertexNormals();
     geometry.dispose();
     geometry = next;
