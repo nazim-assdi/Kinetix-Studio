@@ -42,6 +42,7 @@ import {
   moveKeyframe,
   removeKeyframeAtTime,
   togglePropertyKeyframing,
+  upsertAutoKeyframe,
   updateKeyframeEasing,
   upsertKeyframe,
   updateMaskAtTime,
@@ -1378,15 +1379,7 @@ export default function App() {
     (clipId: string, prop: AnimatableProperty, value: number) => {
       updateClipById(clipId, (clip) => {
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-        if ((clip.keyframes[prop]?.length ?? 0) > 0) {
-          return upsertKeyframe(clip, prop, localTime, value);
-        }
-        if (prop === 'shapeWidth' || prop === 'shapeHeight') {
-          if (!clip.shapeProps) return clip;
-          return { ...clip, shapeProps: { ...clip.shapeProps, [prop === 'shapeWidth' ? 'width' : 'height']: value } };
-        }
-        if (prop === 'volume') return { ...clip, volume: value };
-        return { ...clip, transform: { ...clip.transform, [prop]: value } };
+        return upsertAutoKeyframe(clip, prop, localTime, value);
       });
     },
     [updateClipById]
@@ -1429,18 +1422,15 @@ export default function App() {
         let next = clip;
         if (patch.scale !== undefined) {
           const value = Math.max(1, Math.min(1000, patch.scale));
-          if ((clip.keyframes.scale?.length ?? 0) > 0) next = upsertKeyframe(next, 'scale', localTime, value);
-          else next = { ...next, transform: { ...next.transform, scale: value } };
+          next = upsertAutoKeyframe(next, 'scale', localTime, value);
         }
         if (patch.rotation !== undefined) {
-          if ((clip.keyframes.rotation?.length ?? 0) > 0) next = upsertKeyframe(next, 'rotation', localTime, patch.rotation);
-          else next = { ...next, transform: { ...next.transform, rotation: patch.rotation } };
+          next = upsertAutoKeyframe(next, 'rotation', localTime, patch.rotation);
         }
         for (const axis of ['rotationX', 'rotationY'] as const) {
           const value = patch[axis];
           if (value === undefined) continue;
-          if ((clip.keyframes[axis]?.length ?? 0) > 0) next = upsertKeyframe(next, axis, localTime, value);
-          else next = { ...next, transform: { ...next.transform, [axis]: value } };
+          next = upsertAutoKeyframe(next, axis, localTime, value);
         }
         return next;
       });
@@ -1454,10 +1444,8 @@ export default function App() {
         if (!clip.shapeProps) return clip;
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
         let next = clip;
-        if ((clip.keyframes.shapeWidth?.length ?? 0) > 0) next = upsertKeyframe(next, 'shapeWidth', localTime, width);
-        else next = { ...next, shapeProps: { ...next.shapeProps!, width } };
-        if ((clip.keyframes.shapeHeight?.length ?? 0) > 0) next = upsertKeyframe(next, 'shapeHeight', localTime, height);
-        else next = { ...next, shapeProps: { ...next.shapeProps!, height } };
+        next = upsertAutoKeyframe(next, 'shapeWidth', localTime, width);
+        next = upsertAutoKeyframe(next, 'shapeHeight', localTime, height);
         return next;
       });
     },
@@ -1481,20 +1469,9 @@ export default function App() {
             0,
             clip.duration
           );
-          if ((updated.keyframes.x?.length ?? 0) > 0) {
-            updated = upsertKeyframe(updated, 'x', localTime, x);
-          } else {
-            updated = { ...updated, transform: { ...updated.transform, x } };
-          }
-          if ((updated.keyframes.y?.length ?? 0) > 0) {
-            updated = upsertKeyframe(updated, 'y', localTime, y);
-          } else {
-            updated = { ...updated, transform: { ...updated.transform, y } };
-          }
-          if (z !== undefined) {
-            if ((updated.keyframes.z?.length ?? 0) > 0) updated = upsertKeyframe(updated, 'z', localTime, z);
-            else updated = { ...updated, transform: { ...updated.transform, z } };
-          }
+          updated = upsertAutoKeyframe(updated, 'x', localTime, x);
+          updated = upsertAutoKeyframe(updated, 'y', localTime, y);
+          if (z !== undefined) updated = upsertAutoKeyframe(updated, 'z', localTime, z);
           return updated;
         })
       );
@@ -1605,7 +1582,14 @@ export default function App() {
         effects: clip.effects.map((effect) => effect.id !== effectId ? effect :
           (effect.keyframes?.[paramKey]?.length ?? 0) > 0
             ? upsertEffectParamKeyframe(effect, paramKey, localTime, value)
-            : { ...effect, params: { ...effect.params, [paramKey]: value } }),
+            : upsertEffectParamKeyframe(
+                localTime > 0.000001
+                  ? upsertEffectParamKeyframe(effect, paramKey, 0, effect.params[paramKey] ?? value)
+                  : effect,
+                paramKey,
+                localTime,
+                value
+              )),
       };
     });
   };
@@ -2900,31 +2884,6 @@ export default function App() {
     window.setTimeout(() => setSaveBadgeText(null), 1800);
   };
 
-  const handleRecordSelectedPose = useCallback((clipId: string) => {
-    updateClipById(clipId, (clip) => {
-      if (clip.kind === 'audio') return clip;
-      const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-      const current = evaluateClipTransform(clip, playheadRef.current);
-      let next = clip;
-      const values: [AnimatableProperty, number][] = [
-        ['x', current.x], ['y', current.y], ['z', current.z],
-        ['scale', current.scale], ['rotation', current.rotation],
-        ['rotationX', current.rotationX], ['rotationY', current.rotationY],
-        ['opacity', current.opacity],
-      ];
-      for (const [property, value] of values) {
-        next = upsertKeyframe(next, property, localTime, value);
-      }
-      if (clip.kind === 'shape') {
-        if (current.shapeWidth !== undefined) next = upsertKeyframe(next, 'shapeWidth', localTime, current.shapeWidth);
-        if (current.shapeHeight !== undefined) next = upsertKeyframe(next, 'shapeHeight', localTime, current.shapeHeight);
-      }
-      return next;
-    }, true);
-    setSaveBadgeText('Pose recorded · 8 transform keyframes');
-    window.setTimeout(() => setSaveBadgeText(null), 1800);
-  }, [updateClipById]);
-
   const selectedClip = clips.find((c) => c.id === selectedClipId) ?? null;
 
   return (
@@ -3237,6 +3196,7 @@ export default function App() {
               onApplyEffectStack={handleApplyEffectStack}
               onUpdateMask={handleUpdateMaskCanvas}
               onOpenGraphEditor={() => setGraphEditorOpen(true)}
+              onOpen3DStudio={() => setThreeDStudioOpen(true)}
               onDeleteClip={handleDeleteClip}
               panelWidth={panelLayout.controls.w}
               onSwapDockPanels={undefined}
@@ -3290,7 +3250,6 @@ export default function App() {
                 onCreatePathClip={handleCreatePathClip}
                 onUpdateComposition={(patch) => setComposition((prev) => ({ ...prev, ...patch }))}
                 onQuickAddText={() => handleQuickAddLayer('text')}
-                onRecordSelectedPose={handleRecordSelectedPose}
               />
               </DockablePanelFrame>
             </>
@@ -3336,6 +3295,15 @@ export default function App() {
           onSplitClip={handleSplitClip}
           onRippleDeleteClip={handleRippleDeleteClip}
           onToggleTrackFlag={handleToggleTrackFlag}
+          onRenameTrack={(trackId, name) => {
+            const nextName = name.trim().slice(0, 80);
+            if (nextName) setTracks((previous) => previous.map((track) =>
+              track.id === trackId ? { ...track, name: nextName } : track
+            ));
+          }}
+          onResizeTrack={(trackId, height) => setTracks((previous) => previous.map((track) =>
+            track.id === trackId ? { ...track, height } : track
+          ))}
           onAddTrack={handleAddTrack}
           onDropAssetOnTrack={(assetId, trackId, time) => {
             const asset = assets.find((a) => a.id === assetId);
