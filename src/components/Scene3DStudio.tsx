@@ -16,7 +16,7 @@ import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
   Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
   Rotate3D, Scaling, Play, Pause, KeyRound, Home, RefreshCw, Save, FolderOpen,
-  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch, Brush,
+  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch, Brush, Activity,
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
@@ -936,7 +936,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   }, [refreshScene, stopPhysics]);
 
-  useEffect(() => () => stopPhysics(), [stopPhysics]);
+  useEffect(() => () => {
+    if (physicsFrameRef.current !== null) cancelAnimationFrame(physicsFrameRef.current);
+    physicsFrameRef.current = null;
+    physicsBodiesRef.current.clear();
+    physicsWorldRef.current?.free();
+    physicsWorldRef.current = null;
+  }, []);
 
   const applyProceduralGeometry = useCallback((geometry: THREE.BufferGeometry, instances: THREE.Matrix4[]) => {
     const scene = sceneRef.current;
