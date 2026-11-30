@@ -1217,6 +1217,7 @@ import {
   createDefaultProceduralGraph,
   evaluateProceduralGraph,
   topologicalOrder,
+  subdivideBufferGeometry,
 } from './procedural3d';
 
 test('procedural DAG evaluates geometry through transform, subdivision and noise nodes', () => {
@@ -1396,4 +1397,25 @@ test('Color ID masks select vertices by their source vertex color', () => {
   assert.ok(touched > 0);
   assert.ok(Array.from(ensureSculptMask(geometry).array as ArrayLike<number>).some((value) => value === 1));
   geometry.dispose();
+});
+
+
+test('mesh subdivision preserves vertex masks, UVs and source color attributes', () => {
+  const geometry = new THREE.BoxGeometry(1, 1, 1, 2, 2, 2);
+  const mask = ensureSculptMask(geometry);
+  mask.setX(0, 1);
+  mask.setX(1, 0.4);
+  mask.needsUpdate = true;
+  const colors = new THREE.Float32BufferAttribute(geometry.getAttribute('position').count * 3, 3);
+  for (let index = 0; index < colors.count; index++) colors.setXYZ(index, index / colors.count, 0.25, 0.75);
+  geometry.setAttribute('color', colors);
+
+  const subdivided = subdivideBufferGeometry(geometry, 1);
+  assert.ok(subdivided.getAttribute('kinetixMask'));
+  assert.ok(subdivided.getAttribute('uv'));
+  assert.ok(subdivided.getAttribute('color'));
+  assert.equal(subdivided.getAttribute('position').count, geometry.getAttribute('position').count * 4);
+  assert.ok(Array.from(subdivided.getAttribute('kinetixMask').array as ArrayLike<number>).some((value) => value > 0 && value < 1));
+  geometry.dispose();
+  subdivided.dispose();
 });
