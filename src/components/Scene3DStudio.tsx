@@ -6,6 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
   Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
@@ -38,6 +39,9 @@ type InspectorSnapshot = {
   intensity: number;
   geometryKind: MeshKind | null;
   geometry: { width: number; height: number; depth: number; radius: number; segments: number };
+  cameraFov: number;
+  cameraNear: number;
+  cameraFar: number;
 };
 type MeshGeometryParams = { width: number; height: number; depth: number; radius: number; segments: number };
 
@@ -104,6 +108,9 @@ function readSnapshot(object: THREE.Object3D): InspectorSnapshot {
     intensity: typeof light.intensity === 'number' ? light.intensity : 1,
     geometryKind: (object.userData.geometryKind as MeshKind | undefined) ?? null,
     geometry: { ...DEFAULT_GEOMETRY, ...params },
+    cameraFov: (object as THREE.PerspectiveCamera).isPerspectiveCamera ? (object as THREE.PerspectiveCamera).fov : 50,
+    cameraNear: (object as THREE.PerspectiveCamera).near ?? 0.01,
+    cameraFar: (object as THREE.PerspectiveCamera).far ?? 2000,
   };
 }
 
@@ -216,6 +223,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const transformRef = useRef<TransformControls | null>(null);
   const selectedRef = useRef<THREE.Object3D | null>(null);
   const gridRef = useRef<THREE.GridHelper | null>(null);
+  const environmentTextureRef = useRef<THREE.Texture | null>(null);
   const axesRef = useRef<THREE.AxesHelper | null>(null);
   const selectionHelperRef = useRef<THREE.BoxHelper | null>(null);
   const playingRef = useRef(false);
@@ -411,6 +419,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     try {
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(background);
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      const roomEnvironment = new RoomEnvironment();
+      const environmentTexture = pmremGenerator.fromScene(roomEnvironment, 0.04).texture;
+      scene.environment = environmentTexture;
+      environmentTextureRef.current = environmentTexture;
+      pmremGenerator.dispose();
       const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 4000);
       camera.position.set(6, 4.2, 7);
       camera.lookAt(0, 0.3, 0);
@@ -449,6 +463,17 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       keyLight.shadow.camera.top = 12;
       keyLight.shadow.camera.bottom = -12;
       scene.add(keyLight);
+
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(200, 200),
+        new THREE.MeshStandardMaterial({ color: '#111A26', roughness: 0.92, metalness: 0.02 })
+      );
+      ground.name = 'Studio Ground';
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -1;
+      ground.receiveShadow = true;
+      ground.userData.kinetixStudioHelper = true;
+      scene.add(ground);
 
       const orbit = new OrbitControls(camera, renderer.domElement);
       orbit.enableDamping = true;
@@ -537,6 +562,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
       selectionHelperRef.current?.dispose();
+      environmentTextureRef.current?.dispose();
+      environmentTextureRef.current = null;
       renderer?.dispose();
       if (renderer?.domElement.parentElement) renderer.domElement.parentElement.removeChild(renderer.domElement);
       rendererRef.current = null;
@@ -612,6 +639,16 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
     object.updateMatrixWorld(true);
     if (selectionHelperRef.current) selectionHelperRef.current.update();
+    refreshScene();
+  }, [refreshScene]);
+
+  const setCameraValue = useCallback((field: 'fov' | 'near' | 'far', value: number) => {
+    const camera = selectedRef.current as THREE.PerspectiveCamera | null;
+    if (!camera?.isPerspectiveCamera) return;
+    if (field === 'fov') camera.fov = THREE.MathUtils.clamp(value, 5, 150);
+    else if (field === 'near') camera.near = Math.max(0.001, Math.min(value, camera.far - 0.01));
+    else camera.far = Math.max(camera.near + 0.01, value);
+    camera.updateProjectionMatrix();
     refreshScene();
   }, [refreshScene]);
 
@@ -996,6 +1033,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 </div>
               </>}
 
+              {inspector.kind === 'camera' && <div className="border-t border-[#2A3747] pt-3">
+                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Camera · Perspective Lens</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {numberField('FOV °', inspector.cameraFov, (value) => setCameraValue('fov', value), 1)}
+                  {numberField('Near Clip', inspector.cameraNear, (value) => setCameraValue('near', value), 0.01)}
+                  {numberField('Far Clip', inspector.cameraFar, (value) => setCameraValue('far', value), 1)}
+                </div>
+              </div>}
               {isLight && <div className="border-t border-[#2A3747] pt-3">
                 <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Light Properties</div>
                 <label className="mb-2 flex items-center justify-between text-[11px] text-[#B5C4D7]">Light Color<input type="color" value={inspector.color} onChange={(event) => {
