@@ -261,6 +261,26 @@ export interface HslSecondaryGrade {
   saturation: number;
   luminance: number;
   softness: number;
+  saturationCenter?: number;
+  saturationWidth?: number;
+  luminanceCenter?: number;
+  luminanceWidth?: number;
+  denoise?: number;
+  blur?: number;
+  correctionTint?: ColorWheelChannel;
+  correctionTemp?: number;
+  correctionTintShift?: number;
+  correctionContrast?: number;
+  correctionSharpen?: number;
+  correctionSaturation?: number;
+}
+
+export interface LumetriSecondaryCurves {
+  hueVsSat: number[];
+  hueVsHue: number[];
+  hueVsLuma: number[];
+  lumaVsSat: number[];
+  satVsSat: number[];
 }
 
 export interface LumetriCurveChannel {
@@ -309,7 +329,19 @@ export interface ColorWheelGrade {
   vignetteRoundness?: number;
   hslSecondary?: HslSecondaryGrade;
   rgbCurves?: LumetriRgbCurves;
-  /** Optional imported .cube 3D LUT. Omitted for built-in or neutral LUTs. */
+  /** Optional imported .cube LUT used as camera/input transform. */
+  inputLut?: string;
+  inputLutData?: CubeLut;
+  /** Creative look name and optional imported LUT blended by lookIntensity. */
+  look?: string;
+  lookLutData?: CubeLut;
+  lookIntensity?: number; // 0..100
+  fadedFilm?: number; // 0..100
+  creativeSaturation?: number; // 0..200
+  shadowTint?: ColorWheelChannel;
+  highlightTint?: ColorWheelChannel;
+  lumetriCurves?: LumetriSecondaryCurves;
+  /** Optional imported legacy .cube 3D LUT. Omitted for neutral grades. */
   lutData?: CubeLut;
 }
 
