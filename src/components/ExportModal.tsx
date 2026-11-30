@@ -33,6 +33,15 @@ const RESOLUTION_PRESETS = [
   { id: '4k', label: '4K UHD (3840×2160)', width: 3840, height: 2160, bitrate: 70_000_000 },
 ] as const;
 
+type ExportQualityId = 'compact' | 'balanced' | 'master' | 'fast';
+
+const QUALITY_PRESETS = [
+  { id: 'compact', label: 'Compact · smaller file', crf: 22, preset: 'slow', audioBitrate: '160k' },
+  { id: 'balanced', label: 'Balanced · recommended', crf: 20, preset: 'medium', audioBitrate: '192k' },
+  { id: 'master', label: 'Master · highest quality', crf: 16, preset: 'slow', audioBitrate: '256k' },
+  { id: 'fast', label: 'Fast export', crf: 21, preset: 'veryfast', audioBitrate: '160k' },
+] as const;
+
 const ASPECT_PRESETS = [
   { id: 'sequence', label: 'Use Sequence', ratio: null },
   { id: '16:9', label: 'YouTube · 16:9', ratio: 16 / 9 },
@@ -57,6 +66,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [resId, setResId] = useState<string>('1080p');
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
+  const [qualityId, setQualityId] = useState<ExportQualityId>('compact');
   const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>(
     workArea?.enabled ? 'workArea' : 'full'
   );
@@ -87,6 +97,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const preset =
     RESOLUTION_PRESETS.find((r) => r.id === resId) ?? RESOLUTION_PRESETS[1];
   const aspectPreset = ASPECT_PRESETS.find((item) => item.id === aspectId) ?? ASPECT_PRESETS[0];
+  const qualityPreset = QUALITY_PRESETS.find((item) => item.id === qualityId) ?? QUALITY_PRESETS[0];
   const exportRatio = aspectPreset.ratio ?? composition.width / Math.max(1, composition.height);
   const portrait = exportRatio < 1;
   const outW = portrait ? preset.height : preset.width;
@@ -180,6 +191,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         fps: exportFps,
         duration: exportDuration,
         projectName: composition.name,
+        quality: qualityId,
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
@@ -232,18 +244,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
         // IPC sends a compact transferable payload per frame and waits for the
         // native pipe write to complete, preventing an unbounded frame queue.
-        const frameBytes = pixels.data.slice();
-        await desktop.writeRenderChunk(renderId, 'video', frameBytes.buffer as ArrayBuffer);
+        const pixelData = pixels.data;
+        const frameBuffer = pixelData.byteOffset === 0 && pixelData.byteLength === pixelData.buffer.byteLength
+          ? pixelData.buffer
+          : pixelData.buffer.slice(pixelData.byteOffset, pixelData.byteOffset + pixelData.byteLength);
+        await desktop.writeRenderChunk(renderId, 'video', frameBuffer as ArrayBuffer);
 
         if (frameIndex % 2 === 0 || frameIndex === totalFrames - 1) {
           const percent = 12 + Math.round(((frameIndex + 1) / totalFrames) * 87);
           setProgress(Math.min(99, percent));
           setFrameLabel(`Encoding frame ${frameIndex + 1}/${totalFrames} · H.264/AAC`);
         }
-        await new Promise<void>((resolve) => {
-          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve());
-          else setTimeout(resolve, 0);
-        });
+        // Yield periodically so progress and cancel controls stay responsive without
+        // throttling every offline frame to the monitor refresh rate.
+        if (frameIndex % 4 === 3 || frameIndex === totalFrames - 1) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
       }
 
       await desktop.endRenderStream(renderId, 'video');
@@ -408,10 +424,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] text-[#9BA1AD] mb-1">Output Codec</label>
-              <div className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-2 text-xs text-white">
-                MP4 · H.264 High · AAC 48 kHz
-              </div>
+              <label htmlFor="export-quality-select" className="block text-[11px] text-[#9BA1AD] mb-1">Quality / File Size</label>
+              <select
+                id="export-quality-select"
+                disabled={status === 'rendering'}
+                value={qualityId}
+                onChange={(e) => setQualityId(e.target.value as ExportQualityId)}
+                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
+              >
+                {QUALITY_PRESETS.map((item) => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -425,7 +449,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="flex justify-between">
               <span>Codec / Quality</span>
               <span className="text-[#E6E8EC] font-mono-tabular">
-                H.264 CRF 18 · AAC 192 kbps
+                H.264 CRF {qualityPreset.crf} · {qualityPreset.preset} · AAC {qualityPreset.audioBitrate}
               </span>
             </div>
             <div className="flex justify-between">
