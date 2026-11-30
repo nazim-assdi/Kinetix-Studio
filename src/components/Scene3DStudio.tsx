@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { loadUsd } from '@huggingface/usd-web-viewer';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -908,6 +907,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       const extension = file.name.toLowerCase().split('.').pop();
       if (extension === 'usd' || extension === 'usda' || extension === 'usdc' || extension === 'usdz') {
         setStatus('Composing OpenUSD stage in WebAssembly...');
+        const { loadUsd } = await import('@huggingface/usd-web-viewer');
         const loaded = await loadUsd(file.name, {
           files: new Map([[file.name, file]]),
           textures: 'preview',
