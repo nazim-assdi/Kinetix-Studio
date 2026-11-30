@@ -153,6 +153,52 @@ const BASE_ROWS: {
   { prop: 'shapeHeight', label: 'Shape Height', min: 1, step: 1, unit: 'px', onlyShape: true },
 ];
 
+
+const THREE_D_EFFECT_GROUPS: {
+  category: string;
+  items: { name: string; status: 'Available' | 'Limited' | 'Not available'; detail: string }[];
+}[] = [
+  {
+    category: 'Physics & Simulation',
+    items: [
+      { name: 'Rigid Body Simulation', status: 'Limited', detail: 'Rapier-based rigid bodies with basic collision shapes and scene playback.' },
+      { name: 'Soft Body & Cloth', status: 'Not available', detail: 'Deformable bodies, fabric folds and wind-driven cloth are not implemented yet.' },
+      { name: 'Fluid & Liquid Simulation', status: 'Not available', detail: 'No 3D liquid solver, water surface or fluid cache yet.' },
+      { name: 'Fire, Smoke & Explosion', status: 'Not available', detail: 'No OpenVDB or volumetric fire and smoke simulation yet.' },
+      { name: 'Hair & Fur Simulation', status: 'Not available', detail: '3D strand, fur and groom simulation is not implemented yet.' },
+      { name: '3D Particle Simulation', status: 'Not available', detail: 'The existing 2D particle effects are not a 3D particle solver.' },
+    ],
+  },
+  {
+    category: 'Lighting & Rendering',
+    items: [
+      { name: 'PBR Materials, Lights & Real-time Shadows', status: 'Available', detail: 'Three.js real-time scene lighting, PBR material controls and shadow preview.' },
+      { name: 'Global Illumination', status: 'Not available', detail: 'No scene-wide bounced-light GI solution yet.' },
+      { name: 'Ray Tracing & Path Tracing', status: 'Not available', detail: 'The viewport is real-time WebGL; it is not a path-traced renderer.' },
+      { name: 'Ambient Occlusion', status: 'Not available', detail: 'A dedicated 3D screen-space or ray-traced AO pass is not wired in.' },
+      { name: 'Volumetric Lighting / God Rays', status: 'Not available', detail: 'True 3D participating-media light scattering is not implemented.' },
+    ],
+  },
+  {
+    category: 'Camera & Post-Processing',
+    items: [
+      { name: '3D Camera & Lens Controls', status: 'Available', detail: 'Perspective camera with field-of-view and near/far clipping controls.' },
+      { name: '3D Depth of Field', status: 'Not available', detail: 'The current 2D blur tools do not provide depth-buffer-driven 3D focus.' },
+      { name: '3D Motion Blur', status: 'Not available', detail: 'No velocity-buffer or shutter-sampled 3D motion-blur pass yet.' },
+      { name: 'Chromatic Aberration, Vignette & Color Grade', status: 'Limited', detail: 'These are available as 2D clip effects in the 2D Effects tab, not as 3D viewport post-processing.' },
+    ],
+  },
+  {
+    category: 'MoGraph, Geometry & Surface',
+    items: [
+      { name: 'Procedural Nodes & Cloner', status: 'Limited', detail: 'Procedural geometry DAG and InstancedMesh cloner are available; effector transforms are CPU-generated.' },
+      { name: 'BVH Sculpting & Multiresolution', status: 'Limited', detail: 'Inflate, Deflate, Smooth, Flatten and Grab brushes with manual subdivision levels.' },
+      { name: 'Displacement & Bump Mapping', status: 'Not available', detail: 'Dedicated texture-driven displacement and normal/bump mapping are not exposed yet.' },
+      { name: 'Morphing, Cel Shading & Voxel / Low Poly', status: 'Not available', detail: 'These are not currently implemented as 3D geometry or material effects.' },
+    ],
+  },
+];
+
 export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   selectedClip,
   allClips,
@@ -197,6 +243,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onSwapDockPanels,
 }) => {
   const [effectSearch, setEffectSearch] = React.useState('');
+  const [effectMode, setEffectMode] = React.useState<'2D' | '3D'>('2D');
   if (!selectedClip) {
     return (
       <aside
@@ -254,6 +301,15 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   );
   const speedRampPoints = selectedClip.speedRamp ?? [];
   const effectSearchText = effectSearch.trim().toLowerCase();
+  const visibleThreeDEffectGroups = THREE_D_EFFECT_GROUPS
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) =>
+        !effectSearchText ||
+        [item.name, item.detail, group.category].join(' ').toLowerCase().includes(effectSearchText)
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
   const availableEffects = EFFECT_LIBRARY.filter((effect) => {
     if (selectedClip.effects.some((applied) => applied.type === effect.type)) return false;
     if (!effectSearchText) return true;
@@ -1757,46 +1813,102 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           <div className="p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#E6E8EC]">
-                Applied Effects ({selectedClip.effects.length})
+                Applied 2D Effects ({selectedClip.effects.length})
               </span>
-              <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} effects · {new Set(EFFECT_LIBRARY.map((effect) => effect.pluginId).filter(Boolean)).size} plug-in suites</span>
+              <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} 2D effects · {new Set(EFFECT_LIBRARY.map((effect) => effect.pluginId).filter(Boolean)).size} plug-in suites</span>
+            </div>
+            <div className="grid grid-cols-2 gap-1 rounded-md border border-[#2B303A] bg-[#11151B] p-1">
+              <button
+                type="button"
+                onClick={() => { setEffectMode('2D'); setEffectSearch(''); }}
+                aria-pressed={effectMode === '2D'}
+                className={`rounded px-2.5 py-2 text-[11px] font-semibold transition-colors ${effectMode === '2D' ? 'bg-[#24456A] text-white shadow-sm' : 'text-[#9BA6B6] hover:bg-[#202833] hover:text-white'}`}
+              >
+                2D Effects
+              </button>
+              <button
+                type="button"
+                onClick={() => { setEffectMode('3D'); setEffectSearch(''); }}
+                aria-pressed={effectMode === '3D'}
+                className={`rounded px-2.5 py-2 text-[11px] font-semibold transition-colors ${effectMode === '3D' ? 'bg-[#24456A] text-white shadow-sm' : 'text-[#9BA6B6] hover:bg-[#202833] hover:text-white'}`}
+              >
+                3D Effects & Tools
+              </button>
             </div>
             <input
               type="search"
-              aria-label="Search effects"
-              placeholder="Search effects, categories or tools…"
+              aria-label={effectMode === '2D' ? 'Search 2D effects' : 'Search 3D effects and tools'}
+              placeholder={effectMode === '2D' ? 'Search 2D effects, categories or tools…' : 'Search 3D tools and features…'}
               value={effectSearch}
               onChange={(event) => setEffectSearch(event.target.value)}
               className="w-full bg-[#11151B] border border-[#303744] rounded px-2.5 py-2 text-[11px] text-[#E6E8EC] placeholder:text-[#687181] focus:border-[#4B75B5] focus:outline-none"
             />
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="Add Effect"
-                value=""
-                onChange={(e) => {
-                  if (e.target.value) {
-                    onAddEffect(selectedClip.id, e.target.value as EffectType);
-                    setEffectSearch('');
-                  }
-                }}
-                className="flex-1 min-w-0 bg-[#232730] hover:bg-[#2B303A] border border-[#323845] rounded px-2 py-1.5 text-[11px] font-medium text-[#E6E8EC] focus:outline-none cursor-pointer"
-              >
-                <option value="">{availableEffects.length ? '+ Add matching effect' : 'No matching effects'}</option>
-                {[...new Set(availableEffects.map((fx) => fx.category))].map((category) => (
-                  <optgroup key={category} label={category}>
-                    {availableEffects.filter((fx) => fx.category === category).map((fx) => (
-                      <option key={fx.type} value={fx.type}>{fx.name}</option>
-                    ))}
-                  </optgroup>
+            {effectMode === '2D' ? (
+              <>
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="Add Effect"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) {
+                      onAddEffect(selectedClip.id, e.target.value as EffectType);
+                      setEffectSearch('');
+                    }
+                  }}
+                  className="flex-1 min-w-0 bg-[#232730] hover:bg-[#2B303A] border border-[#323845] rounded px-2 py-1.5 text-[11px] font-medium text-[#E6E8EC] focus:outline-none cursor-pointer"
+                >
+                  <option value="">{availableEffects.length ? '+ Add matching effect' : 'No matching effects'}</option>
+                  {[...new Set(availableEffects.map((fx) => fx.category))].map((category) => (
+                    <optgroup key={category} label={category}>
+                      {availableEffects.filter((fx) => fx.category === category).map((fx) => (
+                        <option key={fx.type} value={fx.type}>{fx.name}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+  
+              <EffectTemplateShelf
+                effects={selectedClip.effects}
+                disabled={false}
+                onApply={(effects, mode) => onApplyEffectStack(selectedClip.id, effects, mode)}
+              />
+              </>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded border border-[#34445A] bg-[#131D29] p-3">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#E4EDF8]">3D Scene Effects & Tools</span>
+                    <span className="rounded bg-[#26384C] px-1.5 py-0.5 text-[9px] font-semibold text-[#BFD7F4]">3D STUDIO</span>
+                  </div>
+                  <p className="text-[10px] leading-4 text-[#94A6BC]">These operate on 3D scene geometry, materials, cameras or simulation. Existing clip effects stay in the separate 2D Effects tab.</p>
+                </div>
+                {visibleThreeDEffectGroups.length === 0 ? (
+                  <div className="rounded border border-[#2B303A] bg-[#14161A] p-3 text-[10px] text-[#8993A3]">No matching 3D tools.</div>
+                ) : visibleThreeDEffectGroups.map((group) => (
+                  <section key={group.category} className="overflow-hidden rounded border border-[#2B303A] bg-[#14161A]">
+                    <div className="border-b border-[#252B35] bg-[#171C24] px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wide text-[#AEBBCB]">{group.category}</div>
+                    <div className="divide-y divide-[#242831]">
+                      {group.items.map((item) => (
+                        <div key={item.name} className="flex items-start gap-2 px-2.5 py-2">
+                          <span className="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide"
+                            className={item.status === 'Available' ? 'mt-0.5 shrink-0 rounded bg-[#15372B] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AE6C1]' : item.status === 'Limited' ? 'mt-0.5 shrink-0 rounded bg-[#3A3020] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#F0D19A]' : 'mt-0.5 shrink-0 rounded bg-[#252A33] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AA4B2]'}>
+                            {item.status}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10px] font-medium text-[#E0E6EF]">{item.name}</div>
+                            <p className="mt-0.5 text-[9px] leading-4 text-[#8491A3]">{item.detail}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
                 ))}
-              </select>
-            </div>
-
-            <EffectTemplateShelf
-              effects={selectedClip.effects}
-              disabled={false}
-              onApply={(effects, mode) => onApplyEffectStack(selectedClip.id, effects, mode)}
-            />
+                <div className="rounded border border-[#2B303A] bg-[#11151B] p-2.5 text-[9px] leading-4 text-[#7F8B9C]">
+                  Open the 3D workspace from <span className="font-semibold text-[#B8C9DE]">View → Open Kinetix 3D Studio</span> to use the tools marked Available or Limited. Items marked Not available are not yet implemented.
+                </div>
+              </div>
+            )}
 
             {selectedClip.effects.length === 0 ? (
               <div className="p-2.5 rounded bg-[#14161A] border border-[#242831] text-[11px] text-[#7E8594] flex items-center gap-2">
