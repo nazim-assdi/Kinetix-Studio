@@ -1414,7 +1414,7 @@ test('mesh subdivision preserves vertex masks, UVs and source color attributes',
   assert.ok(subdivided.getAttribute('kinetixMask'));
   assert.ok(subdivided.getAttribute('uv'));
   assert.ok(subdivided.getAttribute('color'));
-  assert.equal(subdivided.getAttribute('position').count, geometry.getAttribute('position').count * 4);
+  assert.equal(subdivided.getAttribute('position').count, (geometry.index?.count ?? geometry.getAttribute('position').count) * 4);
   assert.ok(Array.from(subdivided.getAttribute('kinetixMask').array as ArrayLike<number>).some((value) => value > 0 && value < 1));
   geometry.dispose();
   subdivided.dispose();
