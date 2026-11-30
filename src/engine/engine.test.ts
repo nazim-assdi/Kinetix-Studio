@@ -1341,9 +1341,10 @@ test('3D mask operations invert, fill, clear, blur and expand/shrink mask edges'
   assert.ok(processSculptMask(geometry, 'shrink', 1) >= 0);
   processSculptMask(geometry, 'blur', 0.5);
   processSculptMask(geometry, 'sharpen', 0.5);
-  processSculptMask(geometry, 'invert');
-  assert.ok(Array.from(mask.array as ArrayLike<number>).some((value) => value < 0.01));
   processSculptMask(geometry, 'fill');
+  processSculptMask(geometry, 'invert');
+  assert.ok(Array.from(mask.array as ArrayLike<number>).every((value) => value === 0));
+  processSculptMask(geometry, 'invert');
   assert.ok(Array.from(mask.array as ArrayLike<number>).every((value) => value === 1));
   processSculptMask(geometry, 'clear');
   assert.ok(Array.from(mask.array as ArrayLike<number>).every((value) => value === 0));
@@ -1376,6 +1377,7 @@ test('projected shape, polygon group and bitmap masks target mesh vertices', () 
   );
   assert.ok(shapeTouched > 0);
   assert.ok(applyFaceSetMask(geometry, 0, false) > 0);
+  processSculptMask(geometry, 'clear');
 
   const uv = geometry.getAttribute('uv');
   assert.ok(uv);
