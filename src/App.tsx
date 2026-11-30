@@ -263,6 +263,13 @@ interface TimelineSnapshot {
 
 interface AiAction {
   actionType: string;
+  targetClipId?: string;
+  targetLayerName?: string;
+  newName?: string;
+  startTime?: number;
+  time?: number;
+  property?: AnimatableProperty;
+  value?: number;
   layerKind?: MediaKind;
   name?: string;
   textContent?: string;
@@ -1314,6 +1321,15 @@ export default function App() {
     [clips, tracks, commitHistory]
   );
 
+  const handleRenameClip = useCallback(
+    (clipId: string, name: string) => {
+      const nextName = name.trim().slice(0, 120);
+      if (!nextName) return;
+      updateClipById(clipId, (clip) => clip.name === nextName ? clip : { ...clip, name: nextName }, true);
+    },
+    [updateClipById]
+  );
+
   const handleDeleteClip = useCallback(
     (clipId: string) => {
       const nextClips = clips.filter((c) => c.id !== clipId);
@@ -2279,10 +2295,22 @@ export default function App() {
       prompt,
       context: {
         playheadTime,
+        selectedClipId: selected?.id ?? null,
         selectedClipName: selected?.name ?? null,
         selectedClipKind: selected?.kind ?? null,
         clipCount: clips.length,
         duration: composition.duration,
+        layers: [
+          ...(selected ? [selected] : []),
+          ...clips.filter((clip) => clip.id !== selected?.id),
+        ].slice(0, 80).map((clip) => ({
+          id: clip.id,
+          name: clip.name,
+          kind: clip.kind,
+          start: clip.start,
+          duration: clip.duration,
+          track: tracks.find((track) => track.id === clip.trackId)?.name ?? clip.trackId,
+        })),
       },
     });
     const sendRequest = (accessKey = '', geminiApiKey = '') =>
@@ -2338,9 +2366,70 @@ export default function App() {
     }
     let nextClips = [...clips];
     let latestSelected = selectedClipId;
+    const resolveAiTargetClip = (action: AiAction, allowSelected = true): TimelineClip | null => {
+      if (action.targetClipId) {
+        return nextClips.find((clip) => clip.id === action.targetClipId) ?? null;
+      }
+      if (action.targetLayerName?.trim()) {
+        const targetName = action.targetLayerName.trim().toLocaleLowerCase();
+        const exactMatches = nextClips.filter((clip) => clip.name.trim().toLocaleLowerCase() === targetName);
+        if (exactMatches.length === 1) return exactMatches[0];
+        if (exactMatches.length > 1) return null;
+        const partialMatches = nextClips.filter((clip) => clip.name.toLocaleLowerCase().includes(targetName));
+        return partialMatches.length === 1 ? partialMatches[0] : null;
+      }
+      return allowSelected && latestSelected
+        ? nextClips.find((clip) => clip.id === latestSelected) ?? null
+        : null;
+    };
+    const keyframeProperties = new Set<AnimatableProperty>([
+      'x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity',
+      'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight',
+      'maskX', 'maskY', 'maskWidth', 'maskHeight', 'maskFeather', 'maskOpacity',
+    ]);
 
     for (const act of actions) {
-      if (act.actionType === 'add_layer' || act.actionType === 'add_camera' || act.actionType === 'add_light') {
+      if (act.actionType === 'rename_layer') {
+        const target = resolveAiTargetClip(act);
+        const nextName = act.newName?.trim().slice(0, 120);
+        if (target && nextName) {
+          nextClips = nextClips.map((clip) => clip.id === target.id ? { ...clip, name: nextName } : clip);
+        }
+      } else if (act.actionType === 'delete_layer') {
+        const target = resolveAiTargetClip(act, false);
+        if (target) {
+          nextClips = nextClips.filter((clip) => clip.id !== target.id);
+          if (latestSelected === target.id) latestSelected = nextClips[nextClips.length - 1]?.id ?? null;
+        }
+      } else if (act.actionType === 'move_layer') {
+        const target = resolveAiTargetClip(act);
+        if (target && Number.isFinite(act.startTime)) {
+          const newStart = Math.max(0, Math.min(24 * 60 * 60, act.startTime!));
+          nextClips = nextClips.map((clip) => clip.id === target.id ? { ...clip, start: newStart } : clip);
+        }
+      } else if (act.actionType === 'split_clip') {
+        const target = resolveAiTargetClip(act);
+        if (target && Number.isFinite(act.time)) {
+          const splitTime = act.time!;
+          if (splitTime > target.start + 0.001 && splitTime < target.start + target.duration - 0.001) {
+            const result = splitClipsAtTime(nextClips, [target.id], splitTime);
+            if (result.splitCount > 0) {
+              nextClips = result.clips;
+              latestSelected = result.rightClipIds[0] ?? target.id;
+            }
+          }
+        }
+      } else if (act.actionType === 'set_keyframe') {
+        const target = resolveAiTargetClip(act);
+        const property = act.property;
+        if (target && property && keyframeProperties.has(property) && Number.isFinite(act.value)) {
+          const globalTime = Number.isFinite(act.time) ? act.time! : playheadTime;
+          const localTime = clamp(globalTime - target.start, 0, target.duration);
+          nextClips = nextClips.map((clip) => clip.id === target.id
+            ? upsertKeyframe(clip, property, localTime, act.value!)
+            : clip);
+        }
+      } else if (act.actionType === 'add_layer' || act.actionType === 'add_camera' || act.actionType === 'add_light') {
         const kind: MediaKind =
           act.actionType === 'add_camera'
             ? 'camera'
@@ -2466,9 +2555,10 @@ export default function App() {
           nextClips.push(newClip);
           latestSelected = newClip.id;
         }
-      } else if (act.actionType === 'add_effect' && act.effectType && latestSelected) {
-        nextClips = nextClips.map((c) => {
-          if (c.id !== latestSelected) return c;
+      } else if (act.actionType === 'add_effect' && act.effectType) {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((c) => {
+          if (c.id !== target.id) return c;
           try {
             const fx = createEffectInstance(act.effectType!);
             if (fx.type === 'color') {
@@ -2481,13 +2571,15 @@ export default function App() {
             return c;
           }
         });
-      } else if (act.actionType === 'apply_preset' && act.presetId && latestSelected) {
-        nextClips = nextClips.map((c) =>
-          c.id === latestSelected ? applyMotionPresetToClip(c, act.presetId!) : c
+      } else if (act.actionType === 'apply_preset' && act.presetId) {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((c) =>
+          c.id === target.id ? applyMotionPresetToClip(c, act.presetId!) : c
         );
-      } else if (act.actionType === 'set_transform_3d' && latestSelected) {
-        nextClips = nextClips.map((c) =>
-          c.id === latestSelected
+      } else if (act.actionType === 'set_transform_3d') {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((c) =>
+          c.id === target.id
             ? {
                 ...c,
                 is3D: act.is3D ?? true,
@@ -2505,9 +2597,10 @@ export default function App() {
             : c
         );
       }
-      else if (act.actionType === 'set_mask' && latestSelected) {
-        nextClips = nextClips.map((clip) => {
-          if (clip.id !== latestSelected) return clip;
+      else if (act.actionType === 'set_mask') {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((clip) => {
+          if (clip.id !== target.id) return clip;
           const previous = clip.mask;
           return {
             ...clip,
@@ -2524,8 +2617,8 @@ export default function App() {
             },
           };
         });
-      } else if (act.actionType === 'add_transition' && latestSelected) {
-        const anchor = nextClips.find((clip) => clip.id === latestSelected);
+      } else if (act.actionType === 'add_transition') {
+        const anchor = resolveAiTargetClip(act);
         const pair = anchor ? resolveTransitionPairForClip(nextClips, anchor, composition.fps) : null;
         if (pair) {
           const item: MotionPresetItem = {
@@ -2549,9 +2642,10 @@ export default function App() {
             );
           }
         }
-      } else if (act.actionType === 'set_color_grade' && latestSelected) {
-        nextClips = nextClips.map((clip) => {
-          if (clip.id !== latestSelected) return clip;
+      } else if (act.actionType === 'set_color_grade') {
+        const target = resolveAiTargetClip(act);
+        if (target) nextClips = nextClips.map((clip) => {
+          if (clip.id !== target.id) return clip;
           const grade = clip.colorGrade ?? { ...DEFAULT_COLOR_GRADE, enabled: true };
           return {
             ...clip,
@@ -2571,6 +2665,11 @@ export default function App() {
 
     commitHistory(tracks, nextClips);
     setSelectedClipId(latestSelected);
+    setSelectedClipIds(latestSelected ? [latestSelected] : []);
+    const latestEnd = nextClips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0);
+    if (latestEnd > composition.duration) {
+      setComposition((previous) => ({ ...previous, duration: Math.ceil(latestEnd) }));
+    }
     return { summary: data.summary || 'Applied AI Director edits.' };
   };
 
@@ -3224,6 +3323,7 @@ export default function App() {
           }
           onSeek={handleSeek}
           onSelectClip={setSelectedClipId}
+          onRenameClip={handleRenameClip}
           onSelectionChange={setSelectedClipIds}
           onMoveClip={handleMoveClip}
           onMoveClips={handleMoveClips}
