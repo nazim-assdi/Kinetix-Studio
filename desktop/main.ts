@@ -331,7 +331,7 @@ ipcMain.handle('kinetix:scan-ofx-plugins', async () => {
       helperReady: Boolean(handshake.result),
       discoveryOnly: payload.discoveryOnly !== false,
       plugins,
-      warning: 'OFX bundles are native code. Only scan folders from vendors you trust. Plug-in discovery and describe actions work; effect instance rendering is not yet enabled.',
+      warning: 'OFX bundles are native code. Only scan folders from vendors you trust. Filter-context RGBA8 still-image rendering is enabled and can be baked to PNG; persistent timeline effects, dynamic parameters, video playback and OFX export are not yet enabled.',
       diagnostics: stderr,
     };
   } finally {
