@@ -51,6 +51,10 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
   importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
   importCinema4DScene: (): Promise<Cinema4DSceneImportResult | null> => ipcRenderer.invoke('kinetix:import-cinema4d-scene'),
+  exportOpenVdbCache: (cache: Uint8Array | ArrayBuffer): Promise<{ fileName: string; size: number } | null> =>
+    ipcRenderer.invoke('kinetix:export-openvdb-cache', cache),
+  importOpenVdbCache: (): Promise<{ fileName: string; cache: ArrayBuffer } | null> =>
+    ipcRenderer.invoke('kinetix:import-openvdb-cache'),
   renderOpenFxFrame: (args: {
     identifier: string;
     width: number;
