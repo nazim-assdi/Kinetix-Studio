@@ -243,6 +243,32 @@ export type LayerMaskGenerator =
   | 'linear-field'
   | 'radial-field';
 
+export type VectorMaskPrimitive = 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'polygon' | 'stroke' | 'linear' | 'radial' | 'noise';
+export type VectorMaskOperation = 'replace' | 'union' | 'subtract' | 'intersect' | 'add' | 'multiply';
+
+export interface VectorMaskNode {
+  id: string;
+  name: string;
+  enabled: boolean;
+  primitive: VectorMaskPrimitive;
+  operation: VectorMaskOperation;
+  center: [number, number];
+  size: [number, number];
+  rotation: number;
+  feather: number;
+  strength: number;
+  strokeWidth?: number;
+  points?: Array<[number, number]>;
+  noiseScale?: number;
+  noiseSeed?: number;
+}
+
+export interface VectorMaskGraph {
+  nodes: VectorMaskNode[];
+  defaultValue: number;
+  inverted: boolean;
+}
+
 export interface LayerMask {
   enabled: boolean;
   shape: LayerMaskShape;
@@ -259,6 +285,8 @@ export interface LayerMask {
   paths?: Array<Array<{ x: number; y: number }>>;
   /** Brush stroke width in composition pixels. */
   strokeWidth?: number;
+  /** Optional resolution-independent vector field graph, sampled only at final composition resolution. */
+  vectorGraph?: VectorMaskGraph;
   /** Image-derived/procedural mask source. */
   generator?: LayerMaskGenerator;
   /** Generator influence, 0..100. */
