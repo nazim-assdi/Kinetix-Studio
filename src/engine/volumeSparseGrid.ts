@@ -163,6 +163,10 @@ export class SparsePyroVolumeGrid {
     return { ...dense, active, dimensions: [...this.dimensions], origin: [...this.origin], voxelSize: [...this.voxelSize], elapsed: this.elapsed };
   }
 
+  getAllocatedBrickCoordinates(): Array<[number, number, number]> {
+    return Array.from(this.bricks.keys(), (key) => key.split(':').map(Number) as [number, number, number]);
+  }
+
   getStats(): { brickCount: number; activeVoxels: number; allocatedBytes: number; denseBytes: number; occupancy: number } {
     const voxels = this.dimensions[0] * this.dimensions[1] * this.dimensions[2];
     const brickVoxels = this.brickSize ** 3;
@@ -190,4 +194,209 @@ export class SparsePyroVolumeGrid {
     }
     return sparse;
   }
+}
+
+
+const sparseClamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, Number.isFinite(value) ? value : min));
+const sparseClamp01 = (value: number) => sparseClamp(value, 0, 1);
+const sparseIndex = (x: number, y: number, z: number, nx: number, ny: number) => (z * ny + y) * nx + x;
+
+function sampleSparseChannel(
+  grid: SparsePyroVolumeGrid,
+  channel: SparsePyroChannel,
+  x: number, y: number, z: number
+): number {
+  const [nx, ny, nz] = grid.dimensions;
+  const px = sparseClamp(x, 0, nx - 1), py = sparseClamp(y, 0, ny - 1), pz = sparseClamp(z, 0, nz - 1);
+  const x0 = Math.floor(px), y0 = Math.floor(py), z0 = Math.floor(pz);
+  const x1 = Math.min(nx - 1, x0 + 1), y1 = Math.min(ny - 1, y0 + 1), z1 = Math.min(nz - 1, z0 + 1);
+  const tx = px - x0, ty = py - y0, tz = pz - z0;
+  const c000 = grid.getVoxel(channel, x0, y0, z0);
+  const c100 = grid.getVoxel(channel, x1, y0, z0);
+  const c010 = grid.getVoxel(channel, x0, y1, z0);
+  const c110 = grid.getVoxel(channel, x1, y1, z0);
+  const c001 = grid.getVoxel(channel, x0, y0, z1);
+  const c101 = grid.getVoxel(channel, x1, y0, z1);
+  const c011 = grid.getVoxel(channel, x0, y1, z1);
+  const c111 = grid.getVoxel(channel, x1, y1, z1);
+  const x00 = c000 + (c100 - c000) * tx;
+  const x10 = c010 + (c110 - c010) * tx;
+  const x01 = c001 + (c101 - c001) * tx;
+  const x11 = c011 + (c111 - c011) * tx;
+  return (x00 + (x10 - x00) * ty) * (1 - tz) + (x01 + (x11 - x01) * ty) * tz;
+}
+
+function sparseCurlNoise(x: number, y: number, z: number, time: number): [number, number, number] {
+  return [
+    Math.sin(y * 3.1 + time * 1.7) - Math.cos(z * 2.7 - time),
+    Math.sin(z * 3.4 + time * 1.3) - Math.cos(x * 2.9 + time * 0.8),
+    Math.sin(x * 3.3 - time * 1.1) - Math.cos(y * 2.5 + time * 1.5),
+  ];
+}
+
+function sparseCandidateBricks(grid: SparsePyroVolumeGrid): Array<[number, number, number]> {
+  const [nx, ny, nz] = grid.dimensions;
+  const size = grid.brickSize;
+  const max = [Math.ceil(nx / size), Math.ceil(ny / size), Math.ceil(nz / size)];
+  const result = new Map<string, [number, number, number]>();
+  for (const [bx, by, bz] of grid.getAllocatedBrickCoordinates()) {
+    // One-brick halo allows advection into previously empty cells without allocating the whole domain.
+    for (let z = Math.max(0, bz - 1); z <= Math.min(max[2] - 1, bz + 1); z++) {
+      for (let y = Math.max(0, by - 1); y <= Math.min(max[1] - 1, by + 1); y++) {
+        for (let x = Math.max(0, bx - 1); x <= Math.min(max[0] - 1, bx + 1); x++) {
+          result.set(x + ':' + y + ':' + z, [x, y, z]);
+        }
+      }
+    }
+  }
+  return Array.from(result.values());
+}
+
+function forEachSparseCandidate(
+  grid: SparsePyroVolumeGrid,
+  bricks: Array<[number, number, number]>,
+  callback: (x: number, y: number, z: number) => void
+): void {
+  const [nx, ny, nz] = grid.dimensions;
+  const size = grid.brickSize;
+  for (const [bx, by, bz] of bricks) {
+    const xEnd = Math.min(nx, (bx + 1) * size);
+    const yEnd = Math.min(ny, (by + 1) * size);
+    const zEnd = Math.min(nz, (bz + 1) * size);
+    for (let z = bz * size; z < zEnd; z++) {
+      for (let y = by * size; y < yEnd; y++) {
+        for (let x = bx * size; x < xEnd; x++) callback(x, y, z);
+      }
+    }
+  }
+}
+
+/**
+ * Sparse CPU Eulerian solver. Only allocated bricks and a one-brick simulation halo are visited;
+ * pressure, advection, combustion, masks and velocity remain sparse throughout the step.
+ */
+export function stepSparsePyroVolumeSimulation(
+  grid: SparsePyroVolumeGrid,
+  deltaSeconds: number,
+  options: {
+    buoyancy?: number; weight?: number; cooling?: number; dissipation?: number;
+    burnRate?: number; ignitionTemperature?: number; heatYield?: number; sootYield?: number;
+    velocityDamping?: number; vorticity?: number; maskInfluence?: number;
+    pressureIterations?: number; sourceRate?: number;
+  } = {}
+): SparsePyroVolumeGrid {
+  const [nx, ny, nz] = grid.dimensions;
+  const dtTotal = sparseClamp(deltaSeconds, 0, 0.06);
+  if (dtTotal <= 0) return grid;
+  const candidates = sparseCandidateBricks(grid);
+  if (!candidates.length) return grid;
+  const dtSteps = dtTotal > 0.032 ? 2 : 1;
+  const dt = dtTotal / dtSteps;
+  const buoyancy = Math.max(0, options.buoyancy ?? 2.2);
+  const weight = Math.max(0, options.weight ?? 0.35);
+  const cooling = Math.max(0, options.cooling ?? 0.42);
+  const dissipation = Math.max(0, options.dissipation ?? 0.12);
+  const burnRate = Math.max(0, options.burnRate ?? 2.8);
+  const ignition = sparseClamp01(options.ignitionTemperature ?? 0.28);
+  const heatYield = Math.max(0, options.heatYield ?? 1.6);
+  const sootYield = Math.max(0, options.sootYield ?? 0.32);
+  const damping = sparseClamp(options.velocityDamping ?? 0.992, 0, 1);
+  const turbulence = Math.max(0, options.vorticity ?? 0.32);
+  const maskInfluence = sparseClamp01(options.maskInfluence ?? 0.82);
+  const pressureIterations = Math.round(sparseClamp(options.pressureIterations ?? 10, 2, 24));
+  const sourceRate = Math.max(0, options.sourceRate ?? 0.45);
+  const dx = grid.voxelSize[0], dy = grid.voxelSize[1], dz = grid.voxelSize[2];
+  let current = grid;
+
+  for (let substep = 0; substep < dtSteps; substep++) {
+    const next = new SparsePyroVolumeGrid(current, {
+      brickSize: current.brickSize,
+      activationThreshold: current.activationThreshold,
+    });
+    forEachSparseCandidate(current, candidates, (x, y, z) => {
+      const oldU = current.getVoxel('velocityX', x, y, z);
+      const oldV = current.getVoxel('velocityY', x, y, z);
+      const oldW = current.getVoxel('velocityZ', x, y, z);
+      const bx = x - oldU * dt / Math.max(dx, 1e-5);
+      const by = y - oldV * dt / Math.max(dy, 1e-5);
+      const bz = z - oldW * dt / Math.max(dz, 1e-5);
+      const mask = sparseClamp01(current.getVoxel('mask', x, y, z));
+      const maskActivity = 1 - mask * maskInfluence;
+      const density = sampleSparseChannel(current, 'density', bx, by, bz);
+      const temperature = sparseClamp01(sampleSparseChannel(current, 'temperature', bx, by, bz) * Math.exp(-cooling * dt * maskActivity));
+      const fuel = sparseClamp01(sampleSparseChannel(current, 'fuel', bx, by, bz));
+      const flame = sparseClamp01(sampleSparseChannel(current, 'flame', bx, by, bz));
+      const burn = fuel > 0 && temperature > ignition ? Math.min(fuel, (temperature - ignition) * burnRate * dt) : 0;
+      const source = y < Math.max(2, Math.round(ny * 0.1)) && Math.hypot(x / nx - 0.5, z / nz - 0.5) < 0.11;
+      const injectedFuel = source ? sourceRate * dt : 0;
+      const injectedHeat = source ? sourceRate * dt * 0.75 : 0;
+      const nextFuel = sparseClamp01(fuel - burn + injectedFuel * maskActivity);
+      const nextTemperature = sparseClamp01(temperature + burn * heatYield + injectedHeat * maskActivity);
+      const nextFlame = sparseClamp01(Math.max(flame * Math.exp(-2.2 * dt), burn * 5.5));
+      const nextDensity = sparseClamp01(density * Math.exp(-dissipation * dt * maskActivity) + burn * sootYield);
+      const local = sparseCurlNoise(x * 0.11, y * 0.1, z * 0.11, current.elapsed);
+      const velocityActivity = Math.max(0.04, 1 - mask * maskInfluence);
+      const vx = (sampleSparseChannel(current, 'velocityX', bx, by, bz) + local[0] * turbulence * dt) * damping * velocityActivity;
+      const vy = (sampleSparseChannel(current, 'velocityY', bx, by, bz) +
+        (nextTemperature * buoyancy - nextDensity * weight) * dt + local[1] * turbulence * dt) * damping * velocityActivity;
+      const vz = (sampleSparseChannel(current, 'velocityZ', bx, by, bz) + local[2] * turbulence * dt) * damping * velocityActivity;
+      next.setVoxel('density', x, y, z, nextDensity);
+      next.setVoxel('temperature', x, y, z, nextTemperature);
+      next.setVoxel('fuel', x, y, z, nextFuel);
+      next.setVoxel('flame', x, y, z, nextFlame);
+      next.setVoxel('velocityX', x, y, z, x === 0 || x === nx - 1 ? 0 : vx);
+      next.setVoxel('velocityY', x, y, z, y === 0 || y === ny - 1 ? 0 : vy);
+      next.setVoxel('velocityZ', x, y, z, z === 0 || z === nz - 1 ? 0 : vz);
+      next.setVoxel('mask', x, y, z, mask);
+      if (nextDensity > 0.002 || nextTemperature > 0.005 || nextFuel > 0.005 || nextFlame > 0.002) {
+        next.setVoxel('active', x, y, z, 1);
+      }
+    });
+
+    const pressureA = new SparsePyroVolumeGrid(next, { brickSize: next.brickSize, activationThreshold: next.activationThreshold });
+    const inverseDx2 = 1 / Math.max(1e-5, dx * dx);
+    const inverseDy2 = 1 / Math.max(1e-5, dy * dy);
+    const inverseDz2 = 1 / Math.max(1e-5, dz * dz);
+    const denominator = 2 * (inverseDx2 + inverseDy2 + inverseDz2);
+    forEachSparseCandidate(next, candidates, (x, y, z) => {
+      if (x === 0 || x === nx - 1 || y === 0 || y === ny - 1 || z === 0 || z === nz - 1) return;
+      const div =
+        (next.getVoxel('velocityX', x + 1, y, z) - next.getVoxel('velocityX', x - 1, y, z)) / (2 * dx) +
+        (next.getVoxel('velocityY', x, y + 1, z) - next.getVoxel('velocityY', x, y - 1, z)) / (2 * dy) +
+        (next.getVoxel('velocityZ', x, y, z + 1) - next.getVoxel('velocityZ', x, y, z - 1)) / (2 * dz);
+      next.setVoxel('divergence', x, y, z, div);
+      const oldPressure = current.getVoxel('pressure', x, y, z) * 0.25;
+      pressureA.setVoxel('pressure', x, y, z, oldPressure);
+    });
+    let pressure = pressureA;
+    for (let iteration = 0; iteration < pressureIterations; iteration++) {
+      const pressureB = new SparsePyroVolumeGrid(next, { brickSize: next.brickSize, activationThreshold: next.activationThreshold });
+      forEachSparseCandidate(next, candidates, (x, y, z) => {
+        if (x === 0 || x === nx - 1 || y === 0 || y === ny - 1 || z === 0 || z === nz - 1) return;
+        const neighbours =
+          (pressure.getVoxel('pressure', x - 1, y, z) + pressure.getVoxel('pressure', x + 1, y, z)) * inverseDx2 +
+          (pressure.getVoxel('pressure', x, y - 1, z) + pressure.getVoxel('pressure', x, y + 1, z)) * inverseDy2 +
+          (pressure.getVoxel('pressure', x, y, z - 1) + pressure.getVoxel('pressure', x, y, z + 1)) * inverseDz2;
+        pressureB.setVoxel('pressure', x, y, z, (neighbours - next.getVoxel('divergence', x, y, z)) / denominator);
+      });
+      pressure = pressureB;
+    }
+    forEachSparseCandidate(next, candidates, (x, y, z) => {
+      if (x === 0 || x === nx - 1 || y === 0 || y === ny - 1 || z === 0 || z === nz - 1) return;
+      next.setVoxel('pressure', x, y, z, pressure.getVoxel('pressure', x, y, z));
+      next.setVoxel('velocityX', x, y, z,
+        next.getVoxel('velocityX', x, y, z) -
+        (pressure.getVoxel('pressure', x + 1, y, z) - pressure.getVoxel('pressure', x - 1, y, z)) / (2 * dx) * dt);
+      next.setVoxel('velocityY', x, y, z,
+        next.getVoxel('velocityY', x, y, z) -
+        (pressure.getVoxel('pressure', x, y + 1, z) - pressure.getVoxel('pressure', x, y - 1, z)) / (2 * dy) * dt);
+      next.setVoxel('velocityZ', x, y, z,
+        next.getVoxel('velocityZ', x, y, z) -
+        (pressure.getVoxel('pressure', x, y, z + 1) - pressure.getVoxel('pressure', x, y, z - 1)) / (2 * dz) * dt);
+    });
+    next.elapsed = current.elapsed + dt;
+    next.pruneEmptyBricks();
+    current = next;
+  }
+  return current;
 }
