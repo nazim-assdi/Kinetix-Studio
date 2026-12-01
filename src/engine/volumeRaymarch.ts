@@ -182,19 +182,15 @@ void main() {
 }
 `;
 
-export function createVolumeRaymarchVisual(grid: PyroVolumeGrid, extent = 1.8): VolumeRaymarchVisual {
-  const data = encodePyroVolumeToRgba(grid);
-  const texture = new THREE.Data3DTexture(data, grid.dimensions[0], grid.dimensions[1], grid.dimensions[2]);
-  texture.format = THREE.RGBAFormat;
-  texture.type = THREE.UnsignedByteType;
-  texture.minFilter = THREE.LinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.wrapR = THREE.ClampToEdgeWrapping;
-  texture.unpackAlignment = 1;
-  texture.generateMipmaps = false;
-  texture.needsUpdate = true;
+function createRaymarchVisual(
+  texture: THREE.Data3DTexture,
+  data: Uint8Array,
+  dimensions: [number, number, number],
+  extent: number,
+  sparse = false,
+  pageTableTexture: THREE.Data3DTexture | null = null,
+  packed?: { pageData: Uint8Array; atlasDimensions: [number, number, number]; pageDimensions: [number, number, number]; layout: [number, number, number]; brickSize: number }
+): VolumeRaymarchVisual {
   const material = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: {
@@ -211,13 +207,13 @@ export function createVolumeRaymarchVisual(grid: PyroVolumeGrid, extent = 1.8): 
       uAmbient: { value: DEFAULT_VOLUME_SHADING.ambient },
       uFireEmission: { value: DEFAULT_VOLUME_SHADING.fireEmission },
       uAnisotropy: { value: DEFAULT_VOLUME_SHADING.anisotropy },
-      uSparseMode: { value: 0 },
-      uPageTable: { value: null },
-      uGridDimensions: { value: new THREE.Vector3(...grid.dimensions) },
-      uBrickDimensions: { value: new THREE.Vector3(1, 1, 1) },
-      uAtlasDimensions: { value: new THREE.Vector3(...grid.dimensions) },
-      uAtlasLayout: { value: new THREE.Vector3(1, 1, 1) },
-      uBrickSize: { value: 8 },
+      uSparseMode: { value: sparse ? 1 : 0 },
+      uPageTable: { value: pageTableTexture },
+      uGridDimensions: { value: new THREE.Vector3(...dimensions) },
+      uBrickDimensions: { value: new THREE.Vector3(...(packed?.pageDimensions ?? [1, 1, 1])) },
+      uAtlasDimensions: { value: new THREE.Vector3(...(packed?.atlasDimensions ?? dimensions)) },
+      uAtlasLayout: { value: new THREE.Vector3(...(packed?.layout ?? [1, 1, 1])) },
+      uBrickSize: { value: packed?.brickSize ?? 8 },
     },
     vertexShader,
     fragmentShader,
@@ -227,11 +223,31 @@ export function createVolumeRaymarchVisual(grid: PyroVolumeGrid, extent = 1.8): 
     blending: THREE.NormalBlending,
   });
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(extent, extent, extent), material);
-  mesh.name = 'GPU Volume Raymarch';
+  mesh.name = sparse ? 'Sparse GPU Volume Raymarch' : 'GPU Volume Raymarch';
   mesh.frustumCulled = false;
-  return { mesh, texture, data, pageTableTexture: null, pageData: null, atlasDimensions: null, pageDimensions: null };
+  return {
+    mesh, texture, data, pageTableTexture,
+    pageData: packed?.pageData ?? null,
+    atlasDimensions: sparse ? packed?.atlasDimensions ?? null : null,
+    pageDimensions: sparse ? packed?.pageDimensions ?? null : null,
+  };
 }
 
+export function createVolumeRaymarchVisual(grid: PyroVolumeGrid, extent = 1.8): VolumeRaymarchVisual {
+  const data = encodePyroVolumeToRgba(grid);
+  const texture = new THREE.Data3DTexture(data, grid.dimensions[0], grid.dimensions[1], grid.dimensions[2]);
+  texture.format = THREE.RGBAFormat;
+  texture.type = THREE.UnsignedByteType;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.wrapR = THREE.ClampToEdgeWrapping;
+  texture.unpackAlignment = 1;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return createRaymarchVisual(texture, data, [...grid.dimensions], extent);
+}
 
 type PackedSparseAtlas = {
   data: Uint8Array;
@@ -301,24 +317,10 @@ export function createSparseVolumeRaymarchVisual(grid: SparsePyroVolumeGrid, ext
   const packed = packSparseVolumeAtlas(grid);
   const texture = createSparseTexture(packed.data, packed.atlasDimensions);
   const pageTableTexture = createSparseTexture(packed.pageData, packed.pageDimensions);
-  const visual = createVolumeRaymarchVisual(grid.toDense(), extent);
-  visual.texture.dispose();
-  visual.texture = texture;
-  visual.data = packed.data;
-  visual.pageTableTexture = pageTableTexture;
-  visual.pageData = packed.pageData;
-  visual.atlasDimensions = packed.atlasDimensions;
-  visual.pageDimensions = packed.pageDimensions;
-  const uniforms = visual.mesh.material.uniforms;
-  uniforms.uVolume.value = texture;
-  uniforms.uPageTable.value = pageTableTexture;
-  uniforms.uSparseMode.value = 1;
-  uniforms.uGridDimensions.value.set(...grid.dimensions);
-  uniforms.uBrickDimensions.value.set(...packed.pageDimensions);
-  uniforms.uAtlasDimensions.value.set(...packed.atlasDimensions);
-  uniforms.uAtlasLayout.value.set(...packed.layout);
-  uniforms.uBrickSize.value = grid.brickSize;
-  return visual;
+  return createRaymarchVisual(texture, packed.data, [...grid.dimensions], extent, true, pageTableTexture, {
+    pageData: packed.pageData, atlasDimensions: packed.atlasDimensions,
+    pageDimensions: packed.pageDimensions, layout: packed.layout, brickSize: grid.brickSize,
+  });
 }
 
 /** Refreshes the GPU brick atlas without constructing a dense CPU volume. */
