@@ -85,6 +85,7 @@ import {
   createVolumeMaskGrid,
   evaluateFieldStackAtPosition,
   stepParticleSimulation,
+  stepVolumeSimulation,
   type FieldStack,
 } from './fieldStack';
 
@@ -1767,6 +1768,17 @@ test('Volume Field Stack writes bounded voxel mask weights and validates grid di
   assert.ok(volume.mask.some((value) => value === 0));
   assert.ok(Array.from(volume.mask).every((value) => value >= 0 && value <= 1));
   assert.throws(() => applyFieldStackToVolume({ ...volume, mask: new Float32Array(1) }, stack), /dimensions/);
+});
+
+test('Voxel volume simulation advects, diffuses and decays density while retaining mask data', () => {
+  const volume = createVolumeMaskGrid([7, 7, 7], 1.4);
+  const initial = volume.density.slice();
+  volume.mask[0] = 0.75;
+  stepVolumeSimulation(volume, 0.04, { buoyancy: 1.2, diffusion: 0.2, decay: 0.1 });
+  assert.ok(volume.density.some((value, index) => Math.abs(value - initial[index]) > 1e-7));
+  assert.equal(volume.mask[0], 0.75);
+  assert.ok(Array.from(volume.density).every((value) => value >= 0 && value <= 1));
+  assert.throws(() => stepVolumeSimulation({ ...volume, density: new Float32Array(2) }, 0.03), /dimensions/);
 });
 
 test('Default Field Stack contains editable ordered spherical and linear layers', () => {
