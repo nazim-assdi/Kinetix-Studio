@@ -167,19 +167,33 @@ async function seekVideoFrame(video: HTMLVideoElement, timeSeconds: number, sign
   throwIfAborted(signal);
   if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && Math.abs(video.currentTime - timeSeconds) < 0.0005) return;
   await new Promise<void>((resolve, reject) => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
     const cleanup = () => {
-      video.removeEventListener('seeked', onSeeked);
+      if (timeout) clearTimeout(timeout);
+      video.removeEventListener('seeked', onDecoded);
+      video.removeEventListener('loadeddata', onDecoded);
       video.removeEventListener('error', onError);
       signal?.removeEventListener('abort', onAbort);
     };
-    const onSeeked = () => { cleanup(); resolve(); };
+    const onDecoded = () => {
+      if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      cleanup();
+      resolve();
+    };
     const onError = () => { cleanup(); reject(new Error('Could not decode the requested source video frame.')); };
     const onAbort = () => { cleanup(); reject(new DOMException('Person segmentation was cancelled.', 'AbortError')); };
-    video.addEventListener('seeked', onSeeked, { once: true });
+    video.addEventListener('seeked', onDecoded);
+    video.addEventListener('loadeddata', onDecoded);
     video.addEventListener('error', onError, { once: true });
     signal?.addEventListener('abort', onAbort, { once: true });
+    timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error('Timed out while decoding a source video frame for person segmentation.'));
+    }, 15_000);
     try {
       video.currentTime = timeSeconds;
+      if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          Math.abs(video.currentTime - timeSeconds) < 0.0005) onDecoded();
     } catch (error) {
       cleanup();
       reject(error);
