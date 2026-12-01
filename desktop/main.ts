@@ -391,23 +391,35 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
         uvs.some((item) => typeof item !== 'number' || !Number.isFinite(item)))) {
       throw new Error('Cinema 4D mesh ' + index + ' contains an invalid UV array.');
     }
-    const rawMaterial = mesh.material && typeof mesh.material === 'object' ? mesh.material as Record<string, unknown> : {};
+    const rawMaterial = mesh.material && typeof mesh.material === 'object'
+      ? mesh.material as Record<string, unknown> : {};
     const color = Array.isArray(rawMaterial.color) && rawMaterial.color.length === 3 &&
       rawMaterial.color.every((item) => typeof item === 'number' && Number.isFinite(item))
-      ? rawMaterial.color as [number, number, number] : [0.72, 0.74, 0.78] as [number, number, number];
+      ? rawMaterial.color as [number, number, number]
+      : [0.72, 0.74, 0.78] as [number, number, number];
     const parseColor = (key: string): [number, number, number] | undefined => {
       const value = rawMaterial[key];
-      return Array.isArray(value) && value.length === 3 && value.every((item) => typeof item === 'number' && Number.isFinite(item))
+      return Array.isArray(value) && value.length === 3 &&
+        value.every((item) => typeof item === 'number' && Number.isFinite(item))
         ? value as [number, number, number] : undefined;
     };
     const channelStates = rawMaterial.channelStates && typeof rawMaterial.channelStates === 'object'
-      ? Object.fromEntries(Object.entries(rawMaterial.channelStates as Record<string, unknown>).slice(0, 32)
-          .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'))
+      ? Object.fromEntries(
+          Object.entries(rawMaterial.channelStates as Record<string, unknown>)
+            .slice(0, 32)
+            .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
+        )
       : undefined;
     const shaderInventory = Array.isArray(rawMaterial.shaderInventory)
       ? rawMaterial.shaderInventory.slice(0, 256).map((entry) => {
           const shader = entry as Record<string, unknown>;
           return {
+            name: typeof shader.name === 'string' ? shader.name.slice(0, 160) : 'Shader',
+            type: Number.isFinite(Number(shader.type)) ? Number(shader.type) : 0,
+          };
+        })
+      : [];
+    return {
       name: typeof mesh.name === 'string' ? mesh.name.slice(0, 240) : 'Cinema 4D Mesh ' + (index + 1),
       sourceId: typeof mesh.sourceId === 'string' ? mesh.sourceId.slice(0, 80) : undefined,
       positions: mesh.positions as number[],
@@ -429,8 +441,9 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
         shaderInventory,
       },
       sourceType: typeof mesh.sourceType === 'string' ? mesh.sourceType : 'Cinema 4D evaluated geometry',
-      sourceMatrix: Array.isArray(mesh.sourceMatrix) && mesh.sourceMatrix.length === 16 ? mesh.sourceMatrix as number[] : undefined,
-    }
+      sourceMatrix: Array.isArray(mesh.sourceMatrix) && mesh.sourceMatrix.length === 16
+        ? mesh.sourceMatrix as number[] : undefined,
+    };
   });
   const rawTracks = Array.isArray(scene.animationTracks) ? scene.animationTracks.slice(0, 512) : [];
   const animationTracks = rawTracks.flatMap((entry) => {
