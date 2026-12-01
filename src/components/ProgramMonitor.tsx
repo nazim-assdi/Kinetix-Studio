@@ -74,6 +74,40 @@ function pointInProjectedQuad(
   return inside;
 }
 
+function addMaskStroke(
+  mask: LayerMask,
+  stroke: Array<{ x: number; y: number }>
+): LayerMask {
+  const storedPaths = mask.paths?.length
+    ? mask.paths
+    : mask.points?.length
+      ? [mask.points]
+      : [];
+  const absolutePaths = storedPaths.map((path) =>
+    path.map((point) => ({ x: mask.x + point.x, y: mask.y + point.y }))
+  );
+  const allPaths = [...absolutePaths, stroke];
+  const allPoints = allPaths.flat();
+  const xs = allPoints.map((point) => point.x);
+  const ys = allPoints.map((point) => point.y);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  return {
+    ...mask,
+    enabled: true,
+    x: centerX,
+    y: centerY,
+    width: Math.max(0.5, maxX - minX),
+    height: Math.max(0.5, maxY - minY),
+    points: undefined,
+    paths: allPaths.map((path) =>
+      path.map((point) => ({ x: point.x - centerX, y: point.y - centerY }))
+    ),
+  };
+}
+
 function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, width: number, height: number, overflow = 0) {
   const rect = canvas.getBoundingClientRect();
   const stageWidth = width + overflow * 2;
@@ -916,26 +950,23 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const inside = mask.shape === 'ellipse'
         ? ((dxMask / Math.max(1, mw / 2)) ** 2 + (dyMask / Math.max(1, mh / 2)) ** 2) <= 1
         : dxMask <= mw / 2 && dyMask <= mh / 2;
-      const shouldDrawNewMask = tool === 'mask' && (!evaluatedMask?.enabled || (!handle && !inside));
+      const pathShape = ['pen', 'brush', 'lasso', 'curve', 'line'].includes(mask.shape);
+      const shouldDrawNewMask = tool === 'mask' && (!evaluatedMask?.enabled || pathShape || (!handle && !inside));
       const shouldEditMask = Boolean(handle || inside || shouldDrawNewMask);
 
       if (shouldEditMask) {
-        const pathShape = ['pen', 'brush', 'lasso', 'curve', 'line'].includes(mask.shape);
         if (shouldDrawNewMask && pathShape) {
           const absolutePoint = {
             x: (layerLocalX / composition.width) * 100,
             y: (layerLocalY / composition.height) * 100,
           };
-          const selectedMask: LayerMask = {
+          const baseMask: LayerMask = {
             ...mask,
             enabled: true,
-            x: absolutePoint.x,
-            y: absolutePoint.y,
-            width: 1,
-            height: 1,
-            points: [{ x: 0, y: 0 }],
+            points: undefined,
             strokeWidth: mask.strokeWidth ?? 24,
           };
+          const selectedMask = addMaskStroke(baseMask, [absolutePoint]);
           onUpdateMaskCanvas(hitClip.id, selectedMask);
           dragRef.current = {
             mode: 'draw-path-mask',
@@ -944,7 +975,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             startClientY: e.clientY,
             startLocalX: layerLocalX,
             startLocalY: layerLocalY,
-            origMask: selectedMask,
+            origMask: baseMask,
             absolutePoints: [absolutePoint],
             rotationRad,
             scaleX: layerScaleX,
@@ -1202,21 +1233,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         absolutePoints = [...absolutePoints, absolutePoint];
       }
       drag.absolutePoints = absolutePoints;
-      const xs = absolutePoints.map((point) => point.x);
-      const ys = absolutePoints.map((point) => point.y);
-      const minX = Math.min(...xs), maxX = Math.max(...xs);
-      const minY = Math.min(...ys), maxY = Math.max(...ys);
-      const centerX = (minX + maxX) / 2;
-      const centerY = (minY + maxY) / 2;
-      const nextMask: LayerMask = {
-        ...drag.origMask,
-        enabled: true,
-        x: centerX,
-        y: centerY,
-        width: Math.max(0.5, maxX - minX),
-        height: Math.max(0.5, maxY - minY),
-        points: absolutePoints.map((point) => ({ x: point.x - centerX, y: point.y - centerY })),
-      };
+      const nextMask = addMaskStroke(drag.origMask, absolutePoints);
       onUpdateMaskCanvas(drag.clipId, nextMask);
       return;
     }
