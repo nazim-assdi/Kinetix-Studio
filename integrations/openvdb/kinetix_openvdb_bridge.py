@@ -305,10 +305,18 @@ def import_vdb(vdb_path, kpyro_path):
                         volume["channels"][channel][target] = _finite(_sample_grid(grid, world, channel_accessors.get(channel)))
                 if velocity_grid is not None:
                     vector = _sample_grid(velocity_grid, world, velocity_accessor)
-                    if isinstance(vector, (tuple, list)) and len(vector) >= 3:
-                        volume["channels"][4][target] = _finite(vector[0])
-                        volume["channels"][5][target] = _finite(vector[1])
-                        volume["channels"][6][target] = _finite(vector[2])
+                    if vector is not None:
+                        try:
+                            components = (vector[0], vector[1], vector[2])
+                        except Exception:
+                            components = (
+                                getattr(vector, "x", 0.0),
+                                getattr(vector, "y", 0.0),
+                                getattr(vector, "z", 0.0),
+                            )
+                        volume["channels"][4][target] = _finite(components[0])
+                        volume["channels"][5][target] = _finite(components[1])
+                        volume["channels"][6][target] = _finite(components[2])
     try:
         volume["elapsed"] = max(0.0, _finite(file_metadata.get("elapsedSeconds", 0.0)))
     except Exception:
