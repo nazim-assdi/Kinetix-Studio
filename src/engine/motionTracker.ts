@@ -1,5 +1,5 @@
 import { MotionTrackPoint, TimelineClip } from '../types/editor';
-import { evaluateClipTransform } from './keyframes';
+import { evaluateClipTransform, getClipSourceElapsedTime } from './keyframes';
 
 function waitForVideoMetadata(video: HTMLVideoElement): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -139,8 +139,11 @@ export async function analyzeVideoMotionTrack(
     const points: MotionTrackPoint[] = [];
 
     const sourceTimeAt = (localTime: number) => {
-      const speed = Math.max(0.1, Math.min(8, clip.speed ?? 1));
-      return clip.sourceIn + (clip.reversed ? clip.duration - localTime : localTime) * speed;
+      const elapsedSourceTime = getClipSourceElapsedTime(clip, localTime);
+      const clipSourceOffset = clip.reversed
+        ? Math.max(0, clip.duration - elapsedSourceTime)
+        : elapsedSourceTime;
+      return clip.sourceIn + clipSourceOffset;
     };
     const frameAt = async (localTime: number) => {
       const sourceTime = sourceTimeAt(localTime);
