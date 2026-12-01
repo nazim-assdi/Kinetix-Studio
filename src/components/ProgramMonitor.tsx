@@ -255,6 +255,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       previewOverflow: angle === 'active' ? previewOverflow : 0,
     });
 
+    gpuRenderTokenRef.current += 1;
     if (angle === 'active' && gpuPreviewEnabled) {
       const eligibility = resolveSimpleImageGpuPreview(tracks, clips, playheadTime);
       const unsupportedOverlay =
@@ -351,7 +352,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         },
         { id: 'output', kind: 'output', inputs: ['color-texture'], output: makeResource('final-texture') },
       ];
-      const token = ++gpuRenderTokenRef.current;
+      const token = gpuRenderTokenRef.current;
       onGpuPreviewStatus('WebGPU · rendering paused still-image frame…');
       void (async () => {
         let result: Awaited<ReturnType<WebGpuRenderExecutor['render']>> | null = null;
@@ -377,7 +378,6 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       return;
     }
 
-    gpuRenderTokenRef.current += 1;
     renderCanvas2D();
   }, [
     angle,
@@ -400,8 +400,6 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     renderScale,
     viewportOrbit,
     previewOverflow,
-    renderScale,
-    onMediaLoaded,
   ]);
 
   return (
@@ -499,6 +497,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [showWireframes, setShowWireframes] = useState(false);
   const [penDraftPoints, setPenDraftPoints] = useState<PathPoint[]>([]);
   const [renderTick, setRenderTick] = useState(0);
+  const handleMediaLoaded = React.useCallback(() => setRenderTick((value) => value + 1), []);
   const matteRequestsRef = useRef(new Set<string>());
   const matteCacheVersionsRef = useRef(new Map<string, number>());
   const matteMountedRef = useRef(true);
@@ -1709,7 +1708,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 isPlaying={isPlaying}
                 mediaCache={mediaCache}
                 renderTick={renderTick}
-                onMediaLoaded={() => setRenderTick((v) => v + 1)}
+                onMediaLoaded={handleMediaLoaded}
                 zoomLevel={viewportZooms[angle]}
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
