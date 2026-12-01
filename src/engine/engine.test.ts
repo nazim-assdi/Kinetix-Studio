@@ -1960,6 +1960,20 @@ test('Pyro volume mask protects density, heat, fuel and flame from solver and so
   assert.ok(Math.abs(grid.flame[index] - 0.3) < 1e-6);
 });
 
+test('Sparse Pyro cache keeps empty and masked bricks deterministic', () => {
+  const empty = createPyroVolumeGrid([8, 8, 8], 1.8);
+  const emptyBytes = encodeSparsePyroCache(empty);
+  const restoredEmpty = decodeSparsePyroCache(emptyBytes);
+  assert.equal(restoredEmpty.density.every((value) => value === 0), true);
+  assert.equal(restoredEmpty.mask.every((value) => value === 0), true);
+  const masked = createPyroVolumeGrid([8, 8, 8], 1.8);
+  masked.mask[0] = 1;
+  const maskedBytes = encodeSparsePyroCache(masked);
+  const roundTrip = decodeSparsePyroCache(maskedBytes);
+  assert.equal(roundTrip.mask[0], 1);
+  assert.ok(maskedBytes.length < emptyBytes.length + 17000);
+});
+
 test('Cinema 4D Field Bake validates, samples and applies to volume and mesh masks', () => {
   const bake = parseCinema4DFieldBake({
     format: 'kinetix-cinema4d-field-bake', version: 1,
