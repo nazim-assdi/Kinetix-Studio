@@ -18,6 +18,7 @@ set(EXPAT_BUILD_PKGCONFIG OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
   expat
   URL https://github.com/libexpat/libexpat/archive/f9a3eeb3e09fbea04b1c451ffc422ab2f1e45744.tar.gz
+  SOURCE_SUBDIR expat
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(expat)
