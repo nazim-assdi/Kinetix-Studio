@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <cstring>
+#include <stdexcept>
 
 // ofx
 #include "ofxCore.h"
