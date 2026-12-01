@@ -82,6 +82,8 @@ interface ProjectBinPanelProps {
   selectedClipIds?: string[];
   playheadTime: number;
   fps: number;
+  compositionWidth: number;
+  compositionHeight: number;
   activeTab: LeftDockTab;
   onChangeTab: (tab: LeftDockTab) => void;
   onImportFiles: (files: FileList) => void;
@@ -135,6 +137,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   selectedClipIds = [],
   playheadTime,
   fps,
+  compositionWidth,
+  compositionHeight,
   activeTab,
   onChangeTab,
   onImportFiles,
@@ -245,6 +249,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const filteredAssets = assets.filter((a) => a.name.toLowerCase().includes(q));
   const filteredFonts = systemFonts.filter((font) => font.toLowerCase().includes(q));
   const selectedTextProps = selectedClip?.kind === 'text' ? selectedClip.textProps ?? null : null;
+  const trackerSourceUrl = selectedClip?.kind === 'video'
+    ? selectedClip.src ?? assets.find((asset) => asset.id === selectedClip.assetId)?.src
+    : undefined;
   const filteredEffects = EFFECT_LIBRARY.filter(
     (e) =>
       e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q)
@@ -1103,7 +1110,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <MotionTrackerPanel
             selectedClip={selectedClip}
             allClips={allClips}
+            sourceUrl={trackerSourceUrl}
             fps={fps}
+            compositionWidth={compositionWidth}
+            compositionHeight={compositionHeight}
             onUpdateTrackData={onUpdateTrackData}
             onApplyTrackToLayer={onApplyTrackToLayer}
           />
