@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Blocks, FolderSearch, Loader2, ShieldAlert, TerminalSquare } from 'lucide-react';
+import { AlertTriangle, Blocks, Check, FolderSearch, ImagePlus, Loader2, ShieldAlert, TerminalSquare } from 'lucide-react';
+import type { TimelineClip } from '../types/editor';
 
 type OfxPlugin = {
   identifier: string;
@@ -23,13 +24,29 @@ function formatContext(context: string): string {
   return context.replace(/^OfxImageEffectContext/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 }
 
-export const OfxPluginsPanel: React.FC = () => {
+interface OfxPluginsPanelProps {
+  selectedClip: TimelineClip | null;
+  sourceUrl?: string;
+  onApplyToClip: (clipId: string, rendered: {
+    identifier: string;
+    label: string;
+    width: number;
+    height: number;
+    rgba: ArrayBuffer;
+  }) => void;
+}
+
+export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
+  selectedClip,
+  sourceUrl,
+  onApplyToClip,
+}) => {
   const [loading, setLoading] = useState(false);
   const [plugins, setPlugins] = useState<OfxPlugin[]>([]);
   const [warning, setWarning] = useState('');
   const [error, setError] = useState('');
   const [renderingId, setRenderingId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ pluginId: string; width: number; height: number; rgba: ArrayBuffer } | null>(null);
+  const [preview, setPreview] = useState<{ pluginId: string; pluginLabel: string; width: number; height: number; rgba: ArrayBuffer; source: 'test' | 'selected-still' } | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -93,7 +110,70 @@ export const OfxPluginsPanel: React.FC = () => {
       if (result.width !== width || result.height !== height || result.rgba.byteLength !== width * height * 4) {
         throw new Error('The native OFX host returned an invalid RGBA8 test frame.');
       }
-      setPreview({ pluginId, width, height, rgba: result.rgba });
+      const selectedPlugin = plugins.find((plugin) => plugin.identifier === pluginId);
+      setPreview({ pluginId, pluginLabel: selectedPlugin?.label || pluginId, width, height, rgba: result.rgba, source: 'test' });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRenderingId(null);
+    }
+  };
+
+  const renderSelectedStill = async (plugin: OfxPlugin) => {
+    const bridge = window.kinetixDesktop?.renderOpenFxFrame;
+    if (!bridge || renderingId) return;
+    if (!selectedClip || selectedClip.kind !== 'image' || !sourceUrl) {
+      setError('Select a still-image clip on the timeline before applying an OFX filter.');
+      return;
+    }
+    setRenderingId(plugin.identifier);
+    setError('');
+    setWarning('');
+    try {
+      const response = await fetch(sourceUrl);
+      if (!response.ok) throw new Error('Could not read the selected still image. Re-import it and try again.');
+      const blob = await response.blob();
+      if (!/^image\/(png|jpeg|webp)$/i.test(blob.type || 'image/png')) {
+        throw new Error('Native OFX still-image rendering accepts PNG, JPEG or WebP sources.');
+      }
+      if (blob.size > 32 * 1024 * 1024) throw new Error('The source image is larger than the 32 MB native OFX input limit.');
+      const bitmap = await createImageBitmap(blob);
+      try {
+        const width = bitmap.width;
+        const height = bitmap.height;
+        if (width < 1 || height < 1 || width > 4096 || height > 4096 || width * height > 16_777_216) {
+          throw new Error('Resize the image to at most 4096 × 4096 (16.7 megapixels) for this OFX host.');
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        if (!context) throw new Error('Could not prepare the selected image for OFX rendering.');
+        context.drawImage(bitmap, 0, 0);
+        const frame = context.getImageData(0, 0, width, height);
+        const result = await bridge({
+          identifier: plugin.identifier,
+          width,
+          height,
+          fps: 30,
+          timeSeconds: 0,
+          pixelAspect: 1,
+          rgba: frame.data.slice().buffer,
+        });
+        if (result.width !== width || result.height !== height || result.rgba.byteLength !== width * height * 4) {
+          throw new Error('The native OFX host returned an invalid image frame.');
+        }
+        setPreview({
+          pluginId: plugin.identifier,
+          pluginLabel: plugin.label || plugin.identifier,
+          width,
+          height,
+          rgba: result.rgba,
+          source: 'selected-still',
+        });
+      } finally {
+        bitmap.close();
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -165,9 +245,27 @@ export const OfxPluginsPanel: React.FC = () => {
 
       {preview && (
         <div className="rounded-lg border border-[#3A4D67] bg-[#111923] p-2">
-          <div className="mb-2 text-[10px] font-semibold text-[#D8E6FA]">Native OFX output · {preview.pluginId}</div>
+          <div className="mb-2 text-[10px] font-semibold text-[#D8E6FA]">Native OFX output · {preview.pluginLabel}</div>
           <canvas ref={previewCanvasRef} className="block h-auto w-full rounded border border-[#29384B]" />
-          <div className="mt-1 text-[9px] text-[#8192A8]">320 × 180 · RGBA8 · OFX Filter context</div>
+          <div className="mt-1 text-[9px] text-[#8192A8]">{preview.width.toLocaleString()} × {preview.height.toLocaleString()} · RGBA8 · OFX Filter context · {preview.source === 'test' ? 'test frame' : 'selected still image'}</div>
+          {preview.source === 'selected-still' && selectedClip?.kind === 'image' && (
+            <button
+              type="button"
+              onClick={() => {
+                onApplyToClip(selectedClip.id, {
+                  identifier: preview.pluginId,
+                  label: preview.pluginLabel,
+                  width: preview.width,
+                  height: preview.height,
+                  rgba: preview.rgba,
+                });
+                setWarning('Rendered image added to the selected clip. The original source remains in Project Bin.');
+              }}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded border border-[#326B59] bg-[#18342A] px-3 py-2 text-[10px] font-semibold text-[#B8E8D5] hover:bg-[#214536]"
+            >
+              <Check className="h-3.5 w-3.5" /> Apply rendered image to selected layer
+            </button>
+          )}
         </div>
       )}
 
@@ -185,14 +283,28 @@ export const OfxPluginsPanel: React.FC = () => {
                 {plugin.contexts.map((context) => <span key={context} className="rounded bg-[#202B3C] px-1.5 py-1 text-[#AFC8ED]">{formatContext(context)}</span>)}
                 {plugin.pixelFormats.map((format) => <span key={format} className="rounded bg-[#2B2A25] px-1.5 py-1 text-[#DDC991]">{format}</span>)}
               </div>
-              <button
-                type="button"
-                onClick={() => void renderTestFrame(plugin.identifier)}
-                disabled={Boolean(renderingId) || !supportsFilterContext(plugin.contexts)}
-                className="mt-3 w-full rounded border border-[#52729B] bg-[#243B58] px-3 py-2 text-[10px] font-semibold text-[#D9E8FF] hover:bg-[#2B4C73] disabled:cursor-not-allowed disabled:opacity-45"
-              >
-                {renderingId === plugin.identifier ? 'Rendering test frame…' : 'Render test frame'}
-              </button>
+              <div className="mt-3 grid grid-cols-1 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void renderTestFrame(plugin.identifier)}
+                  disabled={Boolean(renderingId) || !supportsFilterContext(plugin.contexts)}
+                  className="w-full rounded border border-[#52729B] bg-[#243B58] px-3 py-2 text-[10px] font-semibold text-[#D9E8FF] hover:bg-[#2B4C73] disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  {renderingId === plugin.identifier ? 'Rendering…' : 'Render test frame'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void renderSelectedStill(plugin)}
+                  disabled={Boolean(renderingId) || !supportsFilterContext(plugin.contexts) || selectedClip?.kind !== 'image' || !sourceUrl}
+                  className="flex w-full items-center justify-center gap-1.5 rounded border border-[#326B59] bg-[#1B332C] px-3 py-2 text-[10px] font-semibold text-[#B8E8D5] hover:bg-[#254A3C] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {renderingId === plugin.identifier ? <Loader2 className="h-3 w-3 animate-spin" /> : <ImagePlus className="h-3 w-3" />}
+                  Apply to selected still
+                </button>
+              </div>
+              {selectedClip?.kind !== 'image' && (
+                <div className="mt-1 text-[9px] text-[#8392A7]">Select a still-image clip to enable image rendering.</div>
+              )}
               {!supportsFilterContext(plugin.contexts) && (
                 <div className="mt-1 text-[9px] text-[#8392A7]">Only Filter-context rendering is supported by this first host.</div>
               )}
