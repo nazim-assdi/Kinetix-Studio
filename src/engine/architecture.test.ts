@@ -9,6 +9,8 @@ import {
 import { confidenceMaskToAlpha, stabilizePersonMatteAlpha } from './personSegmentation';
 import { applyMatteBrushStroke } from './matteEditing';
 import { compileGpuRenderGraph, selectGpuBackend, type GpuRenderNode } from '../renderer/gpuRenderGraph';
+import { resolveSimpleImageGpuPreview } from '../renderer/gpuPreviewEligibility';
+import type { TimelineClip, TimelineTrack } from '../types/editor';
 
 const validHandshake = {
   protocolVersion: KINETIX_OFX_PROTOCOL_VERSION,
@@ -134,4 +136,25 @@ test('manual matte brush adds and removes only pixels under its stroke', () => {
   assert.equal(erased[0], 0);
   assert.equal(added[2 * 7 + 3], 255);
   assert.throws(() => applyMatteBrushStroke(source, 4, 5, [{ x: 0, y: 0 }], 4, 'add'), /dimensions/);
+});
+
+
+test('GPU preview enables only a single unmodified still image and rejects unsupported scenes', () => {
+  const track = {
+    id: 'video-1', name: 'V1', kind: 'video', muted: false, solo: false,
+    locked: false, visible: true, height: 48,
+  } as TimelineTrack;
+  const image = {
+    id: 'image-1', assetId: 'asset-1', trackId: 'video-1', name: 'Still',
+    kind: 'image', start: 0, duration: 5, sourceIn: 0, src: 'image.png',
+    is3D: false, blendMode: 'normal', transform: {
+      x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
+    },
+    keyframes: {}, effects: [], volume: 100, fadeIn: 0, fadeOut: 0, colorLabel: 'none',
+  } as unknown as TimelineClip;
+  assert.equal(resolveSimpleImageGpuPreview([track], [image], 1).supported, true);
+  assert.equal(resolveSimpleImageGpuPreview([track], [image], 8).supported, false);
+  assert.equal(resolveSimpleImageGpuPreview([track], [image, { ...image, id: 'image-2' }], 1).supported, false);
+  assert.equal(resolveSimpleImageGpuPreview([track], [{ ...image, effects: [{ id: 'fx', name: 'Blur', type: 'blur', enabled: true, params: {} }] as unknown as TimelineClip['effects'] }], 1).supported, false);
+  assert.equal(resolveSimpleImageGpuPreview([{ ...track, visible: false }], [image], 1).supported, false);
 });
