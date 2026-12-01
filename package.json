@@ -92,6 +92,11 @@
       {
         "from": "native/ofx-host/build/bin/kinetix-ofx-host.exe",
         "to": "ofx/kinetix-ofx-host.exe"
+      },
+      {
+        "from": "integrations/cinema4d",
+        "to": "cinema4d",
+        "filter": ["*.py"]
       }
     ],
     "win": {
