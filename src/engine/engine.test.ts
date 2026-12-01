@@ -1953,7 +1953,7 @@ test('CPU FLIP/PIC hybrid transfers particle velocity and combustion through the
   assert.equal(particles.positions.length, 512 * 3);
   particles.velocities[1] = 0.6;
   stepFlipParticleSimulation(particles, grid, 1 / 60, {
-    pressureIterations: 4, vorticity: 0.1, flipRatio: 0.92,
+    pressureIterations: 4, vorticity: 0.1,
   });
   assert.equal(particles.elapsed > 0, true);
   assert.ok(Array.from(particles.positions).every(Number.isFinite), 'particle positions must remain finite');
