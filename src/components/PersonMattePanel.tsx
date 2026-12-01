@@ -114,7 +114,14 @@ export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
       if (!video || !Number.isFinite(video.duration) || video.duration <= 0) {
         throw new Error('The selected source has no valid video duration.');
       }
-      const durationSeconds = Math.min(selectedClip.duration, Math.max(0, video.duration - selectedClip.sourceIn));
+      const sourceRate = selectedClip.speed ?? 1;
+      if (!Number.isFinite(sourceRate) || sourceRate <= 0 || sourceRate > 4) {
+        throw new Error('Choose a constant positive clip speed between 0 and 4x for person matte generation.');
+      }
+      const durationSeconds = Math.min(
+        selectedClip.duration,
+        Math.max(0, (video.duration - selectedClip.sourceIn) / sourceRate)
+      );
       if (durationSeconds <= 0) throw new Error('The selected clip has no available source frames.');
       setStatus('Initialising local person segmentation…');
       provider = await createMediaPipePersonSegmentationProvider({ delegate: 'auto' });
@@ -128,7 +135,7 @@ export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
         frameCount: 0,
         durationSeconds,
         sourceStartSeconds: selectedClip.sourceIn,
-        sourceRate: selectedClip.speed ?? 1,
+        sourceRate,
         sourceWidth: video.videoWidth,
         sourceHeight: video.videoHeight,
         matteWidth: 0,
@@ -145,7 +152,7 @@ export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
           fps: reference.fps,
           durationSeconds,
           sourceStartSeconds: selectedClip.sourceIn,
-          sourceRate: selectedClip.speed ?? 1,
+          sourceRate,
           lowThreshold,
           highThreshold,
           signal: controller.signal,
