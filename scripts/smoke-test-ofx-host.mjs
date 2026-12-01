@@ -56,9 +56,10 @@ try {
   if (!Array.isArray(handshake.openFxApiVersions) || !handshake.openFxApiVersions.includes('1.5')) {
     throw new Error('The native OFX helper did not advertise the pinned OpenFX API generation.');
   }
+  const exited = once(child, 'close');
   const shutdown = await request('ci-shutdown', 'host.shutdown');
   if (shutdown.shutdown !== true) throw new Error('The native OFX helper did not acknowledge shutdown.');
-  await Promise.race([once(child, 'close'), new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000))]);
+  await Promise.race([exited, new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000))]);
   process.stdout.write('Native OpenFX helper smoke test passed: handshake, protocol and shutdown.\n');
 } catch (error) {
   child.kill();
