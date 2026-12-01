@@ -608,7 +608,13 @@ export function stepMacApicParticleSimulation(
     grid.velocityY[cell] = (accumV[v] + accumV[v + nx]) * 0.5;
     grid.velocityZ[cell] = (accumW[w] + accumW[w + nx * ny]) * 0.5;
     grid.pressure[cell] = pressure[cell];
-    grid.divergence[cell] = divergence[cell];
+    const uLeft = (z * ny + y) * (nx + 1) + x;
+    const vBottom = (z * (ny + 1) + y) * nx + x;
+    const wBack = (z * ny + y) * nx + x;
+    grid.divergence[cell] =
+      (accumU[uLeft + 1] - accumU[uLeft]) / dx +
+      (accumV[vBottom + nx] - accumV[vBottom]) / dy +
+      (accumW[wBack + nx * ny] - accumW[wBack]) / dz;
   }
   state.gridVelocityX.set(grid.velocityX);
   state.gridVelocityY.set(grid.velocityY);
