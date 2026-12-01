@@ -54,35 +54,64 @@ function deposit(
 
 export function createFlipParticleState(
   grid: PyroVolumeGrid,
-  capacity = 4096,
+  capacity = 2048,
   flipRatio = 0.92
 ): FlipParticleState {
   const [nx, ny, nz] = grid.dimensions;
   const safeCapacity = Math.round(clamp(capacity, 128, 65536));
+  const voxelCount = nx * ny * nz;
   const positions = new Float32Array(safeCapacity * 3);
   const velocities = new Float32Array(safeCapacity * 3);
   const density = new Float32Array(safeCapacity);
   const temperature = new Float32Array(safeCapacity);
   const fuel = new Float32Array(safeCapacity);
   const flame = new Float32Array(safeCapacity);
+  const activeVoxels: number[] = [];
+  for (let index = 0; index < voxelCount; index++) {
+    if (grid.mask[index] < 0.98 &&
+        (grid.density[index] > 0.002 || grid.temperature[index] > 0.005 ||
+         grid.fuel[index] > 0.005 || grid.flame[index] > 0.002)) {
+      activeVoxels.push(index);
+    }
+  }
+  const count = safeCapacity;
   const sourceX = (nx - 1) * 0.5;
   const sourceZ = (nz - 1) * 0.5;
   const sourceRadius = Math.max(1.2, Math.min(nx, nz) * 0.09);
-  const count = safeCapacity;
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
   for (let particle = 0; particle < count; particle++) {
-    const radius = sourceRadius * Math.sqrt((particle + 0.5) / count);
-    const angle = particle * goldenAngle;
     const offset = particle * 3;
-    positions[offset] = sourceX + Math.cos(angle) * radius;
-    positions[offset + 1] = 1.2 + ((particle % 11) / 11) * Math.min(1.4, ny * 0.04);
-    positions[offset + 2] = sourceZ + Math.sin(angle) * radius;
-    density[particle] = 0.02;
-    temperature[particle] = 0.9;
-    fuel[particle] = 0.92;
-    flame[particle] = 0.04;
+    if (activeVoxels.length) {
+      // Seed from the actual cached/imported volume so switching to FLIP keeps
+      // its smoke, fire, temperature and velocity instead of replacing it.
+      const index = activeVoxels[particle % activeVoxels.length];
+      const x = index % nx;
+      const y = Math.floor(index / nx) % ny;
+      const z = Math.floor(index / (nx * ny));
+      const jitter = 0.22;
+      const angle = particle * goldenAngle;
+      positions[offset] = clamp(x + Math.cos(angle) * jitter, 1, nx - 2);
+      positions[offset + 1] = clamp(y + Math.sin(angle * 0.73) * jitter, 1, ny - 2);
+      positions[offset + 2] = clamp(z + Math.cos(angle * 0.51) * jitter, 1, nz - 2);
+      density[particle] = clamp01(grid.density[index]);
+      temperature[particle] = clamp01(grid.temperature[index]);
+      fuel[particle] = clamp01(grid.fuel[index]);
+      flame[particle] = clamp01(grid.flame[index]);
+      velocities[offset] = grid.velocityX[index];
+      velocities[offset + 1] = grid.velocityY[index];
+      velocities[offset + 2] = grid.velocityZ[index];
+    } else {
+      const radius = sourceRadius * Math.sqrt((particle + 0.5) / count);
+      const angle = particle * goldenAngle;
+      positions[offset] = sourceX + Math.cos(angle) * radius;
+      positions[offset + 1] = 1.2 + ((particle % 11) / 11) * Math.min(1.4, ny * 0.04);
+      positions[offset + 2] = sourceZ + Math.sin(angle) * radius;
+      density[particle] = 0.02;
+      temperature[particle] = 0.9;
+      fuel[particle] = 0.92;
+      flame[particle] = 0.04;
+    }
   }
-  const countVoxels = nx * ny * nz;
   return {
     capacity: safeCapacity,
     count,
@@ -92,9 +121,9 @@ export function createFlipParticleState(
     temperature,
     fuel,
     flame,
-    gridVelocityX: new Float32Array(countVoxels),
-    gridVelocityY: new Float32Array(countVoxels),
-    gridVelocityZ: new Float32Array(countVoxels),
+    gridVelocityX: grid.velocityX.slice(),
+    gridVelocityY: grid.velocityY.slice(),
+    gridVelocityZ: grid.velocityZ.slice(),
     flipRatio: clamp(flipRatio, 0, 1),
     elapsed: grid.elapsed,
   };
