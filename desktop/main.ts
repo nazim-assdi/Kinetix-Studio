@@ -257,6 +257,9 @@ type Cinema4DSceneImport = {
       transparent?: boolean; reflectanceColor?: [number, number, number]; reflectanceIntensity?: number;
       channelStates?: Record<string, boolean>; nodeBased?: boolean;
       shaderInventory?: Array<{ name: string; type: number }>;
+      nodeGraphInventory?: Array<{ space: string; nodeCount: number; nodes: Array<{ id: string; path: string }>; truncated?: boolean }>;
+      bakedColorMapId?: string;
+      bakeSource?: string;
     };
     sourceType?: string; sourceMatrix?: number[];
   }>;
@@ -266,6 +269,7 @@ type Cinema4DSceneImport = {
     bounds: { min: [number, number, number]; max: [number, number, number] };
     values: number[];
   }>;
+  materialBakes: Array<{ id: string; dataUrl: string; width: number; height: number; source: string }>;
   warnings: string[];
 };
 
@@ -419,6 +423,32 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
           };
         })
       : [];
+    const nodeGraphInventory = Array.isArray(rawMaterial.nodeGraphInventory)
+      ? rawMaterial.nodeGraphInventory.slice(0, 8).flatMap((entry) => {
+          if (!entry || typeof entry !== 'object') return [];
+          const graph = entry as Record<string, unknown>;
+          const nodes = Array.isArray(graph.nodes)
+            ? graph.nodes.slice(0, 512).flatMap((node) => {
+                if (!node || typeof node !== 'object') return [];
+                const item = node as Record<string, unknown>;
+                return [{
+                  id: typeof item.id === 'string' ? item.id.slice(0, 240) : 'unknown',
+                  path: typeof item.path === 'string' ? item.path.slice(0, 512) : '',
+                }];
+              })
+            : [];
+          return [{
+            space: typeof graph.space === 'string' ? graph.space.slice(0, 160) : 'unknown',
+            nodeCount: nodes.length,
+            nodes,
+            truncated: graph.truncated === true,
+          }];
+        })
+      : [];
+    const bakedColorMapId = typeof rawMaterial.bakedColorMapId === 'string' &&
+      /^c4d-bake-[0-9]{3}$/.test(rawMaterial.bakedColorMapId)
+      ? rawMaterial.bakedColorMapId
+      : undefined;
     return {
       name: typeof mesh.name === 'string' ? mesh.name.slice(0, 240) : 'Cinema 4D Mesh ' + (index + 1),
       sourceId: typeof mesh.sourceId === 'string' ? mesh.sourceId.slice(0, 80) : undefined,
@@ -439,6 +469,9 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
         channelStates,
         nodeBased: rawMaterial.nodeBased === true,
         shaderInventory,
+        nodeGraphInventory,
+        bakedColorMapId,
+        bakeSource: typeof rawMaterial.bakeSource === 'string' ? rawMaterial.bakeSource.slice(0, 160) : undefined,
       },
       sourceType: typeof mesh.sourceType === 'string' ? mesh.sourceType : 'Cinema 4D evaluated geometry',
       sourceMatrix: Array.isArray(mesh.sourceMatrix) && mesh.sourceMatrix.length === 16
@@ -495,6 +528,20 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
     sceneObjects: sceneObjects as Cinema4DSceneImport['sceneObjects'],
     meshes: meshes as Cinema4DSceneImport['meshes'],
     fieldBakes: scene.fieldBakes as Cinema4DSceneImport['fieldBakes'],
+    materialBakes: Array.isArray(scene.materialBakes) ? scene.materialBakes.slice(0, 48).flatMap((entry) => {
+      if (!entry || typeof entry !== 'object') return [];
+      const item = entry as Record<string, unknown>;
+      if (typeof item.id !== 'string' || !/^c4d-bake-[0-9]{3}$/.test(item.id) ||
+          typeof item.dataUrl !== 'string' || !item.dataUrl.startsWith('data:image/png;base64,') ||
+          item.dataUrl.length > 2_000_000) return [];
+      return [{
+        id: item.id,
+        dataUrl: item.dataUrl,
+        width: typeof item.width === 'number' && Number.isFinite(item.width) ? Math.min(2048, Math.max(1, item.width)) : 256,
+        height: typeof item.height === 'number' && Number.isFinite(item.height) ? Math.min(2048, Math.max(1, item.height)) : 256,
+        source: typeof item.source === 'string' ? item.source.slice(0, 200) : 'Cinema 4D texture bake',
+      }];
+    }) : [],
     warnings: Array.isArray(scene.warnings) ? scene.warnings.filter((item): item is string => typeof item === 'string').slice(0, 200) : [],
   };
 }
