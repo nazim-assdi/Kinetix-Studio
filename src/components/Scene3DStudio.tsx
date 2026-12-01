@@ -1509,6 +1509,195 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setStatus('Color ID mask applied · ' + touched.toLocaleString() + ' vertices');
   }, [maskColorId]);
 
+  const updateFieldLayer = (id: string, patch: Partial<FieldLayer>) => {
+    setFieldStack((current) => {
+      const updated = { ...current, layers: current.layers.map((layer) => layer.id === id ? { ...layer, ...patch } : layer) };
+      fieldStackRef.current = updated;
+      return updated;
+    });
+  };
+
+  const addFieldLayer = (shape: FieldShape) => {
+    const layer = createFieldLayer(shape, fieldStackRef.current.layers.length + 1);
+    setFieldStack((current) => {
+      const updated = { ...current, layers: [...current.layers, layer] };
+      fieldStackRef.current = updated;
+      return updated;
+    });
+    setActiveFieldId(layer.id);
+    setStatus('Added ' + layer.name + ' to Field Stack');
+  };
+
+  const removeFieldLayer = (id: string) => {
+    setFieldStack((current) => {
+      const layers = current.layers.filter((layer) => layer.id !== id);
+      const updated = { ...current, layers };
+      fieldStackRef.current = updated;
+      setActiveFieldId(layers[0]?.id ?? '');
+      return updated;
+    });
+  };
+
+  const moveFieldLayer = (id: string, direction: -1 | 1) => {
+    setFieldStack((current) => {
+      const index = current.layers.findIndex((layer) => layer.id === id);
+      const nextIndex = index + direction;
+      if (index < 0 || nextIndex < 0 || nextIndex >= current.layers.length) return current;
+      const layers = [...current.layers];
+      [layers[index], layers[nextIndex]] = [layers[nextIndex], layers[index]];
+      const updated = { ...current, layers };
+      fieldStackRef.current = updated;
+      return updated;
+    });
+  };
+
+  const duplicateFieldLayer = (id: string) => {
+    const source = fieldStackRef.current.layers.find((layer) => layer.id === id);
+    if (!source) return;
+    const duplicate = { ...source, ...createFieldLayer(source.shape, fieldStackRef.current.layers.length + 1), ...source, id: createFieldLayer(source.shape).id, name: source.name + ' Copy' };
+    setFieldStack((current) => {
+      const updated = { ...current, layers: [...current.layers, duplicate] };
+      fieldStackRef.current = updated;
+      return updated;
+    });
+    setActiveFieldId(duplicate.id);
+  };
+
+  const createParticleSystem = () => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const state = createParticleSimulation(560, Date.now() >>> 0);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(state.positions, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(state.mask.length * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    const points = new THREE.Points(geometry, new THREE.PointsMaterial({
+      size: 0.052,
+      sizeAttenuation: true,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+    }));
+    points.name = 'Particle Attributes';
+    points.frustumCulled = false;
+    const group = new THREE.Group();
+    markObject(group, 'group', 'Particle System · ' + state.mask.length + ' particles');
+    group.userData.kinetixSimulationType = 'particles';
+    group.add(points);
+    scene.add(group);
+    const visual: ParticleSystemVisual = { group, points, state };
+    particleVisualsRef.current.push(visual);
+    updateParticleSystemVisual(visual);
+    selectObject(group);
+    setFieldTarget('particles');
+    setShowFieldStack(true);
+    setStatus('Created live particle emitter · field masks can drive particle motion');
+  };
+
+  const createVolumeSystem = () => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const grid = createVolumeMaskGrid([13, 13, 13], 1.8);
+    const count = grid.density.length;
+    const instances = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        vertexColors: true,
+        roughness: 0.86,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      }),
+      count
+    );
+    instances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    instances.frustumCulled = false;
+    const group = new THREE.Group();
+    markObject(group, 'group', 'Volume Grid · ' + grid.dimensions.join('×'));
+    group.userData.kinetixSimulationType = 'volume';
+    group.add(instances);
+    scene.add(group);
+    const visual: VolumeSystemVisual = { group, instances, grid };
+    volumeVisualsRef.current.push(visual);
+    updateVolumeSystemVisual(visual);
+    selectObject(group);
+    setFieldTarget('volume');
+    setShowFieldStack(true);
+    setStatus('Created evolving voxel smoke volume · Field Stack writes per-voxel mask weights');
+  };
+
+  const applyFieldStackNow = () => {
+    const stack = fieldStackRef.current;
+    if (fieldTarget === 'mesh') {
+      const mesh = selectedRef.current as THREE.Mesh | null;
+      if (!mesh?.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) {
+        setStatus('Select one polygon mesh before applying the Field Stack');
+        return;
+      }
+      const position = mesh.geometry.getAttribute('position');
+      if (!position || position.count === 0) {
+        setStatus('The selected mesh has no editable vertices');
+        return;
+      }
+      const copyAttribute = (name: string) => {
+        const attribute = mesh.geometry.getAttribute(name);
+        if (!attribute) return undefined;
+        const values = new Float32Array(attribute.count * attribute.itemSize);
+        for (let index = 0; index < attribute.count; index++) {
+          for (let component = 0; component < attribute.itemSize; component++) {
+            values[index * attribute.itemSize + component] = attribute.getComponent(index, component);
+          }
+        }
+        return values;
+      };
+      const positions = copyAttribute('position')!;
+      const current = getSculptMaskValues(mesh.geometry);
+      const result = applyFieldStackToVertexBuffer(positions, stack, current, {
+        normals: copyAttribute('normal'),
+        colors: copyAttribute('color'),
+        uvs: copyAttribute('uv'),
+      }, 'replace');
+      const mask = ensureSculptMask(mesh.geometry);
+      for (let index = 0; index < result.mask.length; index++) mask.setX(index, result.mask[index]);
+      mask.needsUpdate = true;
+      const masked = updateSculptMaskPreview(mesh);
+      setMaskVertexCount(masked);
+      setStatus('Field Stack applied to mesh · ' + result.changed.toLocaleString() + ' vertex weights updated');
+      return;
+    }
+    if (fieldTarget === 'particles') {
+      if (!particleVisualsRef.current.length) {
+        setStatus('Add a Particle System before applying particle attribute masks');
+        return;
+      }
+      let changed = 0;
+      particleVisualsRef.current.forEach((system) => {
+        changed += applyFieldStackToParticles(system.state, stack, 'replace');
+        updateParticleSystemVisual(system);
+      });
+      setStatus('Particle attribute mask applied · ' + changed.toLocaleString() + ' particle weights updated');
+      return;
+    }
+    if (!volumeVisualsRef.current.length) {
+      setStatus('Add a Volume Grid before applying volume attribute masks');
+      return;
+    }
+    let changed = 0;
+    volumeVisualsRef.current.forEach((system) => {
+      changed += applyFieldStackToVolume(system.grid, stack, 'replace');
+      updateVolumeSystemVisual(system);
+    });
+    setStatus('Volume field mask applied · ' + changed.toLocaleString() + ' voxels updated');
+  };
+
+  const toggleSimulation = () => {
+    const next = !simulationRunningRef.current;
+    simulationRunningRef.current = next;
+    setSimulationRunning(next);
+    setStatus(next ? 'Particle and voxel simulations running' : 'Particle and voxel simulations paused');
+  };
+
   const clearSelectedMaskPreview = useCallback(() => {
     const selected = selectedRef.current as THREE.Mesh | null;
     if (!selected?.isMesh) return;
