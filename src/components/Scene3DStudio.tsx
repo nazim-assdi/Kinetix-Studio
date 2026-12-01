@@ -44,6 +44,7 @@ import {
   type ParticleSimulationState,
 } from '../engine/fieldStack';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, type PyroVolumeGrid } from '../engine/volumePyro';
+import { VolumeGpuCompute, isVolumeGpuComputeAvailable } from '../engine/volumeGpuCompute';
 import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, disposeVolumeRaymarchVisual, type VolumeRaymarchVisual } from '../engine/volumeRaymarch';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
@@ -98,6 +99,9 @@ type VolumeSystemVisual = {
   group: THREE.Group;
   raymarch: VolumeRaymarchVisual;
   grid: PyroVolumeGrid;
+  gpu: VolumeGpuCompute | null;
+  gpuBusy: boolean;
+  gpuFailed: boolean;
 };
 
 function updateParticleSystemVisual(system: ParticleSystemVisual): void {
@@ -117,7 +121,7 @@ function updateParticleSystemVisual(system: ParticleSystemVisual): void {
 }
 
 function updateVolumeSystemVisual(system: VolumeSystemVisual): void {
-  updateVolumeRaymarchVisual(system.raymarch, system.grid);
+  if (!system.gpu) updateVolumeRaymarchVisual(system.raymarch, system.grid);
 }
 
 const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1.5, radius: 0.72, segments: 48 };
@@ -423,6 +427,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [curveEditorOpen, setCurveEditorOpen] = useState(false);
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [cinema4DImportBusy, setCinema4DImportBusy] = useState(false);
   const fieldStackInputRef = useRef<HTMLInputElement>(null);
   const cinema4dBakeInputRef = useRef<HTMLInputElement>(null);
   const fontRef = useRef<Font | null>(null);
@@ -758,6 +763,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         particleVisualsRef.current = particleVisualsRef.current.filter((system) => Boolean(system.group.parent));
         volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => {
           if (system.group.parent) return true;
+          system.gpu?.dispose();
           disposeVolumeRaymarchVisual(system.raymarch);
           return false;
         });
@@ -768,14 +774,48 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             updateParticleSystemVisual(system);
           }
           for (const system of volumeVisualsRef.current) {
-            stepPyroVolumeSimulation(system.grid, frameDelta, {
-              buoyancy: 2.2, weight: 0.35, cooling: 0.42, dissipation: 0.12,
-              burnRate: 2.8, heatYield: 1.6, sootYield: 0.32,
-              maskInfluence: simulationMaskInfluenceRef.current,
-              pressureIterations: 8, vorticity: 0.32,
-            });
+            if (system.gpuFailed) continue;
             applyFieldStackToVolume(system.grid, fieldStackRef.current, 'replace');
-            updateVolumeSystemVisual(system);
+            if (system.gpu) {
+              if (system.gpuBusy) continue;
+              system.gpuBusy = true;
+              const gpu = system.gpu;
+              void gpu.stepAndReadback(frameDelta, system.grid.mask, {
+                buoyancy: 2.2,
+                weight: 0.35,
+                cooling: 0.42,
+                dissipation: 0.12,
+                burnRate: 2.8,
+                ignitionTemperature: 0.28,
+                heatYield: 1.6,
+                sootYield: 0.32,
+                maskInfluence: simulationMaskInfluenceRef.current,
+                pressureIterations: 8,
+                vorticity: 0.32,
+              }).then((rgba) => {
+                if (!system.group.parent || rgba.length !== system.raymarch.data.length) return;
+                system.raymarch.data.set(rgba);
+                system.raymarch.texture.needsUpdate = true;
+              }).catch((cause) => {
+                system.gpuFailed = true;
+                system.gpu?.dispose();
+                system.gpu = null;
+                simulationRunningRef.current = false;
+                setSimulationRunning(false);
+                const message = cause instanceof Error ? cause.message : String(cause);
+                setStatus('WebGPU volume device failed; simulation paused. Recreate the volume to use CPU fallback. ' + message);
+              }).finally(() => {
+                system.gpuBusy = false;
+              });
+            } else {
+              stepPyroVolumeSimulation(system.grid, frameDelta, {
+                buoyancy: 2.2, weight: 0.35, cooling: 0.42, dissipation: 0.12,
+                burnRate: 2.8, heatYield: 1.6, sootYield: 0.32,
+                maskInfluence: simulationMaskInfluenceRef.current,
+                pressureIterations: 8, vorticity: 0.32,
+              });
+              updateVolumeSystemVisual(system);
+            }
           }
         }
         if (playingRef.current) {
@@ -819,7 +859,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       renderer?.__kinetixCleanup?.();
       simulationRunningRef.current = false;
       particleVisualsRef.current = [];
-      volumeVisualsRef.current.forEach((system) => disposeVolumeRaymarchVisual(system.raymarch));
+      volumeVisualsRef.current.forEach((system) => {
+        system.gpu?.dispose();
+        disposeVolumeRaymarchVisual(system.raymarch);
+      });
       volumeVisualsRef.current = [];
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
@@ -1573,6 +1616,108 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   };
 
+  const importCinema4DScene = async () => {
+    const importer = window.kinetixDesktop?.importCinema4DScene;
+    if (!importer) {
+      setError('Cinema 4D scene import is available in the Kinetix Windows desktop build, not in the browser preview.');
+      return;
+    }
+    const scene = sceneRef.current;
+    if (!scene) {
+      setError('Open the 3D Studio viewport before importing a Cinema 4D project.');
+      return;
+    }
+    setCinema4DImportBusy(true);
+    setError('');
+    setStatus('Starting the installed Cinema 4D host to evaluate the .c4d project…');
+    try {
+      const imported = await importer();
+      if (!imported) {
+        setStatus('Cinema 4D import cancelled');
+        return;
+      }
+      const root = new THREE.Group();
+      markObject(root, 'group', 'Cinema 4D · ' + imported.documentName);
+      root.userData.kinetixCinema4D = {
+        sourceFile: imported.sourceFile,
+        host: imported.host,
+        hostVersion: imported.hostVersion,
+        fps: imported.fps,
+        startFrame: imported.startFrame,
+        endFrame: imported.endFrame,
+        pluginRuntime: imported.pluginRuntime,
+        loadedPlugins: imported.loadedPlugins,
+        fieldBakes: imported.fieldBakes,
+      };
+      root.userData.kinetixFieldBakes = imported.fieldBakes;
+      const firstBake = imported.fieldBakes[0]
+        ? parseCinema4DFieldBake(imported.fieldBakes[0])
+        : null;
+      let created = 0;
+      let maskedVertices = 0;
+      for (const sourceMesh of imported.meshes) {
+        if (!sourceMesh.positions || sourceMesh.positions.length < 9 || !sourceMesh.indices?.length) continue;
+        const geometry = new THREE.BufferGeometry();
+        const worldPositions = new Float32Array(sourceMesh.positions);
+        geometry.setAttribute('position', new THREE.BufferAttribute(worldPositions, 3));
+        geometry.setIndex(sourceMesh.indices);
+        if (sourceMesh.uvs?.length === worldPositions.length / 3 * 2) {
+          geometry.setAttribute('uv', new THREE.Float32BufferAttribute(sourceMesh.uvs, 2));
+        }
+        geometry.computeVertexNormals();
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+        const sourceMaterial = sourceMesh.material;
+        const material = new THREE.MeshStandardMaterial({
+          color: sourceMaterial?.color
+            ? new THREE.Color().setRGB(sourceMaterial.color[0], sourceMaterial.color[1], sourceMaterial.color[2])
+            : new THREE.Color('#B8C5D8'),
+          roughness: sourceMaterial?.roughness ?? 0.72,
+          metalness: sourceMaterial?.metalness ?? 0,
+          side: THREE.DoubleSide,
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        markObject(mesh, 'mesh', sourceMesh.name);
+        mesh.userData.kinetixCinema4DSource = {
+          file: imported.sourceFile,
+          hostType: sourceMesh.sourceType ?? 'Cinema 4D evaluated geometry',
+          materialName: sourceMaterial?.name ?? 'Imported Material',
+        };
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        if (firstBake) {
+          const result = applyCinema4DBakeToVertices(firstBake, worldPositions);
+          const vertexMask = ensureSculptMask(geometry);
+          for (let index = 0; index < result.mask.length; index++) vertexMask.setX(index, result.mask[index]);
+          vertexMask.needsUpdate = true;
+          maskedVertices += result.changed;
+          updateSculptMaskPreview(mesh);
+        }
+        root.add(mesh);
+        created++;
+      }
+      if (!created) throw new Error('The Cinema 4D host loaded the file but returned no polygon meshes.');
+      scene.add(root);
+      root.updateMatrixWorld(true);
+      selectObject(root);
+      setFieldTarget('mesh');
+      setShowFieldStack(true);
+      setError(imported.warnings.length ? imported.warnings.slice(0, 4).join(' · ') : '');
+      setStatus(
+        'Imported ' + created.toLocaleString() + ' evaluated C4D meshes · ' +
+        imported.loadedPlugins.length.toLocaleString() + ' C4D plug-ins loaded in host · ' +
+        imported.fieldBakes.length.toLocaleString() + ' FieldLists baked · ' +
+        maskedVertices.toLocaleString() + ' vertex masks'
+      );
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Cinema 4D scene import failed.';
+      setError(message);
+      setStatus('Cinema 4D import failed');
+    } finally {
+      setCinema4DImportBusy(false);
+    }
+  };
+
   const importCinema4DFieldBake = async (file: File) => {
     try {
       const bake = parseCinema4DFieldBake(JSON.parse(await file.text()));
@@ -1722,13 +1867,28 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     group.userData.kinetixSimulationType = 'volume';
     group.add(raymarch.mesh);
     scene.add(group);
-    const visual: VolumeSystemVisual = { group, raymarch, grid };
+    const visual: VolumeSystemVisual = { group, raymarch, grid, gpu: null, gpuBusy: false, gpuFailed: false };
     volumeVisualsRef.current.push(visual);
     updateVolumeSystemVisual(visual);
     selectObject(group);
     setFieldTarget('volume');
     setShowFieldStack(true);
-    setStatus('Created smoke/fire volume · CPU fluid step with GPU ray-marched rendering');
+    if (isVolumeGpuComputeAvailable()) {
+      setStatus('Created Pyro volume · preparing WebGPU compute solver');
+      void VolumeGpuCompute.create(grid).then((gpu) => {
+        if (!group.parent) {
+          gpu.dispose();
+          return;
+        }
+        visual.gpu = gpu;
+        setStatus('WebGPU compute solver active · CPU fallback remains available for unsupported devices');
+      }).catch((cause) => {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        setStatus('WebGPU is unavailable; using the CPU Pyro solver. ' + message);
+      });
+    } else {
+      setStatus('Created Pyro volume · CPU fluid solver with GPU ray-marched viewport');
+    }
   };
 
   const applyFieldStackNow = () => {
@@ -2048,6 +2208,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               <option value="noise">Noise Field</option>
               <option value="attribute">Vertex / Particle / Volume Attribute</option>
             </select>
+            <button type="button" onClick={() => void importCinema4DScene()} disabled={cinema4DImportBusy} className="rounded border border-[#806A3F] bg-[#342B19] px-2.5 py-1.5 text-[10px] text-[#F3DEAE] hover:bg-[#483A21] disabled:opacity-50">{cinema4DImportBusy ? 'Opening .c4d…' : 'Open .c4d Scene'}</button>
             <button type="button" onClick={applyFieldStackNow} className="rounded border border-[#547EA8] bg-[#1D4165] px-2.5 py-1.5 text-[10px] font-semibold text-[#E4F1FF] hover:bg-[#295781]">Apply Stack</button>
             <button type="button" onClick={() => fieldStackInputRef.current?.click()} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Import Preset</button>
             <button type="button" onClick={exportFieldStackPreset} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Export Preset</button>
