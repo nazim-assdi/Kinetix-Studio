@@ -77,6 +77,7 @@ import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createVectorMaskGraph, evaluateVectorMaskGraph, evaluateVectorMaskTile, parseVectorMaskGraph } from './vectorMasks';
 import { encodeSparsePyroCache, decodeSparsePyroCache } from './volumeCache';
+import { SparsePyroVolumeGrid } from './volumeSparseGrid';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, encodePyroVolumeToRgba } from './volumePyro';
 import { createFlipParticleState, stepFlipParticleSimulation } from './volumeFlip';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake, sampleCinema4DFieldBake } from './fieldBake';
@@ -2016,4 +2017,63 @@ test('Cinema 4D Field Bake validates, samples and applies to volume and mesh mas
   assert.equal(vertices.mask[0], 0);
   assert.equal(vertices.mask[1], 1);
   assert.throws(() => parseCinema4DFieldBake({ format: 'wrong', version: 1 }), /format/);
+});
+
+
+test('Sparse Pyro brick grid round-trips every solver channel and spatial metadata', () => {
+  const dense = createPyroVolumeGrid([13, 10, 9], 2.2);
+  const index = (7 * 10 + 5) * 13 + 11;
+  dense.density[index] = 0.72;
+  dense.temperature[index] = 0.64;
+  dense.fuel[index] = 0.38;
+  dense.flame[index] = 0.22;
+  dense.velocityX[index] = 1.25;
+  dense.velocityY[index] = -0.8;
+  dense.velocityZ[index] = 0.45;
+  dense.pressure[index] = 0.18;
+  dense.divergence[index] = -0.12;
+  dense.active[index] = 1;
+  dense.mask[index] = 0.9;
+  dense.elapsed = 4.5;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 4 });
+  const restored = sparse.toDense();
+  for (const channel of ['density', 'temperature', 'fuel', 'flame', 'velocityX', 'velocityY', 'velocityZ', 'pressure', 'divergence', 'mask'] as const) {
+    assert.ok(Math.abs(restored[channel][index] - dense[channel][index]) < 1e-6, channel);
+  }
+  assert.equal(restored.active[index], 1);
+  assert.deepEqual(restored.dimensions, dense.dimensions);
+  assert.deepEqual(restored.origin, dense.origin);
+  assert.deepEqual(restored.voxelSize, dense.voxelSize);
+  assert.equal(restored.elapsed, dense.elapsed);
+  assert.equal(sparse.getStats().activeVoxels, 1);
+});
+
+test('Sparse Pyro storage allocates bricks lazily, prunes empty bricks and rejects invalid input', () => {
+  const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  assert.equal(sparse.getStats().brickCount, 0);
+  assert.equal(sparse.getVoxel('density', 3, 3, 3), 0);
+  sparse.setVoxel('density', 3, 3, 3, 0.7);
+  sparse.setVoxel('velocityY', 3, 3, 3, 1.2);
+  assert.equal(sparse.getStats().brickCount, 1);
+  assert.equal(sparse.getVoxel('density', 3, 3, 3), 0.7);
+  sparse.setVoxel('density', 3, 3, 3, 0);
+  sparse.setVoxel('velocityY', 3, 3, 3, 0);
+  assert.equal(sparse.pruneEmptyBricks(), 1);
+  assert.equal(sparse.getStats().allocatedBytes, 0);
+  assert.throws(() => sparse.getVoxel('density', 16, 0, 0), /outside the grid/);
+  assert.throws(() => sparse.setVoxel('fuel', 0, 0, 0, Number.NaN), /finite/);
+  assert.throws(() => SparsePyroVolumeGrid.fromDense({ ...dense, density: new Float32Array(2) }), /buffers/);
+});
+
+test('Sparse Pyro memory statistics report brick allocation and occupancy', () => {
+  const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  sparse.setVoxel('density', 1, 1, 1, 1);
+  const stats = sparse.getStats();
+  assert.equal(stats.brickCount, 1);
+  assert.equal(stats.activeVoxels, 1);
+  assert.ok(stats.allocatedBytes > 0);
+  assert.ok(stats.denseBytes > stats.allocatedBytes);
+  assert.ok(stats.occupancy > 0 && stats.occupancy < 1);
 });
