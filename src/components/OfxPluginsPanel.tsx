@@ -13,6 +13,16 @@ type OfxPlugin = {
   trustedByUser: boolean;
 };
 
+function supportsFilterContext(contexts: string[]): boolean {
+  return contexts.some((context) =>
+    context === 'filter' || context === 'OfxImageEffectContextFilter' || context.toLowerCase().includes('filter')
+  );
+}
+
+function formatContext(context: string): string {
+  return context.replace(/^OfxImageEffectContext/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
 export const OfxPluginsPanel: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [plugins, setPlugins] = useState<OfxPlugin[]>([]);
@@ -172,18 +182,18 @@ export const OfxPluginsPanel: React.FC = () => {
               <div className="mt-1 break-all font-mono text-[9px] text-[#7F91A9]">{plugin.identifier}</div>
               <div className="mt-2 flex flex-wrap gap-1.5 text-[9px]">
                 <span className="rounded bg-[#273142] px-1.5 py-1 text-[#C6D2E5]">v{plugin.version.major}.{plugin.version.minor}.{plugin.version.patch}</span>
-                {plugin.contexts.map((context) => <span key={context} className="rounded bg-[#202B3C] px-1.5 py-1 text-[#AFC8ED]">{context}</span>)}
+                {plugin.contexts.map((context) => <span key={context} className="rounded bg-[#202B3C] px-1.5 py-1 text-[#AFC8ED]">{formatContext(context)}</span>)}
                 {plugin.pixelFormats.map((format) => <span key={format} className="rounded bg-[#2B2A25] px-1.5 py-1 text-[#DDC991]">{format}</span>)}
               </div>
               <button
                 type="button"
                 onClick={() => void renderTestFrame(plugin.identifier)}
-                disabled={Boolean(renderingId) || !plugin.contexts.includes('filter')}
+                disabled={Boolean(renderingId) || !supportsFilterContext(plugin.contexts)}
                 className="mt-3 w-full rounded border border-[#52729B] bg-[#243B58] px-3 py-2 text-[10px] font-semibold text-[#D9E8FF] hover:bg-[#2B4C73] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {renderingId === plugin.identifier ? 'Rendering test frame…' : 'Render test frame'}
               </button>
-              {!plugin.contexts.includes('filter') && (
+              {!supportsFilterContext(plugin.contexts) && (
                 <div className="mt-1 text-[9px] text-[#8392A7]">Only Filter-context rendering is supported by this first host.</div>
               )}
             </div>
