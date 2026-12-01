@@ -1770,6 +1770,23 @@ test('Particle attribute masks evaluate and affect the live particle simulation 
   assert.ok(particles.ages.every((age, index) => age >= 0 && age < particles.lifetimes[index]));
 });
 
+test('Particle attribute masks measurably damp the motion of masked particles', () => {
+  const free = createParticleSimulation(16, 778);
+  const protectedParticles = createParticleSimulation(16, 778);
+  protectedParticles.mask.fill(1);
+  const beforeFree = free.velocities.slice();
+  const beforeMasked = protectedParticles.velocities.slice();
+  stepParticleSimulation(free, 0.05, { gravity: -0.24, maskInfluence: 1, turbulence: 0 });
+  stepParticleSimulation(protectedParticles, 0.05, { gravity: -0.24, maskInfluence: 1, turbulence: 0 });
+  let totalDifference = 0;
+  for (let index = 0; index < protectedParticles.velocities.length; index++) {
+    totalDifference += Math.abs(free.velocities[index] - protectedParticles.velocities[index]);
+  }
+  assert.ok(totalDifference > 0.1, 'fully masked particles should respond differently from unmasked particles');
+  assert.ok(protectedParticles.velocities.some((value, index) => Math.abs(value - beforeMasked[index]) > 1e-6));
+  assert.ok(free.velocities.some((value, index) => Math.abs(value - beforeFree[index]) > 1e-6));
+});
+
 test('Volume Field Stack writes bounded voxel mask weights and validates grid dimensions', () => {
   const volume = createVolumeMaskGrid([8, 8, 8], 1.6);
   const stack: FieldStack = {
