@@ -710,68 +710,78 @@ function traceLayerMaskPath(ctx: CanvasRenderingContext2D, mask: LayerMask, laye
   const mh = Math.max(12, (mask.height / 100) * layerH);
   const mx = (mask.x / 100) * layerW;
   const my = (mask.y / 100) * layerH;
-  const points = (mask.points ?? []).map((point) => ({
+  const storedPaths = mask.paths?.length
+    ? mask.paths
+    : mask.points?.length
+      ? [mask.points]
+      : [];
+  const paths = storedPaths.map((path) => path.map((point) => ({
     x: mx + (point.x / 100) * layerW,
     y: my + (point.y / 100) * layerH,
-  }));
+  })));
   ctx.beginPath();
 
   if (mask.shape === 'brush') {
-    if (points.length === 1) {
-      ctx.arc(points[0].x, points[0].y, Math.max(1, (mask.strokeWidth ?? 24) / 2), 0, Math.PI * 2);
-    } else {
-      points.forEach((point, index) => {
-        if (index === 0) ctx.moveTo(point.x, point.y);
-        else ctx.lineTo(point.x, point.y);
-      });
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = Math.max(1, Math.min(300, mask.strokeWidth ?? 24));
-    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1, Math.min(300, mask.strokeWidth ?? 24));
+    paths.forEach((path) => {
+      if (!path.length) return;
+      ctx.moveTo(path[0].x, path[0].y);
+      if (path.length === 1) ctx.lineTo(path[0].x, path[0].y);
+      else path.slice(1).forEach((point) => ctx.lineTo(point.x, point.y));
+    });
     return;
   }
 
-  if ((mask.shape === 'pen' || mask.shape === 'lasso') && points.length >= 3) {
-    ctx.moveTo(points[0].x, points[0].y);
-    points.slice(1).forEach((point) => ctx.lineTo(point.x, point.y));
-    ctx.closePath();
+  if (mask.shape === 'pen' || mask.shape === 'lasso') {
+    paths.filter((path) => path.length >= 3).forEach((path) => {
+      ctx.moveTo(path[0].x, path[0].y);
+      path.slice(1).forEach((point) => ctx.lineTo(point.x, point.y));
+      ctx.closePath();
+    });
     return;
   }
 
-  if (mask.shape === 'line' && points.length >= 2) {
-    const [start, end] = [points[0], points[points.length - 1]];
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const length = Math.max(1, Math.hypot(dx, dy));
-    const reach = Math.hypot(layerW, layerH) * 2;
-    const nx = -dy / length;
-    const ny = dx / length;
-    ctx.moveTo(start.x, start.y);
-    ctx.lineTo(end.x, end.y);
-    ctx.lineTo(end.x + nx * reach, end.y + ny * reach);
-    ctx.lineTo(start.x + nx * reach, start.y + ny * reach);
-    ctx.closePath();
+  if (mask.shape === 'line') {
+    paths.filter((path) => path.length >= 2).forEach((path) => {
+      const start = path[0];
+      const end = path[path.length - 1];
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const length = Math.max(1, Math.hypot(dx, dy));
+      const reach = Math.hypot(layerW, layerH) * 2;
+      const nx = -dy / length;
+      const ny = dx / length;
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.lineTo(end.x + nx * reach, end.y + ny * reach);
+      ctx.lineTo(start.x + nx * reach, start.y + ny * reach);
+      ctx.closePath();
+    });
     return;
   }
 
-  if (mask.shape === 'curve' && points.length >= 2) {
-    const start = points[0];
-    const end = points[points.length - 1];
-    const middle = points.length >= 3
-      ? points[Math.floor(points.length / 2)]
-      : { x: (start.x + end.x) / 2 - (end.y - start.y) * 0.18, y: (start.y + end.y) / 2 + (end.x - start.x) * 0.18 };
-    const startDx = middle.x - start.x;
-    const startDy = middle.y - start.y;
-    const endDx = end.x - middle.x;
-    const endDy = end.y - middle.y;
-    const startLength = Math.max(1, Math.hypot(startDx, startDy));
-    const endLength = Math.max(1, Math.hypot(endDx, endDy));
-    const reach = Math.hypot(layerW, layerH) * 2;
-    ctx.moveTo(start.x, start.y);
-    ctx.quadraticCurveTo(middle.x, middle.y, end.x, end.y);
-    ctx.lineTo(end.x - (endDy / endLength) * reach, end.y + (endDx / endLength) * reach);
-    ctx.lineTo(start.x - (startDy / startLength) * reach, start.y + (startDx / startLength) * reach);
-    ctx.closePath();
+  if (mask.shape === 'curve') {
+    paths.filter((path) => path.length >= 2).forEach((path) => {
+      const start = path[0];
+      const end = path[path.length - 1];
+      const middle = path.length >= 3
+        ? path[Math.floor(path.length / 2)]
+        : { x: (start.x + end.x) / 2 - (end.y - start.y) * 0.18, y: (start.y + end.y) / 2 + (end.x - start.x) * 0.18 };
+      const startDx = middle.x - start.x;
+      const startDy = middle.y - start.y;
+      const endDx = end.x - middle.x;
+      const endDy = end.y - middle.y;
+      const startLength = Math.max(1, Math.hypot(startDx, startDy));
+      const endLength = Math.max(1, Math.hypot(endDx, endDy));
+      const reach = Math.hypot(layerW, layerH) * 2;
+      ctx.moveTo(start.x, start.y);
+      ctx.quadraticCurveTo(middle.x, middle.y, end.x, end.y);
+      ctx.lineTo(end.x - (endDy / endLength) * reach, end.y + (endDx / endLength) * reach);
+      ctx.lineTo(start.x - (startDy / startLength) * reach, start.y + (startDx / startLength) * reach);
+      ctx.closePath();
+    });
     return;
   }
 
@@ -960,7 +970,7 @@ function applyFeatheredLayerMask(
   maskCtx.fillStyle = '#FFFFFF';
   maskCtx.strokeStyle = '#FFFFFF';
   traceLayerMaskPath(maskCtx, mask, layerW, layerH);
-  if (mask.shape === 'brush' && (mask.points?.length ?? 0) > 1) maskCtx.stroke();
+  if (mask.shape === 'brush' && ((mask.paths?.reduce((count, path) => count + path.length, 0) ?? mask.points?.length ?? 0) > 0)) maskCtx.stroke();
   else maskCtx.fill();
   maskCtx.restore();
 
