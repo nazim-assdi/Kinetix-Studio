@@ -51,6 +51,7 @@ export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
   const [delegate, setDelegate] = useState<'GPU' | 'CPU' | null>(null);
   const [lowThreshold, setLowThreshold] = useState(0.35);
   const [highThreshold, setHighThreshold] = useState(0.65);
+  const [temporalStability, setTemporalStability] = useState(0.18);
   const [progress, setProgress] = useState({ completed: 0, total: 0 });
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -155,6 +156,7 @@ export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
           sourceRate,
           lowThreshold,
           highThreshold,
+          temporalStability,
           signal: controller.signal,
           onProgress: (completed, total) => {
             setProgress({ completed, total });
@@ -232,7 +234,11 @@ export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
           <span className="flex justify-between text-[10px] text-[#AAB5C5]"><span>Foreground confidence</span><span>{highThreshold.toFixed(2)}</span></span>
           <input className="mt-1 w-full accent-[#7CA8E8]" type="range" min="0.1" max="0.98" step="0.01" value={highThreshold} onChange={(event) => setHighThreshold(Math.max(Number(event.target.value), lowThreshold + 0.05))} disabled={running} />
         </label>
-        <div className="text-[9px] leading-4 text-[#7E8BA0]">Lower values keep softer edges; higher values remove low-confidence regions.</div>
+        <label className="block">
+          <span className="flex justify-between text-[10px] text-[#AAB5C5]"><span>Temporal edge stability</span><span>{temporalStability.toFixed(2)}</span></span>
+          <input className="mt-1 w-full accent-[#7CA8E8]" type="range" min="0" max="0.5" step="0.01" value={temporalStability} onChange={(event) => setTemporalStability(Number(event.target.value))} disabled={running} />
+        </label>
+        <div className="text-[9px] leading-4 text-[#7E8BA0]">Only uncertain edge pixels blend with the previous frame. This reduces confidence flicker; it does not motion-warp the matte.</div>
       </div>
 
       {running && (
