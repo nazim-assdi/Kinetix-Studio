@@ -45,7 +45,7 @@ import {
 } from '../engine/fieldStack';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, type PyroVolumeGrid } from '../engine/volumePyro';
 import { SparsePyroVolumeGrid, stepSparsePyroVolumeSimulation, copyDenseMaskToSparseGrid } from '../engine/volumeSparseGrid';
-import { createFlipParticleState, stepFlipParticleSimulation, type FlipParticleState } from '../engine/volumeFlip';
+import { createFlipParticleState, stepMacApicParticleSimulation, type FlipParticleState } from '../engine/volumeFlip';
 import { VolumeGpuCompute, isVolumeGpuComputeAvailable, runVolumeGpuHardwareSelfTest, type VolumeGpuOptions } from '../engine/volumeGpuCompute';
 import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, createSparseVolumeRaymarchVisual, updateSparseVolumeRaymarchVisual, disposeVolumeRaymarchVisual, setVolumeRaymarchShading, DEFAULT_VOLUME_SHADING, type VolumeRaymarchVisual, type VolumeShadingOptions } from '../engine/volumeRaymarch';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
@@ -923,7 +923,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               continue;
             }
             if (system.solver === 'flip' && system.flip) {
-              stepFlipParticleSimulation(system.flip, system.grid, frameDelta, {
+              stepMacApicParticleSimulation(system.flip, system.grid, frameDelta, {
                 ...pyroOptionsRef.current,
                 maskInfluence: simulationMaskInfluenceRef.current,
               });
@@ -2376,7 +2376,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     system.gpuFailed = false;
     system.solver = solver;
     system.flip = solver === 'flip' ? createFlipParticleState(system.grid, flipParticleCapacityRef.current, flipRatioRef.current) : null;
-    if (solver === 'eulerian' && isVolumeGpuComputeAvailable()) {
+    if (solver === 'eulerian' && !isVolumeGpuComputeAvailable()) {
+      activateSparseCpuVolume(system, pyroShadingRef.current);
+      setStatus('Eulerian sparse-brick CPU solver and sparse-atlas raymarch active');
+    } else if (solver === 'eulerian' && isVolumeGpuComputeAvailable()) {
       setStatus('Switching to Eulerian solver · preparing WebGPU compute…');
       try {
         const gpu = await VolumeGpuCompute.create(system.grid);
@@ -2385,7 +2388,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         setStatus('Eulerian WebGPU solver active');
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause);
-        setStatus('Eulerian CPU fallback active · ' + message);
+        activateSparseCpuVolume(system, pyroShadingRef.current);
+        setStatus('WebGPU compute unavailable · Eulerian sparse-brick CPU fallback active. ' + message);
       }
     } else {
       setStatus(solver === 'flip'
