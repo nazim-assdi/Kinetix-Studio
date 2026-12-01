@@ -22,6 +22,7 @@ export interface VectorMaskGraph {
   nodes: VectorMaskNode[];
   defaultValue: number;
   inverted: boolean;
+  selectedNodeId?: string;
 }
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
@@ -120,6 +121,7 @@ export function createVectorMaskGraph(): VectorMaskGraph {
     }],
     defaultValue: 0,
     inverted: false,
+    selectedNodeId: 'vector-ellipse',
   };
 }
 
@@ -130,7 +132,8 @@ export function evaluateVectorMaskGraph(graph: VectorMaskGraph, x: number, y: nu
     const sampled = evaluateNode(node, x, y);
     const amount = clamp01(node.strength);
     if (node.operation === 'replace') value += (sampled - value) * amount;
-    else if (node.operation === 'union' || node.operation === 'add') value = Math.max(value, value + sampled * amount);
+    else if (node.operation === 'union') value = Math.max(value, sampled * amount);
+    else if (node.operation === 'add') value = Math.min(1, value + sampled * amount);
     else if (node.operation === 'subtract') value = Math.min(value, value + (1 - sampled - value) * amount);
     else if (node.operation === 'intersect') value = Math.min(value, value + (sampled - value) * amount);
     else value *= 1 - amount + sampled * amount;
@@ -181,5 +184,8 @@ export function parseVectorMaskGraph(input: unknown): VectorMaskGraph {
       noiseSeed: Math.trunc(finite(node.noiseSeed, 13)),
     };
   });
-  return { nodes, defaultValue: clamp01(finite(root.defaultValue, 0)), inverted: root.inverted === true };
+  const selectedNodeId = typeof root.selectedNodeId === 'string' && nodes.some((node) => node.id === root.selectedNodeId)
+    ? root.selectedNodeId
+    : nodes[0]?.id;
+  return { nodes, defaultValue: clamp01(finite(root.defaultValue, 0)), inverted: root.inverted === true, selectedNodeId };
 }
