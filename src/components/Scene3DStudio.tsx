@@ -35,6 +35,7 @@ import {
   createFieldLayer,
   createParticleSimulation,
   createVolumeMaskGrid,
+  parseFieldStackPreset,
   stepParticleSimulation,
   stepVolumeSimulation,
   type FieldLayer,
@@ -149,60 +150,6 @@ function updateVolumeSystemVisual(system: VolumeSystemVisual): void {
   instances.instanceMatrix.needsUpdate = true;
   if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
   instances.computeBoundingSphere();
-}
-
-function parseFieldStackPreset(input: unknown): FieldStack {
-  if (!input || typeof input !== 'object') throw new Error('Field Stack preset must be a JSON object.');
-  const root = input as Record<string, unknown>;
-  if (!Array.isArray(root.layers) || root.layers.length > 128) {
-    throw new Error('Field Stack preset must contain at most 128 layers.');
-  }
-  const shapes: FieldShape[] = ['sphere', 'linear', 'box', 'cylinder', 'cone', 'capsule', 'torus', 'noise', 'attribute'];
-  const blends: FieldLayer['blend'][] = ['replace', 'add', 'subtract', 'multiply', 'max', 'min'];
-  const falloffs: FieldLayer['falloff'][] = ['linear', 'smooth', 'smoother', 'constant'];
-  const number = (value: unknown, fallback: number) =>
-    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-  const vector3 = (value: unknown, fallback: [number, number, number], label: string): [number, number, number] => {
-    if (!Array.isArray(value) || value.length !== 3 || value.some((item) => typeof item !== 'number' || !Number.isFinite(item))) {
-      throw new Error('Field Stack ' + label + ' must be a finite XYZ vector.');
-    }
-    return [value[0], value[1], value[2]];
-  };
-  const layers = root.layers.map((entry, index): FieldLayer => {
-    if (!entry || typeof entry !== 'object') throw new Error('Field Stack layer ' + (index + 1) + ' is invalid.');
-    const layer = entry as Record<string, unknown>;
-    const shape = layer.shape as FieldShape;
-    const blend = layer.blend as FieldLayer['blend'];
-    const falloff = layer.falloff as FieldLayer['falloff'];
-    if (!shapes.includes(shape)) throw new Error('Unsupported Field Stack shape in layer ' + (index + 1) + '.');
-    if (!blends.includes(blend)) throw new Error('Unsupported Field Stack blend mode in layer ' + (index + 1) + '.');
-    if (!falloffs.includes(falloff)) throw new Error('Unsupported Field Stack falloff in layer ' + (index + 1) + '.');
-    if (typeof layer.id !== 'string' || !layer.id || typeof layer.name !== 'string' || !layer.name) {
-      throw new Error('Each Field Stack layer needs a name and stable ID.');
-    }
-    return {
-      id: layer.id,
-      name: layer.name.slice(0, 120),
-      enabled: typeof layer.enabled === 'boolean' ? layer.enabled : true,
-      shape,
-      blend,
-      falloff,
-      position: vector3(layer.position, [0, 0, 0], 'position'),
-      rotation: vector3(layer.rotation, [0, 0, 0], 'rotation'),
-      scale: vector3(layer.scale, [1, 1, 1], 'scale').map((value) => Math.max(0.01, Math.abs(value))) as [number, number, number],
-      strength: Math.max(0, Math.min(1, number(layer.strength, 1))),
-      offset: Math.max(-1, Math.min(1, number(layer.offset, 0))),
-      contrast: Math.max(0.01, Math.min(8, number(layer.contrast, 1))),
-      noiseScale: Math.max(0.01, Math.min(64, number(layer.noiseScale, 4))),
-      noiseSeed: Math.trunc(number(layer.noiseSeed, 17 + index)),
-      sourceAttribute: typeof layer.sourceAttribute === 'string' ? layer.sourceAttribute.slice(0, 80) : 'density',
-    };
-  });
-  return {
-    layers,
-    defaultValue: Math.max(0, Math.min(1, number(root.defaultValue, 0))),
-    clampOutput: typeof root.clampOutput === 'boolean' ? root.clampOutput : true,
-  };
 }
 
 const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1.5, radius: 0.72, segments: 48 };
