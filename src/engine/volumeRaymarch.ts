@@ -8,6 +8,7 @@ export interface VolumeRaymarchVisual {
 }
 
 const vertexShader = `
+uniform float uExtent;
 out vec3 vLocalPosition;
 void main() {
   vLocalPosition = position / max(0.001, uExtent);
@@ -28,7 +29,12 @@ uniform int uSteps;
 void main() {
   vec3 cameraLocal = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz / max(0.001, uExtent);
   vec3 rayDir = normalize(vLocalPosition - cameraLocal);
-  vec3 invDir = 1.0 / sign(rayDir) * (1.0 / max(abs(rayDir), vec3(0.00001)));
+  vec3 safeDirection = vec3(
+    abs(rayDir.x) < 0.00001 ? 0.00001 : rayDir.x,
+    abs(rayDir.y) < 0.00001 ? 0.00001 : rayDir.y,
+    abs(rayDir.z) < 0.00001 ? 0.00001 : rayDir.z
+  );
+  vec3 invDir = 1.0 / safeDirection;
   vec3 t0 = (vec3(-0.5) - vLocalPosition) * invDir;
   vec3 t1 = (vec3(0.5) - vLocalPosition) * invDir;
   vec3 farT = max(t0, t1);
@@ -58,7 +64,6 @@ void main() {
 `;
 
 export function createVolumeRaymarchVisual(grid: PyroVolumeGrid, extent = 1.8): VolumeRaymarchVisual {
-  const count = grid.dimensions[0] * grid.dimensions[1] * grid.dimensions[2];
   const data = encodePyroVolumeToRgba(grid);
   const texture = new THREE.Data3DTexture(data, grid.dimensions[0], grid.dimensions[1], grid.dimensions[2]);
   texture.format = THREE.RGBAFormat;
