@@ -1766,21 +1766,50 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
                   {mask.enabled && (
                     <div className="space-y-2 bg-[#14161A] border border-[#262B34] rounded p-2.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="grid grid-cols-2 gap-2">
                         <select
-                          aria-label="Mask Shape"
+                          aria-label="Mask Drawing Tool"
+                          title="Choose the geometry that the Mask tool draws in the Program Monitor"
                           value={mask.shape}
-                          onChange={(e) =>
-                            patchMask({
-                              shape: e.target.value as 'rect' | 'rounded-rect' | 'ellipse',
-                            })
-                          }
-                          className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
+                          onChange={(e) => patchMask({ shape: e.target.value as LayerMask['shape'] })}
+                          className="min-w-0 bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]"
                         >
-                          <option value="rect">Rectangle Mask</option>
-                          <option value="rounded-rect">Rounded Rectangle Mask</option>
-                          <option value="ellipse">Ellipse Mask</option>
+                          <option value="rect">Box / Rectangle</option>
+                          <option value="rounded-rect">Rounded Rectangle</option>
+                          <option value="ellipse">Circle / Ellipse</option>
+                          <option value="pen">Pen / Polygon</option>
+                          <option value="brush">Mask Brush</option>
+                          <option value="lasso">Freehand Lasso</option>
+                          <option value="curve">Curve / Split</option>
+                          <option value="line">Straight Line Split</option>
                         </select>
+                        <select
+                          aria-label="Procedural Mask Generator"
+                          title="Generate a mask from image luminance, alpha, gradients or deterministic fields"
+                          value={mask.generator ?? 'none'}
+                          onChange={(e) => patchMask({ generator: e.target.value as NonNullable<LayerMask['generator']> })}
+                          className="min-w-0 bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]"
+                        >
+                          <option value="none">Geometric / Paint Mask</option>
+                          <option value="cavity">Cavity Approximation</option>
+                          <option value="curvature">Edge / Curvature</option>
+                          <option value="ao">AO / Shadow Approximation</option>
+                          <option value="normal">Normal / Slope Approximation</option>
+                          <option value="noise">Noise / Alpha Pattern</option>
+                          <option value="alpha">Source Alpha</option>
+                          <option value="smart-dirt">Smart Dirt</option>
+                          <option value="smart-rust">Smart Rust</option>
+                          <option value="linear-field">Linear Field</option>
+                          <option value="radial-field">Radial Field</option>
+                          <optgroup label="Requires mesh / UV / ID data">
+                            <option disabled value="topology">Topology / Backface</option>
+                            <option disabled value="polygon-fill">Polygon / UV Island Fill</option>
+                            <option disabled value="color-id">Color ID Selection</option>
+                            <option disabled value="face-set">PolyGroup / Face Set</option>
+                          </optgroup>
+                        </select>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
                         <label className="flex items-center gap-1.5 text-[11px] text-[#C8CDD6] cursor-pointer">
                           <input
                             type="checkbox"
@@ -1802,6 +1831,65 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         {renderMaskField('Feather', 'feather', 'maskFeather', 0, 120, 0.1)}
                         {renderMaskField('Opacity', 'opacity', 'maskOpacity', 0, 100, 1)}
                       </div>
+
+                      {mask.shape === 'brush' && (
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Brush Size · {Math.round(mask.strokeWidth ?? 24)} px
+                          <input
+                            aria-label="Mask Brush Size"
+                            type="range"
+                            min={1}
+                            max={240}
+                            step={1}
+                            value={mask.strokeWidth ?? 24}
+                            onChange={(e) => patchMask({ strokeWidth: Number(e.target.value) })}
+                            className="w-full studio-slider"
+                          />
+                        </label>
+                      )}
+
+                      {mask.generator && mask.generator !== 'none' && (
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Generator Strength · {Math.round(mask.generatorAmount ?? 65)}%
+                          <input
+                            aria-label="Procedural Mask Strength"
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={mask.generatorAmount ?? 65}
+                            onChange={(e) => patchMask({ generatorAmount: Number(e.target.value) })}
+                            className="w-full studio-slider"
+                          />
+                        </label>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button type="button" onClick={() => patchMask({ smooth: Math.min(40, (mask.smooth ?? 0) + 2) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Blur / Smooth</button>
+                        <button type="button" onClick={() => patchMask({ sharpen: Math.min(100, (mask.sharpen ?? 0) + 20) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Sharpen Edge</button>
+                        <button type="button" onClick={() => patchMask({ grow: Math.min(12, (mask.grow ?? 0) + 1) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Grow Mask</button>
+                        <button type="button" onClick={() => patchMask({ grow: Math.max(-12, (mask.grow ?? 0) - 1) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Shrink Mask</button>
+                        <button type="button" onClick={() => patchMask({ inverted: !mask.inverted })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Invert Mask</button>
+                        <button type="button" onClick={() => patchMask({ enabled: false, points: undefined, generator: 'none', grow: 0, sharpen: 0, smooth: 0, inverted: false })} className="rounded border border-[#7F3B42]/60 bg-[#301C20] px-2 py-1.5 text-[10px] text-[#F2B8BE] hover:bg-[#482329]">Clear Mask</button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Grow / Shrink · {mask.grow ?? 0}px
+                          <input aria-label="Mask Grow or Shrink" type="range" min={-12} max={12} step={1} value={mask.grow ?? 0} onChange={(e) => patchMask({ grow: Number(e.target.value) })} className="w-full studio-slider" />
+                        </label>
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Edge Sharpen · {mask.sharpen ?? 0}%
+                          <input aria-label="Mask Edge Sharpen" type="range" min={0} max={100} step={1} value={mask.sharpen ?? 0} onChange={(e) => patchMask({ sharpen: Number(e.target.value) })} className="w-full studio-slider" />
+                        </label>
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Smooth · {mask.smooth ?? 0}px
+                          <input aria-label="Mask Smooth" type="range" min={0} max={40} step={1} value={mask.smooth ?? 0} onChange={(e) => patchMask({ smooth: Number(e.target.value) })} className="w-full studio-slider" />
+                        </label>
+                      </div>
+                      <p className="text-[9px] leading-relaxed text-[#788395]">
+                        Mesh-only PolyGroup / Face Set, topology, backface, UV polygon-fill and Color-ID selection require per-face mesh metadata. Image-derived generators are raster approximations, not geometry-aware sculpt masks.
+                      </p>
                     </div>
                   )}
                 </>
