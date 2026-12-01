@@ -22,7 +22,7 @@ export const OfxPluginsPanel: React.FC = () => {
   const scan = async () => {
     const bridge = window.kinetixDesktop?.scanOpenFxPlugins;
     if (!bridge || loading) {
-      if (!bridge) setError('Native OFX scanning is available in the installed Windows desktop build only.');
+      if (!bridge) setError('Native OFX scanning is available in a desktop build that includes the native OFX helper.');
       return;
     }
     setLoading(true);
