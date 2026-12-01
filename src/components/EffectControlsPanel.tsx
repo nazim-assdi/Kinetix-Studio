@@ -1891,6 +1891,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                 <button type="button" onClick={removeNode} disabled={graph.nodes.length <= 1} className="rounded border border-[#704550] px-2 py-1 text-[9px] text-[#F0C4CE] disabled:opacity-40">Delete</button>
                               </div>
                               <div className="grid grid-cols-2 gap-2">
+                              <label className="col-span-2 flex items-center gap-2 text-[9px] text-[#BFD8F8]">
+                                <input type="checkbox" checked={active.enabled} onChange={(event) => updateNode({ enabled: event.target.checked })} />
+                                Enable selected vector node
+                              </label>
                               <label className="block text-[9px] text-[#9BA1AD]">Vector Shape
                                 <select value={active.primitive} onChange={(event) => {
                                   const primitive = event.target.value as typeof active.primitive;
@@ -1914,6 +1918,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               <label className="block text-[9px] text-[#9BA1AD]">Feather · {active.feather.toFixed(3)}
                                 <input type="range" min="0" max="0.15" step="0.001" value={active.feather} onChange={(event) => updateNode({ feather: Number(event.target.value) })} className="w-full studio-slider" />
                               </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Rotation · {Math.round(active.rotation)}°
+                                <input type="range" min="-180" max="180" step="1" value={active.rotation} onChange={(event) => updateNode({ rotation: Number(event.target.value) })} className="w-full studio-slider" />
+                              </label>
+                              {active.primitive === 'noise' && (
+                                <label className="block text-[9px] text-[#9BA1AD]">Noise Scale · {(active.noiseScale ?? 8).toFixed(1)}
+                                  <input type="range" min="0.1" max="64" step="0.1" value={active.noiseScale ?? 8} onChange={(event) => updateNode({ noiseScale: Number(event.target.value) })} className="w-full studio-slider" />
+                                </label>
+                              )}
                               <label className="block text-[9px] text-[#9BA1AD]">Strength · {Math.round(active.strength * 100)}%
                                 <input type="range" min="0" max="1" step="0.01" value={active.strength} onChange={(event) => updateNode({ strength: Number(event.target.value) })} className="w-full studio-slider" />
                               </label>
