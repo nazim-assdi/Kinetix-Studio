@@ -16,6 +16,7 @@ let localServer: Server | null = null;
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
+let lastChosenOfxDirectories: string[] = [];
 
 const RENDER_QUALITY = {
   compact: { preset: 'slow', crf: 22, audioBitrate: '160k' },
@@ -294,6 +295,7 @@ ipcMain.handle('kinetix:scan-ofx-plugins', async () => {
     return { cancelled: true, plugins: [], warning: '' };
   }
 
+  lastChosenOfxDirectories = [...selected.filePaths];
   const helperName = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
   const helperPath = app.isPackaged
     ? path.join(process.resourcesPath, 'ofx', helperName)
@@ -335,6 +337,91 @@ ipcMain.handle('kinetix:scan-ofx-plugins', async () => {
   } finally {
     try { await sendOfxHelperRequest(child, { id: 'shutdown', method: 'host.shutdown' }); } catch { /* Helper may already have exited. */ }
     child.kill();
+  }
+});
+
+
+
+ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
+  identifier: string;
+  width: number;
+  height: number;
+  fps: number;
+  timeSeconds: number;
+  pixelAspect?: number;
+  rgba: ArrayBuffer | Uint8Array;
+}) => {
+  if (!lastChosenOfxDirectories.length) {
+    throw new Error('Choose and scan an OpenFX plug-in folder before rendering an effect.');
+  }
+  if (!args || typeof args.identifier !== 'string' || args.identifier.length < 3 || args.identifier.length > 128) {
+    throw new Error('The selected OpenFX identifier is invalid.');
+  }
+  const width = Math.trunc(args.width);
+  const height = Math.trunc(args.height);
+  if (!Number.isInteger(width) || !Number.isInteger(height) ||
+      width < 1 || height < 1 || width > 4096 || height > 4096 ||
+      width * height > 16_777_216) {
+    throw new Error('OpenFX RGBA8 render dimensions are outside the supported range.');
+  }
+  if (!Number.isFinite(args.fps) || args.fps < 1 || args.fps > 120 ||
+      !Number.isFinite(args.timeSeconds) || args.timeSeconds < 0 ||
+      (args.pixelAspect !== undefined && (!Number.isFinite(args.pixelAspect) || args.pixelAspect < 0.25 || args.pixelAspect > 4))) {
+    throw new Error('OpenFX render time, frame rate or pixel aspect ratio is invalid.');
+  }
+  const expectedBytes = width * height * 4;
+  const frameBytes = args.rgba instanceof ArrayBuffer
+    ? Buffer.from(args.rgba)
+    : ArrayBuffer.isView(args.rgba)
+      ? Buffer.from(args.rgba.buffer, args.rgba.byteOffset, args.rgba.byteLength)
+      : null;
+  if (!frameBytes || frameBytes.byteLength !== expectedBytes) {
+    throw new Error('The OpenFX input frame must contain exactly width × height × 4 RGBA8 bytes.');
+  }
+
+  const helperName = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
+  const helperPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'ofx', helperName)
+    : path.resolve(process.cwd(), 'native', 'ofx-host', 'build', 'bin', helperName);
+  await access(helperPath);
+  const tempRoot = app.getPath('temp');
+  const inputPath = path.join(tempRoot, 'kinetix-ofx-input-' + randomUUID() + '.rgba');
+  const outputPath = path.join(tempRoot, 'kinetix-ofx-output-' + randomUUID() + '.rgba');
+  await writeFile(inputPath, frameBytes);
+
+  const child = spawn(helperPath, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr?.on('data', (chunk: Buffer | string) => {
+    stderr = (stderr + String(chunk)).slice(-8_000);
+  });
+  try {
+    await sendOfxHelperRequest(child, { id: 'render-handshake', method: 'host.handshake' });
+    await sendOfxHelperRequest(child, {
+      id: 'render-frame',
+      method: 'plugin.render',
+      directories: lastChosenOfxDirectories,
+      identifier: args.identifier,
+      inputPath,
+      outputPath,
+      width,
+      height,
+      fps: args.fps,
+      timeSeconds: args.timeSeconds,
+      pixelAspect: args.pixelAspect ?? 1,
+    });
+    const rendered = await readFile(outputPath);
+    if (rendered.byteLength !== expectedBytes) {
+      throw new Error('The native OFX helper returned an output frame with an unexpected byte length. ' + stderr);
+    }
+    const rgba = Uint8Array.from(rendered).buffer;
+    return { width, height, format: 'RGBA8' as const, rgba };
+  } finally {
+    try { await sendOfxHelperRequest(child, { id: 'render-shutdown', method: 'host.shutdown' }); } catch { /* Process may have failed during render. */ }
+    child.kill();
+    await Promise.all([
+      unlink(inputPath).catch(() => undefined),
+      unlink(outputPath).catch(() => undefined),
+    ]);
   }
 });
 
