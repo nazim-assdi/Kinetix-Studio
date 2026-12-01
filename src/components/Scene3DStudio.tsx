@@ -873,6 +873,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   }, [simulationRunning]);
 
   useEffect(() => {
+    if (isOpen) return;
+    simulationRunningRef.current = false;
+    setSimulationRunning(false);
+  }, [isOpen]);
+
+  useEffect(() => {
     simulationMaskInfluenceRef.current = simulationMaskInfluence;
   }, [simulationMaskInfluence]);
 
@@ -1004,8 +1010,22 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const deleteSelected = useCallback(() => {
     const object = selectedRef.current;
     if (!object || !sceneRef.current) return;
+    const contains = (root: THREE.Object3D, candidate: THREE.Object3D) => {
+      let current: THREE.Object3D | null = candidate;
+      while (current) {
+        if (current === root) return true;
+        current = current.parent;
+      }
+      return false;
+    };
+    particleVisualsRef.current = particleVisualsRef.current.filter((system) => !contains(object, system.group));
+    volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => !contains(object, system.group));
     object.parent?.remove(object);
     disposeObject(object);
+    if (!particleVisualsRef.current.length && !volumeVisualsRef.current.length) {
+      simulationRunningRef.current = false;
+      setSimulationRunning(false);
+    }
     selectObject(null);
     setStatus('Object deleted');
   }, [selectObject]);
@@ -1558,13 +1578,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   };
 
   const removeFieldLayer = (id: string) => {
-    setFieldStack((current) => {
-      const layers = current.layers.filter((layer) => layer.id !== id);
-      const updated = { ...current, layers };
-      fieldStackRef.current = updated;
-      setActiveFieldId(layers[0]?.id ?? '');
-      return updated;
-    });
+    const layers = fieldStackRef.current.layers.filter((layer) => layer.id !== id);
+    const updated = { ...fieldStackRef.current, layers };
+    fieldStackRef.current = updated;
+    setFieldStack(updated);
+    setActiveFieldId(layers[0]?.id ?? '');
   };
 
   const moveFieldLayer = (id: string, direction: -1 | 1) => {
@@ -1583,12 +1601,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const duplicateFieldLayer = (id: string) => {
     const source = fieldStackRef.current.layers.find((layer) => layer.id === id);
     if (!source) return;
-    const duplicate = { ...source, ...createFieldLayer(source.shape, fieldStackRef.current.layers.length + 1), ...source, id: createFieldLayer(source.shape).id, name: source.name + ' Copy' };
-    setFieldStack((current) => {
-      const updated = { ...current, layers: [...current.layers, duplicate] };
-      fieldStackRef.current = updated;
-      return updated;
-    });
+    const identity = createFieldLayer(source.shape, fieldStackRef.current.layers.length + 1);
+    const duplicate: FieldLayer = { ...source, id: identity.id, name: source.name + ' Copy' };
+    const updated = { ...fieldStackRef.current, layers: [...fieldStackRef.current.layers, duplicate] };
+    fieldStackRef.current = updated;
+    setFieldStack(updated);
     setActiveFieldId(duplicate.id);
   };
 
