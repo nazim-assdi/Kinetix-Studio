@@ -1892,7 +1892,17 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               </div>
                               <div className="grid grid-cols-2 gap-2">
                               <label className="block text-[9px] text-[#9BA1AD]">Vector Shape
-                                <select value={active.primitive} onChange={(event) => updateNode({ primitive: event.target.value as typeof active.primitive })} className="mt-1 w-full rounded border border-[#303B4C] bg-[#101722] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
+                                <select value={active.primitive} onChange={(event) => {
+                                  const primitive = event.target.value as typeof active.primitive;
+                                  const [cx, cy] = active.center;
+                                  const [hx, hy] = [Math.abs(active.size[0]) / 2, Math.abs(active.size[1]) / 2];
+                                  const points = primitive === 'polygon'
+                                    ? [[cx-hx,cy-hy],[cx+hx,cy-hy],[cx+hx,cy+hy],[cx-hx,cy+hy]] as Array<[number,number]>
+                                    : primitive === 'stroke'
+                                      ? [[cx-hx,cy],[cx+hx,cy]] as Array<[number,number]>
+                                      : active.points;
+                                  updateNode({ primitive, points });
+                                }} className="mt-1 w-full rounded border border-[#303B4C] bg-[#101722] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
                                   <option value="rectangle">Rectangle</option><option value="rounded-rectangle">Rounded Rectangle</option><option value="ellipse">Ellipse</option><option value="polygon">Polygon Path</option><option value="stroke">Vector Stroke</option><option value="linear">Linear Field</option><option value="radial">Radial Field</option><option value="noise">Vector Noise</option>
                                 </select>
                               </label>
@@ -1920,6 +1930,23 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                 <input type="range" min="0.01" max="1.5" step="0.01" value={active.size[1]} onChange={(event) => updateNode({ size: [active.size[0], Number(event.target.value)] })} className="w-full studio-slider" />
                               </label>
                               </div>
+                              {(active.primitive === 'polygon' || active.primitive === 'stroke') && (active.points ?? []).map((point, pointIndex) => (
+                                <div key={pointIndex} className="grid grid-cols-[28px_1fr_1fr] items-center gap-2">
+                                  <span className="text-[9px] text-[#A7B8CE]">P{pointIndex + 1}</span>
+                                  <label className="text-[9px] text-[#9BA1AD]">X {point[0].toFixed(2)}
+                                    <input type="range" min="0" max="1" step="0.005" value={point[0]} onChange={(event) => updateNode({ points: (active.points ?? []).map((item, index) => index === pointIndex ? [Number(event.target.value), item[1]] as [number,number] : item) })} className="w-full studio-slider" />
+                                  </label>
+                                  <label className="text-[9px] text-[#9BA1AD]">Y {point[1].toFixed(2)}
+                                    <input type="range" min="0" max="1" step="0.005" value={point[1]} onChange={(event) => updateNode({ points: (active.points ?? []).map((item, index) => index === pointIndex ? [item[0], Number(event.target.value)] as [number,number] : item) })} className="w-full studio-slider" />
+                                  </label>
+                                </div>
+                              ))}
+                              {(active.primitive === 'polygon' || active.primitive === 'stroke') && (
+                                <div className="flex gap-1">
+                                  <button type="button" onClick={() => updateNode({ points: [...(active.points ?? []), active.center] })} className="rounded border border-[#466B92] px-2 py-1 text-[9px] text-[#C7E0FF]">Add Point</button>
+                                  <button type="button" disabled={(active.points?.length ?? 0) <= (active.primitive === 'polygon' ? 3 : 2)} onClick={() => updateNode({ points: (active.points ?? []).slice(0, -1) })} className="rounded border border-[#704550] px-2 py-1 text-[9px] text-[#F0C4CE] disabled:opacity-40">Remove Point</button>
+                                </div>
+                              )}
                             </div>
                           );
                         })()}
