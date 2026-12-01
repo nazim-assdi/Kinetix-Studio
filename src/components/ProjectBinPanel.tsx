@@ -732,6 +732,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     <div className="text-[10px] text-[#8D95A5] font-mono-tabular">
                       {asset.kind} · {asset.duration.toFixed(1)}s
                     </div>
+                    {asset.sourceLicense && (
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] leading-relaxed">
+                        <span className="text-[#8DDAC6]">{asset.sourceLicense}</span>
+                        {asset.attribution && <span className="text-[#9BA1AD]">{asset.attribution}</span>}
+                        {asset.sourceLicenseUrl && (
+                          <a href={asset.sourceLicenseUrl} target="_blank" rel="noreferrer"
+                            onClick={(event) => event.stopPropagation()}
+                            className="text-[#93C5FD] underline underline-offset-2">Licence details</a>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <button
