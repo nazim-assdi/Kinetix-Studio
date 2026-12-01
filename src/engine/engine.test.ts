@@ -539,7 +539,7 @@ test('mask geometry, feather and opacity can be keyframed, edited and evaluated 
     opacity: 100,
     points: [{ x: -20, y: -10 }, { x: 20, y: -10 }, { x: 0, y: 20 }],
     strokeWidth: 18,
-    generator: 'noise',
+    generator: 'noise' as const,
     generatorAmount: 45,
     grow: 2,
     sharpen: 12,
