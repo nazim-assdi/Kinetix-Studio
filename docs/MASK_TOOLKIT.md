@@ -31,17 +31,18 @@ The Field Stack is a native Kinetix evaluator with a Cinema 4D-style ordered lay
 - Editable field transforms, strength, offset, contrast, falloff, noise scale, and ordered Replace/Add/Subtract/Multiply/Maximum/Minimum blending.
 - Attribute sampling supports mesh normal/color/UV data, particle age/lifetime/speed, and volume density/normalized voxel coordinates.
 - Apply the same stack to selected mesh vertices, live particle attributes, or a 3D voxel volume mask.
+- Import/export validated `.kfield.json` Field Stack presets. The active stack is also embedded as GLB scene metadata and restored when a compatible GLB is reopened.
 - Particle systems have seeded emission, age/lifetime recycling, gravity, turbulence and mask-driven velocity damping.
-- Volume grids carry density and mask buffers and run a buoyant/diffusive/decaying voxel smoke preview; Field Stack updates per-voxel mask weights while it evolves.
-- Simulation controls can pause/resume both particle and voxel systems. Red-tinted preview indicates higher mask weight.
+- Volume grids carry density and mask buffers and run a buoyant/diffusive/decaying voxel smoke preview; mask weights protect voxels from density evolution, and Field Stack can recompute those weights while it evolves.
+- Simulation controls can pause/resume both particle and voxel systems. Red-tinted preview indicates higher mask weight. Deleting a system cleans up its simulation buffers and scene objects.
 
 ## Important scope notes
 
 - 2D procedural generators operate on raster pixels (luminance, alpha, gradients or deterministic fields). They are image-based effects, not mesh topology or geometry bakes.
 - 3D ambient occlusion now uses BVH hemisphere visibility samples. It is a sampled screen-independent geometric AO mask; sample count and ray distance trade quality for compute time, and convex surfaces can correctly return little occlusion.
 - Polygon groups/face sets use mesh geometry group metadata. Color-ID needs imported/baked vertex colors. Bitmap masks need UV coordinates.
-- The volume system is a native voxel-grid smoke/density simulation with mask attributes, not a full Houdini/EmberGen pyro solver or GPU ray-marched volume renderer.
-- The Field Stack is Kinetix-native and Cinema 4D-style; it does not load or save proprietary `.c4d` Field Layer assets or Cinema 4D plugin binaries.
+- The volume system is a native CPU voxel-grid smoke/density simulation with mask attributes, not a full Houdini/EmberGen pyro solver, FLIP fluid solver, or GPU ray-marched volume renderer.
+- The Field Stack is a Kinetix-native, Cinema 4D-style layered field evaluator with JSON preset persistence; it does not load or save proprietary `.c4d` Field Layer assets or Cinema 4D plugin binaries.
 - The mask engine is native Kinetix functionality and does not imply compatibility with proprietary third-party mask formats or plug-ins.
 
 ## Verification
