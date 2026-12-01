@@ -356,7 +356,7 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
         mesh.positions.length < 9 || mesh.positions.length % 3 !== 0 ||
         mesh.positions.length > 6_000_000 || mesh.indices.length < 3 || mesh.indices.length % 3 !== 0 ||
         mesh.positions.some((item) => typeof item !== 'number' || !Number.isFinite(item)) ||
-        mesh.indices.some((item) => !Number.isSafeInteger(item) || item < 0 || item >= mesh.positions!.length / 3)) {
+        mesh.indices.some((item) => !Number.isSafeInteger(item) || item < 0 || item >= (mesh.positions as unknown[]).length / 3)) {
       throw new Error('Cinema 4D mesh ' + index + ' contains invalid or oversized geometry.');
     }
     totalVertices += mesh.positions.length / 3;
