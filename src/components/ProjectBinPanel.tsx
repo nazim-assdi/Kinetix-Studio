@@ -1197,6 +1197,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <PersonMattePanel
             selectedClip={selectedClip}
             sourceUrl={trackerSourceUrl}
+            playheadTime={playheadTime}
             fps={fps}
             onApply={onApplyPersonMatte}
           />
