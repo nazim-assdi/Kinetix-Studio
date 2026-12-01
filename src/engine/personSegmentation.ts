@@ -41,6 +41,10 @@ export interface PersonMatteFrameSink {
 export interface SegmentVideoOptions {
   fps: number;
   durationSeconds?: number;
+  /** Absolute source-media time at the start of the selected timeline clip. */
+  sourceStartSeconds?: number;
+  /** Positive constant source playback rate. Reverse and speed ramps are not supported. */
+  sourceRate?: number;
   lowThreshold?: number;
   highThreshold?: number;
   invert?: boolean;
@@ -211,28 +215,46 @@ export async function segmentVideoToPersonMattes(
   provider: PersonSegmentationProvider,
   sink: PersonMatteFrameSink,
   options: SegmentVideoOptions
-): Promise<{ frameCount: number; fps: number; durationSeconds: number; width: number; height: number }> {
+): Promise<{ frameCount: number; fps: number; durationSeconds: number; width: number; height: number; matteWidth: number; matteHeight: number }> {
   const fps = Math.round(options.fps);
   const durationSeconds = options.durationSeconds ?? video.duration;
+  const sourceStartSeconds = options.sourceStartSeconds ?? 0;
+  const sourceRate = options.sourceRate ?? 1;
   if (!Number.isFinite(fps) || fps < 1 || fps > 60) throw new Error('Choose a segmentation frame rate between 1 and 60 FPS.');
-  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || !Number.isFinite(video.duration) || durationSeconds > video.duration) {
-    throw new Error('The segmentation duration is outside the source video duration.');
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0 || !Number.isFinite(video.duration)) {
+    throw new Error('The segmentation duration is invalid.');
+  }
+  if (!Number.isFinite(sourceStartSeconds) || sourceStartSeconds < 0 ||
+      !Number.isFinite(sourceRate) || sourceRate <= 0 || sourceRate > 4) {
+    throw new Error('Choose a valid positive source start time and constant playback rate.');
+  }
+  const finalSourceTime = sourceStartSeconds + Math.max(0, durationSeconds - 1 / fps) * sourceRate;
+  if (sourceStartSeconds >= video.duration || finalSourceTime >= video.duration + 0.001) {
+    throw new Error('The selected clip extends beyond the available source video frames.');
   }
   if (video.videoWidth < 1 || video.videoHeight < 1) throw new Error('The source video has no decoded dimensions.');
   const frameCount = Math.ceil(durationSeconds * fps - 1e-9);
   if (frameCount > 30_000) throw new Error('This segmentation pass exceeds 30,000 frames. Split the source into shorter sections.');
   const low = options.lowThreshold ?? 0.35;
   const high = options.highThreshold ?? 0.65;
+  let matteWidth = 0;
+  let matteHeight = 0;
 
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
     throwIfAborted(options.signal);
-    const timeSeconds = frameIndex / fps;
+    const timeSeconds = sourceStartSeconds + (frameIndex / fps) * sourceRate;
     const timestampMs = Math.round(timeSeconds * 1000);
     await seekVideoFrame(video, timeSeconds, options.signal);
     const result = await provider.segmentVideoFrame(video, timestampMs);
     if (result.timestampMs !== timestampMs || result.width < 1 || result.height < 1 ||
         result.confidence.length !== result.width * result.height) {
       throw new Error('The segmentation provider returned an invalid frame or timestamp.');
+    }
+    if (frameIndex === 0) {
+      matteWidth = result.width;
+      matteHeight = result.height;
+    } else if (result.width !== matteWidth || result.height !== matteHeight) {
+      throw new Error('The segmentation model changed matte dimensions mid-sequence.');
     }
     await sink.writeFrame({
       frameIndex,
@@ -244,5 +266,5 @@ export async function segmentVideoToPersonMattes(
     options.onProgress?.(frameIndex + 1, frameCount, timestampMs);
   }
 
-  return { frameCount, fps, durationSeconds, width: video.videoWidth, height: video.videoHeight };
+  return { frameCount, fps, durationSeconds, width: video.videoWidth, height: video.videoHeight, matteWidth, matteHeight };
 }
