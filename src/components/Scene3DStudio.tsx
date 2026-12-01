@@ -481,6 +481,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const pyroSolverRef = useRef<'eulerian' | 'flip'>('eulerian');
   const [flipRatio, setFlipRatioState] = useState(0.92);
   const flipRatioRef = useRef(0.92);
+  const [flipParticleCapacity, setFlipParticleCapacity] = useState(2048);
+  const flipParticleCapacityRef = useRef(2048);
   const [sculptMode, setSculptMode] = useState(false);
   const [sculptBrushMode, setSculptBrushMode] = useState<SculptBrushMode>('inflate');
   const [sculptRadius, setSculptRadius] = useState(0.35);
@@ -1784,7 +1786,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       disposeVolumeRaymarchVisual(oldRaymarch);
       system.grid = restored;
       if (system.solver === 'flip') {
-        system.flip = createFlipParticleState(restored, 4096, flipRatioRef.current);
+        system.flip = createFlipParticleState(restored, flipParticleCapacityRef.current, flipRatioRef.current);
       }
       const extent = Math.max(
         (restored.dimensions[0] - 1) * restored.voxelSize[0],
@@ -2258,7 +2260,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     group.add(raymarch.mesh);
     scene.add(group);
     const solver = pyroSolverRef.current;
-    const flip = solver === 'flip' ? createFlipParticleState(grid, 4096, flipRatioRef.current) : null;
+    const flip = solver === 'flip' ? createFlipParticleState(grid, flipParticleCapacityRef.current, flipRatioRef.current) : null;
     const visual: VolumeSystemVisual = {
       group, raymarch, grid, gpu: null, gpuBusy: false, gpuFailed: false, solver, flip,
     };
@@ -2302,7 +2304,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     system.gpu = null;
     system.gpuFailed = false;
     system.solver = solver;
-    system.flip = solver === 'flip' ? createFlipParticleState(system.grid, 4096, flipRatioRef.current) : null;
+    system.flip = solver === 'flip' ? createFlipParticleState(system.grid, flipParticleCapacityRef.current, flipRatioRef.current) : null;
     if (solver === 'eulerian' && isVolumeGpuComputeAvailable()) {
       setStatus('Switching to Eulerian solver · preparing WebGPU compute…');
       try {
@@ -2667,6 +2669,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 setFlipRatioState(value);
                 volumeVisualsRef.current.forEach((system) => { if (system.flip) system.flip.flipRatio = value; });
               }} className="w-16 accent-[#A99BEA]" />
+            </label>
+            <label className="flex items-center gap-1 text-[9px] text-[#DAD5F3]">Particles {flipParticleCapacity.toLocaleString()}
+              <input aria-label="FLIP particle capacity" type="range" min="512" max="8192" step="256" value={flipParticleCapacity} onChange={(event) => {
+                const value = Math.round(Number(event.target.value));
+                flipParticleCapacityRef.current = value;
+                setFlipParticleCapacity(value);
+              }} className="w-20 accent-[#A99BEA]" />
             </label>
             <button type="button" onClick={() => void applyVolumeSolverToSelected()} className="rounded border border-[#5A4D86] bg-[#292440] px-2.5 py-1.5 text-[10px] text-[#E6DFFF] hover:bg-[#383052]">Apply Solver</button>
 
