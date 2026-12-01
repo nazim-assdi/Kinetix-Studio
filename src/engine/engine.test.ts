@@ -2252,3 +2252,35 @@ test('Sparse mask updates can allocate a previously empty brick far from existin
   assert.equal(sparse.getVoxel('mask', 24, 24, 24), 1);
   assert.ok(sparse.getStats().brickCount > 1);
 });
+
+
+test('Sparse Eulerian CPU mask blending matches the dense reference for partial mask weights', () => {
+  const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  for (const channel of [dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence]) channel.fill(0);
+  dense.active.fill(0);
+  const index = (8 * 16 + 8) * 16 + 8;
+  dense.density[index] = 0.42;
+  dense.mask[index] = 0.5;
+  const denseReference = {
+    ...dense,
+    density: dense.density.slice(),
+    temperature: dense.temperature.slice(),
+    fuel: dense.fuel.slice(),
+    flame: dense.flame.slice(),
+    velocityX: dense.velocityX.slice(),
+    velocityY: dense.velocityY.slice(),
+    velocityZ: dense.velocityZ.slice(),
+    pressure: dense.pressure.slice(),
+    divergence: dense.divergence.slice(),
+    active: dense.active.slice(),
+    mask: dense.mask.slice(),
+  };
+  stepPyroVolumeSimulation(denseReference, 1 / 60, {
+    pressureIterations: 4, vorticity: 0, sourceRate: 0, maskInfluence: 1,
+  });
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8, activationThreshold: 1e-7 });
+  const result = stepSparsePyroVolumeSimulation(sparse, 1 / 60, {
+    pressureIterations: 4, vorticity: 0, sourceRate: 0, maskInfluence: 1,
+  });
+  assert.ok(Math.abs(result.getVoxel('density', 8, 8, 8) - denseReference.density[index]) < 1e-5);
+});
