@@ -132,74 +132,121 @@ app.post('/api/transcribe', requireAiAccessKey, rateLimitAiRequests, async (req,
       return;
     }
 
-    const ai = getAiClient(apiKey);
-    const language = (body.language ?? 'auto').trim().slice(0, 48);
-    const languageCodes = language === 'auto' ? undefined : [language];
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.5-transcribe',
-      contents: [{ inlineData: { mimeType, data: audio.toString('base64') } }],
-      // The transcription model returns timestamped word records through the
-      // audio_transcription response part; structured JSON output is not used.
-      config: {
-        audioTranscriptionConfig: {
-          wordTimestamp: true,
-          ...(languageCodes ? { languageCodes } : {}),
+    const requestedLanguage = (body.language ?? 'auto').trim().slice(0, 48);
+    const generationConfig = {
+      transcription_config: {
+        ...(requestedLanguage === 'auto' ? { language_codes: [] } : { language_codes: [requestedLanguage] }),
+        mode: {
+          type: 'verbatim',
+          timestamp_granularities: ['word'],
         },
-      } as never,
+      },
+    };
+    const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'Api-Revision': '2026-05-20',
+      },
+      body: JSON.stringify({
+        model: 'models/gemini-3.5-transcribe',
+        input: [{
+          type: 'audio',
+          data: audio.toString('base64'),
+          mime_type: mimeType,
+        }],
+        generation_config: generationConfig,
+      }),
+      signal: AbortSignal.timeout(120000),
     });
 
-    const parts = response.candidates?.[0]?.content?.parts ?? [];
-    const words: Array<{ word?: string; startOffset?: unknown; endOffset?: unknown }> = [];
-    for (const part of parts as unknown as Array<{ audioTranscription?: { words?: Array<{ word?: string; startOffset?: unknown; endOffset?: unknown }> } }>) {
-      words.push(...(part.audioTranscription?.words ?? []));
-    }
-    const toSeconds = (value: unknown): number => {
-      if (typeof value === 'number') return value;
-      if (typeof value === 'string') {
-        const parsed = Number(value.replace(/s$/, ''));
-        return Number.isFinite(parsed) ? parsed : NaN;
-      }
-      if (value && typeof value === 'object') {
-        const duration = value as { seconds?: number | string; nanos?: number };
-        const seconds = Number(duration.seconds ?? 0);
-        const nanos = Number(duration.nanos ?? 0);
-        return Number.isFinite(seconds) && Number.isFinite(nanos) ? seconds + nanos / 1e9 : NaN;
-      }
-      return NaN;
+    const payload = await upstream.json() as {
+      status?: string;
+      error?: { message?: string; code?: number; status?: string };
+      steps?: Array<{
+        content?: Array<{
+          annotations?: Array<{
+            type?: string;
+            text?: string;
+            speaker?: string;
+            start_offset?: string | number;
+            end_offset?: string | number;
+          }>;
+        }>;
+      }>;
     };
-    const timedWords = words.map((word) => ({
-      text: String(word.word ?? '').trim(),
-      start: toSeconds(word.startOffset),
-      end: toSeconds(word.endOffset),
-    })).filter((word) => word.text && Number.isFinite(word.start) && Number.isFinite(word.end) && word.start >= 0 && word.end > word.start)
-      .sort((a, b) => a.start - b.start);
+    if (!upstream.ok) {
+      const message = payload.error?.message ?? 'Gemini transcription request failed.';
+      console.error('Gemini transcription API error:', { status: upstream.status, code: payload.error?.code, message });
+      if (upstream.status === 401 || upstream.status === 403) {
+        res.status(502).json({ error: 'Gemini rejected the API key. Check the key in AI settings.' });
+        return;
+      }
+      if (upstream.status === 429) {
+        res.status(429).json({ error: 'Gemini rate limit reached. Wait briefly and try again.' });
+        return;
+      }
+      res.status(502).json({ error: 'Gemini transcription failed: ' + message.slice(0, 300) });
+      return;
+    }
+    if (payload.status && payload.status !== 'completed') {
+      res.status(502).json({ error: 'Gemini transcription did not complete successfully (' + payload.status + ').' });
+      return;
+    }
 
-    if (!timedWords.length) {
+    const toSeconds = (value: string | number | undefined): number => {
+      if (typeof value === 'number') return value;
+      if (typeof value !== 'string') return NaN;
+      const match = value.trim().match(/^(-?\d+(?:\.\d+)?)(?:s)?$/i);
+      return match ? Number(match[1]) : NaN;
+    };
+    const words = (payload.steps ?? []).flatMap((step) =>
+      (step.content ?? []).flatMap((content) =>
+        (content.annotations ?? [])
+          .filter((annotation) => annotation.type === 'word_info')
+          .map((annotation) => ({
+            text: String(annotation.text ?? '').trim(),
+            start: toSeconds(annotation.start_offset),
+            end: toSeconds(annotation.end_offset),
+            speaker: annotation.speaker,
+          }))
+      )
+    ).filter((word) =>
+      word.text.length > 0 &&
+      Number.isFinite(word.start) &&
+      Number.isFinite(word.end) &&
+      word.start >= 0 &&
+      word.end > word.start
+    ).sort((a, b) => a.start - b.start);
+
+    if (!words.length) {
       res.status(502).json({
-        error: 'Gemini returned a transcript without word timestamps. No guessed timing was inserted; try another audio format or shorter clip.',
+        error: 'Gemini returned no word-level timestamp annotations. No guessed timing was inserted; try another audio format or a shorter clip.',
       });
       return;
     }
 
-    // Group real word timestamps into readable caption cues. Sentence-ending
-    // punctuation and a 4.2-second ceiling avoid overlong subtitle cards.
-    const cues: Array<{ id: string; start: number; end: number; text: string }> = [];
-    let group: typeof timedWords = [];
+    const cues: Array<{ id: string; start: number; end: number; text: string; speaker?: string }> = [];
+    let group: typeof words = [];
     const flush = () => {
       if (!group.length) return;
+      const speakers = [...new Set(group.map((word) => word.speaker).filter(Boolean))];
       cues.push({
         id: 'ai_caption_' + Date.now() + '_' + cues.length,
         start: Math.max(0, group[0].start),
         end: group[group.length - 1].end,
         text: group.map((word) => word.text).join(' ').replace(/\s+([,.!?;:])/g, '$1'),
+        ...(speakers.length === 1 ? { speaker: speakers[0] } : {}),
       });
       group = [];
     };
-    for (const word of timedWords) {
+    for (const word of words) {
       const previous = group[group.length - 1];
       const gap = previous ? word.start - previous.end : 0;
       const sentenceEnded = previous ? /[.!?]["')\]]?$/.test(previous.text) : false;
-      if (group.length && (gap > 0.75 || word.end - group[0].start > 4.2 || (sentenceEnded && group.length >= 3))) flush();
+      const speakerChanged = previous && previous.speaker !== word.speaker;
+      if (group.length && (gap > 0.75 || word.end - group[0].start > 4.2 || speakerChanged || (sentenceEnded && group.length >= 3))) flush();
       group.push(word);
     }
     flush();
@@ -207,22 +254,17 @@ app.post('/api/transcribe', requireAiAccessKey, rateLimitAiRequests, async (req,
     res.json({
       cues,
       model: 'gemini-3.5-transcribe',
-      language: language === 'auto' ? 'auto-detected' : language,
-      timing: 'word-level model timestamps',
+      language: requestedLanguage === 'auto' ? 'auto-detected' : requestedLanguage,
+      timing: 'official word_info annotations',
     });
   } catch (err) {
-    const error = err as { status?: number; message?: string; code?: string };
-    const status = Number(error.status ?? 0);
-    console.error('Audio transcription failed:', { status, code: error.code, message: error.message });
-    if (status === 401 || status === 403) {
-      res.status(502).json({ error: 'Gemini rejected the API key. Check the key in AI settings.' });
+    const error = err as { status?: number; message?: string; code?: string; name?: string };
+    console.error('Audio transcription failed:', { status: error.status, code: error.code, name: error.name, message: error.message });
+    if (error.name === 'TimeoutError') {
+      res.status(504).json({ error: 'Gemini transcription timed out. Try a shorter audio clip.' });
       return;
     }
-    if (status === 429) {
-      res.status(429).json({ error: 'Gemini rate limit reached. Wait briefly and try again.' });
-      return;
-    }
-    res.status(502).json({ error: 'Transcription failed. Check your internet connection, Gemini key access and audio format.' });
+    res.status(502).json({ error: 'Transcription failed. Check your internet connection, Gemini API key and audio format.' });
   }
 });
 app.get('/api/free-assets', rateLimitAiRequests, async (req, res) => {
