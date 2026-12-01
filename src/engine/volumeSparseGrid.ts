@@ -304,8 +304,6 @@ export function stepSparsePyroVolumeSimulation(
   const [nx, ny, nz] = grid.dimensions;
   const dtTotal = sparseClamp(deltaSeconds, 0, 0.06);
   if (dtTotal <= 0) return grid;
-  const candidates = sparseCandidateBricks(grid);
-  if (!candidates.length) return grid;
   const dtSteps = dtTotal > 0.032 ? 2 : 1;
   const dt = dtTotal / dtSteps;
   const buoyancy = Math.max(0, options.buoyancy ?? 2.2);
@@ -325,6 +323,7 @@ export function stepSparsePyroVolumeSimulation(
   let current = grid;
 
   for (let substep = 0; substep < dtSteps; substep++) {
+    const candidates = sparseCandidateBricks(current);
     const next = new SparsePyroVolumeGrid(current, {
       brickSize: current.brickSize,
       activationThreshold: current.activationThreshold,
