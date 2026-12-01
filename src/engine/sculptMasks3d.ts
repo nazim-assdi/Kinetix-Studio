@@ -211,7 +211,7 @@ export function applyFaceSetMask(geometry: THREE.BufferGeometry, faceIndex: numb
 export function generateProceduralSculptMask(
   geometry: THREE.BufferGeometry,
   generator: SculptMaskGenerator,
-  options: { threshold?: number; strength?: number; axis?: THREE.Vector3; scale?: number } = {}
+  options: { threshold?: number; strength?: number; axis?: THREE.Vector3; scale?: number; aoSamples?: number } = {}
 ): number {
   const position = geometry.getAttribute('position');
   if (!position || position.count === 0) return 0;
@@ -227,6 +227,18 @@ export function generateProceduralSculptMask(
   const averageNormal = new THREE.Vector3();
   const normal = new THREE.Vector3();
   const vertex = new THREE.Vector3();
+  const aoSamples = Math.max(4, Math.min(48, Math.round(options.aoSamples ?? 16)));
+  const geometryWithBvh = geometry as GeometryWithBVH;
+  const aoBvh = generator === 'ambient-occlusion'
+    ? (geometryWithBvh.boundsTree ?? new MeshBVH(geometry))
+    : null;
+  if (aoBvh) geometryWithBvh.boundsTree = aoBvh;
+  const aoReference = new THREE.Vector3();
+  const aoTangent = new THREE.Vector3();
+  const aoBitangent = new THREE.Vector3();
+  const aoOrigin = new THREE.Vector3();
+  const aoDirection = new THREE.Vector3();
+  const aoRay = new THREE.Ray();
   let touched = 0;
 
   for (let index = 0; index < position.count; index++) {
@@ -272,8 +284,32 @@ export function generateProceduralSculptMask(
       if (generator === 'curvature') value = curvature;
       else if (generator === 'cavity') value = curvature;
       else if (generator === 'ambient-occlusion') {
-        // Fast geometry-only AO approximation: concavity + downward-facing bias, not a ray-traced AO bake.
-        value = THREE.MathUtils.clamp(curvature * 0.72 + Math.max(0, -normal.dot(axis)) * 0.28, 0, 1);
+        // Cosine-weighted hemisphere rays against the mesh BVH produce a real per-vertex occlusion mask.
+        if (aoBvh) {
+          aoReference.set(Math.abs(normal.y) < 0.9 ? 0 : 1, Math.abs(normal.y) < 0.9 ? 1 : 0, 0);
+          aoTangent.crossVectors(aoReference, normal).normalize();
+          aoBitangent.crossVectors(normal, aoTangent).normalize();
+          aoOrigin.copy(vertex.fromBufferAttribute(position, index)).addScaledVector(normal, Math.max(0.0005, scale * 0.0002));
+          let occlusion = 0;
+          for (let sample = 0; sample < aoSamples; sample++) {
+            const cosine = Math.sqrt((sample + 0.5) / aoSamples);
+            const sine = Math.sqrt(Math.max(0, 1 - cosine * cosine));
+            const angle = sample * 2.399963229728653;
+            aoDirection.copy(normal).multiplyScalar(cosine)
+              .addScaledVector(aoTangent, Math.cos(angle) * sine)
+              .addScaledVector(aoBitangent, Math.sin(angle) * sine)
+              .normalize();
+            aoRay.origin.copy(aoOrigin);
+            aoRay.direction.copy(aoDirection);
+            const hit = aoBvh.raycastFirst(aoRay, THREE.DoubleSide);
+            if (hit && hit.distance > 0 && hit.distance < scale) {
+              occlusion += 1 - hit.distance / scale;
+            }
+          }
+          value = THREE.MathUtils.clamp((occlusion / aoSamples) * 1.65, 0, 1);
+        } else {
+          value = curvature;
+        }
       }
     }
     value = value >= threshold ? 1 : value;
