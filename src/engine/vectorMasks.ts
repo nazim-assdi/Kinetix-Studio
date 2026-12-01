@@ -144,7 +144,7 @@ export function evaluateVectorMaskGraph(graph: VectorMaskGraph, x: number, y: nu
     if (node.operation === 'replace') value += (sampled - value) * amount;
     else if (node.operation === 'union') value = Math.max(value, sampled * amount);
     else if (node.operation === 'add') value = Math.min(1, value + sampled * amount);
-    else if (node.operation === 'subtract') value = Math.min(value, value + (1 - sampled - value) * amount);
+    else if (node.operation === 'subtract') value *= 1 - sampled * amount;
     else if (node.operation === 'intersect') value = Math.min(value, value + (sampled - value) * amount);
     else value *= 1 - amount + sampled * amount;
   }
