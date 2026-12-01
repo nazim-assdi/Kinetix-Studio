@@ -22,6 +22,7 @@ import {
   Diamond,
   ZoomIn,
   ZoomOut,
+  Zap,
 } from 'lucide-react';
 import {
   CompositionSettings,
@@ -53,6 +54,9 @@ import {
   MediaCache,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
+import { createWebGpuRenderExecutor, type WebGpuRenderExecutor } from '../renderer/gpuRenderExecutor';
+import type { GpuRenderNode } from '../renderer/gpuRenderGraph';
+import { resolveSimpleImageGpuPreview } from '../renderer/gpuPreviewEligibility';
 
 function pointInProjectedQuad(
   x: number,
@@ -153,6 +157,8 @@ interface ViewportSlotProps {
   renderScale: number;
   viewportOrbit: ViewportOrbitState;
   previewOverflow: number;
+  gpuPreviewEnabled: boolean;
+  onGpuPreviewStatus: (status: string) => void;
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
@@ -178,17 +184,56 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   renderScale,
   viewportOrbit,
   previewOverflow,
+  gpuPreviewEnabled,
+  onGpuPreviewStatus,
   onPointerDown,
   onPointerMove,
   onPointerUp,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const gpuExecutorRef = useRef<WebGpuRenderExecutor | null>(null);
+  const gpuRenderTokenRef = useRef(0);
   const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
+
+  useEffect(() => {
+    if (angle !== 'active' || !gpuPreviewEnabled) {
+      gpuExecutorRef.current?.destroy();
+      gpuExecutorRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    onGpuPreviewStatus('Requesting WebGPU device…');
+    void createWebGpuRenderExecutor()
+      .then((executor) => {
+        if (cancelled) {
+          executor?.destroy();
+          return;
+        }
+        gpuExecutorRef.current = executor;
+        onGpuPreviewStatus(executor
+          ? 'WebGPU ready · single still-image paused preview'
+          : 'WebGPU unavailable · Canvas2D fallback');
+        onMediaLoaded();
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          gpuExecutorRef.current = null;
+          onGpuPreviewStatus('WebGPU unavailable · ' + (error instanceof Error ? error.message : String(error)));
+          onMediaLoaded();
+        }
+      });
+    return () => {
+      cancelled = true;
+      gpuRenderTokenRef.current += 1;
+      gpuExecutorRef.current?.destroy();
+      gpuExecutorRef.current = null;
+    };
+  }, [angle, gpuPreviewEnabled, onGpuPreviewStatus, onMediaLoaded]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderCompositionFrame({
+    const renderCanvas2D = () => renderCompositionFrame({
       canvas,
       composition,
       tracks,
@@ -209,8 +254,135 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       viewportOrbit,
       previewOverflow: angle === 'active' ? previewOverflow : 0,
     });
+
+    if (angle === 'active' && gpuPreviewEnabled) {
+      const eligibility = resolveSimpleImageGpuPreview(tracks, clips, playheadTime);
+      const unsupportedOverlay =
+        isPlaying ||
+        Boolean(selectedClipId) ||
+        showSafeMargins ||
+        showTransparencyGrid ||
+        showWireframes ||
+        penDraftPoints.length > 0 ||
+        tool !== 'select';
+
+      if (unsupportedOverlay) {
+        onGpuPreviewStatus(isPlaying
+          ? 'GPU preview is paused-frame only · Canvas2D playback active'
+          : 'Guides, selection and drawing tools use Canvas2D · fallback active');
+        renderCanvas2D();
+        return;
+      }
+      if (!eligibility.supported) {
+        onGpuPreviewStatus(eligibility.reason);
+        renderCanvas2D();
+        return;
+      }
+      const executor = gpuExecutorRef.current;
+      const image = mediaCache.images.get(eligibility.clip.src ?? '');
+      if (!executor || !image || !image.complete || image.naturalWidth < 1 || image.naturalHeight < 1) {
+        onGpuPreviewStatus(executor
+          ? 'Waiting for the still image to decode · Canvas2D fallback'
+          : 'Preparing WebGPU device · Canvas2D fallback');
+        renderCanvas2D();
+        return;
+      }
+
+      const stageWidth = composition.width + previewOverflow * 2;
+      const stageHeight = composition.height + previewOverflow * 2;
+      const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
+      const maxBackingPixels = 16_777_216;
+      const safeScale = Math.min(
+        requestedScale,
+        Math.sqrt(maxBackingPixels / Math.max(1, stageWidth * stageHeight)),
+        8192 / Math.max(1, stageWidth),
+        8192 / Math.max(1, stageHeight)
+      );
+      const backingWidth = Math.max(1, Math.round(stageWidth * safeScale));
+      const backingHeight = Math.max(1, Math.round(stageHeight * safeScale));
+      const sourceCanvas = document.createElement('canvas');
+      sourceCanvas.width = backingWidth;
+      sourceCanvas.height = backingHeight;
+      const sourceContext = sourceCanvas.getContext('2d');
+      if (!sourceContext) {
+        onGpuPreviewStatus('Could not create GPU upload surface · Canvas2D fallback');
+        renderCanvas2D();
+        return;
+      }
+      sourceContext.imageSmoothingEnabled = true;
+      sourceContext.imageSmoothingQuality = 'high';
+      sourceContext.setTransform(
+        backingWidth / stageWidth, 0, 0, backingHeight / stageHeight, 0, 0
+      );
+      const sequenceX = previewOverflow;
+      const sequenceY = previewOverflow;
+      sourceContext.fillStyle = composition.backgroundColor || '#090A0D';
+      sourceContext.fillRect(sequenceX, sequenceY, composition.width, composition.height);
+
+      const fitMode = composition.fitMode ?? 'contain';
+      const fitScale = fitMode === 'stretch'
+        ? 1
+        : fitMode === 'cover'
+          ? Math.max(composition.width / image.naturalWidth, composition.height / image.naturalHeight)
+          : Math.min(composition.width / image.naturalWidth, composition.height / image.naturalHeight);
+      const drawWidth = fitMode === 'stretch' ? composition.width : image.naturalWidth * fitScale;
+      const drawHeight = fitMode === 'stretch' ? composition.height : image.naturalHeight * fitScale;
+      const fitX = Math.max(0, Math.min(100, composition.fitPositionX ?? 50)) / 100;
+      const fitY = Math.max(0, Math.min(100, composition.fitPositionY ?? 50)) / 100;
+      const drawX = sequenceX + (composition.width - drawWidth) * fitX;
+      const drawY = sequenceY + (composition.height - drawHeight) * fitY;
+      sourceContext.drawImage(image, drawX, drawY, drawWidth, drawHeight);
+
+      const makeResource = (id: string) => ({
+        id,
+        width: backingWidth,
+        height: backingHeight,
+        format: 'rgba8unorm' as const,
+      });
+      const gpuNodes: GpuRenderNode[] = [
+        { id: 'source', kind: 'source', inputs: [], output: makeResource('source-texture') },
+        {
+          id: 'color-pass',
+          kind: 'effect',
+          inputs: ['source-texture'],
+          output: makeResource('color-texture'),
+          label: 'GPU colour pass',
+          parameters: { opacity: 1, brightness: 0, contrast: 1, saturation: 1 },
+        },
+        { id: 'output', kind: 'output', inputs: ['color-texture'], output: makeResource('final-texture') },
+      ];
+      const token = ++gpuRenderTokenRef.current;
+      onGpuPreviewStatus('WebGPU · rendering paused still-image frame…');
+      void (async () => {
+        let result: Awaited<ReturnType<WebGpuRenderExecutor['render']>> | null = null;
+        try {
+          result = await executor.render(gpuNodes, 'output', new Map([['source-texture', sourceCanvas]]));
+          const frame = await result.readback();
+          if (token !== gpuRenderTokenRef.current) return;
+          canvas.width = frame.width;
+          canvas.height = frame.height;
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('The Program Monitor could not display the GPU readback frame.');
+          context.putImageData(frame, 0, 0);
+          onGpuPreviewStatus('WebGPU active · one still-image 2D pass · Canvas2D fallback for other scenes');
+        } catch (error) {
+          if (token === gpuRenderTokenRef.current) {
+            onGpuPreviewStatus('GPU pass failed · Canvas2D fallback: ' + (error instanceof Error ? error.message : String(error)));
+            renderCanvas2D();
+          }
+        } finally {
+          result?.destroy();
+        }
+      })();
+      return;
+    }
+
+    gpuRenderTokenRef.current += 1;
+    renderCanvas2D();
   }, [
     angle,
+    gpuPreviewEnabled,
+    onGpuPreviewStatus,
     composition,
     tracks,
     clips,
@@ -228,6 +400,8 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     renderScale,
     viewportOrbit,
     previewOverflow,
+    renderScale,
+    onMediaLoaded,
   ]);
 
   return (
@@ -293,6 +467,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }));
   };
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
+  const [gpuPreviewEnabled, setGpuPreviewEnabled] = useState(false);
+  const [gpuPreviewStatus, setGpuPreviewStatus] = useState('');
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
   const previewOverflow = Math.round(Math.min(240, Math.max(80, composition.width * 0.1)));
   const previewRenderScale = previewQuality === 'draft' ? 0.5
@@ -1328,6 +1504,26 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <option value="ultra">Ultra · up to 1.25×</option>
           </select>
 
+          <button
+            type="button"
+            onClick={() => {
+              setGpuPreviewEnabled((enabled) => !enabled);
+              setGpuPreviewStatus(gpuPreviewEnabled ? 'GPU preview disabled · Canvas2D active' : 'Requesting WebGPU device…');
+            }}
+            title="Optional WebGPU preview for one unmodified still-image layer; all unsupported scenes keep Canvas2D"
+            aria-label="Toggle GPU Preview"
+            aria-pressed={gpuPreviewEnabled}
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${gpuPreviewEnabled ? 'border-[#326B59] bg-[#172B25] text-[#9FE2C7]' : 'border-[#2B303A] bg-[#111215] text-[#9BA1AD] hover:text-white'}`}
+          >
+            <Zap className="h-3 w-3" />
+            GPU
+          </button>
+          {gpuPreviewEnabled && gpuPreviewStatus && (
+            <span className="hidden 2xl:inline max-w-[180px] truncate text-[9px] text-[#91A2B8]" title={gpuPreviewStatus}>
+              {gpuPreviewStatus}
+            </span>
+          )}
+
           <button type="button" onClick={() => adjustZoom(-1)} title="Zoom Out" aria-label="Zoom Out" className="p-1 rounded text-[#9BA1AD] hover:text-white hover:bg-[#232730]">−</button>
           <button type="button" onClick={() => adjustZoom(1)} title="Zoom In" aria-label="Zoom In" className="p-1 rounded text-[#9BA1AD] hover:text-white hover:bg-[#232730]">+</button>
           <button
@@ -1518,6 +1714,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
                 previewOverflow={angle === 'active' ? previewOverflow : 0}
+                gpuPreviewEnabled={gpuPreviewEnabled}
+                onGpuPreviewStatus={setGpuPreviewStatus}
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
