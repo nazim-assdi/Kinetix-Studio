@@ -1888,7 +1888,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </label>
                       </div>
                       <p className="text-[9px] leading-relaxed text-[#788395]">
-                        Mesh-only PolyGroup / Face Set, topology, backface, UV polygon-fill and Color-ID selection require per-face mesh metadata. Image-derived generators are raster approximations, not geometry-aware sculpt masks.
+                        Mesh PolyGroup / Face Set, topology, backface, UV bitmap, polygon-fill and Color-ID tools are available in Scene 3D Studio. Color-ID needs baked vertex colors; 2D image generators are raster approximations, not geometry-aware sculpt masks.
                       </p>
                     </div>
                   )}
