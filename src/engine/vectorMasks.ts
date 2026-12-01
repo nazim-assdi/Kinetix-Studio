@@ -83,25 +83,35 @@ function evaluateNode(node: VectorMaskNode, x: number, y: number): number {
     return clamp01(1 - smoothstep(-node.feather, Math.max(1e-5, node.feather), distance));
   }
   if (node.primitive === 'polygon') {
-    const points = node.points ?? [];
-    if (points.length < 3) return 0;
+    const points = node.points && node.points.length >= 3
+      ? node.points
+      : [
+          [node.center[0] - halfX, node.center[1] - halfY] as [number, number],
+          [node.center[0] + halfX, node.center[1] - halfY] as [number, number],
+          [node.center[0] + halfX, node.center[1] + halfY] as [number, number],
+          [node.center[0] - halfX, node.center[1] + halfY] as [number, number],
+        ];
     const worldPoints = points.map((point) => rotate(point, node.center, node.rotation * Math.PI / 180));
     let edgeDistance = Infinity;
     for (let i = 0; i < worldPoints.length; i++) {
       const a = worldPoints[i], b = worldPoints[(i + 1) % worldPoints.length];
-      edgeDistance = Math.min(edgeDistance, segmentDistance(x, y, a[0] + node.center[0], a[1] + node.center[1], b[0] + node.center[0], b[1] + node.center[1]));
+      edgeDistance = Math.min(edgeDistance, segmentDistance(x, y, a[0], a[1], b[0], b[1]));
     }
-    const signed = polygonContains(x, y, worldPoints.map((p) => [p[0] + node.center[0], p[1] + node.center[1]])) ? -edgeDistance : edgeDistance;
+    const signed = polygonContains(x, y, worldPoints) ? -edgeDistance : edgeDistance;
     return clamp01(1 - smoothstep(-node.feather, Math.max(1e-5, node.feather), signed));
   }
   if (node.primitive === 'stroke') {
-    const points = node.points ?? [];
-    if (points.length < 2) return 0;
+    const points = node.points && node.points.length >= 2
+      ? node.points
+      : [
+          [node.center[0] - halfX, node.center[1]] as [number, number],
+          [node.center[0] + halfX, node.center[1]] as [number, number],
+        ];
     let nearest = Infinity;
     for (let i = 0; i < points.length - 1; i++) {
       const a = rotate(points[i], node.center, node.rotation * Math.PI / 180);
       const b = rotate(points[i + 1], node.center, node.rotation * Math.PI / 180);
-      nearest = Math.min(nearest, segmentDistance(px, py, a[0], a[1], b[0], b[1]));
+      nearest = Math.min(nearest, segmentDistance(x, y, a[0], a[1], b[0], b[1]));
     }
     distance = nearest - Math.max(0.0005, (node.strokeWidth ?? 0.025) / 2);
     return clamp01(1 - smoothstep(-node.feather, Math.max(1e-5, node.feather), distance));
