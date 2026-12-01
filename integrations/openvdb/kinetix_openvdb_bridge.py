@@ -228,13 +228,14 @@ def _active_bbox(grid):
     return tuple(minimum), tuple(maximum)
 
 
-def _sample_grid(grid, world):
+def _sample_grid(grid, world, accessor=None):
     if grid is None:
         return 0.0
     try:
         index = grid.transform.worldToIndex(world)
         ijk = tuple(int(math.floor(float(v) + 0.5)) for v in index)
-        value, active = grid.getConstAccessor().probeValue(ijk)
+        read_accessor = accessor if accessor is not None else grid.getConstAccessor()
+        value, active = read_accessor.probeValue(ijk)
         return value if active else 0.0
     except Exception:
         return 0.0
@@ -285,6 +286,9 @@ def import_vdb(vdb_path, kpyro_path):
         channel_grids.append(by_name.get(name) if name else None)
     velocity_grid = by_name.get("velocity") or by_name.get("vel") or by_name.get("v")
     channel_grids[0] = density
+    # Reuse OpenVDB accessors throughout the volume scan instead of creating one per voxel.
+    channel_accessors = {index: grid.getConstAccessor() for index, grid in enumerate(channel_grids) if grid is not None}
+    velocity_accessor = velocity_grid.getConstAccessor() if velocity_grid is not None else None
     for z in range(nz):
         for y in range(ny):
             for x in range(nx):
@@ -298,9 +302,9 @@ def import_vdb(vdb_path, kpyro_path):
                 for channel in (0, 1, 2, 3, 7):
                     grid = channel_grids[channel]
                     if grid is not None:
-                        volume["channels"][channel][target] = _finite(_sample_grid(grid, world))
+                        volume["channels"][channel][target] = _finite(_sample_grid(grid, world, channel_accessors.get(channel)))
                 if velocity_grid is not None:
-                    vector = _sample_grid(velocity_grid, world)
+                    vector = _sample_grid(velocity_grid, world, velocity_accessor)
                     if isinstance(vector, (tuple, list)) and len(vector) >= 3:
                         volume["channels"][4][target] = _finite(vector[0])
                         volume["channels"][5][target] = _finite(vector[1])
