@@ -6,7 +6,7 @@ import {
   validateNativeOfxHandshake,
   validateSharedImagePlane,
 } from './nativeOfxProtocol';
-import { confidenceMaskToAlpha } from './personSegmentation';
+import { confidenceMaskToAlpha, stabilizePersonMatteAlpha } from './personSegmentation';
 import { compileGpuRenderGraph, selectGpuBackend, type GpuRenderNode } from '../renderer/gpuRenderGraph';
 
 const validHandshake = {
@@ -101,4 +101,21 @@ test('renderer backend selection prefers GPU and retains Canvas2D fallback', () 
   assert.equal(selectGpuBackend({ webgpu: true, webgl2: true }), 'webgpu');
   assert.equal(selectGpuBackend({ webgpu: false, webgl2: true }), 'webgl2');
   assert.equal(selectGpuBackend({ webgpu: false, webgl2: false }), 'canvas2d');
+});
+
+
+test('temporal matte stabilisation blends only uncertain edge pixels', () => {
+  const current = new Uint8Array([0, 100, 255]);
+  const confidence = new Float32Array([0.1, 0.5, 0.9]);
+  const previous = new Uint8Array([255, 0, 0]);
+  assert.deepEqual(
+    [...stabilizePersonMatteAlpha(current, confidence, previous, 0.35, 0.65, 0.5)],
+    [0, 50, 255]
+  );
+  assert.deepEqual(
+    [...stabilizePersonMatteAlpha(current, confidence, null, 0.35, 0.65, 0.5)],
+    [0, 100, 255]
+  );
+  assert.throws(() => stabilizePersonMatteAlpha(current, confidence, previous, 0.9, 0.2), /thresholds/);
+  assert.throws(() => stabilizePersonMatteAlpha(current, confidence, previous, 0.35, 0.65, 0.8), /between 0 and 0.5/);
 });
