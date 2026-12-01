@@ -443,7 +443,7 @@ export function applyFieldStackToVolume(
 export function stepVolumeSimulation(
   volume: VolumeMaskGrid,
   deltaSeconds: number,
-  options: { buoyancy?: number; decay?: number; diffusion?: number } = {}
+  options: { buoyancy?: number; decay?: number; diffusion?: number; maskInfluence?: number } = {}
 ): void {
   const [nx, ny, nz] = volume.dimensions;
   const expected = nx * ny * nz;
@@ -453,6 +453,7 @@ export function stepVolumeSimulation(
   const buoyancy = Math.max(0, options.buoyancy ?? 1.1);
   const decay = Math.max(0, options.decay ?? 0.16);
   const diffusion = clamp01(options.diffusion ?? 0.18);
+  const maskInfluence = clamp01(options.maskInfluence ?? 0.85);
   const source = volume.density.slice();
   const result = volume.density;
   const decayFactor = Math.exp(-decay * dt);
@@ -470,7 +471,10 @@ export function stepVolumeSimulation(
         const front = source[(Math.min(nz - 1, z + 1) * ny + y) * nx + x];
         const lateral = (left + right + back + front) * 0.25;
         const advected = source[index] * (1 - riseOffset) + below * riseOffset;
-        result[index] = clamp01((advected * (1 - diffusion) + lateral * diffusion) * decayFactor);
+        const evolved = clamp01((advected * (1 - diffusion) + lateral * diffusion) * decayFactor);
+        const activity = 1 - clamp01(volume.mask[index]) * maskInfluence;
+        // A painted mask protects its voxels from density advection/diffusion/decay.
+        result[index] = clamp01(source[index] + (evolved - source[index]) * activity);
       }
     }
   }
