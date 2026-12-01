@@ -18,6 +18,7 @@ Status: **native C++ helper, SDK-backed plug-in discovery and Filter-context RGB
 5. For a Filter-context render request, the helper creates a fresh plug-in instance and invokes create-instance, clip-preferences, begin-render, ROI, render and end-render actions.
 6. A Kinetix frame adapter exposes the requested RGBA8 input image and output buffer. The native helper writes the output RGBA8 frame to a temporary file; Electron reads it and returns the bytes to the editor.
 7. The OFX dock can run a test image through a discovered filter and display the actual output frame.
+8. For a selected still-image clip, the dock decodes the source to RGBA8, invokes the same Filter render path, previews the result and can apply it to the clip as a new PNG project asset. The original source asset remains in Project Bin.
 
 ## Verified native test
 
