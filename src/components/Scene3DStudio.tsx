@@ -2406,7 +2406,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       });
     } else {
       setStatus(solver === 'flip'
-        ? 'Created Pyro volume · CPU FLIP/PIC hybrid with particle-grid pressure projection'
+        ? 'Created Pyro volume · CPU staggered MAC/APIC FLIP with particle affine transfer and pressure projection'
         : 'Created Pyro volume · sparse-brick CPU Eulerian solver with sparse-atlas raymarch');
     }
   };
@@ -2797,8 +2797,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               pyroSolverRef.current = value;
               setPyroSolver(value);
             }} className="rounded border border-[#53617D] bg-[#201F32] px-2 py-1.5 text-[10px] text-[#E5E3FF]">
-              <option value="eulerian">Eulerian Dense Grid</option>
-              <option value="flip">CPU FLIP / PIC Hybrid</option>
+              <option value="eulerian">Eulerian · WebGPU / Sparse CPU</option>
+              <option value="flip">CPU MAC / APIC FLIP</option>
             </select>
             <label className="flex items-center gap-1 text-[9px] text-[#DAD5F3]">FLIP {Math.round(flipRatio * 100)}%
               <input aria-label="FLIP PIC blend" type="range" min="0" max="1" step="0.01" value={flipRatio} onChange={(event) => {
