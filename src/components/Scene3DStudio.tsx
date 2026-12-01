@@ -1952,6 +1952,118 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         </div>
       )}
 
+      {showFieldStack && (
+        <section className="max-h-[245px] shrink-0 overflow-y-auto border-b border-[#33445C] bg-[#101A28] px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-[#B8C9E4]">Layered Field Stack</span>
+            <select aria-label="Field Stack target" value={fieldTarget} onChange={(event) => setFieldTarget(event.target.value as 'mesh' | 'particles' | 'volume')} className="rounded border border-[#40536D] bg-[#172437] px-2 py-1.5 text-[10px] text-[#E0EAF8]">
+              <option value="mesh">Selected Mesh · Vertex Mask</option>
+              <option value="particles">Particle Attributes</option>
+              <option value="volume">Volume Voxels · Density Mask</option>
+            </select>
+            <select aria-label="Add Field Layer" value="" onChange={(event) => { const shape = event.target.value as FieldShape; if (shape) addFieldLayer(shape); }} className="rounded border border-[#40536D] bg-[#172437] px-2 py-1.5 text-[10px] text-[#DCE8F7]">
+              <option value="">+ Add Field Layer</option>
+              <option value="sphere">Spherical Field</option>
+              <option value="linear">Linear Field</option>
+              <option value="box">Box Field</option>
+              <option value="cylinder">Cylindrical Field</option>
+              <option value="cone">Conical Field</option>
+              <option value="capsule">Capsule Field</option>
+              <option value="torus">Torus Field</option>
+              <option value="noise">Noise Field</option>
+              <option value="attribute">Vertex / Particle / Volume Attribute</option>
+            </select>
+            <button type="button" onClick={applyFieldStackNow} className="rounded border border-[#547EA8] bg-[#1D4165] px-2.5 py-1.5 text-[10px] font-semibold text-[#E4F1FF] hover:bg-[#295781]">Apply Stack</button>
+            <button type="button" onClick={createParticleSystem} className="rounded border border-[#3C7968] bg-[#17372F] px-2.5 py-1.5 text-[10px] text-[#D2F2E6] hover:bg-[#205040]">Add Particle System</button>
+            <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
+            <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
+              {simulationRunning ? 'Pause Simulation' : 'Run Simulation'}
+            </button>
+          </div>
+
+          <div className="mt-2 grid grid-cols-[minmax(170px,230px)_minmax(0,1fr)] gap-3">
+            <div className="min-w-0">
+              <div className="mb-1 text-[9px] uppercase tracking-[0.13em] text-[#8197B4]">Ordered Field Layers · top to bottom</div>
+              <div className="max-h-[132px] space-y-1 overflow-y-auto pr-1">
+                {fieldStack.layers.map((layer, index) => (
+                  <div key={layer.id} className={'flex items-center gap-1 rounded border px-1.5 py-1 ' + (activeFieldId === layer.id ? 'border-[#6A91C4] bg-[#20334C]' : 'border-[#2D3D52] bg-[#121D2B]')}>
+                    <button type="button" onClick={() => setActiveFieldId(layer.id)} className="min-w-0 flex-1 truncate text-left text-[10px] text-[#DFE9F7]">{index + 1}. {layer.name}</button>
+                    <button type="button" aria-label={layer.enabled ? 'Disable field layer' : 'Enable field layer'} onClick={() => updateFieldLayer(layer.id, { enabled: !layer.enabled })} className={'rounded px-1 text-[9px] ' + (layer.enabled ? 'text-[#A9E2C7]' : 'text-[#72839A]')}>{layer.enabled ? 'ON' : 'OFF'}</button>
+                  </div>
+                ))}
+                {fieldStack.layers.length === 0 && <div className="rounded border border-dashed border-[#3C4D63] p-2 text-[10px] text-[#91A3BA]">Add a field layer to start building the stack.</div>}
+              </div>
+            </div>
+
+            {activeField ? (
+              <div className="min-w-0 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] font-semibold text-[#D7E4F5]">{activeField.name} · {activeField.shape}</div>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => moveFieldLayer(activeField.id, -1)} title="Move field up in stack" className="rounded border border-[#35475D] px-1.5 py-1 text-[9px] text-[#C5D5E9]">↑</button>
+                    <button type="button" onClick={() => moveFieldLayer(activeField.id, 1)} title="Move field down in stack" className="rounded border border-[#35475D] px-1.5 py-1 text-[9px] text-[#C5D5E9]">↓</button>
+                    <button type="button" onClick={() => duplicateFieldLayer(activeField.id)} className="rounded border border-[#35475D] px-1.5 py-1 text-[9px] text-[#C5D5E9]">Duplicate</button>
+                    <button type="button" onClick={() => removeFieldLayer(activeField.id)} className="rounded border border-[#794A57] px-1.5 py-1 text-[9px] text-[#F3C6CF]">Delete</button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                  <select aria-label="Field shape" value={activeField.shape} onChange={(event) => updateFieldLayer(activeField.id, { shape: event.target.value as FieldShape })} className="min-w-0 rounded border border-[#35475D] bg-[#111D2B] px-2 py-1.5 text-[10px] text-[#DDE8F7]">
+                    <option value="sphere">Sphere</option><option value="linear">Linear</option><option value="box">Box</option><option value="cylinder">Cylinder</option><option value="cone">Cone</option><option value="capsule">Capsule</option><option value="torus">Torus</option><option value="noise">Noise</option><option value="attribute">Attribute</option>
+                  </select>
+                  <select aria-label="Field blend mode" value={activeField.blend} onChange={(event) => updateFieldLayer(activeField.id, { blend: event.target.value as FieldLayer['blend'] })} className="min-w-0 rounded border border-[#35475D] bg-[#111D2B] px-2 py-1.5 text-[10px] text-[#DDE8F7]">
+                    <option value="replace">Replace</option><option value="add">Add</option><option value="subtract">Subtract</option><option value="multiply">Multiply</option><option value="max">Maximum</option><option value="min">Minimum</option>
+                  </select>
+                  <select aria-label="Field falloff" value={activeField.falloff} onChange={(event) => updateFieldLayer(activeField.id, { falloff: event.target.value as FieldLayer['falloff'] })} className="min-w-0 rounded border border-[#35475D] bg-[#111D2B] px-2 py-1.5 text-[10px] text-[#DDE8F7]">
+                    <option value="linear">Linear Falloff</option><option value="smooth">Smooth</option><option value="smoother">Smoother</option><option value="constant">Constant / Hard</option>
+                  </select>
+                  {activeField.shape === 'attribute' && (
+                    <select aria-label="Field source attribute" value={activeField.sourceAttribute} onChange={(event) => updateFieldLayer(activeField.id, { sourceAttribute: event.target.value })} className="min-w-0 rounded border border-[#35475D] bg-[#111D2B] px-2 py-1.5 text-[10px] text-[#DDE8F7]">
+                      {['density','age','ageNormalized','lifetime','speed','normalY','colorLuma','red','green','blue','u','v','xNormalized','yNormalized','zNormalized'].map((attribute) => <option key={attribute} value={attribute}>{attribute}</option>)}
+                    </select>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <label className="block text-[9px] text-[#AFC1D8]">Strength · {Math.round(activeField.strength * 100)}%
+                    <input aria-label="Field strength" type="range" min="0" max="1" step="0.01" value={activeField.strength} onChange={(event) => updateFieldLayer(activeField.id, { strength: Number(event.target.value) })} className="w-full accent-[#81B1ED]" />
+                  </label>
+                  <label className="block text-[9px] text-[#AFC1D8]">Offset · {activeField.offset.toFixed(2)}
+                    <input aria-label="Field offset" type="range" min="-1" max="1" step="0.01" value={activeField.offset} onChange={(event) => updateFieldLayer(activeField.id, { offset: Number(event.target.value) })} className="w-full accent-[#81B1ED]" />
+                  </label>
+                  <label className="block text-[9px] text-[#AFC1D8]">Contrast · {activeField.contrast.toFixed(2)}
+                    <input aria-label="Field contrast" type="range" min="0.1" max="4" step="0.05" value={activeField.contrast} onChange={(event) => updateFieldLayer(activeField.id, { contrast: Number(event.target.value) })} className="w-full accent-[#81B1ED]" />
+                  </label>
+                  <label className="block text-[9px] text-[#AFC1D8]">Noise Scale · {activeField.noiseScale.toFixed(1)}
+                    <input aria-label="Field noise scale" type="range" min="0.5" max="16" step="0.1" value={activeField.noiseScale} onChange={(event) => updateFieldLayer(activeField.id, { noiseScale: Number(event.target.value) })} className="w-full accent-[#81B1ED]" />
+                  </label>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['X','Y','Z'] as const).map((axis, index) => (
+                    <label key={'pos-'+axis} className="text-[9px] text-[#8FA5C0]">Position {axis}
+                      <input type="number" step="0.1" value={activeField.position[index]} onChange={(event) => updateFieldLayer(activeField.id, { position: activeField.position.map((value, i) => i === index ? Number(event.target.value) || 0 : value) as [number, number, number] })} className="mt-0.5 w-full rounded border border-[#35475D] bg-[#111D2B] px-1.5 py-1 text-[10px] text-[#E0EAF7]" />
+                    </label>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['X','Y','Z'] as const).map((axis, index) => (
+                    <label key={'scale-'+axis} className="text-[9px] text-[#8FA5C0]">Scale {axis}
+                      <input type="number" min="0.01" step="0.1" value={activeField.scale[index]} onChange={(event) => updateFieldLayer(activeField.id, { scale: activeField.scale.map((value, i) => i === index ? Math.max(0.01, Number(event.target.value) || 0.01) : value) as [number, number, number] })} className="mt-0.5 w-full rounded border border-[#35475D] bg-[#111D2B] px-1.5 py-1 text-[10px] text-[#E0EAF7]" />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ) : <div className="self-center text-[11px] text-[#8CA0BA]">No Field Layer selected.</div>}
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-[#293A50] pt-2">
+            <span className="text-[9px] text-[#91A6C0]">Field Stack evaluates in layer order · red preview = high mask weight</span>
+            <label className="flex items-center gap-2 text-[9px] text-[#B6C7DB]">Particle Mask Influence · {Math.round(simulationMaskInfluence * 100)}%
+              <input aria-label="Particle mask influence" type="range" min="0" max="1" step="0.01" value={simulationMaskInfluence} onChange={(event) => setSimulationMaskInfluence(Number(event.target.value))} className="w-24 accent-[#81B1ED]" />
+            </label>
+            <span className="text-[9px] text-[#7187A2]">Particles: {particleVisualsRef.current.reduce((sum, system) => sum + system.state.mask.length, 0).toLocaleString()} · Volume grids: {volumeVisualsRef.current.length}</span>
+          </div>
+        </section>
+      )}
+
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-[220px] shrink-0 flex-col border-r border-[#263242] bg-[#0F151E]">
           <div className="flex items-center justify-between border-b border-[#263242] px-3 py-2.5">
