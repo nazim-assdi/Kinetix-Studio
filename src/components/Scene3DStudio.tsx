@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
-type SculptMaskTool = 'brush' | 'blur' | 'smudge' | 'rectangle' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
+type SculptMaskTool = 'brush' | 'blur' | 'smudge' | 'rectangle' | 'pen' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
 type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model';
 type TransformKey = {
   time: number;
@@ -1320,6 +1320,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       mode: maskPaintMode === 'remove' ? 'remove' : 'add',
       backface: maskBackface,
       lineHalfPlane: maskTool === 'line',
+      curveHalfPlane: maskTool === 'curve',
     });
     const count = updateSculptMaskPreview(selected);
     setMaskVertexCount(count);
@@ -1600,9 +1601,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               </optgroup>
               <optgroup label="Selection & Shape">
                 <option value="rectangle">Box / Rectangle</option>
-                <option value="lasso">Lasso</option>
-                <option value="ellipse">Circle / Ellipse</option>
-                <option value="curve">Curve (closed path)</option>
+                <option value="pen">Mask Pen / Freehand Polygon</option>
+                <option value="lasso">Lasso Mask</option>
+                <option value="ellipse">Circle / Ellipse Mask</option>
+                <option value="curve">Curve / One-Side Split Mask</option>
                 <option value="line">Line / Half-plane</option>
                 <option value="face-set">PolyGroup / Face Set / Polygon Fill</option>
               </optgroup>
@@ -1618,7 +1620,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span className="text-[9px] text-[#BCA8B0]">Auto Mask</span>
             <select aria-label="Procedural mask generator" value={maskGenerator} onChange={(event) => setMaskGenerator(event.target.value as SculptMaskGenerator)} className="rounded border border-[#453541] bg-[#211A23] px-2 py-1.5 text-[10px] text-[#EBDDE7]">
-              <option value="cavity">Cavity Mask</option><option value="curvature">Edge / Curvature</option><option value="ambient-occlusion">Ambient Occlusion (approx.)</option><option value="topology">Topology / Valence</option><option value="normal">Normal / Slope</option><option value="noise">Noise / Alpha Pattern</option><option value="attribute">Attribute / Vertex Color</option><option value="field">Radial Field Mask</option>
+              <option value="cavity">Cavity Mask</option><option value="curvature">Edge / Curvature</option><option value="ambient-occlusion">Ambient Occlusion (approx.)</option><option value="topology">Topology / Valence</option><option value="normal">Normal / Slope</option><option value="noise">Noise / Alpha Pattern</option><option value="attribute">Attribute / Vertex Color</option><option value="field">Spherical / Radial Field</option><option value="radial-field">Radial Field (Falloff)</option><option value="linear-field">Linear Field</option>
             </select>
             <label className="flex items-center gap-1 text-[9px] text-[#D7C0C7]">Threshold <input aria-label="Procedural mask threshold" type="range" min="0" max="1" step="0.01" value={maskThreshold} onChange={(event) => setMaskThreshold(Number(event.target.value))} className="w-16 accent-[#D47D8B]" /></label>
             <button type="button" onClick={runMaskGenerator} className="rounded border border-[#694856] bg-[#392733] px-2 py-1.5 text-[10px] text-[#F5D9E1] hover:bg-[#4A3040]">Generate</button>
@@ -1734,7 +1736,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             }}
             onPointerMove={(event) => {
               if (maskDragRef.current) applyMaskBrushAtPointer(event.clientX, event.clientY);
-              else if (maskMode && maskShapeStartRef.current && (maskTool === 'lasso' || maskTool === 'curve')) {
+              else if (maskMode && maskShapeStartRef.current && (maskTool === 'pen' || maskTool === 'lasso' || maskTool === 'curve')) {
                 const points = maskShapePointsRef.current;
                 const last = points[points.length - 1];
                 if (!last || Math.hypot(event.clientX - last.x, event.clientY - last.y) >= 4) points.push({ x: event.clientX, y: event.clientY });
