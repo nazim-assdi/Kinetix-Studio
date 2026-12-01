@@ -122,6 +122,7 @@ interface ProjectBinPanelProps {
     patch: Partial<NonNullable<TimelineClip['captionProps']>>
   ) => void;
   onRunAiPrompt: (prompt: string) => Promise<{ summary: string }>;
+  onRunAiInpaint: (clipId: string, prompt: string) => Promise<{ model: string }>;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
@@ -163,6 +164,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onCreateCaptionClip,
   onUpdateCaptions,
   onRunAiPrompt,
+  onRunAiInpaint,
   onApplyMotionCreatorCurve,
   onUpdateFusionGraph,
   onAdd3DLayer,
@@ -195,6 +197,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiStatus, setAiStatus] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [inpaintPrompt, setInpaintPrompt] = useState('Remove the masked object and reconstruct the background naturally.');
+  const [inpaintLoading, setInpaintLoading] = useState(false);
+  const [inpaintError, setInpaintError] = useState<string | null>(null);
+  const [inpaintStatus, setInpaintStatus] = useState<string | null>(null);
   const [curve, setCurve] = useState<[number, number, number, number]>([
     0.16, 1, 0.3, 1,
   ]);
@@ -426,6 +432,21 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       setAiError(null);
     } catch (error) {
       setAiError(error instanceof Error ? error.message : 'Could not remove the saved Gemini API key.');
+    }
+  };
+
+  const handleInpaintSubmit = async () => {
+    if (!selectedClip || selectedClip.kind !== 'image' || !selectedClip.mask?.enabled || inpaintLoading) return;
+    setInpaintLoading(true);
+    setInpaintError(null);
+    setInpaintStatus(null);
+    try {
+      const result = await onRunAiInpaint(selectedClip.id, inpaintPrompt.trim());
+      setInpaintStatus('Still image updated · ' + result.model);
+    } catch (error) {
+      setInpaintError(error instanceof Error ? error.message : 'AI object removal failed.');
+    } finally {
+      setInpaintLoading(false);
     }
   };
 
@@ -1190,6 +1211,37 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   ? 'Saved encrypted on this device. The key is hidden after saving and never added to project files.'
                   : 'Saved for this browser session only. The key is hidden after saving and never added to project files.'}
               </p>
+            </div>
+
+            <div className="rounded border border-[#2B303A] bg-[#14161A] p-2.5 space-y-2">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-[#F59E0B]" />
+                <span className="text-[11px] font-semibold text-[#E6E8EC]">Generative Object Removal · Still Image</span>
+              </div>
+              <p className="text-[9px] leading-relaxed text-[#8D95A5]">
+                Select an image layer and enable its mask. The white mask area is sent to Gemini image editing; this does not propagate across video frames.
+              </p>
+              <textarea
+                rows={2}
+                value={inpaintPrompt}
+                onChange={(event) => setInpaintPrompt(event.target.value)}
+                aria-label="Object removal instruction"
+                className="w-full resize-none rounded border border-[#303744] bg-[#11151B] px-2 py-1.5 text-[10px] text-[#E6E8EC]"
+              />
+              <button
+                type="button"
+                onClick={() => void handleInpaintSubmit()}
+                disabled={!selectedClip || selectedClip.kind !== 'image' || !selectedClip.mask?.enabled || inpaintLoading || !inpaintPrompt.trim()}
+                className="flex w-full items-center justify-center gap-1.5 rounded bg-[#6B4A23] px-2.5 py-2 text-[10px] font-semibold text-[#FFE2B8] hover:bg-[#865E2D] disabled:opacity-40"
+              >
+                {inpaintLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                {inpaintLoading ? 'Removing Object…' : 'Remove Masked Object'}
+              </button>
+              {inpaintError && <p className="text-[10px] leading-relaxed text-[#F3B7B7]">{inpaintError}</p>}
+              {inpaintStatus && <p className="text-[10px] text-[#82D8C5]">{inpaintStatus}</p>}
+              {!selectedClip || selectedClip.kind !== 'image' || !selectedClip.mask?.enabled ? (
+                <p className="text-[9px] text-[#7F8795]">Requires a selected still-image layer with an enabled mask.</p>
+              ) : null}
             </div>
 
             {/* AI Director Editing */}
