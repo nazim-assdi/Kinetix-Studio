@@ -439,6 +439,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const fontRef = useRef<Font | null>(null);
   const particleVisualsRef = useRef<ParticleSystemVisual[]>([]);
   const volumeVisualsRef = useRef<VolumeSystemVisual[]>([]);
+  const cinema4DAnimationsRef = useRef<Array<{ root: THREE.Group; mixer: THREE.AnimationMixer }>>([]);
   const simulationRunningRef = useRef(false);
   const fieldStackRef = useRef<FieldStack>(createDefaultFieldStack());
   const simulationMaskInfluenceRef = useRef(0.85);
@@ -922,7 +923,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             }
           }
         }
+        cinema4DAnimationsRef.current = cinema4DAnimationsRef.current.filter(({ root, mixer }) => {
+          if (root.parent) return true;
+          mixer.stopAllAction();
+          mixer.uncacheRoot(root);
+          return false;
+        });
         if (playingRef.current) {
+          for (const { mixer } of cinema4DAnimationsRef.current) mixer.update(frameDelta);
           let nextTime = timeRef.current + frameDelta;
           if (nextTime > 10) nextTime = 0;
           timeRef.current = nextTime;
@@ -968,6 +976,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         disposeVolumeRaymarchVisual(system.raymarch);
       });
       volumeVisualsRef.current = [];
+      cinema4DAnimationsRef.current.forEach(({ root, mixer }) => { mixer.stopAllAction(); mixer.uncacheRoot(root); });
+      cinema4DAnimationsRef.current = [];
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
       selectionHelperRef.current?.dispose();
@@ -1889,7 +1899,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const importCinema4DScene = async () => {
     const importer = window.kinetixDesktop?.importCinema4DScene;
     if (!importer) {
-      setError('Cinema 4D scene import is available in the Kinetix Windows desktop build, not in the browser preview.');
+      setError('Cinema 4D scene import is available in the Kinetix desktop build, not in the browser preview.');
       return;
     }
     const scene = sceneRef.current;
@@ -1917,45 +1927,112 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         endFrame: imported.endFrame,
         pluginRuntime: imported.pluginRuntime,
         loadedPlugins: imported.loadedPlugins,
+        renderSettings: imported.renderSettings,
+        animationTracks: imported.animationTracks,
         fieldBakes: imported.fieldBakes,
+        fidelity: 'Evaluated geometry, local hierarchy transforms, sampled object transform animation and common scene metadata. Node graphs, XPresso, simulation caches and renderer-specific settings are not reconstructed losslessly.',
       };
       root.userData.kinetixFieldBakes = imported.fieldBakes;
       const firstBake = imported.fieldBakes[0]
         ? parseCinema4DFieldBake(imported.fieldBakes[0])
         : null;
-      let created = 0;
+      const sourceNodes = new Map<string, THREE.Object3D>();
+      for (const sourceObject of imported.sceneObjects) {
+        let object: THREE.Object3D;
+        if (sourceObject.kind === 'light') {
+          const color = sourceObject.color
+            ? new THREE.Color().setRGB(sourceObject.color[0], sourceObject.color[1], sourceObject.color[2])
+            : new THREE.Color('#FFFFFF');
+          if (sourceObject.lightType === 'directional') {
+            object = new THREE.DirectionalLight(color, sourceObject.intensity ?? 1);
+          } else if (sourceObject.lightType === 'spot') {
+            const angle = THREE.MathUtils.degToRad(sourceObject.coneAngle ?? 45) * 0.5;
+            object = new THREE.SpotLight(color, sourceObject.intensity ?? 1, 0, angle, 0.25, 2);
+          } else {
+            object = new THREE.PointLight(color, sourceObject.intensity ?? 1, 0);
+          }
+        } else if (sourceObject.kind === 'camera') {
+          const camera = new THREE.PerspectiveCamera(
+            sourceObject.fov ?? 50, 16 / 9,
+            sourceObject.nearClip ?? 0.1, sourceObject.farClip ?? 10000
+          );
+          camera.userData.cinema4DSensorWidth = sourceObject.sensorWidth ?? 36;
+          camera.userData.cinema4DFocalLength = sourceObject.focalLength ?? 36;
+          object = camera;
+        } else {
+          object = new THREE.Group();
+        }
+        markObject(object, sourceObject.kind, sourceObject.name);
+        object.userData.kinetixCinema4DSourceType = sourceObject.sourceType ?? 'Cinema 4D object';
+        object.userData.kinetixCinema4DSourceId = sourceObject.sourceId;
+        object.userData.kinetixCinema4DParentId = sourceObject.parentId;
+        object.matrixAutoUpdate = false;
+        object.matrix.fromArray(sourceObject.matrix);
+        object.matrix.decompose(object.position, object.quaternion, object.scale);
+        object.matrixAutoUpdate = true;
+        sourceNodes.set(sourceObject.sourceId, object);
+      }
+      for (const sourceObject of imported.sceneObjects) {
+        const object = sourceNodes.get(sourceObject.sourceId);
+        if (!object) continue;
+        const parent = sourceObject.parentId ? sourceNodes.get(sourceObject.parentId) : null;
+        (parent && parent !== object ? parent : root).add(object);
+      }
+
+      let created = imported.sceneObjects.length;
       let maskedVertices = 0;
       for (const sourceMesh of imported.meshes) {
         if (!sourceMesh.positions || sourceMesh.positions.length < 9 || !sourceMesh.indices?.length) continue;
         const geometry = new THREE.BufferGeometry();
-        const worldPositions = new Float32Array(sourceMesh.positions);
-        geometry.setAttribute('position', new THREE.BufferAttribute(worldPositions, 3));
+        const localPositions = new Float32Array(sourceMesh.positions);
+        geometry.setAttribute('position', new THREE.BufferAttribute(localPositions, 3));
         geometry.setIndex(sourceMesh.indices);
-        if (sourceMesh.uvs?.length === worldPositions.length / 3 * 2) {
+        if (sourceMesh.uvs?.length === localPositions.length / 3 * 2) {
           geometry.setAttribute('uv', new THREE.Float32BufferAttribute(sourceMesh.uvs, 2));
         }
         geometry.computeVertexNormals();
         geometry.computeBoundingBox();
         geometry.computeBoundingSphere();
         const sourceMaterial = sourceMesh.material;
+        const emissive = sourceMaterial?.emissive;
         const material = new THREE.MeshStandardMaterial({
           color: sourceMaterial?.color
             ? new THREE.Color().setRGB(sourceMaterial.color[0], sourceMaterial.color[1], sourceMaterial.color[2])
             : new THREE.Color('#B8C5D8'),
           roughness: sourceMaterial?.roughness ?? 0.72,
-          metalness: sourceMaterial?.metalness ?? 0,
+          metalness: Math.max(sourceMaterial?.metalness ?? 0, Math.min(1, (sourceMaterial?.reflectanceIntensity ?? 0) * 0.35)),
+          emissive: emissive
+            ? new THREE.Color().setRGB(emissive[0], emissive[1], emissive[2])
+            : new THREE.Color('#000000'),
+          emissiveIntensity: sourceMaterial?.emissiveIntensity ?? 0,
+          opacity: sourceMaterial?.opacity ?? 1,
+          transparent: sourceMaterial?.transparent ?? false,
           side: THREE.DoubleSide,
         });
         const mesh = new THREE.Mesh(geometry, material);
         markObject(mesh, 'mesh', sourceMesh.name);
         mesh.userData.kinetixCinema4DSource = {
           file: imported.sourceFile,
+          sourceId: sourceMesh.sourceId,
           hostType: sourceMesh.sourceType ?? 'Cinema 4D evaluated geometry',
           materialName: sourceMaterial?.name ?? 'Imported Material',
+          materialChannels: sourceMaterial?.channelStates ?? {},
+          nodeBasedMaterial: sourceMaterial?.nodeBased ?? false,
+          shaderInventory: sourceMaterial?.shaderInventory ?? [],
+          sourceReflectance: sourceMaterial?.reflectanceIntensity ?? 0,
         };
         mesh.castShadow = true;
         mesh.receiveShadow = true;
+        const parentNode = sourceMesh.sourceId ? sourceNodes.get(sourceMesh.sourceId) : null;
+        (parentNode ?? root).add(mesh);
+        root.updateMatrixWorld(true);
         if (firstBake) {
+          const worldPositions = new Float32Array(localPositions.length);
+          const point = new THREE.Vector3();
+          for (let index = 0; index < localPositions.length; index += 3) {
+            point.fromArray(localPositions, index).applyMatrix4(mesh.matrixWorld);
+            point.toArray(worldPositions, index);
+          }
           const result = applyCinema4DBakeToVertices(firstBake, worldPositions);
           const vertexMask = ensureSculptMask(geometry);
           for (let index = 0; index < result.mask.length; index++) vertexMask.setX(index, result.mask[index]);
@@ -1963,43 +2040,63 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           maskedVertices += result.changed;
           updateSculptMaskPreview(mesh);
         }
-        root.add(mesh);
-        created++;
-      }
-      for (const sourceObject of imported.sceneObjects) {
-        let object: THREE.Object3D;
-        if (sourceObject.kind === 'light') {
-          const color = sourceObject.color
-            ? new THREE.Color().setRGB(sourceObject.color[0], sourceObject.color[1], sourceObject.color[2])
-            : new THREE.Color('#FFFFFF');
-          object = new THREE.PointLight(color, sourceObject.intensity ?? 1, 0);
-        } else if (sourceObject.kind === 'camera') {
-          object = new THREE.PerspectiveCamera(sourceObject.fov ?? 50, 1, 0.1, 10000);
-        } else {
-          object = new THREE.Group();
-        }
-        markObject(object, sourceObject.kind, sourceObject.name);
-        object.userData.kinetixCinema4DSourceType = sourceObject.sourceType ?? 'Cinema 4D object';
-        object.matrixAutoUpdate = false;
-        object.matrix.fromArray(sourceObject.matrix);
-        object.matrix.decompose(object.position, object.quaternion, object.scale);
-        object.matrixAutoUpdate = true;
-        root.add(object);
         created++;
       }
       if (!created) throw new Error('The Cinema 4D host loaded the file but returned no supported scene objects.');
+      root.updateMatrixWorld(true);
+
+      const animationTracks: THREE.KeyframeTrack[] = [];
+      const matrix = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      for (const sourceTrack of imported.animationTracks) {
+        const target = sourceNodes.get(sourceTrack.sourceId);
+        if (!target || sourceTrack.samples.length < 2) continue;
+        const times: number[] = [];
+        const positions: number[] = [];
+        const rotations: number[] = [];
+        const scales: number[] = [];
+        for (const sample of sourceTrack.samples) {
+          matrix.fromArray(sample.matrix).decompose(position, quaternion, scale);
+          times.push(sample.time);
+          positions.push(position.x, position.y, position.z);
+          rotations.push(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+          scales.push(scale.x, scale.y, scale.z);
+        }
+        const trackName = target.uuid;
+        animationTracks.push(
+          new THREE.VectorKeyframeTrack(trackName + '.position', times, positions),
+          new THREE.QuaternionKeyframeTrack(trackName + '.quaternion', times, rotations),
+          new THREE.VectorKeyframeTrack(trackName + '.scale', times, scales),
+        );
+      }
+      if (animationTracks.length) {
+        const duration = Math.max(0, (imported.endFrame - imported.startFrame) / Math.max(1, imported.fps));
+        const clip = new THREE.AnimationClip('Cinema 4D · ' + imported.documentName, duration, animationTracks);
+        root.animations.push(clip);
+        const mixer = new THREE.AnimationMixer(root);
+        mixer.clipAction(clip).play();
+        cinema4DAnimationsRef.current.push({ root, mixer });
+      }
+
       scene.add(root);
       root.updateMatrixWorld(true);
       selectObject(root);
       setFieldTarget('mesh');
       setShowFieldStack(true);
+      const render = imported.renderSettings;
+      const renderNote = render.width && render.height
+        ? ' · source render ' + render.width + '×' + render.height + (render.fps ? ' @ ' + render.fps + ' fps' : '')
+        : '';
       setError(imported.warnings.length ? imported.warnings.slice(0, 4).join(' · ') : '');
       setStatus(
-        'Imported ' + imported.meshes.length.toLocaleString() + ' evaluated meshes / ' +
-        imported.sceneObjects.length.toLocaleString() + ' cameras, lights and groups · ' +
-        imported.loadedPlugins.length.toLocaleString() + ' C4D plug-ins loaded in host · ' +
-        imported.fieldBakes.length.toLocaleString() + ' FieldLists baked · ' +
-        maskedVertices.toLocaleString() + ' vertex masks'
+        'Imported ' + imported.meshes.length.toLocaleString() + ' meshes · ' +
+        imported.sceneObjects.length.toLocaleString() + ' hierarchy nodes · ' +
+        imported.animationTracks.length.toLocaleString() + ' animated objects · ' +
+        imported.loadedPlugins.length.toLocaleString() + ' host plug-ins · ' +
+        imported.fieldBakes.length.toLocaleString() + ' FieldLists' + renderNote +
+        ' · ' + maskedVertices.toLocaleString() + ' masked vertices'
       );
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Cinema 4D scene import failed.';
