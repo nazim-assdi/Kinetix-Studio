@@ -11,7 +11,7 @@ Requirements:
 
 Kinetix searches common install directories and the PATH. You can also set `C4DPY_PATH` to the absolute c4dpy executable path. Kinetix shows a trust confirmation before launching the Cinema 4D runtime because third-party plug-ins can execute code in that process.
 
-The source project is opened read-only by the headless Cinema 4D host. `c4dpy_export_scene.py` evaluates object/generator geometry, exports polygon meshes and UVs, basic material colors, timing metadata, loaded plug-in inventory and evaluated native FieldList grids. The output is then imported into Kinetix's 3D scene.
+The source project is opened read-only by the headless Cinema 4D host. `c4dpy_export_scene.py` evaluates object/generator geometry, exports polygon meshes and UVs, basic material colors, basic camera/light/Null metadata, timing metadata, loaded plug-in inventory and evaluated native FieldList grids. The output is then imported into Kinetix's 3D scene.
 
 ## 2. Run the exporter manually
 
@@ -43,4 +43,4 @@ Third-party Cinema 4D plug-ins are loaded by Cinema 4D itself in the c4dpy child
 
 ## 5. Current conversion coverage
 
-Evaluated polygon geometry, UVs and basic material color transfer. Full material/node networks, object hierarchy/constraint semantics, animation tracks, XPresso, simulation cache formats, camera/lights, render settings and proprietary renderer output are not yet losslessly reconstructed. Unsupported components are reported as warnings when the host exporter can identify them.
+Evaluated polygon geometry, UVs and basic material color transfer. Full material/node networks, object hierarchy/constraint semantics, animation tracks, XPresso, simulation cache formats, light type/shadow behavior, camera lens/film settings, render settings and proprietary renderer output are not yet losslessly reconstructed. Lights are imported as point-light approximations and cameras as perspective cameras. Unsupported components are reported as warnings when the host exporter can identify them.
