@@ -78,9 +78,18 @@ def _import_preset(doc, payload):
         doc.InsertObject(field_object, parent=root)
 
         layer = c4d.modules.mograph.FieldLayer(c4d.FLfield)
-        layer.SetLinkedObject(field_object)
+        if not layer.SetLinkedObject(field_object):
+            unsupported.append(field_object.GetName() + " (Cinema 4D refused object link)")
+            field_object.Remove()
+            continue
         strength = max(0.0, min(1.0, float(entry.get("strength", 1.0))))
         layer.SetStrength(strength * 100.0)
+        enable_flag = getattr(c4d, "FIELDLAYER_CHANNELFLAG_ENABLE", None)
+        value_flag = getattr(c4d, "FIELDLAYER_CHANNELFLAG_VALUE", None)
+        if enable_flag is not None:
+            layer.SetChannelFlag(enable_flag, True)
+        if value_flag is not None:
+            layer.SetChannelFlag(value_flag, True)
         blend_name = BLEND_IDS.get(entry.get("blend", "replace"), BLEND_IDS["replace"])
         blend_id = getattr(c4d, blend_name, None)
         if blend_id is not None:
@@ -91,11 +100,12 @@ def _import_preset(doc, payload):
         created += 1
 
     if created == 0:
-        doc.Flush()
+        root.Remove()
         raise ValueError("No Kinetix layers could be mapped to native C4D field objects.")
 
     effector_type = getattr(c4d, "Omgplain", None)
     if effector_type is None:
+        root.Remove()
         raise RuntimeError("This Cinema 4D build does not expose the Plain Effector object ID.")
     effector = c4d.BaseObject(effector_type)
     effector.SetName("Kinetix · Native Field Stack")
