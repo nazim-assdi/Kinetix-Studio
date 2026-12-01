@@ -27,6 +27,22 @@ import {
   type SculptMaskGenerator,
   type SculptMaskOperation,
 } from '../engine/sculptMasks3d';
+import {
+  applyFieldStackToParticles,
+  applyFieldStackToVertexBuffer,
+  applyFieldStackToVolume,
+  createDefaultFieldStack,
+  createFieldLayer,
+  createParticleSimulation,
+  createVolumeMaskGrid,
+  stepParticleSimulation,
+  stepVolumeSimulation,
+  type FieldLayer,
+  type FieldShape,
+  type FieldStack,
+  type ParticleSimulationState,
+  type VolumeMaskGrid,
+} from '../engine/fieldStack';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
