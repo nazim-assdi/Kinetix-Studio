@@ -47,6 +47,7 @@ import { createPyroVolumeGrid, stepPyroVolumeSimulation, type PyroVolumeGrid } f
 import { VolumeGpuCompute, isVolumeGpuComputeAvailable } from '../engine/volumeGpuCompute';
 import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, disposeVolumeRaymarchVisual, type VolumeRaymarchVisual } from '../engine/volumeRaymarch';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
+import { encodeSparsePyroCache, decodeSparsePyroCache } from '../engine/volumeCache';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
@@ -428,8 +429,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [cinema4DImportBusy, setCinema4DImportBusy] = useState(false);
+  const [volumeCacheBusy, setVolumeCacheBusy] = useState(false);
   const fieldStackInputRef = useRef<HTMLInputElement>(null);
   const cinema4dBakeInputRef = useRef<HTMLInputElement>(null);
+  const volumeCacheInputRef = useRef<HTMLInputElement>(null);
   const fontRef = useRef<Font | null>(null);
   const particleVisualsRef = useRef<ParticleSystemVisual[]>([]);
   const volumeVisualsRef = useRef<VolumeSystemVisual[]>([]);
@@ -1616,6 +1619,94 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   };
 
+  const getSelectedVolumeSystem = (): VolumeSystemVisual | null => {
+    const selected = selectedRef.current;
+    return volumeVisualsRef.current.find((system) => system.group === selected) ??
+      volumeVisualsRef.current[volumeVisualsRef.current.length - 1] ?? null;
+  };
+
+  const savePyroVolumeCache = async () => {
+    const system = getSelectedVolumeSystem();
+    if (!system) {
+      setStatus('Create or select a Pyro Volume before saving a cache');
+      return;
+    }
+    if (system.gpu?.isBusy) {
+      setStatus('Wait for the current WebGPU frame before saving the Pyro cache');
+      return;
+    }
+    setVolumeCacheBusy(true);
+    try {
+      if (system.gpu) await system.gpu.syncToCpuGrid();
+      const bytes = encodeSparsePyroCache(system.grid);
+      const name = system.group.name.replace(/[^a-z0-9_-]+/gi, '-') || 'Pyro-Volume';
+      downloadBlob(new Blob([bytes]), name + '.kpyro');
+      setStatus('Saved sparse Pyro cache · ' + (bytes.byteLength / 1024).toFixed(1) + ' KB');
+      setError('');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not save the Pyro volume cache.';
+      setError(message);
+      setStatus('Pyro cache export failed');
+    } finally {
+      setVolumeCacheBusy(false);
+    }
+  };
+
+  const loadPyroVolumeCache = async (file: File) => {
+    setVolumeCacheBusy(true);
+    try {
+      const restored = decodeSparsePyroCache(await file.arrayBuffer());
+      let system = getSelectedVolumeSystem();
+      if (!system) {
+        setStatus('Add a Pyro Volume first, then load the cache into it');
+        return;
+      }
+      if (system.gpu?.isBusy) throw new Error('Wait for the current WebGPU frame before loading a Pyro cache.');
+      system.gpu?.dispose();
+      system.gpu = null;
+      system.gpuFailed = false;
+      system.gpuBusy = false;
+      const oldRaymarch = system.raymarch;
+      system.group.remove(oldRaymarch.mesh);
+      disposeVolumeRaymarchVisual(oldRaymarch);
+      system.grid = restored;
+      const extent = Math.max(
+        (restored.dimensions[0] - 1) * restored.voxelSize[0],
+        (restored.dimensions[1] - 1) * restored.voxelSize[1],
+        (restored.dimensions[2] - 1) * restored.voxelSize[2],
+        0.1
+      );
+      system.raymarch = createVolumeRaymarchVisual(restored, extent);
+      system.group.add(system.raymarch.mesh);
+      updateVolumeSystemVisual(system);
+      if (isVolumeGpuComputeAvailable()) {
+        const group = system.group;
+        setStatus('Pyro cache loaded · preparing WebGPU compute from cached state');
+        void VolumeGpuCompute.create(restored).then((gpu) => {
+          if (!group.parent) {
+            gpu.dispose();
+            return;
+          }
+          system.gpu = gpu;
+          system.gpuFailed = false;
+          setStatus('Loaded Pyro cache · WebGPU compute solver active');
+        }).catch((cause) => {
+          const message = cause instanceof Error ? cause.message : String(cause);
+          setStatus('Pyro cache loaded · CPU solver active because WebGPU is unavailable. ' + message);
+        });
+      } else {
+        setStatus('Loaded sparse Pyro cache · CPU solver active');
+      }
+      setError('');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not load the Pyro volume cache.';
+      setError(message);
+      setStatus('Pyro cache import failed');
+    } finally {
+      setVolumeCacheBusy(false);
+    }
+  };
+
   const importCinema4DScene = async () => {
     const importer = window.kinetixDesktop?.importCinema4DScene;
     if (!importer) {
@@ -2215,6 +2306,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" onClick={() => cinema4dBakeInputRef.current?.click()} className="rounded border border-[#806A3F] bg-[#342B19] px-2.5 py-1.5 text-[10px] text-[#F3DEAE] hover:bg-[#483A21]">Import C4D Bake</button>
             <input ref={fieldStackInputRef} type="file" accept=".json,.kfield.json,application/json" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importFieldStackPreset(file); event.currentTarget.value = ''; }} />
             <input ref={cinema4dBakeInputRef} type="file" accept=".json,.kfield-bake.json,application/json" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importCinema4DFieldBake(file); event.currentTarget.value = ''; }} />
+            <button type="button" disabled={volumeCacheBusy} onClick={() => void savePyroVolumeCache()} className="rounded border border-[#466A82] bg-[#172A37] px-2.5 py-1.5 text-[10px] text-[#D7EEFA] hover:bg-[#1C3A4E] disabled:opacity-50">{volumeCacheBusy ? 'Cache…' : 'Save Pyro Cache'}</button>
+            <button type="button" disabled={volumeCacheBusy} onClick={() => volumeCacheInputRef.current?.click()} className="rounded border border-[#466A82] bg-[#172A37] px-2.5 py-1.5 text-[10px] text-[#D7EEFA] hover:bg-[#1C3A4E] disabled:opacity-50">Load Pyro Cache</button>
+            <input ref={volumeCacheInputRef} type="file" accept=".kpyro,application/octet-stream" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void loadPyroVolumeCache(file); event.currentTarget.value = ''; }} />
             <button type="button" onClick={createParticleSystem} className="rounded border border-[#3C7968] bg-[#17372F] px-2.5 py-1.5 text-[10px] text-[#D2F2E6] hover:bg-[#205040]">Add Particle System</button>
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
             <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
