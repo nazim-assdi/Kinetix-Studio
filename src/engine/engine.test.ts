@@ -2220,3 +2220,19 @@ test('Sparse-atlas raymarch renders allocated bricks and refreshes the same text
   assert.equal(visual.texture.needsUpdate, true);
   disposeVolumeRaymarchVisual(visual);
 });
+
+
+test('Sparse Pyro keeps the default source emitter alive when a cache contains no active bricks', () => {
+  const sparse = new SparsePyroVolumeGrid({
+    dimensions: [24, 24, 24],
+    origin: [-0.9, -0.9, -0.9],
+    voxelSize: [0.078, 0.078, 0.078],
+    elapsed: 0,
+  }, { brickSize: 8 });
+  const stepped = stepSparsePyroVolumeSimulation(sparse, 1 / 60, {
+    pressureIterations: 4, sourceRate: 0.45, vorticity: 0,
+  });
+  assert.ok(stepped.getVoxel('fuel', 12, 0, 12) > 0);
+  assert.ok(stepped.getVoxel('temperature', 12, 0, 12) > 0);
+  assert.ok(stepped.getStats().brickCount > 0);
+});
