@@ -2387,6 +2387,7 @@ export default function App() {
     const maskHeight = Math.max(12, (mask.height / 100) * height);
     const drawSelection = () => {
       maskContext.beginPath();
+      maskContext.strokeStyle = '#FFFFFF';
       const storedPaths = mask.paths?.length
         ? mask.paths
         : mask.points?.length
