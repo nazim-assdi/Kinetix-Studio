@@ -5,6 +5,7 @@ import path from 'node:path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { resolveGeminiApiKey } from './src/engine/aiConfig';
 import { evaluateReusableMediaLicense } from './src/engine/mediaLicensing';
+import { groupGeminiWordAnnotations } from './src/engine/transcription';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -195,30 +196,11 @@ app.post('/api/transcribe', requireAiAccessKey, rateLimitAiRequests, async (req,
       return;
     }
 
-    const toSeconds = (value: string | number | undefined): number => {
-      if (typeof value === 'number') return value;
-      if (typeof value !== 'string') return NaN;
-      const match = value.trim().match(/^(-?\d+(?:\.\d+)?)(?:s)?$/i);
-      return match ? Number(match[1]) : NaN;
-    };
-    const words = (payload.steps ?? []).flatMap((step) =>
-      (step.content ?? []).flatMap((content) =>
-        (content.annotations ?? [])
-          .filter((annotation) => annotation.type === 'word_info')
-          .map((annotation) => ({
-            text: String(annotation.text ?? '').trim(),
-            start: toSeconds(annotation.start_offset),
-            end: toSeconds(annotation.end_offset),
-            speaker: annotation.speaker,
-          }))
-      )
-    ).filter((word) =>
-      word.text.length > 0 &&
-      Number.isFinite(word.start) &&
-      Number.isFinite(word.end) &&
-      word.start >= 0 &&
-      word.end > word.start
-    ).sort((a, b) => a.start - b.start);
+    const annotations = (payload.steps ?? []).flatMap((step) =>
+      (step.content ?? []).flatMap((content) => content.annotations ?? [])
+    );
+    const cues = groupGeminiWordAnnotations(annotations, 'ai_caption_' + Date.now());
+    const words = annotations.filter((annotation) => annotation.type === 'word_info' && annotation.text);
 
     if (!words.length) {
       res.status(502).json({
@@ -226,30 +208,6 @@ app.post('/api/transcribe', requireAiAccessKey, rateLimitAiRequests, async (req,
       });
       return;
     }
-
-    const cues: Array<{ id: string; start: number; end: number; text: string; speaker?: string }> = [];
-    let group: typeof words = [];
-    const flush = () => {
-      if (!group.length) return;
-      const speakers = [...new Set(group.map((word) => word.speaker).filter(Boolean))];
-      cues.push({
-        id: 'ai_caption_' + Date.now() + '_' + cues.length,
-        start: Math.max(0, group[0].start),
-        end: group[group.length - 1].end,
-        text: group.map((word) => word.text).join(' ').replace(/\s+([,.!?;:])/g, '$1'),
-        ...(speakers.length === 1 ? { speaker: speakers[0] } : {}),
-      });
-      group = [];
-    };
-    for (const word of words) {
-      const previous = group[group.length - 1];
-      const gap = previous ? word.start - previous.end : 0;
-      const sentenceEnded = previous ? /[.!?]["')\]]?$/.test(previous.text) : false;
-      const speakerChanged = previous && previous.speaker !== word.speaker;
-      if (group.length && (gap > 0.75 || word.end - group[0].start > 4.2 || speakerChanged || (sentenceEnded && group.length >= 3))) flush();
-      group.push(word);
-    }
-    flush();
 
     res.json({
       cues,
