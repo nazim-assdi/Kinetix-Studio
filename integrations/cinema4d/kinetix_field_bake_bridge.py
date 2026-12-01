@@ -49,7 +49,7 @@ def _make_positions(start, stop, dimensions):
 
 
 def main():
-    doc = c4d documents.GetActiveDocument() if False else c4d.documents.GetActiveDocument()
+    doc = c4d.documents.GetActiveDocument()
     obj = doc.GetActiveObject()
     if obj is None:
         c4d.gui.MessageDialog("Select the Cinema 4D object/effector that owns the Field List.")
