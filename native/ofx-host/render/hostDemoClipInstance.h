@@ -5,6 +5,7 @@
 #define HOST_DEMO_CLIP_INSTANCE_H
 
 #define OFXHOSTDEMOCLIPLENGTH 1.0
+#include "ofxPixels.h"
 #include "renderFrameContext.h"
 
 namespace MyHost {
