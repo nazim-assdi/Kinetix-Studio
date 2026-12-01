@@ -2022,6 +2022,8 @@ test('Cinema 4D Field Bake validates, samples and applies to volume and mesh mas
 
 test('Sparse Pyro brick grid round-trips every solver channel and spatial metadata', () => {
   const dense = createPyroVolumeGrid([13, 10, 9], 2.2);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
   const index = (7 * 10 + 5) * 13 + 11;
   dense.density[index] = 0.72;
   dense.temperature[index] = 0.64;
@@ -2050,6 +2052,8 @@ test('Sparse Pyro brick grid round-trips every solver channel and spatial metada
 
 test('Sparse Pyro storage allocates bricks lazily, prunes empty bricks and rejects invalid input', () => {
   const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
   const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
   assert.equal(sparse.getStats().brickCount, 0);
   assert.equal(sparse.getVoxel('density', 3, 3, 3), 0);
@@ -2068,6 +2072,8 @@ test('Sparse Pyro storage allocates bricks lazily, prunes empty bricks and rejec
 
 test('Sparse Pyro memory statistics report brick allocation and occupancy', () => {
   const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
   const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
   sparse.setVoxel('density', 1, 1, 1, 1);
   const stats = sparse.getStats();
