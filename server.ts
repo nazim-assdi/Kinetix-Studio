@@ -265,9 +265,17 @@ app.get('/api/free-assets', rateLimitAiRequests, async (req, res) => {
       const meta = info.extmetadata ?? {};
       const license = stripMarkup(meta.LicenseShortName?.value);
       const licenseUrl = stripMarkup(meta.LicenseUrl?.value);
-      const isPublicDomain = /public domain|cc0/i.test(license);
-      const isCreativeCommons = /cc by|cc-by|creative commons/i.test(license) && /^https:\/\/creativecommons\.org\//i.test(licenseUrl);
-      const isGfdl = /gfdl|free documentation license/i.test(license);
+      const normalizedLicense = license.toLowerCase().replace(/\s+/g, ' ').trim();
+      const normalizedLicenseUrl = licenseUrl.toLowerCase();
+      const isPublicDomain = /public domain|cc0|creative commons zero/i.test(normalizedLicense);
+      const hasNonCommercial = /\bby[- ]?nc\b|noncommercial/i.test(normalizedLicense) || /\/by-nc(?:-|\/)/i.test(normalizedLicenseUrl);
+      const hasNoDerivatives = /\bby[- ]?nd\b|noderivatives/i.test(normalizedLicense) || /\/by-nd(?:-|\/)/i.test(normalizedLicenseUrl);
+      const isCcBy = /^cc\s*by(?:\s|$)/i.test(license) &&
+        /^https:\/\/creativecommons\.org\/licenses\/by\/[0-9.]+\/?$/i.test(licenseUrl);
+      const isCcBySa = /^cc\s*by\s*[- ]?sa(?:\s|$)/i.test(license) &&
+        /^https:\/\/creativecommons\.org\/licenses\/by-sa\/[0-9.]+\/?$/i.test(licenseUrl);
+      const isCreativeCommons = !hasNonCommercial && !hasNoDerivatives && (isCcBy || isCcBySa);
+      const isGfdl = /gfdl|free documentation license/i.test(normalizedLicense);
       if (!isPublicDomain && !isCreativeCommons && !isGfdl) return [];
       const artist = stripMarkup(meta.Artist?.value) || 'Unknown creator';
       const title = (page.title ?? 'Untitled media').replace(/^File:/, '');
