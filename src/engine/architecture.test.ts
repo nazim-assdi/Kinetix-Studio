@@ -7,6 +7,7 @@ import {
   validateSharedImagePlane,
 } from './nativeOfxProtocol';
 import { confidenceMaskToAlpha, stabilizePersonMatteAlpha } from './personSegmentation';
+import { applyMatteBrushStroke } from './matteEditing';
 import { compileGpuRenderGraph, selectGpuBackend, type GpuRenderNode } from '../renderer/gpuRenderGraph';
 
 const validHandshake = {
@@ -118,4 +119,19 @@ test('temporal matte stabilisation blends only uncertain edge pixels', () => {
   );
   assert.throws(() => stabilizePersonMatteAlpha(current, confidence, previous, 0.9, 0.2), /thresholds/);
   assert.throws(() => stabilizePersonMatteAlpha(current, confidence, previous, 0.35, 0.65, 0.8), /between 0 and 0.5/);
+});
+
+
+test('manual matte brush adds and removes only pixels under its stroke', () => {
+  const source = new Uint8Array(7 * 5);
+  const added = applyMatteBrushStroke(source, 7, 5, [{ x: 3, y: 2 }], 3, 'add');
+  assert.equal(added[2 * 7 + 3], 255);
+  assert.equal(added[0], 0);
+  assert.equal(source[2 * 7 + 3], 0);
+
+  const erased = applyMatteBrushStroke(added, 7, 5, [{ x: 2, y: 2 }, { x: 4, y: 2 }], 2, 'erase');
+  assert.equal(erased[2 * 7 + 3], 0);
+  assert.equal(erased[0], 0);
+  assert.equal(added[2 * 7 + 3], 255);
+  assert.throws(() => applyMatteBrushStroke(source, 4, 5, [{ x: 0, y: 0 }], 4, 'add'), /dimensions/);
 });
