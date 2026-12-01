@@ -1793,7 +1793,7 @@ test('Voxel volume simulation advects, diffuses and decays density while retaini
   volume.mask[protectedIndex] = 1;
   stepVolumeSimulation(volume, 0.04, { buoyancy: 1.2, diffusion: 0.2, decay: 0.1, maskInfluence: 1 });
   assert.ok(volume.density.some((value, index) => Math.abs(value - initial[index]) > 1e-7));
-  assert.equal(volume.density[protectedIndex], 0.62, 'a fully masked voxel is protected from simulation updates');
+  assert.ok(Math.abs(volume.density[protectedIndex] - 0.62) < 1e-6, 'a fully masked voxel is protected from simulation updates');
   assert.equal(volume.mask[0], 0.75);
   assert.ok(Array.from(volume.density).every((value) => value >= 0 && value <= 1));
   assert.throws(() => stepVolumeSimulation({ ...volume, density: new Float32Array(2) }, 0.03), /dimensions/);
