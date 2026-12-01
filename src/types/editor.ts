@@ -57,6 +57,7 @@ export type LeftDockTab =
   | 'packs'
   | 'sfx'
   | 'transitions'
+  | 'free-assets'
   | 'color'
   | 'audio'
   | 'fusion'
@@ -487,6 +488,13 @@ export interface ProjectAsset {
   height?: number;
   thumbnail?: string;
   waveform?: number[];
+  /** Source licence metadata for assets imported from external libraries. */
+  sourceProvider?: string;
+  sourceLicense?: string;
+  sourceLicenseUrl?: string;
+  sourceCreator?: string;
+  attribution?: string;
+  attributionRequired?: boolean;
   synthPreset?: SynthPreset;
   defaultText?: TextLayerProps;
   defaultShape?: ShapeLayerProps;
