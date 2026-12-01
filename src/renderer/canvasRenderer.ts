@@ -38,11 +38,14 @@ import {
   resolveActiveColorGrade,
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
+import type { MatteFrame } from '../engine/personSegmentation';
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
+  /** Small in-memory window around the playhead; full sequences remain in IndexedDB. */
+  personMatteFrames: Map<string, Map<number, MatteFrame>>;
 }
 
 export function createMediaCache(): MediaCache {
@@ -50,6 +53,7 @@ export function createMediaCache(): MediaCache {
     images: new Map(),
     videos: new Map(),
     scratch: new Map(),
+    personMatteFrames: new Map(),
   };
 }
 
@@ -351,6 +355,60 @@ function drawFittedMedia(
   return fitMode === 'contain'
     ? { width: drawWidth, height: drawHeight }
     : { width: frameWidth, height: frameHeight };
+}
+
+
+function applyPersonMatteToLayer(
+  cache: MediaCache,
+  layerTexture: HTMLCanvasElement,
+  clip: TimelineClip,
+  frame: MatteFrame,
+  width: number,
+  height: number,
+  fitMode: 'contain' | 'cover' | 'stretch',
+  fitPositionX = 50,
+  fitPositionY = 50
+): void {
+  if (!clip.personMatte || frame.alpha.length !== frame.width * frame.height) return;
+  const rawMask = getScratchCanvas(cache, 'person-matte-raw-' + clip.id, frame.width, frame.height);
+  const rawContext = rawMask.getContext('2d', { willReadFrequently: true });
+  if (!rawContext) return;
+  const pixels = rawContext.createImageData(frame.width, frame.height);
+  for (let index = 0; index < frame.alpha.length; index++) {
+    const offset = index * 4;
+    pixels.data[offset] = 255;
+    pixels.data[offset + 1] = 255;
+    pixels.data[offset + 2] = 255;
+    pixels.data[offset + 3] = frame.alpha[index];
+  }
+  rawContext.putImageData(pixels, 0, 0);
+
+  const fittedMask = getScratchCanvas(cache, 'person-matte-fitted-' + clip.id, width, height);
+  const fittedContext = fittedMask.getContext('2d');
+  if (!fittedContext) return;
+  fittedContext.save();
+  fittedContext.translate(width / 2, height / 2);
+  drawFittedMedia(
+    fittedContext,
+    rawMask,
+    frame.width,
+    frame.height,
+    width,
+    height,
+    fitMode,
+    fitPositionX,
+    fitPositionY
+  );
+  fittedContext.restore();
+
+  const layerContext = layerTexture.getContext('2d');
+  if (!layerContext) return;
+  layerContext.save();
+  layerContext.setTransform(1, 0, 0, 1, 0, 0);
+  layerContext.globalCompositeOperation = 'destination-in';
+  layerContext.globalAlpha = 1;
+  layerContext.drawImage(fittedMask, 0, 0, width, height);
+  layerContext.restore();
 }
 
 function getOrLoadImage(
@@ -2844,6 +2902,28 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     if (evaluatedMask?.enabled && maskTransform) {
       const maskCanvas = getScratchCanvas(mediaCache, `mask-alpha-${clip.id}`, width, height);
       applyFeatheredLayerMask(layerTexture, maskCanvas, evaluatedMask, width, height, maskTransform);
+    }
+
+    if (clip.kind === 'video' && clip.personMatte && clip.personMatte.frameCount > 0) {
+      const localTimelineTime = Math.max(0, Math.min(clip.duration, playheadTime - clip.start));
+      const frameIndex = Math.max(0, Math.min(
+        clip.personMatte.frameCount - 1,
+        Math.floor(localTimelineTime * clip.personMatte.fps)
+      ));
+      const frame = mediaCache.personMatteFrames.get(clip.id)?.get(frameIndex);
+      if (frame) {
+        applyPersonMatteToLayer(
+          mediaCache,
+          layerTexture,
+          clip,
+          frame,
+          width,
+          height,
+          composition.fitMode ?? 'contain',
+          composition.fitPositionX ?? 50,
+          composition.fitPositionY ?? 50
+        );
+      }
     }
 
     if (clip.is3D) {
