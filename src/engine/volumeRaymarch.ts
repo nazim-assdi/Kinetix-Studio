@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { encodePyroVolumeToRgba, type PyroVolumeGrid } from './volumePyro';
+import { SparsePyroVolumeGrid } from './volumeSparseGrid';
 
 export interface VolumeShadingOptions {
   smokeColor: string;
@@ -31,6 +32,10 @@ export interface VolumeRaymarchVisual {
   mesh: THREE.Mesh<THREE.BoxGeometry, THREE.ShaderMaterial>;
   texture: THREE.Data3DTexture;
   data: Uint8Array;
+  pageTableTexture: THREE.Data3DTexture | null;
+  pageData: Uint8Array | null;
+  atlasDimensions: [number, number, number] | null;
+  pageDimensions: [number, number, number] | null;
 }
 
 const vertexShader = `
@@ -60,9 +65,56 @@ uniform float uScattering;
 uniform float uAmbient;
 uniform float uFireEmission;
 uniform float uAnisotropy;
+uniform int uSparseMode;
+uniform sampler3D uPageTable;
+uniform vec3 uGridDimensions;
+uniform vec3 uBrickDimensions;
+uniform vec3 uAtlasDimensions;
+uniform vec3 uAtlasLayout;
+uniform int uBrickSize;
+
+vec4 sampleSparseVoxel(ivec3 voxel) {
+  ivec3 gridSize = ivec3(uGridDimensions);
+  ivec3 bounded = clamp(voxel, ivec3(0), gridSize - ivec3(1));
+  ivec3 brick = bounded / uBrickSize;
+  vec3 pageUv = (vec3(brick) + 0.5) / uBrickDimensions;
+  vec4 page = texture(uPageTable, pageUv);
+  if (page.a < 0.5) return vec4(0.0);
+  vec3 packed = floor(page.rgb * 255.0 + 0.5);
+  int slot = int(packed.r) + int(packed.g) * 256 + int(packed.b) * 65536 - 1;
+  int side = int(uAtlasLayout.x);
+  int slotsPerLayer = side * side;
+  int layer = slot / slotsPerLayer;
+  int remainder = slot - layer * slotsPerLayer;
+  int slotY = remainder / side;
+  int slotX = remainder - slotY * side;
+  ivec3 local = bounded - brick * uBrickSize;
+  ivec3 atlasVoxel = ivec3(slotX * uBrickSize + local.x, slotY * uBrickSize + local.y, layer * uBrickSize + local.z);
+  return texture(uVolume, (vec3(atlasVoxel) + 0.5) / uAtlasDimensions);
+}
+
+vec4 sampleVolume(vec3 uv) {
+  if (uSparseMode == 0) return texture(uVolume, clamp(uv, vec3(0.001), vec3(0.999)));
+  vec3 position = clamp(uv, vec3(0.0), vec3(1.0)) * uGridDimensions - 0.5;
+  ivec3 base = ivec3(floor(position));
+  vec3 fraction = fract(position);
+  vec4 c000 = sampleSparseVoxel(base + ivec3(0,0,0));
+  vec4 c100 = sampleSparseVoxel(base + ivec3(1,0,0));
+  vec4 c010 = sampleSparseVoxel(base + ivec3(0,1,0));
+  vec4 c110 = sampleSparseVoxel(base + ivec3(1,1,0));
+  vec4 c001 = sampleSparseVoxel(base + ivec3(0,0,1));
+  vec4 c101 = sampleSparseVoxel(base + ivec3(1,0,1));
+  vec4 c011 = sampleSparseVoxel(base + ivec3(0,1,1));
+  vec4 c111 = sampleSparseVoxel(base + ivec3(1,1,1));
+  vec4 x00 = mix(c000, c100, fraction.x);
+  vec4 x10 = mix(c010, c110, fraction.x);
+  vec4 x01 = mix(c001, c101, fraction.x);
+  vec4 x11 = mix(c011, c111, fraction.x);
+  return mix(mix(x00, x10, fraction.y), mix(x01, x11, fraction.y), fraction.z);
+}
 
 float sampleDensity(vec3 uv) {
-  return texture(uVolume, clamp(uv, vec3(0.001), vec3(0.999))).r;
+  return sampleVolume(uv).r;
 }
 
 void main() {
@@ -83,12 +135,12 @@ void main() {
   vec3 lightDir = normalize(uLightDirection);
   vec4 accumulated = vec4(0.0);
   float stepLength = exitDistance / float(uSteps);
-  vec3 texel = 1.0 / vec3(textureSize(uVolume, 0));
+  vec3 texel = 1.0 / (uSparseMode == 0 ? vec3(textureSize(uVolume, 0)) : uGridDimensions);
   for (int stepIndex = 0; stepIndex < 160; stepIndex++) {
     if (stepIndex >= uSteps || accumulated.a > 0.985) break;
     vec3 p = vLocalPosition + rayDir * ((float(stepIndex) + 0.5) * stepLength);
     vec3 uv = clamp(p + 0.5, vec3(0.001), vec3(0.999));
-    vec4 sampleValue = texture(uVolume, uv);
+    vec4 sampleValue = sampleVolume(uv);
     float density = sampleValue.r;
     float heat = sampleValue.g;
     float flame = sampleValue.b;
@@ -159,6 +211,13 @@ export function createVolumeRaymarchVisual(grid: PyroVolumeGrid, extent = 1.8): 
       uAmbient: { value: DEFAULT_VOLUME_SHADING.ambient },
       uFireEmission: { value: DEFAULT_VOLUME_SHADING.fireEmission },
       uAnisotropy: { value: DEFAULT_VOLUME_SHADING.anisotropy },
+      uSparseMode: { value: 0 },
+      uPageTable: { value: null },
+      uGridDimensions: { value: new THREE.Vector3(...grid.dimensions) },
+      uBrickDimensions: { value: new THREE.Vector3(1, 1, 1) },
+      uAtlasDimensions: { value: new THREE.Vector3(...grid.dimensions) },
+      uAtlasLayout: { value: new THREE.Vector3(1, 1, 1) },
+      uBrickSize: { value: 8 },
     },
     vertexShader,
     fragmentShader,
@@ -170,7 +229,131 @@ export function createVolumeRaymarchVisual(grid: PyroVolumeGrid, extent = 1.8): 
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(extent, extent, extent), material);
   mesh.name = 'GPU Volume Raymarch';
   mesh.frustumCulled = false;
-  return { mesh, texture, data };
+  return { mesh, texture, data, pageTableTexture: null, pageData: null, atlasDimensions: null, pageDimensions: null };
+}
+
+
+type PackedSparseAtlas = {
+  data: Uint8Array;
+  pageData: Uint8Array;
+  atlasDimensions: [number, number, number];
+  pageDimensions: [number, number, number];
+  layout: [number, number, number];
+};
+
+function packSparseVolumeAtlas(grid: SparsePyroVolumeGrid): PackedSparseAtlas {
+  const [nx, ny, nz] = grid.dimensions;
+  const size = grid.brickSize;
+  const pageDimensions: [number, number, number] = [
+    Math.ceil(nx / size), Math.ceil(ny / size), Math.ceil(nz / size),
+  ];
+  const bricks = grid.getAllocatedBrickCoordinates();
+  const count = Math.max(1, bricks.length);
+  const side = Math.ceil(Math.sqrt(count));
+  const layers = Math.ceil(count / (side * side));
+  const atlasDimensions: [number, number, number] = [side * size, side * size, layers * size];
+  const data = new Uint8Array(atlasDimensions[0] * atlasDimensions[1] * atlasDimensions[2] * 4);
+  const pageData = new Uint8Array(pageDimensions[0] * pageDimensions[1] * pageDimensions[2] * 4);
+  const pageIndex = (x: number, y: number, z: number) => (z * pageDimensions[1] + y) * pageDimensions[0] + x;
+  for (let slot = 0; slot < bricks.length; slot++) {
+    const [bx, by, bz] = bricks[slot];
+    const encodedId = slot + 1;
+    const p = pageIndex(bx, by, bz) * 4;
+    pageData[p] = encodedId & 255;
+    pageData[p + 1] = (encodedId >>> 8) & 255;
+    pageData[p + 2] = (encodedId >>> 16) & 255;
+    pageData[p + 3] = 255;
+    const layer = Math.floor(slot / (side * side));
+    const remainder = slot - layer * side * side;
+    const slotY = Math.floor(remainder / side);
+    const slotX = remainder - slotY * side;
+    for (let z = 0; z < size; z++) for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+      const gx = bx * size + x, gy = by * size + y, gz = bz * size + z;
+      if (gx >= nx || gy >= ny || gz >= nz) continue;
+      const ax = slotX * size + x, ay = slotY * size + y, az = layer * size + z;
+      const offset = ((az * atlasDimensions[1] + ay) * atlasDimensions[0] + ax) * 4;
+      data[offset] = Math.round(THREE.MathUtils.clamp(grid.getVoxel('density', gx, gy, gz), 0, 1) * 255);
+      data[offset + 1] = Math.round(THREE.MathUtils.clamp(grid.getVoxel('temperature', gx, gy, gz), 0, 1) * 255);
+      data[offset + 2] = Math.round(THREE.MathUtils.clamp(grid.getVoxel('flame', gx, gy, gz), 0, 1) * 255);
+      data[offset + 3] = 255;
+    }
+  }
+  return { data, pageData, atlasDimensions, pageDimensions, layout: [side, side, layers] };
+}
+
+function createSparseTexture(data: Uint8Array, dimensions: [number, number, number]): THREE.Data3DTexture {
+  const texture = new THREE.Data3DTexture(data, dimensions[0], dimensions[1], dimensions[2]);
+  texture.format = THREE.RGBAFormat;
+  texture.type = THREE.UnsignedByteType;
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.wrapR = THREE.ClampToEdgeWrapping;
+  texture.unpackAlignment = 1;
+  texture.generateMipmaps = false;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** Creates a sparse brick-atlas raymarcher: the 3D atlas stores only allocated bricks and a page table resolves voxel addresses. */
+export function createSparseVolumeRaymarchVisual(grid: SparsePyroVolumeGrid, extent = 1.8): VolumeRaymarchVisual {
+  const packed = packSparseVolumeAtlas(grid);
+  const texture = createSparseTexture(packed.data, packed.atlasDimensions);
+  const pageTableTexture = createSparseTexture(packed.pageData, packed.pageDimensions);
+  const visual = createVolumeRaymarchVisual(grid.toDense(), extent);
+  visual.texture.dispose();
+  visual.texture = texture;
+  visual.data = packed.data;
+  visual.pageTableTexture = pageTableTexture;
+  visual.pageData = packed.pageData;
+  visual.atlasDimensions = packed.atlasDimensions;
+  visual.pageDimensions = packed.pageDimensions;
+  const uniforms = visual.mesh.material.uniforms;
+  uniforms.uVolume.value = texture;
+  uniforms.uPageTable.value = pageTableTexture;
+  uniforms.uSparseMode.value = 1;
+  uniforms.uGridDimensions.value.set(...grid.dimensions);
+  uniforms.uBrickDimensions.value.set(...packed.pageDimensions);
+  uniforms.uAtlasDimensions.value.set(...packed.atlasDimensions);
+  uniforms.uAtlasLayout.value.set(...packed.layout);
+  uniforms.uBrickSize.value = grid.brickSize;
+  return visual;
+}
+
+/** Refreshes the GPU brick atlas without constructing a dense CPU volume. */
+export function updateSparseVolumeRaymarchVisual(visual: VolumeRaymarchVisual, grid: SparsePyroVolumeGrid): void {
+  if (!visual.pageTableTexture || !visual.pageData || !visual.atlasDimensions || !visual.pageDimensions) {
+    throw new Error('The raymarch visual was not created with sparse storage.');
+  }
+  const packed = packSparseVolumeAtlas(grid);
+  const sameAtlas = visual.atlasDimensions.every((v, i) => v === packed.atlasDimensions[i]);
+  const samePage = visual.pageDimensions.every((v, i) => v === packed.pageDimensions[i]);
+  if (!sameAtlas) {
+    visual.texture.dispose();
+    visual.texture = createSparseTexture(packed.data, packed.atlasDimensions);
+    visual.mesh.material.uniforms.uVolume.value = visual.texture;
+  } else {
+    visual.data.set(packed.data);
+    visual.texture.needsUpdate = true;
+  }
+  if (!samePage) {
+    visual.pageTableTexture.dispose();
+    visual.pageTableTexture = createSparseTexture(packed.pageData, packed.pageDimensions);
+    visual.mesh.material.uniforms.uPageTable.value = visual.pageTableTexture;
+  } else {
+    visual.pageData.set(packed.pageData);
+    visual.pageTableTexture.needsUpdate = true;
+  }
+  visual.data = packed.data;
+  visual.pageData = packed.pageData;
+  visual.atlasDimensions = packed.atlasDimensions;
+  visual.pageDimensions = packed.pageDimensions;
+  const uniforms = visual.mesh.material.uniforms;
+  uniforms.uGridDimensions.value.set(...grid.dimensions);
+  uniforms.uBrickDimensions.value.set(...packed.pageDimensions);
+  uniforms.uAtlasDimensions.value.set(...packed.atlasDimensions);
+  uniforms.uAtlasLayout.value.set(...packed.layout);
 }
 
 export function setVolumeRaymarchShading(visual: VolumeRaymarchVisual, options: VolumeShadingOptions): void {
@@ -197,6 +380,7 @@ export function updateVolumeRaymarchVisual(visual: VolumeRaymarchVisual, grid: P
 
 export function disposeVolumeRaymarchVisual(visual: VolumeRaymarchVisual): void {
   visual.texture.dispose();
+  visual.pageTableTexture?.dispose();
   visual.mesh.geometry.dispose();
   visual.mesh.material.dispose();
 }
