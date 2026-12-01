@@ -306,6 +306,44 @@ def _plugin_inventory():
     return inventory
 
 
+def _scene_object_metadata(objects):
+    """Transfer common non-mesh scene objects with their evaluated world transforms."""
+    output = []
+    for obj in objects:
+        try:
+            matrix = _matrix_to_three(obj.GetMg())
+            name = (obj.GetName() or "Cinema 4D Object")[:240]
+            if obj.CheckType(c4d.Olight):
+                color = obj[c4d.LIGHT_COLOR]
+                intensity = _float(obj[c4d.LIGHT_BRIGHTNESS], 1.0)
+                output.append({
+                    "name": name,
+                    "kind": "light",
+                    "matrix": matrix,
+                    "color": [_float(color.x, 1.0), _float(color.y, 1.0), _float(color.z, 1.0)],
+                    "intensity": max(0.0, min(10000.0, intensity)),
+                    "sourceType": "Cinema 4D Light (point approximation)",
+                })
+            elif obj.CheckType(c4d.Ocamera):
+                output.append({
+                    "name": name,
+                    "kind": "camera",
+                    "matrix": matrix,
+                    "fov": 50.0,
+                    "sourceType": "Cinema 4D Camera (perspective approximation)",
+                })
+            elif obj.CheckType(c4d.Onull):
+                output.append({
+                    "name": name,
+                    "kind": "group",
+                    "matrix": matrix,
+                    "sourceType": "Cinema 4D Null / Group",
+                })
+        except Exception:
+            continue
+    return output
+
+
 def _export(source_path, output_path):
     warning_list = []
     doc = None
@@ -329,6 +367,7 @@ def _export(source_path, output_path):
         minimum, maximum = _bounds_from_meshes(meshes)
         field_lists = _find_field_lists(objects, warning_list)
         field_bakes = _sample_field_lists(field_lists, (minimum, maximum), warning_list)
+        scene_objects = _scene_object_metadata(objects)
 
         fps = int(doc.GetFps())
         start_frame = int(doc.GetMinTime().GetFrame(fps))
@@ -350,6 +389,7 @@ def _export(source_path, output_path):
             "pluginRuntime": "Cinema 4D c4dpy process",
             "loadedPlugins": _plugin_inventory(),
             "meshes": meshes,
+            "sceneObjects": scene_objects,
             "fieldBakes": field_bakes,
             "warnings": warning_list[:200],
         }
