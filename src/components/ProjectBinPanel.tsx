@@ -54,10 +54,25 @@ import { DaVinciColorPanel } from './DaVinciColorPanel';
 import { MotionTrackerPanel } from './MotionTrackerPanel';
 import { FairlightMixerPanel } from './FairlightMixerPanel';
 import { FusionNodesPanel } from './FusionNodesPanel';
-import { CaptionsPanel } from './CaptionsPanel';
+import { CaptionsPanel, type CaptionAudioSource } from './CaptionsPanel';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 
 export type { LeftDockTab } from '../types/editor';
+
+interface FreeAssetResult {
+  id: string;
+  name: string;
+  kind: 'image' | 'video';
+  mimeType: string;
+  thumbnail: string;
+  mediaUrl: string;
+  pageUrl: string;
+  license: string;
+  licenseUrl: string;
+  creator: string;
+  attributionRequired: boolean;
+  attribution: string;
+}
 
 interface ProjectBinPanelProps {
   assets: ProjectAsset[];
@@ -154,6 +169,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [vendorFilter, setVendorFilter] = useState<'All' | PresetPackVendor>('All');
   const [categoryFilter, setCategoryFilter] = useState<'All' | PresetCategory>('All');
   const [selectedTransitionId, setSelectedTransitionId] = useState('');
+  const [freeAssetType, setFreeAssetType] = useState<'image' | 'video'>('image');
+  const [freeAssetResults, setFreeAssetResults] = useState<FreeAssetResult[]>([]);
+  const [freeAssetLoading, setFreeAssetLoading] = useState(false);
+  const [freeAssetError, setFreeAssetError] = useState<string | null>(null);
   const [packLimit, setPackLimit] = useState(60);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
@@ -266,6 +285,109 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     return filtered;
   }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode]);
   const selectedTransition = filteredPacks.find((preset) => preset.id === selectedTransitionId);
+  const captionAudioSources = useMemo<CaptionAudioSource[]>(() => allClips
+    .filter((clip) => clip.kind === 'audio' && Boolean(clip.src))
+    .map((clip) => ({
+      id: clip.id,
+      name: clip.name,
+      src: clip.src!,
+      mimeType: undefined,
+      start: clip.start,
+      sourceIn: clip.sourceIn,
+      duration: clip.duration,
+      speed: clip.speed,
+    })), [allClips]);
+
+  const readGeminiApiKey = async () => {
+    if (window.kinetixDesktop?.getGeminiApiKey) {
+      const secureKey = await window.kinetixDesktop.getGeminiApiKey().catch(() => null);
+      if (secureKey) return secureKey;
+    }
+    try { return window.sessionStorage.getItem('kinetix_gemini_api_key') ?? ''; }
+    catch { return ''; }
+  };
+
+  const handleTranscribeAudio = async (source: CaptionAudioSource, language: string) => {
+    const mediaResponse = await fetch(source.src);
+    if (!mediaResponse.ok) throw new Error('Could not read the selected audio clip. Re-import the file and try again.');
+    const blob = await mediaResponse.blob();
+    if (!blob.size) throw new Error('The selected audio clip is empty.');
+    if (blob.size > 13 * 1024 * 1024) throw new Error('Audio must be 13 MB or smaller for one transcription request.');
+    const mimeType = (blob.type || source.mimeType || '').toLowerCase().split(';')[0];
+    if (!mimeType.startsWith('audio/')) throw new Error('Choose an audio track. Video clips must first have their audio extracted to an audio track.');
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+    }
+    const audioBase64 = btoa(binary);
+    let accessKey = '';
+    try { accessKey = window.sessionStorage.getItem('kinetix_ai_access_key') ?? ''; } catch { /* session only */ }
+    const geminiApiKey = await readGeminiApiKey();
+    const send = (key: string) => fetch('/api/transcribe', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(key ? { 'X-Kinetix-Access-Key': key } : {}),
+        ...(geminiApiKey ? { 'X-Kinetix-Gemini-Key': geminiApiKey } : {}),
+      },
+      body: JSON.stringify({ audioBase64, mimeType, language }),
+    });
+    let response = await send(accessKey);
+    if (response.status === 401) {
+      const entered = window.prompt('This Kinetix server requires an AI access key. Enter the key provided by the server owner:');
+      if (!entered?.trim()) throw new Error('The server access key is required.');
+      accessKey = entered.trim();
+      try { window.sessionStorage.setItem('kinetix_ai_access_key', accessKey); } catch { /* current request still works */ }
+      response = await send(accessKey);
+    }
+    const data = await response.json() as { cues?: CaptionCue[]; model?: string; error?: string; code?: string };
+    if (!response.ok) {
+      if (data.code === 'AI_NOT_CONFIGURED') throw new Error('Add your Gemini API key in the AI tab before transcribing.');
+      throw new Error(data.error || 'Audio transcription failed.');
+    }
+    if (!Array.isArray(data.cues) || data.cues.length === 0) throw new Error('The transcription service did not return timed captions.');
+    return { cues: data.cues, model: data.model || 'Gemini 3.5 Transcribe' };
+  };
+
+  const searchFreeAssets = async () => {
+    const searchTerm = query.trim();
+    if (searchTerm.length < 2 || freeAssetLoading) return;
+    setFreeAssetLoading(true);
+    setFreeAssetError(null);
+    try {
+      const url = new URL('/api/free-assets', window.location.origin);
+      url.searchParams.set('q', searchTerm);
+      url.searchParams.set('type', freeAssetType);
+      const response = await fetch(url);
+      const data = await response.json() as { results?: FreeAssetResult[]; error?: string };
+      if (!response.ok) throw new Error(data.error || 'Free media search failed.');
+      setFreeAssetResults(Array.isArray(data.results) ? data.results : []);
+    } catch (error) {
+      setFreeAssetError(error instanceof Error ? error.message : 'Free media search failed.');
+      setFreeAssetResults([]);
+    } finally {
+      setFreeAssetLoading(false);
+    }
+  };
+
+  const addFreeAsset = (result: FreeAssetResult) => {
+    const asset: ProjectAsset = {
+      id: 'commons_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      name: result.name,
+      kind: result.kind,
+      src: result.mediaUrl,
+      duration: result.kind === 'video' ? 10 : 5,
+      thumbnail: result.thumbnail,
+      sourceProvider: 'Wikimedia Commons',
+      sourceLicense: result.license,
+      sourceLicenseUrl: result.licenseUrl,
+      sourceCreator: result.creator,
+      attribution: result.attribution,
+      attributionRequired: result.attributionRequired,
+    };
+    onAddAssetToTimeline(asset);
+  };
 
   const saveAiApiKey = async () => {
     const key = aiApiKey.trim();
@@ -357,6 +479,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     { id: 'packs', label: 'Library', icon: <Package className="w-3 h-3" /> },
     { id: 'sfx', label: 'SFX', icon: <Volume2 className="w-3 h-3" /> },
     { id: 'transitions', label: 'Trans.', icon: <ArrowLeftRight className="w-3 h-3" /> },
+    { id: 'free-assets', label: 'Free Media', icon: <ImageIcon className="w-3 h-3" /> },
     { id: 'color', label: 'Color', icon: <Palette className="w-3 h-3" /> },
     { id: 'audio', label: 'Audio', icon: <Sliders className="w-3 h-3" /> },
     { id: 'fusion', label: 'Fusion', icon: <GitMerge className="w-3 h-3" /> },
@@ -875,6 +998,65 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           </div>
         )}
 
+        {activeTab === 'free-assets' && (
+          <div className="space-y-2">
+            <div className="rounded border border-[#2B303A] bg-[#14161A] p-2.5 space-y-2">
+              <div className="grid grid-cols-[1fr_auto] gap-1.5">
+                <input
+                  type="search"
+                  aria-label="Search free licensed media"
+                  placeholder="Search free images or video..."
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') void searchFreeAssets(); }}
+                  className="min-w-0 rounded border border-[#303744] bg-[#11151B] px-2 py-1.5 text-[11px] text-[#E6E8EC] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void searchFreeAssets()}
+                  disabled={query.trim().length < 2 || freeAssetLoading}
+                  className="flex items-center justify-center gap-1 rounded bg-[#26364D] px-2.5 py-1.5 text-[10px] font-semibold text-[#BFDBFE] disabled:opacity-40"
+                >
+                  {freeAssetLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Search className="h-3 w-3" />}
+                  Search
+                </button>
+              </div>
+              <select
+                aria-label="Free asset type"
+                value={freeAssetType}
+                onChange={(event) => setFreeAssetType(event.target.value as 'image' | 'video')}
+                className="w-full rounded border border-[#303744] bg-[#11151B] px-2 py-1.5 text-[11px] text-[#E6E8EC]"
+              >
+                <option value="image">Images</option>
+                <option value="video">Video clips</option>
+              </select>
+              <p className="text-[9px] leading-relaxed text-[#7F8B9C]">
+                Wikimedia Commons search. Results are filtered to Public Domain, CC0, Creative Commons BY/BY-SA or GFDL and include creator, licence and source links. Check the source page before commercial use.
+              </p>
+            </div>
+            {freeAssetError && (
+              <div className="rounded border border-[#6B3434] bg-[#29191B] p-2 text-[10px] text-[#F3B7B7]">{freeAssetError}</div>
+            )}
+            {freeAssetResults.map((asset) => (
+              <div key={asset.id} className="flex gap-2 rounded border border-[#2B303A] bg-[#14161A] p-2">
+                <img src={asset.thumbnail} alt="" loading="lazy" className="h-16 w-20 shrink-0 rounded object-cover bg-[#0B0D11]" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="line-clamp-2 text-[10px] font-semibold text-[#E6E8EC]">{asset.name}</div>
+                  <div className="text-[9px] text-[#9BA1AD]">By {asset.creator}</div>
+                  <div className="text-[9px] font-semibold text-[#8DDAC6]">{asset.license}</div>
+                  <div className="flex items-center gap-2 text-[9px]">
+                    <a href={asset.pageUrl} target="_blank" rel="noreferrer" className="text-[#93C5FD] underline">Source & licence</a>
+                    <button type="button" onClick={() => addFreeAsset(asset)} className="ml-auto rounded bg-[#263B58] px-2 py-1 font-semibold text-[#DBEAFE] hover:bg-[#31527A]">Add to Project</button>
+                  </div>
+                </div>
+              </div>
+            ))}
+            {!freeAssetLoading && freeAssetResults.length === 0 && !freeAssetError && (
+              <p className="py-5 text-center text-[10px] text-[#7E899A]">Search to find licence-filtered media from Wikimedia Commons.</p>
+            )}
+          </div>
+        )}
+
         {activeTab === 'color' && (
           <DaVinciColorPanel
             selectedClip={selectedClip}
@@ -932,8 +1114,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             allClips={allClips}
             selectedClip={selectedClip}
             playheadTime={playheadTime}
+            audioSources={captionAudioSources}
             onCreateCaptionClip={onCreateCaptionClip}
             onUpdateCaptions={onUpdateCaptions}
+            onTranscribeAudio={handleTranscribeAudio}
           />
         )}
 
