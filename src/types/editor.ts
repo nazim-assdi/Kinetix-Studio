@@ -267,6 +267,7 @@ export interface VectorMaskGraph {
   nodes: VectorMaskNode[];
   defaultValue: number;
   inverted: boolean;
+  selectedNodeId?: string;
 }
 
 export interface LayerMask {
