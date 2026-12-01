@@ -186,9 +186,17 @@ def _bake_material_texture(doc, obj, texture_tag, material, warning_list, budget
             raise RuntimeError("Baked textures exceed the total scene transfer limit.")
         budget["baked_texture_bytes"] = budget.get("baked_texture_bytes", 0) + len(payload)
         budget["baked_material_count"] = budget.get("baked_material_count", 0) + 1
+        asset_id = "c4d-bake-" + str(len(budget.setdefault("baked_textures", {})) + 1).zfill(3)
         result = "data:image/png;base64," + base64.b64encode(payload).decode("ascii")
-        cache[key] = result
-        return result
+        budget["baked_textures"][asset_id] = {
+            "id": asset_id,
+            "dataUrl": result,
+            "width": BAKED_TEXTURE_SIZE,
+            "height": BAKED_TEXTURE_SIZE,
+            "source": "Cinema 4D native BakeTexture surface appearance",
+        }
+        cache[key] = asset_id
+        return asset_id
     except Exception as error:
         warning_list.append(material.GetName() + ": native texture bake was unavailable: " + str(error))
         cache[key] = None
@@ -264,7 +272,7 @@ def _find_material(obj, doc, warning_list, budget):
                 "nodeBased": node_based,
                 "shaderInventory": shaders,
                 "nodeGraphInventory": node_graph_inventory,
-                "bakedColorMapDataUrl": baked_color_map,
+                "bakedColorMapId": baked_color_map,
                 "bakedColorMapResolution": BAKED_TEXTURE_SIZE if baked_color_map else None,
                 "bakeSource": "Cinema 4D native BakeTexture surface appearance" if baked_color_map else None,
             }
@@ -720,6 +728,7 @@ def _export(source_path, output_path):
             "animationTracks": animation_tracks,
             "renderSettings": render_settings,
             "fieldBakes": field_bakes,
+            "materialBakes": list(budget.get("baked_textures", {}).values()),
             "warnings": warning_list[:200],
         }
         with open(output_path, "w", encoding="utf-8") as output_file:
