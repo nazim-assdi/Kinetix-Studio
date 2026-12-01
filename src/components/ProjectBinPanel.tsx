@@ -14,6 +14,7 @@ import {
   Video,
   Sun,
   Crosshair,
+  ScanFace,
   Box,
   PenTool,
   Package,
@@ -53,6 +54,8 @@ import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { MEGA_CATALOG } from '../data/megaCatalog';
 import { DaVinciColorPanel } from './DaVinciColorPanel';
 import { MotionTrackerPanel } from './MotionTrackerPanel';
+import { PersonMattePanel } from './PersonMattePanel';
+import type { PersonMatteSequenceRef } from '../engine/personMatteStore';
 import { FairlightMixerPanel } from './FairlightMixerPanel';
 import { FusionNodesPanel } from './FusionNodesPanel';
 import { CaptionsPanel, type CaptionAudioSource } from './CaptionsPanel';
@@ -124,6 +127,7 @@ interface ProjectBinPanelProps {
   ) => void;
   onRunAiPrompt: (prompt: string) => Promise<{ summary: string }>;
   onRunAiInpaint: (clipId: string, prompt: string) => Promise<{ model: string }>;
+  onApplyPersonMatte: (clipId: string, matte: PersonMatteSequenceRef) => void;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
@@ -166,6 +170,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onUpdateCaptions,
   onRunAiPrompt,
   onRunAiInpaint,
+  onApplyPersonMatte,
   onApplyMotionCreatorCurve,
   onUpdateFusionGraph,
   onAdd3DLayer,
@@ -545,6 +550,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     { id: 'audio', label: 'Audio', icon: <Sliders className="w-3 h-3" /> },
     { id: 'fusion', label: 'Fusion', icon: <GitMerge className="w-3 h-3" /> },
     { id: 'tracker', label: 'Tracker', icon: <Crosshair className="w-3 h-3" /> },
+    { id: 'matte', label: 'AI Matte', icon: <ScanFace className="w-3 h-3" /> },
     { id: 'captions', label: 'Captions', icon: <Captions className="w-3 h-3" /> },
     { id: 'ai', label: 'AI', icon: <Wand2 className="w-3 h-3" /> },
   ];
@@ -1181,6 +1187,15 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             compositionHeight={compositionHeight}
             onUpdateTrackData={onUpdateTrackData}
             onApplyTrackToLayer={onApplyTrackToLayer}
+          />
+        )}
+
+        {activeTab === 'matte' && (
+          <PersonMattePanel
+            selectedClip={selectedClip}
+            sourceUrl={trackerSourceUrl}
+            fps={fps}
+            onApply={onApplyPersonMatte}
           />
         )}
 
