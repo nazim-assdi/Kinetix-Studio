@@ -12,6 +12,12 @@ export interface FlipParticleState {
   gridVelocityX: Float32Array;
   gridVelocityY: Float32Array;
   gridVelocityZ: Float32Array;
+  /** APIC affine velocity matrix, nine row-major coefficients per particle. */
+  affine?: Float32Array;
+  /** Previous staggered MAC face velocities used for FLIP deltas. */
+  macVelocityX?: Float32Array;
+  macVelocityY?: Float32Array;
+  macVelocityZ?: Float32Array;
   flipRatio: number;
   elapsed: number;
 }
@@ -112,6 +118,24 @@ export function createFlipParticleState(
       flame[particle] = 0.04;
     }
   }
+  const macVelocityX = new Float32Array((nx + 1) * ny * nz);
+  const macVelocityY = new Float32Array(nx * (ny + 1) * nz);
+  const macVelocityZ = new Float32Array(nx * ny * (nz + 1));
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x <= nx; x++) {
+    const left = indexOf(Math.max(0, x - 1), y, z, nx, ny);
+    const right = indexOf(Math.min(nx - 1, x), y, z, nx, ny);
+    macVelocityX[(z * ny + y) * (nx + 1) + x] = x === 0 || x === nx ? 0 : (grid.velocityX[left] + grid.velocityX[right]) * 0.5;
+  }
+  for (let z = 0; z < nz; z++) for (let y = 0; y <= ny; y++) for (let x = 0; x < nx; x++) {
+    const bottom = indexOf(x, Math.max(0, y - 1), z, nx, ny);
+    const top = indexOf(x, Math.min(ny - 1, y), z, nx, ny);
+    macVelocityY[(z * (ny + 1) + y) * nx + x] = y === 0 || y === ny ? 0 : (grid.velocityY[bottom] + grid.velocityY[top]) * 0.5;
+  }
+  for (let z = 0; z <= nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    const back = indexOf(x, y, Math.max(0, z - 1), nx, ny);
+    const front = indexOf(x, y, Math.min(nz - 1, z), nx, ny);
+    macVelocityZ[(z * ny + y) * nx + x] = z === 0 || z === nz ? 0 : (grid.velocityZ[back] + grid.velocityZ[front]) * 0.5;
+  }
   return {
     capacity: safeCapacity,
     count,
@@ -124,6 +148,10 @@ export function createFlipParticleState(
     gridVelocityX: grid.velocityX.slice(),
     gridVelocityY: grid.velocityY.slice(),
     gridVelocityZ: grid.velocityZ.slice(),
+    affine: new Float32Array(safeCapacity * 9),
+    macVelocityX,
+    macVelocityY,
+    macVelocityZ,
     flipRatio: clamp(flipRatio, 0, 1),
     elapsed: grid.elapsed,
   };
@@ -337,4 +365,275 @@ export function stepFlipParticleSimulation(
 
 export function setFlipRatio(state: FlipParticleState, value: number): void {
   state.flipRatio = clamp(value, 0, 1);
+}
+
+
+function depositApicFace(
+  values: Float32Array,
+  weights: Float32Array,
+  particlePosition: [number, number, number],
+  interpolationPosition: [number, number, number],
+  faceOffset: [number, number, number],
+  dimensions: [number, number, number],
+  baseVelocity: number,
+  affine: Float32Array,
+  affineOffset: number
+): void {
+  const [nx, ny, nz] = dimensions;
+  const px = clamp(interpolationPosition[0], 0, nx - 1.001);
+  const py = clamp(interpolationPosition[1], 0, ny - 1.001);
+  const pz = clamp(interpolationPosition[2], 0, nz - 1.001);
+  const x0 = Math.floor(px), y0 = Math.floor(py), z0 = Math.floor(pz);
+  const tx = px - x0, ty = py - y0, tz = pz - z0;
+  for (let dz = 0; dz <= 1; dz++) for (let dy = 0; dy <= 1; dy++) for (let dx = 0; dx <= 1; dx++) {
+    const ix = Math.min(nx - 1, x0 + dx);
+    const iy = Math.min(ny - 1, y0 + dy);
+    const iz = Math.min(nz - 1, z0 + dz);
+    const weight = (dx ? tx : 1 - tx) * (dy ? ty : 1 - ty) * (dz ? tz : 1 - tz);
+    if (weight <= 0) continue;
+    const deltaX = ix - faceOffset[0] - particlePosition[0];
+    const deltaY = iy - faceOffset[1] - particlePosition[1];
+    const deltaZ = iz - faceOffset[2] - particlePosition[2];
+    const affineVelocity = baseVelocity +
+      affine[affineOffset] * deltaX +
+      affine[affineOffset + 1] * deltaY +
+      affine[affineOffset + 2] * deltaZ;
+    const index = (iz * ny + iy) * nx + ix;
+    values[index] += affineVelocity * weight;
+    weights[index] += weight;
+  }
+}
+
+/**
+ * CPU staggered-MAC FLIP/APIC path. U/V/W live on their respective face grids;
+ * particle-to-grid transfer carries a per-particle affine velocity matrix.
+ * It remains a bounded CPU implementation, not a validated production solver.
+ */
+export function stepMacApicParticleSimulation(
+  state: FlipParticleState,
+  grid: PyroVolumeGrid,
+  deltaSeconds: number,
+  options: PyroSimulationOptions = {}
+): void {
+  const [nx, ny, nz] = grid.dimensions;
+  const cellCount = nx * ny * nz;
+  const uCount = (nx + 1) * ny * nz;
+  const vCount = nx * (ny + 1) * nz;
+  const wCount = nx * ny * (nz + 1);
+  if (state.count < 1 || state.count > state.capacity ||
+      state.positions.length !== state.capacity * 3 ||
+      state.velocities.length !== state.capacity * 3 ||
+      grid.mask.length !== cellCount || grid.density.length !== cellCount) {
+    throw new Error('MAC/APIC particle or volume buffers do not match their declared dimensions.');
+  }
+  const dt = clamp(deltaSeconds, 0, 0.04);
+  if (dt <= 0) return;
+  const affine = state.affine && state.affine.length === state.capacity * 9
+    ? state.affine
+    : (state.affine = new Float32Array(state.capacity * 9));
+  const oldMacX = state.macVelocityX && state.macVelocityX.length === uCount ? state.macVelocityX.slice() : new Float32Array(uCount);
+  const oldMacY = state.macVelocityY && state.macVelocityY.length === vCount ? state.macVelocityY.slice() : new Float32Array(vCount);
+  const oldMacZ = state.macVelocityZ && state.macVelocityZ.length === wCount ? state.macVelocityZ.slice() : new Float32Array(wCount);
+
+  const buoyancy = Math.max(0, options.buoyancy ?? 2.2);
+  const weight = Math.max(0, options.weight ?? 0.35);
+  const cooling = Math.max(0, options.cooling ?? 0.42);
+  const dissipation = Math.max(0, options.dissipation ?? 0.12);
+  const burnRate = Math.max(0, options.burnRate ?? 2.8);
+  const ignition = clamp01(options.ignitionTemperature ?? 0.28);
+  const heatYield = Math.max(0, options.heatYield ?? 1.6);
+  const sootYield = Math.max(0, options.sootYield ?? 0.32);
+  const damping = clamp(options.velocityDamping ?? 0.992, 0, 1);
+  const turbulence = Math.max(0, options.vorticity ?? 0.32);
+  const maskInfluence = clamp01(options.maskInfluence ?? 0.82);
+  const flipRatio = clamp(state.flipRatio, 0, 1);
+  const pressureIterations = Math.round(clamp(options.pressureIterations ?? 12, 2, 40));
+  const sourceRate = Math.max(0, options.sourceRate ?? 0.45);
+  const dx = Math.max(1e-5, grid.voxelSize[0]);
+  const dy = Math.max(1e-5, grid.voxelSize[1]);
+  const dz = Math.max(1e-5, grid.voxelSize[2]);
+
+  const accumU = new Float32Array(uCount), weightU = new Float32Array(uCount);
+  const accumV = new Float32Array(vCount), weightV = new Float32Array(vCount);
+  const accumW = new Float32Array(wCount), weightW = new Float32Array(wCount);
+  const scalarDensity = new Float32Array(cellCount), scalarHeat = new Float32Array(cellCount);
+  const scalarFuel = new Float32Array(cellCount), scalarFlame = new Float32Array(cellCount);
+  const scalarWeights = new Float32Array(cellCount);
+  const heatWeights = new Float32Array(cellCount), fuelWeights = new Float32Array(cellCount), flameWeights = new Float32Array(cellCount);
+
+  // Particle thermodynamics and affine P2G transfer onto staggered U/V/W faces.
+  for (let particle = 0; particle < state.count; particle++) {
+    const offset = particle * 3;
+    const x = state.positions[offset], y = state.positions[offset + 1], z = state.positions[offset + 2];
+    const nearest = indexOf(Math.round(clamp(x, 0, nx - 1)), Math.round(clamp(y, 0, ny - 1)), Math.round(clamp(z, 0, nz - 1)), nx, ny);
+    const maskActivity = 1 - clamp01(grid.mask[nearest]) * maskInfluence;
+    const temp = clamp01(state.temperature[particle] * Math.exp(-cooling * dt * maskActivity));
+    const fuel = clamp01(state.fuel[particle]);
+    const burn = fuel > 0 && temp > ignition ? Math.min(fuel, (temp - ignition) * burnRate * dt) : 0;
+    state.fuel[particle] = clamp01(fuel - burn + (y < Math.max(2, ny * 0.08) ? sourceRate * dt * maskActivity : 0));
+    state.temperature[particle] = clamp01(temp + burn * heatYield);
+    state.flame[particle] = clamp01(Math.max(state.flame[particle] * Math.exp(-2.2 * dt), burn * 5.5));
+    state.density[particle] = clamp01(state.density[particle] * Math.exp(-dissipation * dt) + burn * sootYield);
+    const localX = Math.sin(y * 0.19 + state.elapsed * 1.3) - Math.cos(z * 0.17 - state.elapsed);
+    const localZ = Math.sin(x * 0.17 - state.elapsed) - Math.cos(y * 0.13 + state.elapsed * 0.7);
+    state.velocities[offset] = (state.velocities[offset] + localX * turbulence * dt) * damping * maskActivity;
+    state.velocities[offset + 1] = (state.velocities[offset + 1] +
+      (state.temperature[particle] * buoyancy - state.density[particle] * weight) * dt) * damping * maskActivity;
+    state.velocities[offset + 2] = (state.velocities[offset + 2] + localZ * turbulence * dt) * damping * maskActivity;
+    const particlePosition: [number, number, number] = [x, y, z];
+    const affineOffset = particle * 9;
+    depositApicFace(accumU, weightU, particlePosition, [x + 0.5, y, z], [0.5, 0, 0], [nx + 1, ny, nz], state.velocities[offset], affine, affineOffset);
+    depositApicFace(accumV, weightV, particlePosition, [x, y + 0.5, z], [0, 0.5, 0], [nx, ny + 1, nz], state.velocities[offset + 1], affine, affineOffset + 3);
+    depositApicFace(accumW, weightW, particlePosition, [x, y, z + 0.5], [0, 0, 0.5], [nx, ny, nz + 1], state.velocities[offset + 2], affine, affineOffset + 6);
+  }
+
+  for (let i = 0; i < uCount; i++) if (weightU[i] > 1e-7) accumU[i] /= weightU[i];
+  for (let i = 0; i < vCount; i++) if (weightV[i] > 1e-7) accumV[i] /= weightV[i];
+  for (let i = 0; i < wCount; i++) if (weightW[i] > 1e-7) accumW[i] /= weightW[i];
+  // No-through-flow boundary conditions on the domain faces.
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) {
+    accumU[(z * ny + y) * (nx + 1)] = 0;
+    accumU[(z * ny + y) * (nx + 1) + nx] = 0;
+  }
+  for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+    accumV[(z * (ny + 1)) * nx + x] = 0;
+    accumV[(z * (ny + 1) + ny) * nx + x] = 0;
+  }
+  for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    accumW[y * nx + x] = 0;
+    accumW[(nz * ny + y) * nx + x] = 0;
+  }
+
+  // Cell divergence from face fluxes and a Jacobi solution of the Poisson equation.
+  const divergence = new Float32Array(cellCount);
+  const pressure = new Float32Array(cellCount);
+  let nextPressure = new Float32Array(cellCount);
+  const invDx2 = 1 / (dx * dx), invDy2 = 1 / (dy * dy), invDz2 = 1 / (dz * dz);
+  const denominator = 2 * (invDx2 + invDy2 + invDz2);
+  for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+    const cell = indexOf(x, y, z, nx, ny);
+    const uLeft = (z * ny + y) * (nx + 1) + x;
+    const uRight = uLeft + 1;
+    const vBottom = (z * (ny + 1) + y) * nx + x;
+    const vTop = vBottom + nx;
+    const wBack = (z * ny + y) * nx + x;
+    const wFront = wBack + nx * ny;
+    divergence[cell] =
+      (accumU[uRight] - accumU[uLeft]) / dx +
+      (accumV[vTop] - accumV[vBottom]) / dy +
+      (accumW[wFront] - accumW[wBack]) / dz;
+  }
+  for (let iteration = 0; iteration < pressureIterations; iteration++) {
+    for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+      const cell = indexOf(x, y, z, nx, ny);
+      const neighbours =
+        (pressure[indexOf(x - 1, y, z, nx, ny)] + pressure[indexOf(x + 1, y, z, nx, ny)]) * invDx2 +
+        (pressure[indexOf(x, y - 1, z, nx, ny)] + pressure[indexOf(x, y + 1, z, nx, ny)]) * invDy2 +
+        (pressure[indexOf(x, y, z - 1, nx, ny)] + pressure[indexOf(x, y, z + 1, nx, ny)]) * invDz2;
+      nextPressure[cell] = (neighbours - divergence[cell] / dt) / denominator;
+    }
+    const swap = pressure;
+    pressure.set(nextPressure);
+    nextPressure = swap;
+    nextPressure.fill(0);
+  }
+
+  // Project face velocities with the pressure gradient.
+  for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx; x++) {
+    const face = (z * ny + y) * (nx + 1) + x;
+    const right = pressure[indexOf(x, y, z, nx, ny)];
+    const left = pressure[indexOf(x - 1, y, z, nx, ny)];
+    accumU[face] -= dt * (right - left) / dx;
+  }
+  for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny; y++) for (let x = 1; x < nx - 1; x++) {
+    const face = (z * (ny + 1) + y) * nx + x;
+    const top = pressure[indexOf(x, y, z, nx, ny)];
+    const bottom = pressure[indexOf(x, y - 1, z, nx, ny)];
+    accumV[face] -= dt * (top - bottom) / dy;
+  }
+  for (let z = 1; z < nz; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+    const face = (z * ny + y) * nx + x;
+    const front = pressure[indexOf(x, y, z, nx, ny)];
+    const back = pressure[indexOf(x - 1, y, z, nx, ny)];
+    accumW[face] -= dt * (front - back) / dz;
+  }
+
+  // FLIP deltas and APIC affine gradients from the staggered face fields.
+  const deltaU = new Float32Array(uCount), deltaV = new Float32Array(vCount), deltaW = new Float32Array(wCount);
+  for (let i = 0; i < uCount; i++) deltaU[i] = accumU[i] - oldMacX[i];
+  for (let i = 0; i < vCount; i++) deltaV[i] = accumV[i] - oldMacY[i];
+  for (let i = 0; i < wCount; i++) deltaW[i] = accumW[i] - oldMacZ[i];
+  for (let particle = 0; particle < state.count; particle++) {
+    const offset = particle * 3;
+    const x = state.positions[offset], y = state.positions[offset + 1], z = state.positions[offset + 2];
+    const picX = sample(accumU, x + 0.5, y, z, nx + 1, ny, nz);
+    const picY = sample(accumV, x, y + 0.5, z, nx, ny + 1, nz);
+    const picZ = sample(accumW, x, y, z + 0.5, nx, ny, nz + 1);
+    const deltaX = sample(deltaU, x + 0.5, y, z, nx + 1, ny, nz);
+    const deltaY = sample(deltaV, x, y + 0.5, z, nx, ny + 1, nz);
+    const deltaZ = sample(deltaW, x, y, z + 0.5, nx, ny, nz + 1);
+    const oldX = state.velocities[offset], oldY = state.velocities[offset + 1], oldZ = state.velocities[offset + 2];
+    state.velocities[offset] = picX * (1 - flipRatio) + (oldX + deltaX) * flipRatio;
+    state.velocities[offset + 1] = picY * (1 - flipRatio) + (oldY + deltaY) * flipRatio;
+    state.velocities[offset + 2] = picZ * (1 - flipRatio) + (oldZ + deltaZ) * flipRatio;
+
+    const sampleU = (px: number, py: number, pz: number) => sample(accumU, px + 0.5, py, pz, nx + 1, ny, nz);
+    const sampleV = (px: number, py: number, pz: number) => sample(accumV, px, py + 0.5, pz, nx, ny + 1, nz);
+    const sampleW = (px: number, py: number, pz: number) => sample(accumW, px, py, pz + 0.5, nx, ny, nz + 1);
+    const a = particle * 9;
+    affine[a] = (sampleU(x + 1, y, z) - sampleU(x - 1, y, z)) * 0.5;
+    affine[a + 1] = (sampleU(x, y + 1, z) - sampleU(x, y - 1, z)) * 0.5;
+    affine[a + 2] = (sampleU(x, y, z + 1) - sampleU(x, y, z - 1)) * 0.5;
+    affine[a + 3] = (sampleV(x + 1, y, z) - sampleV(x - 1, y, z)) * 0.5;
+    affine[a + 4] = (sampleV(x, y + 1, z) - sampleV(x, y - 1, z)) * 0.5;
+    affine[a + 5] = (sampleV(x, y, z + 1) - sampleV(x, y, z - 1)) * 0.5;
+    affine[a + 6] = (sampleW(x + 1, y, z) - sampleW(x - 1, y, z)) * 0.5;
+    affine[a + 7] = (sampleW(x, y + 1, z) - sampleW(x, y - 1, z)) * 0.5;
+    affine[a + 8] = (sampleW(x, y, z + 1) - sampleW(x, y, z - 1)) * 0.5;
+    state.positions[offset] = clamp(x + state.velocities[offset] * dt / dx, 1, nx - 2);
+    state.positions[offset + 1] = clamp(y + state.velocities[offset + 1] * dt / dy, 1, ny - 2);
+    state.positions[offset + 2] = clamp(z + state.velocities[offset + 2] * dt / dz, 1, nz - 2);
+  }
+
+  state.macVelocityX = accumU;
+  state.macVelocityY = accumV;
+  state.macVelocityZ = accumW;
+  // Cell-centred velocity fields are retained as the renderer/cache bridge.
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    const cell = indexOf(x, y, z, nx, ny);
+    const u = (z * ny + y) * (nx + 1) + x;
+    const v = (z * (ny + 1) + y) * nx + x;
+    const w = (z * ny + y) * nx + x;
+    grid.velocityX[cell] = (accumU[u] + accumU[u + 1]) * 0.5;
+    grid.velocityY[cell] = (accumV[v] + accumV[v + nx]) * 0.5;
+    grid.velocityZ[cell] = (accumW[w] + accumW[w + nx * ny]) * 0.5;
+    grid.pressure[cell] = pressure[cell];
+    grid.divergence[cell] = divergence[cell];
+  }
+  state.gridVelocityX.set(grid.velocityX);
+  state.gridVelocityY.set(grid.velocityY);
+  state.gridVelocityZ.set(grid.velocityZ);
+
+  // Re-deposit particle scalar channels for the volume renderer and cache writer.
+  for (let particle = 0; particle < state.count; particle++) {
+    const offset = particle * 3;
+    const x = state.positions[offset], y = state.positions[offset + 1], z = state.positions[offset + 2];
+    deposit(scalarDensity, scalarWeights, x, y, z, state.density[particle], nx, ny, nz);
+    deposit(scalarHeat, heatWeights, x, y, z, state.temperature[particle], nx, ny, nz);
+    deposit(scalarFuel, fuelWeights, x, y, z, state.fuel[particle], nx, ny, nz);
+    deposit(scalarFlame, flameWeights, x, y, z, state.flame[particle], nx, ny, nz);
+  }
+  grid.density.fill(0); grid.temperature.fill(0); grid.fuel.fill(0); grid.flame.fill(0);
+  for (let index = 0; index < cellCount; index++) {
+    if (scalarWeights[index] > 1e-7) {
+      grid.density[index] = clamp01(scalarDensity[index] / scalarWeights[index]);
+      grid.temperature[index] = clamp01(scalarHeat[index] / Math.max(1e-7, heatWeights[index]));
+      grid.fuel[index] = clamp01(scalarFuel[index] / Math.max(1e-7, fuelWeights[index]));
+      grid.flame[index] = clamp01(scalarFlame[index] / Math.max(1e-7, flameWeights[index]));
+    }
+    grid.active[index] = grid.density[index] > 0.003 || grid.temperature[index] > 0.006 ||
+      grid.fuel[index] > 0.006 || grid.flame[index] > 0.003 ? 1 : 0;
+  }
+  state.elapsed += dt;
+  grid.elapsed = state.elapsed;
 }
