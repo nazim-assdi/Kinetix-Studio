@@ -479,6 +479,57 @@ ipcMain.handle('kinetix:import-cinema4d-scene', async () => {
   }
 });
 
+ipcMain.handle('kinetix:test-cinema4d-runtime', async () => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const confirmation = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    buttons: ['Run Runtime Test', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'Cinema 4D plug-in runtime test',
+    message: 'Start the installed Cinema 4D headless Python host?',
+    detail: 'Cinema 4D may load and execute third-party plug-ins installed on this computer. Run this only when you trust the installed plug-ins. The test creates and evaluates a temporary cube; it does not modify your .c4d projects.',
+    noLink: true,
+  });
+  if (confirmation.response !== 0) return null;
+  let c4dpy = await findCinema4DPy();
+  if (!c4dpy) {
+    const manual = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Cinema 4D c4dpy',
+      properties: ['openFile'],
+      filters: [{ name: 'Cinema 4D Python Runtime', extensions: [process.platform === 'win32' ? 'exe' : '*'] }],
+    });
+    if (manual.canceled || !manual.filePaths[0]) {
+      throw new Error('Cinema 4D c4dpy was not found. Install Cinema 4D or select its c4dpy executable.');
+    }
+    c4dpy = manual.filePaths[0];
+  }
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'cinema4d', 'c4dpy_export_scene.py')
+    : path.join(app.getAppPath(), 'integrations', 'cinema4d', 'c4dpy_export_scene.py');
+  await access(scriptPath);
+  const result = await execFileAsync(c4dpy, [scriptPath, '--probe'], {
+    timeout: 120 * 1000,
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+    cwd: path.dirname(c4dpy),
+  });
+  const line = String(result.stdout ?? '').split(/\r?\n/).find((item) => item.startsWith('KINETIX_C4D_PROBE:'));
+  if (!line) {
+    throw new Error('Cinema 4D started but did not return the expected QA report. ' + String(result.stderr ?? '').slice(-3000));
+  }
+  const report = JSON.parse(line.slice('KINETIX_C4D_PROBE:'.length)) as Record<string, unknown>;
+  if (report.ok !== true || typeof report.hostVersion !== 'number' || typeof report.testPolygonCount !== 'number' || report.testPolygonCount < 1) {
+    throw new Error('Cinema 4D runtime QA returned an invalid geometry report.');
+  }
+  return {
+    hostVersion: report.hostVersion,
+    pluginCount: typeof report.pluginCount === 'number' ? report.pluginCount : 0,
+    testPolygonCount: report.testPolygonCount,
+    pluginNames: Array.isArray(report.pluginNames) ? report.pluginNames.filter((value): value is string => typeof value === 'string').slice(0, 128) : [],
+  };
+});
+
 async function findOpenVdbPython(): Promise<string> {
   const candidates = [
     process.env.OPENVDB_PYTHON_PATH?.trim(),
