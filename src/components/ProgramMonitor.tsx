@@ -324,6 +324,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [penDraftPoints, setPenDraftPoints] = useState<PathPoint[]>([]);
   const [renderTick, setRenderTick] = useState(0);
   const matteRequestsRef = useRef(new Set<string>());
+  const matteCacheVersionsRef = useRef(new Map<string, number>());
   const matteMountedRef = useRef(true);
 
   useEffect(() => {
@@ -348,6 +349,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         Math.max(0, currentIndex - 1),
         Math.min(matte.frameCount - 1, currentIndex + 1),
       ]);
+      const matteRevision = matte.revision ?? 0;
+      const previousRevision = matteCacheVersionsRef.current.get(clip.id);
+      if (previousRevision !== matteRevision) {
+        mediaCache.personMatteFrames.set(clip.id, new Map());
+        matteCacheVersionsRef.current.set(clip.id, matteRevision);
+      }
       let clipCache = mediaCache.personMatteFrames.get(clip.id);
       if (!clipCache) {
         clipCache = new Map();
@@ -355,7 +362,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       }
       for (const frameIndex of requested) {
         if (clipCache.has(frameIndex)) continue;
-        const requestKey = clip.id + ':' + frameIndex;
+        const requestKey = clip.id + ':' + matteRevision + ':' + frameIndex;
         if (matteRequestsRef.current.has(requestKey)) continue;
         matteRequestsRef.current.add(requestKey);
         void getPersonMatteFrame(matte.id, frameIndex)
