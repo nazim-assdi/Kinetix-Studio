@@ -83,6 +83,7 @@ import {
   createFieldLayer,
   createParticleSimulation,
   createVolumeMaskGrid,
+  parseFieldStackPreset,
   evaluateFieldStackAtPosition,
   stepParticleSimulation,
   stepVolumeSimulation,
@@ -1805,4 +1806,24 @@ test('Default Field Stack contains editable ordered spherical and linear layers'
   assert.equal(stack.layers[0].shape, 'sphere');
   assert.equal(stack.layers[1].shape, 'linear');
   assert.notEqual(stack.layers[0].id, stack.layers[1].id);
+});
+
+test('Field Stack preset JSON round-trips and rejects malformed untrusted data', () => {
+  const original = createDefaultFieldStack();
+  original.layers[0].position = [1.25, -0.5, 0.75];
+  original.layers[0].blend = 'multiply';
+  original.layers[1].sourceAttribute = 'normalY';
+  const roundTrip = parseFieldStackPreset(JSON.parse(JSON.stringify(original)));
+  assert.deepEqual(roundTrip, original);
+  assert.throws(() => parseFieldStackPreset(null), /JSON object/);
+  assert.throws(() => parseFieldStackPreset({ layers: [{ shape: 'unknown' }] }), /Unsupported Field Stack shape/);
+  assert.throws(() => parseFieldStackPreset({ layers: [{ ...original.layers[0], scale: [1, 2] }] }), /finite XYZ vector/);
+  const clamped = parseFieldStackPreset({
+    layers: [{ ...original.layers[0], strength: 50, contrast: 100, scale: [0, -1, 2] }],
+    defaultValue: 4,
+  });
+  assert.equal(clamped.layers[0].strength, 1);
+  assert.equal(clamped.layers[0].contrast, 8);
+  assert.deepEqual(clamped.layers[0].scale, [0.01, 1, 2]);
+  assert.equal(clamped.defaultValue, 1);
 });
