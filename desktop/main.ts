@@ -233,18 +233,32 @@ type Cinema4DSceneImport = {
   vertexCount: number;
   pluginRuntime: string;
   loadedPlugins: Array<{ id: number; name: string }>;
+  renderSettings: { width?: number; height?: number; fps?: number; format?: number; rendererId?: number; antiAliasing?: number };
+  animationTracks: Array<{
+    sourceId: string; name: string;
+    samples: Array<{ frame: number; time: number; matrix: number[] }>;
+  }>;
   sceneObjects: Array<{
+    sourceId: string; parentId?: string | null;
     name: string; kind: 'group' | 'light' | 'camera'; matrix: number[];
     color?: [number, number, number]; intensity?: number; fov?: number; sourceType?: string;
+    lightType?: 'point' | 'directional' | 'spot'; coneAngle?: number;
+    sensorWidth?: number; focalLength?: number; nearClip?: number; farClip?: number;
   }>;
   meshes: Array<{
     name: string;
     positions: number[];
     uvs?: number[];
     indices: number[];
-    material?: { name: string; color: [number, number, number]; roughness?: number; metalness?: number };
-    sourceType?: string;
-    sourceMatrix?: number[];
+    sourceId?: string;
+    material?: {
+      name: string; color: [number, number, number]; roughness?: number; metalness?: number;
+      emissive?: [number, number, number]; emissiveIntensity?: number; opacity?: number;
+      transparent?: boolean; reflectanceColor?: [number, number, number]; reflectanceIntensity?: number;
+      channelStates?: Record<string, boolean>; nodeBased?: boolean;
+      shaderInventory?: Array<{ name: string; type: number }>;
+    };
+    sourceType?: string; sourceMatrix?: number[];
   }>;
   fieldBakes: Array<{
     format: string; version: number; source: string; objectName: string; fieldListName: string;
@@ -337,9 +351,10 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
     }
     const color = Array.isArray(object.color) && object.color.length === 3 &&
       object.color.every((item) => typeof item === 'number' && Number.isFinite(item))
-      ? object.color as [number, number, number]
-      : undefined;
+      ? object.color as [number, number, number] : undefined;
     return {
+      sourceId: typeof object.sourceId === 'string' ? object.sourceId.slice(0, 80) : 'c4d-object-' + index,
+      parentId: typeof object.parentId === 'string' ? object.parentId.slice(0, 80) : undefined,
       name: typeof object.name === 'string' ? object.name.slice(0, 240) : 'Cinema 4D Object ' + (index + 1),
       kind: object.kind as 'group' | 'light' | 'camera',
       matrix: object.matrix as number[],
@@ -347,8 +362,18 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
       intensity: typeof object.intensity === 'number' && Number.isFinite(object.intensity) ? Math.min(10000, Math.max(0, object.intensity)) : undefined,
       fov: typeof object.fov === 'number' && Number.isFinite(object.fov) ? Math.min(150, Math.max(1, object.fov)) : undefined,
       sourceType: typeof object.sourceType === 'string' ? object.sourceType.slice(0, 200) : undefined,
+      lightType: ['point', 'directional', 'spot'].includes(String(object.lightType)) ? object.lightType as 'point' | 'directional' | 'spot' : 'point',
+      coneAngle: typeof object.coneAngle === 'number' && Number.isFinite(object.coneAngle) ? Math.min(179, Math.max(1, object.coneAngle)) : undefined,
+      sensorWidth: typeof object.sensorWidth === 'number' && Number.isFinite(object.sensorWidth) ? Math.min(1000, Math.max(1, object.sensorWidth)) : undefined,
+      focalLength: typeof object.focalLength === 'number' && Number.isFinite(object.focalLength) ? Math.min(2000, Math.max(1, object.focalLength)) : undefined,
+      nearClip: typeof object.nearClip === 'number' && Number.isFinite(object.nearClip) ? Math.min(10000, Math.max(0.001, object.nearClip)) : undefined,
+      farClip: typeof object.farClip === 'number' && Number.isFinite(object.farClip) ? Math.min(100000000, Math.max(1, object.farClip)) : undefined,
     };
   });
+  const validObjectIds = new Set(sceneObjects.map((item) => item.sourceId));
+  for (const item of sceneObjects) {
+    if (item.parentId && (!validObjectIds.has(item.parentId) || item.parentId === item.sourceId)) item.parentId = undefined;
+  }
   const meshes = scene.meshes.map((entry, index) => {
     if (!entry || typeof entry !== 'object') throw new Error('Invalid Cinema 4D mesh at index ' + index + '.');
     const mesh = entry as Record<string, unknown>;
@@ -369,23 +394,72 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
     const rawMaterial = mesh.material && typeof mesh.material === 'object' ? mesh.material as Record<string, unknown> : {};
     const color = Array.isArray(rawMaterial.color) && rawMaterial.color.length === 3 &&
       rawMaterial.color.every((item) => typeof item === 'number' && Number.isFinite(item))
-      ? rawMaterial.color as [number, number, number]
-      : [0.72, 0.74, 0.78] as [number, number, number];
-    return {
+      ? rawMaterial.color as [number, number, number] : [0.72, 0.74, 0.78] as [number, number, number];
+    const parseColor = (key: string): [number, number, number] | undefined => {
+      const value = rawMaterial[key];
+      return Array.isArray(value) && value.length === 3 && value.every((item) => typeof item === 'number' && Number.isFinite(item))
+        ? value as [number, number, number] : undefined;
+    };
+    const channelStates = rawMaterial.channelStates && typeof rawMaterial.channelStates === 'object'
+      ? Object.fromEntries(Object.entries(rawMaterial.channelStates as Record<string, unknown>).slice(0, 32)
+          .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean'))
+      : undefined;
+    const shaderInventory = Array.isArray(rawMaterial.shaderInventory)
+      ? rawMaterial.shaderInventory.slice(0, 256).map((entry) => {
+          const shader = entry as Record<string, unknown>;
+          return {
       name: typeof mesh.name === 'string' ? mesh.name.slice(0, 240) : 'Cinema 4D Mesh ' + (index + 1),
+      sourceId: typeof mesh.sourceId === 'string' ? mesh.sourceId.slice(0, 80) : undefined,
       positions: mesh.positions as number[],
       uvs: uvs as number[] | undefined,
       indices: mesh.indices as number[],
       material: {
         name: typeof rawMaterial.name === 'string' ? rawMaterial.name.slice(0, 160) : 'Imported Material',
         color,
-        roughness: typeof rawMaterial.roughness === 'number' ? Math.min(1, Math.max(0, rawMaterial.roughness)) : 0.72,
+        roughness: typeof rawMaterial.roughness === 'number' ? Math.min(1, Math.max(0.02, rawMaterial.roughness)) : 0.72,
         metalness: typeof rawMaterial.metalness === 'number' ? Math.min(1, Math.max(0, rawMaterial.metalness)) : 0,
+        emissive: parseColor('emissive'),
+        emissiveIntensity: typeof rawMaterial.emissiveIntensity === 'number' ? Math.min(20, Math.max(0, rawMaterial.emissiveIntensity)) : 0,
+        opacity: typeof rawMaterial.opacity === 'number' ? Math.min(1, Math.max(0, rawMaterial.opacity)) : 1,
+        transparent: rawMaterial.transparent === true,
+        reflectanceColor: parseColor('reflectanceColor'),
+        reflectanceIntensity: typeof rawMaterial.reflectanceIntensity === 'number' ? Math.min(2, Math.max(0, rawMaterial.reflectanceIntensity)) : 0,
+        channelStates,
+        nodeBased: rawMaterial.nodeBased === true,
+        shaderInventory,
       },
       sourceType: typeof mesh.sourceType === 'string' ? mesh.sourceType : 'Cinema 4D evaluated geometry',
       sourceMatrix: Array.isArray(mesh.sourceMatrix) && mesh.sourceMatrix.length === 16 ? mesh.sourceMatrix as number[] : undefined,
-    };
+    }
   });
+  const rawTracks = Array.isArray(scene.animationTracks) ? scene.animationTracks.slice(0, 512) : [];
+  const animationTracks = rawTracks.flatMap((entry) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const track = entry as Record<string, unknown>;
+    if (typeof track.sourceId !== 'string' || !Array.isArray(track.samples)) return [];
+    const samples = track.samples.slice(0, 120).flatMap((sample) => {
+      if (!sample || typeof sample !== 'object') return [];
+      const frame = sample as Record<string, unknown>;
+      return typeof frame.frame === 'number' && Number.isFinite(frame.frame) &&
+        typeof frame.time === 'number' && Number.isFinite(frame.time) &&
+        Array.isArray(frame.matrix) && frame.matrix.length === 16 &&
+        frame.matrix.every((item) => typeof item === 'number' && Number.isFinite(item))
+        ? [{ frame: Math.round(frame.frame), time: Math.max(0, frame.time), matrix: frame.matrix as number[] }]
+        : [];
+    });
+    return samples.length >= 2 && validObjectIds.has(track.sourceId)
+      ? [{ sourceId: track.sourceId, name: typeof track.name === 'string' ? track.name.slice(0, 160) : 'Cinema 4D Animation', samples }]
+      : [];
+  });
+  const rawSettings = scene.renderSettings && typeof scene.renderSettings === 'object'
+    ? scene.renderSettings as Record<string, unknown> : {};
+  const renderSettings: Cinema4DSceneImport['renderSettings'] = {};
+  for (const key of ['width', 'height', 'fps', 'format', 'rendererId', 'antiAliasing'] as const) {
+    const value = rawSettings[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      renderSettings[key] = Math.round(value);
+    }
+  }
   return {
     format: 'kinetix-cinema4d-scene',
     version: 1,
@@ -404,6 +478,7 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
       const plugin = item as Record<string, unknown>;
       return { id: Number(plugin.id) || 0, name: typeof plugin.name === 'string' ? plugin.name.slice(0, 160) : 'Cinema 4D Plugin' };
     }) : [],
+    renderSettings, animationTracks,
     sceneObjects: sceneObjects as Cinema4DSceneImport['sceneObjects'],
     meshes: meshes as Cinema4DSceneImport['meshes'],
     fieldBakes: scene.fieldBakes as Cinema4DSceneImport['fieldBakes'],
