@@ -44,8 +44,8 @@ import {
   type ParticleSimulationState,
 } from '../engine/fieldStack';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, type PyroVolumeGrid } from '../engine/volumePyro';
-import { VolumeGpuCompute, isVolumeGpuComputeAvailable } from '../engine/volumeGpuCompute';
-import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, disposeVolumeRaymarchVisual, type VolumeRaymarchVisual } from '../engine/volumeRaymarch';
+import { VolumeGpuCompute, isVolumeGpuComputeAvailable, type VolumeGpuOptions } from '../engine/volumeGpuCompute';
+import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, disposeVolumeRaymarchVisual, setVolumeRaymarchShading, DEFAULT_VOLUME_SHADING, type VolumeRaymarchVisual, type VolumeShadingOptions } from '../engine/volumeRaymarch';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
 import { encodeSparsePyroCache, decodeSparsePyroCache } from '../engine/volumeCache';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
@@ -462,6 +462,16 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [activeFieldId, setActiveFieldId] = useState('field-sphere');
   const [simulationRunning, setSimulationRunning] = useState(false);
   const [simulationMaskInfluence, setSimulationMaskInfluence] = useState(0.85);
+  const [pyroOptions, setPyroOptions] = useState<VolumeGpuOptions>({
+    buoyancy: 2.2, weight: 0.35, cooling: 0.42, dissipation: 0.12,
+    burnRate: 2.8, ignitionTemperature: 0.28, heatYield: 1.6, sootYield: 0.32,
+    velocityDamping: 0.992, vorticity: 0.32, maskInfluence: 0.82,
+    pressureIterations: 8, sourceRate: 0.45,
+  });
+  const pyroOptionsRef = useRef<VolumeGpuOptions>(pyroOptions);
+  const [pyroShading, setPyroShading] = useState<VolumeShadingOptions>(DEFAULT_VOLUME_SHADING);
+  const pyroShadingRef = useRef<VolumeShadingOptions>(DEFAULT_VOLUME_SHADING);
+  const [webGpuQaBusy, setWebGpuQaBusy] = useState(false);
   const [sculptMode, setSculptMode] = useState(false);
   const [sculptBrushMode, setSculptBrushMode] = useState<SculptBrushMode>('inflate');
   const [sculptRadius, setSculptRadius] = useState(0.35);
@@ -481,6 +491,19 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const maskShapePointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const maskImageInputRef = useRef<HTMLInputElement>(null);
   const [sculptLevelInfo, setSculptLevelInfo] = useState({ current: 0, count: 1 });
+
+  const updatePyroOption = (key: keyof VolumeGpuOptions, value: number) => {
+    const next = { ...pyroOptionsRef.current, [key]: value };
+    pyroOptionsRef.current = next;
+    setPyroOptions(next);
+  };
+
+  const updatePyroShading = (patch: Partial<VolumeShadingOptions>) => {
+    const next = { ...pyroShadingRef.current, ...patch };
+    pyroShadingRef.current = next;
+    setPyroShading(next);
+    volumeVisualsRef.current.forEach((system) => setVolumeRaymarchShading(system.raymarch, next));
+  };
 
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
@@ -784,17 +807,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               system.gpuBusy = true;
               const gpu = system.gpu;
               void gpu.stepAndReadback(frameDelta, system.grid.mask, {
-                buoyancy: 2.2,
-                weight: 0.35,
-                cooling: 0.42,
-                dissipation: 0.12,
-                burnRate: 2.8,
-                ignitionTemperature: 0.28,
-                heatYield: 1.6,
-                sootYield: 0.32,
+                ...pyroOptionsRef.current,
                 maskInfluence: simulationMaskInfluenceRef.current,
-                pressureIterations: 8,
-                vorticity: 0.32,
               }).then((rgba) => {
                 if (!system.group.parent || rgba.length !== system.raymarch.data.length) return;
                 system.raymarch.data.set(rgba);
@@ -812,10 +826,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               });
             } else {
               stepPyroVolumeSimulation(system.grid, frameDelta, {
-                buoyancy: 2.2, weight: 0.35, cooling: 0.42, dissipation: 0.12,
-                burnRate: 2.8, heatYield: 1.6, sootYield: 0.32,
+                ...pyroOptionsRef.current,
                 maskInfluence: simulationMaskInfluenceRef.current,
-                pressureIterations: 8, vorticity: 0.32,
               });
               updateVolumeSystemVisual(system);
             }
@@ -1679,6 +1691,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         0.1
       );
       system.raymarch = createVolumeRaymarchVisual(restored, extent);
+      setVolumeRaymarchShading(system.raymarch, pyroShadingRef.current);
       system.group.add(system.raymarch.mesh);
       updateVolumeSystemVisual(system);
       if (isVolumeGpuComputeAvailable()) {
@@ -2049,6 +2062,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (!scene) return;
     const grid = createPyroVolumeGrid([24, 32, 24], 1.8);
     const raymarch = createVolumeRaymarchVisual(grid, 1.8);
+    setVolumeRaymarchShading(raymarch, pyroShadingRef.current);
     const group = new THREE.Group();
     markObject(group, 'group', 'Pyro Volume · ' + grid.dimensions.join('×'));
     group.userData.kinetixSimulationType = 'volume';
@@ -2413,6 +2427,60 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               {simulationRunning ? 'Pause Simulation' : 'Run Simulation'}
             </button>
           </div>
+
+          <details className="mt-2 rounded border border-[#33475A] bg-[#0F1A25] p-2">
+            <summary className="cursor-pointer select-none text-[10px] font-semibold uppercase tracking-[0.12em] text-[#BFD5E9]">
+              Pyro Solver Controls · Combustion · Turbulence · Pressure · Volume Shading
+            </summary>
+            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 md:grid-cols-3 xl:grid-cols-4">
+              {([
+                ['buoyancy', 'Buoyancy', 0, 8, 0.05],
+                ['weight', 'Smoke Weight', 0, 3, 0.01],
+                ['cooling', 'Cooling', 0, 2, 0.01],
+                ['dissipation', 'Density Dissipation', 0, 2, 0.01],
+                ['burnRate', 'Fuel Burn Rate', 0, 8, 0.05],
+                ['ignitionTemperature', 'Ignition Temperature', 0, 1, 0.01],
+                ['heatYield', 'Heat Yield', 0, 4, 0.02],
+                ['sootYield', 'Soot / Smoke Yield', 0, 2, 0.01],
+                ['velocityDamping', 'Velocity Damping', 0.8, 1, 0.001],
+                ['vorticity', 'Vorticity / Turbulence', 0, 3, 0.01],
+                ['pressureIterations', 'Pressure Iterations', 2, 24, 1],
+                ['sourceRate', 'Fuel Source Rate', 0, 3, 0.01],
+              ] as Array<[keyof VolumeGpuOptions, string, number, number, number]>).map(([key, label, min, max, step]) => (
+                <label key={key} className="block min-w-0 text-[9px] text-[#AFC4D8]">
+                  <span className="flex justify-between gap-2"><span>{label}</span><span className="tabular-nums text-[#DCEAF7]">{pyroOptions[key].toFixed(key === 'velocityDamping' ? 3 : 2)}</span></span>
+                  <input aria-label={label} type="range" min={min} max={max} step={step} value={pyroOptions[key]} onChange={(event) => updatePyroOption(key, Number(event.target.value))} className="w-full accent-[#73B6D2]" />
+                </label>
+              ))}
+              <label className="block min-w-0 text-[9px] text-[#AFC4D8]">
+                <span className="flex justify-between gap-2"><span>Mask Influence</span><span className="tabular-nums">{simulationMaskInfluence.toFixed(2)}</span></span>
+                <input aria-label="Pyro mask influence" type="range" min="0" max="1" step="0.01" value={simulationMaskInfluence} onChange={(event) => { const value = Number(event.target.value); setSimulationMaskInfluence(value); simulationMaskInfluenceRef.current = value; }} className="w-full accent-[#73B6D2]" />
+              </label>
+            </div>
+            <div className="mt-3 border-t border-[#293C4D] pt-2">
+              <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.12em] text-[#BFD5E9]">Advanced Volume Shading</div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 md:grid-cols-3 xl:grid-cols-4">
+                <label className="flex items-center justify-between gap-2 text-[9px] text-[#AFC4D8]">Smoke Tint <input aria-label="Smoke tint" type="color" value={pyroShading.smokeColor} onChange={(event) => updatePyroShading({ smokeColor: event.target.value })} className="h-6 w-8 rounded border border-[#41556B] bg-transparent" /></label>
+                <label className="flex items-center justify-between gap-2 text-[9px] text-[#AFC4D8]">Fire Low <input aria-label="Fire low color" type="color" value={pyroShading.fireLowColor} onChange={(event) => updatePyroShading({ fireLowColor: event.target.value })} className="h-6 w-8 rounded border border-[#41556B] bg-transparent" /></label>
+                <label className="flex items-center justify-between gap-2 text-[9px] text-[#AFC4D8]">Fire Hot <input aria-label="Fire hot color" type="color" value={pyroShading.fireHighColor} onChange={(event) => updatePyroShading({ fireHighColor: event.target.value })} className="h-6 w-8 rounded border border-[#41556B] bg-transparent" /></label>
+                {([
+                  ['densityScale', 'Smoke Density', 0.1, 40, 0.1],
+                  ['heatScale', 'Heat Opacity', 0, 20, 0.1],
+                  ['scattering', 'Scattering', 0, 2, 0.01],
+                  ['ambient', 'Ambient Light', 0, 1, 0.01],
+                  ['fireEmission', 'Fire Emission', 0, 8, 0.05],
+                  ['anisotropy', 'Anisotropy', -0.8, 0.8, 0.01],
+                  ['steps', 'Raymarch Steps', 24, 160, 1],
+                ] as Array<[keyof VolumeShadingOptions, string, number, number, number]>).map(([key, label, min, max, step]) => (
+                  <label key={key} className="block min-w-0 text-[9px] text-[#AFC4D8]">
+                    <span className="flex justify-between gap-2"><span>{label}</span><span className="tabular-nums">{pyroShading[key].toFixed(2)}</span></span>
+                    <input aria-label={label} type="range" min={min} max={max} step={step} value={pyroShading[key]} onChange={(event) => updatePyroShading({ [key]: Number(event.target.value) })} className="w-full accent-[#E8A66F]" />
+                  </label>
+                ))}
+              </div>
+              <p className="mt-2 text-[9px] leading-4 text-[#8197A9]">Lighting includes a density-gradient normal and short self-shadow approximation. High raymarch steps increase GPU cost; this is not full multiple scattering or deep volumetric lighting.</p>
+            </div>
+          </details>
 
           <div className="mt-2 grid grid-cols-[minmax(170px,230px)_minmax(0,1fr)] gap-3">
             <div className="min-w-0">
