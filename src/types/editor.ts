@@ -63,6 +63,7 @@ export type LeftDockTab =
   | 'fusion'
   | 'tracker'
   | 'matte'
+  | 'ofx'
   | 'captions'
   | 'ai';
 
