@@ -22,7 +22,6 @@
 #include "ofxhImageEffectAPI.h"
 
 // my host
-#include "hostDemoHostDescriptor.h"
 #include "hostDemoEffectInstance.h"
 #include "hostDemoClipInstance.h"
 #include "hostDemoParamInstance.h"
