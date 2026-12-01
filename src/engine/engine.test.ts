@@ -1883,7 +1883,7 @@ test('Cinema 4D Field Bake validates, samples and applies to volume and mesh mas
     format: 'kinetix-cinema4d-field-bake', version: 1,
     source: 'Cinema 4D FieldList.SampleListSimple', objectName: 'Plain Effector', fieldListName: 'Fields',
     dimensions: [2, 2, 2], bounds: { min: [-1, -1, -1], max: [1, 1, 1] },
-    values: [0, 0, 1, 1, 0, 0, 1, 1],
+    values: [0, 1, 0, 1, 0, 1, 0, 1],
   });
   assert.equal(sampleCinema4DFieldBake(bake, [-1, -1, -1]), 0);
   assert.equal(sampleCinema4DFieldBake(bake, [1, -1, -1]), 1);
