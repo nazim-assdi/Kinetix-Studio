@@ -508,6 +508,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [curveEditorOpen, setCurveEditorOpen] = useState(false);
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const fieldStackInputRef = useRef<HTMLInputElement>(null);
   const fontRef = useRef<Font | null>(null);
   const particleVisualsRef = useRef<ParticleSystemVisual[]>([]);
   const volumeVisualsRef = useRef<VolumeSystemVisual[]>([]);
@@ -920,6 +921,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
 
   useEffect(() => {
     fieldStackRef.current = fieldStack;
+    if (sceneRef.current) sceneRef.current.userData.kinetixFieldStack = fieldStack;
   }, [fieldStack]);
 
   useEffect(() => {
@@ -1611,6 +1613,27 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setMaskVertexCount(count);
     setStatus('Color ID mask applied · ' + touched.toLocaleString() + ' vertices');
   }, [maskColorId]);
+
+  const exportFieldStackPreset = () => {
+    const content = JSON.stringify(fieldStackRef.current, null, 2);
+    downloadBlob(new Blob([content], { type: 'application/json;charset=utf-8' }), 'Kinetix-Field-Stack.kfield.json');
+    setStatus('Field Stack preset exported');
+  };
+
+  const importFieldStackPreset = async (file: File) => {
+    try {
+      const parsed = parseFieldStackPreset(JSON.parse(await file.text()));
+      fieldStackRef.current = parsed;
+      setFieldStack(parsed);
+      setActiveFieldId(parsed.layers[0]?.id ?? '');
+      setStatus('Field Stack preset imported · ' + parsed.layers.length + ' ordered layers');
+      setError('');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not import the Field Stack preset.';
+      setError(message);
+      setStatus('Field Stack import failed');
+    }
+  };
 
   const updateFieldLayer = (id: string, patch: Partial<FieldLayer>) => {
     setFieldStack((current) => {
