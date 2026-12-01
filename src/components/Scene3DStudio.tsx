@@ -783,9 +783,23 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       let alive = true;
       const tick = (now: number) => {
         if (!alive || !rendererRef.current || !sceneRef.current || !cameraRef.current) return;
+        const frameDelta = lastFrameRef.current ? Math.min(0.05, (now - lastFrameRef.current) / 1000) : 0;
+        if (simulationRunningRef.current && frameDelta > 0) {
+          particleVisualsRef.current = particleVisualsRef.current.filter((system) => Boolean(system.group.parent));
+          for (const system of particleVisualsRef.current) {
+            stepParticleSimulation(system.state, frameDelta, { maskInfluence: simulationMaskInfluenceRef.current });
+            applyFieldStackToParticles(system.state, fieldStackRef.current, 'replace');
+            updateParticleSystemVisual(system);
+          }
+          volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => Boolean(system.group.parent));
+          for (const system of volumeVisualsRef.current) {
+            stepVolumeSimulation(system.grid, frameDelta, { buoyancy: 1.1, diffusion: 0.18, decay: 0.14 });
+            applyFieldStackToVolume(system.grid, fieldStackRef.current, 'replace');
+            updateVolumeSystemVisual(system);
+          }
+        }
         if (playingRef.current) {
-          const delta = lastFrameRef.current ? Math.min(0.06, (now - lastFrameRef.current) / 1000) : 0;
-          let nextTime = timeRef.current + delta;
+          let nextTime = timeRef.current + frameDelta;
           if (nextTime > 10) nextTime = 0;
           timeRef.current = nextTime;
           applyKeyframes(scene, nextTime);
@@ -823,6 +837,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     return () => {
       const renderer = rendererRef.current as (THREE.WebGLRenderer & { __kinetixCleanup?: () => void }) | null;
       renderer?.__kinetixCleanup?.();
+      simulationRunningRef.current = false;
+      particleVisualsRef.current = [];
+      volumeVisualsRef.current = [];
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
       selectionHelperRef.current?.dispose();
@@ -846,6 +863,18 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     playingRef.current = isPlaying;
     lastFrameRef.current = 0;
   }, [isPlaying]);
+
+  useEffect(() => {
+    fieldStackRef.current = fieldStack;
+  }, [fieldStack]);
+
+  useEffect(() => {
+    simulationRunningRef.current = simulationRunning;
+  }, [simulationRunning]);
+
+  useEffect(() => {
+    simulationMaskInfluenceRef.current = simulationMaskInfluence;
+  }, [simulationMaskInfluence]);
 
   useEffect(() => {
     timeRef.current = currentTime;
