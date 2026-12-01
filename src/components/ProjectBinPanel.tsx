@@ -15,6 +15,7 @@ import {
   Sun,
   Crosshair,
   ScanFace,
+  Puzzle,
   Box,
   PenTool,
   Package,
@@ -55,6 +56,7 @@ import { MEGA_CATALOG } from '../data/megaCatalog';
 import { DaVinciColorPanel } from './DaVinciColorPanel';
 import { MotionTrackerPanel } from './MotionTrackerPanel';
 import { PersonMattePanel } from './PersonMattePanel';
+import { OfxPluginsPanel } from './OfxPluginsPanel';
 import type { PersonMatteSequenceRef } from '../engine/personMatteStore';
 import { FairlightMixerPanel } from './FairlightMixerPanel';
 import { FusionNodesPanel } from './FusionNodesPanel';
@@ -551,6 +553,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     { id: 'fusion', label: 'Fusion', icon: <GitMerge className="w-3 h-3" /> },
     { id: 'tracker', label: 'Tracker', icon: <Crosshair className="w-3 h-3" /> },
     { id: 'matte', label: 'AI Matte', icon: <ScanFace className="w-3 h-3" /> },
+    { id: 'ofx', label: 'OFX', icon: <Puzzle className="w-3 h-3" /> },
     { id: 'captions', label: 'Captions', icon: <Captions className="w-3 h-3" /> },
     { id: 'ai', label: 'AI', icon: <Wand2 className="w-3 h-3" /> },
   ];
@@ -1198,6 +1201,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             onApply={onApplyPersonMatte}
           />
         )}
+
+        {activeTab === 'ofx' && <OfxPluginsPanel />}
 
         {activeTab === 'captions' && (
           <CaptionsPanel
