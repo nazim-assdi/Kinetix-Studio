@@ -111,6 +111,9 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentAlpha, 1);
+    // The discovery helper advertises byte RGBA/alpha only until the full
+    // Kinetix float/half-float frame-buffer adapter is implemented.
+    _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGenerator, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGeneral, 2);
@@ -179,7 +182,7 @@ std::string handshakeJson() {
          << "\"controlTransport\":\"jsonl-stdio\","
          << "\"imageTransport\":\"named-shared-memory\","
          << "\"capabilities\":{\"pixelFormats\":[\"RGBA8\"],"
-         << "\"contexts\":[\"filter\",\"general\",\"transition\"],"
+         << "\"contexts\":[\"generator\",\"filter\",\"general\",\"transition\"],"
          << "\"tiles\":true,\"multiResolution\":true,\"temporalAccess\":true,"
          << "\"multithreadedRender\":false,\"gpuRender\":false}}";
   return result.str();
