@@ -76,6 +76,7 @@ import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createVectorMaskGraph, evaluateVectorMaskGraph, evaluateVectorMaskTile, parseVectorMaskGraph } from './vectorMasks';
+import { encodeSparsePyroCache, decodeSparsePyroCache } from './volumeCache';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, encodePyroVolumeToRgba } from './volumePyro';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake, sampleCinema4DFieldBake } from './fieldBake';
 import {
@@ -1901,6 +1902,32 @@ test('Vector polygon and stroke nodes use normalized canvas coordinates and feat
   const strokeGraph = { ...base, nodes: [stroke] };
   assert.equal(evaluateVectorMaskGraph(strokeGraph, 0.5, 0.5), 1);
   assert.equal(evaluateVectorMaskGraph(strokeGraph, 0.5, 0.8), 0);
+});
+
+test('Sparse Pyro cache round-trips all volume channels, masks, dimensions and elapsed time', () => {
+  const source = createPyroVolumeGrid([9, 10, 11], 2.4);
+  const index = (9 * 10 + 5) * 9 + 3;
+  source.density[index] = 0.75;
+  source.temperature[index] = 0.6;
+  source.fuel[index] = 0.45;
+  source.flame[index] = 0.25;
+  source.velocityX[index] = 1.2;
+  source.velocityY[index] = -0.7;
+  source.velocityZ[index] = 0.3;
+  source.mask[index] = 0.8;
+  source.elapsed = 3.25;
+  const bytes = encodeSparsePyroCache(source);
+  const restored = decodeSparsePyroCache(bytes);
+  assert.deepEqual(restored.dimensions, source.dimensions);
+  assert.deepEqual(restored.origin, source.origin);
+  assert.deepEqual(restored.voxelSize, source.voxelSize);
+  assert.equal(restored.elapsed, 3.25);
+  for (const key of ['density','temperature','fuel','flame','velocityX','velocityY','velocityZ','mask'] as const) {
+    assert.ok(Math.abs(restored[key][index] - source[key][index]) < 1e-6, key + ' must survive the sparse cache');
+  }
+  assert.equal(restored.active[index], 1);
+  assert.throws(() => decodeSparsePyroCache(new Uint8Array([1,2,3])), /not a Kinetix Pyro cache/);
+  assert.throws(() => decodeSparsePyroCache(bytes.slice(0, bytes.length - 1)), /header or brick table/);
 });
 
 test('Pyro volume advects smoke and fuel into heat and flame channels', () => {
