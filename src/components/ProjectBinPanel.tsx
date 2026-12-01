@@ -136,7 +136,7 @@ interface ProjectBinPanelProps {
     width: number;
     height: number;
     rgba: ArrayBuffer;
-  }) => void;
+  }) => void | Promise<void>;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
