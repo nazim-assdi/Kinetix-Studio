@@ -1,6 +1,6 @@
 # AI Person Segmentation and Temporal Matte Pipeline
 
-Status: **local segmentation, confidence-edge temporal smoothing, per-frame manual roto editing, Program Monitor compositing and offline export hydration are implemented. Optical-flow temporal propagation and professional edge refinement remain.**
+Status: **local segmentation, confidence-edge optical-flow warping with scene-cut reset, per-frame manual roto editing, Program Monitor compositing and offline export hydration are implemented. Professional edge refinement remains.**
 
 ## Model and runtime
 
@@ -14,7 +14,7 @@ MediaPipe Tasks Vision Selfie Segmenter runs locally in the desktop/browser proc
 4. The panel decodes frames in timeline order and maps the selected clip source in-point/constant playback rate.
 5. Each 8-bit alpha matte frame and sequence metadata are persisted separately in IndexedDB. A failed or cancelled generation deletes the incomplete sequence.
 
-Temporal edge stabilisation blends previous-frame alpha only at pixels whose confidence sits between the low/high thresholds. Confident foreground/background pixels are not blended. This can reduce edge flicker but does not use optical flow and can still trail during fast movement.
+Temporal edge stabilisation first estimates a coarse local motion field from reduced-resolution grayscale frames using normalized cross-correlation. The prior alpha is backward-warped into the current frame, then blended only at pixels whose confidence sits between the low/high thresholds. Confident foreground/background pixels are not blended. A low mean correlation is treated as a scene cut and resets propagation rather than carrying a stale matte. This is a bounded CPU block-matching approximation, not a dense learned optical-flow model; fast/deforming motion can still fail.
 
 ## Manual Roto Brush
 
@@ -34,7 +34,6 @@ The shared awaitMediaReadyForFrame path also loads the exact matte frame before 
 ## Current constraints
 
 - Reverse playback and speed-ramp clips are not accepted by the sequential inference pass.
-- No optical-flow warp, scene-cut refresh or motion-aware propagation.
 - No hair detail refinement, edge decontamination, hole repair, chatter reduction or occlusion-specific correction.
 - Model quality is coarse for small/far-away people, motion blur, rapid movement and complex multi-person scenes.
 - No dedicated text-behind-person layer-order preset or automatic background-plate workflow.
