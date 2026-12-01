@@ -33,16 +33,16 @@ export interface VolumeRaymarchVisual {
   data: Uint8Array;
 }
 
-const vertexShader = \`
+const vertexShader = `
 uniform float uExtent;
 out vec3 vLocalPosition;
 void main() {
   vLocalPosition = position / max(0.001, uExtent);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
-\`;
+`;
 
-const fragmentShader = \`
+const fragmentShader = `
 precision highp float;
 precision highp sampler3D;
 in vec3 vLocalPosition;
@@ -128,7 +128,7 @@ void main() {
   if (accumulated.a < 0.002) discard;
   outColor = accumulated;
 }
-\`;
+`;
 
 export function createVolumeRaymarchVisual(grid: PyroVolumeGrid, extent = 1.8): VolumeRaymarchVisual {
   const data = encodePyroVolumeToRgba(grid);
