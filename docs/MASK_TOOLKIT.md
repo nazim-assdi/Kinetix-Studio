@@ -5,7 +5,7 @@ This branch expands the existing 2D layer-mask system and exposes the existing m
 ## 2D timeline / Program Monitor masks
 
 - Rectangle, rounded rectangle and ellipse masks.
-- Interactive freehand pen/polygon, lasso and brush strokes.
+- Interactive freehand pen/polygon, lasso and brush strokes, including additive multi-stroke paths that render and export together.
 - Curve and straight-line split masks. The curve/line defines a boundary and selects one side.
 - Feather and opacity controls, inverse mode, editable mask path geometry and brush size.
 - Procedural raster approximations: cavity-like contrast, curvature/edge response, AO-like dark-region response, normal/slope-like vertical response, noise, source alpha, smart dirt/rust, linear and radial fields.
