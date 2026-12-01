@@ -10,10 +10,12 @@ geometry, basic material color, UVs, cameras/lights metadata and sampled FieldLi
 No third-party plugin executable code is copied into Kinetix.
 """
 
+import base64
 import json
 import math
 import os
 import sys
+import tempfile
 import traceback
 
 import c4d
@@ -28,6 +30,10 @@ MAX_ANIMATION_SAMPLES = 120
 MAX_ANIMATION_OBJECTS = 512
 FIELD_RESOLUTION = (24, 24, 24)
 FIELD_CHUNK_SIZE = 1024
+MAX_BAKED_TEXTURE_BYTES = 1_500_000
+MAX_TOTAL_BAKED_TEXTURE_BYTES = 16_000_000
+MAX_BAKED_MATERIALS = 48
+BAKED_TEXTURE_SIZE = 256
 
 
 def _float(value, fallback=0.0):
@@ -79,7 +85,118 @@ def _color3(value, fallback=(0.72, 0.74, 0.78)):
         return [float(v) for v in fallback]
 
 
-def _find_material(obj):
+
+def _node_graph_inventory(material, warning_list):
+    """Record renderer node-space IDs and node types for preservation/diagnostics; does not translate graphs."""
+    result = []
+    try:
+        import maxon
+        node_material = material.GetNodeMaterialReference()
+        if node_material is None:
+            return result
+        spaces = (
+            "net.maxon.nodespace.standard",
+            "com.redshift3d.redshift4c4d.class.nodespace",
+        )
+        for space_id in spaces:
+            try:
+                if not node_material.HasSpace(space_id):
+                    continue
+                graph = node_material.GetGraph(space_id)
+                if graph is None or graph.IsNullValue():
+                    warning_list.append(material.GetName() + ": empty node graph in " + space_id)
+                    continue
+                root = graph.GetViewRoot()
+                nodes = []
+                for node in root.GetInnerNodes(mask=maxon.NODE_KIND.NODE, includeThis=False):
+                    if len(nodes) >= 512:
+                        break
+                    try:
+                        node_id = str(node.GetId())
+                    except Exception:
+                        node_id = "unknown"
+                    try:
+                        node_path = str(node.GetPath())
+                    except Exception:
+                        node_path = ""
+                    nodes.append({"id": node_id[:240], "path": node_path[:512]})
+                result.append({
+                    "space": space_id,
+                    "nodeCount": len(nodes),
+                    "nodes": nodes,
+                    "truncated": len(nodes) >= 512,
+                })
+            except Exception as error:
+                warning_list.append(material.GetName() + ": could not inspect node graph " + space_id + ": " + str(error))
+    except Exception:
+        # maxon is available in supported modern C4D hosts; legacy hosts can still export standard materials.
+        pass
+    return result
+
+
+def _bake_material_texture(doc, obj, texture_tag, material, warning_list, budget):
+    """Bake the host-evaluated surface appearance to a bounded PNG data URI."""
+    cache = budget.setdefault("material_cache", {})
+    key = (id(obj), id(material))
+    if key in cache:
+        return cache[key]
+    if budget.get("baked_material_count", 0) >= MAX_BAKED_MATERIALS:
+        warning_list.append(material.GetName() + ": texture bake skipped after the material limit.")
+        cache[key] = None
+        return None
+    try:
+        uvw_tag = obj.GetTag(c4d.Tuvw)
+        settings = c4d.BaseContainer()
+        settings[c4d.BAKE_TEX_WIDTH] = BAKED_TEXTURE_SIZE
+        settings[c4d.BAKE_TEX_HEIGHT] = BAKED_TEXTURE_SIZE
+        settings[c4d.BAKE_TEX_PIXELBORDER] = 4
+        settings[c4d.BAKE_TEX_SURFACECOLOR] = True
+        settings[c4d.BAKE_TEX_COLOR] = True
+        settings[c4d.BAKE_TEX_LUMINANCE] = True
+        settings[c4d.BAKE_TEX_ALPHA] = True
+        settings[c4d.BAKE_TEX_TRANSPARENCY] = True
+        settings[c4d.BAKE_TEX_NO_GI] = True
+        settings[c4d.BAKE_TEX_SHOW_STATUS] = False
+        bake_doc, init_error = c4d.utils.InitBakeTexture(
+            doc, [texture_tag], [uvw_tag], None, settings, None
+        )
+        if bake_doc is None or init_error != c4d.utils.BAKE_TEX_ERR_NONE:
+            raise RuntimeError("InitBakeTexture failed with code " + str(init_error))
+        bitmap = c4d.bitmaps.BaseBitmap()
+        bitmap.Init(BAKED_TEXTURE_SIZE, BAKED_TEXTURE_SIZE, 32)
+        bake_error = c4d.utils.BakeTexture(bake_doc, settings, bitmap, None, None)
+        if bake_error != c4d.utils.BAKE_TEX_ERR_NONE:
+            raise RuntimeError("BakeTexture failed with code " + str(bake_error))
+        fd, image_path = tempfile.mkstemp(prefix="kinetix-c4d-bake-", suffix=".png")
+        os.close(fd)
+        try:
+            bitmap.Save(image_path, c4d.FILTER_PNG, None, c4d.SAVEBIT_ALPHA)
+            if not os.path.isfile(image_path):
+                raise RuntimeError("Cinema 4D did not write the baked PNG.")
+            with open(image_path, "rb") as image_file:
+                payload = image_file.read()
+        finally:
+            try:
+                os.remove(image_path)
+            except Exception:
+                pass
+        if not payload or len(payload) > MAX_BAKED_TEXTURE_BYTES:
+            raise RuntimeError("Baked texture is empty or exceeds the per-material transfer limit.")
+        if budget.get("baked_texture_bytes", 0) + len(payload) > MAX_TOTAL_BAKED_TEXTURE_BYTES:
+            raise RuntimeError("Baked textures exceed the total scene transfer limit.")
+        budget["baked_texture_bytes"] = budget.get("baked_texture_bytes", 0) + len(payload)
+        budget["baked_material_count"] = budget.get("baked_material_count", 0) + 1
+        result = "data:image/png;base64," + base64.b64encode(payload).decode("ascii")
+        cache[key] = result
+        return result
+    except Exception as error:
+        warning_list.append(material.GetName() + ": native texture bake was unavailable: " + str(error))
+        cache[key] = None
+        return None
+
+
+
+def _find_material(obj, doc, warning_list, budget):
     try:
         tag = obj.GetTag(c4d.Ttexture)
         material = tag.GetMaterial() if tag else None
@@ -130,6 +247,8 @@ def _find_material(obj):
                 node_based = bool(material.IsNodeBased())
             except Exception:
                 node_based = False
+            node_graph_inventory = _node_graph_inventory(material, warning_list) if node_based else []
+            baked_color_map = _bake_material_texture(doc, obj, tag, material, warning_list, budget)
             return {
                 "name": str(material.GetName())[:160],
                 "color": color,
@@ -144,6 +263,10 @@ def _find_material(obj):
                 "channelStates": channel_states,
                 "nodeBased": node_based,
                 "shaderInventory": shaders,
+                "nodeGraphInventory": node_graph_inventory,
+                "bakedColorMapDataUrl": baked_color_map,
+                "bakedColorMapResolution": BAKED_TEXTURE_SIZE if baked_color_map else None,
+                "bakeSource": "Cinema 4D native BakeTexture surface appearance" if baked_color_map else None,
             }
     except Exception:
         pass
@@ -264,7 +387,7 @@ def _polygon_meshes(obj, source_name, source_id, warning_list, budget):
             "positions": output_positions,
             "uvs": output_uvs,
             "indices": output_indices,
-            "material": _find_material(obj),
+            "material": _find_material(obj, budget["doc"], warning_list, budget),
             "sourceType": "Cinema 4D evaluated polygon mesh",
             "sourceMatrix": _matrix_to_three(obj.GetMg()),
             "boundsMin": bounds_min,
