@@ -186,14 +186,16 @@ def _polygon_meshes(obj, source_name, warning_list, budget):
 
 
 def _iter_scene_objects(doc):
-    node = doc.GetFirstObject()
+    root = doc.GetFirstObject()
+    if root is None:
+        return
     visited = 0
-    while node:
-        for item in _walk(node):
-            visited += 1
-            if visited > MAX_SOURCE_OBJECTS:
-                raise RuntimeError("Cinema 4D scene exceeds the 20,000 object safety limit.")
-            yield item
+    # _walk already traverses each sibling chain and its descendants.
+    for item in _walk(root):
+        visited += 1
+        if visited > MAX_SOURCE_OBJECTS:
+            raise RuntimeError("Cinema 4D scene exceeds the 20,000 object safety limit.")
+        yield item
 
 
 def _bounds_from_meshes(meshes):
