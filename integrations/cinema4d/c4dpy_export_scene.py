@@ -477,7 +477,7 @@ def _sample_animation_tracks(doc, objects, object_ids, fps, start_frame, end_fra
                     tracks[source_id].append({
                         "frame": int(frame),
                         "time": max(0.0, (frame - start_frame) / float(max(1, fps))),
-                        "matrix": _matrix_to_three(obj.GetMg()),
+                        "matrix": _matrix_to_three(obj.GetMl()),
                     })
                 except Exception:
                     continue
