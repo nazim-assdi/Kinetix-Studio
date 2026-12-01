@@ -56,6 +56,10 @@ try {
   if (!Array.isArray(handshake.openFxApiVersions) || !handshake.openFxApiVersions.includes('1.5')) {
     throw new Error('The native OFX helper did not advertise the pinned OpenFX API generation.');
   }
+  const scan = await request('ci-scan', 'plugin.scan');
+  if (scan.discoveryOnly !== true || !Array.isArray(scan.plugins)) {
+    throw new Error('The native OFX helper did not return a valid plug-in discovery result.');
+  }
   const exited = once(child, 'close');
   const shutdown = await request('ci-shutdown', 'host.shutdown');
   if (shutdown.shutdown !== true) throw new Error('The native OFX helper did not acknowledge shutdown.');
