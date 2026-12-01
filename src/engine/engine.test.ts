@@ -75,6 +75,9 @@ import { TimelineClip } from '../types/editor';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
+import { createVectorMaskGraph, evaluateVectorMaskGraph, evaluateVectorMaskTile, parseVectorMaskGraph } from './vectorMasks';
+import { createPyroVolumeGrid, stepPyroVolumeSimulation, encodePyroVolumeToRgba } from './volumePyro';
+import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake, sampleCinema4DFieldBake } from './fieldBake';
 import {
   applyFieldStackToParticles,
   applyFieldStackToVertexBuffer,
@@ -1843,4 +1846,51 @@ test('Field Stack preset JSON round-trips and rejects malformed untrusted data',
   assert.equal(clamped.layers[0].contrast, 8);
   assert.deepEqual(clamped.layers[0].scale, [0.01, 1, 2]);
   assert.equal(clamped.defaultValue, 1);
+});
+
+
+test('Vector mask graphs evaluate analytic shapes, combine operations and parse safely', () => {
+  const graph = createVectorMaskGraph();
+  assert.equal(evaluateVectorMaskGraph(graph, 0.5, 0.5), 1);
+  assert.equal(evaluateVectorMaskGraph(graph, 0.02, 0.02), 0);
+  const unionNode = { ...graph.nodes[0], id: 'second', primitive: 'rectangle' as const, operation: 'union' as const, center: [0.1, 0.1] as [number, number], size: [0.12, 0.12] as [number, number] };
+  const unionGraph = { ...graph, nodes: [...graph.nodes, unionNode], selectedNodeId: 'second' };
+  assert.ok(evaluateVectorMaskGraph(unionGraph, 0.1, 0.1) > 0.9);
+  const tile = evaluateVectorMaskTile(graph, 12, 12);
+  assert.equal(tile.length, 144);
+  assert.ok(tile.some((value) => value > 0.9));
+  assert.deepEqual(parseVectorMaskGraph(JSON.parse(JSON.stringify(unionGraph))), unionGraph);
+  assert.throws(() => parseVectorMaskGraph({ nodes: [{ primitive: 'unknown' }] }), /unsupported primitive/);
+});
+
+test('Pyro volume advects smoke and fuel into heat and flame channels', () => {
+  const grid = createPyroVolumeGrid([8, 10, 8], 1.6);
+  assert.equal(grid.temperature.length, 8 * 10 * 8);
+  assert.ok(grid.fuel.some((value) => value > 0));
+  stepPyroVolumeSimulation(grid, 1 / 60, { pressureIterations: 4, vorticity: 0.1 });
+  assert.ok(grid.flame.some((value) => value > 0), 'fuel above ignition temperature produces flame');
+  assert.ok(grid.density.some((value) => value > 0), 'burning fuel contributes soot density');
+  assert.ok(grid.velocityY.some((value) => value > 0), 'hot gas rises under buoyancy');
+  assert.ok(Array.from(grid.temperature).every((value) => Number.isFinite(value) && value >= 0 && value <= 1));
+  const packed = encodePyroVolumeToRgba(grid);
+  assert.equal(packed.length, grid.density.length * 4);
+  assert.ok(packed.some((value) => value > 0));
+  assert.throws(() => stepPyroVolumeSimulation({ ...grid, flame: new Float32Array(1) }, 0.016), /buffers/);
+});
+
+test('Cinema 4D Field Bake validates, samples and applies to volume and mesh masks', () => {
+  const bake = parseCinema4DFieldBake({
+    format: 'kinetix-cinema4d-field-bake', version: 1,
+    source: 'Cinema 4D FieldList.SampleListSimple', objectName: 'Plain Effector', fieldListName: 'Fields',
+    dimensions: [2, 2, 2], bounds: { min: [-1, -1, -1], max: [1, 1, 1] },
+    values: [0, 0, 1, 1, 0, 0, 1, 1],
+  });
+  assert.equal(sampleCinema4DFieldBake(bake, [-1, -1, -1]), 0);
+  assert.equal(sampleCinema4DFieldBake(bake, [1, -1, -1]), 1);
+  const volume = createVolumeMaskGrid([4, 4, 4], 2);
+  assert.ok(applyCinema4DBakeToVolume(bake, volume) > 0);
+  const vertices = applyCinema4DBakeToVertices(bake, new Float32Array([-1, -1, -1, 1, -1, -1]));
+  assert.equal(vertices.mask[0], 0);
+  assert.equal(vertices.mask[1], 1);
+  assert.throws(() => parseCinema4DFieldBake({ format: 'wrong', version: 1 }), /format/);
 });
