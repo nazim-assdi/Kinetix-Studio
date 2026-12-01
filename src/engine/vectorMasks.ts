@@ -111,7 +111,7 @@ function evaluateNode(node: VectorMaskNode, x: number, y: number): number {
     for (let i = 0; i < points.length - 1; i++) {
       const a = rotate(points[i], node.center, node.rotation * Math.PI / 180);
       const b = rotate(points[i + 1], node.center, node.rotation * Math.PI / 180);
-      nearest = Math.min(nearest, segmentDistance(x, y, a[0], a[1], b[0], b[1]));
+      nearest = Math.min(nearest, segmentDistance(px, py, a[0], a[1], b[0], b[1]));
     }
     distance = nearest - Math.max(0.0005, (node.strokeWidth ?? 0.025) / 2);
     return clamp01(1 - smoothstep(-node.feather, Math.max(1e-5, node.feather), distance));
