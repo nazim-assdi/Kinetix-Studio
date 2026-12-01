@@ -1545,11 +1545,11 @@ test('curved projected masks split one side of an open curve and line masks spli
   mesh.updateMatrixWorld(true);
   const viewport = { left: 0, top: 0, width: 100, height: 100 };
   const curve = [
-    { x: 12, y: 52 },
-    { x: 28, y: 36 },
-    { x: 48, y: 29 },
-    { x: 68, y: 36 },
-    { x: 86, y: 52 },
+    { x: 12, y: 50 },
+    { x: 30, y: 44 },
+    { x: 50, y: 42 },
+    { x: 70, y: 44 },
+    { x: 88, y: 50 },
   ];
   const curveTouched = applyProjectedMaskShape(
     geometry, mesh.matrixWorld, camera, viewport, curve, { curveHalfPlane: true }
