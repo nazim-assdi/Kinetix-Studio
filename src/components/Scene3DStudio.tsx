@@ -1573,6 +1573,63 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   };
 
+  const importCinema4DFieldBake = async (file: File) => {
+    try {
+      const bake = parseCinema4DFieldBake(JSON.parse(await file.text()));
+      if (fieldTarget === 'volume') {
+        if (!volumeVisualsRef.current.length) {
+          setStatus('Add a Pyro Volume before importing a Cinema 4D Field Bake');
+          return;
+        }
+        let changed = 0;
+        volumeVisualsRef.current.forEach((system) => {
+          changed += applyCinema4DBakeToVolume(bake, system.grid, 'replace');
+          updateVolumeSystemVisual(system);
+        });
+        setStatus('Cinema 4D Field Bake imported · ' + changed.toLocaleString() + ' volume voxels updated');
+        setError('');
+        return;
+      }
+      if (fieldTarget !== 'mesh') {
+        setStatus('Choose Mesh or Volume as the Field target before importing a Cinema 4D bake');
+        return;
+      }
+      const mesh = selectedRef.current as THREE.Mesh | null;
+      if (!mesh?.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) {
+        setStatus('Select one polygon mesh or choose Volume as the Field target');
+        return;
+      }
+      const position = mesh.geometry.getAttribute('position');
+      if (!position || position.count === 0) {
+        setStatus('The selected mesh has no editable vertices');
+        return;
+      }
+      mesh.updateMatrixWorld(true);
+      const worldPositions = new Float32Array(position.count * 3);
+      const worldPoint = new THREE.Vector3();
+      for (let index = 0; index < position.count; index++) {
+        worldPoint.set(position.getX(index), position.getY(index), position.getZ(index));
+        mesh.localToWorld(worldPoint);
+        worldPositions[index * 3] = worldPoint.x;
+        worldPositions[index * 3 + 1] = worldPoint.y;
+        worldPositions[index * 3 + 2] = worldPoint.z;
+      }
+      const existing = getSculptMaskValues(mesh.geometry);
+      const result = applyCinema4DBakeToVertices(bake, worldPositions, existing, 'replace');
+      const mask = ensureSculptMask(mesh.geometry);
+      for (let index = 0; index < result.mask.length; index++) mask.setX(index, result.mask[index]);
+      mask.needsUpdate = true;
+      const masked = updateSculptMaskPreview(mesh);
+      setMaskVertexCount(masked);
+      setStatus('Cinema 4D Field Bake imported · ' + result.changed.toLocaleString() + ' mesh vertices updated');
+      setError('');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not import the Cinema 4D Field Bake.';
+      setError(message);
+      setStatus('Cinema 4D Field Bake import failed');
+    }
+  };
+
   const updateFieldLayer = (id: string, patch: Partial<FieldLayer>) => {
     setFieldStack((current) => {
       const updated = { ...current, layers: current.layers.map((layer) => layer.id === id ? { ...layer, ...patch } : layer) };
@@ -1994,7 +2051,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" onClick={applyFieldStackNow} className="rounded border border-[#547EA8] bg-[#1D4165] px-2.5 py-1.5 text-[10px] font-semibold text-[#E4F1FF] hover:bg-[#295781]">Apply Stack</button>
             <button type="button" onClick={() => fieldStackInputRef.current?.click()} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Import Preset</button>
             <button type="button" onClick={exportFieldStackPreset} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Export Preset</button>
+            <button type="button" onClick={() => cinema4dBakeInputRef.current?.click()} className="rounded border border-[#806A3F] bg-[#342B19] px-2.5 py-1.5 text-[10px] text-[#F3DEAE] hover:bg-[#483A21]">Import C4D Bake</button>
             <input ref={fieldStackInputRef} type="file" accept=".json,.kfield.json,application/json" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importFieldStackPreset(file); event.currentTarget.value = ''; }} />
+            <input ref={cinema4dBakeInputRef} type="file" accept=".json,.kfield-bake.json,application/json" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importCinema4DFieldBake(file); event.currentTarget.value = ''; }} />
             <button type="button" onClick={createParticleSystem} className="rounded border border-[#3C7968] bg-[#17372F] px-2.5 py-1.5 text-[10px] text-[#D2F2E6] hover:bg-[#205040]">Add Particle System</button>
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
             <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
