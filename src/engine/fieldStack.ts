@@ -479,3 +479,58 @@ export function stepVolumeSimulation(
     }
   }
 }
+
+
+export function parseFieldStackPreset(input: unknown): FieldStack {
+  if (!input || typeof input !== 'object') throw new Error('Field Stack preset must be a JSON object.');
+  const root = input as Record<string, unknown>;
+  if (!Array.isArray(root.layers) || root.layers.length > 128) {
+    throw new Error('Field Stack preset must contain at most 128 layers.');
+  }
+  const shapes: FieldShape[] = ['sphere', 'linear', 'box', 'cylinder', 'cone', 'capsule', 'torus', 'noise', 'attribute'];
+  const blends: FieldBlendMode[] = ['replace', 'add', 'subtract', 'multiply', 'max', 'min'];
+  const falloffs: FieldFalloff[] = ['linear', 'smooth', 'smoother', 'constant'];
+  const number = (value: unknown, fallback: number) =>
+    typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  const vector3 = (value: unknown, label: string): [number, number, number] => {
+    if (!Array.isArray(value) || value.length !== 3 || value.some((item) => typeof item !== 'number' || !Number.isFinite(item))) {
+      throw new Error('Field Stack ' + label + ' must be a finite XYZ vector.');
+    }
+    return [value[0], value[1], value[2]];
+  };
+  const layers = root.layers.map((entry, index): FieldLayer => {
+    if (!entry || typeof entry !== 'object') throw new Error('Field Stack layer ' + (index + 1) + ' is invalid.');
+    const layer = entry as Record<string, unknown>;
+    const shape = layer.shape as FieldShape;
+    const blend = layer.blend as FieldBlendMode;
+    const falloff = layer.falloff as FieldFalloff;
+    if (!shapes.includes(shape)) throw new Error('Unsupported Field Stack shape in layer ' + (index + 1) + '.');
+    if (!blends.includes(blend)) throw new Error('Unsupported Field Stack blend mode in layer ' + (index + 1) + '.');
+    if (!falloffs.includes(falloff)) throw new Error('Unsupported Field Stack falloff in layer ' + (index + 1) + '.');
+    if (typeof layer.id !== 'string' || !layer.id || typeof layer.name !== 'string' || !layer.name) {
+      throw new Error('Each Field Stack layer needs a name and stable ID.');
+    }
+    return {
+      id: layer.id,
+      name: layer.name.slice(0, 120),
+      enabled: typeof layer.enabled === 'boolean' ? layer.enabled : true,
+      shape,
+      blend,
+      falloff,
+      position: vector3(layer.position, 'position'),
+      rotation: vector3(layer.rotation, 'rotation'),
+      scale: vector3(layer.scale, 'scale').map((value) => Math.max(0.01, Math.abs(value))) as [number, number, number],
+      strength: Math.max(0, Math.min(1, number(layer.strength, 1))),
+      offset: Math.max(-1, Math.min(1, number(layer.offset, 0))),
+      contrast: Math.max(0.01, Math.min(8, number(layer.contrast, 1))),
+      noiseScale: Math.max(0.01, Math.min(64, number(layer.noiseScale, 4))),
+      noiseSeed: Math.trunc(number(layer.noiseSeed, 17 + index)),
+      sourceAttribute: typeof layer.sourceAttribute === 'string' ? layer.sourceAttribute.slice(0, 80) : 'density',
+    };
+  });
+  return {
+    layers,
+    defaultValue: Math.max(0, Math.min(1, number(root.defaultValue, 0))),
+    clampOutput: typeof root.clampOutput === 'boolean' ? root.clampOutput : true,
+  };
+}
