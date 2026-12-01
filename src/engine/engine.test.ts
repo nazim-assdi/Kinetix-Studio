@@ -538,6 +538,7 @@ test('mask geometry, feather and opacity can be keyframed, edited and evaluated 
     inverted: false,
     opacity: 100,
     points: [{ x: -20, y: -10 }, { x: 20, y: -10 }, { x: 0, y: 20 }],
+    paths: [[{ x: -30, y: 0 }, { x: 30, y: 0 }], [{ x: -10, y: 10 }, { x: 10, y: 10 }]],
     strokeWidth: 18,
     generator: 'noise' as const,
     generatorAmount: 45,
@@ -568,6 +569,8 @@ test('mask geometry, feather and opacity can be keyframed, edited and evaluated 
   assert.equal(middle.feather, 12);
   assert.equal(middle.opacity, 70);
   assert.equal(middle.points?.length, 3);
+  assert.equal(middle.paths?.length, 2);
+  assert.equal(middle.paths?.[0].length, 2);
   assert.equal(middle.strokeWidth, 18);
   assert.equal(middle.generator, 'noise');
   assert.equal(middle.generatorAmount, 45);
