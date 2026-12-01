@@ -255,7 +255,6 @@ export function warpPreviousPersonMatteWithOpticalFlow(
 
   const vectorsX = new Float32Array(gridX.length * gridY.length);
   const vectorsY = new Float32Array(gridX.length * gridY.length);
-  const scores = new Float32Array(gridX.length * gridY.length);
   let scoreTotal = 0;
   let validBlocks = 0;
   const patchSize = (patchRadius * 2 + 1) ** 2;
@@ -265,7 +264,6 @@ export function warpPreviousPersonMatteWithOpticalFlow(
     for (let gx = 0; gx < gridX.length; gx++) {
       const centerX = gridX[gx];
       let currentMean = 0;
-      let previousMeanReference = 0;
       let currentSquare = 0;
       for (let py = -patchRadius; py <= patchRadius; py++) {
         for (let px = -patchRadius; px <= patchRadius; px++) {
@@ -320,7 +318,6 @@ export function warpPreviousPersonMatteWithOpticalFlow(
         // backward sampling displacement used to fetch the prior alpha pixel.
         vectorsX[gridIndex] = bestOffsetX;
         vectorsY[gridIndex] = bestOffsetY;
-        scores[gridIndex] = bestScore;
         scoreTotal += bestScore;
         validBlocks++;
       }
