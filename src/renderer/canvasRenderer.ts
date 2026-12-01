@@ -960,7 +960,7 @@ function applyFeatheredLayerMask(
   maskCtx.fillStyle = '#FFFFFF';
   maskCtx.strokeStyle = '#FFFFFF';
   traceLayerMaskPath(maskCtx, mask, layerW, layerH);
-  if (mask.shape === 'brush') maskCtx.stroke();
+  if (mask.shape === 'brush' && (mask.points?.length ?? 0) > 1) maskCtx.stroke();
   else maskCtx.fill();
   maskCtx.restore();
 
