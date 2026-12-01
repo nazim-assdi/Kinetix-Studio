@@ -1,5 +1,5 @@
 import type { VolumeMaskGrid } from './fieldStack';
-import { applyFieldStackToVertexBuffer, type MaskCombineMode } from './fieldStack';
+import type { MaskCombineMode } from './fieldStack';
 
 export interface Cinema4DFieldBake {
   format: 'kinetix-cinema4d-field-bake';
@@ -95,14 +95,6 @@ export function applyCinema4DBakeToVertices(
   existingMask?: Float32Array,
   combine: MaskCombineMode = 'replace'
 ): { mask: Float32Array; changed: number } {
-  const sampledPositions = new Float32Array(positions.length);
-  for (let i = 0; i < positions.length; i += 3) {
-    const value = sampleCinema4DFieldBake(bake, [positions[i], positions[i + 1], positions[i + 2]]);
-    sampledPositions[i] = positions[i];
-    sampledPositions[i + 1] = positions[i + 1];
-    sampledPositions[i + 2] = positions[i + 2];
-    void value;
-  }
   const count = positions.length / 3;
   const output = existingMask && existingMask.length === count ? existingMask : new Float32Array(count);
   let changed = 0;
