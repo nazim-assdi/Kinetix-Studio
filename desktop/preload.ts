@@ -16,6 +16,10 @@ type Cinema4DSceneImportResult = {
   vertexCount: number;
   pluginRuntime: string;
   loadedPlugins: Array<{ id: number; name: string }>;
+  sceneObjects: Array<{
+    name: string; kind: 'group' | 'light' | 'camera'; matrix: number[];
+    color?: [number, number, number]; intensity?: number; fov?: number; sourceType?: string;
+  }>;
   meshes: Array<{
     name: string; positions: number[]; uvs?: number[]; indices: number[];
     material?: { name: string; color: [number, number, number]; roughness?: number; metalness?: number };
