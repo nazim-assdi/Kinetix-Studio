@@ -64,7 +64,7 @@ try {
   const shutdown = await request('ci-shutdown', 'host.shutdown');
   if (shutdown.shutdown !== true) throw new Error('The native OFX helper did not acknowledge shutdown.');
   await Promise.race([exited, new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000))]);
-  process.stdout.write('Native OpenFX helper smoke test passed: handshake, protocol and shutdown.\n');
+  process.stdout.write('Native OpenFX helper smoke test passed: handshake, SDK plugin-cache scan, protocol and shutdown.\n');
 } catch (error) {
   child.kill();
   throw error;
