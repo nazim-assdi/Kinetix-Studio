@@ -86,6 +86,70 @@ type InspectorSnapshot = {
   cameraFar: number;
 };
 type MeshGeometryParams = { width: number; height: number; depth: number; radius: number; segments: number };
+type ParticleSystemVisual = {
+  group: THREE.Group;
+  points: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
+  state: ParticleSimulationState;
+};
+type VolumeSystemVisual = {
+  group: THREE.Group;
+  instances: THREE.InstancedMesh;
+  grid: VolumeMaskGrid;
+};
+
+function updateParticleSystemVisual(system: ParticleSystemVisual): void {
+  const geometry = system.points.geometry;
+  const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
+  for (let index = 0; index < system.state.mask.length; index++) {
+    const amount = THREE.MathUtils.clamp(system.state.mask[index], 0, 1);
+    const offset = index * 3;
+    colors.array[offset] = 0.18 + amount * 0.82;
+    colors.array[offset + 1] = 0.5 - amount * 0.39;
+    colors.array[offset + 2] = 0.92 - amount * 0.8;
+  }
+  positions.needsUpdate = true;
+  colors.needsUpdate = true;
+  geometry.computeBoundingSphere();
+}
+
+function updateVolumeSystemVisual(system: VolumeSystemVisual): void {
+  const { grid, instances } = system;
+  const [nx, ny, nz] = grid.dimensions;
+  const transform = new THREE.Object3D();
+  const color = new THREE.Color();
+  let index = 0;
+  for (let z = 0; z < nz; z++) {
+    for (let y = 0; y < ny; y++) {
+      for (let x = 0; x < nx; x++, index++) {
+        const density = THREE.MathUtils.clamp(grid.density[index], 0, 1);
+        const mask = THREE.MathUtils.clamp(grid.mask[index], 0, 1);
+        transform.position.set(
+          grid.origin[0] + x * grid.voxelSize[0],
+          grid.origin[1] + y * grid.voxelSize[1],
+          grid.origin[2] + z * grid.voxelSize[2]
+        );
+        const visibility = density > 0.012 ? Math.pow(density, 0.48) : 0.0001;
+        transform.scale.set(
+          grid.voxelSize[0] * 0.92 * visibility,
+          grid.voxelSize[1] * 0.92 * visibility,
+          grid.voxelSize[2] * 0.92 * visibility
+        );
+        transform.updateMatrix();
+        instances.setMatrixAt(index, transform.matrix);
+        color.setRGB(
+          0.18 + mask * 0.78,
+          (0.42 - mask * 0.29) * (0.4 + density * 0.8),
+          (0.72 - mask * 0.62) * (0.4 + density * 0.8)
+        );
+        instances.setColorAt(index, color);
+      }
+    }
+  }
+  instances.instanceMatrix.needsUpdate = true;
+  if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
+  instances.computeBoundingSphere();
+}
 
 const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1.5, radius: 0.72, segments: 48 };
 const KIND_LABELS: Record<SceneKind, string> = {
