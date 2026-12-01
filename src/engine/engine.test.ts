@@ -537,6 +537,13 @@ test('mask geometry, feather and opacity can be keyframed, edited and evaluated 
     feather: 4,
     inverted: false,
     opacity: 100,
+    points: [{ x: -20, y: -10 }, { x: 20, y: -10 }, { x: 0, y: 20 }],
+    strokeWidth: 18,
+    generator: 'noise',
+    generatorAmount: 45,
+    grow: 2,
+    sharpen: 12,
+    smooth: 3,
   };
   let clip = makeClip({ mask: initialMask });
 
@@ -560,6 +567,13 @@ test('mask geometry, feather and opacity can be keyframed, edited and evaluated 
   assert.equal(middle.width, 80);
   assert.equal(middle.feather, 12);
   assert.equal(middle.opacity, 70);
+  assert.equal(middle.points?.length, 3);
+  assert.equal(middle.strokeWidth, 18);
+  assert.equal(middle.generator, 'noise');
+  assert.equal(middle.generatorAmount, 45);
+  assert.equal(middle.grow, 2);
+  assert.equal(middle.sharpen, 12);
+  assert.equal(middle.smooth, 3);
   assert.equal(evaluateAnimatableValue(clip, 'maskWidth', clip.start + 2), 80);
 
   clip = updateMaskAtTime(clip, { ...middle, x: 120, width: 130, feather: 30, opacity: 25 }, clip.start + 3);
@@ -1487,7 +1501,7 @@ test('3D mask operations invert, fill, clear, blur and expand/shrink mask edges'
 
 test('procedural geometry masks can be generated from curvature, AO proxy, topology, normal and noise', () => {
   const geometry = new THREE.SphereGeometry(1, 18, 12);
-  for (const mode of ['cavity', 'curvature', 'ambient-occlusion', 'topology', 'normal', 'noise', 'attribute', 'field'] as const) {
+  for (const mode of ['cavity', 'curvature', 'ambient-occlusion', 'topology', 'normal', 'noise', 'attribute', 'field', 'radial-field', 'linear-field'] as const) {
     processSculptMask(geometry, 'clear');
     const changed = generateProceduralSculptMask(geometry, mode, { threshold: 0.2, strength: 1 });
     assert.ok(changed > 0, mode + ' should change mask weights');
@@ -1517,6 +1531,39 @@ test('projected shape, polygon group and bitmap masks target mesh vertices', () 
   assert.ok(uv);
   const pixels = new Uint8ClampedArray(2 * 2 * 4).fill(255);
   assert.ok(applyBitmapSculptMask(geometry, 2, 2, pixels) > 0);
+  geometry.dispose();
+  mesh.material.dispose();
+});
+
+test('curved projected masks split one side of an open curve and line masks split a half-plane', () => {
+  const geometry = new THREE.PlaneGeometry(2, 2, 16, 16);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  camera.position.set(0, 0, 5);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld(true);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  mesh.updateMatrixWorld(true);
+  const viewport = { left: 0, top: 0, width: 100, height: 100 };
+  const curve = [
+    { x: 12, y: 52 },
+    { x: 28, y: 36 },
+    { x: 48, y: 29 },
+    { x: 68, y: 36 },
+    { x: 86, y: 52 },
+  ];
+  const curveTouched = applyProjectedMaskShape(
+    geometry, mesh.matrixWorld, camera, viewport, curve, { curveHalfPlane: true }
+  );
+  assert.ok(curveTouched > 0, 'curved split should mask vertices on one side of the curve');
+  assert.ok(curveTouched < geometry.getAttribute('position').count, 'curved split should not select both sides');
+  processSculptMask(geometry, 'clear');
+  const lineTouched = applyProjectedMaskShape(
+    geometry, mesh.matrixWorld, camera, viewport,
+    [{ x: 20, y: 50 }, { x: 80, y: 50 }],
+    { lineHalfPlane: true }
+  );
+  assert.ok(lineTouched > 0, 'line split should mask vertices on one side');
+  assert.ok(lineTouched < geometry.getAttribute('position').count, 'line split should leave the opposite side unmasked');
   geometry.dispose();
   mesh.material.dispose();
 });
