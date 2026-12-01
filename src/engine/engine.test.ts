@@ -1863,6 +1863,19 @@ test('Vector mask graphs evaluate analytic shapes, combine operations and parse 
   assert.throws(() => parseVectorMaskGraph({ nodes: [{ primitive: 'unknown' }] }), /unsupported primitive/);
 });
 
+test('Vector mask subtract and intersect operations preserve source coverage semantics', () => {
+  const base = createVectorMaskGraph();
+  const source = { ...base.nodes[0], id: 'source', primitive: 'rectangle' as const, center: [0.5, 0.5] as [number, number], size: [0.8, 0.8] as [number, number], feather: 0 };
+  const cut = { ...source, id: 'cut', primitive: 'ellipse' as const, operation: 'subtract' as const, size: [0.3, 0.3] as [number, number] };
+  const cutGraph = { ...base, nodes: [source, cut] };
+  assert.equal(evaluateVectorMaskGraph(cutGraph, 0.5, 0.5), 0);
+  assert.equal(evaluateVectorMaskGraph(cutGraph, 0.15, 0.5), 1);
+  const intersect = { ...cut, operation: 'intersect' as const };
+  const intersectGraph = { ...base, nodes: [source, intersect] };
+  assert.equal(evaluateVectorMaskGraph(intersectGraph, 0.5, 0.5), 1);
+  assert.equal(evaluateVectorMaskGraph(intersectGraph, 0.15, 0.5), 0);
+});
+
 test('Vector polygon and stroke nodes use normalized canvas coordinates and feathered edges', () => {
   const base = createVectorMaskGraph();
   const polygon = {
