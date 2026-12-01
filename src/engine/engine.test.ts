@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
 import { resolveGeminiApiKey } from './aiConfig';
+import { evaluateReusableMediaLicense } from './mediaLicensing';
 import { applyCubeLutToCanvas, parseCubeLut, sampleCubeLut } from './lut';
 import {
   applyHslSecondaryToPixels,
@@ -106,6 +107,54 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   };
 }
 
+
+test('free media licence allow-list permits PD/CC BY/CC BY-SA/GFDL with attribution and rejects NC/ND/unknown licences', () => {
+  const publicDomain = evaluateReusableMediaLicense({ licenseName: 'Public domain', creator: '' });
+  assert.equal(publicDomain.allowed, true);
+  assert.equal(publicDomain.attributionRequired, false);
+
+  const cc0 = evaluateReusableMediaLicense({ licenseName: 'CC0 1.0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' });
+  assert.equal(cc0.allowed, true);
+
+  const ccBy = evaluateReusableMediaLicense({
+    licenseName: 'CC BY 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    creator: 'Artist',
+  });
+  assert.equal(ccBy.allowed, true);
+  assert.equal(ccBy.attributionRequired, true);
+  assert.match(ccBy.attribution, /Artist/);
+
+  const ccBySa = evaluateReusableMediaLicense({
+    licenseName: 'CC BY-SA 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    creator: 'Artist',
+  });
+  assert.equal(ccBySa.allowed, true);
+
+  const nonCommercial = evaluateReusableMediaLicense({
+    licenseName: 'CC BY-NC 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-nc/4.0/',
+    creator: 'Artist',
+  });
+  assert.equal(nonCommercial.allowed, false);
+
+  const noDerivatives = evaluateReusableMediaLicense({
+    licenseName: 'CC BY-ND 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-nd/4.0/',
+    creator: 'Artist',
+  });
+  assert.equal(noDerivatives.allowed, false);
+
+  const unknown = evaluateReusableMediaLicense({ licenseName: 'All rights reserved', creator: 'Artist' });
+  assert.equal(unknown.allowed, false);
+
+  const missingCreator = evaluateReusableMediaLicense({
+    licenseName: 'CC BY 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+  });
+  assert.equal(missingCreator.allowed, false);
+});
 
 test('built-in effect templates use supported, unique and editable effect stacks', () => {
   assert.ok(BUILT_IN_EFFECT_TEMPLATES.length >= 6);
