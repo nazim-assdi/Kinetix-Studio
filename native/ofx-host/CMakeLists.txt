@@ -33,21 +33,21 @@ if(NOT openfx_POPULATED)
   FetchContent_Populate(openfx)
 endif()
 
-set(OFX_HEADER_DIR "\${openfx_SOURCE_DIR}/include")
-file(GLOB_RECURSE OFX_HEADER_FILES "\${OFX_HEADER_DIR}/*.h")
-set(expat_INCLUDE_DIR "\${expat_SOURCE_DIR}/expat/lib")
-add_subdirectory("\${openfx_SOURCE_DIR}/HostSupport" "\${CMAKE_BINARY_DIR}/openfx-hostsupport")
+set(OFX_HEADER_DIR "${openfx_SOURCE_DIR}/include")
+file(GLOB_RECURSE OFX_HEADER_FILES "${OFX_HEADER_DIR}/*.h")
+set(expat_INCLUDE_DIR "${expat_SOURCE_DIR}/expat/lib")
+add_subdirectory("${openfx_SOURCE_DIR}/HostSupport" "${CMAKE_BINARY_DIR}/openfx-hostsupport")
 
 add_executable(kinetix-ofx-host main.cpp)
 target_include_directories(kinetix-ofx-host PRIVATE
-  "\${OFX_HEADER_DIR}"
-  "\${openfx_SOURCE_DIR}/HostSupport/include"
-  "\${expat_INCLUDE_DIR}"
+  "${OFX_HEADER_DIR}"
+  "${openfx_SOURCE_DIR}/HostSupport/include"
+  "${expat_INCLUDE_DIR}"
 )
 target_link_libraries(kinetix-ofx-host PRIVATE OfxHost expat)
 if(WIN32)
   target_compile_definitions(kinetix-ofx-host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 set_target_properties(kinetix-ofx-host PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY "\${CMAKE_BINARY_DIR}/bin"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
