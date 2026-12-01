@@ -1952,10 +1952,20 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             ? new THREE.Color().setRGB(sourceObject.color[0], sourceObject.color[1], sourceObject.color[2])
             : new THREE.Color('#FFFFFF');
           if (sourceObject.lightType === 'directional') {
-            object = new THREE.DirectionalLight(color, sourceObject.intensity ?? 1);
+            const light = new THREE.DirectionalLight(color, sourceObject.intensity ?? 1);
+            const target = new THREE.Object3D();
+            target.position.set(0, 0, -1);
+            light.add(target);
+            light.target = target;
+            object = light;
           } else if (sourceObject.lightType === 'spot') {
             const angle = THREE.MathUtils.degToRad(sourceObject.coneAngle ?? 45) * 0.5;
-            object = new THREE.SpotLight(color, sourceObject.intensity ?? 1, 0, angle, 0.25, 2);
+            const light = new THREE.SpotLight(color, sourceObject.intensity ?? 1, 0, angle, 0.25, 2);
+            const target = new THREE.Object3D();
+            target.position.set(0, 0, -1);
+            light.add(target);
+            light.target = target;
+            object = light;
           } else {
             object = new THREE.PointLight(color, sourceObject.intensity ?? 1, 0);
           }
