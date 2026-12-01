@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 const helperPath = path.resolve(process.argv[2] ?? '');
@@ -8,14 +10,14 @@ if (!process.argv[2]) throw new Error('Pass the built native OFX helper path.');
 const child = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 let buffer = '';
 let stderr = '';
-child.stderr.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-4000); });
+child.stderr.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
 
-function request(id, method) {
+function request(id, method, payload = {}) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
-      reject(new Error('Native OFX smoke test timed out on ' + method));
-    }, 10_000);
+      reject(new Error('Native OFX smoke test timed out on ' + method + ': ' + stderr));
+    }, 20_000);
     const onData = (chunk) => {
       buffer += String(chunk);
       let at = buffer.indexOf('\n');
@@ -44,9 +46,23 @@ function request(id, method) {
     child.stdout.on('data', onData);
     child.once('error', onError);
     child.once('close', onClose);
-    child.stdin.write(JSON.stringify({ id, method }) + '\n');
+    child.stdin.write(JSON.stringify({ id, method, ...payload }) + '\n');
   });
 }
+
+const tempDir = await mkdtemp(path.join(os.tmpdir(), 'kinetix-ofx-smoke-'));
+const width = 8;
+const height = 4;
+const inputPath = path.join(tempDir, 'input.rgba');
+const outputPath = path.join(tempDir, 'output.rgba');
+const input = Buffer.alloc(width * height * 4);
+for (let pixel = 0; pixel < width * height; pixel++) {
+  input[pixel * 4] = 10;
+  input[pixel * 4 + 1] = 20;
+  input[pixel * 4 + 2] = 30;
+  input[pixel * 4 + 3] = 40;
+}
+await writeFile(inputPath, input);
 
 try {
   const handshake = await request('ci-handshake', 'host.handshake');
@@ -56,16 +72,55 @@ try {
   if (!Array.isArray(handshake.openFxApiVersions) || !handshake.openFxApiVersions.includes('1.5')) {
     throw new Error('The native OFX helper did not advertise the pinned OpenFX API generation.');
   }
-  const scan = await request('ci-scan', 'plugin.scan');
+
+  const helperDir = path.dirname(helperPath);
+  const pluginDirectory = path.resolve(helperDir, '..', 'test-plugins');
+  const scan = await request('ci-scan', 'plugin.scan', { directories: [pluginDirectory] });
   if (scan.discoveryOnly !== true || !Array.isArray(scan.plugins)) {
     throw new Error('The native OFX helper did not return a valid plug-in discovery result.');
   }
+  const invertIdentifier = 'uk.co.thefoundry.OfxInvertExample';
+  if (!scan.plugins.some((plugin) => plugin.identifier === invertIdentifier && plugin.contexts.includes('OfxImageEffectContextFilter'))) {
+    throw new Error('The SDK did not discover the bundled OFX Invert test plug-in: ' + JSON.stringify(scan.plugins));
+  }
+
+  const render = await request('ci-render', 'plugin.render', {
+    directories: [pluginDirectory],
+    identifier: invertIdentifier,
+    inputPath,
+    outputPath,
+    width,
+    height,
+    fps: 30,
+    timeSeconds: 0,
+    pixelAspect: 1,
+  });
+  if (render.rendered !== true || render.width !== width || render.height !== height || render.format !== 'RGBA8') {
+    throw new Error('The native OFX helper returned invalid render metadata: ' + JSON.stringify(render));
+  }
+  const output = await readFile(outputPath);
+  if (output.byteLength !== input.byteLength) throw new Error('The native OFX render output has the wrong byte length.');
+  for (let pixel = 0; pixel < width * height; pixel++) {
+    const expected = [245, 235, 225, 215];
+    for (let channel = 0; channel < 4; channel++) {
+      const actual = output[pixel * 4 + channel];
+      if (actual !== expected[channel]) {
+        throw new Error('OpenFX pixel mismatch at pixel ' + pixel + ', channel ' + channel + ': expected ' + expected[channel] + ', got ' + actual);
+      }
+    }
+  }
+
   const exited = once(child, 'close');
   const shutdown = await request('ci-shutdown', 'host.shutdown');
   if (shutdown.shutdown !== true) throw new Error('The native OFX helper did not acknowledge shutdown.');
-  await Promise.race([exited, new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000))]);
-  process.stdout.write('Native OpenFX helper smoke test passed: handshake, SDK plugin-cache scan, protocol and shutdown.\n');
+  await Promise.race([
+    exited,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000)),
+  ]);
+  process.stdout.write('Native OpenFX render smoke test passed: handshake, SDK plug-in scan, OFX instance lifecycle, RGBA8 render and exact pixel output.\n');
 } catch (error) {
   child.kill();
   throw error;
+} finally {
+  await rm(tempDir, { recursive: true, force: true });
 }
