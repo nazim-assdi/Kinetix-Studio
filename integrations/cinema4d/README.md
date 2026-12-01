@@ -1,31 +1,46 @@
-# Cinema 4D Bridge
+# Cinema 4D Integration for Kinetix Studio
 
-These scripts run inside the Cinema 4D Script Manager. They are not standalone parsers for .c4d files.
+## 1. Open a Cinema 4D project in Kinetix
 
-## Import a Kinetix Field Stack into Cinema 4D
+The Kinetix Windows desktop build provides **Scene 3D Studio → Open .c4d Scene**.
 
-1. In Kinetix Scene 3D Studio, use Export Preset to create a .kfield.json file.
-2. Open the target Cinema 4D project.
-3. Open Script Manager, load integrations/cinema4d/kinetix_import_field_stack.py and execute it.
-4. Select the .kfield.json file. The script creates a Null group, supported native Field objects, a native FieldList and a Plain Effector.
-5. Save the Cinema 4D scene as .c4d.
+Requirements:
+- A licensed Cinema 4D installation that matches the source project's version.
+- The matching `c4dpy.exe` runtime, normally beside the Cinema 4D executable.
+- The plug-ins used by the .c4d project installed and compatible with that Cinema 4D version.
 
-Sphere, linear, box, cylinder, cone, capsule and torus field objects are attempted using the native object identifiers exposed by the installed Cinema 4D build. Unknown or unsupported Kinetix layers are listed instead of silently discarded. Their evaluated result can be transferred through the bake bridge.
+Kinetix searches common install directories and the PATH. You can also set `C4DPY_PATH` to the absolute c4dpy executable path. Kinetix shows a trust confirmation before launching the Cinema 4D runtime because third-party plug-ins can execute code in that process.
 
-## Export a Cinema 4D Field Stack (including evaluated plugin layers)
+The source project is opened read-only by the headless Cinema 4D host. `c4dpy_export_scene.py` evaluates object/generator geometry, exports polygon meshes and UVs, basic material colors, timing metadata, loaded plug-in inventory and evaluated native FieldList grids. The output is then imported into Kinetix's 3D scene.
 
-1. Open the .c4d project in Cinema 4D.
-2. Select an object or effector whose parameters contain a FieldList.
-3. Open and execute integrations/cinema4d/kinetix_field_bake_bridge.py in Script Manager.
-4. Set BOUNDS_MIN, BOUNDS_MAX and RESOLUTION near the top of the script before running for a different sampling region or quality.
-5. Save the generated .kfield-bake.json file.
-6. In Kinetix Scene 3D Studio, set Field Target to Mesh or Volume, select a mesh / create a Pyro Volume, and use Import C4D Bake.
+## 2. Run the exporter manually
 
-The bridge samples via FieldList.SampleListSimple in Cinema 4D. Third-party Field Layer plugins can contribute their evaluated values if installed and working in that Cinema 4D session. Kinetix receives baked scalar field values; the original third-party plugin code remains inside Cinema 4D. The bake is a finite 3D grid (2–64 samples per axis), not a lossless editable representation of all C4D remappers, links, expressions or plugin settings.
+From the Cinema 4D installation folder:
 
-## Limits
+```powershell
+.\c4dpy.exe C:\path\to\c4dpy_export_scene.py C:\path\to\source.c4d C:\path\to\scene.k4dscene.json
+```
 
-- No arbitrary .c4d parsing is performed by Kinetix.
-- No Cinema 4D plugin binary is loaded into Kinetix.
-- Native C4D layers without matching Kinetix shapes must be baked in the C4D host.
-- Verify object scale, axis convention and sample bounds for the project before relying on the bake in a final render.
+The script uses the same Cinema 4D SDK runtime that opens the project. It does not parse .c4d binary internals itself.
+
+## 3. Run the Script Manager bridges
+
+### Export C4D FieldList values
+1. Open the source project in Cinema 4D.
+2. Select an object/effector with a FieldList parameter.
+3. Run `kinetix_field_bake_bridge.py` in Script Manager.
+4. Set bounds and resolution near the top of the script, then export a `.kfield-bake.json` file.
+5. In Kinetix, select a mesh/volume and use Import C4D Bake.
+
+### Create native Cinema 4D fields from a Kinetix preset
+1. Export a `.kfield.json` file from Kinetix.
+2. Run `kinetix_import_field_stack.py` in the Cinema 4D Script Manager.
+3. Pick the preset and save the resulting .c4d project.
+
+## 4. Plug-in execution boundary
+
+Third-party Cinema 4D plug-ins are loaded by Cinema 4D itself in the c4dpy child process. Kinetix imports evaluated geometry and field values; it does not load or reverse-engineer plug-in binaries in its own process. Plug-ins that require an interactive GUI, a viewport, proprietary render context or unavailable external assets may be unavailable in headless mode.
+
+## 5. Current conversion coverage
+
+Evaluated polygon geometry, UVs and basic material color transfer. Full material/node networks, object hierarchy/constraint semantics, animation tracks, XPresso, simulation cache formats, camera/lights, render settings and proprietary renderer output are not yet losslessly reconstructed. Unsupported components are reported as warnings when the host exporter can identify them.
