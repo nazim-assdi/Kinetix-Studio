@@ -412,7 +412,12 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
     result << "],\"pixelFormats\":[\"RGBA8\"],\"trustedByUser\":false}";
   }
   result << "]}";
-  return result.str();
+  const std::string output = result.str();
+  // The global SDK cache retains handlers pointing at this local API cache.
+  // Clear it before this host/cache scope ends to avoid stale handlers if the
+  // same helper process performs discovery and then a render request.
+  OFX::Host::PluginCache::clearPluginCache();
+  return output;
 }
 
 } // namespace
