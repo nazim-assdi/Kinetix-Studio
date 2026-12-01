@@ -8,6 +8,15 @@ declare global {
       saveGeminiApiKey: (key: string) => Promise<boolean>;
       removeGeminiApiKey: () => Promise<boolean>;
       listSystemFonts: () => Promise<string[]>;
+      renderOpenFxFrame: (args: {
+        identifier: string;
+        width: number;
+        height: number;
+        fps: number;
+        timeSeconds: number;
+        pixelAspect?: number;
+        rgba: ArrayBuffer | Uint8Array;
+      }) => Promise<{ width: number; height: number; format: 'RGBA8'; rgba: ArrayBuffer }>;
       scanOpenFxPlugins: () => Promise<{
           cancelled: boolean;
           host?: string;
