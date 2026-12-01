@@ -2105,9 +2105,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         const sourceMaterial = sourceMesh.material;
         const emissive = sourceMaterial?.emissive;
         const material = new THREE.MeshStandardMaterial({
-          color: sourceMaterial?.color
-            ? new THREE.Color().setRGB(sourceMaterial.color[0], sourceMaterial.color[1], sourceMaterial.color[2])
-            : new THREE.Color('#B8C5D8'),
+          color: sourceMaterial?.bakedColorMapId
+            ? new THREE.Color('#FFFFFF')
+            : sourceMaterial?.color
+              ? new THREE.Color().setRGB(sourceMaterial.color[0], sourceMaterial.color[1], sourceMaterial.color[2])
+              : new THREE.Color('#B8C5D8'),
           roughness: sourceMaterial?.roughness ?? 0.72,
           metalness: Math.max(sourceMaterial?.metalness ?? 0, Math.min(1, (sourceMaterial?.reflectanceIntensity ?? 0) * 0.35)),
           emissive: emissive
