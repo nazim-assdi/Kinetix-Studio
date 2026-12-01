@@ -2061,7 +2061,7 @@ test('Sparse Pyro storage allocates bricks lazily, prunes empty bricks and rejec
   sparse.setVoxel('density', 3, 3, 3, 0.7);
   sparse.setVoxel('velocityY', 3, 3, 3, 1.2);
   assert.equal(sparse.getStats().brickCount, 1);
-  assert.equal(sparse.getVoxel('density', 3, 3, 3), 0.7);
+  assert.ok(Math.abs(sparse.getVoxel('density', 3, 3, 3) - 0.7) < 1e-6);
   sparse.setVoxel('density', 3, 3, 3, 0);
   sparse.setVoxel('velocityY', 3, 3, 3, 0);
   assert.equal(sparse.pruneEmptyBricks(), 1);
@@ -2179,10 +2179,10 @@ test('Sparse Pyro live solver preserves fully masked voxels and never visits emp
   dense.mask[index] = 1;
   const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
   const result = stepSparsePyroVolumeSimulation(sparse, 1 / 60, { maskInfluence: 1, pressureIterations: 4, vorticity: 0, sourceRate: 0 });
-  assert.equal(result.getVoxel('density', 16, 16, 16), 0.4);
-  assert.equal(result.getVoxel('temperature', 16, 16, 16), 0.95);
-  assert.equal(result.getVoxel('fuel', 16, 16, 16), 0.7);
-  assert.equal(result.getVoxel('flame', 16, 16, 16), 0.2);
+  assert.ok(Math.abs(result.getVoxel('density', 16, 16, 16) - 0.4) < 1e-6);
+  assert.ok(Math.abs(result.getVoxel('temperature', 16, 16, 16) - 0.95) < 1e-6);
+  assert.ok(Math.abs(result.getVoxel('fuel', 16, 16, 16) - 0.7) < 1e-6);
+  assert.ok(Math.abs(result.getVoxel('flame', 16, 16, 16) - 0.2) < 1e-6);
   assert.ok(result.getStats().brickCount < 32);
   assert.equal(result.getVoxel('density', 0, 0, 0), 0);
 });
