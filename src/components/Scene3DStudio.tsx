@@ -1709,6 +1709,78 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   };
 
+  const exportOpenVdbCache = async () => {
+    const exporter = window.kinetixDesktop?.exportOpenVdbCache;
+    if (!exporter) {
+      setError('OpenVDB cache export is available in the Kinetix desktop build.');
+      return;
+    }
+    const system = getSelectedVolumeSystem();
+    if (!system) {
+      setStatus('Create or select a Pyro Volume before exporting OpenVDB');
+      return;
+    }
+    if (system.gpu?.isBusy) {
+      setStatus('Wait for the current WebGPU frame before exporting the volume');
+      return;
+    }
+    setVolumeCacheBusy(true);
+    setError('');
+    try {
+      if (system.gpu) await system.gpu.syncToCpuGrid();
+      const bytes = encodeSparsePyroCache(system.grid);
+      const result = await exporter(bytes);
+      if (!result) {
+        setStatus('OpenVDB export cancelled');
+        return;
+      }
+      setStatus('Exported ' + result.fileName + ' · ' + (result.size / 1024).toFixed(1) + ' KB');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not export the OpenVDB volume.';
+      setError(message);
+      setStatus('OpenVDB export failed');
+    } finally {
+      setVolumeCacheBusy(false);
+    }
+  };
+
+  const importOpenVdbCache = async () => {
+    const importer = window.kinetixDesktop?.importOpenVdbCache;
+    if (!importer) {
+      setError('OpenVDB cache import is available in the Kinetix desktop build.');
+      return;
+    }
+    setVolumeCacheBusy(true);
+    setError('');
+    try {
+      const result = await importer();
+      if (!result) {
+        setStatus('OpenVDB import cancelled');
+        return;
+      }
+      const bytes = new Uint8Array(result.cache);
+      const restored = decodeSparsePyroCache(bytes);
+      const target = getSelectedVolumeSystem();
+      if (!target) {
+        setStatus('Add a Pyro Volume first, then import the OpenVDB cache');
+        return;
+      }
+      const copy = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(copy).set(bytes);
+      const cacheFile = new File([copy], result.fileName.replace(/\.vdb$/i, '') + '.kpyro', {
+        type: 'application/octet-stream',
+      });
+      await loadPyroVolumeCache(cacheFile);
+      setStatus('Imported ' + result.fileName + ' · resampled to ' + restored.dimensions.join('×') + ' Kinetix voxels');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not import the OpenVDB cache.';
+      setError(message);
+      setStatus('OpenVDB import failed');
+    } finally {
+      setVolumeCacheBusy(false);
+    }
+  };
+
   const importCinema4DScene = async () => {
     const importer = window.kinetixDesktop?.importCinema4DScene;
     if (!importer) {
@@ -2333,6 +2405,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" disabled={volumeCacheBusy} onClick={() => void savePyroVolumeCache()} className="rounded border border-[#466A82] bg-[#172A37] px-2.5 py-1.5 text-[10px] text-[#D7EEFA] hover:bg-[#1C3A4E] disabled:opacity-50">{volumeCacheBusy ? 'Cache…' : 'Save Pyro Cache'}</button>
             <button type="button" disabled={volumeCacheBusy} onClick={() => volumeCacheInputRef.current?.click()} className="rounded border border-[#466A82] bg-[#172A37] px-2.5 py-1.5 text-[10px] text-[#D7EEFA] hover:bg-[#1C3A4E] disabled:opacity-50">Load Pyro Cache</button>
             <input ref={volumeCacheInputRef} type="file" accept=".kpyro,application/octet-stream" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void loadPyroVolumeCache(file); event.currentTarget.value = ''; }} />
+            <button type="button" disabled={volumeCacheBusy} onClick={() => void importOpenVdbCache()} className="rounded border border-[#52755F] bg-[#192F25] px-2.5 py-1.5 text-[10px] text-[#D5F1DE] hover:bg-[#234331] disabled:opacity-50">Import OpenVDB</button>
+            <button type="button" disabled={volumeCacheBusy} onClick={() => void exportOpenVdbCache()} className="rounded border border-[#52755F] bg-[#192F25] px-2.5 py-1.5 text-[10px] text-[#D5F1DE] hover:bg-[#234331] disabled:opacity-50">Export OpenVDB</button>
             <button type="button" onClick={createParticleSystem} className="rounded border border-[#3C7968] bg-[#17372F] px-2.5 py-1.5 text-[10px] text-[#D2F2E6] hover:bg-[#205040]">Add Particle System</button>
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
             <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
