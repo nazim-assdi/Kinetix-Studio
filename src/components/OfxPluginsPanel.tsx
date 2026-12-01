@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Blocks, FolderSearch, Loader2, ShieldAlert, TerminalSquare } from 'lucide-react';
 
 type OfxPlugin = {
@@ -18,6 +18,78 @@ export const OfxPluginsPanel: React.FC = () => {
   const [plugins, setPlugins] = useState<OfxPlugin[]>([]);
   const [warning, setWarning] = useState('');
   const [error, setError] = useState('');
+  const [renderingId, setRenderingId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ pluginId: string; width: number; height: number; rgba: ArrayBuffer } | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas || !preview) return;
+    canvas.width = preview.width;
+    canvas.height = preview.height;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    context.putImageData(new ImageData(new Uint8ClampedArray(preview.rgba), preview.width, preview.height), 0, 0);
+  }, [preview]);
+
+  const renderTestFrame = async (pluginId: string) => {
+    const bridge = window.kinetixDesktop?.renderOpenFxFrame;
+    if (!bridge || renderingId) return;
+    const width = 320;
+    const height = 180;
+    const sourceCanvas = document.createElement('canvas');
+    sourceCanvas.width = width;
+    sourceCanvas.height = height;
+    const context = sourceCanvas.getContext('2d');
+    if (!context) {
+      setError('Could not create a test frame for the native OFX render.');
+      return;
+    }
+    const gradient = context.createLinearGradient(0, 0, width, height);
+    gradient.addColorStop(0, '#102B52');
+    gradient.addColorStop(0.5, '#C65C38');
+    gradient.addColorStop(1, '#E7C56A');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, width, height);
+    for (let y = 0; y < height; y += 24) {
+      for (let x = 0; x < width; x += 24) {
+        if ((x / 24 + y / 24) % 2 === 0) {
+          context.fillStyle = 'rgba(255,255,255,0.16)';
+          context.fillRect(x, y, 24, 24);
+        }
+      }
+    }
+    context.fillStyle = '#FFFFFF';
+    context.beginPath();
+    context.arc(160, 90, 42, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = '#142238';
+    context.font = 'bold 16px sans-serif';
+    context.textAlign = 'center';
+    context.fillText('KINETIX OFX', 160, 96);
+    const frame = context.getImageData(0, 0, width, height);
+    setRenderingId(pluginId);
+    setError('');
+    try {
+      const result = await bridge({
+        identifier: pluginId,
+        width,
+        height,
+        fps: 30,
+        timeSeconds: 0,
+        pixelAspect: 1,
+        rgba: frame.data.slice().buffer,
+      });
+      if (result.width !== width || result.height !== height || result.rgba.byteLength !== width * height * 4) {
+        throw new Error('The native OFX host returned an invalid RGBA8 test frame.');
+      }
+      setPreview({ pluginId, width, height, rgba: result.rgba });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRenderingId(null);
+    }
+  };
 
   const scan = async () => {
     const bridge = window.kinetixDesktop?.scanOpenFxPlugins;
@@ -81,6 +153,14 @@ export const OfxPluginsPanel: React.FC = () => {
         </div>
       )}
 
+      {preview && (
+        <div className="rounded-lg border border-[#3A4D67] bg-[#111923] p-2">
+          <div className="mb-2 text-[10px] font-semibold text-[#D8E6FA]">Native OFX output · {preview.pluginId}</div>
+          <canvas ref={previewCanvasRef} className="block h-auto w-full rounded border border-[#29384B]" />
+          <div className="mt-1 text-[9px] text-[#8192A8]">320 × 180 · RGBA8 · OFX Filter context</div>
+        </div>
+      )}
+
       {plugins.length > 0 ? (
         <div className="space-y-2">
           <div className="flex items-center justify-between text-[10px] text-[#A9B6C8]">
@@ -95,6 +175,17 @@ export const OfxPluginsPanel: React.FC = () => {
                 {plugin.contexts.map((context) => <span key={context} className="rounded bg-[#202B3C] px-1.5 py-1 text-[#AFC8ED]">{context}</span>)}
                 {plugin.pixelFormats.map((format) => <span key={format} className="rounded bg-[#2B2A25] px-1.5 py-1 text-[#DDC991]">{format}</span>)}
               </div>
+              <button
+                type="button"
+                onClick={() => void renderTestFrame(plugin.identifier)}
+                disabled={Boolean(renderingId) || !plugin.contexts.includes('filter')}
+                className="mt-3 w-full rounded border border-[#52729B] bg-[#243B58] px-3 py-2 text-[10px] font-semibold text-[#D9E8FF] hover:bg-[#2B4C73] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {renderingId === plugin.identifier ? 'Rendering test frame…' : 'Render test frame'}
+              </button>
+              {!plugin.contexts.includes('filter') && (
+                <div className="mt-1 text-[9px] text-[#8392A7]">Only Filter-context rendering is supported by this first host.</div>
+              )}
             </div>
           ))}
         </div>
