@@ -40,6 +40,7 @@ import {
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 import type { MatteFrame } from '../engine/personSegmentation';
 import { getPersonMatteFrame } from '../engine/personMatteStore';
+import { evaluateVectorMaskGraph } from '../engine/vectorMasks';
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
@@ -975,6 +976,25 @@ function applyFeatheredLayerMask(
   maskCtx.restore();
 
   applyProceduralLayerMask(layerCanvas, maskCanvas, mask, layerW, layerH);
+  if (mask.vectorGraph) {
+    try {
+      const image = maskCtx.getImageData(0, 0, layerW, layerH);
+      for (let y = 0; y < layerH; y++) {
+        for (let x = 0; x < layerW; x++) {
+          const offset = (y * layerW + x) * 4;
+          const vectorCoverage = evaluateVectorMaskGraph(
+            mask.vectorGraph,
+            (x + 0.5) / Math.max(1, layerW),
+            (y + 0.5) / Math.max(1, layerH)
+          );
+          image.data[offset + 3] = Math.round(image.data[offset + 3] * vectorCoverage);
+        }
+      }
+      maskCtx.putImageData(image, 0, 0);
+    } catch {
+      // Keep the last valid vector/raster mask surface if readback is unavailable.
+    }
+  }
   applyMaskMorphology(maskCtx, layerW, layerH, mask.grow ?? 0);
 
   const sharpen = Math.max(0, Math.min(100, mask.sharpen ?? 0));
