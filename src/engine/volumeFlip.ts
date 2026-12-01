@@ -506,7 +506,7 @@ export function stepMacApicParticleSimulation(
 
   // Cell divergence from face fluxes and a Jacobi solution of the Poisson equation.
   const divergence = new Float32Array(cellCount);
-  const pressure = new Float32Array(cellCount);
+  let pressure = new Float32Array(cellCount);
   let nextPressure = new Float32Array(cellCount);
   const invDx2 = 1 / (dx * dx), invDy2 = 1 / (dy * dy), invDz2 = 1 / (dz * dz);
   const denominator = 2 * (invDx2 + invDy2 + invDz2);
@@ -524,6 +524,7 @@ export function stepMacApicParticleSimulation(
       (accumW[wFront] - accumW[wBack]) / dz;
   }
   for (let iteration = 0; iteration < pressureIterations; iteration++) {
+    nextPressure.fill(0);
     for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
       const cell = indexOf(x, y, z, nx, ny);
       const neighbours =
@@ -533,9 +534,8 @@ export function stepMacApicParticleSimulation(
       nextPressure[cell] = (neighbours - divergence[cell] / dt) / denominator;
     }
     const swap = pressure;
-    pressure.set(nextPressure);
+    pressure = nextPressure;
     nextPressure = swap;
-    nextPressure.fill(0);
   }
 
   // Project face velocities with the pressure gradient.
