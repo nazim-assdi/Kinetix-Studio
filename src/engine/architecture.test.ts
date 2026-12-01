@@ -37,7 +37,7 @@ test('native OFX handshake validates protocol and rejects mismatched transport',
 
 test('native OFX binary needs an approved descriptor before rendering', () => {
   const descriptor = {
-    identifier: 'org.example.effect',
+    identifier: 'com.example:sample-effect',
     label: 'Example Effect',
     vendor: 'Example Vendor',
     version: { major: 1, minor: 0, patch: 0 },
