@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
-import { access, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createWriteStream } from 'node:fs';
@@ -217,6 +217,239 @@ ipcMain.handle('kinetix:import-alembic', async () => {
   }
 });
 
+
+type Cinema4DSceneImport = {
+  format: 'kinetix-cinema4d-scene';
+  version: 1;
+  sourceFile: string;
+  documentName: string;
+  host: string;
+  hostVersion: number;
+  fps: number;
+  startFrame: number;
+  endFrame: number;
+  objectCount: number;
+  meshCount: number;
+  vertexCount: number;
+  pluginRuntime: string;
+  loadedPlugins: Array<{ id: number; name: string }>;
+  meshes: Array<{
+    name: string;
+    positions: number[];
+    uvs?: number[];
+    indices: number[];
+    material?: { name: string; color: [number, number, number]; roughness?: number; metalness?: number };
+    sourceType?: string;
+    sourceMatrix?: number[];
+  }>;
+  fieldBakes: Array<{
+    format: string; version: number; source: string; objectName: string; fieldListName: string;
+    dimensions: [number, number, number];
+    bounds: { min: [number, number, number]; max: [number, number, number] };
+    values: number[];
+  }>;
+  warnings: string[];
+};
+
+async function findCinema4DPy(): Promise<string | null> {
+  const candidates: string[] = [];
+  const envExecutable = process.env.C4DPY_PATH?.trim();
+  const envInstall = process.env.CINEMA4D_PATH?.trim();
+  if (envExecutable) candidates.push(envExecutable);
+  if (envInstall) candidates.push(path.join(envInstall, process.platform === 'win32' ? 'c4dpy.exe' : 'c4dpy'));
+
+  if (process.platform === 'win32') {
+    const roots = [
+      process.env.ProgramW6432,
+      process.env.ProgramFiles,
+      process.env['ProgramFiles(x86)'],
+      'C:\\Program Files',
+    ].filter((value): value is string => Boolean(value));
+    for (const root of [...new Set(roots)]) {
+      try {
+        const entries = await readdir(root, { withFileTypes: true });
+        const installs = entries
+          .filter((entry) => entry.isDirectory() && /maxon.*cinema.?4d|cinema.?4d/i.test(entry.name))
+          .map((entry) => entry.name)
+          .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        for (const install of installs) candidates.push(path.join(root, install, 'c4dpy.exe'));
+      } catch { /* Installation directory is optional. */ }
+    }
+    try {
+      const result = await execFileAsync('where.exe', ['c4dpy.exe'], { timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024 });
+      candidates.push(...String(result.stdout ?? '').split(/\r?\n/).map((value) => value.trim()).filter(Boolean));
+    } catch { /* c4dpy is not on PATH. */ }
+  } else if (process.platform === 'darwin') {
+    for (const root of ['/Applications', path.join(process.env.HOME ?? '', 'Applications')]) {
+      try {
+        const entries = await readdir(root, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory() && /cinema.?4d/i.test(entry.name)) {
+            candidates.push(path.join(root, entry.name, 'Contents', 'MacOS', 'c4dpy'));
+          }
+        }
+      } catch { /* Installation directory is optional. */ }
+    }
+  } else {
+    for (const root of ['/opt/maxon', '/opt', path.join(process.env.HOME ?? '', 'Maxon')) {
+      try {
+        const entries = await readdir(root, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory() && /cinema.?4d/i.test(entry.name)) {
+            candidates.push(path.join(root, entry.name, 'c4dpy'));
+          }
+        }
+      } catch { /* Installation directory is optional. */ }
+    }
+  }
+
+  for (const candidate of [...new Set(candidates)]) {
+    try {
+      const info = await stat(candidate);
+      if (info.isFile()) return candidate;
+    } catch { /* Try the next candidate. */ }
+  }
+  return null;
+}
+
+function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
+  if (!value || typeof value !== 'object') throw new Error('Cinema 4D importer returned an empty scene.');
+  const scene = value as Record<string, unknown>;
+  if (scene.format !== 'kinetix-cinema4d-scene' || scene.version !== 1 || !Array.isArray(scene.meshes)) {
+    throw new Error('Cinema 4D importer returned an unsupported scene format.');
+  }
+  if (scene.meshes.length > 12000 || !Array.isArray(scene.fieldBakes) || scene.fieldBakes.length > 16) {
+    throw new Error('Cinema 4D scene exceeds the Kinetix import safety limits.');
+  }
+  let totalVertices = 0;
+  const meshes = scene.meshes.map((entry, index) => {
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid Cinema 4D mesh at index ' + index + '.');
+    const mesh = entry as Record<string, unknown>;
+    if (!Array.isArray(mesh.positions) || !Array.isArray(mesh.indices) ||
+        mesh.positions.length < 9 || mesh.positions.length % 3 !== 0 ||
+        mesh.positions.length > 6_000_000 || mesh.indices.length < 3 || mesh.indices.length % 3 !== 0 ||
+        mesh.positions.some((item) => typeof item !== 'number' || !Number.isFinite(item)) ||
+        mesh.indices.some((item) => !Number.isSafeInteger(item) || item < 0 || item >= mesh.positions!.length / 3)) {
+      throw new Error('Cinema 4D mesh ' + index + ' contains invalid or oversized geometry.');
+    }
+    totalVertices += mesh.positions.length / 3;
+    if (totalVertices > 8_000_000) throw new Error('Cinema 4D scene exceeds the 8-million vertex import safety limit.');
+    const uvs = mesh.uvs === undefined ? undefined : mesh.uvs;
+    if (uvs !== undefined && (!Array.isArray(uvs) || uvs.length !== (mesh.positions as number[]).length / 3 * 2 ||
+        uvs.some((item) => typeof item !== 'number' || !Number.isFinite(item)))) {
+      throw new Error('Cinema 4D mesh ' + index + ' contains an invalid UV array.');
+    }
+    const rawMaterial = mesh.material && typeof mesh.material === 'object' ? mesh.material as Record<string, unknown> : {};
+    const color = Array.isArray(rawMaterial.color) && rawMaterial.color.length === 3 &&
+      rawMaterial.color.every((item) => typeof item === 'number' && Number.isFinite(item))
+      ? rawMaterial.color as [number, number, number]
+      : [0.72, 0.74, 0.78] as [number, number, number];
+    return {
+      name: typeof mesh.name === 'string' ? mesh.name.slice(0, 240) : 'Cinema 4D Mesh ' + (index + 1),
+      positions: mesh.positions as number[],
+      uvs: uvs as number[] | undefined,
+      indices: mesh.indices as number[],
+      material: {
+        name: typeof rawMaterial.name === 'string' ? rawMaterial.name.slice(0, 160) : 'Imported Material',
+        color,
+        roughness: typeof rawMaterial.roughness === 'number' ? Math.min(1, Math.max(0, rawMaterial.roughness)) : 0.72,
+        metalness: typeof rawMaterial.metalness === 'number' ? Math.min(1, Math.max(0, rawMaterial.metalness)) : 0,
+      },
+      sourceType: typeof mesh.sourceType === 'string' ? mesh.sourceType : 'Cinema 4D evaluated geometry',
+      sourceMatrix: Array.isArray(mesh.sourceMatrix) && mesh.sourceMatrix.length === 16 ? mesh.sourceMatrix as number[] : undefined,
+    };
+  });
+  return {
+    format: 'kinetix-cinema4d-scene',
+    version: 1,
+    sourceFile: typeof scene.sourceFile === 'string' ? scene.sourceFile.slice(0, 260) : 'Cinema 4D Scene',
+    documentName: typeof scene.documentName === 'string' ? scene.documentName.slice(0, 260) : 'Cinema 4D Scene',
+    host: typeof scene.host === 'string' ? scene.host : 'Cinema 4D c4dpy',
+    hostVersion: typeof scene.hostVersion === 'number' ? scene.hostVersion : 0,
+    fps: typeof scene.fps === 'number' && Number.isFinite(scene.fps) ? Math.min(240, Math.max(1, scene.fps)) : 30,
+    startFrame: typeof scene.startFrame === 'number' ? scene.startFrame : 0,
+    endFrame: typeof scene.endFrame === 'number' ? scene.endFrame : 0,
+    objectCount: typeof scene.objectCount === 'number' ? scene.objectCount : meshes.length,
+    meshCount: meshes.length,
+    vertexCount: totalVertices,
+    pluginRuntime: typeof scene.pluginRuntime === 'string' ? scene.pluginRuntime : 'Cinema 4D process',
+    loadedPlugins: Array.isArray(scene.loadedPlugins) ? scene.loadedPlugins.slice(0, 512).map((item) => {
+      const plugin = item as Record<string, unknown>;
+      return { id: Number(plugin.id) || 0, name: typeof plugin.name === 'string' ? plugin.name.slice(0, 160) : 'Cinema 4D Plugin' };
+    }) : [],
+    meshes: meshes as Cinema4DSceneImport['meshes'],
+    fieldBakes: scene.fieldBakes as Cinema4DSceneImport['fieldBakes'],
+    warnings: Array.isArray(scene.warnings) ? scene.warnings.filter((item): item is string => typeof item === 'string').slice(0, 200) : [],
+  };
+}
+
+ipcMain.handle('kinetix:import-cinema4d-scene', async () => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: 'Open Cinema 4D Project in Kinetix',
+    properties: ['openFile'],
+    filters: [{ name: 'Cinema 4D Project', extensions: ['c4d'] }],
+  });
+  if (selection.canceled || !selection.filePaths[0]) return null;
+
+  const confirmation = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    buttons: ['Continue Import', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'Run Cinema 4D host',
+    message: 'Kinetix will open this project in the installed Cinema 4D c4dpy runtime.',
+    detail: 'Cinema 4D may load and execute third-party plug-ins installed on this computer. Only continue with projects and plug-ins you trust. The source .c4d file is read-only; Kinetix imports evaluated geometry and baked FieldList values.',
+    noLink: true,
+  });
+  if (confirmation.response !== 0) return null;
+
+  let c4dpy = await findCinema4DPy();
+  if (!c4dpy) {
+    const manual = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Cinema 4D c4dpy',
+      properties: ['openFile'],
+      filters: [{ name: process.platform === 'win32' ? 'Cinema 4D Python Runtime' : 'Cinema 4D Python Runtime', extensions: [process.platform === 'win32' ? 'exe' : '*'] }],
+    });
+    if (manual.canceled || !manual.filePaths[0]) {
+      throw new Error('Cinema 4D c4dpy was not found. Install Cinema 4D or select its c4dpy executable.');
+    }
+    c4dpy = manual.filePaths[0];
+  }
+
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'cinema4d', 'c4dpy_export_scene.py')
+    : path.join(app.getAppPath(), 'integrations', 'cinema4d', 'c4dpy_export_scene.py');
+  await access(scriptPath);
+  const sourcePath = selection.filePaths[0];
+  const outputPath = path.join(app.getPath('temp'), 'kinetix-c4d-scene-' + randomUUID() + '.json');
+  try {
+    const result = await execFileAsync(c4dpy, [scriptPath, sourcePath, outputPath], {
+      timeout: 10 * 60 * 1000,
+      maxBuffer: 24 * 1024 * 1024,
+      windowsHide: true,
+      cwd: path.dirname(c4dpy),
+    });
+    const outputInfo = await stat(outputPath);
+    if (!outputInfo.isFile() || outputInfo.size < 64 || outputInfo.size > 512 * 1024 * 1024) {
+      throw new Error('Cinema 4D did not produce a valid scene file. ' + String(result.stderr ?? '').slice(-4000));
+    }
+    const parsed = JSON.parse(await readFile(outputPath, 'utf8')) as unknown;
+    const scene = validateCinema4DScene(parsed);
+    if (scene.meshes.length === 0) {
+      throw new Error('Cinema 4D loaded the file, but no supported polygon geometry was evaluated. ' + scene.warnings.slice(0, 5).join(' '));
+    }
+    return scene;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timed out|killed|ETIMEDOUT/i.test(message)) {
+      throw new Error('Cinema 4D c4dpy did not finish within 10 minutes. Check the Cinema 4D licence, installed plug-ins and project assets.');
+    }
+    throw new Error('Cinema 4D scene import failed: ' + message);
+  } finally {
+    await unlink(outputPath).catch(() => undefined);
+  }
+});
 
 type OfxHelperReply = {
   id?: string;
