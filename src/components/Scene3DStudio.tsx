@@ -44,7 +44,7 @@ import {
   type ParticleSimulationState,
 } from '../engine/fieldStack';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, type PyroVolumeGrid } from '../engine/volumePyro';
-import { VolumeGpuCompute, isVolumeGpuComputeAvailable, type VolumeGpuOptions } from '../engine/volumeGpuCompute';
+import { VolumeGpuCompute, isVolumeGpuComputeAvailable, runVolumeGpuHardwareSelfTest, type VolumeGpuOptions } from '../engine/volumeGpuCompute';
 import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, disposeVolumeRaymarchVisual, setVolumeRaymarchShading, DEFAULT_VOLUME_SHADING, type VolumeRaymarchVisual, type VolumeShadingOptions } from '../engine/volumeRaymarch';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
 import { encodeSparsePyroCache, decodeSparsePyroCache } from '../engine/volumeCache';
@@ -472,6 +472,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [pyroShading, setPyroShading] = useState<VolumeShadingOptions>(DEFAULT_VOLUME_SHADING);
   const pyroShadingRef = useRef<VolumeShadingOptions>(DEFAULT_VOLUME_SHADING);
   const [webGpuQaBusy, setWebGpuQaBusy] = useState(false);
+  const [cinema4DQaBusy, setCinema4DQaBusy] = useState(false);
   const [sculptMode, setSculptMode] = useState(false);
   const [sculptBrushMode, setSculptBrushMode] = useState<SculptBrushMode>('inflate');
   const [sculptRadius, setSculptRadius] = useState(0.35);
@@ -491,6 +492,58 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const maskShapePointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const maskImageInputRef = useRef<HTMLInputElement>(null);
   const [sculptLevelInfo, setSculptLevelInfo] = useState({ current: 0, count: 1 });
+
+  const runWebGpuHardwareQa = async () => {
+    if (webGpuQaBusy) return;
+    setWebGpuQaBusy(true);
+    setError('');
+    setStatus('Running actual WebGPU compute, pressure projection and readback QA…');
+    try {
+      const report = await runVolumeGpuHardwareSelfTest();
+      setStatus(
+        'WebGPU hardware QA passed · ' + report.adapter +
+        ' · 8×10×8 grid · ' + report.activeVoxels + ' active voxels · ' +
+        report.outputBytes.toLocaleString() + ' readback bytes · ' + report.elapsedMs.toFixed(1) + ' ms'
+      );
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'WebGPU hardware QA failed.';
+      setError(message);
+      setStatus('WebGPU hardware QA failed');
+    } finally {
+      setWebGpuQaBusy(false);
+    }
+  };
+
+  const runCinema4DRuntimeQa = async () => {
+    const runner = window.kinetixDesktop?.testCinema4DRuntime;
+    if (!runner) {
+      setError('Cinema 4D runtime QA is available in the Kinetix desktop build.');
+      return;
+    }
+    if (cinema4DQaBusy) return;
+    setCinema4DQaBusy(true);
+    setError('');
+    setStatus('Launching installed Cinema 4D c4dpy runtime QA…');
+    try {
+      const report = await runner();
+      if (!report) {
+        setStatus('Cinema 4D runtime QA cancelled');
+        return;
+      }
+      setStatus(
+        'Cinema 4D QA passed · host ' + report.hostVersion +
+        ' · ' + report.pluginCount + ' plug-ins discovered in c4dpy · ' +
+        report.testPolygonCount + ' test cube polygons evaluated'
+      );
+      setError('');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Cinema 4D runtime QA failed.';
+      setError(message);
+      setStatus('Cinema 4D runtime QA failed');
+    } finally {
+      setCinema4DQaBusy(false);
+    }
+  };
 
   const updatePyroOption = (key: keyof VolumeGpuOptions, value: number) => {
     const next = { ...pyroOptionsRef.current, [key]: value };
@@ -2410,6 +2463,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               <option value="attribute">Vertex / Particle / Volume Attribute</option>
             </select>
             <button type="button" onClick={() => void importCinema4DScene()} disabled={cinema4DImportBusy} className="rounded border border-[#806A3F] bg-[#342B19] px-2.5 py-1.5 text-[10px] text-[#F3DEAE] hover:bg-[#483A21] disabled:opacity-50">{cinema4DImportBusy ? 'Opening .c4d…' : 'Open .c4d Scene'}</button>
+            <button type="button" onClick={() => void runCinema4DRuntimeQa()} disabled={cinema4DQaBusy} className="rounded border border-[#805A44] bg-[#33251E] px-2.5 py-1.5 text-[10px] text-[#F4D8C3] hover:bg-[#493226] disabled:opacity-50">{cinema4DQaBusy ? 'Testing C4D…' : 'Test C4D Runtime'}</button>
             <button type="button" onClick={applyFieldStackNow} className="rounded border border-[#547EA8] bg-[#1D4165] px-2.5 py-1.5 text-[10px] font-semibold text-[#E4F1FF] hover:bg-[#295781]">Apply Stack</button>
             <button type="button" onClick={() => fieldStackInputRef.current?.click()} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Import Preset</button>
             <button type="button" onClick={exportFieldStackPreset} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Export Preset</button>
@@ -2423,6 +2477,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" disabled={volumeCacheBusy} onClick={() => void exportOpenVdbCache()} className="rounded border border-[#52755F] bg-[#192F25] px-2.5 py-1.5 text-[10px] text-[#D5F1DE] hover:bg-[#234331] disabled:opacity-50">Export OpenVDB</button>
             <button type="button" onClick={createParticleSystem} className="rounded border border-[#3C7968] bg-[#17372F] px-2.5 py-1.5 text-[10px] text-[#D2F2E6] hover:bg-[#205040]">Add Particle System</button>
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
+            <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'Test WebGPU'}</button>
             <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
               {simulationRunning ? 'Pause Simulation' : 'Run Simulation'}
             </button>
