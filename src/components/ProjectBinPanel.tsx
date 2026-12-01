@@ -35,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CaptionCue,
   ColorWheelGrade,
   EffectType,
   FusionGraph,
