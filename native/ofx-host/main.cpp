@@ -115,6 +115,12 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
  public:
   KinetixOfxHost() {
     _properties.setIntProperty(kOfxPropAPIVersion, 1, 0);
+    _properties.setIntProperty(kOfxPropAPIVersion, 4, 1);
+    _properties.setStringProperty(kOfxPropName, "KinetixOFXHost");
+    _properties.setStringProperty(kOfxPropLabel, "Kinetix OFX Host");
+    _properties.setIntProperty(kOfxPropVersion, 1, 0);
+    _properties.setIntProperty(kOfxPropVersion, 0, 1);
+    _properties.setStringProperty(kOfxPropVersionLabel, "0.2");
     _properties.setIntProperty(kOfxImageEffectHostPropIsBackground, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
@@ -131,11 +137,17 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextTransition, 3);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipDepths, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
-    _properties.setStringProperty(kOfxPropName, "KinetixOFXHost");
-    _properties.setStringProperty(kOfxPropLabel, "Kinetix OFX Host");
-    _properties.setIntProperty(kOfxPropVersion, 1, 0);
-    _properties.setIntProperty(kOfxPropVersion, 0, 1);
-    _properties.setStringProperty(kOfxPropVersionLabel, "0.1.0");
+    _properties.setIntProperty(kOfxImageEffectPropSetableFrameRate, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSetableFielding, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsCustomInteract, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsStringAnimation, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsChoiceAnimation, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsBooleanAnimation, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsCustomAnimation, 0);
+    _properties.setIntProperty(kOfxParamHostPropMaxParameters, -1);
+    _properties.setIntProperty(kOfxParamHostPropMaxPages, 0);
+    _properties.setIntProperty(kOfxParamHostPropPageRowColumnCount, 0, 0);
+    _properties.setIntProperty(kOfxParamHostPropPageRowColumnCount, 0, 1);
   }
 
   OFX::Host::ImageEffect::Instance* newInstance(
