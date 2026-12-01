@@ -36,6 +36,7 @@ import {
   ViewportOrbitState,
 } from '../types/editor';
 import { formatTimecode } from '../engine/timecode';
+import { getPersonMatteFrame } from '../engine/personMatteStore';
 import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
 import { applyMotionPresetToClip } from '../data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from '../engine/catalogVariants';
@@ -322,6 +323,66 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [showWireframes, setShowWireframes] = useState(false);
   const [penDraftPoints, setPenDraftPoints] = useState<PathPoint[]>([]);
   const [renderTick, setRenderTick] = useState(0);
+  const matteRequestsRef = useRef(new Set<string>());
+  const matteMountedRef = useRef(true);
+
+  useEffect(() => {
+    matteMountedRef.current = true;
+    return () => { matteMountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    const activeMatteClips = clips.filter((clip) =>
+      clip.kind === 'video' &&
+      clip.personMatte &&
+      clip.personMatte.frameCount > 0 &&
+      playheadTime >= clip.start &&
+      playheadTime < clip.start + clip.duration
+    );
+    for (const clip of activeMatteClips) {
+      const matte = clip.personMatte!;
+      const localTime = Math.max(0, playheadTime - clip.start);
+      const currentIndex = Math.max(0, Math.min(matte.frameCount - 1, Math.floor(localTime * matte.fps)));
+      const requested = new Set([
+        currentIndex,
+        Math.max(0, currentIndex - 1),
+        Math.min(matte.frameCount - 1, currentIndex + 1),
+      ]);
+      let clipCache = mediaCache.personMatteFrames.get(clip.id);
+      if (!clipCache) {
+        clipCache = new Map();
+        mediaCache.personMatteFrames.set(clip.id, clipCache);
+      }
+      for (const frameIndex of requested) {
+        if (clipCache.has(frameIndex)) continue;
+        const requestKey = clip.id + ':' + frameIndex;
+        if (matteRequestsRef.current.has(requestKey)) continue;
+        matteRequestsRef.current.add(requestKey);
+        void getPersonMatteFrame(matte.id, frameIndex)
+          .then((frame) => {
+            if (!matteMountedRef.current || !frame) return;
+            let cache = mediaCache.personMatteFrames.get(clip.id);
+            if (!cache) {
+              cache = new Map();
+              mediaCache.personMatteFrames.set(clip.id, cache);
+            }
+            cache.set(frameIndex, frame);
+            while (cache.size > 24) {
+              const oldest = cache.keys().next().value;
+              if (oldest === undefined) break;
+              cache.delete(oldest);
+            }
+            setRenderTick((value) => value + 1);
+          })
+          .catch((error) => {
+            console.warn('Could not load the saved person matte frame:', error);
+          })
+          .finally(() => {
+            matteRequestsRef.current.delete(requestKey);
+          });
+      }
+    }
+  }, [clips, playheadTime, mediaCache]);
 
   const previewClips = React.useMemo(() => {
     if (!previewPreset || !selectedClipId) return clips;
