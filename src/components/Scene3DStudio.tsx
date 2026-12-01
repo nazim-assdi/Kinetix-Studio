@@ -1787,7 +1787,28 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         root.add(mesh);
         created++;
       }
-      if (!created) throw new Error('The Cinema 4D host loaded the file but returned no polygon meshes.');
+      for (const sourceObject of imported.sceneObjects) {
+        let object: THREE.Object3D;
+        if (sourceObject.kind === 'light') {
+          const color = sourceObject.color
+            ? new THREE.Color().setRGB(sourceObject.color[0], sourceObject.color[1], sourceObject.color[2])
+            : new THREE.Color('#FFFFFF');
+          object = new THREE.PointLight(color, sourceObject.intensity ?? 1, 0);
+        } else if (sourceObject.kind === 'camera') {
+          object = new THREE.PerspectiveCamera(sourceObject.fov ?? 50, 1, 0.1, 10000);
+        } else {
+          object = new THREE.Group();
+        }
+        markObject(object, sourceObject.kind, sourceObject.name);
+        object.userData.kinetixCinema4DSourceType = sourceObject.sourceType ?? 'Cinema 4D object';
+        object.matrixAutoUpdate = false;
+        object.matrix.fromArray(sourceObject.matrix);
+        object.matrix.decompose(object.position, object.quaternion, object.scale);
+        object.matrixAutoUpdate = true;
+        root.add(object);
+        created++;
+      }
+      if (!created) throw new Error('The Cinema 4D host loaded the file but returned no supported scene objects.');
       scene.add(root);
       root.updateMatrixWorld(true);
       selectObject(root);
@@ -1795,7 +1816,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       setShowFieldStack(true);
       setError(imported.warnings.length ? imported.warnings.slice(0, 4).join(' · ') : '');
       setStatus(
-        'Imported ' + created.toLocaleString() + ' evaluated C4D meshes · ' +
+        'Imported ' + imported.meshes.length.toLocaleString() + ' evaluated meshes / ' +
+        imported.sceneObjects.length.toLocaleString() + ' cameras, lights and groups · ' +
         imported.loadedPlugins.length.toLocaleString() + ' C4D plug-ins loaded in host · ' +
         imported.fieldBakes.length.toLocaleString() + ' FieldLists baked · ' +
         maskedVertices.toLocaleString() + ' vertex masks'
