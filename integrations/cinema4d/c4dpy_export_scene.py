@@ -24,6 +24,8 @@ MAX_MESHES = 12000
 MAX_VERTICES_TOTAL = 8_000_000
 MAX_VERTICES_PER_MESH = 2_000_000
 MAX_FIELD_LISTS = 16
+MAX_ANIMATION_SAMPLES = 120
+MAX_ANIMATION_OBJECTS = 512
 FIELD_RESOLUTION = (24, 24, 24)
 FIELD_CHUNK_SIZE = 1024
 
@@ -59,25 +61,104 @@ def _walk(root):
         node = node.GetNext()
 
 
+def _safe_material_param(material, key, fallback=None):
+    try:
+        param_id = getattr(c4d, key, None)
+        if param_id is not None:
+            value = material[param_id]
+            return fallback if value is None else value
+    except Exception:
+        pass
+    return fallback
+
+
+def _color3(value, fallback=(0.72, 0.74, 0.78)):
+    try:
+        return [_float(value.x, fallback[0]), _float(value.y, fallback[1]), _float(value.z, fallback[2])]
+    except Exception:
+        return [float(v) for v in fallback]
+
+
 def _find_material(obj):
     try:
         tag = obj.GetTag(c4d.Ttexture)
         material = tag.GetMaterial() if tag else None
         if material:
-            color = material[c4d.MATERIAL_COLOR]
+            color_value = _safe_material_param(material, "MATERIAL_COLOR_COLOR",
+                           _safe_material_param(material, "MATERIAL_COLOR", c4d.Vector(0.8)))
+            color = _color3(color_value, (0.8, 0.8, 0.8))
+            roughness = _float(_safe_material_param(material, "MATERIAL_COLOR_ROUGHNESS", 0.72), 0.72)
+            luminance_enabled = bool(_safe_material_param(material, "MATERIAL_USE_LUMINANCE", False))
+            luminance_color = _color3(
+                _safe_material_param(material, "MATERIAL_LUMINANCE_COLOR", c4d.Vector(0.0)),
+                (0.0, 0.0, 0.0)
+            )
+            luminance_strength = _float(
+                _safe_material_param(material, "MATERIAL_LUMINANCE_BRIGHTNESS", 0.0), 0.0
+            ) if luminance_enabled else 0.0
+            transparency_enabled = bool(_safe_material_param(material, "MATERIAL_USE_TRANSPARENCY", False))
+            transparency = _float(
+                _safe_material_param(material, "MATERIAL_TRANSPARENCY_BRIGHTNESS", 0.0), 0.0
+            ) if transparency_enabled else 0.0
+            reflection_enabled = bool(_safe_material_param(material, "MATERIAL_USE_REFLECTION", False))
+            reflection_color = _color3(
+                _safe_material_param(material, "MATERIAL_REFLECTION_COLOR", c4d.Vector(1.0)),
+                (1.0, 1.0, 1.0)
+            )
+            reflection_strength = _float(
+                _safe_material_param(material, "MATERIAL_REFLECTION_BRIGHTNESS", 0.0), 0.0
+            ) if reflection_enabled else 0.0
+            channel_states = {}
+            for channel_name, parameter in (
+                ("color", "MATERIAL_USE_COLOR"), ("luminance", "MATERIAL_USE_LUMINANCE"),
+                ("transparency", "MATERIAL_USE_TRANSPARENCY"), ("reflection", "MATERIAL_USE_REFLECTION"),
+                ("bump", "MATERIAL_USE_BUMP"), ("normal", "MATERIAL_USE_NORMAL"),
+                ("alpha", "MATERIAL_USE_ALPHA"), ("displacement", "MATERIAL_USE_DISPLACEMENT"),
+            ):
+                channel_states[channel_name] = bool(_safe_material_param(material, parameter, False))
+            shaders = []
+            try:
+                shader = material.GetFirstShader()
+                visited = 0
+                while shader and visited < 256:
+                    shaders.append({"name": str(shader.GetName())[:160], "type": int(shader.GetType())})
+                    visited += 1
+                    shader = shader.GetNext()
+            except Exception:
+                pass
+            try:
+                node_based = bool(material.IsNodeBased())
+            except Exception:
+                node_based = False
             return {
-                "name": material.GetName(),
-                "color": [_float(color.x, 0.8), _float(color.y, 0.8), _float(color.z, 0.8)],
-                "roughness": 0.72,
+                "name": str(material.GetName())[:160],
+                "color": color,
+                "roughness": max(0.02, min(1.0, roughness)),
                 "metalness": 0.0,
+                "emissive": luminance_color,
+                "emissiveIntensity": max(0.0, min(20.0, luminance_strength / 100.0 if luminance_strength > 1 else luminance_strength)),
+                "opacity": max(0.0, min(1.0, 1.0 - transparency)),
+                "transparent": transparency_enabled and transparency > 0.001,
+                "reflectanceColor": reflection_color,
+                "reflectanceIntensity": max(0.0, min(2.0, reflection_strength / 100.0 if reflection_strength > 1 else reflection_strength)),
+                "channelStates": channel_states,
+                "nodeBased": node_based,
+                "shaderInventory": shaders,
             }
     except Exception:
         pass
-    return {"name": "Default", "color": [0.72, 0.74, 0.78], "roughness": 0.72, "metalness": 0.0}
+    return {
+        "name": "Default", "color": [0.72, 0.74, 0.78],
+        "roughness": 0.72, "metalness": 0.0,
+        "emissive": [0.0, 0.0, 0.0], "emissiveIntensity": 0.0,
+        "opacity": 1.0, "transparent": False,
+        "reflectanceColor": [1.0, 1.0, 1.0], "reflectanceIntensity": 0.0,
+        "channelStates": {}, "nodeBased": False, "shaderInventory": [],
+    }
 
 
-def _polygon_meshes(obj, source_name, warning_list, budget):
-    """Return evaluated polygon meshes from one original object."""
+def _polygon_meshes(obj, source_name, source_id, warning_list, budget):
+    """Return evaluated polygon meshes in the source object's local space."""
     meshes = []
     try:
         settings = c4d.BaseContainer()
@@ -95,11 +176,15 @@ def _polygon_meshes(obj, source_name, warning_list, budget):
         return meshes
 
     if not evaluated:
-        # Existing editable polygon objects can be exported without a conversion.
         if obj.CheckType(c4d.Opolygon):
             evaluated = [obj]
         else:
             return meshes
+    try:
+        source_inverse = ~obj.GetMg()
+    except Exception:
+        warning_list.append(source_name + ": could not invert object transform; geometry will stay in world space.")
+        source_inverse = None
 
     def visit(node, suffix):
         if len(meshes) >= MAX_MESHES:
@@ -110,7 +195,6 @@ def _polygon_meshes(obj, source_name, warning_list, budget):
                 visit(child, suffix + "/" + child.GetName())
                 child = child.GetNext()
             return
-
         point_count = node.GetPointCount()
         polygon_count = node.GetPolygonCount()
         if point_count < 3 or polygon_count < 1:
@@ -118,7 +202,6 @@ def _polygon_meshes(obj, source_name, warning_list, budget):
         if point_count > MAX_VERTICES_PER_MESH:
             warning_list.append(source_name + ": skipped mesh over 2 million source points.")
             return
-
         mg = node.GetMg()
         points = node.GetAllPoints()
         polygons = node.GetAllPolygons()
@@ -132,10 +215,11 @@ def _polygon_meshes(obj, source_name, warning_list, budget):
                     uv_samples.append(None)
         else:
             uv_samples = [None] * polygon_count
-
         output_positions = []
         output_uvs = []
         output_indices = []
+        bounds_min = [float("inf"), float("inf"), float("inf")]
+        bounds_max = [float("-inf"), float("-inf"), float("-inf")]
         vertex_index = 0
         for polygon_index, polygon in enumerate(polygons):
             source_indices = [polygon.a, polygon.b, polygon.c]
@@ -147,8 +231,14 @@ def _polygon_meshes(obj, source_name, warning_list, budget):
                 for corner in triangle:
                     source_index = source_indices[corner]
                     world_point = mg.Mul(points[source_index])
+                    world_values = [world_point.x, world_point.y, world_point.z]
+                    for axis in range(3):
+                        world_value = _float(world_values[axis])
+                        bounds_min[axis] = min(bounds_min[axis], world_value)
+                        bounds_max[axis] = max(bounds_max[axis], world_value)
+                    local_point = source_inverse.Mul(world_point) if source_inverse is not None else world_point
                     output_positions.extend([
-                        _float(world_point.x), _float(world_point.y), _float(world_point.z)
+                        _float(local_point.x), _float(local_point.y), _float(local_point.z)
                     ])
                     uv = None
                     if uv_data:
@@ -163,26 +253,27 @@ def _polygon_meshes(obj, source_name, warning_list, budget):
                         output_uvs.extend([_float(uv.x), 1.0 - _float(uv.y)])
                     output_indices.append(vertex_index)
                     vertex_index += 1
-
         if vertex_index < 3:
             return
         if budget["vertices"] + vertex_index > MAX_VERTICES_TOTAL:
             raise RuntimeError("Cinema 4D scene exceeds the 8-million imported vertex safety limit.")
         budget["vertices"] += vertex_index
-        material = _find_material(obj)
         meshes.append({
             "name": (source_name + ((" / " + suffix) if suffix else ""))[:240],
+            "sourceId": source_id,
             "positions": output_positions,
             "uvs": output_uvs,
             "indices": output_indices,
-            "material": material,
+            "material": _find_material(obj),
             "sourceType": "Cinema 4D evaluated polygon mesh",
-            "sourceMatrix": _matrix_to_three(node.GetMg()),
+            "sourceMatrix": _matrix_to_three(obj.GetMg()),
+            "boundsMin": bounds_min,
+            "boundsMax": bounds_max,
         })
-
     for index, item in enumerate(evaluated):
         visit(item, "evaluated" if len(evaluated) > 1 else "")
     return meshes
+
 
 
 def _iter_scene_objects(doc):
@@ -199,11 +290,11 @@ def _iter_scene_objects(doc):
 
 
 def _bounds_from_meshes(meshes):
-    values = [position for mesh in meshes for position in mesh["positions"]]
-    if not values:
+    bounds = [mesh for mesh in meshes if mesh.get("boundsMin") and mesh.get("boundsMax")]
+    if not bounds:
         return [-100.0, -100.0, -100.0], [100.0, 100.0, 100.0]
-    mins = [min(values[axis::3]) for axis in range(3)]
-    maxs = [max(values[axis::3]) for axis in range(3)]
+    mins = [min(mesh["boundsMin"][axis] for mesh in bounds) for axis in range(3)]
+    maxs = [max(mesh["boundsMax"][axis] for mesh in bounds) for axis in range(3)]
     for axis in range(3):
         if maxs[axis] - mins[axis] < 0.001:
             mins[axis] -= 0.5
@@ -212,6 +303,7 @@ def _bounds_from_meshes(meshes):
         mins[axis] -= padding
         maxs[axis] += padding
     return mins, maxs
+
 
 
 def _find_field_lists(objects, warning_list):
@@ -306,42 +398,148 @@ def _plugin_inventory():
     return inventory
 
 
-def _scene_object_metadata(objects):
-    """Transfer common non-mesh scene objects with their evaluated world transforms."""
+def _scene_object_metadata(objects, object_ids):
+    """Transfer common C4D nodes, light/camera data, and hierarchy metadata."""
     output = []
     for obj in objects:
         try:
-            matrix = _matrix_to_three(obj.GetMg())
+            source_id = object_ids.get(id(obj))
+            parent = obj.GetUp()
+            parent_id = object_ids.get(id(parent)) if parent else None
+            matrix = _matrix_to_three(obj.GetMl())
             name = (obj.GetName() or "Cinema 4D Object")[:240]
+            item = {
+                "sourceId": source_id, "parentId": parent_id,
+                "name": name, "kind": "group", "matrix": matrix,
+                "sourceType": "Cinema 4D " + str(obj.GetType()),
+            }
             if obj.CheckType(c4d.Olight):
-                color = obj[c4d.LIGHT_COLOR]
-                intensity = _float(obj[c4d.LIGHT_BRIGHTNESS], 1.0)
-                output.append({
-                    "name": name,
-                    "kind": "light",
-                    "matrix": matrix,
-                    "color": [_float(color.x, 1.0), _float(color.y, 1.0), _float(color.z, 1.0)],
+                color = _safe_material_param(obj, "LIGHT_COLOR", c4d.Vector(1.0))
+                intensity = _float(_safe_material_param(obj, "LIGHT_BRIGHTNESS", 1.0), 1.0)
+                light_type = int(_safe_material_param(obj, "LIGHT_TYPE", 0) or 0)
+                kind = "point"
+                if light_type == getattr(c4d, "LIGHT_TYPE_DIST", -999):
+                    kind = "directional"
+                elif light_type == getattr(c4d, "LIGHT_TYPE_SPOT", -998):
+                    kind = "spot"
+                outer_angle = _float(
+                    _safe_material_param(obj, "LIGHT_DETAILS_OUTERANGLE", math.radians(45)),
+                    math.radians(45)
+                )
+                item.update({
+                    "kind": "light", "lightType": kind,
+                    "color": _color3(color, (1.0, 1.0, 1.0)),
                     "intensity": max(0.0, min(10000.0, intensity)),
-                    "sourceType": "Cinema 4D Light (point approximation)",
+                    "coneAngle": max(1.0, min(179.0, math.degrees(outer_angle) if outer_angle <= math.pi * 2 else outer_angle)),
                 })
             elif obj.CheckType(c4d.Ocamera):
-                output.append({
-                    "name": name,
+                raw_fov = _float(
+                    _safe_material_param(obj, "CAMERAOBJECT_FOV", math.radians(50)),
+                    math.radians(50)
+                )
+                fov = math.degrees(raw_fov) if raw_fov <= math.pi * 2 else raw_fov
+                item.update({
                     "kind": "camera",
-                    "matrix": matrix,
-                    "fov": 50.0,
-                    "sourceType": "Cinema 4D Camera (perspective approximation)",
+                    "fov": max(1.0, min(150.0, fov)),
+                    "sensorWidth": max(1.0, _float(_safe_material_param(obj, "CAMERAOBJECT_APERTURE", 36.0), 36.0)),
+                    "focalLength": max(1.0, _float(_safe_material_param(obj, "CAMERA_FOCUS", 36.0), 36.0)),
+                    "nearClip": max(0.001, _float(_safe_material_param(obj, "CAMERAOBJECT_NEAR_CLIPPING", 0.1), 0.1)),
+                    "farClip": max(1.0, _float(_safe_material_param(obj, "CAMERAOBJECT_FAR_CLIPPING", 10000.0), 10000.0)),
                 })
-            elif obj.CheckType(c4d.Onull):
-                output.append({
-                    "name": name,
-                    "kind": "group",
-                    "matrix": matrix,
-                    "sourceType": "Cinema 4D Null / Group",
-                })
+            output.append(item)
         except Exception:
             continue
     return output
+
+
+def _sample_animation_tracks(doc, objects, object_ids, fps, start_frame, end_frame, warning_list):
+    """Sample evaluated world transforms with bounded frame and object counts."""
+    animated_objects = objects[:MAX_ANIMATION_OBJECTS]
+    if len(objects) > MAX_ANIMATION_OBJECTS:
+        warning_list.append("Transform animation sampling is limited to the first 512 scene objects.")
+    frame_span = max(0, end_frame - start_frame)
+    stride = max(1, int(math.ceil((frame_span + 1) / float(MAX_ANIMATION_SAMPLES))))
+    frames = list(range(start_frame, end_frame + 1, stride))
+    if not frames or frames[-1] != end_frame:
+        frames.append(end_frame)
+    original_time = doc.GetTime()
+    tracks = {object_ids[id(obj)]: [] for obj in animated_objects if id(obj) in object_ids}
+    try:
+        for frame in frames:
+            doc.SetTime(c4d.BaseTime(frame, max(1, fps)))
+            if not doc.ExecutePasses(None, True, True, True, c4d.BUILDFLAGS_EXPORTONLY):
+                warning_list.append("Cinema 4D ExecutePasses reported an incomplete update at frame " + str(frame) + ".")
+            for obj in animated_objects:
+                source_id = object_ids.get(id(obj))
+                if source_id is None:
+                    continue
+                try:
+                    tracks[source_id].append({
+                        "frame": int(frame),
+                        "time": max(0.0, (frame - start_frame) / float(max(1, fps))),
+                        "matrix": _matrix_to_three(obj.GetMg()),
+                    })
+                except Exception:
+                    continue
+    except Exception as error:
+        warning_list.append("Transform animation sampling failed: " + str(error))
+    finally:
+        try:
+            doc.SetTime(original_time)
+            doc.ExecutePasses(None, True, True, True, c4d.BUILDFLAGS_EXPORTONLY)
+        except Exception:
+            pass
+    output = []
+    for obj in animated_objects:
+        source_id = object_ids.get(id(obj))
+        samples = tracks.get(source_id, [])
+        if len(samples) < 2:
+            continue
+        first = samples[0]["matrix"]
+        moving = any(
+            any(abs(a - b) > 1e-4 for a, b in zip(first, sample_item["matrix"]))
+            for sample_item in samples[1:]
+        )
+        if moving:
+            output.append({
+                "sourceId": source_id,
+                "name": (obj.GetName() or "Cinema 4D Object")[:160],
+                "samples": samples,
+            })
+    return output
+
+
+def _render_settings(doc):
+    """Read common active RenderData values without assuming a renderer."""
+    result = {}
+    try:
+        render_data = doc.GetActiveRenderData()
+        data = render_data.GetData() if render_data else None
+        if data is None:
+            return result
+        for output_key, constant_name in (
+            ("width", "RDATA_XRES"), ("height", "RDATA_YRES"),
+            ("fps", "RDATA_FRAME_RATE"), ("format", "RDATA_FORMAT"),
+            ("rendererId", "RDATA_RENDERENGINE"), ("antiAliasing", "RDATA_ANTIALIASING"),
+        ):
+            parameter = getattr(c4d, constant_name, None)
+            if parameter is None:
+                continue
+            try:
+                value = data.GetInt32(parameter)
+                if output_key == "width" or output_key == "height":
+                    value = max(1, min(16384, int(value)))
+                elif output_key == "fps":
+                    value = max(1, min(240, int(value)))
+                else:
+                    value = int(value)
+                result[output_key] = value
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return result
+
 
 
 def _export(source_path, output_path):
@@ -355,23 +553,29 @@ def _export(source_path, output_path):
 
         meshes = []
         objects = list(_iter_scene_objects(doc))
+        object_ids = {id(obj): "c4d-" + str(index + 1).zfill(6) for index, obj in enumerate(objects)}
         budget = {"doc": doc, "vertices": 0}
+        fps = max(1, int(doc.GetFps()))
+        start_frame = int(doc.GetMinTime().GetFrame(fps))
+        end_frame = int(doc.GetMaxTime().GetFrame(fps))
+        doc.SetTime(c4d.BaseTime(start_frame, fps))
+        doc.ExecutePasses(None, True, True, True, c4d.BUILDFLAGS_EXPORTONLY)
         for obj in objects:
             if len(meshes) >= MAX_MESHES:
                 raise RuntimeError("Cinema 4D scene exceeds the 12,000 mesh safety limit.")
             name = obj.GetName() or "Cinema 4D Object"
             try:
-                meshes.extend(_polygon_meshes(obj, name, warning_list, budget))
+                meshes.extend(_polygon_meshes(obj, name, object_ids.get(id(obj)), warning_list, budget))
             except Exception as error:
                 warning_list.append(name + ": " + str(error))
         minimum, maximum = _bounds_from_meshes(meshes)
         field_lists = _find_field_lists(objects, warning_list)
         field_bakes = _sample_field_lists(field_lists, (minimum, maximum), warning_list)
-        scene_objects = _scene_object_metadata(objects)
-
-        fps = int(doc.GetFps())
-        start_frame = int(doc.GetMinTime().GetFrame(fps))
-        end_frame = int(doc.GetMaxTime().GetFrame(fps))
+        scene_objects = _scene_object_metadata(objects, object_ids)
+        animation_tracks = _sample_animation_tracks(
+            doc, objects, object_ids, fps, start_frame, end_frame, warning_list
+        )
+        render_settings = _render_settings(doc)
         document_name = doc.GetDocumentName() or os.path.basename(source_path)
         result = {
             "format": "kinetix-cinema4d-scene",
@@ -390,6 +594,8 @@ def _export(source_path, output_path):
             "loadedPlugins": _plugin_inventory(),
             "meshes": meshes,
             "sceneObjects": scene_objects,
+            "animationTracks": animation_tracks,
+            "renderSettings": render_settings,
             "fieldBakes": field_bakes,
             "warnings": warning_list[:200],
         }
