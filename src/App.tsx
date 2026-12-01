@@ -2387,46 +2387,60 @@ export default function App() {
     const maskHeight = Math.max(12, (mask.height / 100) * height);
     const drawSelection = () => {
       maskContext.beginPath();
-      const points = (mask.points ?? []).map((point) => ({
+      const storedPaths = mask.paths?.length
+        ? mask.paths
+        : mask.points?.length
+          ? [mask.points]
+          : [];
+      const paths = storedPaths.map((path) => path.map((point) => ({
         x: centerX + (point.x / 100) * width,
         y: centerY + (point.y / 100) * height,
-      }));
-      if (mask.shape === 'brush' && points.length > 0) {
-        maskContext.moveTo(points[0].x, points[0].y);
-        points.slice(1).forEach((point) => maskContext.lineTo(point.x, point.y));
+      })));
+
+      if (mask.shape === 'brush') {
         maskContext.lineCap = 'round';
         maskContext.lineJoin = 'round';
         maskContext.lineWidth = Math.max(1, mask.strokeWidth ?? 24);
+        paths.forEach((path) => {
+          if (!path.length) return;
+          maskContext.moveTo(path[0].x, path[0].y);
+          if (path.length === 1) maskContext.lineTo(path[0].x, path[0].y);
+          else path.slice(1).forEach((point) => maskContext.lineTo(point.x, point.y));
+        });
         maskContext.stroke();
-      } else if ((mask.shape === 'pen' || mask.shape === 'lasso') && points.length >= 3) {
-        maskContext.moveTo(points[0].x, points[0].y);
-        points.slice(1).forEach((point) => maskContext.lineTo(point.x, point.y));
-        maskContext.closePath();
+      } else if (mask.shape === 'pen' || mask.shape === 'lasso') {
+        paths.filter((path) => path.length >= 3).forEach((path) => {
+          maskContext.moveTo(path[0].x, path[0].y);
+          path.slice(1).forEach((point) => maskContext.lineTo(point.x, point.y));
+          maskContext.closePath();
+        });
         maskContext.fill();
-      } else if ((mask.shape === 'curve' || mask.shape === 'line') && points.length >= 2) {
-        const start = points[0];
-        const end = points[points.length - 1];
-        const startNext = points[1];
-        const endPrevious = points[points.length - 2];
-        const startDx = startNext.x - start.x;
-        const startDy = startNext.y - start.y;
-        const endDx = end.x - endPrevious.x;
-        const endDy = end.y - endPrevious.y;
-        const startLength = Math.max(1, Math.hypot(startDx, startDy));
-        const endLength = Math.max(1, Math.hypot(endDx, endDy));
-        const reach = Math.hypot(width, height) * 2;
-        const startNormal = { x: -startDy / startLength, y: startDx / startLength };
-        const endNormal = { x: -endDy / endLength, y: endDx / endLength };
-        maskContext.moveTo(start.x, start.y);
-        if (mask.shape === 'curve' && points.length >= 3) {
-          const middle = points[Math.floor(points.length / 2)];
-          maskContext.quadraticCurveTo(middle.x, middle.y, end.x, end.y);
-        } else {
-          maskContext.lineTo(end.x, end.y);
-        }
-        maskContext.lineTo(end.x + endNormal.x * reach, end.y + endNormal.y * reach);
-        maskContext.lineTo(start.x + startNormal.x * reach, start.y + startNormal.y * reach);
-        maskContext.closePath();
+      } else if (mask.shape === 'curve' || mask.shape === 'line') {
+        paths.filter((path) => path.length >= 2).forEach((path) => {
+          const start = path[0];
+          const end = path[path.length - 1];
+          const startNext = path[1];
+          const endPrevious = path[path.length - 2];
+          const startDx = startNext.x - start.x;
+          const startDy = startNext.y - start.y;
+          const endDx = end.x - endPrevious.x;
+          const endDy = end.y - endPrevious.y;
+          const startLength = Math.max(1, Math.hypot(startDx, startDy));
+          const endLength = Math.max(1, Math.hypot(endDx, endDy));
+          const reach = Math.hypot(width, height) * 2;
+          const startNormal = { x: -startDy / startLength, y: startDx / startLength };
+          const endNormal = { x: -endDy / endLength, y: endDx / endLength };
+          maskContext.moveTo(start.x, start.y);
+          if (mask.shape === 'curve' && path.length >= 3) {
+            const middle = path[Math.floor(path.length / 2)];
+            maskContext.quadraticCurveTo(middle.x, middle.y, end.x, end.y);
+          } else {
+            maskContext.lineTo(end.x, end.y);
+          }
+          maskContext.lineTo(end.x + endNormal.x * reach, end.y + endNormal.y * reach);
+          maskContext.lineTo(start.x + startNormal.x * reach, start.y + startNormal.y * reach);
+          maskContext.closePath();
+        });
         maskContext.fill();
       } else if (mask.shape === 'ellipse') {
         maskContext.ellipse(centerX, centerY, maskWidth / 2, maskHeight / 2, 0, 0, Math.PI * 2);
@@ -2445,7 +2459,6 @@ export default function App() {
     maskContext.globalAlpha = Math.max(0, Math.min(1, mask.opacity / 100));
     const feather = Math.max(0, Math.min(80, (mask.feather / 100) * Math.min(width, height)));
     maskContext.filter = feather > 0 ? 'blur(' + feather.toFixed(1) + 'px)' : 'none';
-    if (mask.inverted) maskContext.fillRect(0, 0, width, height);
     if (mask.inverted) {
       maskContext.fillRect(0, 0, width, height);
       maskContext.globalCompositeOperation = 'destination-out';
