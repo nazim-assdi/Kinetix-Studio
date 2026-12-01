@@ -710,7 +710,71 @@ function traceLayerMaskPath(ctx: CanvasRenderingContext2D, mask: LayerMask, laye
   const mh = Math.max(12, (mask.height / 100) * layerH);
   const mx = (mask.x / 100) * layerW;
   const my = (mask.y / 100) * layerH;
+  const points = (mask.points ?? []).map((point) => ({
+    x: mx + (point.x / 100) * layerW,
+    y: my + (point.y / 100) * layerH,
+  }));
   ctx.beginPath();
+
+  if (mask.shape === 'brush') {
+    if (points.length === 1) {
+      ctx.arc(points[0].x, points[0].y, Math.max(1, (mask.strokeWidth ?? 24) / 2), 0, Math.PI * 2);
+    } else {
+      points.forEach((point, index) => {
+        if (index === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+      });
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = Math.max(1, Math.min(300, mask.strokeWidth ?? 24));
+    }
+    return;
+  }
+
+  if ((mask.shape === 'pen' || mask.shape === 'lasso') && points.length >= 3) {
+    ctx.moveTo(points[0].x, points[0].y);
+    points.slice(1).forEach((point) => ctx.lineTo(point.x, point.y));
+    ctx.closePath();
+    return;
+  }
+
+  if (mask.shape === 'line' && points.length >= 2) {
+    const [start, end] = [points[0], points[points.length - 1]];
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const length = Math.max(1, Math.hypot(dx, dy));
+    const reach = Math.hypot(layerW, layerH) * 2;
+    const nx = -dy / length;
+    const ny = dx / length;
+    ctx.moveTo(start.x, start.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.lineTo(end.x + nx * reach, end.y + ny * reach);
+    ctx.lineTo(start.x + nx * reach, start.y + ny * reach);
+    ctx.closePath();
+    return;
+  }
+
+  if (mask.shape === 'curve' && points.length >= 2) {
+    const start = points[0];
+    const end = points[points.length - 1];
+    const middle = points.length >= 3
+      ? points[Math.floor(points.length / 2)]
+      : { x: (start.x + end.x) / 2 - (end.y - start.y) * 0.18, y: (start.y + end.y) / 2 + (end.x - start.x) * 0.18 };
+    const startDx = middle.x - start.x;
+    const startDy = middle.y - start.y;
+    const endDx = end.x - middle.x;
+    const endDy = end.y - middle.y;
+    const startLength = Math.max(1, Math.hypot(startDx, startDy));
+    const endLength = Math.max(1, Math.hypot(endDx, endDy));
+    const reach = Math.hypot(layerW, layerH) * 2;
+    ctx.moveTo(start.x, start.y);
+    ctx.quadraticCurveTo(middle.x, middle.y, end.x, end.y);
+    ctx.lineTo(end.x - (endDy / endLength) * reach, end.y + (endDx / endLength) * reach);
+    ctx.lineTo(start.x - (startDy / startLength) * reach, start.y + (startDx / startLength) * reach);
+    ctx.closePath();
+    return;
+  }
+
   if (mask.shape === 'ellipse') {
     ctx.ellipse(mx, my, mw / 2, mh / 2, 0, 0, Math.PI * 2);
   } else if (mask.shape === 'rounded-rect') {
@@ -718,6 +782,151 @@ function traceLayerMaskPath(ctx: CanvasRenderingContext2D, mask: LayerMask, laye
     ctx.roundRect(mx - mw / 2, my - mh / 2, mw, mh, radius);
   } else {
     ctx.rect(mx - mw / 2, my - mh / 2, mw, mh);
+  }
+}
+
+/** One-dimensional sliding-window morphology, used twice for a fast separable grow/shrink. */
+function filterMaskAlphaAxis(
+  source: Uint8Array,
+  target: Uint8Array,
+  width: number,
+  height: number,
+  radius: number,
+  dilate: boolean,
+  horizontal: boolean
+) {
+  const length = horizontal ? width : height;
+  const lineCount = horizontal ? height : width;
+  const deque = new Int32Array(length + radius * 2 + 2);
+  for (let line = 0; line < lineCount; line++) {
+    let head = 0;
+    let tail = 0;
+    for (let position = -radius; position < length + radius; position++) {
+      const samplePosition = Math.max(0, Math.min(length - 1, position));
+      const sampleIndex = horizontal ? line * width + samplePosition : samplePosition * width + line;
+      const sample = source[sampleIndex];
+      while (tail > head) {
+        const previousPosition = deque[tail - 1];
+        const previousSamplePosition = Math.max(0, Math.min(length - 1, previousPosition));
+        const previousIndex = horizontal ? line * width + previousSamplePosition : previousSamplePosition * width + line;
+        const previous = source[previousIndex];
+        if (dilate ? previous > sample : previous < sample) break;
+        tail--;
+      }
+      deque[tail++] = position;
+      const center = position - radius;
+      const windowStart = center - radius;
+      while (tail > head && deque[head] < windowStart) head++;
+      if (center >= 0 && center < length && tail > head) {
+        const extremePosition = Math.max(0, Math.min(length - 1, deque[head]));
+        const outputIndex = horizontal ? line * width + center : center * width + line;
+        const inputIndex = horizontal ? line * width + extremePosition : extremePosition * width + line;
+        target[outputIndex] = source[inputIndex];
+      }
+    }
+  }
+}
+
+/** Expands or contracts mask alpha without changing source artwork pixels. */
+function applyMaskMorphology(maskCtx: CanvasRenderingContext2D, width: number, height: number, grow: number) {
+  const radius = Math.min(12, Math.max(0, Math.round(Math.abs(grow))));
+  if (radius === 0) return;
+  const image = maskCtx.getImageData(0, 0, width, height);
+  const alpha = new Uint8Array(width * height);
+  for (let index = 0; index < alpha.length; index++) alpha[index] = image.data[index * 4 + 3];
+  const horizontal = new Uint8Array(alpha.length);
+  const result = new Uint8Array(alpha.length);
+  const dilate = grow > 0;
+  filterMaskAlphaAxis(alpha, horizontal, width, height, radius, dilate, true);
+  filterMaskAlphaAxis(horizontal, result, width, height, radius, dilate, false);
+  for (let index = 0; index < result.length; index++) image.data[index * 4 + 3] = result[index];
+  maskCtx.putImageData(image, 0, 0);
+}
+
+/** Builds image-driven masks from source luminance/alpha; unavailable cross-origin pixels safely fall back to geometry. */
+function applyProceduralLayerMask(
+  layerCanvas: HTMLCanvasElement,
+  maskCanvas: HTMLCanvasElement,
+  mask: LayerMask,
+  width: number,
+  height: number
+) {
+  if (!mask.generator || mask.generator === 'none') return;
+  const sourceCtx = layerCanvas.getContext('2d', { willReadFrequently: true });
+  const maskCtx = maskCanvas.getContext('2d', { willReadFrequently: true });
+  if (!sourceCtx || !maskCtx) return;
+  try {
+    const source = sourceCtx.getImageData(0, 0, width, height);
+    const output = maskCtx.getImageData(0, 0, width, height);
+    const amount = Math.max(0, Math.min(1, (mask.generatorAmount ?? 65) / 100));
+    const sourceData = source.data;
+    const outputData = output.data;
+    const luminanceAt = (x: number, y: number) => {
+      const sx = Math.max(0, Math.min(width - 1, x));
+      const sy = Math.max(0, Math.min(height - 1, y));
+      const offset = (sy * width + sx) * 4;
+      return sourceData[offset] * 0.2126 + sourceData[offset + 1] * 0.7152 + sourceData[offset + 2] * 0.0722;
+    };
+    const seededNoise = (x: number, y: number) => {
+      const value = Math.sin((x + 17) * 12.9898 + (y + 31) * 78.233) * 43758.5453;
+      return value - Math.floor(value);
+    };
+
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const offset = (y * width + x) * 4;
+        const baseAlpha = outputData[offset + 3];
+        if (baseAlpha === 0) continue;
+        const luminance = luminanceAt(x, y);
+        const left = luminanceAt(x - 2, y);
+        const right = luminanceAt(x + 2, y);
+        const up = luminanceAt(x, y - 2);
+        const down = luminanceAt(x, y + 2);
+        const neighborhood = (left + right + up + down) / 4;
+        const gradient = Math.min(255, Math.hypot(right - left, down - up) * 0.5);
+        const noise = seededNoise(x, y);
+        let generated = 1;
+        switch (mask.generator) {
+          case 'cavity':
+            generated = Math.max(0, Math.min(1, 0.5 + ((neighborhood - luminance) / 100)));
+            break;
+          case 'curvature':
+            generated = Math.max(0, Math.min(1, gradient / 110));
+            break;
+          case 'ao':
+            generated = Math.max(0, Math.min(1, 1 - luminance / 255));
+            break;
+          case 'normal':
+            generated = Math.max(0, Math.min(1, 0.5 + ((down - up) / 255)));
+            break;
+          case 'noise':
+            generated = noise;
+            break;
+          case 'alpha':
+            generated = sourceData[offset + 3] / 255;
+            break;
+          case 'smart-dirt':
+            generated = Math.max(0, Math.min(1, (1 - luminance / 255) * 0.72 + noise * 0.28));
+            break;
+          case 'smart-rust':
+            generated = Math.max(0, Math.min(1, Math.max(0, (neighborhood - luminance) / 100) * 0.72 + noise * 0.28));
+            break;
+          case 'linear-field':
+            generated = x / Math.max(1, width - 1);
+            break;
+          case 'radial-field': {
+            const distance = Math.hypot(x - width / 2, y - height / 2);
+            generated = Math.max(0, 1 - distance / Math.max(1, Math.hypot(width, height) / 2));
+            break;
+          }
+        }
+        const factor = 1 - amount + generated * amount;
+        outputData[offset + 3] = Math.round(baseAlpha * factor * (sourceData[offset + 3] / 255));
+      }
+    }
+    maskCtx.putImageData(output, 0, 0);
+  } catch {
+    // Cross-origin media may taint the canvas; keep the geometric mask usable.
   }
 }
 
@@ -730,13 +939,15 @@ function applyFeatheredLayerMask(
   layerH: number,
   maskTransform: DOMMatrix
 ) {
-  const maskCtx = maskCanvas.getContext('2d');
-  const layerCtx = layerCanvas.getContext('2d');
+  const maskCtx = maskCanvas.getContext('2d', { willReadFrequently: true });
+  const layerCtx = layerCanvas.getContext('2d', { willReadFrequently: true });
   if (!maskCtx || !layerCtx) return;
 
   maskCtx.save();
   maskCtx.setTransform(1, 0, 0, 1, 0, 0);
+  maskCtx.clearRect(0, 0, layerW, layerH);
   maskCtx.globalCompositeOperation = 'source-over';
+  maskCtx.globalAlpha = 1;
   maskCtx.filter = 'none';
   if (mask.inverted) {
     maskCtx.fillStyle = '#FFFFFF';
@@ -744,12 +955,32 @@ function applyFeatheredLayerMask(
   }
   maskCtx.setTransform(maskTransform);
   maskCtx.globalCompositeOperation = mask.inverted ? 'destination-out' : 'source-over';
-  const feather = Math.max(0, Math.min(120, mask.feather));
+  const feather = Math.max(0, Math.min(120, (mask.feather ?? 0) + (mask.smooth ?? 0)));
   maskCtx.filter = feather > 0 ? `blur(${feather}px)` : 'none';
   maskCtx.fillStyle = '#FFFFFF';
+  maskCtx.strokeStyle = '#FFFFFF';
   traceLayerMaskPath(maskCtx, mask, layerW, layerH);
-  maskCtx.fill();
+  if (mask.shape === 'brush') maskCtx.stroke();
+  else maskCtx.fill();
   maskCtx.restore();
+
+  applyProceduralLayerMask(layerCanvas, maskCanvas, mask, layerW, layerH);
+  applyMaskMorphology(maskCtx, layerW, layerH, mask.grow ?? 0);
+
+  const sharpen = Math.max(0, Math.min(100, mask.sharpen ?? 0));
+  if (sharpen > 0) {
+    try {
+      const image = maskCtx.getImageData(0, 0, layerW, layerH);
+      const contrast = 1 + sharpen / 24;
+      for (let index = 3; index < image.data.length; index += 4) {
+        const alpha = image.data[index] / 255;
+        image.data[index] = Math.max(0, Math.min(255, Math.round((alpha - 0.5) * contrast * 255 + 127.5)));
+      }
+      maskCtx.putImageData(image, 0, 0);
+    } catch {
+      // Keep the last valid alpha surface if readback is blocked by browser security.
+    }
+  }
 
   if (mask.opacity < 100) {
     maskCtx.save();
