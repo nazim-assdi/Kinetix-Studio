@@ -2021,9 +2021,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         renderSettings: imported.renderSettings,
         animationTracks: imported.animationTracks,
         fieldBakes: imported.fieldBakes,
-        fidelity: 'Evaluated geometry, local hierarchy transforms, sampled object transform animation and common scene metadata. Node graphs, XPresso, simulation caches and renderer-specific settings are not reconstructed losslessly.',
+        materialBakes: (imported.materialBakes ?? []).map(({ id, width, height, source }) => ({ id, width, height, source })),
+        warnings: imported.warnings ?? [],
+        fidelity: 'Evaluated geometry, sampled transform animation, common scene metadata, node graph inventory and baked material appearance. Baked textures are not editable source graphs; XPresso, simulation caches, plugin execution and renderer-specific node graphs are not reconstructed losslessly.',
       };
       root.userData.kinetixFieldBakes = imported.fieldBakes;
+      root.userData.kinetixMaterialBakeCount = imported.materialBakes?.length ?? 0;
       const firstBake = imported.fieldBakes[0]
         ? parseCinema4DFieldBake(imported.fieldBakes[0])
         : null;
