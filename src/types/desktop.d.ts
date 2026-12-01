@@ -66,6 +66,8 @@ declare global {
             transparent?: boolean; reflectanceColor?: [number, number, number]; reflectanceIntensity?: number;
             channelStates?: Record<string, boolean>; nodeBased?: boolean;
             shaderInventory?: Array<{ name: string; type: number }>;
+            nodeGraphInventory?: Array<{ space: string; nodeCount: number; nodes: Array<{ id: string; path: string }>; truncated?: boolean }>;
+            bakedColorMapId?: string; bakeSource?: string;
           };
           sourceType?: string; sourceMatrix?: number[];
         }>;
@@ -75,6 +77,7 @@ declare global {
           bounds: { min: [number, number, number]; max: [number, number, number] };
           values: number[];
         }>;
+        materialBakes: Array<{ id: string; dataUrl: string; width: number; height: number; source: string }>;
         warnings: string[];
       } | null>;
       importAlembic: () => Promise<{
