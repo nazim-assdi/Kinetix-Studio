@@ -4,6 +4,7 @@ declare global {
   interface Window {
     kinetixDesktop?: {
       hasGeminiApiKey: () => Promise<boolean>;
+      getGeminiApiKey: () => Promise<string | null>;
       saveGeminiApiKey: (key: string) => Promise<boolean>;
       removeGeminiApiKey: () => Promise<boolean>;
       listSystemFonts: () => Promise<string[]>;
