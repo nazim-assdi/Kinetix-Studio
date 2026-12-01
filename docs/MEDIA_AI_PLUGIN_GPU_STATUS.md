@@ -1,46 +1,51 @@
 # Media AI, Plug-in and GPU Capability Status
 
-This document distinguishes working native features from integration boundaries and unimplemented systems. A catalogue entry or an AI button is not proof that a media-processing pipeline exists.
+This document distinguishes working features from architecture foundations and unimplemented integrations. A catalogue entry or an AI button is not proof that a processing pipeline exists.
 
 ## Working in the current editor branch
 
 | Feature | Current implementation | Scope / constraints |
 | --- | --- | --- |
-| Audio transcription | POST /api/transcribe uses the Gemini Interactions API with verbatim word-level timestamp mode, parses word_info annotations and groups measured offsets into caption cues/SRT. | Requires a Gemini API key and network access. The model currently lists a free tier; paid tier usage is metered. This app caps one audio file at 13 MB and checks the model's 30-minute word-timestamp limit. Timeline audio clips are supported; video audio must first be extracted to an audio clip. |
-| Still-image object removal | POST /api/ai-inpaint sends a selected image and the active layer mask to Gemini 3.1 Flash Image; the generated still is added to the project and replaces the selected image layer. | Still images only. It is generative, so unmasked pixels are requested to be preserved but pixel-perfect preservation is not guaranteed. It is not video object removal or frame-to-frame tracking. |
-| Point-based optical motion tracking | analyzeVideoMotionTrack decodes actual video frames and searches a selected image patch with normalized cross-correlation. Measured confidence is stored with each point and the points can be baked to a target layer. | Tracks a point/patch, not a person silhouette. Cross-origin remote footage may block pixel access; local imported footage is preferred. Low correlation fails instead of inventing movement. |
-| Free asset search | Wikimedia Commons search is filtered through evaluateReusableMediaLicense. It allows Public Domain/CC0, CC BY, CC BY-SA and GFDL; excludes non-commercial, no-derivatives, unrecognized licences and CC assets without creator attribution. | Creator, licence, licence URL and source-page URL are retained in the Project Asset. Licence data is metadata supplied by the source; users should still check the source page and comply with attribution/share-alike obligations. |
-| Native JavaScript effect extensions | src/engine/effectPlugins.ts provides a validated in-app Canvas2D effect registration/render API. | This is Kinetix's JavaScript effect API. It is not an OpenFX loader and it cannot load After Effects .aex binaries. |
+| Audio transcription | POST /api/transcribe uses Gemini Interactions API word-level timestamp annotations and creates measured caption cues/SRT. | Requires a Gemini API key and network access. Video audio must first be extracted to a timeline audio clip. |
+| Still-image object removal | POST /api/ai-inpaint uses a selected still image and active layer mask with Gemini 3.1 Flash Image. | Still images only; generated pixels are not guaranteed to preserve all unmasked pixels exactly. |
+| Point-based optical motion tracking | Decodes video frames and searches a selected patch using normalized cross-correlation, measured confidence and keyframe baking. | Tracks a point/patch, not a person silhouette. |
+| Free asset search | Wikimedia Commons search filtered to reusable public-domain/CC licences, retaining creator/licence/source metadata. | Users must still check source-page attribution and share-alike obligations. |
+| Native JavaScript effect extensions | src/engine/effectPlugins.ts provides a validated in-app Canvas2D extension API. | Not an OpenFX loader and cannot load After Effects .aex binaries. |
 
-## Not implemented — do not mark these as Available
-
-### Sapphire / Continuum / Universe .aex and Element 3D binary compatibility
-
-There is no compatible browser-side loader for these After Effects plug-in binaries. They are compiled against Adobe's After Effects plug-in SDK/ABI and may depend on vendor runtimes, licensing, GPU APIs and host-specific services. OpenFX is a different plug-in interface; an OFX host does not make an .aex plug-in compatible. Element 3D is also a proprietary plug-in, not a generic interchange format.
-
-A future integration must use a vendor-supported SDK/licence or a supported interchange route (for example rendered media, image sequences, cameras/geometry formats where the vendor permits it). It must not attempt to load unknown native binaries inside the renderer process.
+## Architecture foundations added
 
 ### Native OpenFX host
 
-The current effect plug-in SDK is a JavaScript Canvas2D API. It does not implement the OpenFX C/C++ host suites, image-effect render actions, clip/image memory suites, parameter suites, threading, multi-resolution/tile support, GPU render suites or binary discovery/loading.
+The branch contains a versioned renderer-to-helper protocol contract in src/engine/nativeOfxProtocol.ts and a process/security/SDK architecture in native/ofx-host/ARCHITECTURE.md. It validates helper handshake metadata, API versions, pixel formats, shared-memory plane bounds, plug-in descriptors and explicit user trust. The control plane is JSONL over stdio; image planes use opaque shared-memory handles.
 
-A real OFX host requires a native C++ host process or isolated helper, versioned OpenFX headers/runtime, suite implementations, pixel format/colour management, plug-in crash isolation, explicit trust controls and a cross-platform packaging/signing strategy. This is a separate native subsystem, not a React component.
+The native C++ helper, dynamic library loading, OpenFX suite implementations and actual image-effect render actions are not shipped yet. This is not an operational OFX host and it does not load .ofx plug-ins today.
 
-### AI Rotobrush / person segmentation and text behind a moving person
+### AI person segmentation
 
-The current mask is a manually editable geometric layer mask. The optical tracker follows one selected point/patch. Neither produces a person matte.
+The branch includes an on-device MediaPipe Selfie Segmenter adapter in src/engine/personSegmentation.ts, GPU-first/CPU-fallback initialisation, strictly increasing video timestamps, confidence-to-alpha conversion, cancellation, decode timeout and sequential frame-to-matte streaming through a caller-owned sink.
 
-Person-aware rotoscoping needs an image/video segmentation model, frame-by-frame masks, temporal propagation, occlusion handling, edge refinement, confidence review and a mask sequence cache. Text-behind-person additionally needs that foreground matte composited in front of the text while keeping the background plate behind it. This pipeline is not implemented.
+The model and WASM runtime are fetched from pinned CDN/model paths on first use; inference runs locally after loading. The matte pipeline is not yet connected to a UI, persistent IndexedDB/Electron cache, main timeline compositor or export path. Optical-flow temporal propagation, manual matte painting, hair/edge refinement, occlusion review and scene-cut handling are still missing. The model targets prominent people and is not a general multi-person professional roto system.
 
-### Full GPU 3D renderer in the main timeline
+### GPU timeline render graph
 
-The main sequence renderer remains renderCompositionFrame in src/renderer/canvasRenderer.ts, which obtains a Canvas2D context and performs its current projection/compositing work on the CPU. The separate 3D workspace uses Three.js, but that does not mean the main timeline is a complete GPU 3D compositor.
+The branch contains a backend-neutral dependency graph compiler in src/renderer/gpuRenderGraph.ts. It validates resource producers, dependency order and cycles, calculates pass lifetimes and defines WebGPU → WebGL2 → Canvas2D backend selection. See docs/GPU_TIMELINE_RENDERER_ARCHITECTURE.md.
 
-A replacement must move timeline layer textures, camera projection, lights, PBR materials, shadows, masks/mattes, blend modes, effects, transitions and final output into a WebGL2/WebGPU render graph, with deterministic export parity and CPU/software fallback for unsupported hardware. It needs dedicated image/effect regression tests and reference-frame comparison before it can replace the existing renderer.
+The main sequence renderer remains renderCompositionFrame in src/renderer/canvasRenderer.ts. The graph compiler does not issue GPU commands. No WebGPU/WebGL2 render-pass executor, texture pool, GPU 3D camera/light pipeline or preview/export parity implementation has shipped. Canvas2D remains the active renderer.
 
-## Verification performed
+## Not implemented
 
-- Engine tests cover automatic keyframes, mask interpolation, measured-point baking and the media licence allow-list. New architecture tests cover OFX handshake/trust/shared-memory contracts, person matte alpha conversion and GPU graph dependency/lifetime planning.
-- CI runs TypeScript validation and production bundling.
-- The effect visual QA workflow renders the bundled effect catalog against licensed test footage on Ubuntu and Windows.
-- A passing build or visual-QA run does not certify vendor binary compatibility, temporal person segmentation or a GPU timeline renderer; those remain explicitly unimplemented above.
+| Requested system | Status |
+| --- | --- |
+| Sapphire / Continuum / Universe .aex and Element 3D binary compatibility | Not implemented. Vendor/Adobe proprietary ABI and licensing; OFX does not make .aex compatible. |
+| Production native OpenFX host | Architecture/protocol defined; native helper, binary loader, OFX suites and real effect rendering are not shipped. |
+| Production AI Rotobrush / person segmentation | Model adapter and sequential matte generation added; UI, persistent cache, temporal propagation, roto refinement and timeline/export integration missing. |
+| Text behind a moving person | Not implemented; requires a foreground matte compositing node in the main timeline. |
+| Generative video object removal | Not implemented; current inpainting is still-image only. |
+| Full GPU 3D timeline renderer | Graph compiler/architecture added; GPU execution, 3D camera/light passes and export parity not implemented. |
+
+## Verification
+
+- Existing engine tests continue to cover keyframes, masks, point tracking, transcription and media licensing.
+- New architecture tests cover OFX handshake/trust/shared-memory contracts, person matte alpha conversion and GPU graph dependency/lifetime planning.
+- CI runs tests, TypeScript validation and production bundling.
+- A passing build does not certify a native OFX host, finished Rotobrush or GPU timeline renderer.
