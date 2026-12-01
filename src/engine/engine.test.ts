@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
 import { resolveGeminiApiKey } from './aiConfig';
 import { evaluateReusableMediaLicense } from './mediaLicensing';
+import { groupGeminiWordAnnotations } from './transcription';
 import { applyCubeLutToCanvas, parseCubeLut, sampleCubeLut } from './lut';
 import {
   applyHslSecondaryToPixels,
@@ -107,6 +108,26 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   };
 }
 
+
+test('Gemini word annotations become measured readable subtitle cues', () => {
+  const cues = groupGeminiWordAnnotations([
+    { type: 'word_info', text: 'Hello', start_offset: '0.100s', end_offset: '0.350s', speaker: 'spk_1' },
+    { type: 'word_info', text: 'world.', start_offset: '0.400s', end_offset: '0.900s', speaker: 'spk_1' },
+    { type: 'text', text: 'not a timestamp annotation' },
+    { type: 'word_info', text: 'Next', start_offset: '2.000s', end_offset: '2.250s', speaker: 'spk_2' },
+    { type: 'word_info', text: 'sentence.', start_offset: '2.300s', end_offset: '2.800s', speaker: 'spk_2' },
+    { type: 'word_info', text: 'invalid', start_offset: 'NaN', end_offset: '3.000s' },
+  ], 'test_caption');
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].id, 'test_caption_0');
+  assert.equal(cues[0].start, 0.1);
+  assert.equal(cues[0].end, 0.9);
+  assert.equal(cues[0].text, 'Hello world.');
+  assert.equal(cues[0].speaker, 'spk_1');
+  assert.equal(cues[1].text, 'Next sentence.');
+  assert.equal(cues[1].speaker, 'spk_2');
+  assert.deepEqual(groupGeminiWordAnnotations([{ type: 'word_info', text: 'untimed' }]), []);
+});
 
 test('free media licence allow-list permits PD/CC BY/CC BY-SA/GFDL with attribution and rejects NC/ND/unknown licences', () => {
   const publicDomain = evaluateReusableMediaLicense({ licenseName: 'Public domain', creator: '' });
