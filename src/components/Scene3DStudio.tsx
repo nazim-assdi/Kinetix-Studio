@@ -1194,6 +1194,17 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setStatus('Loading ' + file.name + '...');
     const attachImportedModel = (root: THREE.Object3D, animationCount = 0, disposeUsd?: () => void) => {
       const name = file.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Imported Model';
+      const embeddedFieldStack = root.userData.kinetixFieldStack;
+      if (embeddedFieldStack) {
+        try {
+          const restored = parseFieldStackPreset(embeddedFieldStack);
+          fieldStackRef.current = restored;
+          setFieldStack(restored);
+          setActiveFieldId(restored.layers[0]?.id ?? '');
+        } catch {
+          setStatus('Imported model · embedded Field Stack metadata was invalid and ignored');
+        }
+      }
       markObject(root, 'model', name);
       if (disposeUsd) root.userData.kinetixUsdDispose = disposeUsd;
       root.traverse((node) => {
@@ -1324,6 +1335,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (!scene) return;
     setStatus('Building GLB scene...');
     setError('');
+    scene.userData.kinetixFieldStack = fieldStackRef.current;
     const exporter = new GLTFExporter();
     const animations = buildAnimationClips(scene);
     exporter.parse(scene, (result) => {
@@ -2068,6 +2080,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               <option value="attribute">Vertex / Particle / Volume Attribute</option>
             </select>
             <button type="button" onClick={applyFieldStackNow} className="rounded border border-[#547EA8] bg-[#1D4165] px-2.5 py-1.5 text-[10px] font-semibold text-[#E4F1FF] hover:bg-[#295781]">Apply Stack</button>
+            <button type="button" onClick={() => fieldStackInputRef.current?.click()} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Import Preset</button>
+            <button type="button" onClick={exportFieldStackPreset} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Export Preset</button>
+            <input ref={fieldStackInputRef} type="file" accept=".json,.kfield.json,application/json" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importFieldStackPreset(file); event.currentTarget.value = ''; }} />
             <button type="button" onClick={createParticleSystem} className="rounded border border-[#3C7968] bg-[#17372F] px-2.5 py-1.5 text-[10px] text-[#D2F2E6] hover:bg-[#205040]">Add Particle System</button>
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
             <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
