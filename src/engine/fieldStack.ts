@@ -436,3 +436,39 @@ export function applyFieldStackToVolume(
   }
   return changed;
 }
+
+export function stepVolumeSimulation(
+  volume: VolumeMaskGrid,
+  deltaSeconds: number,
+  options: { buoyancy?: number; decay?: number; diffusion?: number } = {}
+): void {
+  const [nx, ny, nz] = volume.dimensions;
+  const expected = nx * ny * nz;
+  if (volume.density.length !== expected) throw new Error('Volume simulation grid dimensions do not match its density buffer.');
+  const dt = Math.max(0, Math.min(0.05, Number.isFinite(deltaSeconds) ? deltaSeconds : 0));
+  if (dt <= 0) return;
+  const buoyancy = Math.max(0, options.buoyancy ?? 1.1);
+  const decay = Math.max(0, options.decay ?? 0.16);
+  const diffusion = clamp01(options.diffusion ?? 0.18);
+  const source = volume.density.slice();
+  const result = volume.density;
+  const decayFactor = Math.exp(-decay * dt);
+  const riseCells = buoyancy * dt / Math.max(0.001, volume.voxelSize[1]);
+  const riseOffset = Math.min(1, riseCells);
+  for (let z = 0; z < nz; z++) {
+    for (let y = 0; y < ny; y++) {
+      for (let x = 0; x < nx; x++) {
+        const index = (z * ny + y) * nx + x;
+        const belowY = Math.max(0, y - 1);
+        const below = source[(z * ny + belowY) * nx + x];
+        const left = source[(z * ny + y) * nx + Math.max(0, x - 1)];
+        const right = source[(z * ny + y) * nx + Math.min(nx - 1, x + 1)];
+        const back = source[(Math.max(0, z - 1) * ny + y) * nx + x];
+        const front = source[(Math.min(nz - 1, z + 1) * ny + y) * nx + x];
+        const lateral = (left + right + back + front) * 0.25;
+        const advected = source[index] * (1 - riseOffset) + below * riseOffset;
+        result[index] = clamp01((advected * (1 - diffusion) + lateral * diffusion) * decayFactor);
+      }
+    }
+  }
+}
