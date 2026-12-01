@@ -1,60 +1,63 @@
 # Media AI, Plug-in and GPU Capability Status
 
-This document separates working editor workflows, runnable architecture milestones and unimplemented compatibility claims.
+This document separates working editor workflows, verified native subsystems and capabilities that still require full timeline integration or vendor support.
 
-## Working in the editor
+## Working media features
 
 | Feature | Current state | Limits |
 | --- | --- | --- |
 | Speech-to-text | Gemini Interactions API word timestamps become editable caption cues and SRT. | Requires Gemini API key and network. |
 | Still-image object removal | Selected still + layer mask uses Gemini 3.1 Flash Image. | Still images only; generated pixels are not guaranteed pixel-identical outside the selection. |
 | Point optical tracking | Decoded video frame patch correlation with measured confidence and keyframe baking. | Tracks a patch, not a person silhouette. |
-| Free asset search | Wikimedia Commons search with public-domain/CC licence allow-list and attribution metadata. | Confirm source-page attribution and share-alike requirements. |
+| Free media | Wikimedia Commons reusable-licence filtering with attribution metadata. | Confirm source-page attribution and share-alike requirements. |
 
-## New runnable milestones
+## Native OpenFX host — working Filter RGBA8 render milestone
 
-### Native OpenFX discovery helper
+- A separate native C++ helper is built against the pinned AcademySoftwareFoundation OpenFX HostSupport SDK and Expat.
+- The Electron OFX dock lets the user choose a plug-in folder. The helper loads selected .ofx bundles and runs SDK-backed load/describe/context discovery.
+- The helper exposes host.handshake, plugin.scan, plugin.render and host.shutdown over newline-delimited JSON.
+- plugin.render currently creates a Filter-context instance, calls create-instance, clip-preferences, begin-render, ROI, render and end-render actions, and exchanges a real top-down RGBA8 frame through temporary files.
+- The OFX dock can render a test frame and show the native output.
+- CI builds the helper on Windows and Linux and runs the official OpenFX Invert test bundle. The smoke test checks every output pixel against the expected inverted RGBA8 values.
 
-- native/ofx-host/main.cpp is a native C++ helper process with a JSONL stdin/stdout protocol.
-- It links the pinned AcademySoftwareFoundation OpenFX HostSupport SDK and Expat.
-- The helper loads user-selected native .ofx bundles, runs the SDK-backed plug-in bootstrap/describe/describe-in-context discovery path, and returns identifiers, labels, versions and contexts.
-- Electron exposes a folder picker and launches the helper out of process. The Project dock has an OFX panel to scan and inspect discovered metadata.
-- Windows installer packaging builds and includes kinetix-ofx-host.exe; a cross-platform workflow builds and smoke-tests Linux and Windows variants.
+**Still missing:** connecting a selected OFX plugin to a timeline clip as a persistent effect, dynamic parameter editing/keyframes, a project-managed plug-in cache, full plug-in lifecycle across playback, export integration, float/half formats, multi-resolution/tiles/temporal access, GPU suites, crash recovery and production third-party certification. The native helper runs user-selected native code in a separate process; this is not a complete OS security sandbox. Rendering currently uses per-request temporary frame files, not the shared-memory transport contract.
 
-**Still missing:** newInstance is intentionally disabled. There is no Kinetix clip/image buffer adapter, effect instance lifecycle, parameter editing, instance.render path, crash recovery test suite or native OFX render integration into the timeline. The current milestone is a real native binary loader and discovery host, not a production effect renderer. Separate-process execution is not a complete security sandbox; loading a vendor bundle runs native code.
-
-### AI person matte in the timeline preview
+## AI person matte — preview, manual frame refinement and export cache hydration
 
 - MediaPipe Selfie Segmenter runs locally with GPU-first and CPU fallback.
-- The AI Matte dock panel accepts a selected normal-speed video clip, exposes confidence thresholds, shows frame progress and allows cancellation.
-- Per-frame 8-bit alpha masks and sequence metadata are persisted in IndexedDB; incomplete sequences are deleted on failure/cancellation.
-- Program Monitor loads a small window of matte frames around the playhead and applies foreground alpha after layer effects and masks. Full sequences are not retained in renderer RAM.
+- The AI Matte dock supports clip segmentation, confidence thresholds, progress/cancel, per-frame IndexedDB storage and clip metadata.
+- Confidence-edge temporal stabilisation blends only uncertain edge pixels with the previous frame. It does not motion-warp masks.
+- Manual Roto Brush provides per-frame Add/Erase strokes and brush size; edits persist to IndexedDB and increment the matte revision.
+- Program Monitor loads matte frames around the playhead, applies foreground alpha and invalidates its cache after edits.
+- Snapshot export and offline video export hydrate the requested matte frame from IndexedDB before each Canvas2D render. Missing frame data aborts the export with an explicit error rather than silently dropping the matte.
 
-**Still missing:** optical-flow temporal propagation, scene-cut handling, manual roto brush, edge/hair refinement, hole repair, multi-person/high-motion accuracy, export/cache integration and text-behind-person compositing. The selfie model is a coarse portrait/person mask, not a professional Rotobrush replacement.
+**Still missing:** optical-flow temporal propagation, scene-cut handling, manual stroke propagation between frames, hair/edge decontamination, hole repair, chatter reduction, accurate multi-person/fast-motion handling, reverse/speed-ramp support and professional Rotobrush quality. The model targets prominent people/portrait footage.
 
-### WebGPU render executor
+## GPU preview — partial live Program Monitor route
 
-- src/renderer/gpuRenderExecutor.ts creates a real WebGPU device and executes source upload, 2D transform, color adjustment, alpha-mask, alpha-over composite and crossfade transition passes.
-- It supports RGBA8 render targets and asynchronous GPU readback to ImageData.
-- Unsupported 3D camera/light nodes and unsupported formats fail with explicit errors.
+- src/renderer/gpuRenderGraph.ts validates GPU pass dependencies and resource lifetimes.
+- src/renderer/gpuRenderExecutor.ts executes WebGPU source upload, transform sampling, colour adjustment, alpha mask, alpha-over, crossfade and readback passes.
+- Program Monitor has an optional GPU toggle. The first live route uses WebGPU for a paused, single, unmodified still-image layer in the Active Camera view. It uploads the fitted/background-composited image, runs a GPU colour pass and reads the frame back for display.
+- Unsupported scenes (video playback, multiple layers, transforms, effects, masks, colour grades, 3D, selection/guides or other viewports) explicitly fall back to the Canvas2D renderer.
 
-**Still missing:** this executor is not connected to the main timeline renderer. No WebGL2 executor, GPU texture pool/aliasing, full 3D camera/light/shadow pipeline, full effect/transition parity, device-loss fallback, preview/export parity or reference-frame QA is shipped. The main editor continues to use Canvas2D.
+**Still missing:** full multi-layer timeline graph generation, GPU video decode/import, animated transforms, mask/effect/transition parity in the timeline, WebGL2 fallback, GPU texture pooling, device-loss recovery, 3D camera/light/shadow/material passes, async GPU playback scheduling and GPU export. Canvas2D remains the general renderer and export backend.
 
-## Not implemented / not compatible
+## Proprietary compatibility boundary
 
-| Request | Status |
+| Requested system | Status |
 | --- | --- |
-| Sapphire / Continuum / Universe .aex compatibility | Not implemented. .aex is the After Effects plug-in interface and is not an OpenFX binary. |
-| Element 3D binary compatibility | Not implemented. Requires vendor-authorised integration or supported interchange/rendered assets. |
-| Production native OFX effect rendering | Discovery/load/describe milestone only; instance and frame-buffer render path missing. |
-| Professional AI Rotobrush | Person matte generation and preview compositing partial; temporal propagation and matte refinement missing. |
-| Text behind moving person | Not implemented. Requires stable person mattes through the entire timeline and export. |
-| Generative video object removal | Not implemented; inpainting remains still-image only. |
-| Full GPU 3D timeline renderer | WebGPU 2D pass executor exists as a separate API; main sequence renderer and 3D pipeline remain Canvas2D. |
+| Sapphire / Continuum / Universe .aex binaries | Not compatible. After Effects .aex and OpenFX .ofx are different plug-in interfaces. |
+| Element 3D binary compatibility | Not implemented; requires a vendor-authorised integration or supported interchange. |
+| Production native OFX timeline effects | The Filter-context RGBA8 render action works, but persistent timeline effect integration and broader suite/format support remain. |
+| Professional AI Rotobrush | Person matte preview, per-frame brush refinement and export hydration work; temporal optical-flow refinement and professional edge quality remain. |
+| Text behind moving person | Not implemented as a dedicated foreground/text/background compositing workflow. |
+| Generative video object removal | Not implemented; current inpainting is still-image only. |
+| Full GPU 3D timeline renderer | Not implemented. Only a constrained single-still Program Monitor route uses the WebGPU executor; general timeline rendering remains Canvas2D. |
 
 ## Verification
 
-- CI tests, TypeScript validation and production bundle.
-- Native OFX helper build/smoke test on Windows and Linux.
-- Windows installer includes the helper only after its CMake build step succeeds.
-- Passing CI does not certify commercial third-party plug-in compatibility, professional roto quality or GPU timeline parity.
+- Standard CI: engine tests, TypeScript validation and production bundle.
+- Native OpenFX workflow: Windows/Linux CMake build, official test-plugin scan, Filter instance lifecycle and exact RGBA8 pixel output.
+- Visual QA: Windows/Linux real-footage and bundled-effect test stacks.
+- Windows installer workflow retries transient FFmpeg release-asset download failures before building the packaged application.
+- Passing CI does not certify every commercial OFX plug-in, production Rotobrush quality or full GPU timeline parity.
