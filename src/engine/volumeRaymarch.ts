@@ -335,7 +335,10 @@ export function updateSparseVolumeRaymarchVisual(visual: VolumeRaymarchVisual, g
     visual.texture.dispose();
     visual.texture = createSparseTexture(packed.data, packed.atlasDimensions);
     visual.mesh.material.uniforms.uVolume.value = visual.texture;
+    visual.data = packed.data;
   } else {
+    // Keep the exact backing array owned by Data3DTexture; replacing only the public
+    // reference would leave later updates writing into a detached Uint8Array.
     visual.data.set(packed.data);
     visual.texture.needsUpdate = true;
   }
@@ -343,12 +346,11 @@ export function updateSparseVolumeRaymarchVisual(visual: VolumeRaymarchVisual, g
     visual.pageTableTexture.dispose();
     visual.pageTableTexture = createSparseTexture(packed.pageData, packed.pageDimensions);
     visual.mesh.material.uniforms.uPageTable.value = visual.pageTableTexture;
+    visual.pageData = packed.pageData;
   } else {
     visual.pageData.set(packed.pageData);
     visual.pageTableTexture.needsUpdate = true;
   }
-  visual.data = packed.data;
-  visual.pageData = packed.pageData;
   visual.atlasDimensions = packed.atlasDimensions;
   visual.pageDimensions = packed.pageDimensions;
   const uniforms = visual.mesh.material.uniforms;
