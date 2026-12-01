@@ -554,7 +554,7 @@ export function stepMacApicParticleSimulation(
   for (let z = 1; z < nz; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
     const face = (z * ny + y) * nx + x;
     const front = pressure[indexOf(x, y, z, nx, ny)];
-    const back = pressure[indexOf(x - 1, y, z, nx, ny)];
+    const back = pressure[indexOf(x, y, z - 1, nx, ny)];
     accumW[face] -= dt * (front - back) / dz;
   }
 
