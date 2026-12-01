@@ -203,9 +203,10 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
     if (!first) result << ',';
     first = false;
     const auto& descriptor = plugin->getDescriptor();
+    const std::string grouping = descriptor.getPluginGrouping();
     result << "{\"identifier\":\"" << jsonEscape(plugin->getIdentifier())
            << "\",\"label\":\"" << jsonEscape(descriptor.getLabel())
-           << "\",\"vendor\":\"" << jsonEscape(descriptor.getPluginGrouping())
+           << "\",\"vendor\":\"" << jsonEscape(grouping.empty() ? "OpenFX effect" : grouping)
            << "\",\"version\":{\"major\":" << plugin->getVersionMajor()
            << ",\"minor\":" << plugin->getVersionMinor()
            << ",\"patch\":0},\"api\":\"OfxImageEffectPluginAPI\",\"apiVersion\":1,"
