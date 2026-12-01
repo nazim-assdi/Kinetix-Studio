@@ -23,6 +23,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Validate Cinema 4D bridge Python syntax
+        run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py
       - name: Run engine tests
         run: npm test
       - name: Type-check
