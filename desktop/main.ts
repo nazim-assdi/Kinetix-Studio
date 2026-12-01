@@ -233,6 +233,10 @@ type Cinema4DSceneImport = {
   vertexCount: number;
   pluginRuntime: string;
   loadedPlugins: Array<{ id: number; name: string }>;
+  sceneObjects: Array<{
+    name: string; kind: 'group' | 'light' | 'camera'; matrix: number[];
+    color?: [number, number, number]; intensity?: number; fov?: number; sourceType?: string;
+  }>;
   meshes: Array<{
     name: string;
     positions: number[];
@@ -318,10 +322,33 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
   if (scene.format !== 'kinetix-cinema4d-scene' || scene.version !== 1 || !Array.isArray(scene.meshes)) {
     throw new Error('Cinema 4D importer returned an unsupported scene format.');
   }
-  if (scene.meshes.length > 12000 || !Array.isArray(scene.fieldBakes) || scene.fieldBakes.length > 16) {
+  if (scene.meshes.length > 12000 || !Array.isArray(scene.fieldBakes) || scene.fieldBakes.length > 16 ||
+      (scene.sceneObjects !== undefined && (!Array.isArray(scene.sceneObjects) || scene.sceneObjects.length > 20000))) {
     throw new Error('Cinema 4D scene exceeds the Kinetix import safety limits.');
   }
   let totalVertices = 0;
+  const sceneObjects = (Array.isArray(scene.sceneObjects) ? scene.sceneObjects : []).map((entry, index) => {
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid Cinema 4D scene object at index ' + index + '.');
+    const object = entry as Record<string, unknown>;
+    if (!['group', 'light', 'camera'].includes(String(object.kind)) ||
+        !Array.isArray(object.matrix) || object.matrix.length !== 16 ||
+        object.matrix.some((item) => typeof item !== 'number' || !Number.isFinite(item))) {
+      throw new Error('Cinema 4D scene object ' + index + ' contains invalid type or transform data.');
+    }
+    const color = Array.isArray(object.color) && object.color.length === 3 &&
+      object.color.every((item) => typeof item === 'number' && Number.isFinite(item))
+      ? object.color as [number, number, number]
+      : undefined;
+    return {
+      name: typeof object.name === 'string' ? object.name.slice(0, 240) : 'Cinema 4D Object ' + (index + 1),
+      kind: object.kind as 'group' | 'light' | 'camera',
+      matrix: object.matrix as number[],
+      color,
+      intensity: typeof object.intensity === 'number' && Number.isFinite(object.intensity) ? Math.min(10000, Math.max(0, object.intensity)) : undefined,
+      fov: typeof object.fov === 'number' && Number.isFinite(object.fov) ? Math.min(150, Math.max(1, object.fov)) : undefined,
+      sourceType: typeof object.sourceType === 'string' ? object.sourceType.slice(0, 200) : undefined,
+    };
+  });
   const meshes = scene.meshes.map((entry, index) => {
     if (!entry || typeof entry !== 'object') throw new Error('Invalid Cinema 4D mesh at index ' + index + '.');
     const mesh = entry as Record<string, unknown>;
@@ -377,6 +404,7 @@ function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
       const plugin = item as Record<string, unknown>;
       return { id: Number(plugin.id) || 0, name: typeof plugin.name === 'string' ? plugin.name.slice(0, 160) : 'Cinema 4D Plugin' };
     }) : [],
+    sceneObjects: sceneObjects as Cinema4DSceneImport['sceneObjects'],
     meshes: meshes as Cinema4DSceneImport['meshes'],
     fieldBakes: scene.fieldBakes as Cinema4DSceneImport['fieldBakes'],
     warnings: Array.isArray(scene.warnings) ? scene.warnings.filter((item): item is string => typeof item === 'string').slice(0, 200) : [],
@@ -436,8 +464,8 @@ ipcMain.handle('kinetix:import-cinema4d-scene', async () => {
     }
     const parsed = JSON.parse(await readFile(outputPath, 'utf8')) as unknown;
     const scene = validateCinema4DScene(parsed);
-    if (scene.meshes.length === 0) {
-      throw new Error('Cinema 4D loaded the file, but no supported polygon geometry was evaluated. ' + scene.warnings.slice(0, 5).join(' '));
+    if (scene.meshes.length === 0 && scene.sceneObjects.length === 0) {
+      throw new Error('Cinema 4D loaded the file, but no supported scene objects were returned. ' + scene.warnings.slice(0, 5).join(' '));
     }
     return scene;
   } catch (error) {
