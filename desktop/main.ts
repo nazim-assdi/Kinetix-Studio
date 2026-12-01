@@ -479,6 +479,115 @@ ipcMain.handle('kinetix:import-cinema4d-scene', async () => {
   }
 });
 
+async function findOpenVdbPython(): Promise<string> {
+  const candidates = [
+    process.env.OPENVDB_PYTHON_PATH?.trim(),
+    process.platform === 'win32' ? 'python.exe' : 'python3',
+    'python',
+    'py',
+  ].filter((value): value is string => Boolean(value));
+  for (const candidate of [...new Set(candidates)]) {
+    try {
+      await execFileAsync(candidate, ['--version'], { timeout: 5000, windowsHide: true, maxBuffer: 256 * 1024 });
+      return candidate;
+    } catch { /* Try the next available Python runtime. */ }
+  }
+  throw new Error('Python 3 was not found. Install Python and a compatible OpenVDB Python module, or set OPENVDB_PYTHON_PATH.');
+}
+
+function openVdbBridgePath(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'openvdb', 'kinetix_openvdb_bridge.py')
+    : path.join(app.getAppPath(), 'integrations', 'openvdb', 'kinetix_openvdb_bridge.py');
+}
+
+async function runOpenVdbBridge(mode: 'import' | 'export', inputPath: string, outputPath: string): Promise<void> {
+  const python = await findOpenVdbPython();
+  const bridge = openVdbBridgePath();
+  await access(bridge);
+  try {
+    const result = await execFileAsync(python, [bridge, mode, inputPath, outputPath], {
+      timeout: 10 * 60 * 1000,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+      cwd: app.getAppPath(),
+    });
+    const outputInfo = await stat(outputPath);
+    if (!outputInfo.isFile() || outputInfo.size < 64 || outputInfo.size > 2 * 1024 * 1024 * 1024) {
+      throw new Error('OpenVDB bridge did not produce a valid output file. ' + String(result.stderr ?? '').slice(-4000));
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timed out|killed|ETIMEDOUT/i.test(message)) {
+      throw new Error('OpenVDB conversion exceeded the 10-minute safety timeout.');
+    }
+    if (/No module named|pyopenvdb.*unavailable/i.test(message)) {
+      throw new Error('OpenVDB Python is not installed in the selected Python runtime. Install a compatible pyopenvdb package and set OPENVDB_PYTHON_PATH to that Python executable.');
+    }
+    throw new Error('OpenVDB conversion failed: ' + message);
+  }
+}
+
+ipcMain.handle('kinetix:export-openvdb-cache', async (_event, value: unknown) => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const bytes = value instanceof ArrayBuffer
+    ? Buffer.from(value)
+    : ArrayBuffer.isView(value)
+      ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+      : null;
+  if (!bytes || bytes.byteLength < 16 || bytes.byteLength > 128 * 1024 * 1024 ||
+      bytes.subarray(0, 4).toString('ascii') !== 'KPYR') {
+    throw new Error('OpenVDB export requires a valid Kinetix .kpyro cache buffer (maximum 128 MB).');
+  }
+  const selection = await dialog.showSaveDialog(mainWindow, {
+    title: 'Export Pyro Volume as OpenVDB',
+    defaultPath: 'Kinetix-Pyro.vdb',
+    filters: [{ name: 'OpenVDB Volume', extensions: ['vdb'] }],
+  });
+  if (selection.canceled || !selection.filePath) return null;
+  const id = randomUUID();
+  const inputPath = path.join(app.getPath('temp'), 'kinetix-openvdb-' + id + '.kpyro');
+  const outputPath = path.join(app.getPath('temp'), 'kinetix-openvdb-' + id + '.vdb');
+  try {
+    await writeFile(inputPath, bytes);
+    await runOpenVdbBridge('export', inputPath, outputPath);
+    await writeFile(selection.filePath, await readFile(outputPath));
+    const info = await stat(selection.filePath);
+    return { fileName: path.basename(selection.filePath), size: info.size };
+  } finally {
+    await unlink(inputPath).catch(() => undefined);
+    await unlink(outputPath).catch(() => undefined);
+  }
+});
+
+ipcMain.handle('kinetix:import-openvdb-cache', async () => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: 'Import OpenVDB Volume',
+    properties: ['openFile'],
+    filters: [{ name: 'OpenVDB Volume', extensions: ['vdb'] }],
+  });
+  if (selection.canceled || !selection.filePaths[0]) return null;
+  const inputInfo = await stat(selection.filePaths[0]);
+  if (!inputInfo.isFile() || inputInfo.size < 64 || inputInfo.size > 2 * 1024 * 1024 * 1024) {
+    throw new Error('The selected VDB file is empty or exceeds the 2 GB import safety limit.');
+  }
+  const id = randomUUID();
+  const outputPath = path.join(app.getPath('temp'), 'kinetix-openvdb-' + id + '.kpyro');
+  try {
+    await runOpenVdbBridge('import', selection.filePaths[0], outputPath);
+    const cache = await readFile(outputPath);
+    if (cache.byteLength < 16 || cache.byteLength > 128 * 1024 * 1024 || cache.subarray(0, 4).toString('ascii') !== 'KPYR') {
+      throw new Error('OpenVDB conversion returned an invalid or oversized Kinetix cache.');
+    }
+    const copy = new Uint8Array(cache.byteLength);
+    copy.set(cache);
+    return { fileName: path.basename(selection.filePaths[0]), cache: copy.buffer };
+  } finally {
+    await unlink(outputPath).catch(() => undefined);
+  }
+});
+
 type OfxHelperReply = {
   id?: string;
   ok?: boolean;
