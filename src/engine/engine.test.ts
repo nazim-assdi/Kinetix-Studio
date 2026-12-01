@@ -77,8 +77,10 @@ import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createVectorMaskGraph, evaluateVectorMaskGraph, evaluateVectorMaskTile, parseVectorMaskGraph } from './vectorMasks';
 import { encodeSparsePyroCache, decodeSparsePyroCache } from './volumeCache';
+import { SparsePyroVolumeGrid, stepSparsePyroVolumeSimulation, copyDenseMaskToSparseGrid } from './volumeSparseGrid';
 import { SparsePyroVolumeGrid } from './volumeSparseGrid';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, encodePyroVolumeToRgba } from './volumePyro';
+import { createSparseVolumeRaymarchVisual, updateSparseVolumeRaymarchVisual, disposeVolumeRaymarchVisual } from './volumeRaymarch';
 import { createFlipParticleState, stepFlipParticleSimulation, stepMacApicParticleSimulation } from './volumeFlip';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake, sampleCinema4DFieldBake } from './fieldBake';
 import {
@@ -2134,4 +2136,87 @@ test('Staggered MAC pressure projection enforces solid domain face velocities', 
     assert.equal(w[y * nx + x], 0);
     assert.equal(w[(nz * ny + y) * nx + x], 0);
   }
+});
+
+
+test('Sparse Pyro live solver advances combustion, buoyancy and pressure only in allocated brick regions', () => {
+  const dense = createPyroVolumeGrid([24, 24, 24], 1.8);
+  // Remove the default starter source to make allocation and mask assertions deterministic.
+  dense.fuel.fill(0);
+  dense.temperature.fill(0);
+  dense.active.fill(0);
+  dense.density.fill(0);
+  dense.flame.fill(0);
+  const seed = (12 * 24 + 12) * 24 + 12;
+  dense.fuel[seed] = 0.95;
+  dense.temperature[seed] = 0.95;
+  dense.active[seed] = 1;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8, activationThreshold: 1e-6 });
+  const before = sparse.getStats();
+  const stepped = stepSparsePyroVolumeSimulation(sparse, 1 / 60, {
+    pressureIterations: 6, vorticity: 0.12, sourceRate: 0,
+  });
+  assert.ok(stepped.elapsed > 0);
+  assert.ok(stepped.getStats().brickCount >= before.brickCount);
+  assert.ok(stepped.getStats().activeVoxels > 0);
+  assert.ok(stepped.getVoxel('flame', 12, 12, 12) > 0);
+  const denseResult = stepped.toDense();
+  assert.ok(denseResult.density.some((value) => value > 0));
+  assert.ok(Array.from(denseResult.pressure).every(Number.isFinite));
+  assert.ok(Array.from(denseResult.velocityY).every(Number.isFinite));
+  assert.ok(denseResult.velocityY.some((value) => value > 0));
+});
+
+test('Sparse Pyro live solver preserves fully masked voxels and never visits empty distant regions', () => {
+  const dense = createPyroVolumeGrid([32, 32, 32], 2);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
+  const index = (16 * 32 + 16) * 32 + 16;
+  dense.density[index] = 0.4;
+  dense.temperature[index] = 0.95;
+  dense.fuel[index] = 0.7;
+  dense.flame[index] = 0.2;
+  dense.mask[index] = 1;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  const result = stepSparsePyroVolumeSimulation(sparse, 1 / 60, { maskInfluence: 1, pressureIterations: 4, vorticity: 0, sourceRate: 0 });
+  assert.equal(result.getVoxel('density', 16, 16, 16), 0.4);
+  assert.equal(result.getVoxel('temperature', 16, 16, 16), 0.95);
+  assert.equal(result.getVoxel('fuel', 16, 16, 16), 0.7);
+  assert.equal(result.getVoxel('flame', 16, 16, 16), 0.2);
+  assert.ok(result.getStats().brickCount < 32);
+  assert.equal(result.getVoxel('density', 0, 0, 0), 0);
+});
+
+test('Sparse Pyro volume masks copy into allocated simulation bricks without densifying the solver state', () => {
+  const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
+  dense.density[(8 * 16 + 8) * 16 + 8] = 0.5;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  const mask = new Float32Array(16 * 16 * 16);
+  mask[(8 * 16 + 8) * 16 + 8] = 1;
+  copyDenseMaskToSparseGrid(sparse, mask);
+  assert.equal(sparse.getVoxel('mask', 8, 8, 8), 1);
+  assert.equal(sparse.getStats().brickCount, 1);
+});
+
+test('Sparse-atlas raymarch renders allocated bricks and refreshes the same texture backing storage', () => {
+  const metadata = createPyroVolumeGrid([32, 32, 32], 2.4);
+  for (const channel of [metadata.density, metadata.temperature, metadata.fuel, metadata.flame, metadata.velocityX, metadata.velocityY, metadata.velocityZ, metadata.pressure, metadata.divergence, metadata.mask]) channel.fill(0);
+  metadata.active.fill(0);
+  const sparse = new SparsePyroVolumeGrid(metadata, { brickSize: 8 });
+  sparse.setVoxel('density', 12, 12, 12, 0.8);
+  sparse.setVoxel('temperature', 12, 12, 12, 0.7);
+  const visual = createSparseVolumeRaymarchVisual(sparse, 2.4);
+  assert.ok(visual.pageTableTexture);
+  assert.ok(visual.pageData);
+  assert.ok(visual.atlasDimensions);
+  assert.ok(visual.data.length < 32 * 32 * 32 * 4);
+  const textureData = visual.texture.image.data as Uint8Array;
+  sparse.setVoxel('density', 12, 12, 12, 0.25);
+  updateSparseVolumeRaymarchVisual(visual, sparse);
+  assert.equal(visual.texture.image.data, textureData);
+  assert.equal(visual.data, textureData);
+  assert.equal(visual.texture.needsUpdate, true);
+  disposeVolumeRaymarchVisual(visual);
 });
