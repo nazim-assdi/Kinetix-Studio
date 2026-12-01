@@ -208,7 +208,7 @@ function createRaymarchVisual(
       uFireEmission: { value: DEFAULT_VOLUME_SHADING.fireEmission },
       uAnisotropy: { value: DEFAULT_VOLUME_SHADING.anisotropy },
       uSparseMode: { value: sparse ? 1 : 0 },
-      uPageTable: { value: pageTableTexture },
+      uPageTable: { value: pageTableTexture ?? texture },
       uGridDimensions: { value: new THREE.Vector3(...dimensions) },
       uBrickDimensions: { value: new THREE.Vector3(...(packed?.pageDimensions ?? [1, 1, 1])) },
       uAtlasDimensions: { value: new THREE.Vector3(...(packed?.atlasDimensions ?? dimensions)) },
