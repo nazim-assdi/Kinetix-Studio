@@ -14,6 +14,8 @@ export interface PersonMatteSequenceRef {
   matteWidth: number;
   matteHeight: number;
   createdAt: string;
+  /** Incremented whenever a user paints or erases a matte frame. */
+  revision?: number;
 }
 
 interface StoredMatteFrame extends MatteFrame {
