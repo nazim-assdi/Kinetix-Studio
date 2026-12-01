@@ -96,7 +96,16 @@
       {
         "from": "integrations/cinema4d",
         "to": "cinema4d",
-        "filter": ["*.py"]
+        "filter": [
+          "*.py"
+        ]
+      },
+      {
+        "from": "integrations/openvdb",
+        "to": "openvdb",
+        "filter": [
+          "*.py"
+        ]
       }
     ],
     "win": {
