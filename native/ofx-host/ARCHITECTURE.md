@@ -1,44 +1,41 @@
-# Kinetix Native OpenFX Host — architecture contract
+# Kinetix Native OpenFX Host
 
-Status: **architecture and renderer-to-helper protocol defined; native helper and OFX suite implementation are not yet shipped.**
+Status: **native C++ helper and SDK-backed plug-in discovery/description are implemented. Effect instances and frame rendering are still disabled.**
 
-## Process boundary
+## Build and SDK
 
-The OFX host must be a separate native helper process, never a DLL loader inside the React renderer, Vite server or Electron main process. The desktop main process owns its lifecycle, applies a user-approved plug-in search path, records the binary hash, starts it with a restricted environment, and terminates/restarts it after a crash.
+- CMake builds kinetix-ofx-host.
+- OpenFX HostSupport is fetched at a pinned upstream commit and Expat is built statically at a pinned release.
+- The helper is a separate process. Electron sends newline-delimited JSON to stdin and reads replies from stdout; diagnostics use stderr.
+- The Windows installer builds and includes the helper. A GitHub Actions matrix builds and smoke-tests Windows and Linux.
 
-The control plane is newline-delimited JSON over stdin/stdout. Standard output is reserved for protocol messages; diagnostic logs go to stderr. Each request has a monotonic request id, deadline and cancellation state. The helper sends a versioned handshake before any scan or render request.
+## What the current host actually does
 
-Large pixel buffers must not travel as base64 JSON. The protocol uses helper-issued named shared-memory handles with explicit byte offset, byte length, width, height, row stride and pixel format. The helper validates every range before mapping it. The TypeScript contract is in `src/engine/nativeOfxProtocol.ts`.
+1. The user explicitly chooses one or more plug-in folders in the OFX dock panel.
+2. Electron starts the helper as a child process. It does not load plug-in DLLs in the Electron renderer or main process.
+3. The helper bootstraps OpenFX HostSupport suites, scans the selected folders, loads candidate OFX binaries, and runs the SDK plug-in load/describe/context-discovery path.
+4. It returns identifier, label, version, grouping, contexts and initial RGBA8 capability metadata.
+5. The helper exits after the scan. No plug-in instance is saved into the project.
 
-## OpenFX bootstrap sequence
+The official SDK provides host-side property, memory, image-effect, clip/parameter descriptor and message suite infrastructure used during discovery. The host newInstance factory currently returns null, so effect instances cannot be created and no render action is dispatched.
 
-1. Discover only user-approved `.ofx` bundles in supported platform locations. Do not scan arbitrary home folders or load a binary merely because it was found.
-2. Hash the candidate binary with SHA-256 and require explicit trust approval. Keep the trusted hash and plug-in identifier in the project/application trust store.
-3. Load the bundle with platform-specific native loader APIs inside the helper process. Resolve the OpenFX entry-point exports and reject malformed or unsupported binaries.
-4. Install a minimal host bootstrap and query the plug-in count and descriptors. Validate the returned API identifier/version and supported contexts before advertising the effect to the editor.
-5. Implement suites in layers: property suite; image-effect suite; parameter suite; memory suite; message suite; multithread suite; timeline/progress; then optional interact, GPU and vendor extensions.
-6. Create instances only after descriptors and clip preferences are accepted. Render requests pass shared-memory image planes and immutable parameter snapshots.
-7. Convert OFX output into Kinetix's internal linear-light premultiplied RGBA contract. Explicitly negotiate bit depth, colour space, pixel aspect ratio, render scale, ROI, tiles and temporal access.
-8. Destroy instances before unloading bundles. A helper crash invalidates its handles and output; the timeline falls back to the previous frame or bypasses the failed effect, never dereferences stale memory.
+## Next implementation milestone: CPU RGBA8 filter rendering
 
-## First supported milestone
+The next stage must supply a Kinetix frame-buffer adapter and implement:
+- Host instance factory and instance lifetime.
+- Clip instances that expose the correct source and destination image handles.
+- RGBA8 buffer bounds, row stride, pixel aspect, premultiplication and colour-space negotiation.
+- Parameter instance values and animation/time lookup.
+- Create-instance, clip-preferences, region-of-interest, begin-render, render, end-render and destroy-instance actions.
+- Shared-memory handle allocation with strict range validation and deterministic cleanup.
+- Sample plug-in rendering tests against known input/output frames.
 
-The first runnable milestone should be a metadata-only host that can launch, handshake, load a user-approved test bundle, enumerate plug-in IDs and report unsupported actions. It must not claim rendering support until the required suites and image-effect actions are implemented and validated with the official OpenFX test plug-ins.
+Only after CPU rendering passes on the official OpenFX test plug-ins should RGBA16F, tiles, temporal access and optional GPU render suites be added.
 
-The next milestone is a CPU RGBA8 filter host with a small suite subset and one sample effect. Then add RGBA16F/linear colour management, ROI/tiles, temporal actions, threading and platform packaging. GPU suites are a later capability and must be opt-in per plug-in.
+## Security
 
-## Security and compatibility boundaries
+Native plug-ins are arbitrary code. Process separation protects the editor from some crashes but is not a complete sandbox. The current UI requires the user to choose a plug-in folder and warns that scanning executes native code. Do not scan untrusted directories, and do not claim OS-level sandboxing. Before enabling effect rendering, add SHA-256 review, explicit per-binary approval, least-privilege process restrictions and crash recovery.
 
-- Native plug-ins are arbitrary code. Process isolation is a crash/security boundary, not a guarantee that an untrusted plug-in is safe. Require explicit trust, signed/hash-pinned binaries where possible, restricted filesystem/network access and a clear uninstall/revoke flow.
-- Do not load an OFX binary in the Electron renderer or reuse the JavaScript Canvas2D effect registry as if it were an OFX suite.
-- OpenFX `.ofx` and After Effects `.aex` are different binary interfaces. This host cannot make Sapphire, Continuum, Universe or Element 3D `.aex` binaries compatible.
-- Vendor SDKs, licences and GPU runtimes remain vendor-specific.
+## Compatibility boundary
 
-## Acceptance gates
-
-- Protocol handshake and request/reply validation tests pass.
-- Malformed image-plane descriptors and out-of-bounds shared-memory ranges are rejected.
-- Host can enumerate test plug-ins without crashing on an invalid bundle.
-- A CPU sample filter renders known RGBA test frames within tolerance.
-- Crash/restart, cancellation, unload order and missing-suite behavior are tested.
-- Windows installer bundles the native helper and SDK/runtime components with correct architecture; Linux/macOS are packaged independently.
+OpenFX is not the After Effects .aex ABI. Sapphire, Continuum, Universe and Element 3D binaries are not supported by this host. Use a vendor-authorised SDK/integration or supported interchange formats if available; do not try to load proprietary binaries through OpenFX.
