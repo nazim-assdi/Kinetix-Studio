@@ -38,11 +38,18 @@ file(GLOB_RECURSE OFX_HEADER_FILES "${OFX_HEADER_DIR}/*.h")
 set(expat_INCLUDE_DIR "${expat_SOURCE_DIR}/expat/lib")
 add_subdirectory("${openfx_SOURCE_DIR}/HostSupport" "${CMAKE_BINARY_DIR}/openfx-hostsupport")
 
-add_executable(kinetix-ofx-host main.cpp)
+add_executable(kinetix-ofx-host
+  main.cpp
+  render/renderFrameContext.cpp
+  render/hostDemoClipInstance.cpp
+  render/hostDemoEffectInstance.cpp
+  render/hostDemoParamInstance.cpp
+)
 target_include_directories(kinetix-ofx-host PRIVATE
   "${OFX_HEADER_DIR}"
   "${openfx_SOURCE_DIR}/HostSupport/include"
   "${expat_INCLUDE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/render"
 )
 target_link_libraries(kinetix-ofx-host PRIVATE OfxHost expat)
 if(WIN32)
