@@ -42,8 +42,10 @@ import {
   type FieldShape,
   type FieldStack,
   type ParticleSimulationState,
-  type VolumeMaskGrid,
 } from '../engine/fieldStack';
+import { createPyroVolumeGrid, stepPyroVolumeSimulation, type PyroVolumeGrid } from '../engine/volumePyro';
+import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, disposeVolumeRaymarchVisual, type VolumeRaymarchVisual } from '../engine/volumeRaymarch';
+import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
@@ -94,8 +96,8 @@ type ParticleSystemVisual = {
 };
 type VolumeSystemVisual = {
   group: THREE.Group;
-  instances: THREE.InstancedMesh;
-  grid: VolumeMaskGrid;
+  raymarch: VolumeRaymarchVisual;
+  grid: PyroVolumeGrid;
 };
 
 function updateParticleSystemVisual(system: ParticleSystemVisual): void {
@@ -115,41 +117,7 @@ function updateParticleSystemVisual(system: ParticleSystemVisual): void {
 }
 
 function updateVolumeSystemVisual(system: VolumeSystemVisual): void {
-  const { grid, instances } = system;
-  const [nx, ny, nz] = grid.dimensions;
-  const transform = new THREE.Object3D();
-  const color = new THREE.Color();
-  let index = 0;
-  for (let z = 0; z < nz; z++) {
-    for (let y = 0; y < ny; y++) {
-      for (let x = 0; x < nx; x++, index++) {
-        const density = THREE.MathUtils.clamp(grid.density[index], 0, 1);
-        const mask = THREE.MathUtils.clamp(grid.mask[index], 0, 1);
-        transform.position.set(
-          grid.origin[0] + x * grid.voxelSize[0],
-          grid.origin[1] + y * grid.voxelSize[1],
-          grid.origin[2] + z * grid.voxelSize[2]
-        );
-        const visibility = density > 0.012 ? Math.pow(density, 0.48) : 0.0001;
-        transform.scale.set(
-          grid.voxelSize[0] * 0.92 * visibility,
-          grid.voxelSize[1] * 0.92 * visibility,
-          grid.voxelSize[2] * 0.92 * visibility
-        );
-        transform.updateMatrix();
-        instances.setMatrixAt(index, transform.matrix);
-        color.setRGB(
-          0.18 + mask * 0.78,
-          (0.42 - mask * 0.29) * (0.4 + density * 0.8),
-          (0.72 - mask * 0.62) * (0.4 + density * 0.8)
-        );
-        instances.setColorAt(index, color);
-      }
-    }
-  }
-  instances.instanceMatrix.needsUpdate = true;
-  if (instances.instanceColor) instances.instanceColor.needsUpdate = true;
-  instances.computeBoundingSphere();
+  updateVolumeRaymarchVisual(system.raymarch, system.grid);
 }
 
 const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1.5, radius: 0.72, segments: 48 };
@@ -456,6 +424,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fieldStackInputRef = useRef<HTMLInputElement>(null);
+  const cinema4dBakeInputRef = useRef<HTMLInputElement>(null);
   const fontRef = useRef<Font | null>(null);
   const particleVisualsRef = useRef<ParticleSystemVisual[]>([]);
   const volumeVisualsRef = useRef<VolumeSystemVisual[]>([]);
@@ -793,9 +762,18 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             applyFieldStackToParticles(system.state, fieldStackRef.current, 'replace');
             updateParticleSystemVisual(system);
           }
-          volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => Boolean(system.group.parent));
+          volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => {
+            if (system.group.parent) return true;
+            disposeVolumeRaymarchVisual(system.raymarch);
+            return false;
+          });
           for (const system of volumeVisualsRef.current) {
-            stepVolumeSimulation(system.grid, frameDelta, { buoyancy: 1.1, diffusion: 0.18, decay: 0.14, maskInfluence: simulationMaskInfluenceRef.current });
+            stepPyroVolumeSimulation(system.grid, frameDelta, {
+              buoyancy: 2.2, weight: 0.35, cooling: 0.42, dissipation: 0.12,
+              burnRate: 2.8, heatYield: 1.6, sootYield: 0.32,
+              maskInfluence: simulationMaskInfluenceRef.current,
+              pressureIterations: 8, vorticity: 0.32,
+            });
             applyFieldStackToVolume(system.grid, fieldStackRef.current, 'replace');
             updateVolumeSystemVisual(system);
           }
@@ -841,6 +819,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       renderer?.__kinetixCleanup?.();
       simulationRunningRef.current = false;
       particleVisualsRef.current = [];
+      volumeVisualsRef.current.forEach((system) => disposeVolumeRaymarchVisual(system.raymarch));
       volumeVisualsRef.current = [];
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
@@ -1679,34 +1658,20 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const createVolumeSystem = () => {
     const scene = sceneRef.current;
     if (!scene) return;
-    const grid = createVolumeMaskGrid([13, 13, 13], 1.8);
-    const count = grid.density.length;
-    const instances = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1, 1, 1),
-      new THREE.MeshStandardMaterial({
-        color: '#ffffff',
-        vertexColors: true,
-        roughness: 0.86,
-        transparent: true,
-        opacity: 0.78,
-        depthWrite: false,
-      }),
-      count
-    );
-    instances.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    instances.frustumCulled = false;
+    const grid = createPyroVolumeGrid([24, 32, 24], 1.8);
+    const raymarch = createVolumeRaymarchVisual(grid, 1.8);
     const group = new THREE.Group();
-    markObject(group, 'group', 'Volume Grid · ' + grid.dimensions.join('×'));
+    markObject(group, 'group', 'Pyro Volume · ' + grid.dimensions.join('×'));
     group.userData.kinetixSimulationType = 'volume';
-    group.add(instances);
+    group.add(raymarch.mesh);
     scene.add(group);
-    const visual: VolumeSystemVisual = { group, instances, grid };
+    const visual: VolumeSystemVisual = { group, raymarch, grid };
     volumeVisualsRef.current.push(visual);
     updateVolumeSystemVisual(visual);
     selectObject(group);
     setFieldTarget('volume');
     setShowFieldStack(true);
-    setStatus('Created evolving voxel smoke volume · Field Stack writes per-voxel mask weights');
+    setStatus('Created smoke/fire volume · CPU fluid step with GPU ray-marched rendering');
   };
 
   const applyFieldStackNow = () => {
