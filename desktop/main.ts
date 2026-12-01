@@ -216,6 +216,128 @@ ipcMain.handle('kinetix:import-alembic', async () => {
   }
 });
 
+
+type OfxHelperReply = {
+  id?: string;
+  ok?: boolean;
+  result?: Record<string, unknown>;
+  error?: { code?: string; message?: string };
+};
+
+function sendOfxHelperRequest(
+  child: ReturnType<typeof spawn>,
+  request: { id: string; method: string; directories?: string[] }
+): Promise<OfxHelperReply> {
+  return new Promise((resolve, reject) => {
+    const stream = child.stdout;
+    if (!stream || !child.stdin) {
+      reject(new Error('The native OFX helper did not open its IPC streams.'));
+      return;
+    }
+    let buffer = '';
+    const cleanup = () => {
+      clearTimeout(timeout);
+      stream.off('data', onData);
+      child.off('error', onError);
+      child.off('close', onClose);
+    };
+    const onData = (chunk: Buffer | string) => {
+      buffer += String(chunk);
+      if (buffer.length > 2 * 1024 * 1024) {
+        cleanup();
+        reject(new Error('The native OFX helper response exceeded the 2 MB limit.'));
+        return;
+      }
+      let newline = buffer.indexOf('\n');
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf('\n');
+        if (!line) continue;
+        let reply: OfxHelperReply;
+        try { reply = JSON.parse(line) as OfxHelperReply; }
+        catch { continue; }
+        if (reply.id !== request.id) continue;
+        cleanup();
+        if (!reply.ok) reject(new Error(reply.error?.message ?? 'The native OFX helper rejected the request.'));
+        else resolve(reply);
+        return;
+      }
+    };
+    const onError = (error: Error) => { cleanup(); reject(error); };
+    const onClose = (code: number | null) => {
+      cleanup();
+      reject(new Error('The native OFX helper exited before replying (code ' + String(code) + ').'));
+    };
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error('The native OFX helper did not respond within 20 seconds.'));
+    }, 20_000);
+    stream.on('data', onData);
+    child.once('error', onError);
+    child.once('close', onClose);
+    try {
+      child.stdin.write(JSON.stringify(request) + '\n');
+    } catch (error) {
+      cleanup();
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}
+
+ipcMain.handle('kinetix:scan-ofx-plugins', async () => {
+  const selected = await dialog.showOpenDialog({
+    title: 'Choose an OpenFX plug-in folder',
+    properties: ['openDirectory', 'multiSelections'],
+  });
+  if (selected.canceled || selected.filePaths.length === 0) {
+    return { cancelled: true, plugins: [], warning: '' };
+  }
+
+  const helperName = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
+  const helperPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'ofx', helperName)
+    : path.resolve(process.cwd(), 'native', 'ofx-host', 'build', 'bin', helperName);
+  try {
+    await access(helperPath);
+  } catch {
+    throw new Error('The native OpenFX helper is not installed. Build the Kinetix OFX Host component first.');
+  }
+
+  // Loading an OFX bundle executes native vendor code. The user explicitly
+  // selected this directory; it is still run in a separate helper process.
+  const child = spawn(helperPath, [], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr?.on('data', (chunk: Buffer | string) => {
+    stderr = (stderr + String(chunk)).slice(-8_000);
+  });
+  try {
+    const handshake = await sendOfxHelperRequest(child, { id: 'handshake', method: 'host.handshake' });
+    const scan = await sendOfxHelperRequest(child, {
+      id: 'scan',
+      method: 'plugin.scan',
+      directories: selected.filePaths,
+    });
+    const payload = scan.result ?? {};
+    const plugins = Array.isArray(payload.plugins) ? payload.plugins : [];
+    return {
+      cancelled: false,
+      host: String(payload.host ?? 'Kinetix OFX Host'),
+      helperReady: Boolean(handshake.result),
+      discoveryOnly: payload.discoveryOnly !== false,
+      plugins,
+      warning: 'OFX bundles are native code. Only scan folders from vendors you trust. Plug-in discovery and describe actions work; effect instance rendering is not yet enabled.',
+      diagnostics: stderr,
+    };
+  } finally {
+    try { await sendOfxHelperRequest(child, { id: 'shutdown', method: 'host.shutdown' }); } catch { /* Helper may already have exited. */ }
+    child.kill();
+  }
+});
+
 ipcMain.handle('kinetix:get-gemini-key', async () => {
   if (process.env.GEMINI_API_KEY?.trim()) return process.env.GEMINI_API_KEY.trim();
   if (!safeStorage.isEncryptionAvailable()) return null;
