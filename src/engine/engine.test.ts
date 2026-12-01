@@ -78,7 +78,6 @@ import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip
 import { createVectorMaskGraph, evaluateVectorMaskGraph, evaluateVectorMaskTile, parseVectorMaskGraph } from './vectorMasks';
 import { encodeSparsePyroCache, decodeSparsePyroCache } from './volumeCache';
 import { SparsePyroVolumeGrid, stepSparsePyroVolumeSimulation, copyDenseMaskToSparseGrid } from './volumeSparseGrid';
-import { SparsePyroVolumeGrid } from './volumeSparseGrid';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, encodePyroVolumeToRgba } from './volumePyro';
 import { createSparseVolumeRaymarchVisual, updateSparseVolumeRaymarchVisual, disposeVolumeRaymarchVisual } from './volumeRaymarch';
 import { createFlipParticleState, stepFlipParticleSimulation, stepMacApicParticleSimulation } from './volumeFlip';
@@ -2235,4 +2234,19 @@ test('Sparse Pyro keeps the default source emitter alive when a cache contains n
   assert.ok(stepped.getVoxel('fuel', 12, 0, 12) > 0);
   assert.ok(stepped.getVoxel('temperature', 12, 0, 12) > 0);
   assert.ok(stepped.getStats().brickCount > 0);
+});
+
+
+test('Sparse mask updates can allocate a previously empty brick far from existing smoke', () => {
+  const dense = createPyroVolumeGrid([32, 32, 32], 2);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
+  dense.density[0] = 0.5;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  const mask = new Float32Array(32 * 32 * 32);
+  const farIndex = (24 * 32 + 24) * 32 + 24;
+  mask[farIndex] = 1;
+  copyDenseMaskToSparseGrid(sparse, mask);
+  assert.equal(sparse.getVoxel('mask', 24, 24, 24), 1);
+  assert.ok(sparse.getStats().brickCount > 1);
 });
