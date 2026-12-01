@@ -233,6 +233,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
   MyHost::gRenderFrameContext.pixelAspect = pixelAspect;
   MyHost::gRenderFrameContext.inputRgbaTopDown = std::move(inputBytes);
 
+  KinetixOfxHost host;
   std::cerr << "[OFX render] Host initialized\\n";
   auto* globalCache = OFX::Host::PluginCache::getPluginCache();
   globalCache->setCacheVersion("KinetixOFXHost-0.2");
