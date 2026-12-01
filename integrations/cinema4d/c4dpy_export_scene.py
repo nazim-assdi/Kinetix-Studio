@@ -404,10 +404,49 @@ def _export(source_path, output_path):
                 pass
 
 
+def _probe_runtime():
+    """Exercise headless startup, native plugin discovery and polygon evaluation."""
+    document = c4d.documents.BaseDocument()
+    cube = c4d.BaseObject(c4d.Ocube)
+    cube.SetName("Kinetix c4dpy QA Cube")
+    document.InsertObject(cube)
+    settings = c4d.BaseContainer()
+    try:
+        settings[c4d.MDATA_CURRENTSTATETOOBJECT_BUILDFLAGS] = c4d.BUILDFLAGS_EXPORTONLY
+        evaluated = c4d.utils.SendModelingCommand(
+            command=c4d.MCOMMAND_CURRENTSTATETOOBJECT,
+            list=[cube],
+            mode=c4d.MODELINGCOMMANDMODE_ALL,
+            bc=settings,
+            doc=document,
+            flags=c4d.MODELINGCOMMANDFLAGS_NONE
+        )
+        if not evaluated or not evaluated[0].CheckType(c4d.Opolygon):
+            raise RuntimeError("Headless Current State to Object did not produce polygon geometry.")
+        polygon_count = int(evaluated[0].GetPolygonCount())
+        if polygon_count < 1:
+            raise RuntimeError("The test cube contains no polygons after evaluation.")
+        return {
+            "ok": True,
+            "hostVersion": int(c4d.GetC4DVersion()),
+            "pluginCount": len(_plugin_inventory()),
+            "testPolygonCount": polygon_count,
+            "pluginNames": [item["name"] for item in _plugin_inventory()[:128]],
+        }
+    finally:
+        try:
+            c4d.documents.KillDocument(document)
+        except Exception:
+            pass
+
+
 if __name__ == "__main__":
     try:
+        if len(sys.argv) == 2 and sys.argv[-1] == "--probe":
+            print("KINETIX_C4D_PROBE:" + json.dumps(_probe_runtime(), separators=(",", ":")))
+            sys.exit(0)
         if len(sys.argv) < 3:
-            raise RuntimeError("Usage: c4dpy_export_scene.py input.c4d output.k4dscene.json")
+            raise RuntimeError("Usage: c4dpy_export_scene.py input.c4d output.k4dscene.json | --probe")
         source_path = os.path.abspath(sys.argv[-2])
         output_path = os.path.abspath(sys.argv[-1])
         if not os.path.isfile(source_path):
