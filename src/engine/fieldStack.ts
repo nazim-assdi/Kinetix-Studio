@@ -193,7 +193,7 @@ export function createFieldLayer(shape: FieldShape = 'sphere', index = 0): Field
     enabled: true,
     shape,
     blend: 'replace',
-    falloff: 'smooth',
+    falloff: shape === 'attribute' ? 'linear' : 'smooth',
     position: [0, 0, 0],
     rotation: [0, 0, 0],
     scale: [1, 1, 1],
