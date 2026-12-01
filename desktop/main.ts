@@ -227,7 +227,7 @@ type OfxHelperReply = {
 
 function sendOfxHelperRequest(
   child: ReturnType<typeof spawn>,
-  request: { id: string; method: string; directories?: string[] }
+  request: { id: string; method: string; directories?: string[]; [key: string]: unknown }
 ): Promise<OfxHelperReply> {
   return new Promise((resolve, reject) => {
     const stream = child.stdout;
