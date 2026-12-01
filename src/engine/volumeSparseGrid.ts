@@ -400,3 +400,16 @@ export function stepSparsePyroVolumeSimulation(
   }
   return current;
 }
+
+
+/** Copies a dense field-mask result only into currently allocated sparse bricks and their halo. */
+export function copyDenseMaskToSparseGrid(grid: SparsePyroVolumeGrid, denseMask: Float32Array): void {
+  const [nx, ny, nz] = grid.dimensions;
+  if (denseMask.length !== nx * ny * nz) throw new Error('Dense mask dimensions do not match the sparse Pyro grid.');
+  const candidates = sparseCandidateBricks(grid);
+  forEachSparseCandidate(grid, candidates, (x, y, z) => {
+    const value = denseMask[sparseIndex(x, y, z, nx, ny)];
+    if (!Number.isFinite(value)) throw new Error('Dense mask contains non-finite values.');
+    grid.setVoxel('mask', x, y, z, sparseClamp01(value));
+  });
+}
