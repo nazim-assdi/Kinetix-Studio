@@ -95,9 +95,9 @@ function evaluateNode(node: VectorMaskNode, x: number, y: number): number {
     let edgeDistance = Infinity;
     for (let i = 0; i < worldPoints.length; i++) {
       const a = worldPoints[i], b = worldPoints[(i + 1) % worldPoints.length];
-      edgeDistance = Math.min(edgeDistance, segmentDistance(x, y, a[0], a[1], b[0], b[1]));
+      edgeDistance = Math.min(edgeDistance, segmentDistance(px, py, a[0], a[1], b[0], b[1]));
     }
-    const signed = polygonContains(x, y, worldPoints) ? -edgeDistance : edgeDistance;
+    const signed = polygonContains(px, py, worldPoints) ? -edgeDistance : edgeDistance;
     return clamp01(1 - smoothstep(-node.feather, Math.max(1e-5, node.feather), signed));
   }
   if (node.primitive === 'stroke') {
@@ -185,14 +185,17 @@ export function parseVectorMaskGraph(input: unknown): VectorMaskGraph {
       if (!Array.isArray(node.points) || node.points.length > 8192) throw new Error('Vector mask path point list is invalid.');
       return node.points.map((point) => vector2(point, 'path point'));
     })();
-    return {
+    const normalized: VectorMaskNode = {
       id: node.id, name: node.name.slice(0, 120), enabled: node.enabled !== false,
       primitive, operation, center: vector2(node.center, 'center'), size: vector2(node.size, 'size'),
       rotation: finite(node.rotation, 0), feather: Math.max(0, Math.min(0.25, finite(node.feather, 0.005))),
-      strength: clamp01(finite(node.strength, 1)), strokeWidth: Math.max(0.0001, Math.min(1, finite(node.strokeWidth, 0.025))),
-      points, noiseScale: Math.max(0.01, Math.min(256, finite(node.noiseScale, 8))),
-      noiseSeed: Math.trunc(finite(node.noiseSeed, 13)),
+      strength: clamp01(finite(node.strength, 1)),
     };
+    if (points !== undefined) normalized.points = points;
+    if (node.strokeWidth !== undefined) normalized.strokeWidth = Math.max(0.0001, Math.min(1, finite(node.strokeWidth, 0.025)));
+    if (node.noiseScale !== undefined) normalized.noiseScale = Math.max(0.01, Math.min(256, finite(node.noiseScale, 8)));
+    if (node.noiseSeed !== undefined) normalized.noiseSeed = Math.trunc(finite(node.noiseSeed, 13));
+    return normalized;
   });
   const selectedNodeId = typeof root.selectedNodeId === 'string' && nodes.some((node) => node.id === root.selectedNodeId)
     ? root.selectedNodeId
