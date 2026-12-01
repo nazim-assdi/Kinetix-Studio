@@ -131,6 +131,47 @@ function updateVolumeSystemVisual(system: VolumeSystemVisual): void {
   else if (!system.gpu) updateVolumeRaymarchVisual(system.raymarch, system.grid);
 }
 
+
+function createSparsePyroProxy(sparse: SparsePyroVolumeGrid): PyroVolumeGrid {
+  const [nx, ny, nz] = sparse.dimensions;
+  const count = nx * ny * nz;
+  const proxy = {
+    dimensions: [...sparse.dimensions] as [number, number, number],
+    origin: [...sparse.origin] as [number, number, number],
+    voxelSize: [...sparse.voxelSize] as [number, number, number],
+    density: new Float32Array(count),
+    // Scalar/velocity fields are kept only in brick storage while sparse CPU mode is active.
+    temperature: new Float32Array(0),
+    fuel: new Float32Array(0),
+    flame: new Float32Array(0),
+    velocityX: new Float32Array(0),
+    velocityY: new Float32Array(0),
+    velocityZ: new Float32Array(0),
+    pressure: new Float32Array(0),
+    divergence: new Float32Array(0),
+    active: new Uint8Array(0),
+    mask: new Float32Array(count),
+    elapsed: sparse.elapsed,
+  } as PyroVolumeGrid;
+  syncSparsePyroProxy(sparse, proxy);
+  return proxy;
+}
+
+function syncSparsePyroProxy(sparse: SparsePyroVolumeGrid, proxy: PyroVolumeGrid): void {
+  const [nx, ny, nz] = sparse.dimensions;
+  if (proxy.density.length !== nx * ny * nz || proxy.mask.length !== nx * ny * nz) {
+    throw new Error('Sparse Pyro metadata proxy dimensions do not match the active brick grid.');
+  }
+  proxy.density.fill(0);
+  proxy.mask.fill(0);
+  sparse.forEachActiveVoxel((x, y, z, values) => {
+    const index = (z * ny + y) * nx + x;
+    proxy.density[index] = values.density;
+    proxy.mask[index] = values.mask;
+  });
+  proxy.elapsed = sparse.elapsed;
+}
+
 function activateSparseCpuVolume(system: VolumeSystemVisual, shading: VolumeShadingOptions): void {
   if (system.sparseGrid) return;
   const extent = Math.max(
@@ -140,12 +181,14 @@ function activateSparseCpuVolume(system: VolumeSystemVisual, shading: VolumeShad
     0.1
   );
   const sparse = SparsePyroVolumeGrid.fromDense(system.grid, { brickSize: 8, activationThreshold: 1e-5 });
+  const proxy = createSparsePyroProxy(sparse);
   const raymarch = createSparseVolumeRaymarchVisual(sparse, extent);
   setVolumeRaymarchShading(raymarch, shading);
   system.group.remove(system.raymarch.mesh);
   disposeVolumeRaymarchVisual(system.raymarch);
   system.raymarch = raymarch;
   system.sparseGrid = sparse;
+  system.grid = proxy;
   system.group.add(raymarch.mesh);
   system.gpu?.dispose();
   system.gpu = null;
@@ -912,6 +955,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           }
           for (const system of volumeVisualsRef.current) {
             if (system.gpuFailed) continue;
+            if (system.solver === 'eulerian' && system.sparseGrid) syncSparsePyroProxy(system.sparseGrid, system.grid);
             applyFieldStackToVolume(system.grid, fieldStackRef.current, 'replace');
             if (system.solver === 'eulerian' && system.sparseGrid) {
               copyDenseMaskToSparseGrid(system.sparseGrid, system.grid.mask);
@@ -1825,6 +1869,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       system.sparseGrid = system.solver === 'eulerian' && !isVolumeGpuComputeAvailable()
         ? SparsePyroVolumeGrid.fromDense(restored, { brickSize: 8, activationThreshold: 1e-5 })
         : null;
+      if (system.sparseGrid) system.grid = createSparsePyroProxy(system.sparseGrid);
       if (system.solver === 'flip') {
         system.flip = createFlipParticleState(restored, flipParticleCapacityRef.current, flipRatioRef.current);
       }
@@ -1889,7 +1934,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setError('');
     try {
       if (system.gpu) await system.gpu.syncToCpuGrid();
-      const bytes = encodeSparsePyroCache(system.grid);
+      const bytes = encodeSparsePyroCache(system.sparseGrid ? system.sparseGrid.toDense() : system.grid);
       const result = await exporter(bytes);
       if (!result) {
         setStatus('OpenVDB export cancelled');
@@ -2319,11 +2364,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const createVolumeSystem = () => {
     const scene = sceneRef.current;
     if (!scene) return;
-    const grid = createPyroVolumeGrid([24, 32, 24], 1.8);
+    let grid = createPyroVolumeGrid([24, 32, 24], 1.8);
     const solver = pyroSolverRef.current;
     const sparseGrid = solver === 'eulerian' && !isVolumeGpuComputeAvailable()
       ? SparsePyroVolumeGrid.fromDense(grid, { brickSize: 8, activationThreshold: 1e-5 })
       : null;
+    if (sparseGrid) grid = createSparsePyroProxy(sparseGrid);
     const raymarch = sparseGrid
       ? createSparseVolumeRaymarchVisual(sparseGrid, 1.8)
       : createVolumeRaymarchVisual(grid, 1.8);
