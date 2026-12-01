@@ -1831,6 +1831,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const selectedMesh = inspector?.kind === 'mesh' || inspector?.kind === 'model';
   const selectedPrimitive = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
   const isLight = inspector?.kind === 'light';
+  const activeField = fieldStack.layers.find((layer) => layer.id === activeFieldId) ?? fieldStack.layers[0] ?? null;
 
   if (!isOpen) return null;
 
