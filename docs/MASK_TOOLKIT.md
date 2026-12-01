@@ -1,50 +1,51 @@
-# Kinetix Studio Mask Toolkit
-
-This branch expands the existing 2D layer-mask system and exposes the existing mesh-vertex masking workflow more clearly.
+# Kinetix Studio Mask and Field Toolkit
 
 ## 2D timeline / Program Monitor masks
 
 - Rectangle, rounded rectangle and ellipse masks.
-- Interactive freehand pen/polygon, lasso and brush strokes, including additive multi-stroke paths that render and export together.
-- Curve and straight-line split masks. The curve/line defines a boundary and selects one side.
-- Feather and opacity controls, inverse mode, editable mask path geometry and brush size.
-- Procedural raster approximations: cavity-like contrast, curvature/edge response, AO-like dark-region response, normal/slope-like vertical response, noise, source alpha, smart dirt/rust, linear and radial fields.
-- Mask operations: invert, blur/smooth, sharpen, grow, shrink and clear.
-- The same freehand, brush, curve and line geometry is available to the still-image AI inpaint selection.
+- Interactive freehand pen/polygon, lasso and brush strokes, including additive multi-stroke paths.
+- Curve and straight-line split masks, feather/opacity, inverse mode and editable path geometry.
+- Resolution-independent Vector Mask Graph nodes: rectangle, rounded rectangle, ellipse, polygon, vector stroke, linear/radial fields and deterministic noise. Nodes support replace, union, subtract, intersect, add and multiply operations, per-node strength, rotation, scale and feather.
+- The vector graph is the source representation; the compositor samples it at final output resolution. Image-derived cavity, curvature, AO-like luminance, normal/slope and alpha maps remain raster/source-image analyses because their values come from image pixels.
+- Raster morphology and image-derived masks: blur/smooth, sharpen, grow/shrink, smart dirt/rust, source alpha and deterministic noise.
+- The same freehand and split-mask geometry is available to still-image AI inpaint selection.
 
 ## 3D mesh masks (Scene 3D Studio)
 
-The Scene 3D Studio mesh workflow stores per-vertex `kinetixMask` weights:
-
-- Brush/pen, blur brush, smudge brush, rectangle, pen polygon, lasso, ellipse, curve split, line half-plane and polygon-group/face-set selection.
-- Backface filtering for brush and projected shape selections.
-- Geometry generators: cavity/curvature, BVH hemisphere-ray ambient occlusion, topology/valence, normal/slope, deterministic noise, vertex attributes and spherical/radial or linear fields.
+- Brush/pen, blur brush, smudge, rectangle, pen polygon, lasso, ellipse, curve split, line half-plane and polygon-group/face-set selection.
+- Backface filtering, BVH hemisphere-ray AO, topology/valence, normal/slope, deterministic noise and source attributes.
 - UV bitmap import and vertex-color Color-ID selection.
-- Black/white mask (clear/fill), invert, blur, sharpen, grow and shrink.
-- Mesh masks are previewed on the model and are consumed by the sculpt workflow to protect masked vertices.
+- Black/white mask, invert, blur, sharpen, grow and shrink.
+- Mesh masks are per-vertex weights previewed on the model and consumed by the sculpt workflow.
 
-## Layered Field Stack and simulation masks
+## Cinema 4D Field Stack bridge
 
-The Field Stack is a native Kinetix evaluator with a Cinema 4D-style ordered layer workflow:
+Kinetix stores its editable field graph in .kfield.json. The optional integrations/cinema4d scripts run inside Cinema 4D Script Manager:
 
-- Field primitives: sphere, linear, box, cylinder, cone, capsule, torus, noise and source-attribute maps.
-- Editable field transforms, strength, offset, contrast, falloff, noise scale, and ordered Replace/Add/Subtract/Multiply/Maximum/Minimum blending.
-- Attribute sampling supports mesh normal/color/UV data, particle age/lifetime/speed, and volume density/normalized voxel coordinates.
-- Apply the same stack to selected mesh vertices, live particle attributes, or a 3D voxel volume mask.
-- Import/export validated `.kfield.json` Field Stack presets. The active stack is also embedded as GLB scene metadata and restored when a compatible GLB is reopened.
-- Particle systems have seeded emission, age/lifetime recycling, gravity, turbulence and mask-driven velocity damping.
-- Volume grids carry density and mask buffers and run a buoyant/diffusive/decaying voxel smoke preview; mask weights protect voxels from density evolution, and Field Stack can recompute those weights while it evolves.
-- Simulation controls can pause/resume both particle and voxel systems. Red-tinted preview indicates higher mask weight. Deleting a system cleans up its simulation buffers and scene objects.
+- kinetix_import_field_stack.py creates native Cinema 4D Field objects and a native FieldList/Plain Effector for supported Kinetix primitives (sphere, linear, box, cylinder, cone, capsule and torus, when the installed C4D version exposes those object IDs). Blend modes map to the closest native Field Layer modes.
+- kinetix_field_bake_bridge.py samples a selected C4D object's native FieldList with FieldList.SampleListSimple and exports .kfield-bake.json. Because sampling is done by the C4D host, installed third-party Field Layer plug-ins can contribute their evaluated output; Kinetix receives the baked field values, not their executable plug-in code.
+- Kinetix's Field Stack panel imports that bake to mesh vertex weights or volume mask voxels using trilinear sampling.
 
-## Important scope notes
+This is a host-side interoperability bridge, not a standalone .c4d parser. A .c4d document must be opened in Cinema 4D and the bridge script executed there. Unsupported native field-layer remappers/groups are transferred by baking their evaluated output. Plugin binaries remain loaded and executed by Cinema 4D; they are not loaded into Kinetix's process.
 
-- 2D procedural generators operate on raster pixels (luminance, alpha, gradients or deterministic fields). They are image-based effects, not mesh topology or geometry bakes.
-- 3D ambient occlusion now uses BVH hemisphere visibility samples. It is a sampled screen-independent geometric AO mask; sample count and ray distance trade quality for compute time, and convex surfaces can correctly return little occlusion.
-- Polygon groups/face sets use mesh geometry group metadata. Color-ID needs imported/baked vertex colors. Bitmap masks need UV coordinates.
-- The volume system is a native CPU voxel-grid smoke/density simulation with mask attributes, not a full Houdini/EmberGen pyro solver, FLIP fluid solver, or GPU ray-marched volume renderer.
-- The Field Stack is a Kinetix-native, Cinema 4D-style layered field evaluator with JSON preset persistence; it does not load or save proprietary `.c4d` Field Layer assets or Cinema 4D plugin binaries.
-- The mask engine is native Kinetix functionality and does not imply compatibility with proprietary third-party mask formats or plug-ins.
+## Field Stack, particles and pyro volume
+
+- Kinetix Field Stack primitives, transforms, strength, offset, contrast, falloff, source attributes and ordered replace/add/subtract/multiply/min/max blending.
+- Particle fields drive age/lifetime/speed attributes and mask-dependent velocity influence.
+- Volume fields write voxel mask weights used by the smoke/fire solver.
+- The volume solver uses CPU Eulerian grid buffers for density, temperature, fuel, flame, velocity, pressure and divergence. It performs semi-Lagrangian backtracing, fuel ignition/soot production, buoyancy, cooling/dissipation and iterative pressure projection. Mask influence damps transport and velocity changes.
+- The viewport uploads the pyro channels into a 3D texture and draws a GLSL 3D ray-marched volume on the GPU; per-voxel cube geometry is no longer used for the volume preview.
+- The simulation grid is capped at 64 samples per axis. Runtime cost rises with grid volume and pressure iterations.
+
+## Accuracy and scope
+
+- The smoke/fire solver is a native Kinetix CPU-grid fluid approximation with GPU volume rendering. It is more capable than the earlier buoyant voxel-smoke preview, but it is not a one-to-one Houdini Pyro, EmberGen, FLIP or sparse OpenVDB solver. Production-grade adaptive sparse grids, cache interoperability and the full suite of professional pyro controls are not implemented.
+- GPU ray marching is the viewport renderer; the simulation step itself remains CPU-based. It is not a GPU compute solver.
+- Kinetix can create supported native C4D field objects through the bridge and import evaluated third-party field output as a bake. It does not decode arbitrary .c4d files outside Cinema 4D or execute third-party C4D plugin binaries in Kinetix.
+- Native C4D Field remap layers and plugin-defined layers that have no direct Kinetix equivalent need to be baked by Cinema 4D. The bake is an evaluated field surface/grid, not an editable reconstruction of the proprietary plugin.
+- Vector graphs provide resolution-independent authoring for procedural shapes and fields, but image-derived cavity/curvature/AO/normal/alpha operations still depend on source pixels and are raster sampled at render time.
+- Polygon groups/face sets need mesh group metadata. Color-ID needs vertex colors. Bitmap masks need UV coordinates.
 
 ## Verification
 
-The engine tests cover mask setting persistence, mesh generator variants, projected line/curve splits, UV bitmap masking, color-ID masking, face sets and mask operations. GitHub Actions runs the project test, TypeScript check and production build for this branch.
+Engine tests cover vector graph operations, C4D Field Bake parsing/sampling, pyro scalar channels and raymarch texture packing, in addition to the existing 2D/3D mask and Field Stack tests. CI runs the repository test suite, TypeScript check and Vite production build. Actual Cinema 4D runtime validation and multi-GPU visual validation remain manual QA items.
