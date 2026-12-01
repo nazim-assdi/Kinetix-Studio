@@ -17,7 +17,7 @@ This document separates working editor workflows, verified native subsystems and
 - The Electron OFX dock lets the user choose a plug-in folder. The helper loads selected .ofx bundles and runs SDK-backed load/describe/context discovery.
 - The helper exposes host.handshake, plugin.scan, plugin.render and host.shutdown over newline-delimited JSON.
 - plugin.render currently creates a Filter-context instance, calls create-instance, clip-preferences, begin-render, ROI, render and end-render actions, and exchanges a real top-down RGBA8 frame through temporary files.
-- The OFX dock can render a test frame and show the native output.
+- The OFX dock can render a test frame or process a selected still-image clip through a discovered Filter-context plugin. The native RGBA8 output is previewed, then can be applied to the selected clip as a new PNG asset; the original source asset remains in Project Bin.
 - CI builds the helper on Windows and Linux and runs the official OpenFX Invert test bundle. The smoke test checks every output pixel against the expected inverted RGBA8 values.
 
 **Still missing:** connecting a selected OFX plugin to a timeline clip as a persistent effect, dynamic parameter editing/keyframes, a project-managed plug-in cache, full plug-in lifecycle across playback, export integration, float/half formats, multi-resolution/tiles/temporal access, GPU suites, crash recovery and production third-party certification. The native helper runs user-selected native code in a separate process; this is not a complete OS security sandbox. Rendering currently uses per-request temporary frame files, not the shared-memory transport contract.
