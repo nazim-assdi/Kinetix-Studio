@@ -26,12 +26,12 @@ This document separates working editor workflows, verified native subsystems and
 
 - MediaPipe Selfie Segmenter runs locally with GPU-first and CPU fallback.
 - The AI Matte dock supports clip segmentation, confidence thresholds, progress/cancel, per-frame IndexedDB storage and clip metadata.
-- Confidence-edge temporal stabilisation blends only uncertain edge pixels with the previous frame. It does not motion-warp masks.
+- Confidence-edge temporal stabilisation uses coarse local block-matching optical flow to warp previous alpha into the current frame; low-correlation scene cuts reset propagation.
 - Manual Roto Brush provides per-frame Add/Erase strokes and brush size; edits persist to IndexedDB and increment the matte revision.
 - Program Monitor loads matte frames around the playhead, applies foreground alpha and invalidates its cache after edits.
 - Snapshot export and offline video export hydrate the requested matte frame from IndexedDB before each Canvas2D render. Missing frame data aborts the export with an explicit error rather than silently dropping the matte.
 
-**Still missing:** optical-flow temporal propagation, scene-cut handling, manual stroke propagation between frames, hair/edge decontamination, hole repair, chatter reduction, accurate multi-person/fast-motion handling, reverse/speed-ramp support and professional Rotobrush quality. The model targets prominent people/portrait footage.
+**Still missing:** manual stroke propagation between frames, hair/edge decontamination, hole repair, chatter reduction, accurate multi-person/fast-motion handling, reverse/speed-ramp support and professional Rotobrush quality. The current block-matching optical flow is a coarse CPU approximation, not a production dense optical-flow engine. The model targets prominent people/portrait footage.
 
 ## GPU preview — partial live Program Monitor route
 
