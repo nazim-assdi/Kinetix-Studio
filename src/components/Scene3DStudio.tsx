@@ -1869,6 +1869,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           </div>
         </div>
         <div className="flex items-center gap-1.5">
+          <button type="button" onClick={() => setShowFieldStack((value) => !value)} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (showFieldStack ? 'border-[#6D83B9] bg-[#26334D] text-[#E4ECFF]' : 'border-[#3C5A79] bg-[#182A3D] text-[#D6E7FA] hover:bg-[#243F5B]')}><Layers className="h-3.5 w-3.5" />Field Stack</button>
           <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
           <button type="button" onClick={() => void importAlembic()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import ABC</button>
           <button type="button" onClick={() => void startPhysics()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (physicsActive ? 'border-[#9A5A5A] bg-[#351D24] text-[#FFD0D0]' : 'border-[#3B7961] bg-[#173329] text-[#C6F2DF] hover:bg-[#204A3A]')}><Activity className="h-3.5 w-3.5" />{physicsActive ? 'Stop Physics' : 'Simulate Physics'}</button>
