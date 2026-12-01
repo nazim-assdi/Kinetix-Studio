@@ -200,9 +200,8 @@ app.post('/api/transcribe', requireAiAccessKey, rateLimitAiRequests, async (req,
       (step.content ?? []).flatMap((content) => content.annotations ?? [])
     );
     const cues = groupGeminiWordAnnotations(annotations, 'ai_caption_' + Date.now());
-    const words = annotations.filter((annotation) => annotation.type === 'word_info' && annotation.text);
 
-    if (!words.length) {
+    if (!cues.length) {
       res.status(502).json({
         error: 'Gemini returned no word-level timestamp annotations. No guessed timing was inserted; try another audio format or a shorter clip.',
       });
