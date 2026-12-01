@@ -525,7 +525,7 @@ export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
         <Sparkles className="h-3.5 w-3.5" />{running ? 'Generating matte…' : 'Generate Person Matte'}
       </button>
       <p className="text-[9px] leading-4 text-[#78869A]">
-        First use downloads the model and WASM runtime. The local portrait model is not hair-perfect; the manual brush refines individual preview frames, while optical-flow propagation, hair refinement and export integration remain outstanding.
+        First use downloads the model and WASM runtime. Optical-flow-assisted warping stabilises uncertain edges and resets on scene cuts; every frame is still freshly segmented. Hair refinement, cross-frame brush propagation and professional roto quality remain outstanding.
       </p>
     </div>
   );
