@@ -2360,7 +2360,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       return;
     }
     const solver = pyroSolverRef.current;
-    if (system.sparseGrid && solver === 'flip') {
+    if (system.sparseGrid && (solver === 'flip' || isVolumeGpuComputeAvailable())) {
       system.grid = system.sparseGrid.toDense();
       system.sparseGrid = null;
       const extent = Math.max((system.grid.dimensions[0] - 1) * system.grid.voxelSize[0], (system.grid.dimensions[1] - 1) * system.grid.voxelSize[1], (system.grid.dimensions[2] - 1) * system.grid.voxelSize[2], 0.1);
@@ -2391,10 +2391,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         activateSparseCpuVolume(system, pyroShadingRef.current);
         setStatus('WebGPU compute unavailable · Eulerian sparse-brick CPU fallback active. ' + message);
       }
+    } else if (solver === 'eulerian') {
+      activateSparseCpuVolume(system, pyroShadingRef.current);
+      setStatus('Eulerian sparse-brick CPU solver and sparse-atlas raymarch active');
     } else {
-      setStatus(solver === 'flip'
-        ? 'FLIP/PIC hybrid active · ' + system.flip?.count.toLocaleString() + ' CPU particles'
-        : 'Eulerian CPU solver active');
+      setStatus('Staggered MAC/APIC FLIP solver active · ' + system.flip?.count.toLocaleString() + ' CPU particles');
     }
   };
 
