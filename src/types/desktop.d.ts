@@ -38,6 +38,9 @@ declare global {
         }>;
       exportOpenVdbCache: (cache: Uint8Array | ArrayBuffer) => Promise<{ fileName: string; size: number } | null>;
       importOpenVdbCache: () => Promise<{ fileName: string; cache: ArrayBuffer } | null>;
+      testCinema4DRuntime: () => Promise<{
+        hostVersion: number; pluginCount: number; testPolygonCount: number; pluginNames: string[];
+      } | null>;
       importCinema4DScene: () => Promise<{
         format: 'kinetix-cinema4d-scene'; version: 1; sourceFile: string; documentName: string;
         host: string; hostVersion: number; fps: number; startFrame: number; endFrame: number;
