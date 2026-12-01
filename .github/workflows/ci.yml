@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/unified-effects-auto-keyframes-workspace
 
 permissions:
   contents: read
