@@ -291,7 +291,7 @@ async function findCinema4DPy(): Promise<string | null> {
       } catch { /* Installation directory is optional. */ }
     }
   } else {
-    for (const root of ['/opt/maxon', '/opt', path.join(process.env.HOME ?? '', 'Maxon')) {
+    for (const root of ['/opt/maxon', '/opt', path.join(process.env.HOME ?? '', 'Maxon')]) {
       try {
         const entries = await readdir(root, { withFileTypes: true });
         for (const entry of entries) {
