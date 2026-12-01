@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    runs-on: \${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -42,12 +42,12 @@ jobs:
       - name: Smoke-test native helper
         shell: bash
         run: |
-          node scripts/smoke-test-ofx-host.mjs native/ofx-host/build/bin/kinetix-ofx-host\${{ runner.os == 'Windows' && '.exe' || '' }}
+          node scripts/smoke-test-ofx-host.mjs native/ofx-host/build/bin/kinetix-ofx-host${{ runner.os == 'Windows' && '.exe' || '' }}
 
       - name: Upload native helper
         uses: actions/upload-artifact@v4
         with:
-          name: Kinetix-OFX-Host-\${{ runner.os }}
+          name: Kinetix-OFX-Host-${{ runner.os }}
           path: native/ofx-host/build/bin/kinetix-ofx-host*
           if-no-files-found: error
           retention-days: 14
