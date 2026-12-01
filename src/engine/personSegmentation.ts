@@ -207,6 +207,172 @@ export function stabilizePersonMatteAlpha(
   return output;
 }
 
+export interface OpticalFlowMatteWarpResult {
+  warpedAlpha: Uint8Array | null;
+  meanCorrelation: number;
+  sceneCut: boolean;
+}
+
+/**
+ * Estimates coarse dense motion using local normalized cross-correlation on
+ * the reduced-resolution segmentation frames, then backward-warps the prior
+ * alpha matte into the current frame. Low-texture blocks are ignored and a
+ * low mean correlation is treated as a scene cut rather than ghosted forward.
+ *
+ * This is a bounded CPU optical-flow approximation for matte propagation,
+ * not a general-purpose full-resolution optical-flow solver.
+ */
+export function warpPreviousPersonMatteWithOpticalFlow(
+  previousGray: Uint8Array,
+  currentGray: Uint8Array,
+  previousAlpha: Uint8Array,
+  width: number,
+  height: number,
+  options: {
+    gridSpacing?: number;
+    patchRadius?: number;
+    maxDisplacement?: number;
+    minMeanCorrelation?: number;
+  } = {}
+): OpticalFlowMatteWarpResult {
+  const expected = width * height;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 16 || height < 16 ||
+      previousGray.length !== expected || currentGray.length !== expected || previousAlpha.length !== expected) {
+    throw new Error('Optical-flow matte inputs must be matching 2D frames of at least 16 × 16 pixels.');
+  }
+  const gridSpacing = Math.max(8, Math.min(32, Math.round(options.gridSpacing ?? 16)));
+  const patchRadius = Math.max(2, Math.min(5, Math.round(options.patchRadius ?? 3)));
+  const maxDisplacement = Math.max(1, Math.min(12, Math.round(options.maxDisplacement ?? 6)));
+  const minMeanCorrelation = Math.max(-1, Math.min(1, options.minMeanCorrelation ?? 0.18));
+
+  const gridX: number[] = [];
+  const gridY: number[] = [];
+  for (let y = patchRadius + maxDisplacement; y < height - patchRadius - maxDisplacement; y += gridSpacing) gridY.push(y);
+  for (let x = patchRadius + maxDisplacement; x < width - patchRadius - maxDisplacement; x += gridSpacing) gridX.push(x);
+  if (!gridX.length || !gridY.length) {
+    return { warpedAlpha: null, meanCorrelation: -1, sceneCut: true };
+  }
+
+  const vectorsX = new Float32Array(gridX.length * gridY.length);
+  const vectorsY = new Float32Array(gridX.length * gridY.length);
+  const scores = new Float32Array(gridX.length * gridY.length);
+  let scoreTotal = 0;
+  let validBlocks = 0;
+  const patchSize = (patchRadius * 2 + 1) ** 2;
+
+  for (let gy = 0; gy < gridY.length; gy++) {
+    const centerY = gridY[gy];
+    for (let gx = 0; gx < gridX.length; gx++) {
+      const centerX = gridX[gx];
+      let currentMean = 0;
+      let previousMeanReference = 0;
+      let currentSquare = 0;
+      for (let py = -patchRadius; py <= patchRadius; py++) {
+        for (let px = -patchRadius; px <= patchRadius; px++) {
+          const value = currentGray[(centerY + py) * width + centerX + px];
+          currentMean += value;
+          currentSquare += value * value;
+        }
+      }
+      currentMean /= patchSize;
+      const currentVariance = Math.max(0, currentSquare / patchSize - currentMean * currentMean);
+      if (currentVariance < 3.5) continue;
+
+      let bestScore = -1;
+      let bestOffsetX = 0;
+      let bestOffsetY = 0;
+      for (let offsetY = -maxDisplacement; offsetY <= maxDisplacement; offsetY++) {
+        for (let offsetX = -maxDisplacement; offsetX <= maxDisplacement; offsetX++) {
+          const priorX = centerX + offsetX;
+          const priorY = centerY + offsetY;
+          let priorMean = 0;
+          let covariance = 0;
+          let priorSquare = 0;
+          let currentCovariance = 0;
+          for (let py = -patchRadius; py <= patchRadius; py++) {
+            for (let px = -patchRadius; px <= patchRadius; px++) {
+              priorMean += previousGray[(priorY + py) * width + priorX + px];
+            }
+          }
+          priorMean /= patchSize;
+          for (let py = -patchRadius; py <= patchRadius; py++) {
+            for (let px = -patchRadius; px <= patchRadius; px++) {
+              const current = currentGray[(centerY + py) * width + centerX + px] - currentMean;
+              const prior = previousGray[(priorY + py) * width + priorX + px] - priorMean;
+              covariance += current * prior;
+              currentCovariance += current * current;
+              priorSquare += prior * prior;
+            }
+          }
+          const denominator = Math.sqrt(currentCovariance * priorSquare);
+          const score = denominator > 0.0001 ? covariance / denominator : -1;
+          if (score > bestScore) {
+            bestScore = score;
+            bestOffsetX = offsetX;
+            bestOffsetY = offsetY;
+          }
+        }
+      }
+
+      const gridIndex = gy * gridX.length + gx;
+      if (bestScore > -0.5) {
+        // offset is (previous position - current position), which is the
+        // backward sampling displacement used to fetch the prior alpha pixel.
+        vectorsX[gridIndex] = bestOffsetX;
+        vectorsY[gridIndex] = bestOffsetY;
+        scores[gridIndex] = bestScore;
+        scoreTotal += bestScore;
+        validBlocks++;
+      }
+    }
+  }
+
+  const meanCorrelation = validBlocks ? scoreTotal / validBlocks : -1;
+  if (!validBlocks || meanCorrelation < minMeanCorrelation) {
+    return { warpedAlpha: null, meanCorrelation, sceneCut: true };
+  }
+
+  const warpedAlpha = new Uint8Array(expected);
+  const interpolate = (x: number, y: number, values: Float32Array): number => {
+    const gx = Math.max(0, Math.min(gridX.length - 1, (x - gridX[0]) / gridSpacing));
+    const gy = Math.max(0, Math.min(gridY.length - 1, (y - gridY[0]) / gridSpacing));
+    const x0 = Math.floor(gx);
+    const y0 = Math.floor(gy);
+    const x1 = Math.min(gridX.length - 1, x0 + 1);
+    const y1 = Math.min(gridY.length - 1, y0 + 1);
+    const tx = gx - x0;
+    const ty = gy - y0;
+    const a = values[y0 * gridX.length + x0];
+    const b = values[y0 * gridX.length + x1];
+    const c = values[y1 * gridX.length + x0];
+    const d = values[y1 * gridX.length + x1];
+    const top = a * (1 - tx) + b * tx;
+    const bottom = c * (1 - tx) + d * tx;
+    return top * (1 - ty) + bottom * ty;
+  };
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const offsetX = interpolate(x, y, vectorsX);
+      const offsetY = interpolate(x, y, vectorsY);
+      const priorX = Math.max(0, Math.min(width - 1, Math.round(x + offsetX)));
+      const priorY = Math.max(0, Math.min(height - 1, Math.round(y + offsetY)));
+      warpedAlpha[y * width + x] = previousAlpha[priorY * width + priorX];
+    }
+  }
+  return { warpedAlpha, meanCorrelation, sceneCut: false };
+}
+
+function toGrayscaleBytes(image: ImageData): Uint8Array {
+  const { data, width, height } = image;
+  const gray = new Uint8Array(width * height);
+  for (let index = 0; index < gray.length; index++) {
+    const offset = index * 4;
+    gray[index] = Math.round(data[offset] * 0.2126 + data[offset + 1] * 0.7152 + data[offset + 2] * 0.0722);
+  }
+  return gray;
+}
+
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('Person segmentation was cancelled.', 'AbortError');
 }
@@ -288,6 +454,9 @@ export async function segmentVideoToPersonMattes(
   let matteWidth = 0;
   let matteHeight = 0;
   let previousAlpha: Uint8Array | null = null;
+  let previousGray: Uint8Array | null = null;
+  let flowCanvas: HTMLCanvasElement | null = null;
+  let flowContext: CanvasRenderingContext2D | null = null;
 
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
     throwIfAborted(options.signal);
@@ -302,14 +471,36 @@ export async function segmentVideoToPersonMattes(
     if (frameIndex === 0) {
       matteWidth = result.width;
       matteHeight = result.height;
+      flowCanvas = document.createElement('canvas');
+      flowCanvas.width = matteWidth;
+      flowCanvas.height = matteHeight;
+      flowContext = flowCanvas.getContext('2d', { willReadFrequently: true });
+      if (!flowContext) throw new Error('Could not create the low-resolution optical-flow frame reader.');
     } else if (result.width !== matteWidth || result.height !== matteHeight) {
       throw new Error('The segmentation model changed matte dimensions mid-sequence.');
     }
     const rawAlpha = confidenceMaskToAlpha(result.confidence, low, high, options.invert ?? false);
+    let motionWarpedPrevious: Uint8Array | null = null;
+    if (temporalStability > 0 && previousAlpha && previousGray && flowContext && flowCanvas) {
+      flowContext.drawImage(video, 0, 0, matteWidth, matteHeight);
+      const currentGray = toGrayscaleBytes(flowContext.getImageData(0, 0, matteWidth, matteHeight));
+      const flow = warpPreviousPersonMatteWithOpticalFlow(
+        previousGray,
+        currentGray,
+        previousAlpha,
+        matteWidth,
+        matteHeight
+      );
+      if (!flow.sceneCut) motionWarpedPrevious = flow.warpedAlpha;
+      previousGray = currentGray;
+    } else if (flowContext && flowCanvas) {
+      flowContext.drawImage(video, 0, 0, matteWidth, matteHeight);
+      previousGray = toGrayscaleBytes(flowContext.getImageData(0, 0, matteWidth, matteHeight));
+    }
     const alpha = stabilizePersonMatteAlpha(
       rawAlpha,
       result.confidence,
-      previousAlpha,
+      motionWarpedPrevious,
       low,
       high,
       temporalStability
