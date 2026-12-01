@@ -139,7 +139,7 @@ export function validateSharedImagePlane(value: unknown): value is SharedImagePl
 
 export function validateNativeOfxPluginDescriptor(value: unknown): value is NativeOfxPluginDescriptor {
   if (!isRecord(value) || !isRecord(value.version)) return false;
-  if (typeof value.identifier !== 'string' || !/^[A-Za-z][A-Za-z0-9_.-]{2,127}$/.test(value.identifier)) return false;
+  if (typeof value.identifier !== 'string' || !/^[A-Za-z][A-Za-z0-9_.:-]{2,127}$/.test(value.identifier)) return false;
   if (typeof value.label !== 'string' || !value.label.trim() || typeof value.vendor !== 'string' || !value.vendor.trim()) return false;
   if (!['OfxImageEffectPluginAPI'].includes(String(value.api)) || value.apiVersion !== 1) return false;
   if (![value.version.major, value.version.minor, value.version.patch].every((part) => Number.isInteger(part) && Number(part) >= 0)) return false;
