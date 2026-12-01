@@ -249,6 +249,22 @@ function sparseCandidateBricks(grid: SparsePyroVolumeGrid): Array<[number, numbe
       }
     }
   }
+  // Keep the default low-volume emitter addressable even after a sparse cache has become empty.
+  const sourceY = Math.max(2, Math.round(ny * 0.1));
+  const centerX = nx * 0.5;
+  const centerZ = nz * 0.5;
+  const radius = Math.max(1, Math.min(nx, nz) * 0.11);
+  const minX = Math.max(0, Math.floor(centerX - radius));
+  const maxX = Math.min(nx - 1, Math.ceil(centerX + radius));
+  const minZ = Math.max(0, Math.floor(centerZ - radius));
+  const maxZ = Math.min(nz - 1, Math.ceil(centerZ + radius));
+  for (let z = minZ; z <= maxZ; z++) for (let y = 0; y < Math.min(ny, sourceY); y++) {
+    for (let x = minX; x <= maxX; x++) {
+      if (Math.hypot(x / nx - 0.5, z / nz - 0.5) > 0.11) continue;
+      const bx = Math.floor(x / size), by = Math.floor(y / size), bz = Math.floor(z / size);
+      result.set(bx + ':' + by + ':' + bz, [bx, by, bz]);
+    }
+  }
   return Array.from(result.values());
 }
 
