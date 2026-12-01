@@ -130,6 +130,13 @@ interface ProjectBinPanelProps {
   onRunAiPrompt: (prompt: string) => Promise<{ summary: string }>;
   onRunAiInpaint: (clipId: string, prompt: string) => Promise<{ model: string }>;
   onApplyPersonMatte: (clipId: string, matte: PersonMatteSequenceRef) => void;
+  onApplyNativeOfxRender: (clipId: string, rendered: {
+    identifier: string;
+    label: string;
+    width: number;
+    height: number;
+    rgba: ArrayBuffer;
+  }) => void;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
@@ -173,6 +180,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onRunAiPrompt,
   onRunAiInpaint,
   onApplyPersonMatte,
+  onApplyNativeOfxRender,
   onApplyMotionCreatorCurve,
   onUpdateFusionGraph,
   onAdd3DLayer,
@@ -263,9 +271,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const filteredAssets = assets.filter((a) => a.name.toLowerCase().includes(q));
   const filteredFonts = systemFonts.filter((font) => font.toLowerCase().includes(q));
   const selectedTextProps = selectedClip?.kind === 'text' ? selectedClip.textProps ?? null : null;
-  const trackerSourceUrl = selectedClip?.kind === 'video'
+  const selectedAssetUrl = selectedClip
     ? selectedClip.src ?? assets.find((asset) => asset.id === selectedClip.assetId)?.src
     : undefined;
+  const trackerSourceUrl = selectedClip?.kind === 'video' ? selectedAssetUrl : undefined;
+  const ofxSourceUrl = selectedClip?.kind === 'image' ? selectedAssetUrl : undefined;
   const filteredEffects = EFFECT_LIBRARY.filter(
     (e) =>
       e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q)
@@ -1203,7 +1213,13 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           />
         )}
 
-        {activeTab === 'ofx' && <OfxPluginsPanel />}
+        {activeTab === 'ofx' && (
+          <OfxPluginsPanel
+            selectedClip={selectedClip}
+            sourceUrl={ofxSourceUrl}
+            onApplyToClip={onApplyNativeOfxRender}
+          />
+        )}
 
         {activeTab === 'captions' && (
           <CaptionsPanel
