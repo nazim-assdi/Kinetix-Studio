@@ -2,6 +2,10 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <utility>
 #include <fstream>
 #include <iostream>
 #include <memory>
@@ -317,7 +321,6 @@ std::string renderPluginFrame(const std::string& requestLine) {
   }
 
   instance.reset();
-  OFX::Host::PluginCache::clearPluginCache();
 
   std::ostringstream result;
   result << "{\"rendered\":true,\"identifier\":\"" << jsonEscape(pluginIdentifier)
