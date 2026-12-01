@@ -2575,7 +2575,6 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
 
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
             <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'Test WebGPU'}</button>
-            <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'Test WebGPU'}</button>
             <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
               {simulationRunning ? 'Pause Simulation' : 'Run Simulation'}
             </button>
