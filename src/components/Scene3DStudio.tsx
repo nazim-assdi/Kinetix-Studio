@@ -755,18 +755,18 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       const tick = (now: number) => {
         if (!alive || !rendererRef.current || !sceneRef.current || !cameraRef.current) return;
         const frameDelta = lastFrameRef.current ? Math.min(0.05, (now - lastFrameRef.current) / 1000) : 0;
+        particleVisualsRef.current = particleVisualsRef.current.filter((system) => Boolean(system.group.parent));
+        volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => {
+          if (system.group.parent) return true;
+          disposeVolumeRaymarchVisual(system.raymarch);
+          return false;
+        });
         if (simulationRunningRef.current && frameDelta > 0) {
-          particleVisualsRef.current = particleVisualsRef.current.filter((system) => Boolean(system.group.parent));
           for (const system of particleVisualsRef.current) {
             stepParticleSimulation(system.state, frameDelta, { maskInfluence: simulationMaskInfluenceRef.current });
             applyFieldStackToParticles(system.state, fieldStackRef.current, 'replace');
             updateParticleSystemVisual(system);
           }
-          volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => {
-            if (system.group.parent) return true;
-            disposeVolumeRaymarchVisual(system.raymarch);
-            return false;
-          });
           for (const system of volumeVisualsRef.current) {
             stepPyroVolumeSimulation(system.grid, frameDelta, {
               buoyancy: 2.2, weight: 0.35, cooling: 0.42, dissipation: 0.12,
