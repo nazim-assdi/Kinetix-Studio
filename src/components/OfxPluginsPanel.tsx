@@ -33,7 +33,7 @@ interface OfxPluginsPanelProps {
     width: number;
     height: number;
     rgba: ArrayBuffer;
-  }) => void;
+  }) => void | Promise<void>;
 }
 
 export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
@@ -46,6 +46,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
   const [warning, setWarning] = useState('');
   const [error, setError] = useState('');
   const [renderingId, setRenderingId] = useState<string | null>(null);
+  const [applying, setApplying] = useState(false);
   const [preview, setPreview] = useState<{ pluginId: string; pluginLabel: string; width: number; height: number; rgba: ArrayBuffer; source: 'test' | 'selected-still' } | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -251,19 +252,26 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
           {preview.source === 'selected-still' && selectedClip?.kind === 'image' && (
             <button
               type="button"
+              disabled={applying}
               onClick={() => {
-                onApplyToClip(selectedClip.id, {
+                if (!selectedClip || selectedClip.kind !== 'image') return;
+                setApplying(true);
+                setError('');
+                void Promise.resolve(onApplyToClip(selectedClip.id, {
                   identifier: preview.pluginId,
                   label: preview.pluginLabel,
                   width: preview.width,
                   height: preview.height,
                   rgba: preview.rgba,
-                });
-                setWarning('Rendered image added to the selected clip. The original source remains in Project Bin.');
+                }))
+                  .then(() => setWarning('Rendered image added to the selected clip. The original source remains in Project Bin.'))
+                  .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)))
+                  .finally(() => setApplying(false));
               }}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded border border-[#326B59] bg-[#18342A] px-3 py-2 text-[10px] font-semibold text-[#B8E8D5] hover:bg-[#214536]"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded border border-[#326B59] bg-[#18342A] px-3 py-2 text-[10px] font-semibold text-[#B8E8D5] hover:bg-[#214536] disabled:cursor-wait disabled:opacity-50"
             >
-              <Check className="h-3.5 w-3.5" /> Apply rendered image to selected layer
+              {applying ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              {applying ? 'Saving rendered image…' : 'Apply rendered image to selected layer'}
             </button>
           )}
         </div>
