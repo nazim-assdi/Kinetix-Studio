@@ -321,12 +321,44 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     catch { return ''; }
   };
 
+  const readAudioDuration = (blob: Blob): Promise<number> => new Promise((resolve, reject) => {
+    const audio = new Audio();
+    const url = URL.createObjectURL(blob);
+    const timeoutId = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Could not read the audio duration. Re-import the file as WAV or MP3 and retry.'));
+    }, 15000);
+    const cleanup = () => {
+      window.clearTimeout(timeoutId);
+      audio.removeEventListener('loadedmetadata', onLoaded);
+      audio.removeEventListener('error', onError);
+      audio.removeAttribute('src');
+      URL.revokeObjectURL(url);
+    };
+    const onLoaded = () => {
+      const duration = audio.duration;
+      cleanup();
+      if (Number.isFinite(duration) && duration > 0) resolve(duration);
+      else reject(new Error('The selected audio file has no readable duration.'));
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('The selected audio file could not be decoded for duration checking.'));
+    };
+    audio.preload = 'metadata';
+    audio.addEventListener('loadedmetadata', onLoaded, { once: true });
+    audio.addEventListener('error', onError, { once: true });
+    audio.src = url;
+  });
+
   const handleTranscribeAudio = async (source: CaptionAudioSource, language: string) => {
     const mediaResponse = await fetch(source.src);
     if (!mediaResponse.ok) throw new Error('Could not read the selected audio clip. Re-import the file and try again.');
     const blob = await mediaResponse.blob();
     if (!blob.size) throw new Error('The selected audio clip is empty.');
     if (blob.size > 13 * 1024 * 1024) throw new Error('Audio must be 13 MB or smaller for one transcription request.');
+    const audioDuration = await readAudioDuration(blob);
+    if (audioDuration > 30 * 60) throw new Error('Gemini word-level transcription supports up to 30 minutes per request. Split this recording into shorter audio files and retry.');
     const mimeType = (blob.type || source.mimeType || '').toLowerCase().split(';')[0];
     if (!mimeType.startsWith('audio/')) throw new Error('Choose an audio track. Video clips must first have their audio extracted to an audio track.');
     const bytes = new Uint8Array(await blob.arrayBuffer());
