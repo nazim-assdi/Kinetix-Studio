@@ -1640,7 +1640,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       if (system.gpu) await system.gpu.syncToCpuGrid();
       const bytes = encodeSparsePyroCache(system.grid);
       const name = system.group.name.replace(/[^a-z0-9_-]+/gi, '-') || 'Pyro-Volume';
-      downloadBlob(new Blob([bytes]), name + '.kpyro');
+      const blobBuffer = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(blobBuffer).set(bytes);
+      downloadBlob(new Blob([blobBuffer]), name + '.kpyro');
       setStatus('Saved sparse Pyro cache · ' + (bytes.byteLength / 1024).toFixed(1) + ' KB');
       setError('');
     } catch (cause) {
