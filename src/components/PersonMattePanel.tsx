@@ -7,6 +7,7 @@ import {
   type PersonSegmentationProvider,
 } from '../engine/personSegmentation';
 import {
+  deletePersonMatteSequence,
   savePersonMatteSequence,
   writePersonMatteFrame,
   type PersonMatteSequenceRef,
@@ -166,6 +167,7 @@ export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
       onApply(selectedClip.id, finalReference);
       setStatus('Matte ready · attached to selected timeline clip');
     } catch (cause) {
+      await deletePersonMatteSequence(sequenceId).catch(() => undefined);
       const message = cause instanceof Error ? cause.message : String(cause);
       if (message !== 'Segmentation cancelled.' && message !== 'Person segmentation was cancelled.') setError(message);
       setStatus(controller.signal.aborted ? 'Cancelled' : 'Could not create matte');
