@@ -36,6 +36,24 @@ declare global {
           warning: string;
           diagnostics?: string;
         }>;
+      importCinema4DScene: () => Promise<{
+        format: 'kinetix-cinema4d-scene'; version: 1; sourceFile: string; documentName: string;
+        host: string; hostVersion: number; fps: number; startFrame: number; endFrame: number;
+        objectCount: number; meshCount: number; vertexCount: number; pluginRuntime: string;
+        loadedPlugins: Array<{ id: number; name: string }>;
+        meshes: Array<{
+          name: string; positions: number[]; uvs?: number[]; indices: number[];
+          material?: { name: string; color: [number, number, number]; roughness?: number; metalness?: number };
+          sourceType?: string; sourceMatrix?: number[];
+        }>;
+        fieldBakes: Array<{
+          format: string; version: number; source: string; objectName: string; fieldListName: string;
+          dimensions: [number, number, number];
+          bounds: { min: [number, number, number]; max: [number, number, number] };
+          values: number[];
+        }>;
+        warnings: string[];
+      } | null>;
       importAlembic: () => Promise<{
         fileName: string;
         info: { appName: string; objectCount: number; hasAnimation: boolean; fps: number; startTime: number; endTime: number };
