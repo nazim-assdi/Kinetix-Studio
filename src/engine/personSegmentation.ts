@@ -47,6 +47,8 @@ export interface SegmentVideoOptions {
   sourceRate?: number;
   lowThreshold?: number;
   highThreshold?: number;
+  /** Blend prior-frame alpha only inside uncertain confidence edges (0..0.5). */
+  temporalStability?: number;
   invert?: boolean;
   signal?: AbortSignal;
   onProgress?: (completedFrames: number, totalFrames: number, timestampMs: number) => void;
@@ -163,6 +165,48 @@ export function confidenceMaskToAlpha(
   return alpha;
 }
 
+/**
+ * Stabilises uncertain edge pixels using the previous frame without carrying
+ * confident foreground/background pixels forward. This reduces single-frame
+ * confidence flicker, but does not motion-warp the matte and is not optical flow.
+ */
+export function stabilizePersonMatteAlpha(
+  current: Uint8Array,
+  confidence: Float32Array,
+  previous: Uint8Array | null,
+  lowThreshold = 0.35,
+  highThreshold = 0.65,
+  strength = 0.18
+): Uint8Array {
+  if (current.length !== confidence.length) {
+    throw new Error('Current alpha and confidence arrays must have matching dimensions.');
+  }
+  if (!Number.isFinite(lowThreshold) || !Number.isFinite(highThreshold) ||
+      lowThreshold < 0 || highThreshold > 1 || highThreshold <= lowThreshold) {
+    throw new Error('Matte thresholds must satisfy 0 <= low < high <= 1.');
+  }
+  if (!Number.isFinite(strength) || strength < 0 || strength > 0.5) {
+    throw new Error('Temporal matte stability must be between 0 and 0.5.');
+  }
+  if (!previous || strength === 0) return new Uint8Array(current);
+  if (previous.length !== current.length) {
+    throw new Error('Previous matte frame dimensions do not match the current frame.');
+  }
+  const output = new Uint8Array(current);
+  const span = highThreshold - lowThreshold;
+  for (let index = 0; index < current.length; index++) {
+    const value = Number.isFinite(confidence[index])
+      ? Math.max(0, Math.min(1, confidence[index]))
+      : 0;
+    const edgePosition = (value - lowThreshold) / span;
+    if (edgePosition <= 0 || edgePosition >= 1) continue;
+    const edgeWeight = 1 - Math.abs(edgePosition * 2 - 1);
+    const blend = strength * edgeWeight;
+    output[index] = Math.round(current[index] * (1 - blend) + previous[index] * blend);
+  }
+  return output;
+}
+
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('Person segmentation was cancelled.', 'AbortError');
 }
@@ -237,8 +281,13 @@ export async function segmentVideoToPersonMattes(
   if (frameCount > 30_000) throw new Error('This segmentation pass exceeds 30,000 frames. Split the source into shorter sections.');
   const low = options.lowThreshold ?? 0.35;
   const high = options.highThreshold ?? 0.65;
+  const temporalStability = options.temporalStability ?? 0.18;
+  if (!Number.isFinite(temporalStability) || temporalStability < 0 || temporalStability > 0.5) {
+    throw new Error('Temporal matte stability must be between 0 and 0.5.');
+  }
   let matteWidth = 0;
   let matteHeight = 0;
+  let previousAlpha: Uint8Array | null = null;
 
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
     throwIfAborted(options.signal);
@@ -256,13 +305,23 @@ export async function segmentVideoToPersonMattes(
     } else if (result.width !== matteWidth || result.height !== matteHeight) {
       throw new Error('The segmentation model changed matte dimensions mid-sequence.');
     }
+    const rawAlpha = confidenceMaskToAlpha(result.confidence, low, high, options.invert ?? false);
+    const alpha = stabilizePersonMatteAlpha(
+      rawAlpha,
+      result.confidence,
+      previousAlpha,
+      low,
+      high,
+      temporalStability
+    );
     await sink.writeFrame({
       frameIndex,
       timestampMs,
       width: result.width,
       height: result.height,
-      alpha: confidenceMaskToAlpha(result.confidence, low, high, options.invert ?? false),
+      alpha,
     });
+    previousAlpha = alpha;
     options.onProgress?.(frameIndex + 1, frameCount, timestampMs);
   }
 
