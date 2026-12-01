@@ -598,6 +598,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     | { mode: 'resize-text'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; origScale: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'rotate'; clipId: string; centerX: number; centerY: number; startAngle: number; origRotation: number }
     | { mode: 'move-anchor'; clipId: string; startClientX: number; startClientY: number; origAnchorX: number; origAnchorY: number; rotationRad: number; scaleX: number; scaleY: number }
+    | { mode: 'draw-path-mask'; clipId: string; startClientX: number; startClientY: number; startLocalX: number; startLocalY: number; origMask: LayerMask; absolutePoints: Array<{ x: number; y: number }>; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'move-mask' | 'resize-mask' | 'draw-mask'; clipId: string; startClientX: number; startClientY: number; startLocalX: number; startLocalY: number; origMask: LayerMask; signX?: number; signY?: number; rotationRad: number; scaleX: number; scaleY: number };
   const dragRef = useRef<CanvasDrag | null>(null);
   const penHandleRef = useRef<{ index: number; startX: number; startY: number } | null>(null);
@@ -915,12 +916,46 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const inside = mask.shape === 'ellipse'
         ? ((dxMask / Math.max(1, mw / 2)) ** 2 + (dyMask / Math.max(1, mh / 2)) ** 2) <= 1
         : dxMask <= mw / 2 && dyMask <= mh / 2;
-      const shouldDrawNewMask = tool === 'mask' && !handle && !inside;
+      const shouldDrawNewMask = tool === 'mask' && (!evaluatedMask?.enabled || (!handle && !inside));
       const shouldEditMask = Boolean(handle || inside || shouldDrawNewMask);
 
       if (shouldEditMask) {
+        const pathShape = ['pen', 'brush', 'lasso', 'curve', 'line'].includes(mask.shape);
+        if (shouldDrawNewMask && pathShape) {
+          const absolutePoint = {
+            x: (layerLocalX / composition.width) * 100,
+            y: (layerLocalY / composition.height) * 100,
+          };
+          const selectedMask: LayerMask = {
+            ...mask,
+            enabled: true,
+            x: absolutePoint.x,
+            y: absolutePoint.y,
+            width: 1,
+            height: 1,
+            points: [{ x: 0, y: 0 }],
+            strokeWidth: mask.strokeWidth ?? 24,
+          };
+          onUpdateMaskCanvas(hitClip.id, selectedMask);
+          dragRef.current = {
+            mode: 'draw-path-mask',
+            clipId: hitClip.id,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startLocalX: layerLocalX,
+            startLocalY: layerLocalY,
+            origMask: selectedMask,
+            absolutePoints: [absolutePoint],
+            rotationRad,
+            scaleX: layerScaleX,
+            scaleY: layerScaleY,
+          };
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+
         const mode: 'resize-mask' | 'move-mask' | 'draw-mask' =
-          handle ? 'resize-mask' : inside ? 'move-mask' : 'draw-mask';
+          handle ? 'resize-mask' : inside && evaluatedMask?.enabled ? 'move-mask' : 'draw-mask';
         const selectedMask: LayerMask = mode === 'draw-mask'
           ? {
               ...mask,
@@ -928,6 +963,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               y: (layerLocalY / composition.height) * 100,
               width: 1,
               height: 1,
+              points: undefined,
             }
           : mask;
         if (mode === 'draw-mask' || !hitClip.mask?.enabled) {
@@ -1150,6 +1186,40 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     const localDy = -dx * Math.sin(drag.rotationRad) + dy * Math.cos(drag.rotationRad);
     const unscaledDx = localDx / (Math.abs(drag.scaleX) || 1);
     const unscaledDy = localDy / (Math.abs(drag.scaleY) || 1);
+    if (drag.mode === 'draw-path-mask') {
+      const absolutePoint = {
+        x: ((drag.startLocalX + unscaledDx) / composition.width) * 100,
+        y: ((drag.startLocalY + unscaledDy) / composition.height) * 100,
+      };
+      let absolutePoints = drag.absolutePoints;
+      const maskShape = drag.origMask.shape;
+      if (maskShape === 'line') {
+        absolutePoints = [drag.absolutePoints[0], absolutePoint];
+      } else if (Math.hypot(
+        absolutePoint.x - absolutePoints[absolutePoints.length - 1].x,
+        absolutePoint.y - absolutePoints[absolutePoints.length - 1].y
+      ) >= 0.35) {
+        absolutePoints = [...absolutePoints, absolutePoint];
+      }
+      drag.absolutePoints = absolutePoints;
+      const xs = absolutePoints.map((point) => point.x);
+      const ys = absolutePoints.map((point) => point.y);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
+      const centerX = (minX + maxX) / 2;
+      const centerY = (minY + maxY) / 2;
+      const nextMask: LayerMask = {
+        ...drag.origMask,
+        enabled: true,
+        x: centerX,
+        y: centerY,
+        width: Math.max(0.5, maxX - minX),
+        height: Math.max(0.5, maxY - minY),
+        points: absolutePoints.map((point) => ({ x: point.x - centerX, y: point.y - centerY })),
+      };
+      onUpdateMaskCanvas(drag.clipId, nextMask);
+      return;
+    }
     if (drag.mode === 'move-anchor') {
       onSetAnchorCanvas(drag.clipId, drag.origAnchorX + unscaledDx, drag.origAnchorY + unscaledDy);
       return;
