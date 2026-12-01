@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Brush, Cpu, Eraser, Loader2, ScanFace, ShieldCheck, Sparkles, XCircle } from 'lucide-react';
 import type { TimelineClip } from '../types/editor';
+import { applyMatteBrushStroke } from '../engine/matteEditing';
 import {
   createMediaPipePersonSegmentationProvider,
   segmentVideoToPersonMattes,
@@ -89,23 +90,6 @@ function seekPreviewVideoFrame(video: HTMLVideoElement, timeSeconds: number, sig
       reject(error instanceof Error ? error : new Error(String(error)));
     }
   });
-}
-
-function paintAlphaCircle(alpha: Uint8Array, width: number, height: number, x: number, y: number, radius: number, mode: 'add' | 'erase'): void {
-  const left = Math.max(0, Math.floor(x - radius));
-  const right = Math.min(width - 1, Math.ceil(x + radius));
-  const top = Math.max(0, Math.floor(y - radius));
-  const bottom = Math.min(height - 1, Math.ceil(y + radius));
-  const squaredRadius = radius * radius;
-  for (let py = top; py <= bottom; py++) {
-    for (let px = left; px <= right; px++) {
-      const dx = px - x;
-      const dy = py - y;
-      if (dx * dx + dy * dy <= squaredRadius) {
-        alpha[py * width + px] = mode === 'add' ? 255 : 0;
-      }
-    }
-  }
 }
 
 export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
@@ -250,20 +234,15 @@ export const PersonMattePanel: React.FC<PersonMattePanelProps> = ({
   const paintBetween = (from: { x: number; y: number } | null, to: { x: number; y: number }) => {
     const frame = editFrameRef.current;
     if (!frame) return;
-    const radius = Math.max(1, brushSize / 2);
-    if (!from) {
-      paintAlphaCircle(frame.alpha, frame.width, frame.height, to.x, to.y, radius, brushMode);
-    } else {
-      const dx = to.x - from.x;
-      const dy = to.y - from.y;
-      const distance = Math.hypot(dx, dy);
-      const steps = Math.max(1, Math.ceil(distance / Math.max(1, radius * 0.35)));
-      for (let step = 1; step <= steps; step++) {
-        const t = step / steps;
-        paintAlphaCircle(frame.alpha, frame.width, frame.height, from.x + dx * t, from.y + dy * t, radius, brushMode);
-      }
-    }
-    const updated = { ...frame, alpha: new Uint8Array(frame.alpha) };
+    const updatedAlpha = applyMatteBrushStroke(
+      frame.alpha,
+      frame.width,
+      frame.height,
+      from ? [from, to] : [to],
+      brushSize,
+      brushMode
+    );
+    const updated = { ...frame, alpha: updatedAlpha };
     editFrameRef.current = updated;
     setEditFrame(updated);
   };
