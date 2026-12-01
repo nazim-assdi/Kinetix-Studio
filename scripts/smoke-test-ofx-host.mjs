@@ -65,6 +65,7 @@ for (let pixel = 0; pixel < width * height; pixel++) {
 await writeFile(inputPath, input);
 
 try {
+  console.log('[OFX smoke] handshake');
   const handshake = await request('ci-handshake', 'host.handshake');
   if (handshake.protocolVersion !== 1 || handshake.hostName !== 'Kinetix OFX Host') {
     throw new Error('The native OFX helper returned an incompatible handshake.');
@@ -75,7 +76,9 @@ try {
 
   const helperDir = path.dirname(helperPath);
   const pluginDirectory = path.resolve(helperDir, '..', 'test-plugins');
+  console.log('[OFX smoke] scanning fixture:', pluginDirectory);
   const scan = await request('ci-scan', 'plugin.scan', { directories: [pluginDirectory] });
+  console.log('[OFX smoke] scan result count:', Array.isArray(scan.plugins) ? scan.plugins.length : 'invalid');
   if (scan.discoveryOnly !== true || !Array.isArray(scan.plugins)) {
     throw new Error('The native OFX helper did not return a valid plug-in discovery result.');
   }
@@ -84,6 +87,7 @@ try {
     throw new Error('The SDK did not discover the bundled OFX Invert test plug-in: ' + JSON.stringify(scan.plugins));
   }
 
+  console.log('[OFX smoke] rendering fixture:', invertIdentifier);
   const render = await request('ci-render', 'plugin.render', {
     directories: [pluginDirectory],
     identifier: invertIdentifier,
@@ -98,6 +102,7 @@ try {
   if (render.rendered !== true || render.width !== width || render.height !== height || render.format !== 'RGBA8') {
     throw new Error('The native OFX helper returned invalid render metadata: ' + JSON.stringify(render));
   }
+  console.log('[OFX smoke] render metadata:', render);
   const output = await readFile(outputPath);
   if (output.byteLength !== input.byteLength) throw new Error('The native OFX render output has the wrong byte length.');
   for (let pixel = 0; pixel < width * height; pixel++) {
