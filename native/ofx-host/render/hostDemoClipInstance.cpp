@@ -41,6 +41,7 @@ namespace MyHost {
   MyImage::MyImage(MyClipInstance &clip, OfxTime time, int view)
     : OFX::Host::ImageEffect::Image(clip), _data(nullptr)
   {
+    std::cerr << "[OFX render] Building " << (clip.isOutputClip() ? "output" : "input") << " image\\n";
     const int width = gRenderFrameContext.width;
     const int height = gRenderFrameContext.height;
     if (width < 1 || height < 1) throw std::runtime_error("Invalid OFX render dimensions.");
@@ -224,6 +225,7 @@ namespace MyHost {
   /// If bounds is not null, fetch the indicated section of the canonical image plane.
   OFX::Host::ImageEffect::Image* MyClipInstance::getImage(OfxTime time, const OfxRectD *optionalBounds)
   {
+    std::cerr << "[OFX render] Clip image requested: " << _name << "\\n";
     if(_name == "Output") {
       if(!_outputImage) {
         // make a new ref counted image
