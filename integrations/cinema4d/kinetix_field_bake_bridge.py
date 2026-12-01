@@ -85,10 +85,11 @@ def main():
         return
 
     path = c4d.storage.SaveDialog(
+        type=c4d.FILESELECTTYPE_ANYTHING,
         title="Export Kinetix Cinema 4D Field Bake",
-        type="json",
-        force_suffix=True,
-        def_path=os.path.expanduser("~/Desktop/kinetix-c4d-field.kfield-bake.json")
+        force_suffix="json",
+        def_path=os.path.expanduser("~/Desktop"),
+        def_file="kinetix-c4d-field.kfield-bake.json"
     )
     if not path:
         return
