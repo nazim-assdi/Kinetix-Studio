@@ -44,9 +44,10 @@ import {
   type ParticleSimulationState,
 } from '../engine/fieldStack';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, type PyroVolumeGrid } from '../engine/volumePyro';
+import { SparsePyroVolumeGrid, stepSparsePyroVolumeSimulation, copyDenseMaskToSparseGrid } from '../engine/volumeSparseGrid';
 import { createFlipParticleState, stepFlipParticleSimulation, type FlipParticleState } from '../engine/volumeFlip';
 import { VolumeGpuCompute, isVolumeGpuComputeAvailable, runVolumeGpuHardwareSelfTest, type VolumeGpuOptions } from '../engine/volumeGpuCompute';
-import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, disposeVolumeRaymarchVisual, setVolumeRaymarchShading, DEFAULT_VOLUME_SHADING, type VolumeRaymarchVisual, type VolumeShadingOptions } from '../engine/volumeRaymarch';
+import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, createSparseVolumeRaymarchVisual, updateSparseVolumeRaymarchVisual, disposeVolumeRaymarchVisual, setVolumeRaymarchShading, DEFAULT_VOLUME_SHADING, type VolumeRaymarchVisual, type VolumeShadingOptions } from '../engine/volumeRaymarch';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
 import { encodeSparsePyroCache, decodeSparsePyroCache } from '../engine/volumeCache';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
@@ -101,6 +102,7 @@ type VolumeSystemVisual = {
   group: THREE.Group;
   raymarch: VolumeRaymarchVisual;
   grid: PyroVolumeGrid;
+  sparseGrid: SparsePyroVolumeGrid | null;
   gpu: VolumeGpuCompute | null;
   gpuBusy: boolean;
   gpuFailed: boolean;
@@ -125,8 +127,32 @@ function updateParticleSystemVisual(system: ParticleSystemVisual): void {
 }
 
 function updateVolumeSystemVisual(system: VolumeSystemVisual): void {
-  if (!system.gpu) updateVolumeRaymarchVisual(system.raymarch, system.grid);
+  if (system.sparseGrid) updateSparseVolumeRaymarchVisual(system.raymarch, system.sparseGrid);
+  else if (!system.gpu) updateVolumeRaymarchVisual(system.raymarch, system.grid);
 }
+
+function activateSparseCpuVolume(system: VolumeSystemVisual, shading: VolumeShadingOptions): void {
+  if (system.sparseGrid) return;
+  const extent = Math.max(
+    (system.grid.dimensions[0] - 1) * system.grid.voxelSize[0],
+    (system.grid.dimensions[1] - 1) * system.grid.voxelSize[1],
+    (system.grid.dimensions[2] - 1) * system.grid.voxelSize[2],
+    0.1
+  );
+  const sparse = SparsePyroVolumeGrid.fromDense(system.grid, { brickSize: 8, activationThreshold: 1e-5 });
+  const raymarch = createSparseVolumeRaymarchVisual(sparse, extent);
+  setVolumeRaymarchShading(raymarch, shading);
+  system.group.remove(system.raymarch.mesh);
+  disposeVolumeRaymarchVisual(system.raymarch);
+  system.raymarch = raymarch;
+  system.sparseGrid = sparse;
+  system.group.add(raymarch.mesh);
+  system.gpu?.dispose();
+  system.gpu = null;
+  system.gpuBusy = false;
+  system.gpuFailed = false;
+}
+
 
 const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1.5, radius: 0.72, segments: 48 };
 const KIND_LABELS: Record<SceneKind, string> = {
@@ -887,6 +913,15 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           for (const system of volumeVisualsRef.current) {
             if (system.gpuFailed) continue;
             applyFieldStackToVolume(system.grid, fieldStackRef.current, 'replace');
+            if (system.solver === 'eulerian' && system.sparseGrid) {
+              copyDenseMaskToSparseGrid(system.sparseGrid, system.grid.mask);
+              system.sparseGrid = stepSparsePyroVolumeSimulation(system.sparseGrid, frameDelta, {
+                ...pyroOptionsRef.current,
+                maskInfluence: simulationMaskInfluenceRef.current,
+              });
+              updateVolumeSystemVisual(system);
+              continue;
+            }
             if (system.solver === 'flip' && system.flip) {
               stepFlipParticleSimulation(system.flip, system.grid, frameDelta, {
                 ...pyroOptionsRef.current,
@@ -907,13 +942,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 system.raymarch.data.set(rgba);
                 system.raymarch.texture.needsUpdate = true;
               }).catch((cause) => {
-                system.gpuFailed = true;
-                system.gpu?.dispose();
-                system.gpu = null;
-                simulationRunningRef.current = false;
-                setSimulationRunning(false);
                 const message = cause instanceof Error ? cause.message : String(cause);
-                setStatus('WebGPU volume device failed; simulation paused. Recreate the volume to use CPU fallback. ' + message);
+                activateSparseCpuVolume(system, pyroShadingRef.current);
+                setStatus('WebGPU device failed; switched to sparse-brick CPU Pyro and sparse-atlas raymarch. ' + message);
               }).finally(() => {
                 system.gpuBusy = false;
               });
@@ -1757,7 +1788,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setVolumeCacheBusy(true);
     try {
       if (system.gpu) await system.gpu.syncToCpuGrid();
-      const bytes = encodeSparsePyroCache(system.grid);
+      const bytes = encodeSparsePyroCache(system.sparseGrid ? system.sparseGrid.toDense() : system.grid);
       const name = system.group.name.replace(/[^a-z0-9_-]+/gi, '-') || 'Pyro-Volume';
       const blobBuffer = new ArrayBuffer(bytes.byteLength);
       new Uint8Array(blobBuffer).set(bytes);
@@ -1791,6 +1822,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       system.group.remove(oldRaymarch.mesh);
       disposeVolumeRaymarchVisual(oldRaymarch);
       system.grid = restored;
+      system.sparseGrid = system.solver === 'eulerian' && !isVolumeGpuComputeAvailable()
+        ? SparsePyroVolumeGrid.fromDense(restored, { brickSize: 8, activationThreshold: 1e-5 })
+        : null;
       if (system.solver === 'flip') {
         system.flip = createFlipParticleState(restored, flipParticleCapacityRef.current, flipRatioRef.current);
       }
@@ -1800,7 +1834,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         (restored.dimensions[2] - 1) * restored.voxelSize[2],
         0.1
       );
-      system.raymarch = createVolumeRaymarchVisual(restored, extent);
+      system.raymarch = system.sparseGrid
+        ? createSparseVolumeRaymarchVisual(system.sparseGrid, extent)
+        : createVolumeRaymarchVisual(restored, extent);
       setVolumeRaymarchShading(system.raymarch, pyroShadingRef.current);
       system.group.add(system.raymarch.mesh);
       updateVolumeSystemVisual(system);
@@ -1817,10 +1853,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           setStatus('Loaded Pyro cache · WebGPU compute solver active');
         }).catch((cause) => {
           const message = cause instanceof Error ? cause.message : String(cause);
-          setStatus('Pyro cache loaded · CPU solver active because WebGPU is unavailable. ' + message);
+          activateSparseCpuVolume(system, pyroShadingRef.current);
+          setStatus('Pyro cache loaded · sparse-brick CPU solver active. ' + message);
         });
       } else {
-        setStatus('Loaded sparse Pyro cache · CPU solver active');
+        if (system.solver === 'eulerian' && !system.sparseGrid) activateSparseCpuVolume(system, pyroShadingRef.current);
+        setStatus('Loaded Pyro cache · sparse-brick CPU solver active');
       }
       setError('');
     } catch (cause) {
@@ -2268,17 +2306,22 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     const scene = sceneRef.current;
     if (!scene) return;
     const grid = createPyroVolumeGrid([24, 32, 24], 1.8);
-    const raymarch = createVolumeRaymarchVisual(grid, 1.8);
+    const solver = pyroSolverRef.current;
+    const sparseGrid = solver === 'eulerian' && !isVolumeGpuComputeAvailable()
+      ? SparsePyroVolumeGrid.fromDense(grid, { brickSize: 8, activationThreshold: 1e-5 })
+      : null;
+    const raymarch = sparseGrid
+      ? createSparseVolumeRaymarchVisual(sparseGrid, 1.8)
+      : createVolumeRaymarchVisual(grid, 1.8);
     setVolumeRaymarchShading(raymarch, pyroShadingRef.current);
     const group = new THREE.Group();
     markObject(group, 'group', 'Pyro Volume · ' + grid.dimensions.join('×'));
     group.userData.kinetixSimulationType = 'volume';
     group.add(raymarch.mesh);
     scene.add(group);
-    const solver = pyroSolverRef.current;
     const flip = solver === 'flip' ? createFlipParticleState(grid, flipParticleCapacityRef.current, flipRatioRef.current) : null;
     const visual: VolumeSystemVisual = {
-      group, raymarch, grid, gpu: null, gpuBusy: false, gpuFailed: false, solver, flip,
+      group, raymarch, grid, sparseGrid, gpu: null, gpuBusy: false, gpuFailed: false, solver, flip,
     };
     volumeVisualsRef.current.push(visual);
     updateVolumeSystemVisual(visual);
@@ -2296,12 +2339,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         setStatus('WebGPU compute solver active · CPU fallback remains available for unsupported devices');
       }).catch((cause) => {
         const message = cause instanceof Error ? cause.message : String(cause);
-        setStatus('WebGPU is unavailable; using the CPU Pyro solver. ' + message);
+        activateSparseCpuVolume(visual, pyroShadingRef.current);
+        setStatus('WebGPU unavailable · switched to sparse-brick CPU Pyro and sparse-atlas raymarch. ' + message);
       });
     } else {
       setStatus(solver === 'flip'
         ? 'Created Pyro volume · CPU FLIP/PIC hybrid with particle-grid pressure projection'
-        : 'Created Pyro volume · CPU Eulerian solver with GPU ray-marched viewport');
+        : 'Created Pyro volume · sparse-brick CPU Eulerian solver with sparse-atlas raymarch');
     }
   };
 
@@ -2316,6 +2360,17 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       return;
     }
     const solver = pyroSolverRef.current;
+    if (system.sparseGrid && solver === 'flip') {
+      system.grid = system.sparseGrid.toDense();
+      system.sparseGrid = null;
+      const extent = Math.max((system.grid.dimensions[0] - 1) * system.grid.voxelSize[0], (system.grid.dimensions[1] - 1) * system.grid.voxelSize[1], (system.grid.dimensions[2] - 1) * system.grid.voxelSize[2], 0.1);
+      const denseRaymarch = createVolumeRaymarchVisual(system.grid, extent);
+      setVolumeRaymarchShading(denseRaymarch, pyroShadingRef.current);
+      system.group.remove(system.raymarch.mesh);
+      disposeVolumeRaymarchVisual(system.raymarch);
+      system.raymarch = denseRaymarch;
+      system.group.add(denseRaymarch.mesh);
+    }
     system.gpu?.dispose();
     system.gpu = null;
     system.gpuFailed = false;
