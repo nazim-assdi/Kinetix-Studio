@@ -1,15 +1,15 @@
 /**
  * Kinetix native OpenFX helper protocol.
  *
- * This file defines the renderer-safe control-plane contract only. It does not
- * load native plug-ins inside Electron or claim that an OFX runtime exists.
- * Native binaries must be loaded by a separately sandboxed helper process.
+ * This file defines the renderer-safe control-plane contract. Native plug-ins
+ * are loaded only by the separate C++ helper process, not in Electron's renderer.
+ * Process separation is not a complete OS security sandbox.
  */
 export const KINETIX_OFX_PROTOCOL_VERSION = 1 as const;
 
 export type NativePlatform = 'win32' | 'darwin' | 'linux';
 export type OfxPixelFormat = 'RGBA8' | 'RGBA16F' | 'RGBA32F';
-export type OfxRenderContext = 'filter' | 'general' | 'transition';
+export type OfxRenderContext = 'generator' | 'filter' | 'general' | 'transition' | 'paint' | 'retimer';
 
 export interface NativeOfxHostHandshake {
   protocolVersion: typeof KINETIX_OFX_PROTOCOL_VERSION;
@@ -115,7 +115,7 @@ export function validateNativeOfxHandshake(value: unknown): HandshakeValidation 
   if (!Array.isArray(formats) || !formats.every((item) => ['RGBA8', 'RGBA16F', 'RGBA32F'].includes(String(item)))) {
     return { ok: false, reason: 'The native helper advertised an invalid pixel format.' };
   }
-  if (!Array.isArray(contexts) || !contexts.every((item) => ['filter', 'general', 'transition'].includes(String(item)))) {
+  if (!Array.isArray(contexts) || !contexts.every((item) => ['generator', 'filter', 'general', 'transition', 'paint', 'retimer'].includes(String(item)))) {
     return { ok: false, reason: 'The native helper advertised an invalid image-effect context.' };
   }
   const flags = ['tiles', 'multiResolution', 'temporalAccess', 'multithreadedRender', 'gpuRender'];
