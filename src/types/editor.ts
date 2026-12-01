@@ -580,6 +580,7 @@ export interface TimelineClip {
     matteWidth: number;
     matteHeight: number;
     createdAt: string;
+    revision?: number;
   };
   volume: number;
   fadeIn: number;
