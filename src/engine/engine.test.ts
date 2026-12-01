@@ -1863,6 +1863,33 @@ test('Vector mask graphs evaluate analytic shapes, combine operations and parse 
   assert.throws(() => parseVectorMaskGraph({ nodes: [{ primitive: 'unknown' }] }), /unsupported primitive/);
 });
 
+test('Vector polygon and stroke nodes use normalized canvas coordinates and feathered edges', () => {
+  const base = createVectorMaskGraph();
+  const polygon = {
+    ...base.nodes[0],
+    id: 'polygon',
+    primitive: 'polygon' as const,
+    center: [0.5, 0.5] as [number, number],
+    size: [0.6, 0.6] as [number, number],
+    points: [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]] as Array<[number, number]>,
+    feather: 0,
+  };
+  const polygonGraph = { ...base, nodes: [polygon] };
+  assert.equal(evaluateVectorMaskGraph(polygonGraph, 0.5, 0.5), 1);
+  assert.equal(evaluateVectorMaskGraph(polygonGraph, 0.05, 0.05), 0);
+
+  const stroke = {
+    ...polygon,
+    id: 'stroke',
+    primitive: 'stroke' as const,
+    points: [[0.2, 0.5], [0.8, 0.5]] as Array<[number, number]>,
+    strokeWidth: 0.08,
+  };
+  const strokeGraph = { ...base, nodes: [stroke] };
+  assert.equal(evaluateVectorMaskGraph(strokeGraph, 0.5, 0.5), 1);
+  assert.equal(evaluateVectorMaskGraph(strokeGraph, 0.5, 0.8), 0);
+});
+
 test('Pyro volume advects smoke and fuel into heat and flame channels', () => {
   const grid = createPyroVolumeGrid([8, 10, 8], 1.6);
   assert.equal(grid.temperature.length, 8 * 10 * 8);
