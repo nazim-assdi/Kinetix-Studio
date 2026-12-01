@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  KINETIX_OFX_PROTOCOL_VERSION,
+  canRenderNativeOfxPlugin,
+  validateNativeOfxHandshake,
+  validateSharedImagePlane,
+} from './nativeOfxProtocol';
+import { confidenceMaskToAlpha } from './personSegmentation';
+import { compileGpuRenderGraph, selectGpuBackend, type GpuRenderNode } from '../renderer/gpuRenderGraph';
+
+const validHandshake = {
+  protocolVersion: KINETIX_OFX_PROTOCOL_VERSION,
+  hostName: 'Kinetix OFX Host',
+  hostBuild: '0.1.0',
+  platform: 'win32',
+  architecture: 'x64',
+  openFxApiVersions: ['1.4', '1.5'],
+  controlTransport: 'jsonl-stdio',
+  imageTransport: 'named-shared-memory',
+  capabilities: {
+    pixelFormats: ['RGBA8', 'RGBA16F'],
+    contexts: ['filter', 'general'],
+    tiles: true,
+    multiResolution: true,
+    temporalAccess: true,
+    multithreadedRender: true,
+    gpuRender: false,
+  },
+};
+
+test('native OFX handshake validates protocol and rejects mismatched transport', () => {
+  assert.equal(validateNativeOfxHandshake(validHandshake).ok, true);
+  assert.equal(validateNativeOfxHandshake({ ...validHandshake, protocolVersion: 99 }).ok, false);
+  assert.equal(validateNativeOfxHandshake({ ...validHandshake, imageTransport: 'raw-pointers' }).ok, false);
+});
+
+test('native OFX binary needs an approved descriptor before rendering', () => {
+  const descriptor = {
+    identifier: 'org.example.effect',
+    label: 'Example Effect',
+    vendor: 'Example Vendor',
+    version: { major: 1, minor: 0, patch: 0 },
+    api: 'OfxImageEffectPluginAPI',
+    apiVersion: 1,
+    contexts: ['filter'],
+    pixelFormats: ['RGBA8'],
+    binarySha256: 'a'.repeat(64),
+    trustedByUser: true,
+  };
+  assert.equal(canRenderNativeOfxPlugin(validateNativeOfxHandshake(validHandshake), descriptor), true);
+  assert.equal(canRenderNativeOfxPlugin(validateNativeOfxHandshake(validHandshake), { ...descriptor, trustedByUser: false }), false);
+});
+
+test('shared image-plane contract checks stride and allocation bounds', () => {
+  const plane = { handle: 'kinetix_shm_0001', byteOffset: 0, byteLength: 4096, width: 16, height: 16, rowStrideBytes: 64, pixelFormat: 'RGBA8' };
+  assert.equal(validateSharedImagePlane(plane), true);
+  assert.equal(validateSharedImagePlane({ ...plane, byteLength: 100 }), false);
+});
+
+test('person confidence becomes a bounded, soft 8-bit alpha matte', () => {
+  assert.deepEqual(
+    [...confidenceMaskToAlpha(new Float32Array([0, 0.35, 0.5, 0.65, 1]))],
+    [0, 0, 128, 255, 255]
+  );
+  assert.deepEqual(
+    [...confidenceMaskToAlpha(new Float32Array([0, 1]), 0.25, 0.75, true)],
+    [255, 0]
+  );
+  assert.throws(() => confidenceMaskToAlpha(new Float32Array([0]), 0.8, 0.2), /thresholds/);
+});
+
+function node(id: string, kind: GpuRenderNode['kind'], inputs: string[], outputId: string): GpuRenderNode {
+  return { id, kind, inputs, output: { id: outputId, width: 1920, height: 1080, format: 'rgba8unorm' } };
+}
+
+test('GPU graph compiles dependencies in order and calculates texture lifetimes', () => {
+  const graph = [
+    node('output', 'output', ['composite-texture'], 'final-texture'),
+    node('composite', 'composite', ['effect-texture'], 'composite-texture'),
+    node('effect', 'effect', ['source-texture'], 'effect-texture'),
+    node('source', 'source', [], 'source-texture'),
+  ];
+  const compiled = compileGpuRenderGraph(graph, 'output');
+  assert.deepEqual(compiled.orderedNodes.map((item) => item.id), ['source', 'effect', 'composite', 'output']);
+  assert.equal(compiled.width, 1920);
+  assert.equal(compiled.resourceLifetimes.find((item) => item.resourceId === 'source-texture')?.lastUse, 1);
+});
+
+test('GPU graph rejects missing resources and cycles', () => {
+  assert.throws(() => compileGpuRenderGraph([node('output', 'output', ['missing'], 'final')], 'output'), /no producer/);
+  const cyclic = [
+    node('a', 'effect', ['b-texture'], 'a-texture'),
+    node('b', 'effect', ['a-texture'], 'b-texture'),
+    node('output', 'output', ['a-texture'], 'final'),
+  ];
+  assert.throws(() => compileGpuRenderGraph(cyclic, 'output'), /cycle/);
+});
+
+test('renderer backend selection prefers GPU and retains Canvas2D fallback', () => {
+  assert.equal(selectGpuBackend({ webgpu: true, webgl2: true }), 'webgpu');
+  assert.equal(selectGpuBackend({ webgpu: false, webgl2: true }), 'webgl2');
+  assert.equal(selectGpuBackend({ webgpu: false, webgl2: false }), 'canvas2d');
+});
