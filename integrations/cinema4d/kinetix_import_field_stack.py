@@ -78,8 +78,10 @@ def _import_preset(doc, payload):
         doc.InsertObject(field_object, parent=root)
 
         layer = c4d.modules.mograph.FieldLayer(c4d.FLfield)
-        if not layer.SetLinkedObject(field_object):
-            unsupported.append(field_object.GetName() + " (Cinema 4D refused object link)")
+        # SetLinkedObject is a void method in Cinema 4D's Python API.
+        layer.SetLinkedObject(field_object)
+        if layer.GetLinkedObject(doc) is None:
+            unsupported.append(field_object.GetName() + " (Cinema 4D did not retain the object link)")
             field_object.Remove()
             continue
         strength = max(0.0, min(1.0, float(entry.get("strength", 1.0))))
