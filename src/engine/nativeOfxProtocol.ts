@@ -108,9 +108,10 @@ export function validateNativeOfxHandshake(value: unknown): HandshakeValidation 
   if (value.controlTransport !== 'jsonl-stdio' || value.imageTransport !== 'named-shared-memory') {
     return { ok: false, reason: 'The native helper transport does not match the Kinetix protocol.' };
   }
-  if (!isRecord(value.capabilities)) return { ok: false, reason: 'The native helper capabilities are missing.' };
-  const formats = value.capabilities.pixelFormats;
-  const contexts = value.capabilities.contexts;
+  const capabilities = value.capabilities;
+  if (!isRecord(capabilities)) return { ok: false, reason: 'The native helper capabilities are missing.' };
+  const formats = capabilities.pixelFormats;
+  const contexts = capabilities.contexts;
   if (!Array.isArray(formats) || !formats.every((item) => ['RGBA8', 'RGBA16F', 'RGBA32F'].includes(String(item)))) {
     return { ok: false, reason: 'The native helper advertised an invalid pixel format.' };
   }
@@ -118,7 +119,7 @@ export function validateNativeOfxHandshake(value: unknown): HandshakeValidation 
     return { ok: false, reason: 'The native helper advertised an invalid image-effect context.' };
   }
   const flags = ['tiles', 'multiResolution', 'temporalAccess', 'multithreadedRender', 'gpuRender'];
-  if (!flags.every((flag) => typeof value.capabilities?.[flag] === 'boolean')) {
+  if (!flags.every((flag) => typeof capabilities[flag] === 'boolean')) {
     return { ok: false, reason: 'The native helper capability flags are incomplete.' };
   }
   return { ok: true, value: value as unknown as NativeOfxHostHandshake };
