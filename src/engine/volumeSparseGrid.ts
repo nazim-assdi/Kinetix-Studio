@@ -406,10 +406,11 @@ export function stepSparsePyroVolumeSimulation(
 export function copyDenseMaskToSparseGrid(grid: SparsePyroVolumeGrid, denseMask: Float32Array): void {
   const [nx, ny, nz] = grid.dimensions;
   if (denseMask.length !== nx * ny * nz) throw new Error('Dense mask dimensions do not match the sparse Pyro grid.');
-  const candidates = sparseCandidateBricks(grid);
-  forEachSparseCandidate(grid, candidates, (x, y, z) => {
+  // Scan the one retained dense mask plane so new painted masks can activate previously
+  // empty bricks anywhere in the volume, not only next to an existing smoke/fire brick.
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
     const value = denseMask[sparseIndex(x, y, z, nx, ny)];
     if (!Number.isFinite(value)) throw new Error('Dense mask contains non-finite values.');
     grid.setVoxel('mask', x, y, z, sparseClamp01(value));
-  });
+  }
 }
