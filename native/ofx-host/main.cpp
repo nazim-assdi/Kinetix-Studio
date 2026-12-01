@@ -106,9 +106,9 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setIntProperty(kOfxPropAPIVersion, 1, 0);
     _properties.setIntProperty(kOfxImageEffectHostPropIsBackground, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 0);
-    _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 1);
-    _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 1);
-    _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
+    _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 0);
+    _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentAlpha, 1);
     // The discovery helper advertises byte RGBA/alpha only until the full
@@ -183,7 +183,7 @@ std::string handshakeJson() {
          << "\"imageTransport\":\"named-shared-memory\","
          << "\"capabilities\":{\"pixelFormats\":[\"RGBA8\"],"
          << "\"contexts\":[\"generator\",\"filter\",\"general\",\"transition\"],"
-         << "\"tiles\":true,\"multiResolution\":true,\"temporalAccess\":true,"
+         << "\"tiles\":false,\"multiResolution\":false,\"temporalAccess\":false,"
          << "\"multithreadedRender\":false,\"gpuRender\":false}}";
   return result.str();
 }
