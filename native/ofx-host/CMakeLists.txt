@@ -52,6 +52,32 @@ target_include_directories(kinetix-ofx-host PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/render"
 )
 target_link_libraries(kinetix-ofx-host PRIVATE OfxHost expat)
+
+# Official OpenFX Invert example used only for native host integration tests.
+add_library(kinetix-test-invert MODULE test-plugin/invert.cpp)
+target_include_directories(kinetix-test-invert PRIVATE "\${OFX_HEADER_DIR}")
+set_target_properties(kinetix-test-invert PROPERTIES
+  PREFIX ""
+  SUFFIX ".ofx"
+  LIBRARY_OUTPUT_DIRECTORY "\${CMAKE_BINARY_DIR}/test-plugin-bin"
+  RUNTIME_OUTPUT_DIRECTORY "\${CMAKE_BINARY_DIR}/test-plugin-bin"
+  WINDOWS_EXPORT_ALL_SYMBOLS ON
+)
+if(WIN32)
+  set(OFX_TEST_ARCH "win64")
+elseif(APPLE)
+  set(OFX_TEST_ARCH "MacOS-x86-64")
+else()
+  set(OFX_TEST_ARCH "Linux-x86-64")
+endif()
+set(OFX_TEST_BUNDLE_DIR "\${CMAKE_BINARY_DIR}/test-plugins/kinetix-invert.ofx.bundle/Contents/\${OFX_TEST_ARCH}")
+add_custom_command(TARGET kinetix-test-invert POST_BUILD
+  COMMAND \${CMAKE_COMMAND} -E make_directory "\${OFX_TEST_BUNDLE_DIR}"
+  COMMAND \${CMAKE_COMMAND} -E copy "$<TARGET_FILE:kinetix-test-invert>" "\${OFX_TEST_BUNDLE_DIR}/kinetix-invert.ofx"
+  VERBATIM
+)
+
+
 if(WIN32)
   target_compile_definitions(kinetix-ofx-host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
