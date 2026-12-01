@@ -40,7 +40,7 @@ A replacement must move timeline layer textures, camera projection, lights, PBR 
 
 ## Verification performed
 
-- Engine tests cover automatic keyframes, mask interpolation, measured-point baking and the media licence allow-list.
+- Engine tests cover automatic keyframes, mask interpolation, measured-point baking and the media licence allow-list. New architecture tests cover OFX handshake/trust/shared-memory contracts, person matte alpha conversion and GPU graph dependency/lifetime planning.
 - CI runs TypeScript validation and production bundling.
 - The effect visual QA workflow renders the bundled effect catalog against licensed test footage on Ubuntu and Windows.
 - A passing build or visual-QA run does not certify vendor binary compatibility, temporal person segmentation or a GPU timeline renderer; those remain explicitly unimplemented above.
