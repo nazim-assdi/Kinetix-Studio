@@ -228,9 +228,24 @@ export interface EffectItem {
   pluginEffectId?: string;
 }
 
+export type LayerMaskShape = 'rect' | 'rounded-rect' | 'ellipse' | 'pen' | 'brush' | 'lasso' | 'curve' | 'line';
+
+export type LayerMaskGenerator =
+  | 'none'
+  | 'cavity'
+  | 'curvature'
+  | 'ao'
+  | 'normal'
+  | 'noise'
+  | 'alpha'
+  | 'smart-dirt'
+  | 'smart-rust'
+  | 'linear-field'
+  | 'radial-field';
+
 export interface LayerMask {
   enabled: boolean;
-  shape: 'rect' | 'rounded-rect' | 'ellipse';
+  shape: LayerMaskShape;
   x: number;
   y: number;
   width: number;
@@ -238,6 +253,20 @@ export interface LayerMask {
   feather: number;
   inverted: boolean;
   opacity: number;
+  /** Path points in normalized composition-percent coordinates relative to the mask centre. */
+  points?: Array<{ x: number; y: number }>;
+  /** Brush stroke width in composition pixels. */
+  strokeWidth?: number;
+  /** Image-derived/procedural mask source. */
+  generator?: LayerMaskGenerator;
+  /** Generator influence, 0..100. */
+  generatorAmount?: number;
+  /** Alpha morphology radius in pixels: positive expands, negative contracts. */
+  grow?: number;
+  /** Alpha contrast around the 50% edge, 0..100. */
+  sharpen?: number;
+  /** Additional edge smoothing blur in pixels, 0..40. */
+  smooth?: number;
 }
 
 export interface ColorWheelChannel {
