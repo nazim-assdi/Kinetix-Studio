@@ -327,7 +327,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
       )}
 
       <p className="mt-auto text-[9px] leading-4 text-[#77869A]">
-        This milestone loads bundles and calls OpenFX load/describe/describe-in-context actions. Effect instances, parameter editing, pixel-buffer rendering and GPU suites are not enabled yet. After Effects .aex binaries are not OpenFX plug-ins.
+        This host renders Filter-context RGBA8 frames for test patterns and selected still images. Results can be baked to a new PNG clip. Persistent editable timeline effects, dynamic OFX parameter controls, direct video playback/export, float/half formats and GPU suites are not implemented. After Effects .aex binaries are not OpenFX plug-ins.
       </p>
     </div>
   );
