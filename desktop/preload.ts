@@ -18,6 +18,25 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
   importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
+  scanOpenFxPlugins: (): Promise<{
+      cancelled: boolean;
+      host?: string;
+      helperReady?: boolean;
+      discoveryOnly?: boolean;
+      plugins: Array<{
+        identifier: string;
+        label: string;
+        vendor: string;
+        version: { major: number; minor: number; patch: number };
+        api: string;
+        apiVersion: number;
+        contexts: string[];
+        pixelFormats: string[];
+        trustedByUser: boolean;
+      }>;
+      warning: string;
+      diagnostics?: string;
+    }> => ipcRenderer.invoke('kinetix:scan-ofx-plugins'),
   startNativeRender: (options: {
     width: number; height: number; fps: number; duration: number; projectName: string;
     quality: 'compact' | 'balanced' | 'master' | 'fast';
