@@ -337,6 +337,7 @@ export function updateMaskAtTime(
       shape: nextMask.shape,
       inverted: nextMask.inverted,
       points: nextMask.points,
+      paths: nextMask.paths,
       strokeWidth: nextMask.strokeWidth,
       generator: nextMask.generator ?? 'none',
       generatorAmount: nextMask.generatorAmount ?? 65,
