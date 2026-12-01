@@ -1,4 +1,5 @@
 import React from 'react';
+import { createVectorMaskGraph } from '../engine/vectorMasks';
 import { EffectTemplateShelf } from './EffectTemplateShelf';
 import {
   Clock,
@@ -1847,6 +1848,65 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           />
                         </label>
                       )}
+
+                      <div className="rounded border border-[#39475B] bg-[#151D2A] p-2 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-semibold text-[#BFD8F8]">Resolution-independent Vector Graph</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (mask.vectorGraph) patchMask({ vectorGraph: undefined });
+                              else patchMask({
+                                shape: 'rect', x: 0, y: 0, width: 100, height: 100,
+                                vectorGraph: createVectorMaskGraph(),
+                              });
+                            }}
+                            className="rounded border border-[#466B92] px-2 py-1 text-[9px] text-[#C7E0FF]"
+                          >
+                            {mask.vectorGraph ? 'Remove Graph' : 'Enable Vector'}
+                          </button>
+                        </div>
+                        {mask.vectorGraph && (() => {
+                          const graph = mask.vectorGraph;
+                          const active = graph.nodes[0];
+                          if (!active) return null;
+                          const updateNode = (patch: Partial<typeof active>) =>
+                            patchMask({ vectorGraph: { ...graph, nodes: [{ ...active, ...patch }, ...graph.nodes.slice(1)] } });
+                          return (
+                            <div className="grid grid-cols-2 gap-2">
+                              <label className="block text-[9px] text-[#9BA1AD]">Vector Shape
+                                <select value={active.primitive} onChange={(event) => updateNode({ primitive: event.target.value as typeof active.primitive })} className="mt-1 w-full rounded border border-[#303B4C] bg-[#101722] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
+                                  <option value="rectangle">Rectangle</option><option value="rounded-rectangle">Rounded Rectangle</option><option value="ellipse">Ellipse</option><option value="polygon">Polygon Path</option><option value="stroke">Vector Stroke</option><option value="linear">Linear Field</option><option value="radial">Radial Field</option><option value="noise">Vector Noise</option>
+                                </select>
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Combine
+                                <select value={active.operation} onChange={(event) => updateNode({ operation: event.target.value as typeof active.operation })} className="mt-1 w-full rounded border border-[#303B4C] bg-[#101722] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
+                                  <option value="replace">Replace</option><option value="union">Union</option><option value="subtract">Subtract</option><option value="intersect">Intersect</option><option value="add">Add</option><option value="multiply">Multiply</option>
+                                </select>
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Feather · {active.feather.toFixed(3)}
+                                <input type="range" min="0" max="0.15" step="0.001" value={active.feather} onChange={(event) => updateNode({ feather: Number(event.target.value) })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Strength · {Math.round(active.strength * 100)}%
+                                <input type="range" min="0" max="1" step="0.01" value={active.strength} onChange={(event) => updateNode({ strength: Number(event.target.value) })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Center X · {active.center[0].toFixed(2)}
+                                <input type="range" min="0" max="1" step="0.01" value={active.center[0]} onChange={(event) => updateNode({ center: [Number(event.target.value), active.center[1]] })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Center Y · {active.center[1].toFixed(2)}
+                                <input type="range" min="0" max="1" step="0.01" value={active.center[1]} onChange={(event) => updateNode({ center: [active.center[0], Number(event.target.value)] })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Width · {active.size[0].toFixed(2)}
+                                <input type="range" min="0.01" max="1.5" step="0.01" value={active.size[0]} onChange={(event) => updateNode({ size: [Number(event.target.value), active.size[1]] })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Height · {active.size[1].toFixed(2)}
+                                <input type="range" min="0.01" max="1.5" step="0.01" value={active.size[1]} onChange={(event) => updateNode({ size: [active.size[0], Number(event.target.value)] })} className="w-full studio-slider" />
+                              </label>
+                            </div>
+                          );
+                        })()}
+                        <p className="text-[9px] leading-relaxed text-[#8293AA]">Vector primitives and field nodes stay resolution-independent; the compositor samples them at the final frame size. Image-derived cavity, alpha and color analysis remain source-image operations.</p>
+                      </div>
 
                       {mask.generator && mask.generator !== 'none' && (
                         <label className="block text-[10px] text-[#9BA1AD]">
