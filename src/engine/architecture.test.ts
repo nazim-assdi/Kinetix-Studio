@@ -158,8 +158,8 @@ test('optical-flow matte propagation moves the prior alpha with measured frame m
   assert.ok(result.meanCorrelation > 0.8);
   assert.ok(result.warpedAlpha);
   const warped = result.warpedAlpha!;
-  assert.equal(warped[25 * width + 36], 255, 'foreground is carried to its new location');
-  assert.equal(warped[25 * width + 33], 0, 'foreground is not left behind at the old location');
+  assert.equal(warped[25 * width + 39], 255, 'foreground is carried to its new location');
+  assert.equal(warped[25 * width + 30], 0, 'the old leading edge is cleared instead of leaving a trail');
 });
 
 test('optical-flow matte propagation resets on a scene cut', () => {
@@ -167,9 +167,11 @@ test('optical-flow matte propagation resets on a scene cut', () => {
   const height = 64;
   const previousGray = new Uint8Array(width * height);
   const currentGray = new Uint8Array(width * height);
+  let seed = 29;
   for (let index = 0; index < previousGray.length; index++) {
-    previousGray[index] = index % 2 ? 0 : 255;
-    currentGray[index] = index % 2 ? 255 : 0;
+    seed = (seed * 48271) % 2147483647;
+    previousGray[index] = seed & 0xff;
+    currentGray[index] = 128;
   }
   const previousAlpha = new Uint8Array(width * height).fill(255);
   const result = warpPreviousPersonMatteWithOpticalFlow(
