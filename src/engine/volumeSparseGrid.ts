@@ -341,13 +341,15 @@ export function stepSparsePyroVolumeSimulation(
       const temperature = sparseClamp01(sampleSparseChannel(current, 'temperature', bx, by, bz) * Math.exp(-cooling * dt * maskActivity));
       const fuel = sparseClamp01(sampleSparseChannel(current, 'fuel', bx, by, bz));
       const flame = sparseClamp01(sampleSparseChannel(current, 'flame', bx, by, bz));
-      const burn = fuel > 0 && temperature > ignition ? Math.min(fuel, (temperature - ignition) * burnRate * dt) : 0;
+      const burn = maskActivity > 0 && fuel > 0 && temperature > ignition
+        ? Math.min(fuel, (temperature - ignition) * burnRate * dt) * maskActivity
+        : 0;
       const source = y < Math.max(2, Math.round(ny * 0.1)) && Math.hypot(x / nx - 0.5, z / nz - 0.5) < 0.11;
       const injectedFuel = source ? sourceRate * dt : 0;
       const injectedHeat = source ? sourceRate * dt * 0.75 : 0;
       const nextFuel = sparseClamp01(fuel - burn + injectedFuel * maskActivity);
       const nextTemperature = sparseClamp01(temperature + burn * heatYield + injectedHeat * maskActivity);
-      const nextFlame = sparseClamp01(Math.max(flame * Math.exp(-2.2 * dt), burn * 5.5));
+      const nextFlame = sparseClamp01(Math.max(flame * Math.exp(-2.2 * dt * maskActivity), burn * 5.5));
       const nextDensity = sparseClamp01(density * Math.exp(-dissipation * dt * maskActivity) + burn * sootYield);
       const local = sparseCurlNoise(x * 0.11, y * 0.1, z * 0.11, current.elapsed);
       const velocityActivity = Math.max(0.04, 1 - mask * maskInfluence);
