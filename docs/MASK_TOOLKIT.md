@@ -20,7 +20,7 @@
 - Windows desktop adds **Open .c4d Scene** in Scene 3D Studio.
 - Kinetix finds the installed `c4dpy.exe` (or asks the user to locate it), then runs `integrations/cinema4d/c4dpy_export_scene.py` in a separate Cinema 4D headless process.
 - The source .c4d is opened by Cinema 4D's `LoadDocument`; object/generator/plugin geometry is evaluated through Current State to Object and transferred as Kinetix polygon meshes.
-- Basic material colors, UV coordinates, FPS/range metadata, installed plugin inventory and evaluated FieldList grid samples are transferred.
+- Basic material colors, UV coordinates, camera/light/Null metadata, FPS/range metadata, installed plugin inventory and evaluated FieldList grid samples are transferred.
 - The imported geometry is baked into Kinetix's native scene. The original .c4d file is not modified.
 
 ### Third-party plug-ins
@@ -35,7 +35,7 @@
 - Kinetix imports those evaluated samples into mesh vertex masks or Pyro Volume masks using trilinear sampling.
 
 ### Scene conversion scope
-- Current .c4d import converts evaluated polygon geometry, UVs and basic material color. It does not yet reconstruct every native C4D object class, full hierarchy semantics, animation tracks, nodes/material networks, XPresso graphs, simulation caches, render settings or proprietary renderer output.
+- Current .c4d import converts evaluated polygon geometry, UVs, basic material colors and basic camera/light/Null metadata. It flattens hierarchy and approximates C4D lights as point lights and cameras as perspective cameras. It does not yet reconstruct every native C4D object class, full hierarchy semantics, animation tracks, nodes/material networks, XPresso graphs, simulation caches, render settings or proprietary renderer output.
 - Procedural/generator objects that Current State to Object can evaluate are imported as baked meshes. GUI-only plug-ins, missing assets and unsupported generators appear as import warnings or errors.
 
 ## Pyro / volume simulation
