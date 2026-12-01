@@ -514,6 +514,27 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   };
 
+  const runWebGpuHardwareQa = async () => {
+    if (webGpuQaBusy) return;
+    setWebGpuQaBusy(true);
+    setError('');
+    setStatus('Running real WebGPU compute, pressure projection and CPU readback verification…');
+    try {
+      const report = await runVolumeGpuHardwareSelfTest();
+      setStatus(
+        'WebGPU hardware QA passed · ' + report.adapter +
+        ' · 8×10×8 test grid · ' + report.activeVoxels + ' active voxels · ' +
+        report.outputBytes.toLocaleString() + ' readback bytes · ' + report.elapsedMs.toFixed(1) + ' ms'
+      );
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'WebGPU hardware QA failed.';
+      setError(message);
+      setStatus('WebGPU hardware QA failed');
+    } finally {
+      setWebGpuQaBusy(false);
+    }
+  };
+
   const runCinema4DRuntimeQa = async () => {
     const runner = window.kinetixDesktop?.testCinema4DRuntime;
     if (!runner) {
@@ -2477,6 +2498,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" disabled={volumeCacheBusy} onClick={() => void exportOpenVdbCache()} className="rounded border border-[#52755F] bg-[#192F25] px-2.5 py-1.5 text-[10px] text-[#D5F1DE] hover:bg-[#234331] disabled:opacity-50">Export OpenVDB</button>
             <button type="button" onClick={createParticleSystem} className="rounded border border-[#3C7968] bg-[#17372F] px-2.5 py-1.5 text-[10px] text-[#D2F2E6] hover:bg-[#205040]">Add Particle System</button>
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
+            <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'Test WebGPU'}</button>
             <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'Test WebGPU'}</button>
             <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
               {simulationRunning ? 'Pause Simulation' : 'Run Simulation'}
