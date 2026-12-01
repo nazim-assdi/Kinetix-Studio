@@ -46,13 +46,27 @@ declare global {
         host: string; hostVersion: number; fps: number; startFrame: number; endFrame: number;
         objectCount: number; meshCount: number; vertexCount: number; pluginRuntime: string;
         loadedPlugins: Array<{ id: number; name: string }>;
+        renderSettings: { width?: number; height?: number; fps?: number; format?: number; rendererId?: number; antiAliasing?: number };
+        animationTracks: Array<{
+          sourceId: string; name: string;
+          samples: Array<{ frame: number; time: number; matrix: number[] }>;
+        }>;
         sceneObjects: Array<{
+          sourceId: string; parentId?: string;
           name: string; kind: 'group' | 'light' | 'camera'; matrix: number[];
           color?: [number, number, number]; intensity?: number; fov?: number; sourceType?: string;
+          lightType?: 'point' | 'directional' | 'spot'; coneAngle?: number;
+          sensorWidth?: number; focalLength?: number; nearClip?: number; farClip?: number;
         }>;
         meshes: Array<{
-          name: string; positions: number[]; uvs?: number[]; indices: number[];
-          material?: { name: string; color: [number, number, number]; roughness?: number; metalness?: number };
+          name: string; sourceId?: string; positions: number[]; uvs?: number[]; indices: number[];
+          material?: {
+            name: string; color: [number, number, number]; roughness?: number; metalness?: number;
+            emissive?: [number, number, number]; emissiveIntensity?: number; opacity?: number;
+            transparent?: boolean; reflectanceColor?: [number, number, number]; reflectanceIntensity?: number;
+            channelStates?: Record<string, boolean>; nodeBased?: boolean;
+            shaderInventory?: Array<{ name: string; type: number }>;
+          };
           sourceType?: string; sourceMatrix?: number[];
         }>;
         fieldBakes: Array<{
