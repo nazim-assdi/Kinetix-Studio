@@ -395,10 +395,25 @@ export class VolumeGpuCompute {
         maxStorageBufferBindingSize: Math.min(adapter.limits.maxStorageBufferBindingSize, 128 * 1024 * 1024),
       },
     });
+    let validationScopeOpen = false;
+    let solver: VolumeGpuCompute | null = null;
     try {
-      return new VolumeGpuCompute(device, grid);
+      device.pushErrorScope('validation');
+      validationScopeOpen = true;
+      solver = new VolumeGpuCompute(device, grid);
+      const validationError = await device.popErrorScope();
+      validationScopeOpen = false;
+      if (validationError) {
+        solver.dispose();
+        throw new Error('WebGPU Pyro shader or pipeline validation failed: ' + validationError.message);
+      }
+      return solver;
     } catch (error) {
-      device.destroy();
+      if (validationScopeOpen) {
+        try { await device.popErrorScope(); } catch { /* Ignore a secondary scope cleanup error. */ }
+      }
+      if (solver) solver.dispose();
+      else device.destroy();
       throw error;
     }
   }
