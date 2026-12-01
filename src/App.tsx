@@ -2274,6 +2274,79 @@ export default function App() {
     });
   };
 
+  // Apply a rendered native OpenFX Filter result to the selected still.
+  // The source asset is intentionally retained in Project Bin as a backup.
+  const handleApplyNativeOfxRender = async (
+    clipId: string,
+    rendered: {
+      identifier: string;
+      label: string;
+      width: number;
+      height: number;
+      rgba: ArrayBuffer;
+    }
+  ): Promise<void> => {
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip || clip.kind !== 'image') throw new Error('Select a still-image clip before applying a native OFX render.');
+    const { width, height, rgba } = rendered;
+    if (!Number.isInteger(width) || !Number.isInteger(height) ||
+        width < 1 || height < 1 || width > 4096 || height > 4096 ||
+        width * height > 16_777_216 || rgba.byteLength !== width * height * 4) {
+      throw new Error('The native OFX output dimensions or RGBA8 buffer are invalid.');
+    }
+
+    const outputCanvas = document.createElement('canvas');
+    outputCanvas.width = width;
+    outputCanvas.height = height;
+    const outputContext = outputCanvas.getContext('2d');
+    if (!outputContext) throw new Error('Could not prepare the native OFX output image.');
+    outputContext.putImageData(
+      new ImageData(new Uint8ClampedArray(rgba), width, height),
+      0,
+      0
+    );
+
+    const outputBlob = await new Promise<Blob>((resolve, reject) => {
+      outputCanvas.toBlob(
+        (blob) => blob ? resolve(blob) : reject(new Error('Could not encode the native OFX output image.')),
+        'image/png'
+      );
+    });
+    if (outputBlob.size > 24 * 1024 * 1024) {
+      throw new Error('The rendered PNG is larger than 24 MB. Reduce the source image dimensions and try again.');
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not store the rendered OFX image in the project.'));
+      reader.onload = () => {
+        const value = String(reader.result ?? '');
+        if (!value.startsWith('data:image/png;base64,')) reject(new Error('The rendered OFX image could not be encoded.'));
+        else resolve(value);
+      };
+      reader.readAsDataURL(outputBlob);
+    });
+
+    const newAsset: ProjectAsset = {
+      id: 'ofx_render_' + crypto.randomUUID(),
+      name: clip.name + ' · ' + rendered.label,
+      kind: 'image',
+      src: dataUrl,
+      duration: clip.duration,
+      width,
+      height,
+      thumbnail: dataUrl,
+      sourceProvider: 'Native OpenFX · ' + rendered.identifier,
+      sourceLicense: 'Rendered derivative of the user-supplied source image',
+    };
+    setAssets((previous) => [newAsset, ...previous]);
+    updateClipById(clip.id, (current) => ({
+      ...current,
+      assetId: newAsset.id,
+      src: dataUrl,
+      name: current.name + ' · ' + rendered.label,
+    }), true);
+  };
+
   // Mask-guided still-image inpainting. The result replaces the selected image layer;
   // the original remains available in Project Bin history.
   const handleRunAiInpaint = async (clipId: string, prompt: string): Promise<{ model: string }> => {
@@ -3203,6 +3276,7 @@ export default function App() {
               onRunAiPrompt={handleRunAiPrompt}
               onRunAiInpaint={handleRunAiInpaint}
               onApplyPersonMatte={(clipId, personMatte) => updateClipById(clipId, (clip) => ({ ...clip, personMatte }), true)}
+              onApplyNativeOfxRender={handleApplyNativeOfxRender}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
