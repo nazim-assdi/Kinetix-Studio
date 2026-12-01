@@ -2110,6 +2110,7 @@ test('Staggered MAC/APIC solver allocates face grids, transfers affine velocity 
   assert.ok(Array.from(particles.macVelocityY ?? []).every(Number.isFinite));
   assert.ok(Array.from(particles.macVelocityZ ?? []).every(Number.isFinite));
   assert.ok(Array.from(grid.pressure).every(Number.isFinite));
+  assert.ok(grid.pressure.some((value) => Math.abs(value) > 1e-8), 'the pressure projection should solve a non-zero field for a divergent particle transfer');
   assert.ok(Array.from(grid.divergence).every(Number.isFinite));
   assert.ok(grid.density.some((value) => value > 0));
   assert.ok(grid.temperature.some((value) => value > 0));
@@ -2212,11 +2213,12 @@ test('Sparse-atlas raymarch renders allocated bricks and refreshes the same text
   assert.ok(visual.atlasDimensions);
   assert.ok(visual.data.length < 32 * 32 * 32 * 4);
   const textureData = visual.texture.image.data as Uint8Array;
+  const textureVersion = visual.texture.version;
   sparse.setVoxel('density', 12, 12, 12, 0.25);
   updateSparseVolumeRaymarchVisual(visual, sparse);
   assert.equal(visual.texture.image.data, textureData);
   assert.equal(visual.data, textureData);
-  assert.equal(visual.texture.needsUpdate, true);
+  assert.ok(visual.texture.version > textureVersion);
   disposeVolumeRaymarchVisual(visual);
 });
 
