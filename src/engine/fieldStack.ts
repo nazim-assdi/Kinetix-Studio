@@ -255,16 +255,19 @@ export function applyFieldStackToVertexBuffer(
     const offset = index * 3;
     const colorOffset = index * 3;
     const context: FieldSampleAttributes = {};
-    if (attributes?.normals?.length >= offset + 3) context.normalY = attributes.normals[offset + 1];
-    if (attributes?.colors?.length >= colorOffset + 3) {
-      context.red = attributes.colors[colorOffset];
-      context.green = attributes.colors[colorOffset + 1];
-      context.blue = attributes.colors[colorOffset + 2];
+    const normals = attributes?.normals;
+    const colors = attributes?.colors;
+    const uvs = attributes?.uvs;
+    if (normals && normals.length >= offset + 3) context.normalY = normals[offset + 1];
+    if (colors && colors.length >= colorOffset + 3) {
+      context.red = colors[colorOffset];
+      context.green = colors[colorOffset + 1];
+      context.blue = colors[colorOffset + 2];
       context.colorLuma = context.red! * 0.2126 + context.green! * 0.7152 + context.blue! * 0.0722;
     }
-    if (attributes?.uvs?.length >= index * 2 + 2) {
-      context.u = attributes.uvs[index * 2];
-      context.v = attributes.uvs[index * 2 + 1];
+    if (uvs && uvs.length >= index * 2 + 2) {
+      context.u = uvs[index * 2];
+      context.v = uvs[index * 2 + 1];
     }
     const sampled = evaluateFieldStackAtPosition(stack, [positions[offset], positions[offset + 1], positions[offset + 2]], context);
     const next = combineMaskValue(output[index], sampled, combine);
