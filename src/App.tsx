@@ -3202,6 +3202,7 @@ export default function App() {
               }
               onRunAiPrompt={handleRunAiPrompt}
               onRunAiInpaint={handleRunAiInpaint}
+              onApplyPersonMatte={(clipId, personMatte) => updateClipById(clipId, (clip) => ({ ...clip, personMatte }), true)}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
