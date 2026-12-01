@@ -176,7 +176,7 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
 
  
 double readNumberField(const std::string& line, const std::string& key, double fallback) {
-  const std::regex expression("\\"" + key + "\\"\\s*:\\s*(-?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?)");
+  const std::regex expression("\"" + key + R"("\s*:\s*(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
   std::smatch match;
   if (!std::regex_search(line, match, expression)) return fallback;
   try { return std::stod(match[1].str()); } catch (...) { return fallback; }
