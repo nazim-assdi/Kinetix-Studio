@@ -144,6 +144,7 @@ def _bake_material_texture(doc, obj, texture_tag, material, warning_list, budget
         warning_list.append(material.GetName() + ": texture bake skipped after the material limit.")
         cache[key] = None
         return None
+    bake_doc = None
     try:
         uvw_tag = obj.GetTag(c4d.Tuvw)
         settings = c4d.BaseContainer()
@@ -201,6 +202,12 @@ def _bake_material_texture(doc, obj, texture_tag, material, warning_list, budget
         warning_list.append(material.GetName() + ": native texture bake was unavailable: " + str(error))
         cache[key] = None
         return None
+    finally:
+        if bake_doc is not None:
+            try:
+                c4d.documents.KillDocument(bake_doc)
+            except Exception:
+                pass
 
 
 
