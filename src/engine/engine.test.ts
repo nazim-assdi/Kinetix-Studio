@@ -79,7 +79,7 @@ import { createVectorMaskGraph, evaluateVectorMaskGraph, evaluateVectorMaskTile,
 import { encodeSparsePyroCache, decodeSparsePyroCache } from './volumeCache';
 import { SparsePyroVolumeGrid } from './volumeSparseGrid';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, encodePyroVolumeToRgba } from './volumePyro';
-import { createFlipParticleState, stepFlipParticleSimulation } from './volumeFlip';
+import { createFlipParticleState, stepFlipParticleSimulation, stepMacApicParticleSimulation } from './volumeFlip';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake, sampleCinema4DFieldBake } from './fieldBake';
 import {
   applyFieldStackToParticles,
@@ -2082,4 +2082,56 @@ test('Sparse Pyro memory statistics report brick allocation and occupancy', () =
   assert.ok(stats.allocatedBytes > 0);
   assert.ok(stats.denseBytes > stats.allocatedBytes);
   assert.ok(stats.occupancy > 0 && stats.occupancy < 1);
+});
+
+
+test('Staggered MAC/APIC solver allocates face grids, transfers affine velocity and preserves finite state', () => {
+  const grid = createPyroVolumeGrid([10, 12, 10], 1.8);
+  const particles = createFlipParticleState(grid, 384, 0.82);
+  assert.equal(particles.affine?.length, particles.capacity * 9);
+  assert.equal(particles.macVelocityX?.length, 11 * 12 * 10);
+  assert.equal(particles.macVelocityY?.length, 10 * 13 * 10);
+  assert.equal(particles.macVelocityZ?.length, 10 * 12 * 11);
+  for (let particle = 0; particle < particles.count; particle++) {
+    const offset = particle * 3;
+    particles.velocities[offset] = Math.sin(particle * 0.19) * 0.6;
+    particles.velocities[offset + 1] = 0.35 + Math.cos(particle * 0.11) * 0.2;
+    particles.velocities[offset + 2] = Math.cos(particle * 0.17) * 0.5;
+  }
+  stepMacApicParticleSimulation(particles, grid, 1 / 60, {
+    pressureIterations: 12, vorticity: 0.08, maskInfluence: 0.7,
+  });
+  assert.ok(particles.elapsed > 0);
+  assert.ok(Array.from(particles.positions).every(Number.isFinite));
+  assert.ok(Array.from(particles.velocities).every(Number.isFinite));
+  assert.ok(Array.from(particles.affine ?? []).every(Number.isFinite));
+  assert.ok(Array.from(particles.macVelocityX ?? []).every(Number.isFinite));
+  assert.ok(Array.from(particles.macVelocityY ?? []).every(Number.isFinite));
+  assert.ok(Array.from(particles.macVelocityZ ?? []).every(Number.isFinite));
+  assert.ok(Array.from(grid.pressure).every(Number.isFinite));
+  assert.ok(Array.from(grid.divergence).every(Number.isFinite));
+  assert.ok(grid.density.some((value) => value > 0));
+  assert.ok(grid.temperature.some((value) => value > 0));
+});
+
+test('Staggered MAC pressure projection enforces solid domain face velocities', () => {
+  const grid = createPyroVolumeGrid([8, 9, 7], 1.5);
+  const particles = createFlipParticleState(grid, 256, 0.9);
+  stepMacApicParticleSimulation(particles, grid, 1 / 60, { pressureIterations: 8, vorticity: 0.1 });
+  const nx = grid.dimensions[0], ny = grid.dimensions[1], nz = grid.dimensions[2];
+  const u = particles.macVelocityX!;
+  const v = particles.macVelocityY!;
+  const w = particles.macVelocityZ!;
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) {
+    assert.equal(u[(z * ny + y) * (nx + 1)], 0);
+    assert.equal(u[(z * ny + y) * (nx + 1) + nx], 0);
+  }
+  for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+    assert.equal(v[(z * (ny + 1)) * nx + x], 0);
+    assert.equal(v[(z * (ny + 1) + ny) * nx + x], 0);
+  }
+  for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    assert.equal(w[y * nx + x], 0);
+    assert.equal(w[(nz * ny + y) * nx + x], 0);
+  }
 });
