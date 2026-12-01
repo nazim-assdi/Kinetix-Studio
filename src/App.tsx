@@ -2274,6 +2274,140 @@ export default function App() {
     });
   };
 
+  // Mask-guided still-image inpainting. The result replaces the selected image layer;
+  // the original remains available in Project Bin history.
+  const handleRunAiInpaint = async (clipId: string, prompt: string): Promise<{ model: string }> => {
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip || clip.kind !== 'image') throw new Error('Select a still-image layer to remove an object.');
+    const mask = clip.mask;
+    if (!mask?.enabled) throw new Error('Enable a mask on the selected image first.');
+    const asset = assets.find((item) => item.id === clip.assetId);
+    const sourceUrl = clip.src ?? asset?.src;
+    if (!sourceUrl) throw new Error('The selected image has no readable source file.');
+
+    const sourceResponse = await fetch(sourceUrl);
+    if (!sourceResponse.ok) throw new Error('Could not read the source image. Re-import it and try again.');
+    const sourceBlob = await sourceResponse.blob();
+    const mimeType = (sourceBlob.type || 'image/png').split(';')[0].toLowerCase();
+    if (!/^image\/(png|jpeg|webp)$/.test(mimeType)) throw new Error('Choose a PNG, JPEG or WebP still image.');
+    if (sourceBlob.size > 8 * 1024 * 1024) throw new Error('Resize the image to 8 MB or less before AI object removal.');
+
+    const bitmap = await createImageBitmap(sourceBlob);
+    const width = bitmap.width;
+    const height = bitmap.height;
+    const sourceCanvas = document.createElement('canvas');
+    sourceCanvas.width = width;
+    sourceCanvas.height = height;
+    const sourceContext = sourceCanvas.getContext('2d');
+    if (!sourceContext) throw new Error('Could not prepare the source image for AI editing.');
+    sourceContext.drawImage(bitmap, 0, 0);
+    bitmap.close();
+
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = width;
+    maskCanvas.height = height;
+    const maskContext = maskCanvas.getContext('2d');
+    if (!maskContext) throw new Error('Could not prepare the image selection mask.');
+    const centerX = width / 2 + (mask.x / 100) * width;
+    const centerY = height / 2 + (mask.y / 100) * height;
+    const maskWidth = Math.max(12, (mask.width / 100) * width);
+    const maskHeight = Math.max(12, (mask.height / 100) * height);
+    const drawSelection = () => {
+      maskContext.beginPath();
+      if (mask.shape === 'ellipse') {
+        maskContext.ellipse(centerX, centerY, maskWidth / 2, maskHeight / 2, 0, 0, Math.PI * 2);
+      } else if (mask.shape === 'rounded-rect') {
+        const radius = Math.max(4, Math.min(maskWidth, maskHeight) * 0.14);
+        maskContext.roundRect(centerX - maskWidth / 2, centerY - maskHeight / 2, maskWidth, maskHeight, radius);
+      } else {
+        maskContext.rect(centerX - maskWidth / 2, centerY - maskHeight / 2, maskWidth, maskHeight);
+      }
+    };
+    maskContext.save();
+    maskContext.fillStyle = '#FFFFFF';
+    maskContext.globalAlpha = Math.max(0, Math.min(1, mask.opacity / 100));
+    const feather = Math.max(0, Math.min(80, (mask.feather / 100) * Math.min(width, height)));
+    maskContext.filter = feather > 0 ? 'blur(' + feather.toFixed(1) + 'px)' : 'none';
+    if (mask.inverted) maskContext.fillRect(0, 0, width, height);
+    drawSelection();
+    if (mask.inverted) {
+      maskContext.globalCompositeOperation = 'destination-out';
+      maskContext.fill();
+    } else {
+      maskContext.fill();
+    }
+    maskContext.restore();
+
+    const toBase64 = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not encode the image for AI editing.'));
+      reader.onload = () => {
+        const value = String(reader.result ?? '');
+        const comma = value.indexOf(',');
+        if (comma < 0) reject(new Error('Could not encode the image for AI editing.'));
+        else resolve(value.slice(comma + 1));
+      };
+      reader.readAsDataURL(blob);
+    });
+    const imageBase64 = await toBase64(sourceBlob);
+    const maskBlob = await new Promise<Blob>((resolve, reject) => maskCanvas.toBlob((value) => value ? resolve(value) : reject(new Error('Could not export the object selection mask.')), 'image/png'));
+    const maskBase64 = await toBase64(maskBlob);
+
+    let geminiApiKey = '';
+    try {
+      if (window.kinetixDesktop?.getGeminiApiKey) geminiApiKey = await window.kinetixDesktop.getGeminiApiKey() ?? '';
+      else geminiApiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? '';
+    } catch { /* key remains empty and the server returns a useful configuration error */ }
+    let accessKey = '';
+    try { accessKey = window.sessionStorage.getItem('kinetix_ai_access_key') ?? ''; } catch { /* session only */ }
+    const send = (key: string) => fetch('/api/ai-inpaint', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(key ? { 'X-Kinetix-Access-Key': key } : {}),
+        ...(geminiApiKey ? { 'X-Kinetix-Gemini-Key': geminiApiKey } : {}),
+      },
+      body: JSON.stringify({ imageBase64, maskBase64, mimeType, prompt }),
+    });
+    let response = await send(accessKey);
+    if (response.status === 401) {
+      const entered = window.prompt('This Kinetix server requires an AI access key. Enter the key provided by the server owner:');
+      if (!entered?.trim()) throw new Error('The server access key is required.');
+      accessKey = entered.trim();
+      try { window.sessionStorage.setItem('kinetix_ai_access_key', accessKey); } catch { /* current request still works */ }
+      response = await send(accessKey);
+    }
+    const result = await response.json() as { imageBase64?: string; mimeType?: string; model?: string; error?: string; code?: string };
+    if (!response.ok || !result.imageBase64) {
+      if (result.code === 'AI_NOT_CONFIGURED') throw new Error('Add your Gemini API key in the AI tab before object removal.');
+      throw new Error(result.error || 'AI object removal failed.');
+    }
+
+    const outputMimeType = result.mimeType || 'image/png';
+    const dataUrl = 'data:' + outputMimeType + ';base64,' + result.imageBase64;
+    const newAsset: ProjectAsset = {
+      id: 'ai_inpaint_' + Date.now(),
+      name: clip.name + ' · AI Removed',
+      kind: 'image',
+      src: dataUrl,
+      duration: clip.duration,
+      width,
+      height,
+      thumbnail: dataUrl,
+      sourceProvider: result.model || 'Gemini Image Editing',
+      sourceLicense: 'AI-generated edit of user-supplied source media',
+    };
+    setAssets((previous) => [newAsset, ...previous]);
+    updateClipById(clip.id, (current) => ({
+      ...current,
+      assetId: newAsset.id,
+      src: dataUrl,
+      name: current.name + ' · AI Removed',
+      mask: current.mask ? { ...current.mask, enabled: false } : current.mask,
+    }), true);
+    return { model: result.model || 'Gemini 3.1 Flash Image' };
+  };
+
   // Real Server-Side AI Director Integration
   const handleRunAiPrompt = async (prompt: string) => {
     const selected = clips.find((c) => c.id === selectedClipId) ?? null;
@@ -3067,6 +3201,7 @@ export default function App() {
                 }))
               }
               onRunAiPrompt={handleRunAiPrompt}
+              onRunAiInpaint={handleRunAiInpaint}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
