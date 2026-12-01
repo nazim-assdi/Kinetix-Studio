@@ -39,6 +39,7 @@ import {
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 import type { MatteFrame } from '../engine/personSegmentation';
+import { getPersonMatteFrame } from '../engine/personMatteStore';
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
@@ -46,6 +47,8 @@ export interface MediaCache {
   scratch: Map<string, HTMLCanvasElement>;
   /** Small in-memory window around the playhead; full sequences remain in IndexedDB. */
   personMatteFrames: Map<string, Map<number, MatteFrame>>;
+  /** Sequence revision associated with each clip's cached matte-frame window. */
+  personMatteRevisions: Map<string, number>;
 }
 
 export function createMediaCache(): MediaCache {
@@ -54,6 +57,7 @@ export function createMediaCache(): MediaCache {
     videos: new Map(),
     scratch: new Map(),
     personMatteFrames: new Map(),
+    personMatteRevisions: new Map(),
   };
 }
 
@@ -568,6 +572,47 @@ export async function awaitMediaReadyForFrame(
       }
     })
   );
+  const activeMatteClips = clips.filter((clip) =>
+    clip.kind === 'video' &&
+    clip.personMatte &&
+    clip.personMatte.frameCount > 0 &&
+    playheadTime >= clip.start &&
+    playheadTime < clip.start + clip.duration
+  );
+  await Promise.all(activeMatteClips.map(async (clip) => {
+    const matte = clip.personMatte;
+    if (!matte) return;
+    const revision = matte.revision ?? 0;
+    if (cache.personMatteRevisions.get(clip.id) !== revision) {
+      cache.personMatteFrames.set(clip.id, new Map());
+      cache.personMatteRevisions.set(clip.id, revision);
+    }
+    let clipFrames = cache.personMatteFrames.get(clip.id);
+    if (!clipFrames) {
+      clipFrames = new Map();
+      cache.personMatteFrames.set(clip.id, clipFrames);
+    }
+    const localTime = Math.max(0, Math.min(matte.durationSeconds, playheadTime - clip.start));
+    const frameIndex = Math.max(0, Math.min(
+      matte.frameCount - 1,
+      Math.floor(localTime * matte.fps)
+    ));
+    if (clipFrames.has(frameIndex)) return;
+    const frame = await getPersonMatteFrame(matte.id, frameIndex);
+    if (!frame) {
+      throw new Error(
+        'The saved person matte frame ' + (frameIndex + 1) +
+        ' is missing for clip "' + clip.name + '". Regenerate the matte before export.'
+      );
+    }
+    clipFrames.set(frameIndex, frame);
+    while (clipFrames.size > 24) {
+      const oldest = clipFrames.keys().next().value;
+      if (oldest === undefined) break;
+      clipFrames.delete(oldest);
+    }
+  }));
+
 }
 
 function toCompositeOp(mode: BlendMode): GlobalCompositeOperation {
