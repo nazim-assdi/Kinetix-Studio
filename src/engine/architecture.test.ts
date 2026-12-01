@@ -6,7 +6,7 @@ import {
   validateNativeOfxHandshake,
   validateSharedImagePlane,
 } from './nativeOfxProtocol';
-import { confidenceMaskToAlpha, stabilizePersonMatteAlpha } from './personSegmentation';
+import { confidenceMaskToAlpha, stabilizePersonMatteAlpha, warpPreviousPersonMatteWithOpticalFlow } from './personSegmentation';
 import { applyMatteBrushStroke } from './matteEditing';
 import { compileGpuRenderGraph, selectGpuBackend, type GpuRenderNode } from '../renderer/gpuRenderGraph';
 import { resolveSimpleImageGpuPreview } from '../renderer/gpuPreviewEligibility';
@@ -123,6 +123,61 @@ test('temporal matte stabilisation blends only uncertain edge pixels', () => {
   assert.throws(() => stabilizePersonMatteAlpha(current, confidence, previous, 0.35, 0.65, 0.8), /between 0 and 0.5/);
 });
 
+
+
+test('optical-flow matte propagation moves the prior alpha with measured frame motion', () => {
+  const width = 96;
+  const height = 64;
+  const previousGray = new Uint8Array(width * height);
+  let seed = 17;
+  for (let index = 0; index < previousGray.length; index++) {
+    seed = (seed * 48271) % 2147483647;
+    previousGray[index] = seed & 0xff;
+  }
+  const currentGray = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const sourceX = x - 3;
+      const sourceY = y - 2;
+      currentGray[y * width + x] =
+        sourceX >= 0 && sourceX < width && sourceY >= 0 && sourceY < height
+          ? previousGray[sourceY * width + sourceX]
+          : 0;
+    }
+  }
+  const previousAlpha = new Uint8Array(width * height);
+  for (let y = 20; y < 30; y++) {
+    for (let x = 30; x < 40; x++) previousAlpha[y * width + x] = 255;
+  }
+
+  const result = warpPreviousPersonMatteWithOpticalFlow(
+    previousGray, currentGray, previousAlpha, width, height,
+    { gridSpacing: 16, patchRadius: 3, maxDisplacement: 6, minMeanCorrelation: 0.18 }
+  );
+  assert.equal(result.sceneCut, false);
+  assert.ok(result.meanCorrelation > 0.8);
+  assert.ok(result.warpedAlpha);
+  const warped = result.warpedAlpha!;
+  assert.equal(warped[25 * width + 36], 255, 'foreground is carried to its new location');
+  assert.equal(warped[25 * width + 33], 0, 'foreground is not left behind at the old location');
+});
+
+test('optical-flow matte propagation resets on a scene cut', () => {
+  const width = 96;
+  const height = 64;
+  const previousGray = new Uint8Array(width * height);
+  const currentGray = new Uint8Array(width * height);
+  for (let index = 0; index < previousGray.length; index++) {
+    previousGray[index] = index % 2 ? 0 : 255;
+    currentGray[index] = index % 2 ? 255 : 0;
+  }
+  const previousAlpha = new Uint8Array(width * height).fill(255);
+  const result = warpPreviousPersonMatteWithOpticalFlow(
+    previousGray, currentGray, previousAlpha, width, height
+  );
+  assert.equal(result.sceneCut, true);
+  assert.equal(result.warpedAlpha, null);
+});
 
 test('manual matte brush adds and removes only pixels under its stroke', () => {
   const source = new Uint8Array(7 * 5);
