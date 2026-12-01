@@ -482,6 +482,58 @@ export class VolumeGpuCompute {
     }
   }
 
+  /** Copies the live GPU simulation state back to the CPU grid for cache export or recovery. */
+  async syncToCpuGrid(): Promise<void> {
+    if (this.destroyed) throw new Error('The GPU volume solver has been disposed.');
+    if (this.busy) throw new Error('Wait for the current GPU volume frame before exporting a cache.');
+    this.busy = true;
+    const usage = (globalThis as any).GPUBufferUsage;
+    const mapMode = (globalThis as any).GPUMapMode;
+    const byteLength = this.count * 16;
+    const fieldsReadback = this.device.createBuffer({
+      size: byteLength,
+      usage: usage.MAP_READ | usage.COPY_DST,
+    });
+    const motionReadback = this.device.createBuffer({
+      size: byteLength,
+      usage: usage.MAP_READ | usage.COPY_DST,
+    });
+    try {
+      const encoder = this.device.createCommandEncoder({ label: 'Kinetix Pyro State Snapshot' });
+      encoder.copyBufferToBuffer(this.currentFields, 0, fieldsReadback, 0, byteLength);
+      encoder.copyBufferToBuffer(this.currentMotion, 0, motionReadback, 0, byteLength);
+      this.device.queue.submit([encoder.finish()]);
+      await Promise.all([fieldsReadback.mapAsync(mapMode.READ), motionReadback.mapAsync(mapMode.READ)]);
+      const fields = new Float32Array(fieldsReadback.getMappedRange()).slice();
+      const motion = new Float32Array(motionReadback.getMappedRange()).slice();
+      fieldsReadback.unmap();
+      motionReadback.unmap();
+      for (let index = 0; index < this.count; index++) {
+        const offset = index * 4;
+        this.grid.density[index] = fields[offset];
+        this.grid.temperature[index] = fields[offset + 1];
+        this.grid.fuel[index] = fields[offset + 2];
+        this.grid.flame[index] = fields[offset + 3];
+        this.grid.velocityX[index] = motion[offset];
+        this.grid.velocityY[index] = motion[offset + 1];
+        this.grid.velocityZ[index] = motion[offset + 2];
+        this.grid.mask[index] = motion[offset + 3];
+        this.grid.active[index] = (
+          this.grid.density[index] > 0.003 ||
+          this.grid.temperature[index] > 0.006 ||
+          this.grid.fuel[index] > 0.006 ||
+          this.grid.flame[index] > 0.003
+        ) ? 1 : 0;
+      }
+    } finally {
+      try { fieldsReadback.unmap(); } catch { /* It may already be unmapped. */ }
+      try { motionReadback.unmap(); } catch { /* It may already be unmapped. */ }
+      fieldsReadback.destroy();
+      motionReadback.destroy();
+      this.busy = false;
+    }
+  }
+
   dispose(): void {
     if (this.destroyed) return;
     this.destroyed = true;
