@@ -1918,6 +1918,21 @@ test('Pyro volume advects smoke and fuel into heat and flame channels', () => {
   assert.throws(() => stepPyroVolumeSimulation({ ...grid, flame: new Float32Array(1) }, 0.016), /buffers/);
 });
 
+test('Pyro volume mask protects density, heat, fuel and flame from solver and source changes', () => {
+  const grid = createPyroVolumeGrid([8, 10, 8], 1.6);
+  const index = (5 * 8 + 4) * 8 + 4;
+  grid.density[index] = 0.42;
+  grid.temperature[index] = 0.9;
+  grid.fuel[index] = 0.65;
+  grid.flame[index] = 0.3;
+  grid.mask[index] = 1;
+  stepPyroVolumeSimulation(grid, 1 / 60, { pressureIterations: 4, vorticity: 0, maskInfluence: 1 });
+  assert.ok(Math.abs(grid.density[index] - 0.42) < 1e-6);
+  assert.ok(Math.abs(grid.temperature[index] - 0.9) < 1e-6);
+  assert.ok(Math.abs(grid.fuel[index] - 0.65) < 1e-6);
+  assert.ok(Math.abs(grid.flame[index] - 0.3) < 1e-6);
+});
+
 test('Cinema 4D Field Bake validates, samples and applies to volume and mesh masks', () => {
   const bake = parseCinema4DFieldBake({
     format: 'kinetix-cinema4d-field-bake', version: 1,
