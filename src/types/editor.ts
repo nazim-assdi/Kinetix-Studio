@@ -253,8 +253,10 @@ export interface LayerMask {
   feather: number;
   inverted: boolean;
   opacity: number;
-  /** Path points in normalized composition-percent coordinates relative to the mask centre. */
+  /** Legacy single path, in normalized composition-percent coordinates relative to the mask centre. */
   points?: Array<{ x: number; y: number }>;
+  /** Multiple additive pen/brush/selection strokes, relative to the mask centre. */
+  paths?: Array<Array<{ x: number; y: number }>>;
   /** Brush stroke width in composition pixels. */
   strokeWidth?: number;
   /** Image-derived/procedural mask source. */
