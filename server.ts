@@ -4,6 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { resolveGeminiApiKey } from './src/engine/aiConfig';
+import { evaluateReusableMediaLicense } from './src/engine/mediaLicensing';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -263,21 +264,12 @@ app.get('/api/free-assets', rateLimitAiRequests, async (req, res) => {
       const mime = info.mime ?? '';
       if (mediaType === 'video' ? !mime.startsWith('video/') : !mime.startsWith('image/')) return [];
       const meta = info.extmetadata ?? {};
-      const license = stripMarkup(meta.LicenseShortName?.value);
-      const licenseUrl = stripMarkup(meta.LicenseUrl?.value);
-      const normalizedLicense = license.toLowerCase().replace(/\s+/g, ' ').trim();
-      const normalizedLicenseUrl = licenseUrl.toLowerCase();
-      const isPublicDomain = /public domain|cc0|creative commons zero/i.test(normalizedLicense);
-      const hasNonCommercial = /\bby[- ]?nc\b|noncommercial/i.test(normalizedLicense) || /\/by-nc(?:-|\/)/i.test(normalizedLicenseUrl);
-      const hasNoDerivatives = /\bby[- ]?nd\b|noderivatives/i.test(normalizedLicense) || /\/by-nd(?:-|\/)/i.test(normalizedLicenseUrl);
-      const isCcBy = /^cc\s*by(?:\s|$)/i.test(license) &&
-        /^https:\/\/creativecommons\.org\/licenses\/by\/[0-9.]+\/?$/i.test(licenseUrl);
-      const isCcBySa = /^cc\s*by\s*[- ]?sa(?:\s|$)/i.test(license) &&
-        /^https:\/\/creativecommons\.org\/licenses\/by-sa\/[0-9.]+\/?$/i.test(licenseUrl);
-      const isCreativeCommons = !hasNonCommercial && !hasNoDerivatives && (isCcBy || isCcBySa);
-      const isGfdl = /gfdl|free documentation license/i.test(normalizedLicense);
-      if (!isPublicDomain && !isCreativeCommons && !isGfdl) return [];
-      const artist = stripMarkup(meta.Artist?.value) || 'Unknown creator';
+      const reusable = evaluateReusableMediaLicense({
+        licenseName: stripMarkup(meta.LicenseShortName?.value),
+        licenseUrl: stripMarkup(meta.LicenseUrl?.value),
+        creator: stripMarkup(meta.Artist?.value),
+      });
+      if (!reusable.allowed) return [];
       const title = (page.title ?? 'Untitled media').replace(/^File:/, '');
       return [{
         id: page.title ?? info.url,
@@ -287,11 +279,11 @@ app.get('/api/free-assets', rateLimitAiRequests, async (req, res) => {
         thumbnail: info.thumburl ?? info.url,
         mediaUrl: info.url,
         pageUrl: info.descriptionurl,
-        license,
-        licenseUrl: licenseUrl || 'https://commons.wikimedia.org/wiki/Commons:Licensing',
-        creator: artist,
-        attributionRequired: !isPublicDomain,
-        attribution: isPublicDomain ? 'Public domain · ' + artist : artist + ' · ' + license,
+        license: reusable.license,
+        licenseUrl: reusable.licenseUrl,
+        creator: reusable.creator,
+        attributionRequired: reusable.attributionRequired,
+        attribution: reusable.attribution,
       }];
     }).slice(0, 18);
     res.setHeader('Cache-Control', 'public, max-age=300');
