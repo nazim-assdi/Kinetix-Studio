@@ -1,4 +1,4 @@
-import type { PyroVolumeGrid } from './volumePyro';
+import { createPyroVolumeGrid, type PyroVolumeGrid } from './volumePyro';
 
 export interface VolumeGpuOptions {
   buoyancy: number;
@@ -560,6 +560,63 @@ export class VolumeGpuCompute {
       try { buffer.destroy(); } catch { /* Device may already be lost. */ }
     });
     try { this.device.destroy(); } catch { /* Device may already be lost. */ }
+  }
+}
+
+export interface VolumeGpuHardwareQaResult {
+  adapter: string;
+  architecture: string;
+  grid: [number, number, number];
+  outputBytes: number;
+  activeVoxels: number;
+  elapsedMs: number;
+}
+
+/** Runs a tiny real compute/readback pass on the user's current WebGPU adapter. */
+export async function runVolumeGpuHardwareSelfTest(): Promise<VolumeGpuHardwareQaResult> {
+  const gpuApi = (navigator as Navigator & { gpu?: any }).gpu;
+  if (!gpuApi) throw new Error('This desktop runtime does not expose WebGPU. Enable a supported GPU/browser runtime before testing.');
+  const adapter = await gpuApi.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) throw new Error('WebGPU could not find a compatible hardware adapter.');
+  let adapterInfo: any = {};
+  try {
+    adapterInfo = typeof adapter.requestAdapterInfo === 'function'
+      ? await adapter.requestAdapterInfo()
+      : (adapter.info ?? {});
+  } catch { /* Adapter info is optional and may be privacy-filtered. */ }
+
+  const grid = createPyroVolumeGrid([8, 10, 8], 1.6);
+  const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const solver = await VolumeGpuCompute.create(grid);
+  try {
+    const rgba = await solver.stepAndReadback(1 / 60, grid.mask, {
+      ...DEFAULT_OPTIONS,
+      pressureIterations: 4,
+    });
+    if (rgba.length !== grid.density.length * 4) {
+      throw new Error('WebGPU returned an unexpected packed volume size.');
+    }
+    await solver.syncToCpuGrid();
+    const activeVoxels = grid.active.reduce((sum, value) => sum + (value ? 1 : 0), 0);
+    const hasFiniteState = grid.density.every(Number.isFinite) &&
+      grid.temperature.every(Number.isFinite) && grid.velocityY.every(Number.isFinite);
+    if (!hasFiniteState || activeVoxels === 0 || !rgba.some((value) => value > 0)) {
+      throw new Error('WebGPU completed a dispatch but the returned simulation state failed validation.');
+    }
+    const ended = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const adapterLabel = [adapterInfo.description, adapterInfo.device, adapterInfo.vendor]
+      .filter((value) => typeof value === 'string' && value.trim())
+      .join(' · ') || 'WebGPU adapter (details unavailable)';
+    return {
+      adapter: adapterLabel.slice(0, 240),
+      architecture: typeof adapterInfo.architecture === 'string' ? adapterInfo.architecture.slice(0, 120) : 'Unknown',
+      grid: [8, 10, 8],
+      outputBytes: rgba.byteLength,
+      activeVoxels,
+      elapsedMs: Math.max(0, ended - started),
+    };
+  } finally {
+    solver.dispose();
   }
 }
 
