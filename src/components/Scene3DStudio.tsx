@@ -1982,6 +1982,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       const firstBake = imported.fieldBakes[0]
         ? parseCinema4DFieldBake(imported.fieldBakes[0])
         : null;
+      const materialBakeTextures = new Map<string, THREE.Texture>();
+      for (const bakedAsset of imported.materialBakes ?? []) {
+        if (!bakedAsset?.id || !bakedAsset.dataUrl) continue;
+        const texture = new THREE.TextureLoader().load(bakedAsset.dataUrl);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.name = 'Cinema 4D baked material · ' + bakedAsset.id;
+        materialBakeTextures.set(bakedAsset.id, texture);
+      }
       const sourceNodes = new Map<string, THREE.Object3D>();
       for (const sourceObject of imported.sceneObjects) {
         let object: THREE.Object3D;
@@ -2063,6 +2071,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           emissiveIntensity: sourceMaterial?.emissiveIntensity ?? 0,
           opacity: sourceMaterial?.opacity ?? 1,
           transparent: sourceMaterial?.transparent ?? false,
+          map: sourceMaterial?.bakedColorMapId
+            ? materialBakeTextures.get(sourceMaterial.bakedColorMapId) ?? null
+            : null,
           side: THREE.DoubleSide,
         });
         const mesh = new THREE.Mesh(geometry, material);
@@ -2075,6 +2086,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           materialChannels: sourceMaterial?.channelStates ?? {},
           nodeBasedMaterial: sourceMaterial?.nodeBased ?? false,
           shaderInventory: sourceMaterial?.shaderInventory ?? [],
+          nodeGraphInventory: sourceMaterial?.nodeGraphInventory ?? [],
+          bakedColorMapId: sourceMaterial?.bakedColorMapId ?? null,
+          bakeSource: sourceMaterial?.bakeSource ?? null,
           sourceReflectance: sourceMaterial?.reflectanceIntensity ?? 0,
         };
         mesh.castShadow = true;
