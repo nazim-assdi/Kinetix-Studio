@@ -2737,7 +2737,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                   ['steps', 'Raymarch Steps', 24, 160, 1],
                 ] as Array<[keyof VolumeShadingOptions, string, number, number, number]>).map(([key, label, min, max, step]) => (
                   <label key={key} className="block min-w-0 text-[9px] text-[#AFC4D8]">
-                    <span className="flex justify-between gap-2"><span>{label}</span><span className="tabular-nums">{pyroShading[key].toFixed(2)}</span></span>
+                    <span className="flex justify-between gap-2"><span>{label}</span><span className="tabular-nums">{Number(pyroShading[key]).toFixed(2)}</span></span>
                     <input aria-label={label} type="range" min={min} max={max} step={step} value={pyroShading[key]} onChange={(event) => updatePyroShading({ [key]: Number(event.target.value) })} className="w-full accent-[#E8A66F]" />
                   </label>
                 ))}
