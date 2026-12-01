@@ -169,16 +169,15 @@ export function stepPyroVolumeSimulation(
       const nextDensity = clamp01(
         (advectedDensity * Math.exp(-dissipation * dt * maskActivity) + burn * sootYield) * (0.96 + maskActivity * 0.04)
       );
-      grid.fuel[i] = nextFuel;
-      grid.temperature[i] = nextTemperature;
-      grid.flame[i] = nextFlame;
-      grid.density[i] = oldDensity[i] + (nextDensity - oldDensity[i]) * maskActivity;
-
       const local = curlNoise(x * 0.11, y * 0.1, z * 0.11, grid.elapsed);
       const source = y < Math.max(2, Math.round(ny * 0.1)) && Math.hypot(x / nx - 0.5, z / nz - 0.5) < 0.11;
       const injectedFuel = source ? sourceRate * dt : 0;
-      grid.fuel[i] = clamp01(grid.fuel[i] + injectedFuel);
-      grid.temperature[i] = clamp01(grid.temperature[i] + (source ? sourceRate * dt * 0.75 : 0));
+      const injectedHeat = source ? sourceRate * dt * 0.75 : 0;
+      // A fully masked voxel keeps all scalar channels and cannot be ignited or replenished.
+      grid.fuel[i] = clamp01(oldFuel[i] + (nextFuel - oldFuel[i]) * maskActivity + injectedFuel * maskActivity);
+      grid.temperature[i] = clamp01(oldTemperature[i] + (nextTemperature - oldTemperature[i]) * maskActivity + injectedHeat * maskActivity);
+      grid.flame[i] = oldFlame[i] + (nextFlame - oldFlame[i]) * maskActivity;
+      grid.density[i] = oldDensity[i] + (nextDensity - oldDensity[i]) * maskActivity;
 
       const velocityActivity = Math.max(0.04, 1 - clamp01(grid.mask[i]) * maskInfluence);
       grid.velocityX[i] = (sampleScalar(grid, oldU, bx, by, bz) + local[0] * turbulence * dt) * damping;
