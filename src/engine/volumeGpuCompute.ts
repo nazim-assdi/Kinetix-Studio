@@ -567,6 +567,8 @@ export interface VolumeGpuHardwareQaResult {
   adapter: string;
   architecture: string;
   grid: [number, number, number];
+  volume: PyroVolumeGrid;
+  rgba: Uint8Array;
   outputBytes: number;
   activeVoxels: number;
   elapsedMs: number;
@@ -585,7 +587,7 @@ export async function runVolumeGpuHardwareSelfTest(): Promise<VolumeGpuHardwareQ
       : (adapter.info ?? {});
   } catch { /* Adapter info is optional and may be privacy-filtered. */ }
 
-  const grid = createPyroVolumeGrid([8, 10, 8], 1.6);
+  const grid = createPyroVolumeGrid([16, 24, 16], 2.4);
   const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const solver = await VolumeGpuCompute.create(grid);
   try {
@@ -610,7 +612,9 @@ export async function runVolumeGpuHardwareSelfTest(): Promise<VolumeGpuHardwareQ
     return {
       adapter: adapterLabel.slice(0, 240),
       architecture: typeof adapterInfo.architecture === 'string' ? adapterInfo.architecture.slice(0, 120) : 'Unknown',
-      grid: [8, 10, 8],
+      grid: [16, 24, 16],
+      volume: grid,
+      rgba: rgba.slice(),
       outputBytes: rgba.byteLength,
       activeVoxels,
       elapsedMs: Math.max(0, ended - started),
