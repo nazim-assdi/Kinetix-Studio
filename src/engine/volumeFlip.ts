@@ -149,6 +149,9 @@ export function stepFlipParticleSimulation(
   const scalarHeat = new Float32Array(voxelCount);
   const scalarFuel = new Float32Array(voxelCount);
   const scalarFlame = new Float32Array(voxelCount);
+  const scalarHeatWeights = new Float32Array(voxelCount);
+  const scalarFuelWeights = new Float32Array(voxelCount);
+  const scalarFlameWeights = new Float32Array(voxelCount);
   const previousX = state.gridVelocityX.slice();
   const previousY = state.gridVelocityY.slice();
   const previousZ = state.gridVelocityZ.slice();
@@ -236,6 +239,16 @@ export function stepFlipParticleSimulation(
     accumZ[index] -= (pressure[indexOf(x, y, z + 1, nx, ny)] - pressure[indexOf(x, y, z - 1, nx, ny)]) / (2 * dz) * dt;
   }
 
+  // Cache FLIP velocity deltas once per voxel; avoid allocating a grid per particle.
+  const deltaGridX = new Float32Array(voxelCount);
+  const deltaGridY = new Float32Array(voxelCount);
+  const deltaGridZ = new Float32Array(voxelCount);
+  for (let index = 0; index < voxelCount; index++) {
+    deltaGridX[index] = accumX[index] - previousX[index];
+    deltaGridY[index] = accumY[index] - previousY[index];
+    deltaGridZ[index] = accumZ[index] - previousZ[index];
+  }
+
   // Grid -> particle transfer (G2P): PIC velocity plus accumulated FLIP delta.
   for (let particle = 0; particle < state.count; particle++) {
     const offset = particle * 3;
@@ -243,9 +256,9 @@ export function stepFlipParticleSimulation(
     const picX = sample(accumX, x, y, z, nx, ny, nz);
     const picY = sample(accumY, x, y, z, nx, ny, nz);
     const picZ = sample(accumZ, x, y, z, nx, ny, nz);
-    const deltaX = sample(Float32Array.from(accumX, (v, i) => v - previousX[i]), x, y, z, nx, ny, nz);
-    const deltaY = sample(Float32Array.from(accumY, (v, i) => v - previousY[i]), x, y, z, nx, ny, nz);
-    const deltaZ = sample(Float32Array.from(accumZ, (v, i) => v - previousZ[i]), x, y, z, nx, ny, nz);
+    const deltaX = sample(deltaGridX, x, y, z, nx, ny, nz);
+    const deltaY = sample(deltaGridY, x, y, z, nx, ny, nz);
+    const deltaZ = sample(deltaGridZ, x, y, z, nx, ny, nz);
     const oldX = state.velocities[offset], oldY = state.velocities[offset + 1], oldZ = state.velocities[offset + 2];
     state.velocities[offset] = picX * (1 - flipRatio) + (oldX + deltaX) * flipRatio;
     state.velocities[offset + 1] = picY * (1 - flipRatio) + (oldY + deltaY) * flipRatio;
@@ -270,9 +283,9 @@ export function stepFlipParticleSimulation(
     const offset = particle * 3;
     const x = state.positions[offset], y = state.positions[offset + 1], z = state.positions[offset + 2];
     deposit(scalarDensity, scalarWeights, x, y, z, state.density[particle], nx, ny, nz);
-    deposit(scalarHeat, weights, x, y, z, state.temperature[particle], nx, ny, nz);
-    deposit(scalarFuel, weights, x, y, z, state.fuel[particle], nx, ny, nz);
-    deposit(scalarFlame, weights, x, y, z, state.flame[particle], nx, ny, nz);
+    deposit(scalarHeat, scalarHeatWeights, x, y, z, state.temperature[particle], nx, ny, nz);
+    deposit(scalarFuel, scalarFuelWeights, x, y, z, state.fuel[particle], nx, ny, nz);
+    deposit(scalarFlame, scalarFlameWeights, x, y, z, state.flame[particle], nx, ny, nz);
   }
   grid.density.fill(0);
   grid.temperature.fill(0);
@@ -282,9 +295,9 @@ export function stepFlipParticleSimulation(
     const weightSum = scalarWeights[index];
     if (weightSum > 1e-6) {
       grid.density[index] = clamp01(scalarDensity[index] / weightSum);
-      grid.temperature[index] = clamp01(scalarHeat[index] / Math.max(1e-6, weights[index]));
-      grid.fuel[index] = clamp01(scalarFuel[index] / Math.max(1e-6, weights[index]));
-      grid.flame[index] = clamp01(scalarFlame[index] / Math.max(1e-6, weights[index]));
+      grid.temperature[index] = clamp01(scalarHeat[index] / Math.max(1e-6, scalarHeatWeights[index]));
+      grid.fuel[index] = clamp01(scalarFuel[index] / Math.max(1e-6, scalarFuelWeights[index]));
+      grid.flame[index] = clamp01(scalarFlame[index] / Math.max(1e-6, scalarFlameWeights[index]));
     }
     grid.active[index] = (grid.density[index] > 0.003 || grid.temperature[index] > 0.006 ||
       grid.fuel[index] > 0.006 || grid.flame[index] > 0.003) ? 1 : 0;
