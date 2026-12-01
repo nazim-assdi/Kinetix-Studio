@@ -90,9 +90,9 @@ export async function createMediaPipePersonSegmentationProvider(
   }
 
   const labels = segmenter.getLabels().map((label) => label.toLowerCase());
-  const personIndex = Math.max(0, labels.findIndex((label) => label === 'person' || label.includes('person')));
+  const personIndex = labels.findIndex((label) => label === 'person' || label.includes('person'));
   // The pinned selfie model defines background at index 0 and person at index 1.
-  const resolvedPersonIndex = labels.length > 0 ? personIndex : 1;
+  const resolvedPersonIndex = personIndex >= 0 ? personIndex : labels.length >= 2 ? 1 : 0;
   let closed = false;
 
   return {
@@ -205,14 +205,14 @@ export async function segmentVideoToPersonMattes(
     throw new Error('The segmentation duration is outside the source video duration.');
   }
   if (video.videoWidth < 1 || video.videoHeight < 1) throw new Error('The source video has no decoded dimensions.');
-  const frameCount = Math.ceil(durationSeconds * fps);
+  const frameCount = Math.ceil(durationSeconds * fps - 1e-9);
   if (frameCount > 30_000) throw new Error('This segmentation pass exceeds 30,000 frames. Split the source into shorter sections.');
   const low = options.lowThreshold ?? 0.35;
   const high = options.highThreshold ?? 0.65;
 
   for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
     throwIfAborted(options.signal);
-    const timeSeconds = Math.min(frameIndex / fps, Math.max(0, durationSeconds - 1 / fps));
+    const timeSeconds = frameIndex / fps;
     const timestampMs = Math.round(timeSeconds * 1000);
     await seekVideoFrame(video, timeSeconds, options.signal);
     const result = await provider.segmentVideoFrame(video, timestampMs);
