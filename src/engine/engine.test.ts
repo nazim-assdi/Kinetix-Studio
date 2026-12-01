@@ -78,6 +78,7 @@ import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip
 import { createVectorMaskGraph, evaluateVectorMaskGraph, evaluateVectorMaskTile, parseVectorMaskGraph } from './vectorMasks';
 import { encodeSparsePyroCache, decodeSparsePyroCache } from './volumeCache';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, encodePyroVolumeToRgba } from './volumePyro';
+import { createFlipParticleState, stepFlipParticleSimulation } from './volumeFlip';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake, sampleCinema4DFieldBake } from './fieldBake';
 import {
   applyFieldStackToParticles,
@@ -1943,6 +1944,32 @@ test('Pyro volume advects smoke and fuel into heat and flame channels', () => {
   assert.equal(packed.length, grid.density.length * 4);
   assert.ok(packed.some((value) => value > 0));
   assert.throws(() => stepPyroVolumeSimulation({ ...grid, flame: new Float32Array(1) }, 0.016), /buffers/);
+});
+
+test('CPU FLIP/PIC hybrid transfers particle velocity and combustion through the pressure-projected grid', () => {
+  const grid = createPyroVolumeGrid([8, 10, 8], 1.6);
+  const particles = createFlipParticleState(grid, 512, 0.92);
+  assert.equal(particles.count, 512);
+  assert.equal(particles.positions.length, 512 * 3);
+  particles.velocities[1] = 0.6;
+  stepFlipParticleSimulation(particles, grid, 1 / 60, {
+    pressureIterations: 4, vorticity: 0.1, flipRatio: 0.92,
+  });
+  assert.equal(particles.elapsed > 0, true);
+  assert.ok(Array.from(particles.positions).every(Number.isFinite), 'particle positions must remain finite');
+  assert.ok(Array.from(particles.velocities).every(Number.isFinite), 'particle velocities must remain finite');
+  assert.ok(grid.temperature.some((value) => value > 0), 'particle temperature must reach the volume grid');
+  assert.ok(grid.fuel.some((value) => value > 0), 'particle fuel must reach the volume grid');
+  assert.ok(grid.active.some((value) => value === 1), 'deposited particles must activate renderable voxels');
+  assert.ok(grid.velocityY.some((value) => Number.isFinite(value) && value !== 0), 'grid velocity must be updated');
+  const lowFlip = createFlipParticleState(grid, 128, 0);
+  const highFlip = createFlipParticleState(grid, 128, 1);
+  lowFlip.velocities[0] = 0.8;
+  highFlip.velocities[0] = 0.8;
+  stepFlipParticleSimulation(lowFlip, grid, 1 / 60, { pressureIterations: 2, vorticity: 0 });
+  stepFlipParticleSimulation(highFlip, grid, 1 / 60, { pressureIterations: 2, vorticity: 0 });
+  assert.equal(lowFlip.flipRatio, 0);
+  assert.equal(highFlip.flipRatio, 1);
 });
 
 test('Pyro volume mask protects density, heat, fuel and flame from solver and source changes', () => {
