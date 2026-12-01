@@ -216,6 +216,16 @@ ipcMain.handle('kinetix:import-alembic', async () => {
   }
 });
 
+ipcMain.handle('kinetix:get-gemini-key', async () => {
+  if (process.env.GEMINI_API_KEY?.trim()) return process.env.GEMINI_API_KEY.trim();
+  if (!safeStorage.isEncryptionAvailable()) return null;
+  try {
+    return safeStorage.decryptString(await readFile(encryptedGeminiKeyPath()));
+  } catch {
+    return null;
+  }
+});
+
 ipcMain.handle('kinetix:has-gemini-key', async () => {
   if (process.env.GEMINI_API_KEY?.trim()) return true;
   try {
