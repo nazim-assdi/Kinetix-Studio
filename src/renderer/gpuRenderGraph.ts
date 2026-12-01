@@ -34,6 +34,17 @@ export interface GpuRenderNode {
   inputs: string[];
   output: GpuRenderResource;
   label?: string;
+  parameters?: {
+    opacity?: number;
+    mixAmount?: number;
+    brightness?: number;
+    contrast?: number;
+    saturation?: number;
+    scaleX?: number;
+    scaleY?: number;
+    offsetX?: number;
+    offsetY?: number;
+  };
 }
 
 export interface CompiledGpuRenderGraph {
