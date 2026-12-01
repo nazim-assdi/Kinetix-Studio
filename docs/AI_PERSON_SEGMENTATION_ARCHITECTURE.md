@@ -1,28 +1,42 @@
 # AI Person Segmentation and Temporal Matte Pipeline
 
-Status: **editor UI, on-device segmentation, IndexedDB matte storage and Program Monitor foreground-alpha compositing are implemented. Advanced roto refinement and export integration remain.**
+Status: **local segmentation, confidence-edge temporal smoothing, per-frame manual roto editing, Program Monitor compositing and offline export hydration are implemented. Optical-flow temporal propagation and professional edge refinement remain.**
 
 ## Model and runtime
 
-MediaPipe Tasks Vision Selfie Segmenter runs locally in the desktop/browser process. GPU initialization is attempted first, then CPU fallback. No Gemini key or video upload is required. The model is optimized for prominent people/portrait footage and is not a general multi-person production rotoscoper.
+MediaPipe Tasks Vision Selfie Segmenter runs locally in the desktop/browser process. GPU initialization is attempted first, then CPU fallback. No Gemini key or server upload is required. The model targets prominent people/portrait footage and is not a general multi-person production rotoscoper.
 
-## Editor workflow
+## Generation workflow
 
 1. Select a normal-speed video clip on the timeline.
 2. Open Project dock → AI Matte.
-3. Adjust low/high confidence thresholds and generate the matte.
-4. The panel decodes frames in timeline order, maps the selected clip source in-point and constant speed, and displays progress/cancel.
-5. Each 8-bit alpha matte frame is persisted separately in IndexedDB; clip metadata references the matte sequence.
-6. Program Monitor requests the current and nearby frames from IndexedDB and applies the matte with destination-in compositing at the selected clip's fit position/scale.
+3. Adjust low/high confidence thresholds and temporal edge stability, then generate the matte.
+4. The panel decodes frames in timeline order and maps the selected clip source in-point/constant playback rate.
+5. Each 8-bit alpha matte frame and sequence metadata are persisted separately in IndexedDB. A failed or cancelled generation deletes the incomplete sequence.
 
-Only a small playhead window is held in RAM. A failed or cancelled pass removes its partial matte sequence.
+Temporal edge stabilisation blends previous-frame alpha only at pixels whose confidence sits between the low/high thresholds. Confident foreground/background pixels are not blended. This can reduce edge flicker but does not use optical flow and can still trail during fast movement.
+
+## Manual Roto Brush
+
+- Move the Program Monitor playhead inside the matte clip.
+- The AI Matte panel loads the matching source video frame and alpha matte.
+- Keep subject paints foreground alpha; Remove background erases it. Brush size is adjustable.
+- Each edited frame is saved back to IndexedDB and increments the matte sequence revision, invalidating the Program Monitor cache.
+
+Brush edits are per-frame. They are not propagated automatically to neighbouring frames.
+
+## Preview and export
+
+Program Monitor loads the current and nearby matte frames from IndexedDB and composites the foreground alpha onto the video layer.
+
+The shared awaitMediaReadyForFrame path also loads the exact matte frame before still snapshot and offline video export. If the referenced matte frame is missing, export stops with an explicit message instead of silently rendering the original unmasked clip.
 
 ## Current constraints
 
-- Reverse playback and speed-ramp clips are not accepted by the current sequential inference pass.
-- No optical-flow temporal propagation or scene-cut reset is present; frames are segmented independently.
-- No manual add/subtract roto brush, edge decontamination, hair detail, chatter reduction or occlusion correction.
-- This matte path is used for Program Monitor preview. Export rendering does not yet hydrate the IndexedDB matte frames, so do not assume the exported file will contain the matte.
-- Text-behind-person compositing has not been added; it needs a stable foreground/background/text layer order and export support.
+- Reverse playback and speed-ramp clips are not accepted by the sequential inference pass.
+- No optical-flow warp, scene-cut refresh or motion-aware propagation.
+- No hair detail refinement, edge decontamination, hole repair, chatter reduction or occlusion-specific correction.
+- Model quality is coarse for small/far-away people, motion blur, rapid movement and complex multi-person scenes.
+- No dedicated text-behind-person layer-order preset or automatic background-plate workflow.
 
-The current feature is an editable person-mask generator, not an AI Rotobrush-equivalent.
+The current feature is a useful local person matte generator with per-frame manual correction, not an AI Rotobrush-equivalent.
