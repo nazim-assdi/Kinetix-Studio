@@ -1515,13 +1515,27 @@ test('3D mask operations invert, fill, clear, blur and expand/shrink mask edges'
   geometry.dispose();
 });
 
-test('procedural geometry masks can be generated from curvature, AO proxy, topology, normal and noise', () => {
+test('procedural geometry masks can be generated from curvature, topology, normal, noise and fields', () => {
   const geometry = new THREE.SphereGeometry(1, 18, 12);
-  for (const mode of ['cavity', 'curvature', 'ambient-occlusion', 'topology', 'normal', 'noise', 'attribute', 'field', 'radial-field', 'linear-field'] as const) {
+  for (const mode of ['cavity', 'curvature', 'topology', 'normal', 'noise', 'attribute', 'field', 'radial-field', 'linear-field'] as const) {
     processSculptMask(geometry, 'clear');
     const changed = generateProceduralSculptMask(geometry, mode, { threshold: 0.2, strength: 1 });
     assert.ok(changed > 0, mode + ' should change mask weights');
   }
+  geometry.dispose();
+});
+
+test('geometry Ambient Occlusion uses BVH hemisphere visibility on concave mesh surfaces', () => {
+  const geometry = new THREE.TorusGeometry(0.85, 0.36, 24, 48);
+  const changed = generateProceduralSculptMask(geometry, 'ambient-occlusion', {
+    threshold: 0.01,
+    strength: 1,
+    scale: 3,
+    aoSamples: 32,
+  });
+  const mask = ensureSculptMask(geometry);
+  assert.ok(changed > 0, 'concave torus surfaces should produce occlusion weights');
+  assert.ok(Array.from(mask.array as ArrayLike<number>).some((value) => value > 0.01));
   geometry.dispose();
 });
 
