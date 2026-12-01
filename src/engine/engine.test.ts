@@ -75,6 +75,18 @@ import { TimelineClip } from '../types/editor';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
+import {
+  applyFieldStackToParticles,
+  applyFieldStackToVertexBuffer,
+  applyFieldStackToVolume,
+  createDefaultFieldStack,
+  createFieldLayer,
+  createParticleSimulation,
+  createVolumeMaskGrid,
+  evaluateFieldStackAtPosition,
+  stepParticleSimulation,
+  type FieldStack,
+} from './fieldStack';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1675,4 +1687,92 @@ test('Lumetri creative looks, faded film and shadow/highlight tints modify pixel
   const lookBefore = [...pixels];
   applyLumetriBuiltInLookToPixels(pixels, 'Teal & Orange Blockbuster', 70);
   assert.notDeepEqual([...pixels], lookBefore);
+});
+
+test('Field Stack evaluates spatial primitives, falloff, transforms and layered blend modes', () => {
+  const sphere = createFieldLayer('sphere', 1);
+  const stack: FieldStack = { layers: [sphere], defaultValue: 0, clampOutput: true };
+  assert.equal(evaluateFieldStackAtPosition(stack, [0, 0, 0]), 1);
+  assert.equal(evaluateFieldStackAtPosition(stack, [2, 0, 0]), 0);
+
+  const linear = createFieldLayer('linear', 2);
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [linear] }, [-0.5, 0, 0]), 1);
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [linear] }, [0.5, 0, 0]), 0);
+
+  const moved = { ...sphere, position: [1, 0, 0] as [number, number, number] };
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [moved] }, [1, 0, 0]), 1);
+  const scaled = { ...sphere, scale: [2, 1, 1] as [number, number, number] };
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [scaled] }, [0.7, 0, 0]), 1);
+
+  const additive = [
+    { ...sphere, strength: 0.5 },
+    { ...sphere, id: 'field-add', blend: 'add' as const, strength: 0.5 },
+  ];
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: additive }, [0, 0, 0]), 1);
+  const attribute = createFieldLayer('attribute', 3);
+  attribute.sourceAttribute = 'density';
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [attribute] }, [0, 0, 0], { density: 0.73 }), 0.73);
+  const noise = createFieldLayer('noise', 4);
+  assert.equal(
+    evaluateFieldStackAtPosition({ ...stack, layers: [noise] }, [0.123, 0.456, 0.789]),
+    evaluateFieldStackAtPosition({ ...stack, layers: [noise] }, [0.123, 0.456, 0.789]),
+    'seeded noise must be deterministic'
+  );
+});
+
+test('Field Stack writes vertex masks and preserves selectable combine modes', () => {
+  const stack: FieldStack = {
+    layers: [{ ...createFieldLayer('sphere'), strength: 1 }],
+    defaultValue: 0,
+    clampOutput: true,
+  };
+  const positions = new Float32Array([0, 0, 0, 0.45, 0, 0, 2, 0, 0]);
+  const initial = new Float32Array([0.1, 0.1, 0.8]);
+  const result = applyFieldStackToVertexBuffer(positions, stack, initial, undefined, 'replace');
+  assert.equal(result.changed, 3);
+  assert.equal(result.mask[0], 1);
+  assert.ok(result.mask[1] > 0 && result.mask[1] < 1);
+  assert.equal(result.mask[2], 0);
+
+  const additive = applyFieldStackToVertexBuffer(positions, stack, new Float32Array([0.2, 0.2, 0.2]), undefined, 'add');
+  assert.equal(additive.mask[0], 1);
+});
+
+test('Particle attribute masks evaluate and affect the live particle simulation deterministically', () => {
+  const particles = createParticleSimulation(64, 901);
+  const field = createFieldLayer('box');
+  const stack: FieldStack = { layers: [field], defaultValue: 0, clampOutput: true };
+  const changed = applyFieldStackToParticles(particles, stack);
+  assert.ok(changed > 0);
+  assert.ok(Array.from(particles.mask).some((value) => value > 0.5));
+  const frozenMask = particles.mask.slice();
+  const before = particles.positions.slice();
+  stepParticleSimulation(particles, 0.04, { maskInfluence: 0.9 });
+  assert.ok(particles.elapsed > 0);
+  assert.ok(particles.positions.some((value, index) => Math.abs(value - before[index]) > 1e-8));
+  assert.deepEqual(Array.from(particles.mask), Array.from(frozenMask), 'simulation preserves the field mask weights until they are recalculated');
+  assert.ok(particles.ages.every((age, index) => age >= 0 && age < particles.lifetimes[index]));
+});
+
+test('Volume Field Stack writes bounded voxel mask weights and validates grid dimensions', () => {
+  const volume = createVolumeMaskGrid([8, 8, 8], 1.6);
+  const stack: FieldStack = {
+    layers: [{ ...createFieldLayer('sphere'), scale: [1.8, 1.8, 1.8] }],
+    defaultValue: 0,
+    clampOutput: true,
+  };
+  const changed = applyFieldStackToVolume(volume, stack);
+  assert.ok(changed > 0);
+  assert.ok(volume.mask.some((value) => value > 0.9));
+  assert.ok(volume.mask.some((value) => value === 0));
+  assert.ok(Array.from(volume.mask).every((value) => value >= 0 && value <= 1));
+  assert.throws(() => applyFieldStackToVolume({ ...volume, mask: new Float32Array(1) }, stack), /dimensions/);
+});
+
+test('Default Field Stack contains editable ordered spherical and linear layers', () => {
+  const stack = createDefaultFieldStack();
+  assert.equal(stack.layers.length, 2);
+  assert.equal(stack.layers[0].shape, 'sphere');
+  assert.equal(stack.layers[1].shape, 'linear');
+  assert.notEqual(stack.layers[0].id, stack.layers[1].id);
 });
