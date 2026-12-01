@@ -1868,12 +1868,29 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </div>
                         {mask.vectorGraph && (() => {
                           const graph = mask.vectorGraph;
-                          const active = graph.nodes[0];
+                          const active = graph.nodes.find((node) => node.id === graph.selectedNodeId) ?? graph.nodes[0];
                           if (!active) return null;
                           const updateNode = (patch: Partial<typeof active>) =>
-                            patchMask({ vectorGraph: { ...graph, nodes: [{ ...active, ...patch }, ...graph.nodes.slice(1)] } });
+                            patchMask({ vectorGraph: { ...graph, nodes: graph.nodes.map((node) => node.id === active.id ? { ...node, ...patch } : node) } });
+                          const addNode = () => {
+                            const nextId = 'vector-node-' + Date.now().toString(36);
+                            const next = { ...active, id: nextId, name: active.name + ' Copy', operation: 'union' as const };
+                            patchMask({ vectorGraph: { ...graph, nodes: [...graph.nodes, next], selectedNodeId: nextId } });
+                          };
+                          const removeNode = () => {
+                            const nodes = graph.nodes.filter((node) => node.id !== active.id);
+                            patchMask({ vectorGraph: { ...graph, nodes, selectedNodeId: nodes[0]?.id } });
+                          };
                           return (
-                            <div className="grid grid-cols-2 gap-2">
+                            <div className="space-y-2">
+                              <div className="flex gap-1">
+                                <select aria-label="Active vector mask node" value={active.id} onChange={(event) => patchMask({ vectorGraph: { ...graph, selectedNodeId: event.target.value } })} className="min-w-0 flex-1 rounded border border-[#303B4C] bg-[#101722] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
+                                  {graph.nodes.map((node, index) => <option key={node.id} value={node.id}>{index + 1}. {node.name}</option>)}
+                                </select>
+                                <button type="button" onClick={addNode} className="rounded border border-[#466B92] px-2 py-1 text-[9px] text-[#C7E0FF]">+ Node</button>
+                                <button type="button" onClick={removeNode} disabled={graph.nodes.length <= 1} className="rounded border border-[#704550] px-2 py-1 text-[9px] text-[#F0C4CE] disabled:opacity-40">Delete</button>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
                               <label className="block text-[9px] text-[#9BA1AD]">Vector Shape
                                 <select value={active.primitive} onChange={(event) => updateNode({ primitive: event.target.value as typeof active.primitive })} className="mt-1 w-full rounded border border-[#303B4C] bg-[#101722] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
                                   <option value="rectangle">Rectangle</option><option value="rounded-rectangle">Rounded Rectangle</option><option value="ellipse">Ellipse</option><option value="polygon">Polygon Path</option><option value="stroke">Vector Stroke</option><option value="linear">Linear Field</option><option value="radial">Radial Field</option><option value="noise">Vector Noise</option>
@@ -1902,6 +1919,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               <label className="block text-[9px] text-[#9BA1AD]">Height · {active.size[1].toFixed(2)}
                                 <input type="range" min="0.01" max="1.5" step="0.01" value={active.size[1]} onChange={(event) => updateNode({ size: [active.size[0], Number(event.target.value)] })} className="w-full studio-slider" />
                               </label>
+                              </div>
                             </div>
                           );
                         })()}
@@ -1930,7 +1948,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         <button type="button" onClick={() => patchMask({ grow: Math.min(12, (mask.grow ?? 0) + 1) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Grow Mask</button>
                         <button type="button" onClick={() => patchMask({ grow: Math.max(-12, (mask.grow ?? 0) - 1) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Shrink Mask</button>
                         <button type="button" onClick={() => patchMask({ inverted: !mask.inverted })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Invert Mask</button>
-                        <button type="button" onClick={() => patchMask({ enabled: false, points: undefined, generator: 'none', grow: 0, sharpen: 0, smooth: 0, inverted: false })} className="rounded border border-[#7F3B42]/60 bg-[#301C20] px-2 py-1.5 text-[10px] text-[#F2B8BE] hover:bg-[#482329]">Clear Mask</button>
+                        <button type="button" onClick={() => patchMask({ enabled: false, points: undefined, generator: 'none', vectorGraph: undefined, grow: 0, sharpen: 0, smooth: 0, inverted: false })} className="rounded border border-[#7F3B42]/60 bg-[#301C20] px-2 py-1.5 text-[10px] text-[#F2B8BE] hover:bg-[#482329]">Clear Mask</button>
                       </div>
 
                       <div className="grid grid-cols-2 gap-3">
