@@ -440,6 +440,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const particleVisualsRef = useRef<ParticleSystemVisual[]>([]);
   const volumeVisualsRef = useRef<VolumeSystemVisual[]>([]);
   const cinema4DAnimationsRef = useRef<Array<{ root: THREE.Group; mixer: THREE.AnimationMixer }>>([]);
+  const webGpuQaVisualRef = useRef<{ group: THREE.Group; raymarch: VolumeRaymarchVisual } | null>(null);
   const simulationRunningRef = useRef(false);
   const fieldStackRef = useRef<FieldStack>(createDefaultFieldStack());
   const simulationMaskInfluenceRef = useRef(0.85);
@@ -507,39 +508,39 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (webGpuQaBusy) return;
     setWebGpuQaBusy(true);
     setError('');
-    setStatus('Running actual WebGPU compute, pressure projection and readback QA…');
+    setStatus('Running real WebGPU compute, pressure projection and readback verification…');
     try {
       const report = await runVolumeGpuHardwareSelfTest();
+      const scene = sceneRef.current;
+      if (!scene) throw new Error('The 3D viewport is not active; open Scene 3D Studio and retry.');
+      if (webGpuQaVisualRef.current) {
+        scene.remove(webGpuQaVisualRef.current.group);
+        disposeVolumeRaymarchVisual(webGpuQaVisualRef.current.raymarch);
+        webGpuQaVisualRef.current = null;
+      }
+      const raymarch = createVolumeRaymarchVisual(report.volume, 2.4);
+      raymarch.data.set(report.rgba);
+      raymarch.texture.needsUpdate = true;
+      setVolumeRaymarchShading(raymarch, pyroShadingRef.current);
+      const group = new THREE.Group();
+      markObject(group, 'group', 'WebGPU Visual QA Preview');
+      group.userData.kinetixDiagnostic = 'Actual WebGPU compute → readback → 3D volume raymarch display';
+      group.add(raymarch.mesh);
+      group.position.set(0, 0.6, 0);
+      scene.add(group);
+      webGpuQaVisualRef.current = { group, raymarch };
+      refreshScene();
       setStatus(
-        'WebGPU hardware QA passed · ' + report.adapter +
-        ' · 8×10×8 grid · ' + report.activeVoxels + ' active voxels · ' +
-        report.outputBytes.toLocaleString() + ' readback bytes · ' + report.elapsedMs.toFixed(1) + ' ms'
+        'WebGPU compute passed · ' + report.adapter +
+        ' · ' + report.grid.join('×') + ' voxels · ' +
+        report.activeVoxels + ' active cells · ' +
+        report.outputBytes.toLocaleString() + ' readback bytes · ' +
+        report.elapsedMs.toFixed(1) + ' ms. Preview is displayed in the viewport for visual inspection.'
       );
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'WebGPU hardware QA failed.';
+      const message = cause instanceof Error ? cause.message : 'WebGPU visual QA failed.';
       setError(message);
-      setStatus('WebGPU hardware QA failed');
-    } finally {
-      setWebGpuQaBusy(false);
-    }
-  };
-
-  const runWebGpuHardwareQa = async () => {
-    if (webGpuQaBusy) return;
-    setWebGpuQaBusy(true);
-    setError('');
-    setStatus('Running real WebGPU compute, pressure projection and CPU readback verification…');
-    try {
-      const report = await runVolumeGpuHardwareSelfTest();
-      setStatus(
-        'WebGPU hardware QA passed · ' + report.adapter +
-        ' · 8×10×8 test grid · ' + report.activeVoxels + ' active voxels · ' +
-        report.outputBytes.toLocaleString() + ' readback bytes · ' + report.elapsedMs.toFixed(1) + ' ms'
-      );
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'WebGPU hardware QA failed.';
-      setError(message);
-      setStatus('WebGPU hardware QA failed');
+      setStatus('WebGPU visual QA failed');
     } finally {
       setWebGpuQaBusy(false);
     }
@@ -980,6 +981,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       volumeVisualsRef.current = [];
       cinema4DAnimationsRef.current.forEach(({ root, mixer }) => { mixer.stopAllAction(); mixer.uncacheRoot(root); });
       cinema4DAnimationsRef.current = [];
+      if (webGpuQaVisualRef.current) {
+        sceneRef.current?.remove(webGpuQaVisualRef.current.group);
+        disposeVolumeRaymarchVisual(webGpuQaVisualRef.current.raymarch);
+        webGpuQaVisualRef.current = null;
+      }
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
       selectionHelperRef.current?.dispose();
@@ -2680,7 +2686,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" onClick={() => void applyVolumeSolverToSelected()} className="rounded border border-[#5A4D86] bg-[#292440] px-2.5 py-1.5 text-[10px] text-[#E6DFFF] hover:bg-[#383052]">Apply Solver</button>
 
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
-            <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'Test WebGPU'}</button>
+            <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'GPU Visual QA'}</button>
             <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
               {simulationRunning ? 'Pause Simulation' : 'Run Simulation'}
             </button>
