@@ -3291,15 +3291,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       targetCtx.strokeStyle = '#F59E0B';
       targetCtx.lineWidth = 2;
       targetCtx.setLineDash([6, 4]);
-      targetCtx.beginPath();
-      if (evaluatedMask.shape === 'ellipse') {
-        targetCtx.ellipse(mx, my, mw / 2, mh / 2, 0, 0, Math.PI * 2);
-      } else if (evaluatedMask.shape === 'rounded-rect') {
-        const radius = Math.max(4, Math.min(mw, mh) * 0.14);
-        targetCtx.roundRect(mx - mw / 2, my - mh / 2, mw, mh, radius);
-      } else {
-        targetCtx.rect(mx - mw / 2, my - mh / 2, mw, mh);
-      }
+      traceLayerMaskPath(targetCtx, evaluatedMask, width, height);
       targetCtx.stroke();
       targetCtx.setLineDash([]);
       targetCtx.fillStyle = '#FFFFFF';
