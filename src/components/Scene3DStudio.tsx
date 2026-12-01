@@ -44,6 +44,7 @@ import {
   type ParticleSimulationState,
 } from '../engine/fieldStack';
 import { createPyroVolumeGrid, stepPyroVolumeSimulation, type PyroVolumeGrid } from '../engine/volumePyro';
+import { createFlipParticleState, stepFlipParticleSimulation, type FlipParticleState } from '../engine/volumeFlip';
 import { VolumeGpuCompute, isVolumeGpuComputeAvailable, runVolumeGpuHardwareSelfTest, type VolumeGpuOptions } from '../engine/volumeGpuCompute';
 import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, disposeVolumeRaymarchVisual, setVolumeRaymarchShading, DEFAULT_VOLUME_SHADING, type VolumeRaymarchVisual, type VolumeShadingOptions } from '../engine/volumeRaymarch';
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
@@ -103,6 +104,8 @@ type VolumeSystemVisual = {
   gpu: VolumeGpuCompute | null;
   gpuBusy: boolean;
   gpuFailed: boolean;
+  solver: 'eulerian' | 'flip';
+  flip: FlipParticleState | null;
 };
 
 function updateParticleSystemVisual(system: ParticleSystemVisual): void {
@@ -473,6 +476,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const pyroShadingRef = useRef<VolumeShadingOptions>(DEFAULT_VOLUME_SHADING);
   const [webGpuQaBusy, setWebGpuQaBusy] = useState(false);
   const [cinema4DQaBusy, setCinema4DQaBusy] = useState(false);
+  const [pyroSolver, setPyroSolver] = useState<'eulerian' | 'flip'>('eulerian');
+  const pyroSolverRef = useRef<'eulerian' | 'flip'>('eulerian');
+  const [flipRatio, setFlipRatioState] = useState(0.92);
+  const flipRatioRef = useRef(0.92);
   const [sculptMode, setSculptMode] = useState(false);
   const [sculptBrushMode, setSculptBrushMode] = useState<SculptBrushMode>('inflate');
   const [sculptRadius, setSculptRadius] = useState(0.35);
@@ -876,6 +883,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           for (const system of volumeVisualsRef.current) {
             if (system.gpuFailed) continue;
             applyFieldStackToVolume(system.grid, fieldStackRef.current, 'replace');
+            if (system.solver === 'flip' && system.flip) {
+              stepFlipParticleSimulation(system.flip, system.grid, frameDelta, {
+                ...pyroOptionsRef.current,
+                maskInfluence: simulationMaskInfluenceRef.current,
+              });
+              updateVolumeSystemVisual(system);
+              continue;
+            }
             if (system.gpu) {
               if (system.gpuBusy) continue;
               system.gpuBusy = true;
@@ -1758,6 +1773,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       system.group.remove(oldRaymarch.mesh);
       disposeVolumeRaymarchVisual(oldRaymarch);
       system.grid = restored;
+      if (system.solver === 'flip') {
+        system.flip = createFlipParticleState(restored, 4096, flipRatioRef.current);
+      }
       const extent = Math.max(
         (restored.dimensions[0] - 1) * restored.voxelSize[0],
         (restored.dimensions[1] - 1) * restored.voxelSize[1],
@@ -2142,13 +2160,17 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     group.userData.kinetixSimulationType = 'volume';
     group.add(raymarch.mesh);
     scene.add(group);
-    const visual: VolumeSystemVisual = { group, raymarch, grid, gpu: null, gpuBusy: false, gpuFailed: false };
+    const solver = pyroSolverRef.current;
+    const flip = solver === 'flip' ? createFlipParticleState(grid, 4096, flipRatioRef.current) : null;
+    const visual: VolumeSystemVisual = {
+      group, raymarch, grid, gpu: null, gpuBusy: false, gpuFailed: false, solver, flip,
+    };
     volumeVisualsRef.current.push(visual);
     updateVolumeSystemVisual(visual);
     selectObject(group);
     setFieldTarget('volume');
     setShowFieldStack(true);
-    if (isVolumeGpuComputeAvailable()) {
+    if (solver === 'eulerian' && isVolumeGpuComputeAvailable()) {
       setStatus('Created Pyro volume · preparing WebGPU compute solver');
       void VolumeGpuCompute.create(grid).then((gpu) => {
         if (!group.parent) {
@@ -2162,7 +2184,43 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         setStatus('WebGPU is unavailable; using the CPU Pyro solver. ' + message);
       });
     } else {
-      setStatus('Created Pyro volume · CPU fluid solver with GPU ray-marched viewport');
+      setStatus(solver === 'flip'
+        ? 'Created Pyro volume · CPU FLIP/PIC hybrid with particle-grid pressure projection'
+        : 'Created Pyro volume · CPU Eulerian solver with GPU ray-marched viewport');
+    }
+  };
+
+  const applyVolumeSolverToSelected = async () => {
+    const system = getSelectedVolumeSystem();
+    if (!system) {
+      setStatus('Create or select a Pyro Volume before changing its solver');
+      return;
+    }
+    if (system.gpu?.isBusy || system.gpuBusy) {
+      setStatus('Wait for the current WebGPU frame before changing solvers');
+      return;
+    }
+    const solver = pyroSolverRef.current;
+    system.gpu?.dispose();
+    system.gpu = null;
+    system.gpuFailed = false;
+    system.solver = solver;
+    system.flip = solver === 'flip' ? createFlipParticleState(system.grid, 4096, flipRatioRef.current) : null;
+    if (solver === 'eulerian' && isVolumeGpuComputeAvailable()) {
+      setStatus('Switching to Eulerian solver · preparing WebGPU compute…');
+      try {
+        const gpu = await VolumeGpuCompute.create(system.grid);
+        if (system.group.parent) system.gpu = gpu;
+        else gpu.dispose();
+        setStatus('Eulerian WebGPU solver active');
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        setStatus('Eulerian CPU fallback active · ' + message);
+      }
+    } else {
+      setStatus(solver === 'flip'
+        ? 'FLIP/PIC hybrid active · ' + system.flip?.count.toLocaleString() + ' CPU particles'
+        : 'Eulerian CPU solver active');
     }
   };
 
@@ -2497,6 +2555,24 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" disabled={volumeCacheBusy} onClick={() => void importOpenVdbCache()} className="rounded border border-[#52755F] bg-[#192F25] px-2.5 py-1.5 text-[10px] text-[#D5F1DE] hover:bg-[#234331] disabled:opacity-50">Import OpenVDB</button>
             <button type="button" disabled={volumeCacheBusy} onClick={() => void exportOpenVdbCache()} className="rounded border border-[#52755F] bg-[#192F25] px-2.5 py-1.5 text-[10px] text-[#D5F1DE] hover:bg-[#234331] disabled:opacity-50">Export OpenVDB</button>
             <button type="button" onClick={createParticleSystem} className="rounded border border-[#3C7968] bg-[#17372F] px-2.5 py-1.5 text-[10px] text-[#D2F2E6] hover:bg-[#205040]">Add Particle System</button>
+            <select aria-label="Pyro solver type" value={pyroSolver} onChange={(event) => {
+              const value = event.target.value as 'eulerian' | 'flip';
+              pyroSolverRef.current = value;
+              setPyroSolver(value);
+            }} className="rounded border border-[#53617D] bg-[#201F32] px-2 py-1.5 text-[10px] text-[#E5E3FF]">
+              <option value="eulerian">Eulerian Dense Grid</option>
+              <option value="flip">CPU FLIP / PIC Hybrid</option>
+            </select>
+            <label className="flex items-center gap-1 text-[9px] text-[#DAD5F3]">FLIP {Math.round(flipRatio * 100)}%
+              <input aria-label="FLIP PIC blend" type="range" min="0" max="1" step="0.01" value={flipRatio} onChange={(event) => {
+                const value = Number(event.target.value);
+                flipRatioRef.current = value;
+                setFlipRatioState(value);
+                volumeVisualsRef.current.forEach((system) => { if (system.flip) system.flip.flipRatio = value; });
+              }} className="w-16 accent-[#A99BEA]" />
+            </label>
+            <button type="button" onClick={() => void applyVolumeSolverToSelected()} className="rounded border border-[#5A4D86] bg-[#292440] px-2.5 py-1.5 text-[10px] text-[#E6DFFF] hover:bg-[#383052]">Apply Solver</button>
+
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
             <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'Test WebGPU'}</button>
             <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'Test WebGPU'}</button>
