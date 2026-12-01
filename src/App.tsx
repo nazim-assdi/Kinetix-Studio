@@ -2312,9 +2312,13 @@ export default function App() {
 
     let geminiApiKey = '';
     try {
-      geminiApiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? '';
+      if (window.kinetixDesktop?.getGeminiApiKey) {
+        geminiApiKey = await window.kinetixDesktop.getGeminiApiKey() ?? '';
+      } else {
+        geminiApiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? '';
+      }
     } catch {
-      // Session storage may be disabled in private browser contexts.
+      // Session storage or secure desktop key storage may be unavailable.
     }
 
     let accessKey = '';
@@ -2936,6 +2940,8 @@ export default function App() {
               selectedClip={selectedClip}
               playheadTime={playheadTime}
               fps={composition.fps}
+              compositionWidth={composition.width}
+              compositionHeight={composition.height}
               activeTab={leftTab}
               onChangeTab={setLeftTab}
               onImportFiles={handleImportFiles}
@@ -2946,7 +2952,10 @@ export default function App() {
                   ? { ...clip, textProps: { ...clip.textProps, ...patch } }
                   : clip, true);
               }}
-              onAddAssetToTimeline={(asset) => insertAssetToTimeline(asset)}
+              onAddAssetToTimeline={(asset) => {
+                setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
+                insertAssetToTimeline(asset);
+              }}
               onApplyEffectToSelected={(fxType) => {
                 const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
                 handleAddEffectToClips(targets, fxType);
