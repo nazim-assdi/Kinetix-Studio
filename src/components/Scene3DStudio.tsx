@@ -793,7 +793,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           }
           volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => Boolean(system.group.parent));
           for (const system of volumeVisualsRef.current) {
-            stepVolumeSimulation(system.grid, frameDelta, { buoyancy: 1.1, diffusion: 0.18, decay: 0.14 });
+            stepVolumeSimulation(system.grid, frameDelta, { buoyancy: 1.1, diffusion: 0.18, decay: 0.14, maskInfluence: simulationMaskInfluenceRef.current });
             applyFieldStackToVolume(system.grid, fieldStackRef.current, 'replace');
             updateVolumeSystemVisual(system);
           }
@@ -2056,8 +2056,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
 
           <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-[#293A50] pt-2">
             <span className="text-[9px] text-[#91A6C0]">Field Stack evaluates in layer order · red preview = high mask weight</span>
-            <label className="flex items-center gap-2 text-[9px] text-[#B6C7DB]">Particle Mask Influence · {Math.round(simulationMaskInfluence * 100)}%
-              <input aria-label="Particle mask influence" type="range" min="0" max="1" step="0.01" value={simulationMaskInfluence} onChange={(event) => setSimulationMaskInfluence(Number(event.target.value))} className="w-24 accent-[#81B1ED]" />
+            <label className="flex items-center gap-2 text-[9px] text-[#B6C7DB]">Simulation Mask Damping · {Math.round(simulationMaskInfluence * 100)}%
+              <input aria-label="Simulation mask damping" type="range" min="0" max="1" step="0.01" value={simulationMaskInfluence} onChange={(event) => setSimulationMaskInfluence(Number(event.target.value))} className="w-24 accent-[#81B1ED]" />
             </label>
             <span className="text-[9px] text-[#7187A2]">Particles: {particleVisualsRef.current.reduce((sum, system) => sum + system.state.mask.length, 0).toLocaleString()} · Volume grids: {volumeVisualsRef.current.length}</span>
           </div>
