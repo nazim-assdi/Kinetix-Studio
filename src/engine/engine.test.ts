@@ -1000,14 +1000,23 @@ test('parsePsdLayersFromBuffer extracts binary 8BPS PSD layers and parseIllustra
   assert.equal(aiLayers[0].defaultPath?.points.length, 3);
 });
 
-test('analyzeMotionTrack and applyTrackPointsToTargetClip generate tracking keyframes', () => {
+test('motion tracking never fabricates points without decoded video frames; measured points bake to overlay keyframes', () => {
   const source = makeClip({ start: 0, duration: 4 });
-  const points = analyzeMotionTrack(source, 50, -30, 30);
-  assert.ok(points.length >= 4);
+  const noDecodedVideo = analyzeMotionTrack(source, 50, -30, 30);
+  assert.equal(noDecodedVideo.length, 0, 'the legacy synchronous entry point must not synthesize camera drift');
+
+  const measuredPoints = [
+    { time: 0, x: 120, y: 90, confidence: 0.98 },
+    { time: 1, x: 145, y: 101, confidence: 0.91 },
+    { time: 2, x: 174, y: 116, confidence: 0.87 },
+    { time: 3, x: 201, y: 130, confidence: 0.89 },
+  ];
   const overlay = makeClip({ id: 'overlay_txt', kind: 'text', duration: 4 });
-  const tracked = applyTrackPointsToTargetClip(overlay, points);
-  assert.equal(tracked.keyframes.x?.length, points.length);
-  assert.equal(tracked.keyframes.y?.length, points.length);
+  const tracked = applyTrackPointsToTargetClip(overlay, measuredPoints);
+  assert.equal(tracked.keyframes.x?.length, measuredPoints.length);
+  assert.equal(tracked.keyframes.y?.length, measuredPoints.length);
+  assert.equal(tracked.keyframes.x?.[2].value, 174);
+  assert.equal(tracked.keyframes.y?.[3].value, 130);
 });
 
 test('AE expression engine evaluates wiggle, loopOut, math, and rejects unsafe syntax', () => {
