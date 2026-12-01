@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
 export type MaskPaintMode = 'add' | 'remove' | 'blur' | 'smudge';
-export type SculptMaskGenerator = 'cavity' | 'curvature' | 'ambient-occlusion' | 'topology' | 'normal' | 'noise' | 'attribute' | 'field';
+export type SculptMaskGenerator = 'cavity' | 'curvature' | 'ambient-occlusion' | 'topology' | 'normal' | 'noise' | 'attribute' | 'field' | 'linear-field' | 'radial-field';
 export type SculptMaskOperation = 'invert' | 'clear' | 'fill' | 'blur' | 'sharpen' | 'grow' | 'shrink';
 
 type GeometryWithBVH = THREE.BufferGeometry & { boundsTree?: MeshBVH };
@@ -104,7 +104,7 @@ export function applyProjectedMaskShape(
   camera: THREE.Camera,
   viewport: { left: number; top: number; width: number; height: number },
   points: Array<{ x: number; y: number }>,
-  options: { mode?: 'add' | 'remove'; backface?: boolean; lineHalfPlane?: boolean } = {}
+  options: { mode?: 'add' | 'remove'; backface?: boolean; lineHalfPlane?: boolean; curveHalfPlane?: boolean } = {}
 ): number {
   const position = geometry.getAttribute('position');
   if (!position || position.count === 0 || points.length < 2 || viewport.width <= 0 || viewport.height <= 0) return 0;
@@ -117,8 +117,30 @@ export function applyProjectedMaskShape(
   camera.getWorldPosition(cameraWorld);
   const mode = options.mode ?? 'add';
   let touched = 0;
-  const polygon = points.map((point) => ({ x: point.x, y: point.y }));
-  const lineA = polygon[0], lineB = polygon[1];
+  const boundary = points.map((point) => ({ x: point.x, y: point.y }));
+  const polygon = options.curveHalfPlane && boundary.length >= 3
+    ? (() => {
+        const start = boundary[0];
+        const nextStart = boundary[1];
+        const end = boundary[boundary.length - 1];
+        const previousEnd = boundary[boundary.length - 2];
+        const startDx = nextStart.x - start.x;
+        const startDy = nextStart.y - start.y;
+        const endDx = end.x - previousEnd.x;
+        const endDy = end.y - previousEnd.y;
+        const startLength = Math.max(1, Math.hypot(startDx, startDy));
+        const endLength = Math.max(1, Math.hypot(endDx, endDy));
+        const reach = Math.hypot(viewport.width, viewport.height) * 2;
+        const startNormal = { x: -startDy / startLength, y: startDx / startLength };
+        const endNormal = { x: -endDy / endLength, y: endDx / endLength };
+        return [
+          ...boundary,
+          { x: end.x + endNormal.x * reach, y: end.y + endNormal.y * reach },
+          { x: start.x + startNormal.x * reach, y: start.y + startNormal.y * reach },
+        ];
+      })()
+    : boundary;
+  const lineA = boundary[0], lineB = boundary[1];
 
   for (let index = 0; index < position.count; index++) {
     world.fromBufferAttribute(position, index).applyMatrix4(objectMatrixWorld);
@@ -218,10 +240,13 @@ export function generateProceduralSculptMask(
       const noise = Math.sin(vertex.x * 12.9898 * scale + vertex.y * 78.233 + vertex.z * 37.719) * 43758.5453;
       value = (noise - Math.floor(noise));
       value = value >= threshold ? 1 : 0;
-    } else if (generator === 'field') {
+    } else if (generator === 'field' || generator === 'radial-field') {
       // Spherical falloff field centered at the mesh-local origin.
       vertex.fromBufferAttribute(position, index);
       value = THREE.MathUtils.clamp(1 - vertex.length() / scale, 0, 1);
+    } else if (generator === 'linear-field') {
+      vertex.fromBufferAttribute(position, index);
+      value = THREE.MathUtils.clamp(0.5 + vertex.dot(axis) / (2 * scale), 0, 1);
     } else if (generator === 'attribute') {
       // Prefer source vertex color luminance, then the U coordinate as a scalar attribute.
       const sourceColors = geometry.userData.kinetixMaskBaseColorArray as Float32Array | undefined;
