@@ -9,7 +9,7 @@ export const KINETIX_OFX_PROTOCOL_VERSION = 1 as const;
 
 export type NativePlatform = 'win32' | 'darwin' | 'linux';
 export type OfxPixelFormat = 'RGBA8' | 'RGBA16F' | 'RGBA32F';
-export type OfxRenderContext = 'generator' | 'filter' | 'general' | 'transition' | 'paint' | 'retimer';
+export type OfxRenderContext = 'filter' | 'transition';
 
 export interface NativeOfxHostHandshake {
   protocolVersion: typeof KINETIX_OFX_PROTOCOL_VERSION;
@@ -19,7 +19,7 @@ export interface NativeOfxHostHandshake {
   architecture: string;
   openFxApiVersions: string[];
   controlTransport: 'jsonl-stdio';
-  imageTransport: 'named-shared-memory';
+  imageTransport: 'temporary-file';
   capabilities: {
     pixelFormats: OfxPixelFormat[];
     contexts: OfxRenderContext[];
@@ -44,34 +44,26 @@ export interface NativeOfxPluginDescriptor {
   trustedByUser: boolean;
 }
 
-export interface SharedImagePlane {
-  /** Opaque helper-issued handle, never a file path or arbitrary pointer. */
-  handle: string;
-  byteOffset: number;
-  byteLength: number;
-  width: number;
-  height: number;
-  rowStrideBytes: number;
-  pixelFormat: OfxPixelFormat;
-}
 
 export type NativeOfxCommand =
   | { id: string; method: 'host.handshake' }
   | { id: string; method: 'plugin.scan'; directories: string[] }
   | { id: string; method: 'plugin.describe'; identifier: string }
-  | { id: string; method: 'instance.create'; identifier: string; context: OfxRenderContext }
   | {
       id: string;
-      method: 'instance.render';
-      instanceId: string;
+      method: 'plugin.render';
+      identifier: string;
+      context: OfxRenderContext;
+      directories: string[];
+      inputs: Array<{ name: string; frames: Array<{ timeSeconds: number; inputPath: string }> }>;
+      outputPath: string;
+      width: number;
+      height: number;
+      fps: number;
       timeSeconds: number;
-      renderScale: [number, number];
-      regionOfInterest: [number, number, number, number];
-      inputs: Record<string, SharedImagePlane>;
-      output: SharedImagePlane;
-      parameters: Record<string, number | boolean | string>;
+      pixelAspect: number;
+      parameters: Record<string, number | boolean>;
     }
-  | { id: string; method: 'instance.destroy'; instanceId: string }
   | { id: string; method: 'host.shutdown' };
 
 export type NativeOfxReply =
@@ -105,7 +97,7 @@ export function validateNativeOfxHandshake(value: unknown): HandshakeValidation 
   if (!isStringArray(value.openFxApiVersions, /^1\.\d+$/) || value.openFxApiVersions.length === 0) {
     return { ok: false, reason: 'The native helper did not advertise a supported OpenFX API version.' };
   }
-  if (value.controlTransport !== 'jsonl-stdio' || value.imageTransport !== 'named-shared-memory') {
+  if (value.controlTransport !== 'jsonl-stdio' || value.imageTransport !== 'temporary-file') {
     return { ok: false, reason: 'The native helper transport does not match the Kinetix protocol.' };
   }
   const capabilities = value.capabilities;
@@ -115,7 +107,7 @@ export function validateNativeOfxHandshake(value: unknown): HandshakeValidation 
   if (!Array.isArray(formats) || !formats.every((item) => ['RGBA8', 'RGBA16F', 'RGBA32F'].includes(String(item)))) {
     return { ok: false, reason: 'The native helper advertised an invalid pixel format.' };
   }
-  if (!Array.isArray(contexts) || !contexts.every((item) => ['generator', 'filter', 'general', 'transition', 'paint', 'retimer'].includes(String(item)))) {
+  if (!Array.isArray(contexts) || !contexts.every((item) => ['filter', 'transition'].includes(String(item)))) {
     return { ok: false, reason: 'The native helper advertised an invalid image-effect context.' };
   }
   const flags = ['tiles', 'multiResolution', 'temporalAccess', 'multithreadedRender', 'gpuRender'];
