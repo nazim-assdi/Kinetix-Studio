@@ -113,6 +113,32 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     return () => ipcRenderer.removeListener('kinetix:cycles-timeline-progress', listener);
   },
 
+  renderCyclesFarm: (request: {
+    renderId: string; glb: ArrayBuffer | Uint8Array; workers: string[]; token: string;
+    width: number; height: number; samples: number; fps: number;
+    frameStart: number; frameEnd: number; chunkSize?: number;
+  }): Promise<{
+    renderId: string; fileName: string; sequenceDirectory: string; manifestPath: string; size: number;
+    renderDevice: string; blenderVersion: string; workerCount: number;
+    frameStart: number; frameEnd: number; totalFrames: number;
+    previewAsset: { id: string; name: string; kind: 'video'; src: string; duration: number; width: number; height: number };
+  } | null> => ipcRenderer.invoke('kinetix:render-cycles-farm', request),
+  cancelCyclesFarmRender: (renderId: string): Promise<boolean> =>
+    ipcRenderer.invoke('kinetix:cancel-cycles-farm-render', renderId),
+  onCyclesFarmProgress: (handler: (progress: {
+    renderId: string; stage: string; worker?: string; status?: string;
+    frameStart?: number; frameEnd?: number; percent?: number; completedFrames?: number;
+    totalFrames?: number; message?: string; outputDirectory?: string;
+  }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: {
+      renderId: string; stage: string; worker?: string; status?: string;
+      frameStart?: number; frameEnd?: number; percent?: number; completedFrames?: number;
+      totalFrames?: number; message?: string; outputDirectory?: string;
+    }) => handler(progress);
+    ipcRenderer.on('kinetix:cycles-farm-progress', listener);
+    return () => ipcRenderer.removeListener('kinetix:cycles-farm-progress', listener);
+  },
+
   renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
     width?: number; height?: number; samples?: number; fps?: number;
     frameStart?: number; frameEnd?: number;
