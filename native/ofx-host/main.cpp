@@ -14,6 +14,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <algorithm>
+#include <limits>
 
 #include "ofxCore.h"
 #include "ofxImageEffect.h"
@@ -125,16 +127,14 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 0);
-    _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 0);
+    _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentAlpha, 1);
     // The discovery helper advertises byte RGBA/alpha only until the full
     // Kinetix float/half-float frame-buffer adapter is implemented.
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 0);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGenerator, 0);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 1);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGeneral, 2);
-    _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextTransition, 3);
+    _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 0);
+    _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextTransition, 1);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipDepths, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
     _properties.setIntProperty(kOfxImageEffectPropSetableFrameRate, 0);
@@ -155,7 +155,7 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
       OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
       OFX::Host::ImageEffect::Descriptor& descriptor,
       const std::string& context) override {
-    if (context != kOfxImageEffectContextFilter) return nullptr;
+    if (context != kOfxImageEffectContextFilter && context != kOfxImageEffectContextTransition) return nullptr;
     return new MyHost::MyEffectInstance(plugin, descriptor, context);
   }
 
@@ -194,121 +194,228 @@ double readNumberField(const std::string& line, const std::string& key, double f
   try { return std::stod(match[1].str()); } catch (...) { return fallback; }
 }
 
+std::string extractJsonContainer(const std::string& source, const std::string& key, char open, char close) {
+  const std::string marker = "\"" + key + "\"";
+  const auto keyAt = source.find(marker);
+  if (keyAt == std::string::npos) return {};
+  const auto start = source.find(open, keyAt + marker.size());
+  if (start == std::string::npos) return {};
+  int depth = 0;
+  bool inString = false;
+  bool escaped = false;
+  for (std::size_t i = start; i < source.size(); ++i) {
+    const char ch = source[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch == '\\') escaped = true;
+      else if (ch == '"') inString = false;
+      continue;
+    }
+    if (ch == '"') inString = true;
+    else if (ch == open) ++depth;
+    else if (ch == close && --depth == 0) return source.substr(start + 1, i - start - 1);
+  }
+  return {};
+}
+
+std::vector<std::string> splitJsonObjects(const std::string& arrayContents) {
+  std::vector<std::string> objects;
+  int depth = 0;
+  bool inString = false;
+  bool escaped = false;
+  std::size_t start = std::string::npos;
+  for (std::size_t i = 0; i < arrayContents.size(); ++i) {
+    const char ch = arrayContents[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch == '\\') escaped = true;
+      else if (ch == '"') inString = false;
+      continue;
+    }
+    if (ch == '"') inString = true;
+    else if (ch == '{') {
+      if (depth++ == 0) start = i;
+    } else if (ch == '}' && depth > 0) {
+      if (--depth == 0 && start != std::string::npos) {
+        objects.push_back(arrayContents.substr(start, i - start + 1));
+        start = std::string::npos;
+      }
+    }
+  }
+  return objects;
+}
+
+std::vector<std::uint8_t> readRgbaInput(const std::string& path, std::size_t expectedBytes) {
+  if (path.empty()) throw std::runtime_error("A connected OFX input frame is missing its temporary file path.");
+  std::ifstream file(path, std::ios::binary);
+  if (!file) throw std::runtime_error("Could not open a connected OFX input RGBA8 frame.");
+  std::vector<std::uint8_t> bytes(expectedBytes);
+  file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(expectedBytes));
+  if (file.gcount() != static_cast<std::streamsize>(expectedBytes) || file.peek() != std::char_traits<char>::eof()) {
+    throw std::runtime_error("A connected OFX input frame has an unexpected RGBA8 byte length.");
+  }
+  return bytes;
+}
+
+void readRenderInputs(const std::string& requestLine, std::size_t expectedBytes, double renderTimeSeconds) {
+  const auto legacyPath = readStringField(requestLine, "inputPath");
+  if (!legacyPath.empty()) {
+    MyHost::TimedInputFrame frame;
+    frame.timeSeconds = renderTimeSeconds;
+    frame.rgbaTopDown = readRgbaInput(legacyPath, expectedBytes);
+    gRenderFrameContext.clipInputs["Source"].push_back(std::move(frame));
+  }
+
+  const auto inputObjects = splitJsonObjects(extractJsonContainer(requestLine, "inputs", '[', ']'));
+  if (inputObjects.size() > 16) throw std::runtime_error("The OFX render request exceeds the 16 connected-input limit.");
+  for (const auto& inputObject : inputObjects) {
+    const auto clipName = readStringField(inputObject, "name");
+    if (clipName.empty() || clipName.size() > 128) throw std::runtime_error("An OFX connected input has an invalid clip name.");
+    if (gRenderFrameContext.clipInputs.count(clipName)) {
+      throw std::runtime_error("The OFX render request contains a duplicate connected clip: " + clipName);
+    }
+    const auto frameObjects = splitJsonObjects(extractJsonContainer(inputObject, "frames", '[', ']'));
+    if (frameObjects.empty() || frameObjects.size() > 128) {
+      throw std::runtime_error("Each OFX connected input must include between 1 and 128 temporal frames.");
+    }
+    auto& frames = gRenderFrameContext.clipInputs[clipName];
+    for (const auto& frameObject : frameObjects) {
+      const double time = readNumberField(frameObject, "timeSeconds", std::numeric_limits<double>::quiet_NaN());
+      if (!std::isfinite(time) || time < -86400.0 || time > 86400.0) {
+        throw std::runtime_error("An OFX temporal input frame has an invalid timestamp.");
+      }
+      MyHost::TimedInputFrame frame;
+      frame.timeSeconds = time;
+      frame.rgbaTopDown = readRgbaInput(readStringField(frameObject, "inputPath"), expectedBytes);
+      frames.push_back(std::move(frame));
+    }
+    std::sort(frames.begin(), frames.end(), [](const MyHost::TimedInputFrame& a, const MyHost::TimedInputFrame& b) {
+      return a.timeSeconds < b.timeSeconds;
+    });
+    for (std::size_t i = 1; i < frames.size(); ++i) {
+      if (std::abs(frames[i].timeSeconds - frames[i - 1].timeSeconds) <= 1e-6) {
+        throw std::runtime_error("An OFX connected input contains duplicate temporal frame timestamps.");
+      }
+    }
+  }
+  if (gRenderFrameContext.clipInputs.size() > 16) throw std::runtime_error("The OFX render request exceeds the 16 connected-input limit.");
+}
+
+void readRenderParameters(const std::string& requestLine) {
+  const auto object = extractJsonContainer(requestLine, "parameters", '{', '}');
+  const std::regex entry(R"json("((?:\\.|[^"\\])*)"\s*:\s*(true|false|-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))json");
+  for (std::sregex_iterator it(object.begin(), object.end(), entry), end; it != end; ++it) {
+    std::string name = (*it)[1].str();
+    const std::string raw = (*it)[2].str();
+    if (name.empty() || name.size() > 128) continue;
+    if (raw == "true" || raw == "false") {
+      gRenderFrameContext.booleanParameters[name] = raw == "true";
+    } else {
+      try {
+        const double value = std::stod(raw);
+        if (std::isfinite(value)) gRenderFrameContext.numericParameters[name] = value;
+      } catch (...) {}
+    }
+  }
+}
+
 std::string renderPluginFrame(const std::string& requestLine) {
+  gRenderFrameContext = MyHost::RenderFrameContext{};
   const std::string pluginIdentifier = readStringField(requestLine, "identifier");
-  const std::string inputPath = readStringField(requestLine, "inputPath");
   const std::string outputPath = readStringField(requestLine, "outputPath");
+  const std::string requestedContext = readStringField(requestLine, "context");
+  const std::string contextName = requestedContext.empty() ? "filter" : requestedContext;
+  const std::string ofxContext = contextName == "transition" ? kOfxImageEffectContextTransition
+    : contextName == "filter" ? kOfxImageEffectContextFilter : "";
   const int width = static_cast<int>(readNumberField(requestLine, "width", 0));
   const int height = static_cast<int>(readNumberField(requestLine, "height", 0));
   const double fps = readNumberField(requestLine, "fps", 30.0);
   const double timeSeconds = readNumberField(requestLine, "timeSeconds", 0.0);
   const double pixelAspect = readNumberField(requestLine, "pixelAspect", 1.0);
 
-  if (pluginIdentifier.empty() || inputPath.empty() || outputPath.empty()) {
-    throw std::runtime_error("plugin.render requires identifier, inputPath and outputPath.");
+  if (pluginIdentifier.empty() || outputPath.empty() || ofxContext.empty()) {
+    throw std::runtime_error("plugin.render requires identifier, outputPath and a supported filter or transition context.");
   }
   if (width < 1 || height < 1 || width > 4096 || height > 4096 ||
       static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) > 16'777'216ULL) {
     throw std::runtime_error("The requested OFX RGBA8 frame dimensions are outside the supported range.");
   }
   if (!std::isfinite(fps) || fps < 1.0 || fps > 120.0 ||
-      !std::isfinite(timeSeconds) || timeSeconds < 0.0 ||
+      !std::isfinite(timeSeconds) || timeSeconds < -86400.0 || timeSeconds > 86400.0 ||
       !std::isfinite(pixelAspect) || pixelAspect < 0.25 || pixelAspect > 4.0) {
     throw std::runtime_error("The OFX render time, frame rate or pixel aspect ratio is invalid.");
   }
 
   const std::size_t expectedBytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
-  std::ifstream inputFile(inputPath, std::ios::binary);
-  if (!inputFile) throw std::runtime_error("Could not open the OFX input RGBA8 frame.");
-  std::vector<std::uint8_t> inputBytes(expectedBytes);
-  inputFile.read(reinterpret_cast<char*>(inputBytes.data()), static_cast<std::streamsize>(expectedBytes));
-  if (inputFile.gcount() != static_cast<std::streamsize>(expectedBytes) || inputFile.peek() != std::char_traits<char>::eof()) {
-    throw std::runtime_error("The OFX input frame file must contain exactly width × height × 4 bytes.");
-  }
-  inputFile.close();
+  gRenderFrameContext.width = width;
+  gRenderFrameContext.height = height;
+  gRenderFrameContext.fps = fps;
+  gRenderFrameContext.pixelAspect = pixelAspect;
+  gRenderFrameContext.renderTimeSeconds = timeSeconds;
+  gRenderFrameContext.context = contextName;
+  readRenderInputs(requestLine, expectedBytes, timeSeconds);
+  readRenderParameters(requestLine);
 
-  MyHost::gRenderFrameContext.width = width;
-  MyHost::gRenderFrameContext.height = height;
-  MyHost::gRenderFrameContext.fps = fps;
-  MyHost::gRenderFrameContext.pixelAspect = pixelAspect;
-  MyHost::gRenderFrameContext.inputRgbaTopDown = std::move(inputBytes);
+  if (contextName == "filter" && !gRenderFrameContext.hasConnectedInput(kOfxImageEffectSimpleSourceClipName)) {
+    throw std::runtime_error("Filter-context rendering requires a connected Source input frame.");
+  }
+  if (contextName == "transition") {
+    if (!gRenderFrameContext.hasConnectedInput(kOfxImageEffectTransitionSourceFromClipName) ||
+        !gRenderFrameContext.hasConnectedInput(kOfxImageEffectTransitionSourceToClipName)) {
+      throw std::runtime_error("Transition-context rendering requires connected SourceFrom and SourceTo inputs.");
+    }
+    if (gRenderFrameContext.numericParameters.find(kOfxImageEffectTransitionParamName) ==
+        gRenderFrameContext.numericParameters.end()) {
+      gRenderFrameContext.numericParameters[kOfxImageEffectTransitionParamName] = 0.5;
+    }
+  }
 
   KinetixOfxHost host;
-  std::cerr << "[OFX render] Host initialized\\n";
   auto* globalCache = OFX::Host::PluginCache::getPluginCache();
-  globalCache->setCacheVersion("KinetixOFXHost-0.2");
+  globalCache->setCacheVersion("KinetixOFXHost-0.3");
   for (const auto& directory : readDirectories(requestLine)) globalCache->addFileToPath(directory, true);
 
   OFX::Host::ImageEffect::PluginCache imageEffectCache(host);
   imageEffectCache.registerInCache(*globalCache);
   globalCache->scanPluginFiles();
-  std::cerr << "[OFX render] Plug-in path scanned\\n";
-
   OFX::Host::ImageEffect::ImageEffectPlugin* plugin = imageEffectCache.getPluginById(pluginIdentifier);
-  std::cerr << "[OFX render] Plug-in lookup finished\\n";
   if (!plugin) throw std::runtime_error("The requested OpenFX plug-in was not found in the selected directories.");
-  if (!plugin->getContext(kOfxImageEffectContextFilter)) {
-    throw std::runtime_error("This OFX plug-in does not expose the Filter context in the current host.");
+  if (!plugin->getContext(ofxContext)) {
+    throw std::runtime_error("This OFX plug-in does not expose the requested " + contextName + " context.");
   }
 
-  std::unique_ptr<OFX::Host::ImageEffect::Instance> instance(
-    plugin->createInstance(kOfxImageEffectContextFilter, nullptr)
-  );
-  std::cerr << "[OFX render] Instance factory returned\\n";
-  if (!instance) throw std::runtime_error("The OpenFX plug-in instance could not be created.");
+  std::unique_ptr<OFX::Host::ImageEffect::Instance> instance(plugin->createInstance(ofxContext, nullptr));
+  if (!instance) throw std::runtime_error("The OpenFX plug-in instance could not be created for the requested context.");
 
-  std::cerr << "[OFX render] About to call create-instance action\\n";
   const OfxStatus createStatus = instance->createInstanceAction();
-  std::cerr << "[OFX render] Create-instance action returned " << createStatus << "\\n";
   if (createStatus != kOfxStatOK && createStatus != kOfxStatReplyDefault) {
     throw std::runtime_error("The OpenFX create-instance action failed with status " + std::to_string(createStatus) + ".");
   }
-  std::cerr << "[OFX render] About to resolve clip preferences\\n";
   if (!instance->getClipPreferences()) {
     throw std::runtime_error("The OpenFX plug-in rejected the host's RGBA8 clip preferences.");
   }
 
-  OfxPointD renderScale;
-  renderScale.x = 1.0;
-  renderScale.y = 1.0;
-  OfxRectI renderWindow;
-  renderWindow.x1 = 0;
-  renderWindow.y1 = 0;
-  renderWindow.x2 = width;
-  renderWindow.y2 = height;
-  OfxRectD roi;
-  roi.x1 = 0.0;
-  roi.y1 = 0.0;
-  roi.x2 = width * pixelAspect;
-  roi.y2 = height;
-
+  OfxPointD renderScale{1.0, 1.0};
+  OfxRectI renderWindow{0, 0, width, height};
+  OfxRectD roi{0.0, 0.0, width * pixelAspect, static_cast<double>(height)};
   const OfxTime frameEnd = timeSeconds + (1.0 / fps);
-  std::cerr << "[OFX render] About to begin render\\n";
-  const OfxStatus beginStatus = instance->beginRenderAction(
-    timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false
-  );
+  const OfxStatus beginStatus = instance->beginRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
   if (beginStatus != kOfxStatOK && beginStatus != kOfxStatReplyDefault) {
     throw std::runtime_error("The OpenFX begin-render action failed with status " + std::to_string(beginStatus) + ".");
   }
 
-  std::cerr << "[OFX render] Begin-render status " << beginStatus << "\\n";
   std::map<OFX::Host::ImageEffect::ClipInstance*, OfxRectD> requestedRegions;
   const OfxStatus roiStatus = instance->getRegionOfInterestAction(timeSeconds, renderScale, roi, requestedRegions);
   if (roiStatus != kOfxStatOK && roiStatus != kOfxStatReplyDefault) {
     instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
     throw std::runtime_error("The OpenFX region-of-interest action failed with status " + std::to_string(roiStatus) + ".");
   }
-
-  std::cerr << "[OFX render] ROI status " << roiStatus << "; about to render pixels\\n";
-  const OfxStatus renderStatus = instance->renderAction(
-    timeSeconds, kOfxImageFieldNone, renderWindow, renderScale, true, false, false
-  );
+  const OfxStatus renderStatus = instance->renderAction(timeSeconds, kOfxImageFieldNone, renderWindow, renderScale, true, false, false);
   if (renderStatus != kOfxStatOK) {
     instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
     throw std::runtime_error("The OpenFX render action failed with status " + std::to_string(renderStatus) + ".");
   }
 
-  std::cerr << "[OFX render] Pixel render returned " << renderStatus << "\\n";
   auto* outputClip = dynamic_cast<MyHost::MyClipInstance*>(instance->getClip(kOfxImageEffectOutputClipName));
   auto* outputImage = outputClip ? outputClip->getOutputImage() : nullptr;
   if (!outputImage || !outputImage->data()) {
@@ -324,33 +431,27 @@ std::string renderPluginFrame(const std::string& requestLine) {
   const auto* outputBytes = reinterpret_cast<const std::uint8_t*>(outputImage->data());
   const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
   for (int y = height - 1; y >= 0; --y) {
-    outputFile.write(
-      reinterpret_cast<const char*>(outputBytes + static_cast<std::size_t>(y) * rowBytes),
-      static_cast<std::streamsize>(rowBytes)
-    );
+    outputFile.write(reinterpret_cast<const char*>(outputBytes + static_cast<std::size_t>(y) * rowBytes),
+                     static_cast<std::streamsize>(rowBytes));
   }
   outputFile.flush();
   if (!outputFile) {
     instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
-    throw std::runtime_error("The OpenFX output RGBA8 frame could not be written completely.");
+    throw std::runtime_error("The OFX output RGBA8 frame could not be written completely.");
   }
   outputFile.close();
 
-  std::cerr << "[OFX render] Output frame written; ending render\\n";
-  const OfxStatus endStatus = instance->endRenderAction(
-    timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false
-  );
+  const OfxStatus endStatus = instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
   if (endStatus != kOfxStatOK && endStatus != kOfxStatReplyDefault) {
     throw std::runtime_error("The OpenFX end-render action failed with status " + std::to_string(endStatus) + ".");
   }
-
   instance.reset();
 
   std::ostringstream result;
   result << "{\"rendered\":true,\"identifier\":\"" << jsonEscape(pluginIdentifier)
-         << "\",\"width\":" << width
-         << ",\"height\":" << height
-         << ",\"format\":\"RGBA8\",\"context\":\"filter\",\"timeSeconds\":" << timeSeconds << "}";
+         << "\",\"width\":" << width << ",\"height\":" << height
+         << ",\"format\":\"RGBA8\",\"context\":\"" << contextName
+         << "\",\"timeSeconds\":" << timeSeconds << "}";
   return result.str();
 }
 
@@ -359,21 +460,19 @@ std::string handshakeJson() {
   const char* architecture = "x64";
 #elif defined(__aarch64__) || defined(_M_ARM64)
   const char* architecture = "arm64";
-#elif defined(__i386__) || defined(_M_IX86)
-  const char* architecture = "x86";
 #else
   const char* architecture = "unknown";
 #endif
   std::ostringstream result;
   result << "{\"protocolVersion\":1,\"hostName\":\"Kinetix OFX Host\","
-         << "\"hostBuild\":\"0.1.0\",\"platform\":\"" << kPlatform
+         << "\"hostBuild\":\"0.3.0\",\"platform\":\"" << kPlatform
          << "\",\"architecture\":\"" << architecture
          << "\",\"openFxApiVersions\":[\"1.4\",\"1.5\"],"
          << "\"controlTransport\":\"jsonl-stdio\","
-         << "\"imageTransport\":\"named-shared-memory\","
+         << "\"imageTransport\":\"temporary-file\","
          << "\"capabilities\":{\"pixelFormats\":[\"RGBA8\"],"
-         << "\"contexts\":[\"generator\",\"filter\",\"general\",\"transition\"],"
-         << "\"tiles\":false,\"multiResolution\":false,\"temporalAccess\":false,"
+         << "\"contexts\":[\"filter\",\"transition\"],"
+         << "\"tiles\":false,\"multiResolution\":false,\"temporalAccess\":true,"
          << "\"multithreadedRender\":false,\"gpuRender\":false}}";
   return result.str();
 }
@@ -381,7 +480,7 @@ std::string handshakeJson() {
 std::string scanPlugins(const std::vector<std::string>& directories) {
   KinetixOfxHost host;
   auto* globalCache = OFX::Host::PluginCache::getPluginCache();
-  globalCache->setCacheVersion("KinetixOFXHost-0.1");
+  globalCache->setCacheVersion("KinetixOFXHost-0.3");
   for (const auto& directory : directories) globalCache->addFileToPath(directory, true);
 
   OFX::Host::ImageEffect::PluginCache imageEffectCache(host);
@@ -410,7 +509,47 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
       firstContext = false;
       result << '"' << jsonEscape(context) << '"';
     }
-    result << "],\"pixelFormats\":[\"RGBA8\"],\"trustedByUser\":false}";
+    result << "],\"pixelFormats\":[\"RGBA8\"],\"parameters\":[";
+    bool firstParameter = true;
+    for (const auto& parameterEntry : descriptor.getParams()) {
+      const auto* parameter = parameterEntry.second;
+      if (!parameter) continue;
+      const std::string type = parameter->getType();
+      const bool supported = type == kOfxParamTypeDouble || type == kOfxParamTypeInteger ||
+        type == kOfxParamTypeBoolean || type == kOfxParamTypeChoice;
+      if (!firstParameter) result << ',';
+      firstParameter = false;
+      result << "{\"name\":\"" << jsonEscape(parameterEntry.first)
+             << "\",\"label\":\"" << jsonEscape(parameter->getLabel())
+             << "\",\"type\":\"" << jsonEscape(type)
+             << "\",\"editable\":" << (supported ? "true" : "false")
+             << ",\"secret\":" << (parameter->getSecret() ? "true" : "false");
+      const auto& properties = parameter->getProperties();
+      try {
+        if (type == kOfxParamTypeDouble) {
+          result << ",\"default\":" << properties.getDoubleProperty(kOfxParamPropDefault);
+          try { result << ",\"min\":" << properties.getDoubleProperty(kOfxParamPropMin); } catch (...) {}
+          try { result << ",\"max\":" << properties.getDoubleProperty(kOfxParamPropMax); } catch (...) {}
+        } else if (type == kOfxParamTypeInteger || type == kOfxParamTypeChoice || type == kOfxParamTypeBoolean) {
+          result << ",\"default\":" << properties.getIntProperty(kOfxParamPropDefault);
+          try { result << ",\"min\":" << properties.getIntProperty(kOfxParamPropMin); } catch (...) {}
+          try { result << ",\"max\":" << properties.getIntProperty(kOfxParamPropMax); } catch (...) {}
+          if (type == kOfxParamTypeChoice) {
+            result << ",\"options\":[";
+            const int optionCount = std::max(0, std::min(256, properties.getDimension(kOfxParamPropChoiceOption)));
+            for (int option = 0; option < optionCount; ++option) {
+              if (option) result << ',';
+              result << "\"" << jsonEscape(properties.getStringProperty(kOfxParamPropChoiceOption, option)) << "\"";
+            }
+            result << "]";
+          }
+        }
+      } catch (...) {
+        // Some vendor parameters omit optional default/range properties.
+      }
+      result << "}";
+    }
+    result << "],\"trustedByUser\":false}";
   }
   result << "]}";
   const std::string output = result.str();
@@ -441,7 +580,7 @@ int main() {
         return 0;
       } else {
         sendError(id, "METHOD_NOT_SUPPORTED",
-                  "This helper supports host.handshake, plugin.scan, plugin.render and host.shutdown. plugin.render currently accepts Filter-context RGBA8 frames.");
+                  "This helper supports host.handshake, plugin.scan, plugin.render and host.shutdown; plugin.render accepts Filter or Transition context RGBA8 frames with named discrete temporal inputs.");
       }
     } catch (const std::exception& error) {
       sendError(id, "OFX_HOST_ERROR", error.what());
