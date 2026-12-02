@@ -55,6 +55,9 @@ const width = 8;
 const height = 4;
 const inputPath = path.join(tempDir, 'input.rgba');
 const outputPath = path.join(tempDir, 'output.rgba');
+const fromPath = path.join(tempDir, 'source-from.rgba');
+const toPath = path.join(tempDir, 'source-to.rgba');
+const transitionOutputPath = path.join(tempDir, 'transition-output.rgba');
 const input = Buffer.alloc(width * height * 4);
 for (let pixel = 0; pixel < width * height; pixel++) {
   input[pixel * 4] = 10;
@@ -63,6 +66,14 @@ for (let pixel = 0; pixel < width * height; pixel++) {
   input[pixel * 4 + 3] = 40;
 }
 await writeFile(inputPath, input);
+const sourceFrom = Buffer.alloc(width * height * 4);
+const sourceTo = Buffer.alloc(width * height * 4);
+for (let pixel = 0; pixel < width * height; pixel++) {
+  sourceFrom.set([20, 40, 60, 255], pixel * 4);
+  sourceTo.set([100, 120, 140, 255], pixel * 4);
+}
+await writeFile(fromPath, sourceFrom);
+await writeFile(toPath, sourceTo);
 
 try {
   console.log('[OFX smoke] handshake');
@@ -85,6 +96,14 @@ try {
   const invertIdentifier = 'uk.co.thefoundry.OfxInvertExample';
   if (!scan.plugins.some((plugin) => plugin.identifier === invertIdentifier && plugin.contexts.includes('OfxImageEffectContextFilter'))) {
     throw new Error('The SDK did not discover the bundled OFX Invert test plug-in: ' + JSON.stringify(scan.plugins));
+  }
+  const transitionIdentifier = 'org.ntech.kinetix.TransitionBlendTest';
+  const transitionDescriptor = scan.plugins.find((plugin) => plugin.identifier === transitionIdentifier);
+  if (!transitionDescriptor || !transitionDescriptor.contexts.includes('OfxImageEffectContextTransition')) {
+    throw new Error('The SDK did not discover the two-input Transition-context fixture: ' + JSON.stringify(scan.plugins));
+  }
+  if (!transitionDescriptor.parameters?.some((parameter) => parameter.name === 'Transition' && parameter.type === 'OfxParamTypeDouble')) {
+    throw new Error('The scanner did not serialize the transition progress parameter schema.');
   }
 
   console.log('[OFX smoke] rendering fixture:', invertIdentifier);
@@ -115,6 +134,37 @@ try {
     }
   }
 
+  console.log('[OFX smoke] rendering connected two-source transition:', transitionIdentifier);
+  const transitionRender = await request('ci-transition', 'plugin.render', {
+    directories: [pluginDirectory],
+    identifier: transitionIdentifier,
+    context: 'transition',
+    inputs: [
+      { name: 'SourceFrom', frames: [{ timeSeconds: 0, inputPath: fromPath }] },
+      { name: 'SourceTo', frames: [{ timeSeconds: 0, inputPath: toPath }] },
+    ],
+    parameters: { Transition: 0.25 },
+    outputPath: transitionOutputPath,
+    width,
+    height,
+    fps: 30,
+    timeSeconds: 0,
+    pixelAspect: 1,
+  });
+  if (transitionRender.rendered !== true || transitionRender.context !== 'transition') {
+    throw new Error('The native OFX transition render returned invalid metadata: ' + JSON.stringify(transitionRender));
+  }
+  const transitionOutput = await readFile(transitionOutputPath);
+  for (let pixel = 0; pixel < width * height; pixel++) {
+    const expected = [40, 60, 80, 255];
+    for (let channel = 0; channel < 4; channel++) {
+      const actual = transitionOutput[pixel * 4 + channel];
+      if (actual !== expected[channel]) {
+        throw new Error('OFX connected transition pixel mismatch at pixel ' + pixel + ', channel ' + channel + ': expected ' + expected[channel] + ', got ' + actual);
+      }
+    }
+  }
+
   const exited = once(child, 'close');
   const shutdown = await request('ci-shutdown', 'host.shutdown');
   if (shutdown.shutdown !== true) throw new Error('The native OFX helper did not acknowledge shutdown.');
@@ -122,7 +172,7 @@ try {
     exited,
     new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000)),
   ]);
-  process.stdout.write('Native OpenFX render smoke test passed: handshake, SDK plug-in scan, OFX instance lifecycle, RGBA8 render and exact pixel output.\n');
+  process.stdout.write('Native OpenFX smoke test passed: handshake, descriptor/parameter scan, Filter render, connected SourceFrom/SourceTo Transition render, progress parameter and exact RGBA8 pixels.\\n');
 } catch (error) {
   child.kill();
   throw error;
