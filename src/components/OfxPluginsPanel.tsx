@@ -11,6 +11,15 @@ type OfxPlugin = {
   apiVersion: number;
   contexts: string[];
   pixelFormats: string[];
+  parameters?: Array<{
+    id: string;
+    label: string;
+    type: string;
+    defaultValue: number;
+    min: number;
+    max: number;
+    step: number;
+  }>;
   trustedByUser: boolean;
 };
 
@@ -34,7 +43,11 @@ interface OfxPluginsPanelProps {
     height: number;
     rgba: ArrayBuffer;
   }) => void | Promise<void>;
-  onAddToTimeline: (clipId: string, plugin: { identifier: string; label: string }) => void;
+  onAddToTimeline: (clipId: string, plugin: {
+    identifier: string;
+    label: string;
+    parameters?: OfxPlugin['parameters'];
+  }) => void;
 }
 
 export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
@@ -101,6 +114,8 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
     setRenderingId(pluginId);
     setError('');
     try {
+      const selectedPlugin = plugins.find((plugin) => plugin.identifier === pluginId);
+      const parameters = Object.fromEntries((selectedPlugin?.parameters ?? []).map((item) => [item.id, item.defaultValue]));
       const result = await bridge({
         identifier: pluginId,
         width,
@@ -108,12 +123,12 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
         fps: 30,
         timeSeconds: 0,
         pixelAspect: 1,
+        parameters,
         rgba: frame.data.slice().buffer,
       });
       if (result.width !== width || result.height !== height || result.rgba.byteLength !== width * height * 4) {
         throw new Error('The native OFX host returned an invalid RGBA8 test frame.');
       }
-      const selectedPlugin = plugins.find((plugin) => plugin.identifier === pluginId);
       setPreview({ pluginId, pluginLabel: selectedPlugin?.label || pluginId, width, height, rgba: result.rgba, source: 'test' });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -154,6 +169,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
         if (!context) throw new Error('Could not prepare the selected image for OFX rendering.');
         context.drawImage(bitmap, 0, 0);
         const frame = context.getImageData(0, 0, width, height);
+        const parameters = Object.fromEntries((plugin.parameters ?? []).map((item) => [item.id, item.defaultValue]));
         const result = await bridge({
           identifier: plugin.identifier,
           width,
@@ -161,6 +177,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
           fps: 30,
           timeSeconds: 0,
           pixelAspect: 1,
+          parameters,
           rgba: frame.data.slice().buffer,
         });
         if (result.width !== width || result.height !== height || result.rgba.byteLength !== width * height * 4) {
@@ -288,6 +305,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
             <div key={plugin.identifier} className="rounded-lg border border-[#303947] bg-[#151A22] p-3">
               <div className="text-[11px] font-semibold text-white">{plugin.label || plugin.identifier}</div>
               <div className="mt-1 break-all font-mono text-[9px] text-[#7F91A9]">{plugin.identifier}</div>
+              <div className="mt-1 text-[9px] text-[#91A2B8]">{plugin.parameters?.length ?? 0} animatable scalar controls discovered</div>
               <div className="mt-2 flex flex-wrap gap-1.5 text-[9px]">
                 <span className="rounded bg-[#273142] px-1.5 py-1 text-[#C6D2E5]">v{plugin.version.major}.{plugin.version.minor}.{plugin.version.patch}</span>
                 {plugin.contexts.map((context) => <span key={context} className="rounded bg-[#202B3C] px-1.5 py-1 text-[#AFC8ED]">{formatContext(context)}</span>)}
@@ -301,6 +319,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
                     onAddToTimeline(selectedClip.id, {
                       identifier: plugin.identifier,
                       label: plugin.label || plugin.identifier,
+                      parameters: plugin.parameters,
                     });
                   }}
                   disabled={!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind) || !supportsFilterContext(plugin.contexts)}
