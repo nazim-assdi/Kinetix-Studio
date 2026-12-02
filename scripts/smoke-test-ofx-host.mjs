@@ -82,12 +82,21 @@ try {
   if (scan.discoveryOnly !== true || !Array.isArray(scan.plugins)) {
     throw new Error('The native OFX helper did not return a valid plug-in discovery result.');
   }
-  const invertIdentifier = 'uk.co.thefoundry.OfxInvertExample';
-  if (!scan.plugins.some((plugin) => plugin.identifier === invertIdentifier && plugin.contexts.includes('OfxImageEffectContextFilter'))) {
+  const invertPlugin = scan.plugins.find((plugin) =>
+    plugin.identifier === 'uk.co.thefoundry.OfxInvertExample' &&
+    plugin.contexts.includes('OfxImageEffectContextFilter')
+  );
+  if (!invertPlugin) {
     throw new Error('The SDK did not discover the bundled OFX Invert test plug-in: ' + JSON.stringify(scan.plugins));
   }
+  const gainParameter = invertPlugin.parameters?.find((parameter) =>
+    parameter.id === 'gain' && parameter.type === 'OfxParamTypeDouble'
+  );
+  if (!gainParameter || gainParameter.defaultValue !== 1 || gainParameter.min !== 0 || gainParameter.max !== 4) {
+    throw new Error('The native OFX host did not discover the gain parameter defaults/range: ' + JSON.stringify(invertPlugin.parameters));
+  }
 
-  console.log('[OFX smoke] rendering fixture:', invertIdentifier);
+  console.log('[OFX smoke] rendering fixture with a frame-specific gain:', invertIdentifier);
   const render = await request('ci-render', 'plugin.render', {
     directories: [pluginDirectory],
     identifier: invertIdentifier,
@@ -98,6 +107,7 @@ try {
     fps: 30,
     timeSeconds: 0,
     pixelAspect: 1,
+    parameters: { gain: 0.5 },
   });
   if (render.rendered !== true || render.width !== width || render.height !== height || render.format !== 'RGBA8') {
     throw new Error('The native OFX helper returned invalid render metadata: ' + JSON.stringify(render));
@@ -106,7 +116,7 @@ try {
   const output = await readFile(outputPath);
   if (output.byteLength !== input.byteLength) throw new Error('The native OFX render output has the wrong byte length.');
   for (let pixel = 0; pixel < width * height; pixel++) {
-    const expected = [245, 235, 225, 215];
+    const expected = [122, 117, 112, 215];
     for (let channel = 0; channel < 4; channel++) {
       const actual = output[pixel * 4 + channel];
       if (actual !== expected[channel]) {
