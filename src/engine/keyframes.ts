@@ -346,14 +346,7 @@ export function updateMaskAtTime(
   for (const [prop, field] of animatedFields) {
     const changed = Math.abs(nextMask[field] - evaluatedMask[field]) > 0.000001;
     if (!changed) continue;
-    if ((updated.keyframes[prop]?.length ?? 0) > 0) {
-      updated = upsertKeyframe(updated, prop, localTime, nextMask[field]);
-    } else {
-      updated = {
-        ...updated,
-        mask: { ...(updated.mask ?? currentMask), [field]: nextMask[field] },
-      };
-    }
+    updated = upsertAutoKeyframe(updated, prop, localTime, nextMask[field]);
   }
   return updated;
 }
@@ -398,6 +391,21 @@ export function upsertKeyframe(
       [prop]: existing,
     },
   };
+}
+
+/** Start keyframing on first edit by preserving the original value at frame zero. */
+export function upsertAutoKeyframe(
+  clip: TimelineClip,
+  prop: AnimatableProperty,
+  localTime: number,
+  value: number
+): TimelineClip {
+  const time = clamp(localTime, 0, clip.duration);
+  const hasKeys = (clip.keyframes[prop]?.length ?? 0) > 0;
+  const seeded = !hasKeys && time > 0.000001
+    ? upsertKeyframe(clip, prop, 0, getAnimatableBaseValue(clip, prop))
+    : clip;
+  return upsertKeyframe(seeded, prop, time, value);
 }
 
 /** Move one existing keyframe without mutating the source clip. */

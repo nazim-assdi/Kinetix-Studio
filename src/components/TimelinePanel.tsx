@@ -23,6 +23,7 @@ import {
   EffectType,
   MotionPresetItem,
   TimelineClip,
+  TimelineTransition,
   TimelineMarker,
   TimelineTrack,
   ToolMode,
@@ -128,6 +129,8 @@ interface TimelinePanelProps {
     trackId: string,
     flag: 'visible' | 'muted' | 'solo' | 'locked'
   ) => void;
+  onRenameTrack?: (trackId: string, name: string) => void;
+  onResizeTrack?: (trackId: string, height: number) => void;
   onAddTrack: (kind: 'video' | 'audio') => void;
   onDropAssetOnTrack: (assetId: string, trackId: string, time: number) => void;
   onUpdateKeyframeEasing: (
@@ -153,6 +156,8 @@ interface TimelinePanelProps {
   onDropPreset?: (clipId: string, item: MotionPresetItem) => void;
   onDropPresetToSelection?: (clipIds: string[], item: MotionPresetItem) => void;
   onDropTransitionAtEditPoint?: (incomingClipId: string, item: MotionPresetItem) => void;
+  onUpdateTransition?: (incomingClipId: string, patch: Partial<TimelineTransition>) => void;
+  onRemoveTransition?: (incomingClipId: string) => void;
   onMoveClips?: (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => void;
   onDeleteClips?: (clipIds: string[]) => void;
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
@@ -183,6 +188,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSplitClip,
   onRippleDeleteClip,
   onToggleTrackFlag,
+  onRenameTrack,
+  onResizeTrack,
   onAddTrack,
   onDropAssetOnTrack,
   onUpdateKeyframeEasing,
@@ -197,6 +204,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onDropPreset,
   onDropPresetToSelection,
   onDropTransitionAtEditPoint,
+  onUpdateTransition,
+  onRemoveTransition,
   onMoveClips,
   onDeleteClips,
   onSetClipSpeed,
@@ -205,7 +214,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [pxPerSecond, setPxPerSecond] = useState(72);
   const [verticalZoom, setVerticalZoom] = useState(100);
   const [gainPenMode, setGainPenMode] = useState(false);
-  const [showKeyframeDopeSheet, setShowKeyframeDopeSheet] = useState(true);
+  const [showTransitionParameters, setShowTransitionParameters] = useState(false);
+  const [showKeyframeDopeSheet, setShowKeyframeDopeSheet] = useState(false);
+  const [expandedKeyframeTracks, setExpandedKeyframeTracks] = useState<string[]>([]);
   const [selectedKf, setSelectedKf] = useState<{
     clipId: string;
     prop: AnimatableProperty;
@@ -217,6 +228,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [editingClipName, setEditingClipName] = useState('');
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [editingTrackName, setEditingTrackName] = useState('');
   const renameCancelledRef = useRef(false);
   const commitClipRename = (clipId: string | null = editingClipId) => {
     if (!renameCancelledRef.current && clipId && editingClipName.trim()) {
@@ -224,6 +237,33 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     }
     renameCancelledRef.current = false;
     setEditingClipId(null);
+  };
+  const commitTrackRename = (trackId: string | null = editingTrackId) => {
+    if (!renameCancelledRef.current && trackId && editingTrackName.trim()) {
+      onRenameTrack?.(trackId, editingTrackName.trim().slice(0, 80));
+    }
+    renameCancelledRef.current = false;
+    setEditingTrackId(null);
+  };
+  const beginTrackResize = (event: React.PointerEvent<HTMLDivElement>, track: TimelineTrack) => {
+    if (!onResizeTrack) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const pointerId = event.pointerId;
+    const startY = event.clientY;
+    const startHeight = track.height;
+    const minimum = track.kind === 'audio' ? 56 : 36;
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      onResizeTrack(track.id, Math.round(clamp(startHeight + moveEvent.clientY - startY, minimum, 240)));
+    };
+    const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
   };
 
   const lanesScrollRef = useRef<HTMLDivElement>(null);
@@ -236,7 +276,25 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
       const modifier = event.ctrlKey || event.metaKey;
       if (!modifier) return;
-      if (event.key.toLowerCase() === 'c') {
+      if (event.key.toLowerCase() === 'a') {
+        if (selectedClipId) {
+          const targetClip = clips.find((item) => item.id === selectedClipId);
+          if (targetClip) {
+            const all: { clipId: string; prop: AnimatableProperty; kfId: string; easing: EasingType }[] = [];
+            (Object.entries(targetClip.keyframes) as [AnimatableProperty, NonNullable<TimelineClip['keyframes'][AnimatableProperty]>][]).forEach(([prop, keyframes]) => {
+              keyframes.forEach((keyframe) => all.push({
+                clipId: targetClip.id, prop, kfId: keyframe.id, easing: keyframe.easing,
+              }));
+            });
+            if (all.length) {
+              event.preventDefault();
+              setSelectedKfGroup(all);
+              setSelectedKf(all[0]);
+            }
+          }
+        }
+        return;
+      } else if (event.key.toLowerCase() === 'c') {
         const sourceSelection = selectedKfGroup.length ? selectedKfGroup : selectedKf ? [selectedKf] : [];
         const sourceClipId = sourceSelection[0]?.clipId;
         const sourceClip = sourceClipId ? clips.find((item) => item.id === sourceClipId) : null;
@@ -265,6 +323,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const updateSelection = (ids: string[]) => {
     setSelectedClipIds(ids);
     onSelectionChange?.(ids);
+  };
+  const selectAllKeyframesForClip = (clipId: string) => {
+    const targetClip = clips.find((item) => item.id === clipId);
+    if (!targetClip) return;
+    const all: { clipId: string; prop: AnimatableProperty; kfId: string; easing: EasingType }[] = [];
+    (Object.entries(targetClip.keyframes) as [AnimatableProperty, NonNullable<TimelineClip['keyframes'][AnimatableProperty]>][]).forEach(([prop, keyframes]) => {
+      keyframes.forEach((keyframe) => all.push({
+        clipId: targetClip.id, prop, kfId: keyframe.id, easing: keyframe.easing,
+      }));
+    });
+    setSelectedKfGroup(all);
+    setSelectedKf(all[0] ?? null);
   };
 
   useEffect(() => {
@@ -544,6 +614,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     selectedTransitionPair &&
     !tracks.find((item) => item.id === selectedClip?.trackId)?.locked
   );
+  const selectedTransition = selectedTransitionPair?.incoming.transitionIn ?? null;
+  const selectedTransitionMaxDuration = selectedTransitionPair
+    ? Math.max(
+        2 / Math.max(1, composition.fps),
+        Math.min(selectedTransitionPair.outgoing.duration, selectedTransitionPair.incoming.duration)
+      )
+    : 4;
 
   // Build tick marks every second
   const maxRulerSec = Math.ceil(totalWidth / pxPerSecond);
@@ -585,7 +662,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
           <button
             type="button"
-            onClick={() => setShowKeyframeDopeSheet((v) => !v)}
+            onClick={() => {
+              const next = !showKeyframeDopeSheet;
+              setShowKeyframeDopeSheet(next);
+              if (!next) setExpandedKeyframeTracks([]);
+              else {
+                const selectedTrackId = clips.find((item) => item.id === selectedClipId)?.trackId;
+                setExpandedKeyframeTracks(selectedTrackId ? [selectedTrackId] : tracks.filter((item) => item.kind === 'video').map((item) => item.id));
+              }
+            }}
             aria-pressed={showKeyframeDopeSheet}
             className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
               showKeyframeDopeSheet
@@ -673,6 +758,93 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 <ArrowLeftRight className="w-3 h-3" />
                 <span>Add Transition</span>
               </button>
+              {selectedTransition && selectedTransitionPair && (
+                <div className="relative flex items-center gap-1 rounded border border-[#57416F] bg-[#211B2C] px-2 py-1">
+                  <span className="max-w-[100px] truncate text-[9px] font-semibold text-[#D9C9F0]" title={selectedTransition.name}>
+                    {selectedTransition.style === 'ofx' ? 'OFX · ' : ''}{selectedTransition.name}
+                  </span>
+                  <input
+                    aria-label="Timeline transition duration"
+                    type="range"
+                    min={2 / Math.max(1, composition.fps)}
+                    max={Math.max(2 / Math.max(1, composition.fps), Math.min(4, selectedTransitionMaxDuration))}
+                    step={1 / Math.max(1, composition.fps)}
+                    value={Math.min(selectedTransition.duration, selectedTransitionMaxDuration)}
+                    onChange={(event) => onUpdateTransition?.(selectedTransitionPair.incoming.id, {
+                      duration: Number(event.target.value),
+                    })}
+                    className="w-16 accent-[#A78BFA]"
+                    title="Adjust transition duration"
+                  />
+                  <span className="w-8 text-right font-mono text-[9px] text-[#C9B9E1]">
+                    {selectedTransition.duration.toFixed(2)}s
+                  </span>
+                  {selectedTransition.style === 'ofx' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTransitionParameters((current) => !current)}
+                      aria-expanded={showTransitionParameters}
+                      className="rounded border border-[#57416F] px-1.5 py-1 text-[9px] text-[#D9C9F0] hover:bg-[#42304F]"
+                      title="Edit native OpenFX transition parameters"
+                    >
+                      Parameters
+                    </button>
+                  )}
+                  {selectedTransition.style === 'ofx' && showTransitionParameters && (
+                    <div className="absolute left-0 top-full z-40 mt-1 max-h-64 w-64 overflow-y-auto rounded border border-[#57416F] bg-[#171421] p-2 shadow-xl">
+                      <div className="mb-2 text-[9px] font-semibold uppercase tracking-wide text-[#BFA8D9]">
+                        OpenFX transition parameters
+                      </div>
+                      {Object.entries(selectedTransition.ofxParameters ?? {}).map(([name, value]) => (
+                        <label key={name} className="mb-2 flex items-center justify-between gap-3 text-[10px] text-[#D7CBE6]">
+                          <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
+                          {typeof value === 'boolean' ? (
+                            <input
+                              type="checkbox"
+                              checked={value}
+                              onChange={(event) => onUpdateTransition?.(selectedTransitionPair.incoming.id, {
+                                ofxParameters: {
+                                  ...(selectedTransition.ofxParameters ?? {}),
+                                  [name]: event.target.checked,
+                                },
+                              })}
+                            />
+                          ) : (
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={value}
+                              onChange={(event) => {
+                                const nextValue = event.target.valueAsNumber;
+                                if (!Number.isFinite(nextValue)) return;
+                                onUpdateTransition?.(selectedTransitionPair.incoming.id, {
+                                  ofxParameters: {
+                                    ...(selectedTransition.ofxParameters ?? {}),
+                                    [name]: nextValue,
+                                  },
+                                });
+                              }}
+                              className="w-20 rounded border border-[#3F3A4E] bg-[#252033] px-1.5 py-1 text-right font-mono text-[10px] text-white"
+                            />
+                          )}
+                        </label>
+                      ))}
+                      {!Object.keys(selectedTransition.ofxParameters ?? {}).length && (
+                        <div className="text-[9px] text-[#8F879F]">This transition has no additional scalar parameters.</div>
+                      )}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onRemoveTransition?.(selectedTransitionPair.incoming.id)}
+                    aria-label="Remove selected timeline transition"
+                    title="Remove transition from edit point"
+                    className="rounded p-1 text-[#C9A7D9] hover:bg-[#4B2B54] hover:text-white"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
               {onRippleDeleteClip && (
                 <button
                   type="button"
@@ -739,6 +911,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           {selectedKf && (
             <div className="flex items-center gap-1 rounded-lg border border-[#4A3C69] bg-gradient-to-r from-[#211B31] to-[#171923] px-2 py-1 shadow-[0_0_16px_rgba(139,92,246,0.08)]">
               <span className="text-[9px] font-bold tracking-[0.12em] text-[#C4B5FD] whitespace-nowrap">KEYFRAME</span>
+              <button type="button" onClick={() => selectAllKeyframesForClip(selectedKf.clipId)}
+                title="Select every keyframe on this layer" className="rounded bg-[#34294A] px-1.5 py-1 text-[9px] font-semibold text-[#D8CCFF] hover:bg-[#493767]">All Keys</button>
               <span className="max-w-[70px] truncate rounded bg-[#2A243B] px-1.5 py-1 text-[9px] text-[#D8CCFF]" title={selectedKf.prop}>{selectedKf.prop}</span>
               {([
                 ['linear', 'Linear'],
@@ -812,13 +986,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           <div className="flex-1 overflow-y-auto divide-y divide-[#22262F]">
             {tracks.map((track) => {
               const baseHeight = Math.max(track.kind === 'audio' ? 56 : 36, Math.round(track.height * verticalZoom / 100));
-              const laneProperties = getTrackKeyframeProperties(track, clips, selectedClipId, showKeyframeDopeSheet);
+              const laneProperties = getTrackKeyframeProperties(track, clips, selectedClipId, showKeyframeDopeSheet && expandedKeyframeTracks.includes(track.id));
               const expandedHeight = baseHeight + laneProperties.length * KEYFRAME_LANE_HEIGHT;
               return (
               <div
                 key={track.id}
                 style={{ height: expandedHeight }}
-                className="bg-[#181A1F]"
+                className="bg-[#181A1F] relative"
               >
                 <div
                   style={{ height: baseHeight }}
@@ -827,7 +1001,27 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <span className={`w-1.5 h-7 rounded-sm shrink-0 ${track.kind === 'video' ? 'bg-[#3B82F6]' : 'bg-[#14B8A6]'}`} />
                   <div className="min-w-0 flex-1">
-                    <span className="block text-[11px] font-medium text-[#E6E8EC] truncate">{track.name}</span>
+                    {editingTrackId === track.id ? (
+                      <input autoFocus value={editingTrackName} maxLength={80} aria-label="Rename track"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => setEditingTrackName(event.target.value)}
+                        onBlur={() => commitTrackRename(track.id)}
+                        onKeyDown={(event) => {
+                          event.stopPropagation();
+                          if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); }
+                          else if (event.key === 'Escape') { event.preventDefault(); renameCancelledRef.current = true; setEditingTrackId(null); }
+                        }}
+                        className="block w-full min-w-0 bg-[#0B1020] border border-[#7C8CA5] rounded px-1 text-[11px] text-white outline-none" />
+                    ) : (
+                      <span className="block text-[11px] font-medium text-[#E6E8EC] truncate cursor-text"
+                        title="Double-click to rename track"
+                        onDoubleClick={(event) => {
+                          event.preventDefault(); event.stopPropagation();
+                          renameCancelledRef.current = false;
+                          setEditingTrackId(track.id); setEditingTrackName(track.name);
+                        }}>{track.name}</span>
+                    )}
                     {track.kind === 'audio' && (
                       <div className="flex items-center gap-1 mt-1" title={`Track gain ${(track.volumeDb ?? 0).toFixed(1)} dB`}>
                         <span className="w-7 text-[8px] font-mono-tabular text-[#71DCCB]">{(track.volumeDb ?? 0).toFixed(0)}dB</span>
@@ -842,6 +1036,20 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0">
+                  {track.kind === 'video' && (
+                    <button type="button" aria-label="Toggle layer keyframe lanes"
+                      aria-expanded={expandedKeyframeTracks.includes(track.id) && showKeyframeDopeSheet}
+                      title="Expand or collapse this layer's keyframe lanes"
+                      onClick={() => {
+                        setShowKeyframeDopeSheet(true);
+                        setExpandedKeyframeTracks((previous) => previous.includes(track.id)
+                          ? previous.filter((id) => id !== track.id)
+                          : [...previous, track.id]);
+                      }}
+                      className="w-5 rounded text-[11px] text-[#9BA1AD] hover:bg-[#2B303A] hover:text-white">
+                      {expandedKeyframeTracks.includes(track.id) && showKeyframeDopeSheet ? '▾' : '▸'}
+                    </button>
+                  )}
                   {track.kind === 'video' ? (
                     <button
                       type="button"
@@ -909,6 +1117,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   </button>
                 </div>
                 </div>
+                <div onPointerDown={(event) => beginTrackResize(event, track)}
+                  title="Drag to resize track height"
+                  className="absolute left-0 right-0 z-30 h-1.5 cursor-row-resize hover:bg-[#3B82F6]/45 active:bg-[#3B82F6]/70"
+                  style={{ top: Math.max(0, baseHeight - 3) }} />
                 {laneProperties.map((property) => (
                   <div
                     key={property}
@@ -996,7 +1208,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               {tracks.map((track) => {
                 const trackClips = clips.filter((c) => c.trackId === track.id).sort((a, b) => a.start - b.start);
                 const baseHeight = Math.max(track.kind === 'audio' ? 56 : 36, Math.round(track.height * verticalZoom / 100));
-                const laneProperties = getTrackKeyframeProperties(track, clips, selectedClipId, showKeyframeDopeSheet);
+                const laneProperties = getTrackKeyframeProperties(track, clips, selectedClipId, showKeyframeDopeSheet && expandedKeyframeTracks.includes(track.id));
                 const expandedHeight = baseHeight + laneProperties.length * KEYFRAME_LANE_HEIGHT;
                 return (
                   <div
@@ -1226,7 +1438,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                     }}
                                     className={`absolute w-2.5 h-2.5 rounded-full border-2 bg-[#0F766E] shadow-[0_0_0_2px_rgba(20,184,166,0.24)] cursor-ns-resize z-10 ${
                                       (selectedKfGroup.some((item) => item.clipId === clip.id && item.prop === 'volume' && item.kfId === keyframe.id) ||
-                                        (selectedKfGroup.length === 0 && selectedKf?.clipId === clip.id && selectedKf.prop === 'volume' && selectedKf.kfId === keyframe.id))
+                                        (selectedKfGroup.length === 0 && selectedKf && selectedKf.clipId === clip.id && selectedKf.prop === 'volume' && selectedKf.kfId === keyframe.id))
                                         ? 'border-white ring-2 ring-[#5EEAD4]'
                                         : 'border-[#D1FAE5]'
                                     }`} />
@@ -1338,9 +1550,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             item.clipId === clip.id && item.prop === property && item.kfId === kf.id
                           ) || (
                             selectedKfGroup.length === 0 &&
-                            selectedKf?.clipId === clip.id &&
+                            Boolean(selectedKf && selectedKf.clipId === clip.id &&
                             selectedKf.prop === property &&
-                            selectedKf.kfId === kf.id
+                            selectedKf.kfId === kf.id)
                           );
                           return (
                             <button

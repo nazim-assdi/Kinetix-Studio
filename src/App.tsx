@@ -42,6 +42,7 @@ import {
   moveKeyframe,
   removeKeyframeAtTime,
   togglePropertyKeyframing,
+  upsertAutoKeyframe,
   updateKeyframeEasing,
   upsertKeyframe,
   updateMaskAtTime,
@@ -1378,15 +1379,7 @@ export default function App() {
     (clipId: string, prop: AnimatableProperty, value: number) => {
       updateClipById(clipId, (clip) => {
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-        if ((clip.keyframes[prop]?.length ?? 0) > 0) {
-          return upsertKeyframe(clip, prop, localTime, value);
-        }
-        if (prop === 'shapeWidth' || prop === 'shapeHeight') {
-          if (!clip.shapeProps) return clip;
-          return { ...clip, shapeProps: { ...clip.shapeProps, [prop === 'shapeWidth' ? 'width' : 'height']: value } };
-        }
-        if (prop === 'volume') return { ...clip, volume: value };
-        return { ...clip, transform: { ...clip.transform, [prop]: value } };
+        return upsertAutoKeyframe(clip, prop, localTime, value);
       });
     },
     [updateClipById]
@@ -1429,18 +1422,15 @@ export default function App() {
         let next = clip;
         if (patch.scale !== undefined) {
           const value = Math.max(1, Math.min(1000, patch.scale));
-          if ((clip.keyframes.scale?.length ?? 0) > 0) next = upsertKeyframe(next, 'scale', localTime, value);
-          else next = { ...next, transform: { ...next.transform, scale: value } };
+          next = upsertAutoKeyframe(next, 'scale', localTime, value);
         }
         if (patch.rotation !== undefined) {
-          if ((clip.keyframes.rotation?.length ?? 0) > 0) next = upsertKeyframe(next, 'rotation', localTime, patch.rotation);
-          else next = { ...next, transform: { ...next.transform, rotation: patch.rotation } };
+          next = upsertAutoKeyframe(next, 'rotation', localTime, patch.rotation);
         }
         for (const axis of ['rotationX', 'rotationY'] as const) {
           const value = patch[axis];
           if (value === undefined) continue;
-          if ((clip.keyframes[axis]?.length ?? 0) > 0) next = upsertKeyframe(next, axis, localTime, value);
-          else next = { ...next, transform: { ...next.transform, [axis]: value } };
+          next = upsertAutoKeyframe(next, axis, localTime, value);
         }
         return next;
       });
@@ -1454,10 +1444,8 @@ export default function App() {
         if (!clip.shapeProps) return clip;
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
         let next = clip;
-        if ((clip.keyframes.shapeWidth?.length ?? 0) > 0) next = upsertKeyframe(next, 'shapeWidth', localTime, width);
-        else next = { ...next, shapeProps: { ...next.shapeProps!, width } };
-        if ((clip.keyframes.shapeHeight?.length ?? 0) > 0) next = upsertKeyframe(next, 'shapeHeight', localTime, height);
-        else next = { ...next, shapeProps: { ...next.shapeProps!, height } };
+        next = upsertAutoKeyframe(next, 'shapeWidth', localTime, width);
+        next = upsertAutoKeyframe(next, 'shapeHeight', localTime, height);
         return next;
       });
     },
@@ -1481,20 +1469,9 @@ export default function App() {
             0,
             clip.duration
           );
-          if ((updated.keyframes.x?.length ?? 0) > 0) {
-            updated = upsertKeyframe(updated, 'x', localTime, x);
-          } else {
-            updated = { ...updated, transform: { ...updated.transform, x } };
-          }
-          if ((updated.keyframes.y?.length ?? 0) > 0) {
-            updated = upsertKeyframe(updated, 'y', localTime, y);
-          } else {
-            updated = { ...updated, transform: { ...updated.transform, y } };
-          }
-          if (z !== undefined) {
-            if ((updated.keyframes.z?.length ?? 0) > 0) updated = upsertKeyframe(updated, 'z', localTime, z);
-            else updated = { ...updated, transform: { ...updated.transform, z } };
-          }
+          updated = upsertAutoKeyframe(updated, 'x', localTime, x);
+          updated = upsertAutoKeyframe(updated, 'y', localTime, y);
+          if (z !== undefined) updated = upsertAutoKeyframe(updated, 'z', localTime, z);
           return updated;
         })
       );
@@ -1605,7 +1582,14 @@ export default function App() {
         effects: clip.effects.map((effect) => effect.id !== effectId ? effect :
           (effect.keyframes?.[paramKey]?.length ?? 0) > 0
             ? upsertEffectParamKeyframe(effect, paramKey, localTime, value)
-            : { ...effect, params: { ...effect.params, [paramKey]: value } }),
+            : upsertEffectParamKeyframe(
+                localTime > 0.000001
+                  ? upsertEffectParamKeyframe(effect, paramKey, 0, effect.params[paramKey] ?? value)
+                  : effect,
+                paramKey,
+                localTime,
+                value
+              )),
       };
     });
   };
@@ -2290,6 +2274,292 @@ export default function App() {
     });
   };
 
+  const handleAttachNativeOfxTransition = (
+    clipId: string,
+    payload: {
+      identifier: string;
+      label: string;
+      duration: number;
+      parameters: Record<string, number | boolean>;
+      pixelFormat: 'RGBA8' | 'RGBA16F' | 'RGBA32F';
+    }
+  ) => {
+    const anchor = clips.find((clip) => clip.id === clipId);
+    if (!anchor || (anchor.kind !== 'video' && anchor.kind !== 'image')) {
+      setSaveBadgeText('Select an image/video clip at an edit point');
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+      return;
+    }
+    const track = tracks.find((item) => item.id === anchor.trackId);
+    if (!track || track.kind !== 'video' || track.locked) {
+      setSaveBadgeText('Unlock the selected video track to attach a transition');
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+      return;
+    }
+    const pair = resolveTransitionPairForClip(clips, anchor, composition.fps);
+    if (!pair) {
+      setSaveBadgeText('Place two visual clips edge-to-edge on the same track');
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+      return;
+    }
+    if (pair.outgoing.kind !== 'video' && pair.outgoing.kind !== 'image') return;
+    if (pair.incoming.kind !== 'video' && pair.incoming.kind !== 'image') return;
+    const minimumDuration = 2 / Math.max(1, composition.fps);
+    const duration = Math.min(
+      Math.max(minimumDuration, Number.isFinite(payload.duration) ? payload.duration : 0.75),
+      pair.outgoing.duration,
+      pair.incoming.duration
+    );
+    if (duration < minimumDuration - 0.0001) {
+      setSaveBadgeText('The neighbouring clips are too short for this transition');
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+      return;
+    }
+    const transition = {
+      id: 'ofx-transition-' + crypto.randomUUID(),
+      presetId: 'ofx:' + payload.identifier,
+      name: payload.label || payload.identifier,
+      style: 'ofx' as const,
+      direction: 'left' as const,
+      duration,
+      intensity: 1,
+      ofxPluginId: payload.identifier,
+      ofxPixelFormat: payload.pixelFormat,
+      ofxParameters: Object.fromEntries(
+        Object.entries(payload.parameters ?? {}).filter(([, value]) =>
+          typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
+        )
+      ),
+    };
+    const nextClips = clips.map((clip) =>
+      clip.id === pair.incoming.id ? { ...clip, transitionIn: transition } : clip
+    );
+    commitHistory(tracks, nextClips);
+    setSelectedClipId(pair.incoming.id);
+    setSaveBadgeText('Native OpenFX transition attached to timeline cut');
+    window.setTimeout(() => setSaveBadgeText(null), 2200);
+  };
+
+  const handleUpdateTimelineTransition = (
+    incomingClipId: string,
+    patch: Partial<import('./types/editor').TimelineTransition>
+  ) => {
+    updateClipById(incomingClipId, (clip) => clip.transitionIn
+      ? { ...clip, transitionIn: { ...clip.transitionIn, ...patch } }
+      : clip, true);
+  };
+
+  const handleRemoveTimelineTransition = (incomingClipId: string) => {
+    updateClipById(incomingClipId, (clip) => ({ ...clip, transitionIn: undefined }), true);
+  };
+
+  // Apply a rendered native OpenFX Filter result to the selected still.
+  // The source asset is intentionally retained in Project Bin as a backup.
+  const handleApplyNativeOfxRender = async (
+    clipId: string,
+    rendered: {
+      identifier: string;
+      label: string;
+      width: number;
+      height: number;
+      rgba: ArrayBuffer;
+    }
+  ): Promise<void> => {
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip || clip.kind !== 'image') throw new Error('Select a still-image clip before applying a native OFX render.');
+    const { width, height, rgba } = rendered;
+    if (!Number.isInteger(width) || !Number.isInteger(height) ||
+        width < 1 || height < 1 || width > 4096 || height > 4096 ||
+        width * height > 16_777_216 || rgba.byteLength !== width * height * 4) {
+      throw new Error('The native OFX output dimensions or RGBA8 buffer are invalid.');
+    }
+
+    const outputCanvas = document.createElement('canvas');
+    outputCanvas.width = width;
+    outputCanvas.height = height;
+    const outputContext = outputCanvas.getContext('2d');
+    if (!outputContext) throw new Error('Could not prepare the native OFX output image.');
+    outputContext.putImageData(
+      new ImageData(new Uint8ClampedArray(rgba), width, height),
+      0,
+      0
+    );
+
+    const outputBlob = await new Promise<Blob>((resolve, reject) => {
+      outputCanvas.toBlob(
+        (blob) => blob ? resolve(blob) : reject(new Error('Could not encode the native OFX output image.')),
+        'image/png'
+      );
+    });
+    if (outputBlob.size > 24 * 1024 * 1024) {
+      throw new Error('The rendered PNG is larger than 24 MB. Reduce the source image dimensions and try again.');
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not store the rendered OFX image in the project.'));
+      reader.onload = () => {
+        const value = String(reader.result ?? '');
+        if (!value.startsWith('data:image/png;base64,')) reject(new Error('The rendered OFX image could not be encoded.'));
+        else resolve(value);
+      };
+      reader.readAsDataURL(outputBlob);
+    });
+
+    const newAsset: ProjectAsset = {
+      id: 'ofx_render_' + crypto.randomUUID(),
+      name: clip.name + ' · ' + rendered.label,
+      kind: 'image',
+      src: dataUrl,
+      duration: clip.duration,
+      width,
+      height,
+      thumbnail: dataUrl,
+      sourceProvider: 'Native OpenFX · ' + rendered.identifier,
+      sourceLicense: 'Rendered derivative of the user-supplied source image',
+    };
+    setAssets((previous) => [newAsset, ...previous]);
+    updateClipById(clip.id, (current) => ({
+      ...current,
+      assetId: newAsset.id,
+      src: dataUrl,
+      name: current.name + ' · ' + rendered.label,
+    }), true);
+  };
+
+  // Mask-guided still-image inpainting. The result replaces the selected image layer;
+  // the original remains available in Project Bin history.
+  const handleRunAiInpaint = async (clipId: string, prompt: string): Promise<{ model: string }> => {
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip || clip.kind !== 'image') throw new Error('Select a still-image layer to remove an object.');
+    const mask = clip.mask;
+    if (!mask?.enabled) throw new Error('Enable a mask on the selected image first.');
+    const asset = assets.find((item) => item.id === clip.assetId);
+    const sourceUrl = clip.src ?? asset?.src;
+    if (!sourceUrl) throw new Error('The selected image has no readable source file.');
+
+    const sourceResponse = await fetch(sourceUrl);
+    if (!sourceResponse.ok) throw new Error('Could not read the source image. Re-import it and try again.');
+    const sourceBlob = await sourceResponse.blob();
+    const mimeType = (sourceBlob.type || 'image/png').split(';')[0].toLowerCase();
+    if (!/^image\/(png|jpeg|webp)$/.test(mimeType)) throw new Error('Choose a PNG, JPEG or WebP still image.');
+    if (sourceBlob.size > 8 * 1024 * 1024) throw new Error('Resize the image to 8 MB or less before AI object removal.');
+
+    const bitmap = await createImageBitmap(sourceBlob);
+    const width = bitmap.width;
+    const height = bitmap.height;
+    const sourceCanvas = document.createElement('canvas');
+    sourceCanvas.width = width;
+    sourceCanvas.height = height;
+    const sourceContext = sourceCanvas.getContext('2d');
+    if (!sourceContext) throw new Error('Could not prepare the source image for AI editing.');
+    sourceContext.drawImage(bitmap, 0, 0);
+    bitmap.close();
+
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = width;
+    maskCanvas.height = height;
+    const maskContext = maskCanvas.getContext('2d');
+    if (!maskContext) throw new Error('Could not prepare the image selection mask.');
+    const centerX = width / 2 + (mask.x / 100) * width;
+    const centerY = height / 2 + (mask.y / 100) * height;
+    const maskWidth = Math.max(12, (mask.width / 100) * width);
+    const maskHeight = Math.max(12, (mask.height / 100) * height);
+    const drawSelection = () => {
+      maskContext.beginPath();
+      if (mask.shape === 'ellipse') {
+        maskContext.ellipse(centerX, centerY, maskWidth / 2, maskHeight / 2, 0, 0, Math.PI * 2);
+      } else if (mask.shape === 'rounded-rect') {
+        const radius = Math.max(4, Math.min(maskWidth, maskHeight) * 0.14);
+        maskContext.roundRect(centerX - maskWidth / 2, centerY - maskHeight / 2, maskWidth, maskHeight, radius);
+      } else {
+        maskContext.rect(centerX - maskWidth / 2, centerY - maskHeight / 2, maskWidth, maskHeight);
+      }
+    };
+    maskContext.save();
+    maskContext.fillStyle = '#FFFFFF';
+    maskContext.globalAlpha = Math.max(0, Math.min(1, mask.opacity / 100));
+    const feather = Math.max(0, Math.min(80, (mask.feather / 100) * Math.min(width, height)));
+    maskContext.filter = feather > 0 ? 'blur(' + feather.toFixed(1) + 'px)' : 'none';
+    if (mask.inverted) maskContext.fillRect(0, 0, width, height);
+    drawSelection();
+    if (mask.inverted) {
+      maskContext.globalCompositeOperation = 'destination-out';
+      maskContext.fill();
+    } else {
+      maskContext.fill();
+    }
+    maskContext.restore();
+
+    const toBase64 = (blob: Blob): Promise<string> => new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not encode the image for AI editing.'));
+      reader.onload = () => {
+        const value = String(reader.result ?? '');
+        const comma = value.indexOf(',');
+        if (comma < 0) reject(new Error('Could not encode the image for AI editing.'));
+        else resolve(value.slice(comma + 1));
+      };
+      reader.readAsDataURL(blob);
+    });
+    const imageBase64 = await toBase64(sourceBlob);
+    const maskBlob = await new Promise<Blob>((resolve, reject) => maskCanvas.toBlob((value) => value ? resolve(value) : reject(new Error('Could not export the object selection mask.')), 'image/png'));
+    const maskBase64 = await toBase64(maskBlob);
+
+    let geminiApiKey = '';
+    try {
+      if (window.kinetixDesktop?.getGeminiApiKey) geminiApiKey = await window.kinetixDesktop.getGeminiApiKey() ?? '';
+      else geminiApiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? '';
+    } catch { /* key remains empty and the server returns a useful configuration error */ }
+    let accessKey = '';
+    try { accessKey = window.sessionStorage.getItem('kinetix_ai_access_key') ?? ''; } catch { /* session only */ }
+    const send = (key: string) => fetch('/api/ai-inpaint', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(key ? { 'X-Kinetix-Access-Key': key } : {}),
+        ...(geminiApiKey ? { 'X-Kinetix-Gemini-Key': geminiApiKey } : {}),
+      },
+      body: JSON.stringify({ imageBase64, maskBase64, mimeType, prompt }),
+    });
+    let response = await send(accessKey);
+    if (response.status === 401) {
+      const entered = window.prompt('This Kinetix server requires an AI access key. Enter the key provided by the server owner:');
+      if (!entered?.trim()) throw new Error('The server access key is required.');
+      accessKey = entered.trim();
+      try { window.sessionStorage.setItem('kinetix_ai_access_key', accessKey); } catch { /* current request still works */ }
+      response = await send(accessKey);
+    }
+    const result = await response.json() as { imageBase64?: string; mimeType?: string; model?: string; error?: string; code?: string };
+    if (!response.ok || !result.imageBase64) {
+      if (result.code === 'AI_NOT_CONFIGURED') throw new Error('Add your Gemini API key in the AI tab before object removal.');
+      throw new Error(result.error || 'AI object removal failed.');
+    }
+
+    const outputMimeType = result.mimeType || 'image/png';
+    const dataUrl = 'data:' + outputMimeType + ';base64,' + result.imageBase64;
+    const newAsset: ProjectAsset = {
+      id: 'ai_inpaint_' + Date.now(),
+      name: clip.name + ' · AI Removed',
+      kind: 'image',
+      src: dataUrl,
+      duration: clip.duration,
+      width,
+      height,
+      thumbnail: dataUrl,
+      sourceProvider: result.model || 'Gemini Image Editing',
+      sourceLicense: 'AI-generated edit of user-supplied source media',
+    };
+    setAssets((previous) => [newAsset, ...previous]);
+    updateClipById(clip.id, (current) => ({
+      ...current,
+      assetId: newAsset.id,
+      src: dataUrl,
+      name: current.name + ' · AI Removed',
+      mask: current.mask ? { ...current.mask, enabled: false } : current.mask,
+    }), true);
+    return { model: result.model || 'Gemini 3.1 Flash Image' };
+  };
+
   // Real Server-Side AI Director Integration
   const handleRunAiPrompt = async (prompt: string) => {
     const selected = clips.find((c) => c.id === selectedClipId) ?? null;
@@ -2328,9 +2598,13 @@ export default function App() {
 
     let geminiApiKey = '';
     try {
-      geminiApiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? '';
+      if (window.kinetixDesktop?.getGeminiApiKey) {
+        geminiApiKey = await window.kinetixDesktop.getGeminiApiKey() ?? '';
+      } else {
+        geminiApiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? '';
+      }
     } catch {
-      // Session storage may be disabled in private browser contexts.
+      // Session storage or secure desktop key storage may be unavailable.
     }
 
     let accessKey = '';
@@ -2900,31 +3174,6 @@ export default function App() {
     window.setTimeout(() => setSaveBadgeText(null), 1800);
   };
 
-  const handleRecordSelectedPose = useCallback((clipId: string) => {
-    updateClipById(clipId, (clip) => {
-      if (clip.kind === 'audio') return clip;
-      const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-      const current = evaluateClipTransform(clip, playheadRef.current);
-      let next = clip;
-      const values: [AnimatableProperty, number][] = [
-        ['x', current.x], ['y', current.y], ['z', current.z],
-        ['scale', current.scale], ['rotation', current.rotation],
-        ['rotationX', current.rotationX], ['rotationY', current.rotationY],
-        ['opacity', current.opacity],
-      ];
-      for (const [property, value] of values) {
-        next = upsertKeyframe(next, property, localTime, value);
-      }
-      if (clip.kind === 'shape') {
-        if (current.shapeWidth !== undefined) next = upsertKeyframe(next, 'shapeWidth', localTime, current.shapeWidth);
-        if (current.shapeHeight !== undefined) next = upsertKeyframe(next, 'shapeHeight', localTime, current.shapeHeight);
-      }
-      return next;
-    }, true);
-    setSaveBadgeText('Pose recorded · 8 transform keyframes');
-    window.setTimeout(() => setSaveBadgeText(null), 1800);
-  }, [updateClipById]);
-
   const selectedClip = clips.find((c) => c.id === selectedClipId) ?? null;
 
   return (
@@ -2977,6 +3226,8 @@ export default function App() {
               selectedClip={selectedClip}
               playheadTime={playheadTime}
               fps={composition.fps}
+              compositionWidth={composition.width}
+              compositionHeight={composition.height}
               activeTab={leftTab}
               onChangeTab={setLeftTab}
               onImportFiles={handleImportFiles}
@@ -2987,7 +3238,10 @@ export default function App() {
                   ? { ...clip, textProps: { ...clip.textProps, ...patch } }
                   : clip, true);
               }}
-              onAddAssetToTimeline={(asset) => insertAssetToTimeline(asset)}
+              onAddAssetToTimeline={(asset) => {
+                setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
+                insertAssetToTimeline(asset);
+              }}
               onApplyEffectToSelected={(fxType) => {
                 const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
                 handleAddEffectToClips(targets, fxType);
@@ -3099,6 +3353,10 @@ export default function App() {
                 }))
               }
               onRunAiPrompt={handleRunAiPrompt}
+              onRunAiInpaint={handleRunAiInpaint}
+              onApplyPersonMatte={(clipId, personMatte) => updateClipById(clipId, (clip) => ({ ...clip, personMatte }), true)}
+              onApplyNativeOfxRender={handleApplyNativeOfxRender}
+              onAttachNativeOfxTransition={handleAttachNativeOfxTransition}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
@@ -3237,6 +3495,7 @@ export default function App() {
               onApplyEffectStack={handleApplyEffectStack}
               onUpdateMask={handleUpdateMaskCanvas}
               onOpenGraphEditor={() => setGraphEditorOpen(true)}
+              onOpen3DStudio={() => setThreeDStudioOpen(true)}
               onDeleteClip={handleDeleteClip}
               panelWidth={panelLayout.controls.w}
               onSwapDockPanels={undefined}
@@ -3290,7 +3549,6 @@ export default function App() {
                 onCreatePathClip={handleCreatePathClip}
                 onUpdateComposition={(patch) => setComposition((prev) => ({ ...prev, ...patch }))}
                 onQuickAddText={() => handleQuickAddLayer('text')}
-                onRecordSelectedPose={handleRecordSelectedPose}
               />
               </DockablePanelFrame>
             </>
@@ -3336,6 +3594,15 @@ export default function App() {
           onSplitClip={handleSplitClip}
           onRippleDeleteClip={handleRippleDeleteClip}
           onToggleTrackFlag={handleToggleTrackFlag}
+          onRenameTrack={(trackId, name) => {
+            const nextName = name.trim().slice(0, 80);
+            if (nextName) setTracks((previous) => previous.map((track) =>
+              track.id === trackId ? { ...track, name: nextName } : track
+            ));
+          }}
+          onResizeTrack={(trackId, height) => setTracks((previous) => previous.map((track) =>
+            track.id === trackId ? { ...track, height } : track
+          ))}
           onAddTrack={handleAddTrack}
           onDropAssetOnTrack={(assetId, trackId, time) => {
             const asset = assets.find((a) => a.id === assetId);
@@ -3346,6 +3613,8 @@ export default function App() {
           onDropPreset={(clipId, item) => handleApplyCatalogPreset(item, clipId)}
           onDropPresetToSelection={handleApplyCatalogPresetToClips}
           onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
+          onUpdateTransition={handleUpdateTimelineTransition}
+          onRemoveTransition={handleRemoveTimelineTransition}
           onMoveKeyframe={handleMoveKeyframe}
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}

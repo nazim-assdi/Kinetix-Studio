@@ -22,6 +22,7 @@ import {
   Diamond,
   ZoomIn,
   ZoomOut,
+  Zap,
 } from 'lucide-react';
 import {
   CompositionSettings,
@@ -36,6 +37,7 @@ import {
   ViewportOrbitState,
 } from '../types/editor';
 import { formatTimecode } from '../engine/timecode';
+import { getPersonMatteFrame } from '../engine/personMatteStore';
 import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
 import { applyMotionPresetToClip } from '../data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from '../engine/catalogVariants';
@@ -50,8 +52,11 @@ import {
 } from '../engine/math3d';
 import {
   MediaCache,
+  prepareOfxTimelineTransitionsForFrame,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
+import { createWebGpuRenderExecutor, type WebGpuRenderExecutor } from '../renderer/gpuRenderExecutor';
+import { renderTimelineFrameGpu } from '../renderer/gpuTimelineRenderer';
 
 function pointInProjectedQuad(
   x: number,
@@ -130,7 +135,6 @@ interface ProgramMonitorProps {
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
   onUpdateComposition?: (patch: Partial<CompositionSettings>) => void;
   onQuickAddText?: () => void;
-  onRecordSelectedPose?: (clipId: string) => void;
 }
 
 interface ViewportSlotProps {
@@ -153,6 +157,8 @@ interface ViewportSlotProps {
   renderScale: number;
   viewportOrbit: ViewportOrbitState;
   previewOverflow: number;
+  gpuPreviewEnabled: boolean;
+  onGpuPreviewStatus: (status: string) => void;
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
@@ -178,17 +184,62 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   renderScale,
   viewportOrbit,
   previewOverflow,
+  gpuPreviewEnabled,
+  onGpuPreviewStatus,
   onPointerDown,
   onPointerMove,
   onPointerUp,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const gpuExecutorRef = useRef<WebGpuRenderExecutor | null>(null);
+  const gpuInitializationStateRef = useRef<'idle' | 'pending' | 'ready' | 'unavailable'>('idle');
+  const gpuRenderTokenRef = useRef(0);
+  const ofxTransitionRenderTokenRef = useRef(0);
   const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
+
+  useEffect(() => {
+    if (angle !== 'active' || !gpuPreviewEnabled) {
+      gpuInitializationStateRef.current = 'idle';
+      gpuExecutorRef.current?.destroy();
+      gpuExecutorRef.current = null;
+      return;
+    }
+    gpuInitializationStateRef.current = 'pending';
+    let cancelled = false;
+    onGpuPreviewStatus('Requesting WebGPU device…');
+    void createWebGpuRenderExecutor()
+      .then((executor) => {
+        if (cancelled) {
+          executor?.destroy();
+          return;
+        }
+        gpuExecutorRef.current = executor;
+        gpuInitializationStateRef.current = executor ? 'ready' : 'unavailable';
+        onGpuPreviewStatus(executor
+          ? 'WebGPU ready · multi-layer timeline compositor'
+          : 'WebGPU unavailable · Canvas2D compatibility renderer');
+        onMediaLoaded();
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          gpuExecutorRef.current = null;
+          gpuInitializationStateRef.current = 'unavailable';
+          onGpuPreviewStatus('WebGPU unavailable · Canvas2D fallback · ' + (error instanceof Error ? error.message : String(error)));
+          onMediaLoaded();
+        }
+      });
+    return () => {
+      cancelled = true;
+      gpuRenderTokenRef.current += 1;
+      gpuExecutorRef.current?.destroy();
+      gpuExecutorRef.current = null;
+    };
+  }, [angle, gpuPreviewEnabled, onGpuPreviewStatus, onMediaLoaded]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderCompositionFrame({
+    const renderFrameNow = () => renderCompositionFrame({
       canvas,
       composition,
       tracks,
@@ -209,8 +260,101 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       viewportOrbit,
       previewOverflow: angle === 'active' ? previewOverflow : 0,
     });
+
+    const renderCanvas2D = () => {
+      ofxTransitionRenderTokenRef.current += 1;
+      const token = ofxTransitionRenderTokenRef.current;
+      const hasActiveOfxTransition = angle === 'active' && clips.some((clip) => {
+        const transition = clip.transitionIn;
+        if (!transition || transition.style !== 'ofx') return false;
+        const halfDuration = transition.duration / 2;
+        return playheadTime >= clip.start - halfDuration && playheadTime <= clip.start + halfDuration;
+      });
+      if (!hasActiveOfxTransition) {
+        renderFrameNow();
+        return;
+      }
+      void prepareOfxTimelineTransitionsForFrame(mediaCache, composition, clips, playheadTime)
+        .then(() => {
+          if (token === ofxTransitionRenderTokenRef.current) renderFrameNow();
+        })
+        .catch((error) => {
+          if (token !== ofxTransitionRenderTokenRef.current) return;
+          onGpuPreviewStatus('Native OFX transition failed · built-in dissolve fallback: ' +
+            (error instanceof Error ? error.message : String(error)));
+          renderFrameNow();
+        });
+    };
+
+    gpuRenderTokenRef.current += 1;
+    const token = gpuRenderTokenRef.current;
+    if (angle === 'active' && gpuPreviewEnabled) {
+      const unsupportedOverlay = !isPlaying && (
+        Boolean(selectedClipId) ||
+        showSafeMargins ||
+        showTransparencyGrid ||
+        showWireframes ||
+        penDraftPoints.length > 0 ||
+        tool !== 'select'
+      );
+      if (unsupportedOverlay) {
+        onGpuPreviewStatus('Editing guides and selection handles use the Canvas2D overlay path.');
+        renderCanvas2D();
+        return;
+      }
+
+      const executor = gpuExecutorRef.current;
+      if (!executor) {
+        onGpuPreviewStatus(gpuInitializationStateRef.current === 'unavailable'
+          ? 'WebGPU unavailable · Canvas2D compatibility renderer'
+          : 'Preparing WebGPU device · Canvas2D fallback');
+        renderCanvas2D();
+        return;
+      }
+
+      onGpuPreviewStatus(isPlaying
+        ? 'WebGPU · rendering timeline playback…'
+        : 'WebGPU · compiling multi-track composition…');
+      void renderTimelineFrameGpu({
+        executor,
+        composition,
+        tracks,
+        clips,
+        playheadTime,
+        mediaCache,
+        isPlaying,
+        renderScale,
+        previewOverflow,
+      }).then((frame) => {
+        if (token !== gpuRenderTokenRef.current) return;
+        canvas.width = frame.width;
+        canvas.height = frame.height;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('The Program Monitor could not display the GPU frame.');
+        context.putImageData(frame.image, 0, 0);
+        onGpuPreviewStatus(
+          'WebGPU active · ' + frame.layerCount + ' layers · ' + frame.passCount +
+          ' passes · RGBA16F working · SDR RGBA8 output'
+        );
+      }).catch((error) => {
+        if (token !== gpuRenderTokenRef.current) return;
+        const message = error instanceof Error ? error.message : String(error);
+        if (/device.*(lost|unavailable|destroyed)|GPU device/i.test(message)) {
+          executor.destroy();
+          if (gpuExecutorRef.current === executor) gpuExecutorRef.current = null;
+          gpuInitializationStateRef.current = 'unavailable';
+        }
+        onGpuPreviewStatus('GPU timeline fallback · ' + message);
+        renderCanvas2D();
+      });
+      return;
+    }
+
+    renderCanvas2D();
   }, [
     angle,
+    gpuPreviewEnabled,
+    onGpuPreviewStatus,
     composition,
     tracks,
     clips,
@@ -276,7 +420,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onCreatePathClip,
   onUpdateComposition,
   onQuickAddText,
-  onRecordSelectedPose,
 }) => {
   const [viewportZooms, setViewportZooms] = useState<Record<ViewportCameraAngle, number>>({
     active: 100, top: 100, front: 100, right: 100, orbit: 100,
@@ -294,11 +437,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }));
   };
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
+  const [gpuPreviewEnabled, setGpuPreviewEnabled] = useState(true);
+  const [gpuPreviewStatus, setGpuPreviewStatus] = useState('');
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
-  const [showOutsideFrame, setShowOutsideFrame] = useState(true);
-  const previewOverflow = showOutsideFrame
-    ? Math.round(Math.min(240, Math.max(80, composition.width * 0.1)))
-    : 0;
+  const previewOverflow = Math.round(Math.min(240, Math.max(80, composition.width * 0.1)));
   const previewRenderScale = previewQuality === 'draft' ? 0.5
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
@@ -327,6 +469,73 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [showWireframes, setShowWireframes] = useState(false);
   const [penDraftPoints, setPenDraftPoints] = useState<PathPoint[]>([]);
   const [renderTick, setRenderTick] = useState(0);
+  const handleMediaLoaded = React.useCallback(() => setRenderTick((value) => value + 1), []);
+  const matteRequestsRef = useRef(new Set<string>());
+  const matteMountedRef = useRef(true);
+
+  useEffect(() => {
+    matteMountedRef.current = true;
+    return () => { matteMountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    const activeMatteClips = clips.filter((clip) =>
+      clip.kind === 'video' &&
+      clip.personMatte &&
+      clip.personMatte.frameCount > 0 &&
+      playheadTime >= clip.start &&
+      playheadTime < clip.start + clip.duration
+    );
+    for (const clip of activeMatteClips) {
+      const matte = clip.personMatte!;
+      const localTime = Math.max(0, playheadTime - clip.start);
+      const currentIndex = Math.max(0, Math.min(matte.frameCount - 1, Math.floor(localTime * matte.fps)));
+      const requested = new Set([
+        currentIndex,
+        Math.max(0, currentIndex - 1),
+        Math.min(matte.frameCount - 1, currentIndex + 1),
+      ]);
+      const matteRevision = matte.revision ?? 0;
+      const previousRevision = mediaCache.personMatteRevisions.get(clip.id);
+      if (previousRevision !== matteRevision) {
+        mediaCache.personMatteFrames.set(clip.id, new Map());
+        mediaCache.personMatteRevisions.set(clip.id, matteRevision);
+      }
+      let clipCache = mediaCache.personMatteFrames.get(clip.id);
+      if (!clipCache) {
+        clipCache = new Map();
+        mediaCache.personMatteFrames.set(clip.id, clipCache);
+      }
+      for (const frameIndex of requested) {
+        if (clipCache.has(frameIndex)) continue;
+        const requestKey = clip.id + ':' + matteRevision + ':' + frameIndex;
+        if (matteRequestsRef.current.has(requestKey)) continue;
+        matteRequestsRef.current.add(requestKey);
+        void getPersonMatteFrame(matte.id, frameIndex)
+          .then((frame) => {
+            if (!matteMountedRef.current || !frame) return;
+            let cache = mediaCache.personMatteFrames.get(clip.id);
+            if (!cache) {
+              cache = new Map();
+              mediaCache.personMatteFrames.set(clip.id, cache);
+            }
+            cache.set(frameIndex, frame);
+            while (cache.size > 24) {
+              const oldest = cache.keys().next().value;
+              if (oldest === undefined) break;
+              cache.delete(oldest);
+            }
+            setRenderTick((value) => value + 1);
+          })
+          .catch((error) => {
+            console.warn('Could not load the saved person matte frame:', error);
+          })
+          .finally(() => {
+            matteRequestsRef.current.delete(requestKey);
+          });
+      }
+    }
+  }, [clips, playheadTime, mediaCache]);
 
   const previewClips = React.useMemo(() => {
     if (!previewPreset || !selectedClipId) return clips;
@@ -1250,13 +1459,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <option value="100">100%</option><option value="125">125%</option><option value="150">150%</option>
             <option value="200">200%</option><option value="250">250%</option>
           </select>
-          <button type="button" onClick={() => setShowOutsideFrame((value) => !value)} aria-pressed={showOutsideFrame} title="Toggle editable workspace outside the sequence frame" className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${showOutsideFrame ? 'border-[#3B82F6]/60 bg-[#1B2A40] text-[#BFDBFE]' : 'border-[#343A46] bg-[#111215] text-[#9BA1AD] hover:text-white'}`}>
-            {showOutsideFrame ? <Minimize2 className="h-3 w-3" /> : <Expand className="h-3 w-3" />}
-            <span className="hidden 2xl:inline">Outside Frame</span>
-          </button>
-          <button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
-          <button type="button" onClick={() => selectedClipId && onRecordSelectedPose?.(selectedClipId)} disabled={!selectedClipId || !onRecordSelectedPose} title="Record transform keyframes at the current playhead" className="flex items-center gap-1 rounded-md border border-[#654B22] bg-[#2B2114] px-2 py-1 text-[10px] font-semibold text-[#FDE68A] hover:bg-[#423019] disabled:opacity-40"><Diamond className="h-3 w-3" /><span className="hidden 2xl:inline">Record Pose</span></button>
-          <select
+<button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
+<select
             aria-label="Preview Render Quality"
             title="Adaptive preview resolution balances playback speed and image detail"
             value={previewQuality}
@@ -1269,6 +1473,26 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <option value="high">High · 1×</option>
             <option value="ultra">Ultra · up to 1.25×</option>
           </select>
+
+          <button
+            type="button"
+            onClick={() => {
+              setGpuPreviewEnabled((enabled) => !enabled);
+              setGpuPreviewStatus(gpuPreviewEnabled ? 'GPU preview disabled · Canvas2D active' : 'Requesting WebGPU device…');
+            }}
+            title="WebGPU timeline compositor for preview and playback; unsupported layer effects safely use the CPU compatibility renderer"
+            aria-label="Toggle GPU Preview"
+            aria-pressed={gpuPreviewEnabled}
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${gpuPreviewEnabled ? 'border-[#326B59] bg-[#172B25] text-[#9FE2C7]' : 'border-[#2B303A] bg-[#111215] text-[#9BA1AD] hover:text-white'}`}
+          >
+            <Zap className="h-3 w-3" />
+            GPU
+          </button>
+          {gpuPreviewEnabled && gpuPreviewStatus && (
+            <span className="hidden 2xl:inline max-w-[180px] truncate text-[9px] text-[#91A2B8]" title={gpuPreviewStatus}>
+              {gpuPreviewStatus}
+            </span>
+          )}
 
           <button type="button" onClick={() => adjustZoom(-1)} title="Zoom Out" aria-label="Zoom Out" className="p-1 rounded text-[#9BA1AD] hover:text-white hover:bg-[#232730]">−</button>
           <button type="button" onClick={() => adjustZoom(1)} title="Zoom In" aria-label="Zoom In" className="p-1 rounded text-[#9BA1AD] hover:text-white hover:bg-[#232730]">+</button>
@@ -1379,7 +1603,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       )}
 
       {/* Viewport Grid (1 / 2H / 2V / 4 Quad) */}
-      <div className="flex-1 min-h-0 p-3 overflow-hidden bg-[#0D0E11] flex items-center justify-center">
+      <div className="flex-1 min-h-0 p-0 overflow-hidden bg-[#0D0E11] flex items-center justify-center">
         <div
           data-testid="viewport-grid"
           data-layout={viewLayout}
@@ -1455,11 +1679,13 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 isPlaying={isPlaying}
                 mediaCache={mediaCache}
                 renderTick={renderTick}
-                onMediaLoaded={() => setRenderTick((v) => v + 1)}
+                onMediaLoaded={handleMediaLoaded}
                 zoomLevel={viewportZooms[angle]}
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
                 previewOverflow={angle === 'active' ? previewOverflow : 0}
+                gpuPreviewEnabled={gpuPreviewEnabled}
+                onGpuPreviewStatus={setGpuPreviewStatus}
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}

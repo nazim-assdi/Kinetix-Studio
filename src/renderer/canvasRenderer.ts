@@ -38,11 +38,25 @@ import {
   resolveActiveColorGrade,
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
+import type { MatteFrame } from '../engine/personSegmentation';
+import { getPersonMatteFrame } from '../engine/personMatteStore';
+
+export interface CachedOfxTransitionFrame {
+  frameIndex: number;
+  signature: string;
+  canvas: HTMLCanvasElement;
+}
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
+  /** Small in-memory window around the playhead; full sequences remain in IndexedDB. */
+  personMatteFrames: Map<string, Map<number, MatteFrame>>;
+  /** Sequence revision associated with each clip's cached matte-frame window. */
+  personMatteRevisions: Map<string, number>;
+  /** Latest full-composition RGBA8 output for an editable native OFX timeline transition. */
+  ofxTransitionFrames: Map<string, CachedOfxTransitionFrame>;
 }
 
 export function createMediaCache(): MediaCache {
@@ -50,6 +64,9 @@ export function createMediaCache(): MediaCache {
     images: new Map(),
     videos: new Map(),
     scratch: new Map(),
+    personMatteFrames: new Map(),
+    personMatteRevisions: new Map(),
+    ofxTransitionFrames: new Map(),
   };
 }
 
@@ -353,6 +370,60 @@ function drawFittedMedia(
     : { width: frameWidth, height: frameHeight };
 }
 
+
+function applyPersonMatteToLayer(
+  cache: MediaCache,
+  layerTexture: HTMLCanvasElement,
+  clip: TimelineClip,
+  frame: MatteFrame,
+  width: number,
+  height: number,
+  fitMode: 'contain' | 'cover' | 'stretch',
+  fitPositionX = 50,
+  fitPositionY = 50
+): void {
+  if (!clip.personMatte || frame.alpha.length !== frame.width * frame.height) return;
+  const rawMask = getScratchCanvas(cache, 'person-matte-raw-' + clip.id, frame.width, frame.height);
+  const rawContext = rawMask.getContext('2d', { willReadFrequently: true });
+  if (!rawContext) return;
+  const pixels = rawContext.createImageData(frame.width, frame.height);
+  for (let index = 0; index < frame.alpha.length; index++) {
+    const offset = index * 4;
+    pixels.data[offset] = 255;
+    pixels.data[offset + 1] = 255;
+    pixels.data[offset + 2] = 255;
+    pixels.data[offset + 3] = frame.alpha[index];
+  }
+  rawContext.putImageData(pixels, 0, 0);
+
+  const fittedMask = getScratchCanvas(cache, 'person-matte-fitted-' + clip.id, width, height);
+  const fittedContext = fittedMask.getContext('2d');
+  if (!fittedContext) return;
+  fittedContext.save();
+  fittedContext.translate(width / 2, height / 2);
+  drawFittedMedia(
+    fittedContext,
+    rawMask,
+    frame.width,
+    frame.height,
+    width,
+    height,
+    fitMode,
+    fitPositionX,
+    fitPositionY
+  );
+  fittedContext.restore();
+
+  const layerContext = layerTexture.getContext('2d');
+  if (!layerContext) return;
+  layerContext.save();
+  layerContext.setTransform(1, 0, 0, 1, 0, 0);
+  layerContext.globalCompositeOperation = 'destination-in';
+  layerContext.globalAlpha = 1;
+  layerContext.drawImage(fittedMask, 0, 0, width, height);
+  layerContext.restore();
+}
+
 function getOrLoadImage(
   cache: MediaCache,
   src: string,
@@ -510,6 +581,283 @@ export async function awaitMediaReadyForFrame(
       }
     })
   );
+  const activeMatteClips = clips.filter((clip) =>
+    clip.kind === 'video' &&
+    clip.personMatte &&
+    clip.personMatte.frameCount > 0 &&
+    playheadTime >= clip.start &&
+    playheadTime < clip.start + clip.duration
+  );
+  await Promise.all(activeMatteClips.map(async (clip) => {
+    const matte = clip.personMatte;
+    if (!matte) return;
+    const revision = matte.revision ?? 0;
+    if (cache.personMatteRevisions.get(clip.id) !== revision) {
+      cache.personMatteFrames.set(clip.id, new Map());
+      cache.personMatteRevisions.set(clip.id, revision);
+    }
+    let clipFrames = cache.personMatteFrames.get(clip.id);
+    if (!clipFrames) {
+      clipFrames = new Map();
+      cache.personMatteFrames.set(clip.id, clipFrames);
+    }
+    const localTime = Math.max(0, Math.min(matte.durationSeconds, playheadTime - clip.start));
+    const frameIndex = Math.max(0, Math.min(
+      matte.frameCount - 1,
+      Math.floor(localTime * matte.fps)
+    ));
+    if (clipFrames.has(frameIndex)) return;
+    const frame = await getPersonMatteFrame(matte.id, frameIndex);
+    if (!frame) {
+      throw new Error(
+        'The saved person matte frame ' + (frameIndex + 1) +
+        ' is missing for clip "' + clip.name + '". Regenerate the matte before export.'
+      );
+    }
+    clipFrames.set(frameIndex, frame);
+    while (clipFrames.size > 24) {
+      const oldest = clipFrames.keys().next().value;
+      if (oldest === undefined) break;
+      clipFrames.delete(oldest);
+    }
+  }));
+
+}
+
+function resolveTransitionSourceTime(
+  clip: TimelineClip,
+  timelineTime: number,
+  fps: number,
+  mediaDuration: number
+): number {
+  const localTimelineTime = timelineTime - clip.start;
+  let sourceLocalTime: number;
+  if (localTimelineTime < 0) {
+    const speed = getClipSpeedAtLocalTime(clip, 0);
+    sourceLocalTime = clip.reversed
+      ? clip.duration + Math.abs(localTimelineTime) * speed
+      : -Math.abs(localTimelineTime) * speed;
+  } else if (localTimelineTime > clip.duration) {
+    const speed = getClipSpeedAtLocalTime(clip, clip.duration);
+    const endLocalTime = getClipLocalTime(clip, clip.start + clip.duration);
+    sourceLocalTime = clip.reversed
+      ? Math.max(0, endLocalTime - (localTimelineTime - clip.duration) * speed)
+      : endLocalTime + (localTimelineTime - clip.duration) * speed;
+  } else {
+    sourceLocalTime = getClipLocalTime(clip, timelineTime);
+  }
+  const maximum = Math.max(0, mediaDuration - 1 / Math.max(1, fps));
+  return Math.max(0, Math.min(maximum, clip.sourceIn + sourceLocalTime));
+}
+
+interface PreparedTransitionMediaFrame {
+  source: CanvasImageSource;
+  restore: () => void;
+}
+
+async function getTransitionMediaFrame(
+  cache: MediaCache,
+  clip: TimelineClip,
+  timelineTime: number,
+  fps: number
+): Promise<PreparedTransitionMediaFrame> {
+  if (!clip.src) throw new Error('The OpenFX transition source clip has no media source.');
+  if (clip.kind === 'image') {
+    let image = cache.images.get(clip.src);
+    if (!image) {
+      image = new Image();
+      image.crossOrigin = 'anonymous';
+      image.src = clip.src;
+      cache.images.set(clip.src, image);
+    }
+    if (!image.complete) {
+      await new Promise<void>((resolve, reject) => {
+        const done = () => resolve();
+        const failed = () => reject(new Error('Could not decode an image used by an OpenFX transition.'));
+        image!.addEventListener('load', done, { once: true });
+        image!.addEventListener('error', failed, { once: true });
+        window.setTimeout(done, 3000);
+      });
+    }
+    if (!image.complete || image.naturalWidth < 1 || image.naturalHeight < 1) {
+      throw new Error('The image source for an OpenFX transition is not decoded.');
+    }
+    return { source: image, restore: () => undefined };
+  }
+
+  let video = cache.videos.get(clip.src);
+  if (!video) {
+    video = document.createElement('video');
+    video.src = clip.src;
+    video.muted = true;
+    video.playsInline = true;
+    video.crossOrigin = 'anonymous';
+    video.preload = 'auto';
+    cache.videos.set(clip.src, video);
+  }
+  if (video.readyState < 2) {
+    await new Promise<void>((resolve, reject) => {
+      const done = () => resolve();
+      const failed = () => reject(new Error('Could not decode a video frame for the OpenFX transition.'));
+      video!.addEventListener('loadeddata', done, { once: true });
+      video!.addEventListener('error', failed, { once: true });
+      window.setTimeout(done, 5000);
+    });
+  }
+  if (video.readyState < 2 || !Number.isFinite(video.duration)) {
+    throw new Error('The video source for this OpenFX transition is not ready for frame-accurate seeking.');
+  }
+  const wasPlaying = !video.paused;
+  const previousPlaybackRate = video.playbackRate;
+  if (wasPlaying) video.pause();
+  const restore = () => {
+    if (!wasPlaying) return;
+    video!.playbackRate = previousPlaybackRate;
+    void video!.play().catch(() => {});
+  };
+  try {
+    const target = resolveTransitionSourceTime(clip, timelineTime, fps, video.duration);
+    if (Math.abs(video.currentTime - target) > 0.0005) {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (error?: Error) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeout);
+          video!.removeEventListener('seeked', onSeeked);
+          video!.removeEventListener('error', onError);
+          if (error) reject(error);
+          else resolve();
+        };
+        const onSeeked = () => finish();
+        const onError = () => finish(new Error('The video decoder failed while seeking an OpenFX transition frame.'));
+        const timeout = window.setTimeout(() => finish(new Error('Timed out seeking a video frame for the OpenFX transition.')), 2500);
+        video!.addEventListener('seeked', onSeeked, { once: true });
+        video!.addEventListener('error', onError, { once: true });
+        video!.currentTime = target;
+      });
+    }
+    if (video.readyState < 2) throw new Error('The video decoder did not produce the requested OpenFX transition frame.');
+    return { source: video, restore };
+  } catch (error) {
+    restore();
+    throw error;
+  }
+}
+
+/**
+ * Decode and render the two real timeline media frames through the attached native
+ * OpenFX Transition plug-in. This is called by both Program Monitor preview and
+ * offline export before the synchronous canvas compositor draws the frame.
+ */
+export async function prepareOfxTimelineTransitionsForFrame(
+  cache: MediaCache,
+  composition: CompositionSettings,
+  clips: TimelineClip[],
+  playheadTime: number
+): Promise<void> {
+  const active = clips.filter((incoming) => {
+    const transition = incoming.transitionIn;
+    if (!transition || transition.style !== 'ofx' || !transition.ofxPluginId) return false;
+    const half = transition.duration / 2;
+    return playheadTime >= incoming.start - half && playheadTime <= incoming.start + half;
+  });
+  if (!active.length) return;
+
+  const bridge = window.kinetixDesktop?.renderOpenFxFrame;
+  if (!bridge) throw new Error('Native OpenFX transition rendering is unavailable in this desktop build.');
+  const width = Math.trunc(composition.width);
+  const height = Math.trunc(composition.height);
+  if (width < 1 || height < 1 || width > 4096 || height > 4096 || width * height > 16_777_216) {
+    throw new Error('The composition exceeds the native OpenFX RGBA8 transition frame limit.');
+  }
+  const frameIndex = Math.round(playheadTime * Math.max(1, composition.fps));
+
+  for (const incoming of active) {
+    const transition = incoming.transitionIn!;
+    const outgoing = findAdjacentOutgoingClip(clips, incoming, composition.fps);
+    if (!outgoing || !outgoing.src || !incoming.src) {
+      throw new Error('Both neighbouring media clips must remain connected for an OpenFX timeline transition.');
+    }
+    if (!['video', 'image'].includes(outgoing.kind) || !['video', 'image'].includes(incoming.kind)) {
+      throw new Error('Native OpenFX timeline transitions currently require two video or image clips.');
+    }
+    const progress = getTransitionProgress(transition, incoming.start, playheadTime);
+    const parameters = { ...(transition.ofxParameters ?? {}), Transition: progress };
+    const pixelFormat = transition.ofxPixelFormat ?? 'RGBA8';
+    const signature = JSON.stringify({
+      plugin: transition.ofxPluginId,
+      parameters,
+      pixelFormat,
+      duration: transition.duration,
+      outgoing: { src: outgoing.src, sourceIn: outgoing.sourceIn, reversed: outgoing.reversed },
+      incoming: { src: incoming.src, sourceIn: incoming.sourceIn, reversed: incoming.reversed },
+    });
+    const cached = cache.ofxTransitionFrames.get(transition.id);
+    if (cached?.frameIndex === frameIndex && cached.signature === signature) continue;
+
+    const makeInput = (source: CanvasImageSource, key: string): ArrayBuffer => {
+      const canvas = getScratchCanvas(cache, key, width, height);
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('Could not create the OFX transition source frame canvas.');
+      context.drawImage(source, 0, 0, width, height);
+      const pixels = context.getImageData(0, 0, width, height).data;
+      return pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
+    };
+    const sampleStep = 1 / Math.max(1, composition.fps);
+    const sampleTimes = [playheadTime - sampleStep, playheadTime, playheadTime + sampleStep];
+    const sourceFromFrames: Array<{ timeSeconds: number; rgba: ArrayBuffer }> = [];
+    const sourceToFrames: Array<{ timeSeconds: number; rgba: ArrayBuffer }> = [];
+    for (const sampleTime of sampleTimes) {
+      const [fromSource, toSource] = await Promise.all([
+        getTransitionMediaFrame(cache, outgoing, sampleTime, composition.fps),
+        getTransitionMediaFrame(cache, incoming, sampleTime, composition.fps),
+      ]);
+      try {
+        sourceFromFrames.push({
+          timeSeconds: sampleTime,
+          rgba: makeInput(fromSource.source, 'ofx-transition-source-from'),
+        });
+        sourceToFrames.push({
+          timeSeconds: sampleTime,
+          rgba: makeInput(toSource.source, 'ofx-transition-source-to'),
+        });
+      } finally {
+        fromSource.restore();
+        toSource.restore();
+      }
+    }
+    const result = await bridge({
+      identifier: transition.ofxPluginId!,
+      context: 'transition',
+      width,
+      height,
+      fps: composition.fps,
+      timeSeconds: playheadTime,
+      pixelAspect: 1,
+      pixelFormat,
+      inputs: [
+        { name: 'SourceFrom', frames: sourceFromFrames },
+        { name: 'SourceTo', frames: sourceToFrames },
+      ],
+      parameters,
+    });
+    if (result.context !== 'transition' || result.width !== width || result.height !== height ||
+        result.rgba.byteLength !== width * height * 4) {
+      throw new Error('The native OFX helper returned an invalid timeline transition frame.');
+    }
+    const outputCanvas = getScratchCanvas(cache, 'ofx-transition-output-' + transition.id, width, height);
+    const outputContext = outputCanvas.getContext('2d');
+    if (!outputContext) throw new Error('Could not prepare the native OpenFX transition output canvas.');
+    outputContext.putImageData(new ImageData(new Uint8ClampedArray(result.rgba), width, height), 0, 0);
+    cache.ofxTransitionFrames.set(transition.id, { frameIndex, signature, canvas: outputCanvas });
+  }
+
+  while (cache.ofxTransitionFrames.size > 12) {
+    const oldestId = cache.ofxTransitionFrames.keys().next().value;
+    if (!oldestId) break;
+    cache.ofxTransitionFrames.delete(oldestId);
+  }
 }
 
 function toCompositeOp(mode: BlendMode): GlobalCompositeOperation {
@@ -1703,6 +2051,14 @@ export interface RenderOptions {
   viewportOrbit?: ViewportOrbitState;
   /** Extra editable stage around the sequence frame, in composition pixels. Preview only. */
   previewOverflow?: number;
+  /** Rasterize only these clip IDs while preserving the full scene's camera/parent/matte context. */
+  renderOnlyClipIds?: string[];
+  /** Do not draw edit-point transitions; GPU timeline assembly resolves them as explicit passes. */
+  ignoreTransitions?: boolean;
+  /** Leave blend-mode evaluation to the downstream GPU compositor. */
+  ignoreClipBlendModes?: boolean;
+  /** Suppress the dashed sequence boundary when rasterizing isolated GPU layer textures. */
+  showSequenceBoundary?: boolean;
 }
 
 export interface BoundingBox {
@@ -2042,7 +2398,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderScale = 1,
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
+    renderOnlyClipIds,
+    ignoreTransitions = false,
+    ignoreClipBlendModes = false,
+    showSequenceBoundary = true,
   } = options;
+  const renderOnlyIds = renderOnlyClipIds ? new Set(renderOnlyClipIds) : null;
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
@@ -2133,7 +2494,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   }[] = [];
   for (const incoming of clips) {
     const transition = incoming.transitionIn;
-    if (!transition || !visibleTrackIds.has(incoming.trackId)) continue;
+    if (ignoreTransitions || !transition || !visibleTrackIds.has(incoming.trackId)) continue;
     const outgoing = findAdjacentOutgoingClip(clips, incoming, composition.fps);
     if (!outgoing) continue;
     const halfDuration = transition.duration / 2;
@@ -2846,6 +3207,28 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       applyFeatheredLayerMask(layerTexture, maskCanvas, evaluatedMask, width, height, maskTransform);
     }
 
+    if (clip.kind === 'video' && clip.personMatte && clip.personMatte.frameCount > 0) {
+      const localTimelineTime = Math.max(0, Math.min(clip.duration, playheadTime - clip.start));
+      const frameIndex = Math.max(0, Math.min(
+        clip.personMatte.frameCount - 1,
+        Math.floor(localTimelineTime * clip.personMatte.fps)
+      ));
+      const frame = mediaCache.personMatteFrames.get(clip.id)?.get(frameIndex);
+      if (frame) {
+        applyPersonMatteToLayer(
+          mediaCache,
+          layerTexture,
+          clip,
+          frame,
+          width,
+          height,
+          composition.fitMode ?? 'contain',
+          composition.fitPositionX ?? 50,
+          composition.fitPositionY ?? 50
+        );
+      }
+    }
+
     if (clip.is3D) {
       targetCtx.save();
       targetCtx.globalAlpha = Math.max(0, Math.min(1, world.opacity / 100)) * Math.max(0, Math.min(1, transitionAlpha));
@@ -3148,11 +3531,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const activeClips = clips.filter(
       (c) =>
         c.trackId === track.id &&
+        (!renderOnlyIds || renderOnlyIds.has(c.id)) &&
         c.kind !== 'camera' &&
         c.kind !== 'light' &&
         c.kind !== 'audio' &&
         !consumedMatteIds.has(c.id) &&
-        ((playheadTime >= c.start && playheadTime <= c.start + c.duration) || transitionClipIds.has(c.id))
+        ((playheadTime >= c.start && playheadTime <= c.start + c.duration) || transitionClipIds.has(c.id) || Boolean(renderOnlyIds?.has(c.id)))
     );
 
     // Sort 3D clips back-to-front within track if multiple 3D layers share track
@@ -3196,6 +3580,21 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const drawEditPointTransition = (pair: (typeof activeTransitions)[number]) => {
       const { outgoing, incoming, transition, progress } = pair;
       const p = Math.max(0, Math.min(1, progress));
+      if (transition.style === 'ofx') {
+        const frameIndex = Math.round(playheadTime * Math.max(1, composition.fps));
+        const rendered = mediaCache.ofxTransitionFrames.get(transition.id);
+        if (rendered?.frameIndex === frameIndex) {
+          ctx.save();
+          ctx.globalAlpha = 1;
+          ctx.drawImage(rendered.canvas, 0, 0, width, height);
+          ctx.restore();
+        } else {
+          // Keep the preview deterministic while an async native render is being prepared.
+          drawTransitionParticipant(outgoing, 1);
+          drawTransitionParticipant(incoming, p);
+        }
+        return;
+      }
       const direction = transition.direction;
       const strength = Math.max(0.5, Math.min(1.8, transition.intensity));
       if (transition.style === 'dip-black' || transition.style === 'dip-white') {
@@ -3315,7 +3714,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             }
 
             ctx.save();
-            ctx.globalCompositeOperation = toCompositeOp(clip.blendMode);
+            ctx.globalCompositeOperation = ignoreClipBlendModes ? 'source-over' : toCompositeOp(clip.blendMode);
             ctx.drawImage(layerBuf, 0, 0);
             ctx.restore();
             continue;
@@ -3323,7 +3722,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
 
-      const box = drawSingleClipToContext(ctx, clip, false);
+      const box = drawSingleClipToContext(ctx, clip, Boolean(ignoreClipBlendModes));
       if (box) selectedBox = box;
     }
   }
@@ -3436,7 +3835,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     ctx.restore();
   }
 
-  if (overflow > 0) {
+  if (overflow > 0 && showSequenceBoundary) {
     // Dashed sequence boundary distinguishes the export frame from the
     // surrounding editable workspace area.
     ctx.save();

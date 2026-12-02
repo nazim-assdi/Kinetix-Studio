@@ -10,16 +10,20 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/engine/engine.test.ts",
+    "test": "tsx --test src/engine/engine.test.ts src/engine/architecture.test.ts",
     "desktop:build": "node scripts/build-desktop.mjs",
     "desktop:dev": "npm run desktop:build && electron .",
-    "dist:win": "npm run prepare:bundle-qa-media && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-windows-icon.ps1 && npm run build && npm run desktop:build && electron-builder --win nsis --x64 --publish never",
+    "dist:win": "npm run build:ofx && npm run test:ofx && npm run prepare:bundle-qa-media && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-windows-icon.ps1 && npm run build && npm run desktop:build && electron-builder --win nsis --x64 --publish never",
     "test:ffmpeg": "node scripts/smoke-test-ffmpeg-pipes.mjs",
     "test:visual-qa": "tsx --test src/engine/effectVisualQA.test.ts",
-    "prepare:bundle-qa-media": "node scripts/prepare-bundled-qa-media.mjs"
+    "test:webgpu": "node scripts/smoke-test-webgpu.mjs",
+    "prepare:bundle-qa-media": "node scripts/prepare-bundled-qa-media.mjs",
+    "build:ofx": "cmake -S native/ofx-host -B native/ofx-host/build -A x64 -DCMAKE_BUILD_TYPE=Release && cmake --build native/ofx-host/build --config Release",
+    "test:ofx": "node scripts/smoke-test-ofx-host.mjs native/ofx-host/build/bin/kinetix-ofx-host.exe"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
+    "@mediapipe/tasks-vision": "1.2.3",
     "@tailwindcss/vite": "^4.3.3",
     "@vitejs/plugin-react": "^6.1.1",
     "dotenv": "^17.2.3",
@@ -85,6 +89,10 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "native/ofx-host/build/bin/kinetix-ofx-host.exe",
+        "to": "ofx/kinetix-ofx-host.exe"
       }
     ],
     "win": {

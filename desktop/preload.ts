@@ -13,10 +13,59 @@ type AlembicImportResult = {
 
 contextBridge.exposeInMainWorld('kinetixDesktop', {
   hasGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:has-gemini-key'),
+  getGeminiApiKey: (): Promise<string | null> => ipcRenderer.invoke('kinetix:get-gemini-key'),
   saveGeminiApiKey: (key: string): Promise<boolean> => ipcRenderer.invoke('kinetix:save-gemini-key', key),
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
   importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
+  renderOpenFxFrame: (args: {
+    identifier: string;
+    context?: 'filter' | 'transition';
+    width: number;
+    height: number;
+    fps: number;
+    timeSeconds: number;
+    pixelAspect?: number;
+        pixelFormat?: 'RGBA8' | 'RGBA16F' | 'RGBA32F';
+    rgba?: ArrayBuffer | Uint8Array;
+    inputs?: Array<{
+      name: string;
+      frames: Array<{ timeSeconds: number; rgba: ArrayBuffer | Uint8Array }>;
+    }>;
+    parameters?: Record<string, number | boolean>;
+  }): Promise<{ width: number; height: number; format: 'RGBA8'; pixelFormat: 'RGBA8' | 'RGBA16F' | 'RGBA32F'; context: 'filter' | 'transition'; rgba: ArrayBuffer }> =>
+    ipcRenderer.invoke('kinetix:render-ofx-frame', args),
+  scanOpenFxPlugins: (): Promise<{
+      cancelled: boolean;
+      host?: string;
+      helperReady?: boolean;
+      discoveryOnly?: boolean;
+      plugins: Array<{
+        identifier: string;
+        label: string;
+        vendor: string;
+        version: { major: number; minor: number; patch: number };
+        api: string;
+        apiVersion: number;
+        contexts: string[];
+        pixelFormats: string[];
+        pixelFormatsByContext?: Record<string, string[]>;
+        parameters: Array<{
+          name: string;
+          label: string;
+          type: string;
+          editable: boolean;
+          secret: boolean;
+          default?: number;
+          min?: number;
+          max?: number;
+          options?: string[];
+        }>;
+        trustedByUser: boolean;
+      }>;
+      warning: string;
+      diagnostics?: string;
+    }> => ipcRenderer.invoke('kinetix:scan-ofx-plugins'),
   startNativeRender: (options: {
     width: number; height: number; fps: number; duration: number; projectName: string;
     quality: 'compact' | 'balanced' | 'master' | 'fast';

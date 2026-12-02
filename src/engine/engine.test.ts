@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
 import { resolveGeminiApiKey } from './aiConfig';
+import { evaluateReusableMediaLicense } from './mediaLicensing';
+import { groupGeminiWordAnnotations } from './transcription';
 import { applyCubeLutToCanvas, parseCubeLut, sampleCubeLut } from './lut';
 import {
   applyHslSecondaryToPixels,
@@ -21,6 +23,7 @@ import {
   evaluateClipTransform,
   moveKeyframe,
   upsertKeyframe,
+  upsertAutoKeyframe,
   togglePropertyKeyframing,
   solveCubicBezier,
   getClipLocalTime,
@@ -105,6 +108,74 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   };
 }
 
+
+test('Gemini word annotations become measured readable subtitle cues', () => {
+  const cues = groupGeminiWordAnnotations([
+    { type: 'word_info', text: 'Hello', start_offset: '0.100s', end_offset: '0.350s', speaker: 'spk_1' },
+    { type: 'word_info', text: 'world.', start_offset: '0.400s', end_offset: '0.900s', speaker: 'spk_1' },
+    { type: 'text', text: 'not a timestamp annotation' },
+    { type: 'word_info', text: 'Next', start_offset: '2.000s', end_offset: '2.250s', speaker: 'spk_2' },
+    { type: 'word_info', text: 'sentence.', start_offset: '2.300s', end_offset: '2.800s', speaker: 'spk_2' },
+    { type: 'word_info', text: 'invalid', start_offset: 'NaN', end_offset: '3.000s' },
+  ], 'test_caption');
+  assert.equal(cues.length, 2);
+  assert.equal(cues[0].id, 'test_caption_0');
+  assert.equal(cues[0].start, 0.1);
+  assert.equal(cues[0].end, 0.9);
+  assert.equal(cues[0].text, 'Hello world.');
+  assert.equal(cues[0].speaker, 'spk_1');
+  assert.equal(cues[1].text, 'Next sentence.');
+  assert.equal(cues[1].speaker, 'spk_2');
+  assert.deepEqual(groupGeminiWordAnnotations([{ type: 'word_info', text: 'untimed' }]), []);
+});
+
+test('free media licence allow-list permits PD/CC BY/CC BY-SA/GFDL with attribution and rejects NC/ND/unknown licences', () => {
+  const publicDomain = evaluateReusableMediaLicense({ licenseName: 'Public domain', creator: '' });
+  assert.equal(publicDomain.allowed, true);
+  assert.equal(publicDomain.attributionRequired, false);
+
+  const cc0 = evaluateReusableMediaLicense({ licenseName: 'CC0 1.0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' });
+  assert.equal(cc0.allowed, true);
+
+  const ccBy = evaluateReusableMediaLicense({
+    licenseName: 'CC BY 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+    creator: 'Artist',
+  });
+  assert.equal(ccBy.allowed, true);
+  assert.equal(ccBy.attributionRequired, true);
+  assert.match(ccBy.attribution, /Artist/);
+
+  const ccBySa = evaluateReusableMediaLicense({
+    licenseName: 'CC BY-SA 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+    creator: 'Artist',
+  });
+  assert.equal(ccBySa.allowed, true);
+
+  const nonCommercial = evaluateReusableMediaLicense({
+    licenseName: 'CC BY-NC 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-nc/4.0/',
+    creator: 'Artist',
+  });
+  assert.equal(nonCommercial.allowed, false);
+
+  const noDerivatives = evaluateReusableMediaLicense({
+    licenseName: 'CC BY-ND 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by-nd/4.0/',
+    creator: 'Artist',
+  });
+  assert.equal(noDerivatives.allowed, false);
+
+  const unknown = evaluateReusableMediaLicense({ licenseName: 'All rights reserved', creator: 'Artist' });
+  assert.equal(unknown.allowed, false);
+
+  const missingCreator = evaluateReusableMediaLicense({
+    licenseName: 'CC BY 4.0',
+    licenseUrl: 'https://creativecommons.org/licenses/by/4.0/',
+  });
+  assert.equal(missingCreator.allowed, false);
+});
 
 test('built-in effect templates use supported, unique and editable effect stacks', () => {
   assert.ok(BUILT_IN_EFFECT_TEMPLATES.length >= 6);
@@ -400,6 +471,36 @@ test('togglePropertyKeyframing seeds and freezes keyframes cleanly', () => {
   assert.equal(clip.transform.x, 180);
 });
 
+test('auto-keyframing preserves the base value and interpolates monitor edits', () => {
+  const original = makeClip({
+    transform: { x: 20, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  let clip = upsertAutoKeyframe(original, 'x', 2, 80);
+  assert.equal(clip.keyframes.x?.length, 2);
+  assert.equal(clip.keyframes.x?.[0].time, 0);
+  assert.equal(clip.keyframes.x?.[0].value, 20);
+  assert.equal(clip.keyframes.x?.[1].time, 2);
+  assert.equal(clip.keyframes.x?.[1].value, 80);
+  assert.equal(evaluateClipTransform(clip, clip.start + 1).x, 50);
+  clip = upsertAutoKeyframe(clip, 'x', 3, 110);
+  assert.equal(clip.keyframes.x?.length, 3);
+  assert.equal(evaluateClipTransform(clip, clip.start + 2.5).x, 95);
+});
+
+test('mask edits start auto-keyframing and keep the original mask as the baseline', () => {
+  const initialMask = {
+    enabled: true, shape: 'rect' as const, x: 10, y: 20,
+    width: 60, height: 50, feather: 4, inverted: false, opacity: 100,
+  };
+  const original = makeClip({ mask: initialMask });
+  const edited = updateMaskAtTime(original, { ...initialMask, x: 70 }, original.start + 2);
+  assert.equal(edited.keyframes.maskX?.length, 2);
+  assert.equal(edited.keyframes.maskX?.[0].value, 10);
+  assert.equal(edited.keyframes.maskX?.[1].value, 70);
+  assert.equal(evaluateClipMask(edited, original.start + 1)?.x, 40);
+  assert.equal(edited.mask?.x, 10);
+});
+
 test('adjacent-frame keyframes are preserved and shape dimensions can be animated', () => {
   const shape = makeClip({
     kind: 'shape',
@@ -474,7 +575,7 @@ test('mask geometry, feather and opacity can be keyframed, edited and evaluated 
   assert.equal(clip.mask?.width, 130, 'stopping mask keyframing freezes the evaluated value');
 });
 
-test('mask edits without an enabled stopwatch remain static', () => {
+test('mask edits automatically seed and animate numeric mask properties', () => {
   const clip = makeClip({
     mask: {
       enabled: true, shape: 'ellipse', x: 0, y: 0, width: 50, height: 50,
@@ -482,10 +583,16 @@ test('mask edits without an enabled stopwatch remain static', () => {
     },
   });
   const updated = updateMaskAtTime(clip, { ...clip.mask!, x: 35, width: 75 }, clip.start + 2);
-  assert.equal(updated.mask?.x, 35);
-  assert.equal(updated.mask?.width, 75);
-  assert.equal(updated.keyframes.maskX, undefined);
-  assert.equal(updated.keyframes.maskWidth, undefined);
+  assert.equal(updated.mask?.x, 0, 'the original mask remains the baseline value');
+  assert.equal(updated.mask?.width, 50, 'the original dimensions remain the baseline value');
+  assert.equal(updated.keyframes.maskX?.length, 2);
+  assert.equal(updated.keyframes.maskX?.[0].value, 0);
+  assert.equal(updated.keyframes.maskX?.[1].value, 35);
+  assert.equal(updated.keyframes.maskWidth?.length, 2);
+  assert.equal(updated.keyframes.maskWidth?.[0].value, 50);
+  assert.equal(updated.keyframes.maskWidth?.[1].value, 75);
+  assert.equal(evaluateClipMask(updated, clip.start + 1)?.x, 17.5);
+  assert.equal(evaluateClipMask(updated, clip.start + 1)?.width, 62.5);
 });
 
 test('changing mask shape does not create unrelated numeric keyframes', () => {
@@ -963,14 +1070,23 @@ test('parsePsdLayersFromBuffer extracts binary 8BPS PSD layers and parseIllustra
   assert.equal(aiLayers[0].defaultPath?.points.length, 3);
 });
 
-test('analyzeMotionTrack and applyTrackPointsToTargetClip generate tracking keyframes', () => {
+test('motion tracking never fabricates points without decoded video frames; measured points bake to overlay keyframes', () => {
   const source = makeClip({ start: 0, duration: 4 });
-  const points = analyzeMotionTrack(source, 50, -30, 30);
-  assert.ok(points.length >= 4);
+  const noDecodedVideo = analyzeMotionTrack(source, 50, -30, 30);
+  assert.equal(noDecodedVideo.length, 0, 'the legacy synchronous entry point must not synthesize camera drift');
+
+  const measuredPoints = [
+    { time: 0, x: 120, y: 90, confidence: 0.98 },
+    { time: 1, x: 145, y: 101, confidence: 0.91 },
+    { time: 2, x: 174, y: 116, confidence: 0.87 },
+    { time: 3, x: 201, y: 130, confidence: 0.89 },
+  ];
   const overlay = makeClip({ id: 'overlay_txt', kind: 'text', duration: 4 });
-  const tracked = applyTrackPointsToTargetClip(overlay, points);
-  assert.equal(tracked.keyframes.x?.length, points.length);
-  assert.equal(tracked.keyframes.y?.length, points.length);
+  const tracked = applyTrackPointsToTargetClip(overlay, measuredPoints);
+  assert.equal(tracked.keyframes.x?.length, measuredPoints.length);
+  assert.equal(tracked.keyframes.y?.length, measuredPoints.length);
+  assert.equal(tracked.keyframes.x?.[2].value, 174);
+  assert.equal(tracked.keyframes.y?.[3].value, 130);
 });
 
 test('AE expression engine evaluates wiggle, loopOut, math, and rejects unsafe syntax', () => {

@@ -14,6 +14,8 @@ import {
   Video,
   Sun,
   Crosshair,
+  ScanFace,
+  Puzzle,
   Box,
   PenTool,
   Package,
@@ -35,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CaptionCue,
   ColorWheelGrade,
   EffectType,
   FusionGraph,
@@ -52,12 +55,30 @@ import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { MEGA_CATALOG } from '../data/megaCatalog';
 import { DaVinciColorPanel } from './DaVinciColorPanel';
 import { MotionTrackerPanel } from './MotionTrackerPanel';
+import { PersonMattePanel } from './PersonMattePanel';
+import { OfxPluginsPanel } from './OfxPluginsPanel';
+import type { PersonMatteSequenceRef } from '../engine/personMatteStore';
 import { FairlightMixerPanel } from './FairlightMixerPanel';
 import { FusionNodesPanel } from './FusionNodesPanel';
-import { CaptionsPanel } from './CaptionsPanel';
+import { CaptionsPanel, type CaptionAudioSource } from './CaptionsPanel';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 
 export type { LeftDockTab } from '../types/editor';
+
+interface FreeAssetResult {
+  id: string;
+  name: string;
+  kind: 'image' | 'video';
+  mimeType: string;
+  thumbnail: string;
+  mediaUrl: string;
+  pageUrl: string;
+  license: string;
+  licenseUrl: string;
+  creator: string;
+  attributionRequired: boolean;
+  attribution: string;
+}
 
 interface ProjectBinPanelProps {
   assets: ProjectAsset[];
@@ -67,6 +88,8 @@ interface ProjectBinPanelProps {
   selectedClipIds?: string[];
   playheadTime: number;
   fps: number;
+  compositionWidth: number;
+  compositionHeight: number;
   activeTab: LeftDockTab;
   onChangeTab: (tab: LeftDockTab) => void;
   onImportFiles: (files: FileList) => void;
@@ -105,6 +128,22 @@ interface ProjectBinPanelProps {
     patch: Partial<NonNullable<TimelineClip['captionProps']>>
   ) => void;
   onRunAiPrompt: (prompt: string) => Promise<{ summary: string }>;
+  onRunAiInpaint: (clipId: string, prompt: string) => Promise<{ model: string }>;
+  onApplyPersonMatte: (clipId: string, matte: PersonMatteSequenceRef) => void;
+  onApplyNativeOfxRender: (clipId: string, rendered: {
+    identifier: string;
+    label: string;
+    width: number;
+    height: number;
+    rgba: ArrayBuffer;
+  }) => void | Promise<void>;
+  onAttachNativeOfxTransition: (clipId: string, transition: {
+    identifier: string;
+    label: string;
+    duration: number;
+    parameters: Record<string, number | boolean>;
+    pixelFormat: 'RGBA8' | 'RGBA16F' | 'RGBA32F';
+  }) => void;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
@@ -120,6 +159,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   selectedClipIds = [],
   playheadTime,
   fps,
+  compositionWidth,
+  compositionHeight,
   activeTab,
   onChangeTab,
   onImportFiles,
@@ -144,6 +185,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onCreateCaptionClip,
   onUpdateCaptions,
   onRunAiPrompt,
+  onRunAiInpaint,
+  onApplyPersonMatte,
+  onApplyNativeOfxRender,
+  onAttachNativeOfxTransition,
   onApplyMotionCreatorCurve,
   onUpdateFusionGraph,
   onAdd3DLayer,
@@ -153,6 +198,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [query, setQuery] = useState('');
   const [vendorFilter, setVendorFilter] = useState<'All' | PresetPackVendor>('All');
   const [categoryFilter, setCategoryFilter] = useState<'All' | PresetCategory>('All');
+  const [selectedTransitionId, setSelectedTransitionId] = useState('');
+  const [freeAssetType, setFreeAssetType] = useState<'image' | 'video'>('image');
+  const [freeAssetResults, setFreeAssetResults] = useState<FreeAssetResult[]>([]);
+  const [freeAssetLoading, setFreeAssetLoading] = useState(false);
+  const [freeAssetError, setFreeAssetError] = useState<string | null>(null);
   const [packLimit, setPackLimit] = useState(60);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
@@ -171,6 +221,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiStatus, setAiStatus] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [inpaintPrompt, setInpaintPrompt] = useState('Remove the masked object and reconstruct the background naturally.');
+  const [inpaintLoading, setInpaintLoading] = useState(false);
+  const [inpaintError, setInpaintError] = useState<string | null>(null);
+  const [inpaintStatus, setInpaintStatus] = useState<string | null>(null);
   const [curve, setCurve] = useState<[number, number, number, number]>([
     0.16, 1, 0.3, 1,
   ]);
@@ -225,6 +279,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const filteredAssets = assets.filter((a) => a.name.toLowerCase().includes(q));
   const filteredFonts = systemFonts.filter((font) => font.toLowerCase().includes(q));
   const selectedTextProps = selectedClip?.kind === 'text' ? selectedClip.textProps ?? null : null;
+  const selectedAssetUrl = selectedClip
+    ? selectedClip.src ?? assets.find((asset) => asset.id === selectedClip.assetId)?.src
+    : undefined;
+  const trackerSourceUrl = selectedClip?.kind === 'video' ? selectedAssetUrl : undefined;
+  const ofxSourceUrl = selectedClip?.kind === 'image' ? selectedAssetUrl : undefined;
   const filteredEffects = EFFECT_LIBRARY.filter(
     (e) =>
       e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q)
@@ -264,6 +323,142 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     );
     return filtered;
   }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode]);
+  const selectedTransition = filteredPacks.find((preset) => preset.id === selectedTransitionId);
+  const captionAudioSources = useMemo<CaptionAudioSource[]>(() => allClips
+    .filter((clip) => clip.kind === 'audio' && Boolean(clip.src))
+    .map((clip) => ({
+      id: clip.id,
+      name: clip.name,
+      src: clip.src!,
+      mimeType: undefined,
+      start: clip.start,
+      sourceIn: clip.sourceIn,
+      duration: clip.duration,
+      speed: clip.speed,
+    })), [allClips]);
+
+  const readGeminiApiKey = async () => {
+    if (window.kinetixDesktop?.getGeminiApiKey) {
+      const secureKey = await window.kinetixDesktop.getGeminiApiKey().catch(() => null);
+      if (secureKey) return secureKey;
+    }
+    try { return window.sessionStorage.getItem('kinetix_gemini_api_key') ?? ''; }
+    catch { return ''; }
+  };
+
+  const readAudioDuration = (blob: Blob): Promise<number> => new Promise((resolve, reject) => {
+    const audio = new Audio();
+    const url = URL.createObjectURL(blob);
+    const timeoutId = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Could not read the audio duration. Re-import the file as WAV or MP3 and retry.'));
+    }, 15000);
+    const cleanup = () => {
+      window.clearTimeout(timeoutId);
+      audio.removeEventListener('loadedmetadata', onLoaded);
+      audio.removeEventListener('error', onError);
+      audio.removeAttribute('src');
+      URL.revokeObjectURL(url);
+    };
+    const onLoaded = () => {
+      const duration = audio.duration;
+      cleanup();
+      if (Number.isFinite(duration) && duration > 0) resolve(duration);
+      else reject(new Error('The selected audio file has no readable duration.'));
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('The selected audio file could not be decoded for duration checking.'));
+    };
+    audio.preload = 'metadata';
+    audio.addEventListener('loadedmetadata', onLoaded, { once: true });
+    audio.addEventListener('error', onError, { once: true });
+    audio.src = url;
+  });
+
+  const handleTranscribeAudio = async (source: CaptionAudioSource, language: string) => {
+    const mediaResponse = await fetch(source.src);
+    if (!mediaResponse.ok) throw new Error('Could not read the selected audio clip. Re-import the file and try again.');
+    const blob = await mediaResponse.blob();
+    if (!blob.size) throw new Error('The selected audio clip is empty.');
+    if (blob.size > 13 * 1024 * 1024) throw new Error('Audio must be 13 MB or smaller for one transcription request.');
+    const audioDuration = await readAudioDuration(blob);
+    if (audioDuration > 30 * 60) throw new Error('Gemini word-level transcription supports up to 30 minutes per request. Split this recording into shorter audio files and retry.');
+    const mimeType = (blob.type || source.mimeType || '').toLowerCase().split(';')[0];
+    if (!mimeType.startsWith('audio/')) throw new Error('Choose an audio track. Video clips must first have their audio extracted to an audio track.');
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
+    }
+    const audioBase64 = btoa(binary);
+    let accessKey = '';
+    try { accessKey = window.sessionStorage.getItem('kinetix_ai_access_key') ?? ''; } catch { /* session only */ }
+    const geminiApiKey = await readGeminiApiKey();
+    const send = (key: string) => fetch('/api/transcribe', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(key ? { 'X-Kinetix-Access-Key': key } : {}),
+        ...(geminiApiKey ? { 'X-Kinetix-Gemini-Key': geminiApiKey } : {}),
+      },
+      body: JSON.stringify({ audioBase64, mimeType, language }),
+    });
+    let response = await send(accessKey);
+    if (response.status === 401) {
+      const entered = window.prompt('This Kinetix server requires an AI access key. Enter the key provided by the server owner:');
+      if (!entered?.trim()) throw new Error('The server access key is required.');
+      accessKey = entered.trim();
+      try { window.sessionStorage.setItem('kinetix_ai_access_key', accessKey); } catch { /* current request still works */ }
+      response = await send(accessKey);
+    }
+    const data = await response.json() as { cues?: CaptionCue[]; model?: string; error?: string; code?: string };
+    if (!response.ok) {
+      if (data.code === 'AI_NOT_CONFIGURED') throw new Error('Add your Gemini API key in the AI tab before transcribing.');
+      throw new Error(data.error || 'Audio transcription failed.');
+    }
+    if (!Array.isArray(data.cues) || data.cues.length === 0) throw new Error('The transcription service did not return timed captions.');
+    return { cues: data.cues, model: data.model || 'Gemini 3.5 Transcribe' };
+  };
+
+  const searchFreeAssets = async () => {
+    const searchTerm = query.trim();
+    if (searchTerm.length < 2 || freeAssetLoading) return;
+    setFreeAssetLoading(true);
+    setFreeAssetError(null);
+    try {
+      const url = new URL('/api/free-assets', window.location.origin);
+      url.searchParams.set('q', searchTerm);
+      url.searchParams.set('type', freeAssetType);
+      const response = await fetch(url);
+      const data = await response.json() as { results?: FreeAssetResult[]; error?: string };
+      if (!response.ok) throw new Error(data.error || 'Free media search failed.');
+      setFreeAssetResults(Array.isArray(data.results) ? data.results : []);
+    } catch (error) {
+      setFreeAssetError(error instanceof Error ? error.message : 'Free media search failed.');
+      setFreeAssetResults([]);
+    } finally {
+      setFreeAssetLoading(false);
+    }
+  };
+
+  const addFreeAsset = (result: FreeAssetResult) => {
+    const asset: ProjectAsset = {
+      id: 'commons_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
+      name: result.name,
+      kind: result.kind,
+      src: result.mediaUrl,
+      duration: result.kind === 'video' ? 10 : 5,
+      thumbnail: result.thumbnail,
+      sourceProvider: 'Wikimedia Commons',
+      sourceLicense: result.license,
+      sourceLicenseUrl: result.licenseUrl,
+      sourceCreator: result.creator,
+      attribution: result.attribution,
+      attributionRequired: result.attributionRequired,
+    };
+    onAddAssetToTimeline(asset);
+  };
 
   const saveAiApiKey = async () => {
     const key = aiApiKey.trim();
@@ -295,6 +490,21 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       setAiError(null);
     } catch (error) {
       setAiError(error instanceof Error ? error.message : 'Could not remove the saved Gemini API key.');
+    }
+  };
+
+  const handleInpaintSubmit = async () => {
+    if (!selectedClip || selectedClip.kind !== 'image' || !selectedClip.mask?.enabled || inpaintLoading) return;
+    setInpaintLoading(true);
+    setInpaintError(null);
+    setInpaintStatus(null);
+    try {
+      const result = await onRunAiInpaint(selectedClip.id, inpaintPrompt.trim());
+      setInpaintStatus('Still image updated · ' + result.model);
+    } catch (error) {
+      setInpaintError(error instanceof Error ? error.message : 'AI object removal failed.');
+    } finally {
+      setInpaintLoading(false);
     }
   };
 
@@ -355,10 +565,13 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     { id: 'packs', label: 'Library', icon: <Package className="w-3 h-3" /> },
     { id: 'sfx', label: 'SFX', icon: <Volume2 className="w-3 h-3" /> },
     { id: 'transitions', label: 'Trans.', icon: <ArrowLeftRight className="w-3 h-3" /> },
+    { id: 'free-assets', label: 'Free Media', icon: <ImageIcon className="w-3 h-3" /> },
     { id: 'color', label: 'Color', icon: <Palette className="w-3 h-3" /> },
     { id: 'audio', label: 'Audio', icon: <Sliders className="w-3 h-3" /> },
     { id: 'fusion', label: 'Fusion', icon: <GitMerge className="w-3 h-3" /> },
     { id: 'tracker', label: 'Tracker', icon: <Crosshair className="w-3 h-3" /> },
+    { id: 'matte', label: 'AI Matte', icon: <ScanFace className="w-3 h-3" /> },
+    { id: 'ofx', label: 'OFX', icon: <Puzzle className="w-3 h-3" /> },
     { id: 'captions', label: 'Captions', icon: <Captions className="w-3 h-3" /> },
     { id: 'ai', label: 'AI', icon: <Wand2 className="w-3 h-3" /> },
   ];
@@ -578,6 +791,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     <div className="text-[10px] text-[#8D95A5] font-mono-tabular">
                       {asset.kind} · {asset.duration.toFixed(1)}s
                     </div>
+                    {asset.sourceLicense && (
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] leading-relaxed">
+                        <span className="text-[#8DDAC6]">{asset.sourceLicense}</span>
+                        {asset.attribution && <span className="text-[#9BA1AD]">{asset.attribution}</span>}
+                        {asset.sourceLicenseUrl && (
+                          <a href={asset.sourceLicenseUrl} target="_blank" rel="noreferrer"
+                            onClick={(event) => event.stopPropagation()}
+                            className="text-[#93C5FD] underline underline-offset-2">Licence details</a>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <button
@@ -717,50 +941,34 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         )}
 
         {activeTab === 'effects' && (
-          <div className="space-y-1.5">
-            {!selectedClip && (
-              <div className="p-2.5 rounded bg-[#14161A] border border-[#262B34] text-[11px] text-[#9BA1AD]">
-                Select any visual clip on the timeline to apply an effect.
-              </div>
-            )}
-            {filteredEffects.map((fx) => {
-              const disabled =
-                !selectedClip ||
-                selectedClip.kind === 'audio' ||
-                selectedClip.kind === 'camera' ||
-                selectedClip.kind === 'light';
-              const previewItem: MotionPresetItem = {
-                id: `core_${fx.type}`, name: fx.name, vendor: 'FX', category: 'Effects',
-                description: fx.description, accentColor: '#8B5CF6', effectType: fx.type,
-              };
-              return (
-                <button
-                  key={fx.type}
-                  type="button"
-                  disabled={disabled}
-                  draggable={!disabled}
-                  onDragStart={(event) => {
-                    event.dataTransfer.setData('application/x-kinetix-effect', fx.type);
-                    event.dataTransfer.effectAllowed = 'copy';
-                  }}
-                  onMouseEnter={() => onPreviewCatalogPreset(previewItem)}
-                  onMouseLeave={() => onPreviewCatalogPreset(null)}
-                  onClick={() => { onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
-                  className="w-full text-left p-2 rounded bg-[#14161A] hover:bg-[#21252E] border border-[#262B34] hover:border-[#8B5CF6]/50 disabled:opacity-45 disabled:pointer-events-none transition-colors flex items-start justify-between gap-2"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-[#E6E8EC]">{fx.name}</div>
-                    <div className="text-[11px] text-[#7E8594] truncate">{fx.category} · {fx.description}</div>
-                    
-                  </div>
-                  <Plus className="w-3.5 h-3.5 text-[#A78BFA] shrink-0 mt-0.5" />
-                </button>
-              );
-            })}
+          <div className="space-y-2">
+            <select
+              aria-label="Apply effect"
+              value=""
+              disabled={!selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light'}
+              onChange={(event) => {
+                const picked = filteredEffects.find((effect) => effect.type === event.target.value);
+                if (!picked) return;
+                onPreviewCatalogPreset(null);
+                onApplyEffectToSelected(picked.type);
+              }}
+              className="w-full rounded border border-[#323845] bg-[#11151B] px-2 py-2 text-[11px] text-[#E6E8EC] outline-none disabled:opacity-45">
+              <option value="">Choose effect ({filteredEffects.length})</option>
+              {[...new Set(filteredEffects.map((effect) => effect.category))].map((category) => (
+                <optgroup key={category} label={category}>
+                  {filteredEffects.filter((effect) => effect.category === category).map((effect) => (
+                    <option key={effect.type} value={effect.type}>{effect.name}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <p className="rounded border border-[#262B34] bg-[#14161A] px-2 py-1.5 text-[10px] text-[#8993A3]">
+              {selectedClip ? 'Choose an effect to apply it to the selected visual layer.' : 'Select a visual layer first. Effect categories are grouped in the dropdown.'}
+            </p>
           </div>
         )}
 
-        {(['packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
+        {(['packs', 'sfx'] as LeftDockTab[]).includes(activeTab) && (
           <div className="space-y-1.5">
             {filteredPacks.slice(0, packLimit).map((preset) => {
               const isFavorite = favoriteIds.includes(preset.id);
@@ -842,6 +1050,112 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           </div>
         )}
 
+        {activeTab === 'transitions' && (
+          <div className="space-y-2">
+            <select
+              aria-label="Choose transition"
+              value={selectedTransition && selectedTransition.id === selectedTransitionId ? selectedTransitionId : ''}
+              onChange={(event) => setSelectedTransitionId(event.target.value)}
+              className="w-full rounded border border-[#323845] bg-[#11151B] px-2 py-2 text-[11px] text-[#E6E8EC] outline-none">
+              <option value="">Choose transition ({filteredPacks.length})</option>
+              {[...new Set(filteredPacks.map((preset) => preset.vendor))].map((vendor) => (
+                <optgroup key={vendor} label={vendor}>
+                  {filteredPacks.filter((preset) => preset.vendor === vendor).map((preset) => (
+                    <option key={preset.id} value={preset.id}>{preset.name}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={!selectedTransition || (!selectedClip && selectedClipIds.length === 0)}
+                onClick={() => {
+                  if (!selectedTransition) return;
+                  onPreviewCatalogPreset(null);
+                  onApplyCatalogPreset(selectedTransition);
+                }}
+                className="flex-1 rounded bg-[#26364D] px-2.5 py-2 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-40">
+                Apply Transition
+              </button>
+              <button
+                type="button"
+                draggable={Boolean(selectedTransition)}
+                disabled={!selectedTransition}
+                onDragStart={(event) => {
+                  if (!selectedTransition) return;
+                  event.dataTransfer.setData('application/x-kinetix-preset', JSON.stringify(selectedTransition));
+                  event.dataTransfer.effectAllowed = 'copy';
+                }}
+                className="rounded border border-[#323845] bg-[#141A23] px-2.5 py-2 text-[10px] font-semibold text-[#AFC4E0] disabled:opacity-40">
+                Drag to Cut
+              </button>
+            </div>
+            <p className="rounded border border-[#262B34] bg-[#14161A] px-2 py-1.5 text-[10px] text-[#8993A3]">
+              {selectedTransition ? selectedTransition.description : 'Choose a transition, then apply it to selected clips or drag it to an edit point.'}
+            </p>
+          </div>
+        )}
+
+        {activeTab === 'free-assets' && (
+          <div className="space-y-2">
+            <div className="rounded border border-[#2B303A] bg-[#14161A] p-2.5 space-y-2">
+              <div className="grid grid-cols-[1fr_auto] gap-1.5">
+                <input
+                  type="search"
+                  aria-label="Search free licensed media"
+                  placeholder="Search free images or video..."
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') void searchFreeAssets(); }}
+                  className="min-w-0 rounded border border-[#303744] bg-[#11151B] px-2 py-1.5 text-[11px] text-[#E6E8EC] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => void searchFreeAssets()}
+                  disabled={query.trim().length < 2 || freeAssetLoading}
+                  className="flex items-center justify-center gap-1 rounded bg-[#26364D] px-2.5 py-1.5 text-[10px] font-semibold text-[#BFDBFE] disabled:opacity-40"
+                >
+                  {freeAssetLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Search className="h-3 w-3" />}
+                  Search
+                </button>
+              </div>
+              <select
+                aria-label="Free asset type"
+                value={freeAssetType}
+                onChange={(event) => setFreeAssetType(event.target.value as 'image' | 'video')}
+                className="w-full rounded border border-[#303744] bg-[#11151B] px-2 py-1.5 text-[11px] text-[#E6E8EC]"
+              >
+                <option value="image">Images</option>
+                <option value="video">Video clips</option>
+              </select>
+              <p className="text-[9px] leading-relaxed text-[#7F8B9C]">
+                Wikimedia Commons search. Results are filtered to Public Domain, CC0, Creative Commons BY/BY-SA or GFDL and include creator, licence and source links. Check the source page before commercial use.
+              </p>
+            </div>
+            {freeAssetError && (
+              <div className="rounded border border-[#6B3434] bg-[#29191B] p-2 text-[10px] text-[#F3B7B7]">{freeAssetError}</div>
+            )}
+            {freeAssetResults.map((asset) => (
+              <div key={asset.id} className="flex gap-2 rounded border border-[#2B303A] bg-[#14161A] p-2">
+                <img src={asset.thumbnail} alt="" loading="lazy" className="h-16 w-20 shrink-0 rounded object-cover bg-[#0B0D11]" />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="line-clamp-2 text-[10px] font-semibold text-[#E6E8EC]">{asset.name}</div>
+                  <div className="text-[9px] text-[#9BA1AD]">By {asset.creator}</div>
+                  <div className="text-[9px] font-semibold text-[#8DDAC6]">{asset.license}</div>
+                  <div className="flex items-center gap-2 text-[9px]">
+                    <a href={asset.pageUrl} target="_blank" rel="noreferrer" className="text-[#93C5FD] underline">Source & licence</a>
+                    <button type="button" onClick={() => addFreeAsset(asset)} className="ml-auto rounded bg-[#263B58] px-2 py-1 font-semibold text-[#DBEAFE] hover:bg-[#31527A]">Add to Project</button>
+                  </div>
+                </div>
+              </div>
+            ))}
+            {!freeAssetLoading && freeAssetResults.length === 0 && !freeAssetError && (
+              <p className="py-5 text-center text-[10px] text-[#7E899A]">Search to find licence-filtered media from Wikimedia Commons.</p>
+            )}
+          </div>
+        )}
+
         {activeTab === 'color' && (
           <DaVinciColorPanel
             selectedClip={selectedClip}
@@ -888,9 +1202,31 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <MotionTrackerPanel
             selectedClip={selectedClip}
             allClips={allClips}
+            sourceUrl={trackerSourceUrl}
             fps={fps}
+            compositionWidth={compositionWidth}
+            compositionHeight={compositionHeight}
             onUpdateTrackData={onUpdateTrackData}
             onApplyTrackToLayer={onApplyTrackToLayer}
+          />
+        )}
+
+        {activeTab === 'matte' && (
+          <PersonMattePanel
+            selectedClip={selectedClip}
+            sourceUrl={trackerSourceUrl}
+            playheadTime={playheadTime}
+            fps={fps}
+            onApply={onApplyPersonMatte}
+          />
+        )}
+
+        {activeTab === 'ofx' && (
+          <OfxPluginsPanel
+            selectedClip={selectedClip}
+            sourceUrl={ofxSourceUrl}
+            onApplyToClip={onApplyNativeOfxRender}
+            onAttachTransitionToTimeline={onAttachNativeOfxTransition}
           />
         )}
 
@@ -899,8 +1235,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             allClips={allClips}
             selectedClip={selectedClip}
             playheadTime={playheadTime}
+            audioSources={captionAudioSources}
             onCreateCaptionClip={onCreateCaptionClip}
             onUpdateCaptions={onUpdateCaptions}
+            onTranscribeAudio={handleTranscribeAudio}
           />
         )}
 
@@ -963,6 +1301,37 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   ? 'Saved encrypted on this device. The key is hidden after saving and never added to project files.'
                   : 'Saved for this browser session only. The key is hidden after saving and never added to project files.'}
               </p>
+            </div>
+
+            <div className="rounded border border-[#2B303A] bg-[#14161A] p-2.5 space-y-2">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-[#F59E0B]" />
+                <span className="text-[11px] font-semibold text-[#E6E8EC]">Generative Object Removal · Still Image</span>
+              </div>
+              <p className="text-[9px] leading-relaxed text-[#8D95A5]">
+                Select an image layer and enable its mask. The white mask area is sent to Gemini image editing; this does not propagate across video frames.
+              </p>
+              <textarea
+                rows={2}
+                value={inpaintPrompt}
+                onChange={(event) => setInpaintPrompt(event.target.value)}
+                aria-label="Object removal instruction"
+                className="w-full resize-none rounded border border-[#303744] bg-[#11151B] px-2 py-1.5 text-[10px] text-[#E6E8EC]"
+              />
+              <button
+                type="button"
+                onClick={() => void handleInpaintSubmit()}
+                disabled={!selectedClip || selectedClip.kind !== 'image' || !selectedClip.mask?.enabled || inpaintLoading || !inpaintPrompt.trim()}
+                className="flex w-full items-center justify-center gap-1.5 rounded bg-[#6B4A23] px-2.5 py-2 text-[10px] font-semibold text-[#FFE2B8] hover:bg-[#865E2D] disabled:opacity-40"
+              >
+                {inpaintLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                {inpaintLoading ? 'Removing Object…' : 'Remove Masked Object'}
+              </button>
+              {inpaintError && <p className="text-[10px] leading-relaxed text-[#F3B7B7]">{inpaintError}</p>}
+              {inpaintStatus && <p className="text-[10px] text-[#82D8C5]">{inpaintStatus}</p>}
+              {!selectedClip || selectedClip.kind !== 'image' || !selectedClip.mask?.enabled ? (
+                <p className="text-[9px] text-[#7F8795]">Requires a selected still-image layer with an enabled mask.</p>
+              ) : null}
             </div>
 
             {/* AI Director Editing */}

@@ -4,10 +4,12 @@ import { timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { resolveGeminiApiKey } from './src/engine/aiConfig';
+import { evaluateReusableMediaLicense } from './src/engine/mediaLicensing';
+import { groupGeminiWordAnnotations } from './src/engine/transcription';
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '32kb' }));
+app.use(express.json({ limit: '24mb' }));
 
 const AI_RATE_WINDOW_MS = 60_000;
 const AI_RATE_MAX_REQUESTS = 12;
@@ -75,6 +77,276 @@ function getAiClient(apiKey: string): GoogleGenAI {
     },
   });
 }
+
+
+function stripMarkup(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+}
+
+function parseTimedCues(raw: string): Array<{ start: number; end: number; text: string }> {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const parsed = JSON.parse(cleaned) as unknown;
+  const root = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
+  const candidates = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(root.utterances)
+      ? root.utterances
+      : Array.isArray(root.cues)
+        ? root.cues
+        : Array.isArray(root.segments)
+          ? root.segments
+          : [];
+  return candidates.map((item) => {
+    const row = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+    const start = Number(row.start ?? row.startSeconds ?? row.start_time ?? row.startTime);
+    const end = Number(row.end ?? row.endSeconds ?? row.end_time ?? row.endTime);
+    const text = String(row.text ?? row.transcript ?? row.content ?? '').trim();
+    return { start, end, text };
+  }).filter((cue) => Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.start >= 0 && cue.end > cue.start && cue.text.length > 0)
+    .sort((a, b) => a.start - b.start)
+    .slice(0, 3000);
+}
+
+app.post('/api/transcribe', requireAiAccessKey, rateLimitAiRequests, async (req, res) => {
+  try {
+    const body = req.body as { audioBase64?: string; mimeType?: string; language?: string };
+    const encoded = typeof body.audioBase64 === 'string' ? body.audioBase64 : '';
+    const mimeType = typeof body.mimeType === 'string' ? body.mimeType : 'audio/wav';
+    if (!encoded || !/^audio\/(wav|x-wav|mpeg|mp3|mp4|m4a|aac|ogg|webm|flac|aiff|3gpp)$/i.test(mimeType)) {
+      res.status(400).json({ error: 'Choose a supported audio clip before transcribing.' });
+      return;
+    }
+    if (encoded.length > 18 * 1024 * 1024) {
+      res.status(413).json({ error: 'This audio file is too large. Use a shorter clip or export compressed audio under 13 MB.' });
+      return;
+    }
+    const audio = Buffer.from(encoded, 'base64');
+    if (audio.length < 256 || audio.length > 13 * 1024 * 1024) {
+      res.status(413).json({ error: 'Audio data is empty or exceeds the 13 MB transcription limit.' });
+      return;
+    }
+
+    const apiKey = resolveGeminiApiKey(process.env.GEMINI_API_KEY, req.header('x-kinetix-gemini-key'));
+    if (!apiKey) {
+      res.status(503).json({ code: 'AI_NOT_CONFIGURED', error: 'Save a Gemini API key in the AI panel or configure GEMINI_API_KEY on the server.' });
+      return;
+    }
+
+    const requestedLanguage = (body.language ?? 'auto').trim().slice(0, 48);
+    const generationConfig = {
+      transcription_config: {
+        ...(requestedLanguage === 'auto' ? { language_codes: [] } : { language_codes: [requestedLanguage] }),
+        mode: {
+          type: 'verbatim',
+          timestamp_granularities: ['word'],
+        },
+      },
+    };
+    const upstream = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'Api-Revision': '2026-05-20',
+      },
+      body: JSON.stringify({
+        model: 'models/gemini-3.5-transcribe',
+        input: [{
+          type: 'audio',
+          data: audio.toString('base64'),
+          mime_type: mimeType,
+        }],
+        generation_config: generationConfig,
+      }),
+      signal: AbortSignal.timeout(120000),
+    });
+
+    const payload = await upstream.json() as {
+      status?: string;
+      error?: { message?: string; code?: number; status?: string };
+      steps?: Array<{
+        content?: Array<{
+          annotations?: Array<{
+            type?: string;
+            text?: string;
+            speaker?: string;
+            start_offset?: string | number;
+            end_offset?: string | number;
+          }>;
+        }>;
+      }>;
+    };
+    if (!upstream.ok) {
+      const message = payload.error?.message ?? 'Gemini transcription request failed.';
+      console.error('Gemini transcription API error:', { status: upstream.status, code: payload.error?.code, message });
+      if (upstream.status === 401 || upstream.status === 403) {
+        res.status(502).json({ error: 'Gemini rejected the API key. Check the key in AI settings.' });
+        return;
+      }
+      if (upstream.status === 429) {
+        res.status(429).json({ error: 'Gemini rate limit reached. Wait briefly and try again.' });
+        return;
+      }
+      res.status(502).json({ error: 'Gemini transcription failed: ' + message.slice(0, 300) });
+      return;
+    }
+    if (payload.status && payload.status !== 'completed') {
+      res.status(502).json({ error: 'Gemini transcription did not complete successfully (' + payload.status + ').' });
+      return;
+    }
+
+    const annotations = (payload.steps ?? []).flatMap((step) =>
+      (step.content ?? []).flatMap((content) => content.annotations ?? [])
+    );
+    const cues = groupGeminiWordAnnotations(annotations, 'ai_caption_' + Date.now());
+
+    if (!cues.length) {
+      res.status(502).json({
+        error: 'Gemini returned no word-level timestamp annotations. No guessed timing was inserted; try another audio format or a shorter clip.',
+      });
+      return;
+    }
+
+    res.json({
+      cues,
+      model: 'gemini-3.5-transcribe',
+      language: requestedLanguage === 'auto' ? 'auto-detected' : requestedLanguage,
+      timing: 'official word_info annotations',
+    });
+  } catch (err) {
+    const error = err as { status?: number; message?: string; code?: string; name?: string };
+    console.error('Audio transcription failed:', { status: error.status, code: error.code, name: error.name, message: error.message });
+    if (error.name === 'TimeoutError') {
+      res.status(504).json({ error: 'Gemini transcription timed out. Try a shorter audio clip.' });
+      return;
+    }
+    res.status(502).json({ error: 'Transcription failed. Check your internet connection, Gemini API key and audio format.' });
+  }
+});
+app.get('/api/free-assets', rateLimitAiRequests, async (req, res) => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+    const mediaType = req.query.type === 'video' ? 'video' : 'image';
+    if (query.length < 2) {
+      res.json({ provider: 'Wikimedia Commons', results: [] });
+      return;
+    }
+    const apiUrl = new URL('https://commons.wikimedia.org/w/api.php');
+    apiUrl.search = new URLSearchParams({
+      action: 'query',
+      generator: 'search',
+      gsrsearch: query + (mediaType === 'video' ? ' filetype:video' : ' filetype:bitmap'),
+      gsrnamespace: '6',
+      gsrlimit: '30',
+      prop: 'imageinfo',
+      iiprop: 'url|extmetadata|mime',
+      iiurlwidth: '480',
+      format: 'json',
+      origin: '*',
+    }).toString();
+    const upstream = await fetch(apiUrl, {
+      headers: { 'User-Agent': 'KinetixStudio/1.0 (free-asset-search; https://github.com/nazim-assdi/Kinetix-Studio)' },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!upstream.ok) {
+      res.status(502).json({ error: 'Wikimedia Commons search returned HTTP ' + upstream.status + '.' });
+      return;
+    }
+    const payload = await upstream.json() as {
+      query?: { pages?: Record<string, { title?: string; imageinfo?: Array<{ url?: string; thumburl?: string; descriptionurl?: string; mime?: string; extmetadata?: Record<string, { value?: string }> }> }> };
+    };
+    const pages = Object.values(payload.query?.pages ?? {});
+    const results = pages.flatMap((page) => {
+      const info = page.imageinfo?.[0];
+      if (!info?.url || !info.descriptionurl) return [];
+      const mime = info.mime ?? '';
+      if (mediaType === 'video' ? !mime.startsWith('video/') : !mime.startsWith('image/')) return [];
+      const meta = info.extmetadata ?? {};
+      const reusable = evaluateReusableMediaLicense({
+        licenseName: stripMarkup(meta.LicenseShortName?.value),
+        licenseUrl: stripMarkup(meta.LicenseUrl?.value),
+        creator: stripMarkup(meta.Artist?.value),
+      });
+      if (!reusable.allowed) return [];
+      const title = (page.title ?? 'Untitled media').replace(/^File:/, '');
+      return [{
+        id: page.title ?? info.url,
+        name: title,
+        kind: mediaType,
+        mimeType: mime,
+        thumbnail: info.thumburl ?? info.url,
+        mediaUrl: info.url,
+        pageUrl: info.descriptionurl,
+        license: reusable.license,
+        licenseUrl: reusable.licenseUrl,
+        creator: reusable.creator,
+        attributionRequired: reusable.attributionRequired,
+        attribution: reusable.attribution,
+      }];
+    }).slice(0, 18);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({ provider: 'Wikimedia Commons', results });
+  } catch (err) {
+    const error = err as { message?: string };
+    console.error('Free asset search failed:', error.message);
+    res.status(502).json({ error: 'Could not search Wikimedia Commons. Check your internet connection and try again.' });
+  }
+});
+
+app.post('/api/ai-inpaint', requireAiAccessKey, rateLimitAiRequests, async (req, res) => {
+  try {
+    const body = req.body as { imageBase64?: string; maskBase64?: string; mimeType?: string; prompt?: string };
+    const imageBase64 = body.imageBase64 ?? '';
+    const maskBase64 = body.maskBase64 ?? '';
+    const mimeType = body.mimeType ?? 'image/png';
+    if (!imageBase64 || !maskBase64 || !/^image\/(png|jpeg|webp)$/i.test(mimeType)) {
+      res.status(400).json({ error: 'Provide a PNG/JPEG/WebP source image and a matching object-selection mask.' });
+      return;
+    }
+    if (imageBase64.length > 8 * 1024 * 1024 || maskBase64.length > 4 * 1024 * 1024) {
+      res.status(413).json({ error: 'The source image or mask is too large. Resize to 2048px or less and try again.' });
+      return;
+    }
+    const apiKey = resolveGeminiApiKey(process.env.GEMINI_API_KEY, req.header('x-kinetix-gemini-key'));
+    if (!apiKey) {
+      res.status(503).json({ code: 'AI_NOT_CONFIGURED', error: 'Save a Gemini API key in the AI panel or configure GEMINI_API_KEY on the server.' });
+      return;
+    }
+    const ai = getAiClient(apiKey);
+    const response = await ai.models.generateContent({
+      model: 'gemini-3.1-flash-image',
+      contents: [{
+        parts: [
+          { text: 'Edit this still image using the second image as a binary selection mask. The white region in the mask is the only region that may change; preserve every unmasked pixel and keep camera framing, lighting, perspective and texture coherent. Remove the selected object and reconstruct plausible background behind it. ' + String(body.prompt ?? '').slice(0, 700) },
+          { inlineData: { mimeType, data: imageBase64 } },
+          { inlineData: { mimeType: 'image/png', data: maskBase64 } },
+        ],
+      }],
+      config: { responseModalities: ['IMAGE'] },
+    });
+    const parts = response.candidates?.[0]?.content?.parts ?? [];
+    const generated = parts.find((part) => part.inlineData?.data);
+    if (!generated?.inlineData?.data) {
+      res.status(502).json({ error: 'The image model did not return an edited image.' });
+      return;
+    }
+    res.json({ imageBase64: generated.inlineData.data, mimeType: generated.inlineData.mimeType ?? 'image/png', model: 'gemini-3.1-flash-image' });
+  } catch (err) {
+    const error = err as { status?: number; message?: string; code?: string };
+    const status = Number(error.status ?? 0);
+    console.error('AI inpainting failed:', { status, code: error.code, message: error.message });
+    if (status === 401 || status === 403) {
+      res.status(502).json({ error: 'Gemini rejected the API key. Check the key in AI settings.' });
+      return;
+    }
+    if (status === 429) {
+      res.status(429).json({ error: 'Gemini rate limit reached. Wait briefly and try again.' });
+      return;
+    }
+    res.status(502).json({ error: 'AI image editing failed. Check your internet connection, API key and image format.' });
+  }
+});
 
 app.post('/api/ai-edit', requireAiAccessKey, rateLimitAiRequests, async (req, res) => {
   try {
