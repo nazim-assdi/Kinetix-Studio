@@ -180,11 +180,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     let renderId: string | null = null;
 
     try {
+      // Render the composition to a slightly larger backing store, then
+      // downsample once with high-quality filtering to the exact delivery size.
+      // This supersamples projected 3D edges without changing MP4 dimensions.
       const canvas = document.createElement('canvas');
       canvas.width = outW;
       canvas.height = outH;
-      const context = canvas.getContext('2d', { willReadFrequently: true });
-      if (!context) throw new Error('Could not create the off-screen render canvas.');
+      const renderContext = canvas.getContext('2d');
+      if (!renderContext) throw new Error('Could not create the off-screen render canvas.');
+      const outputCanvas = document.createElement('canvas');
+      outputCanvas.width = outW;
+      outputCanvas.height = outH;
+      const outputContext = outputCanvas.getContext('2d', { willReadFrequently: true });
+      if (!outputContext) throw new Error('Could not create the final output canvas.');
+      outputContext.imageSmoothingEnabled = true;
+      outputContext.imageSmoothingQuality = 'high';
 
       // Mix all timeline audio offline at a fixed 48 kHz clock. FFmpeg muxes this
       // PCM stream with H.264 video, so the final MP4 has one consistent timeline.
@@ -253,6 +263,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           isPlaying: false,
           mediaCache,
           drawGizmo: false,
+          renderScale: qualityId === 'master' ? 1.15 : qualityId === 'balanced' ? 1.05 : 1,
           perspectiveQuality: qualityId === 'master'
             ? 'master'
             : qualityId === 'balanced' || qualityId === 'compact'
@@ -260,9 +271,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               : 'preview',
         });
 
-        const pixels = context.getImageData(0, 0, outW, outH);
+        outputContext.setTransform(1, 0, 0, 1, 0, 0);
+        outputContext.clearRect(0, 0, outW, outH);
+        outputContext.drawImage(canvas, 0, 0, outW, outH);
+        const pixels = outputContext.getImageData(0, 0, outW, outH);
         if (frameIndex === 0) {
-          try { renderThumbnail = canvas.toDataURL('image/jpeg', 0.72); } catch { /* Thumbnail is optional. */ }
+          try { renderThumbnail = outputCanvas.toDataURL('image/jpeg', 0.88); } catch { /* Thumbnail is optional. */ }
         }
         // IPC sends a compact transferable payload per frame and waits for the
         // native pipe write to complete, preventing an unbounded frame queue.
