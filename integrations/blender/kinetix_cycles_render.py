@@ -66,18 +66,30 @@ def configure_colour_management(scene):
     # The working-space role, not the presence of a named colourspace, proves
     # ACEScg. The Blender 5.x view_transform enum is "ACES 2.0", while older
     # OCIO view-name strings are not valid enum identifiers in that API.
-    role_match = None
-    for line in ocio_text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("scene_linear:"):
-            role_match = stripped.split(":", 1)[1].strip().strip("\\\"'")
-            break
-    is_aces_config = role_match is not None and "ACEScg" in role_match
+    role_pattern = re.search(
+        r"(?m)^\s*scene_linear\s*:\s*[\"']?([^#\s\"']+)",
+        ocio_text,
+    )
+    role_match = role_pattern.group(1).strip() if role_pattern else None
+    is_aces_config = role_match is not None and role_match.lower() in ("acescg", "lin_ap1_scene", "lin_ap1")
 
     if is_aces_config:
-        for transform in ("ACES 2.0", "ACES 1.3"):
+        # OCIO 2.5 ACES configs use a full view name in Blender 5.x.
+        # Keep the view that Blender selected when loading the config.
+        try:
+            current_transform = str(view_settings.view_transform)
+        except Exception:
+            current_transform = ""
+        if current_transform.startswith("ACES 2.0") or current_transform.startswith("ACES 1.3"):
+            return "ACEScg scene-linear (verified external OCIO config)", current_transform
+
+        for transform in (
+            "ACES 2.0 - SDR 100 nits (Rec.709)",
+            "ACES 1.3 - SDR-video",
+        ):
             if try_set_enum(view_settings, "view_transform", transform):
-                return "ACEScg scene-linear (verified external OCIO config)", transform
+                actual_transform = str(view_settings.view_transform)
+                return "ACEScg scene-linear (verified external OCIO config)", actual_transform
 
     if try_set_enum(view_settings, "view_transform", "AgX"):
         return "Blender scene-linear (AgX display transform; not ACEScg)", "AgX"
