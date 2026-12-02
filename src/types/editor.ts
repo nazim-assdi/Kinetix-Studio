@@ -550,6 +550,11 @@ export interface ProjectAsset {
   height?: number;
   thumbnail?: string;
   waveform?: number[];
+  /** Optional low-resolution proxy used by the editor; src remains the original master. */
+  proxySrc?: string;
+  proxyAssetId?: string;
+  /** Set on generated proxy assets to identify the original Project Bin asset. */
+  proxyForAssetId?: string;
   /** Source licence metadata for assets imported from external libraries. */
   sourceProvider?: string;
   sourceLicense?: string;
