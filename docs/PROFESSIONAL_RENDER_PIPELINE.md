@@ -181,3 +181,5 @@ The export range is derived from actual active timeline content:
 - earliest active clip start through latest active clip end.
 
 The Work Area range and unused composition duration are not used as export overrides. Hidden, muted, solo-excluded or off-timeline clips do not extend the export duration. The audio renderer receives the same timeline range, while its existing mute/solo processing still controls the mixed sound.
+
+- Resume identity now fingerprints the source GLB, Blender version, selected backend/device, OCIO config content hash, display exposure/gamma/look, resolution/FPS/frame range, denoiser, sample count, EXR format and AOV/light-group configuration. A change to any of these settings forces affected frames to be rendered again rather than reusing incompatible output.
