@@ -191,36 +191,100 @@ def assign_object_and_material_ids(scene):
 def configure_light_groups(scene):
     created = set()
     assigned = []
+    warnings = []
     try:
         for view_layer in scene.view_layers:
             collection = getattr(view_layer, "lightgroups", None)
-            if collection is None or not hasattr(collection, "add"):
+            if collection is None:
+                warnings.append("View layer {} does not expose Light Groups.".format(view_layer.name))
                 continue
+
             existing = {item.name for item in collection}
             for obj in sorted((item for item in scene.objects if item.type == "LIGHT"), key=lambda item: item.name):
                 group_name = "LG_" + obj.name.replace(" ", "_")[:48]
                 if group_name not in existing:
-                    collection.add(name=group_name)
-                    existing.add(group_name)
-                if safe_set(obj, "lightgroup", group_name):
-                    created.add(group_name)
-                    assigned.append({"light": obj.name, "lightGroup": group_name})
+                    added = False
+                    try:
+                        with bpy.context.temp_override(scene=scene, view_layer=view_layer):
+                            result = bpy.ops.scene.view_layer_add_lightgroup(name=group_name)
+                        added = "FINISHED" in result
+                    except Exception as operator_error:
+                        warnings.append("Light Group {} operator: {}".format(group_name, operator_error))
+                    existing = {item.name for item in collection}
+                    if not added and group_name not in existing:
+                        add_method = getattr(collection, "add", None)
+                        if callable(add_method):
+                            try:
+                                add_method(name=group_name)
+                            except Exception as add_error:
+                                warnings.append("Light Group {} collection add: {}".format(group_name, add_error))
+                        existing = {item.name for item in collection}
+
+                if group_name not in existing:
+                    warnings.append("Light Group {} was not created in {}.".format(group_name, view_layer.name))
+                    continue
+
+                try:
+                    # Blender's Light Group assignment lives on Object.lightgroup.
+                    obj.lightgroup = group_name
+                    assigned_value = str(obj.lightgroup)
+                    if assigned_value == group_name:
+                        created.add(group_name)
+                        assigned.append({
+                            "light": obj.name,
+                            "lightGroup": group_name,
+                            "viewLayer": view_layer.name,
+                            "verified": True,
+                        })
+                    else:
+                        warnings.append(
+                            "Light {} assignment read back as {!r}, expected {!r}.".format(
+                                obj.name, assigned_value, group_name
+                            )
+                        )
+                except Exception as assignment_error:
+                    warnings.append("Light {} assignment: {}".format(obj.name, assignment_error))
+
             if scene.world is not None:
                 world_group = "LG_World"
                 if world_group not in existing:
-                    collection.add(name=world_group)
-                    existing.add(world_group)
-                safe_set(scene.world, "lightgroup", world_group)
-                created.add(world_group)
-            update_passes = getattr(view_layer, "update_render_passes", None)
-            if callable(update_passes):
-                try:
-                    update_passes()
-                except Exception:
-                    pass
+                    try:
+                        with bpy.context.temp_override(scene=scene, view_layer=view_layer):
+                            result = bpy.ops.scene.view_layer_add_lightgroup(name=world_group)
+                        if "FINISHED" not in result:
+                            raise RuntimeError("Light Group operator did not finish.")
+                    except Exception as operator_error:
+                        warnings.append("World Light Group operator: {}".format(operator_error))
+                    existing = {item.name for item in collection}
+                    if world_group not in existing:
+                        add_method = getattr(collection, "add", None)
+                        if callable(add_method):
+                            try:
+                                add_method(name=world_group)
+                            except Exception as add_error:
+                                warnings.append("World Light Group collection add: {}".format(add_error))
+                        existing = {item.name for item in collection}
+                if world_group in existing:
+                    try:
+                        scene.world.lightgroup = world_group
+                        if str(scene.world.lightgroup) == world_group:
+                            created.add(world_group)
+                    except Exception as world_error:
+                        warnings.append("World Light Group assignment: {}".format(world_error))
+                update_passes = getattr(view_layer, "update_render_passes", None)
+                if callable(update_passes):
+                    try:
+                        update_passes()
+                    except Exception:
+                        pass
     except Exception as error:
-        return {"groups": sorted(created), "assignedLights": assigned, "warning": str(error)}
-    return {"groups": sorted(created), "assignedLights": assigned, "warning": None}
+        warnings.append(str(error))
+    return {
+        "groups": sorted(created),
+        "assignedLights": assigned,
+        "warning": " | ".join(warnings) if warnings else None,
+        "lightObjectCount": sum(1 for obj in scene.objects if obj.type == "LIGHT"),
+    }
 
 
 def configure_render_passes(scene):
