@@ -127,7 +127,7 @@ export function compileGpuRenderGraph(
   // timeline planner emits source -> linearize -> composite chains per layer,
   // so this stable priority keeps large source-upload sets from all being
   // materialized before any of their first consumers can release them.
-  const nodeOrder = new Map(nodes.map((node, index) => [node.id, index]));
+  const nodeOrder = new Map<string, number>(nodes.map((node, index): [string, number] => [node.id, index]));
   const ready = nodes.filter((node) => dependencies.get(node.id)?.size === 0).map((node) => node.id);
   const sortReady = () => ready.sort(
     (left, right) => (nodeOrder.get(left) ?? 0) - (nodeOrder.get(right) ?? 0)
@@ -150,7 +150,7 @@ export function compileGpuRenderGraph(
   }
   if (ordered.length !== nodes.length) throw new Error('The sequence render graph contains a dependency cycle.');
 
-  const positions = new Map(ordered.map((node, index) => [node.id, index]));
+  const positions = new Map<string, number>(ordered.map((node, index): [string, number] => [node.id, index]));
   const lifetimes = ordered.map((node) => {
     const firstUse = positions.get(node.id) ?? 0;
     const consumers = [...(downstream.get(node.id) ?? [])]
