@@ -8,15 +8,25 @@ type Node = any;
 export interface ExpressionKeyframe {
   id?: string;
   time: number;
-  value: number;
+  value: any;
   easing?: string;
 }
 
 export type ExpressionClipContext = Pick<
   TimelineClip,
-  'id' | 'name' | 'kind' | 'start' | 'duration' | 'parentId' | 'transform' |
+  'id' | 'name' | 'kind' | 'start' | 'duration' | 'parentId' | 'transform' | 'src' | 'sourceInfo' |
   'controllerSliders' | 'textProps' | 'solidProps' | 'shapeProps' | 'effects'
 >;
+
+export interface ExpressionRuntimeHost {
+  getSourceInfo?: (clipId: string) => import('../types/editor').SourceInfo | undefined;
+  sampleImage?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => number[];
+  sampleImageAsync?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => Promise<number[]>;
+  toComp?: (clipId: string, point: number[], time: number, worldMatrix: number[]) => number[];
+  fromComp?: (clipId: string, point: number[], time: number, worldMatrix: number[]) => number[];
+  toCompVec?: (clipId: string, vector: number[], time: number, worldMatrix: number[]) => number[];
+  fromCompVec?: (clipId: string, vector: number[], time: number, worldMatrix: number[]) => number[];
+}
 
 export interface ExpressionContext {
   time: number;
@@ -27,6 +37,8 @@ export interface ExpressionContext {
   seedOffset?: number;
   property?: string;
   clip?: ExpressionClipContext;
+  textDocument?: import('../types/editor').TextDocument;
+  host?: ExpressionRuntimeHost;
   allClips?: ExpressionClipContext[];
   keyframes?: ExpressionKeyframe[];
   composition?: { width: number; height: number; duration: number; fps: number };

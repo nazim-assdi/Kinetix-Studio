@@ -683,6 +683,18 @@ export default function App() {
         duration: asset.duration,
         sourceIn: 0,
         src: asset.kind === 'video' ? (asset.proxySrc ?? asset.src) : asset.src,
+        sourceInfo: asset.sourceInfo ?? {
+          name: asset.name,
+          width: asset.width ?? 0,
+          height: asset.height ?? 0,
+          duration: asset.duration,
+          frameRate: 30,
+          pixelAspect: 1,
+          displayStartTime: 0,
+          hasVideo: asset.kind === 'video' || asset.kind === 'image',
+          hasAudio: asset.kind === 'video' || asset.kind === 'audio',
+          sourceType: asset.kind === 'video' ? 'video' : asset.kind === 'image' ? 'still' : asset.kind === 'audio' ? 'audio' : asset.kind === 'text' ? 'text' : asset.kind === 'shape' ? 'shape' : 'generated',
+        },
         is3D: asset.kind === 'camera' || asset.kind === 'light',
         blendMode: 'normal',
         transform: {
