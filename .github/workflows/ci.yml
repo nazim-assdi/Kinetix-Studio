@@ -71,7 +71,13 @@ jobs:
           assert 'use_pass_object_index' in manifest['passes'], manifest['passes']
           assert 'use_pass_material_index' in manifest['passes'], manifest['passes']
           assert manifest['sceneUnits']['lengthUnit'] == 'METERS', manifest['sceneUnits']
+          assert manifest['objectIdCount'] >= 1, manifest['objectIdCount']
+          assert manifest['materialIdCount'] >= 1, manifest['materialIdCount']
           assert manifest['lightGroups']['groups'], manifest['lightGroups']
+          assert manifest['lightGroups']['assignedLights'], manifest['lightGroups']
+          assert isinstance(manifest['denoisingEnabled'], bool), manifest
+          assert manifest['denoiser'], manifest
+          assert manifest['renderedThisRun'] == 2, manifest
           preview = root / 'Preview-PNG'
           for frame in (1, 2):
               exr = root / f'frame_{frame:06d}.exr'
