@@ -327,7 +327,11 @@ std::map<std::string, std::vector<MyHost::NativeOfxInputFrame>> readInputFrames(
     double defaultTime,
     bool includeDefaultSource) {
   std::map<std::string, std::vector<MyHost::NativeOfxInputFrame>> frames;
-  if (includeDefaultSource && !defaultSource.empty()) {
+  const auto objects = readObjectArrayField(line, "inputFrames");
+  const bool hasExplicitSource = std::any_of(objects.begin(), objects.end(), [](const std::string& object) {
+    return readStringField(object, "clipName") == "Source";
+  });
+  if (includeDefaultSource && !defaultSource.empty() && !hasExplicitSource) {
     MyHost::NativeOfxInputFrame source;
     source.timeSeconds = defaultTime;
     source.width = defaultWidth;
@@ -338,7 +342,7 @@ std::map<std::string, std::vector<MyHost::NativeOfxInputFrame>> readInputFrames(
   }
 
   std::size_t totalBytes = defaultSource.size();
-  for (const auto& object : readObjectArrayField(line, "inputFrames")) {
+  for (const auto& object : objects) {
     const std::string clipName = readStringField(object, "clipName");
     const std::string inputPath = readStringField(object, "inputPath");
     const int width = static_cast<int>(readNumberField(object, "width", 0));
