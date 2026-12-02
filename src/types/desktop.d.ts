@@ -63,6 +63,22 @@ declare global {
       onCyclesTimelineProgress: (handler: (progress: {
         sessionId: string; stage: string; frame?: number; totalFrames?: number; completedFrames?: number; percent?: number;
       }) => void) => (() => void);
+      renderCyclesFarm: (request: {
+        renderId: string; glb: ArrayBuffer | Uint8Array; workers: string[]; token: string;
+        width: number; height: number; samples: number; fps: number;
+        frameStart: number; frameEnd: number; chunkSize?: number;
+      }) => Promise<{
+        renderId: string; fileName: string; sequenceDirectory: string; manifestPath: string; size: number;
+        renderDevice: string; blenderVersion: string; workerCount: number;
+        frameStart: number; frameEnd: number; totalFrames: number;
+        previewAsset: { id: string; name: string; kind: 'video'; src: string; duration: number; width: number; height: number };
+      } | null>;
+      cancelCyclesFarmRender: (renderId: string) => Promise<boolean>;
+      onCyclesFarmProgress: (handler: (progress: {
+        renderId: string; stage: string; worker?: string; status?: string;
+        frameStart?: number; frameEnd?: number; percent?: number; completedFrames?: number;
+        totalFrames?: number; message?: string; outputDirectory?: string;
+      }) => void) => (() => void);
       renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
         width?: number; height?: number; samples?: number; fps?: number;
         frameStart?: number; frameEnd?: number;
