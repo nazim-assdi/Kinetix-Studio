@@ -2902,22 +2902,17 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       ? target
       : { ...target, blendMode: 'normal' as const };
     const sampleClips = clips.map((clip) => clip.id === target.id ? sampleTarget : clip);
+    const matteTrack = target.trackMatte && target.trackMatte !== 'none'
+      ? videoTracksForSample[Math.max(0, targetTrackIndex - 1)]
+      : undefined;
     const sceneMedia = sampleClips.filter((clip) =>
       renderIds.has(clip.id) ||
-      (target.trackMatte && target.trackMatte !== 'none' &&
-        clip.trackId === videoTracksForSample[Math.max(0, targetTrackIndex - 1)]?.id &&
+      (matteTrack && clip.trackId === matteTrack.id &&
         clip.kind !== 'camera' && clip.kind !== 'light' && clip.kind !== 'adjustment' &&
         activeAtSampleTime(clip))
     );
 
-    expressionSampleStack.add(stackKey);
-    try {
-      if (waitForMedia) {
-        // Async sampleImageAsync uses a private video cache and waits for exact seeks.
-        // This avoids moving the active preview's shared HTMLVideoElement.
-        void sceneMedia;
-      }
-      const render = () => renderCompositionFrame({
+    const render = () => renderCompositionFrame({
         canvas: sampleCanvas,
         composition,
         tracks,
@@ -2939,17 +2934,20 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         clipIdsWithoutEffects: postEffect ? [] : [target.id],
         disableTransitions: true,
       });
-      if (waitForMedia) {
-        // The async path primes only media that participates in this isolated render.
-        // awaitMediaReadyForFrame is intentionally called by the async host method below.
-        return { canvas: sampleCanvas, cache: sampleCache, target };
-      }
+    if (!waitForMedia) {
       render();
       renderedExpressionSampleFrames.set(cacheKey, { canvas: sampleCanvas, cache: sampleCache });
-      return { canvas: sampleCanvas, cache: sampleCache, target };
-    } finally {
-      expressionSampleStack.delete(stackKey);
     }
+    return {
+      canvas: sampleCanvas,
+      cache: sampleCache,
+      target,
+      clips: sampleClips,
+      renderClipIds: [...renderIds],
+      mediaClips: sceneMedia.filter((clip) =>
+        (clip.kind === 'image' || clip.kind === 'video') && activeAtSampleTime(clip)
+      ),
+    };
   };
 
   const sampleRenderedLayerPixels = (
@@ -3046,50 +3044,57 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
   if (!expressionSamplingDisabled) {
     expressionHost.sampleRenderedLayerImage = (clipId, point, radius, postEffect, sampleTime) => {
-      const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, false);
-      return frame
-        ? sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target)
-        : [0, 0, 0, 0];
+      const stackKey = clipId + ':' + sampleTime.toFixed(5);
+      if (expressionSampleStack.has(stackKey)) return [0, 0, 0, 0];
+      expressionSampleStack.add(stackKey);
+      try {
+        const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, false);
+        return frame
+          ? sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target)
+          : [0, 0, 0, 0];
+      } finally {
+        expressionSampleStack.delete(stackKey);
+      }
     };
     expressionHost.sampleRenderedLayerImageAsync = async (clipId, point, radius, postEffect, sampleTime) => {
-      const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, true);
-      if (!frame) return [0, 0, 0, 0];
-      const sampleKey = 'async:' + clipId + ':' + sampleTime.toFixed(5) + ':' + (postEffect ? 'post' : 'pre');
-      if (!renderedExpressionSampleFrames.has(sampleKey)) {
-        const mediaClips = clips.filter((clip) =>
-          (frame.cache.images.has(clip.src ?? '') || clip.kind === 'video') &&
-          sampleTime >= clip.start && sampleTime <= clip.start + clip.duration
-        );
-        await awaitMediaReadyForFrame(frame.cache, mediaClips, sampleTime, composition.fps);
-        renderedExpressionSampleFrames.set(sampleKey, { canvas: frame.canvas, cache: frame.cache });
-        // Re-render after images/video frames have been decoded and sought.
-        renderCompositionFrame({
-          canvas: frame.canvas,
-          composition,
-          tracks,
-          clips,
-          playheadTime: sampleTime,
-          selectedClipId: null,
-          showSafeMargins: false,
-          showTransparencyGrid: true,
-          showWireframes: false,
-          cameraAngle: 'active',
-          isPlaying: false,
-          mediaCache: frame.cache,
-          drawGizmo: false,
-          activeTool: 'select',
-          renderScale: 1,
-          perspectiveQuality: 'preview',
-          expressionSamplingDisabled: true,
-          renderClipIds: [...new Set(clips.filter((clip) =>
-            clip.id === clipId ||
-            (postEffect && clip.kind === 'adjustment' && sampleTime >= clip.start && sampleTime <= clip.start + clip.duration)
-          ).map((clip) => clip.id))],
-          clipIdsWithoutEffects: postEffect ? [] : [clipId],
-          disableTransitions: true,
-        });
+      const stackKey = clipId + ':' + sampleTime.toFixed(5);
+      if (expressionSampleStack.has(stackKey)) return [0, 0, 0, 0];
+      expressionSampleStack.add(stackKey);
+      try {
+        const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, true);
+        if (!frame) return [0, 0, 0, 0];
+        const sampleKey = 'async:' + stackKey + ':' + (postEffect ? 'post' : 'pre');
+        if (!renderedExpressionSampleFrames.has(sampleKey)) {
+          await awaitMediaReadyForFrame(frame.cache, frame.mediaClips, sampleTime, composition.fps);
+          // Re-render after the private sample cache has decoded/searched the exact media frame.
+          renderCompositionFrame({
+            canvas: frame.canvas,
+            composition,
+            tracks,
+            clips: frame.clips,
+            playheadTime: sampleTime,
+            selectedClipId: null,
+            showSafeMargins: false,
+            showTransparencyGrid: true,
+            showWireframes: false,
+            cameraAngle: 'active',
+            isPlaying: false,
+            mediaCache: frame.cache,
+            drawGizmo: false,
+            activeTool: 'select',
+            renderScale: 1,
+            perspectiveQuality: 'preview',
+            expressionSamplingDisabled: true,
+            renderClipIds: frame.renderClipIds,
+            clipIdsWithoutEffects: postEffect ? [] : [clipId],
+            disableTransitions: true,
+          });
+          renderedExpressionSampleFrames.set(sampleKey, { canvas: frame.canvas, cache: frame.cache });
+        }
+        return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
+      } finally {
+        expressionSampleStack.delete(stackKey);
       }
-      return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
     };
   }
   const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
