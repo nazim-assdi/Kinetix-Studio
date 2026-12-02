@@ -44,7 +44,9 @@ declare global {
         id: string; name: string; src: string; width: number; height: number; duration: number;
         size: number; sourceName: string; proxyPath: string;
       }>;
-      generateGlbLods: (glb: ArrayBuffer | Uint8Array, ratios?: number[]) => Promise<{
+      generateGlbLods: (glb: ArrayBuffer | Uint8Array, ratios?: number[], options?: {
+        automatic?: boolean; assetName?: string;
+      }) => Promise<{
         outputDirectory: string; manifestPath: string; sourceSha256: string; blenderVersion: string;
         levels: Array<{ level: number; file: string; ratio: number; triangles?: number; sourceTriangles?: number; sha256: string; bytes: number }>;
       } | null>;
