@@ -146,6 +146,8 @@ interface ProjectBinPanelProps {
       label: string;
       type: string;
       defaultValue: number;
+      defaultValues?: number[];
+      dimension?: number;
       min: number;
       max: number;
       step: number;
