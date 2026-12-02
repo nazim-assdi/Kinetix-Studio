@@ -11,9 +11,9 @@ Kinetix 3D Studio can export its current scene as an embedded-asset GLB and pass
 
 ## Render defaults
 
-- 1920 × 1080, 256 Cycles samples.
-- Adaptive sampling with a noise threshold of 0.01.
-- OpenImageDenoise with albedo/normal guides.
+- 1920 × 1080, 512 Cycles samples.
+- Adaptive sampling with a noise threshold of 0.005 with the Light Tree enabled.
+- OpenImageDenoise with accurate prefiltering and albedo/normal guides.
 - Cycles path tracing, physically based glTF Principled materials, imported lights/cameras and mesh geometry.
 - 16-bit multilayer OpenEXR (ZIP), with available Z, normal, diffuse, glossy, transmission, emission, environment, shadow, ambient-occlusion, vector and Cryptomatte object/material/asset passes enabled where supported.
 - GPU is selected when a supported backend/device is found; failed GPU renders are retried on CPU.
