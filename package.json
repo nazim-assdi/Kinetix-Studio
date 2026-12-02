@@ -94,6 +94,13 @@
         "to": "ofx/kinetix-ofx-host.exe"
       },
       {
+        "from": "integrations/blender",
+        "to": "blender",
+        "filter": [
+          "*.py"
+        ]
+      },
+      {
         "from": "integrations/cinema4d",
         "to": "cinema4d",
         "filter": [
