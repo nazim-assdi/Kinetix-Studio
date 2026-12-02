@@ -2393,8 +2393,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       </div>
                     </div>
 
+                    {fx.nativeOfxIdentifier && (
+                      <div className="text-[9px] text-[#91A2B8]">Native OpenFX · per-frame render · RGBA8 Filter context</div>
+                    )}
                     {Object.entries(fx.params).map(([key]) => {
-                      const range = getParamRange(fx.type, key);
+                      const nativeParameter = fx.nativeOfxParameters?.find((parameter) => parameter.id === key);
+                      const range = nativeParameter
+                        ? { min: nativeParameter.min, max: nativeParameter.max, step: nativeParameter.step }
+                        : getParamRange(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
                       const keyframes = fx.keyframes?.[key] ?? [];
                       const keyframingActive = keyframes.length > 0;
@@ -2418,7 +2424,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                 className={hasKeyframeHere ? 'text-[#F59E0B]' : 'text-[#687181] hover:text-white'}>
                                 <Diamond className={`w-3 h-3 ${hasKeyframeHere ? 'fill-current' : ''}`} />
                               </button>
-                              <span className="text-[#9BA1AD] capitalize truncate">{key}</span>
+                              <span className="text-[#9BA1AD] capitalize truncate">{nativeParameter?.label || key}</span>
                               {keyframingActive && <span className="text-[9px] text-[#8B5CF6]">{keyframes.length} KF</span>}
                             </div>
                             <div className="flex items-center gap-1">
