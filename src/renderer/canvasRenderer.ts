@@ -2853,7 +2853,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     sampleTime: number,
     postEffect: boolean,
     waitForMedia: boolean
-  ): { canvas: HTMLCanvasElement; cache: MediaCache; target: TimelineClip } | null => {
+  ): RenderedExpressionSampleFrame | null => {
     const target = clips.find((clip) => clip.id === clipId);
     if (!target || target.kind === 'camera' || target.kind === 'light' || target.kind === 'audio') return null;
     const stackKey = clipId + ':' + sampleTime.toFixed(5);
@@ -2975,10 +2975,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     let centerX = width / 2 + px;
     let centerY = height / 2 + py;
-    let regionLeft = centerX - rx;
-    let regionTop = centerY - ry;
-    let regionRight = centerX + rx;
-    let regionBottom = centerY + ry;
+    const sampleRadiusX = Math.max(0.5, rx);
+    const sampleRadiusY = Math.max(0.5, ry);
+    let regionLeft = centerX - sampleRadiusX;
+    let regionTop = centerY - sampleRadiusY;
+    let regionRight = centerX + sampleRadiusX;
+    let regionBottom = centerY + sampleRadiusY;
     let worldMatrix: number[] | undefined;
     const isAdjustmentSample = samplingTarget.kind === 'adjustment';
 
@@ -2987,8 +2989,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       worldMatrix = world.matrix;
       const center = expressionHost.toComp?.(clipId, [px, py, 0], sampleTime, worldMatrix);
       const corners = [
-        [px - rx, py - ry, 0], [px + rx, py - ry, 0],
-        [px + rx, py + ry, 0], [px - rx, py + ry, 0],
+        [px - sampleRadiusX, py - sampleRadiusY, 0], [px + sampleRadiusX, py - sampleRadiusY, 0],
+        [px + sampleRadiusX, py + sampleRadiusY, 0], [px - sampleRadiusX, py + sampleRadiusY, 0],
       ].map((local) => expressionHost.toComp?.(clipId, local, sampleTime, worldMatrix) ?? []);
       if (!center || !Number.isFinite(center[0]) || !Number.isFinite(center[1]) ||
           corners.some((corner) => !Number.isFinite(corner[0]) || !Number.isFinite(corner[1]))) {
