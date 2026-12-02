@@ -223,6 +223,65 @@ double readNumberField(const std::string& line, const std::string& key, double f
   try { return std::stod(match[1].str()); } catch (...) { return fallback; }
 }
 
+double readTopLevelNumberField(const std::string& source, const std::string& key, double fallback) {
+  int objectDepth = 0;
+  bool inString = false;
+  bool escaped = false;
+  for (std::size_t index = 0; index < source.size(); ++index) {
+    const char ch = source[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch == '\\\\') escaped = true;
+      else if (ch == '"') inString = false;
+      continue;
+    }
+    if (ch == '{') { ++objectDepth; continue; }
+    if (ch == '}') { --objectDepth; continue; }
+    if (ch != '"') continue;
+
+    const std::size_t nameStart = index + 1;
+    std::string name;
+    std::size_t cursor = nameStart;
+    bool keyEscape = false;
+    for (; cursor < source.size(); ++cursor) {
+      const char keyChar = source[cursor];
+      if (keyEscape) {
+        name.push_back(keyChar);
+        keyEscape = false;
+      } else if (keyChar == '\\\\') {
+        keyEscape = true;
+      } else if (keyChar == '"') {
+        break;
+      } else {
+        name.push_back(keyChar);
+      }
+    }
+    if (cursor >= source.size()) return fallback;
+    index = cursor;
+    if (objectDepth != 1 || name != key) continue;
+
+    std::size_t valueStart = cursor + 1;
+    while (valueStart < source.size() && std::isspace(static_cast<unsigned char>(source[valueStart]))) ++valueStart;
+    if (valueStart >= source.size() || source[valueStart] != ':') continue;
+    ++valueStart;
+    while (valueStart < source.size() && std::isspace(static_cast<unsigned char>(source[valueStart]))) ++valueStart;
+    try {
+      std::size_t consumed = 0;
+      const double value = std::stod(source.substr(valueStart), &consumed);
+      if (consumed == 0 || !std::isfinite(value)) return fallback;
+      const std::size_t end = valueStart + consumed;
+      if (end < source.size()) {
+        const char boundary = source[end];
+        if (boundary != ',' && boundary != '}' && !std::isspace(static_cast<unsigned char>(boundary))) return fallback;
+      }
+      return value;
+    } catch (...) {
+      return fallback;
+    }
+  }
+  return fallback;
+}
+
 std::string extractJsonContainer(const std::string& source, const std::string& key, char open, char close) {
   const std::string marker = "\"" + key + "\"";
   const auto keyAt = source.find(marker);
@@ -376,7 +435,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
   const int width = static_cast<int>(readNumberField(requestLine, "width", 0));
   const int height = static_cast<int>(readNumberField(requestLine, "height", 0));
   const double fps = readNumberField(requestLine, "fps", 30.0);
-  const double timeSeconds = readNumberField(requestLine, "timeSeconds", 0.0);
+  const double timeSeconds = readTopLevelNumberField(requestLine, "timeSeconds", 0.0);
   const double pixelAspect = readNumberField(requestLine, "pixelAspect", 1.0);
 
   if (pluginIdentifier.empty() || outputPath.empty() || ofxContext.empty() || ofxBitDepth.empty()) {
