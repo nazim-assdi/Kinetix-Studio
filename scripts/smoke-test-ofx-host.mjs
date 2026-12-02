@@ -114,6 +114,11 @@ try {
   if (!transitionDescriptor.parameters?.some((parameter) => parameter.name === 'Transition' && parameter.type === 'OfxParamTypeDouble')) {
     throw new Error('The scanner did not serialize the transition progress parameter schema.');
   }
+  for (const format of ['RGBA8', 'RGBA16F', 'RGBA32F']) {
+    if (!transitionDescriptor.pixelFormats?.includes(format)) {
+      throw new Error('The scanner did not advertise ' + format + ' for the multi-depth Transition fixture.');
+    }
+  }
 
   console.log('[OFX smoke] rendering fixture:', invertIdentifier);
   const render = await request('ci-render', 'plugin.render', {
@@ -217,6 +222,64 @@ try {
     }
   }
 
+  const decodeHalf = (half) => {
+    const sign = (half & 0x8000) ? -1 : 1;
+    const exponent = (half >> 10) & 0x1f;
+    const mantissa = half & 0x03ff;
+    if (exponent === 0) return sign * Math.pow(2, -14) * (mantissa / 1024);
+    if (exponent === 0x1f) return mantissa ? Number.NaN : sign * Infinity;
+    return sign * Math.pow(2, exponent - 15) * (1 + mantissa / 1024);
+  };
+
+  for (const format of ['RGBA16F', 'RGBA32F']) {
+    const depthOutputPath = path.join(tempDir, 'transition-' + format + '.rgba');
+    console.log('[OFX smoke] verifying native ' + format + ' transition pixels');
+    const depthRender = await request('ci-transition-' + format, 'plugin.render', {
+      directories: [pluginDirectory],
+      identifier: transitionIdentifier,
+      context: 'transition',
+      pixelFormat: format,
+      inputs: [
+        { name: 'SourceFrom', frames: [
+          { timeSeconds: 0, inputPath: fromPath },
+          { timeSeconds: 1, inputPath: fromNextPath },
+        ] },
+        { name: 'SourceTo', frames: [
+          { timeSeconds: 0, inputPath: toPath },
+          { timeSeconds: 1, inputPath: toNextPath },
+        ] },
+      ],
+      parameters: { Transition: 0.25 },
+      outputPath: depthOutputPath,
+      width,
+      height,
+      fps: 30,
+      timeSeconds: 0.5,
+      pixelAspect: 1,
+    });
+    if (depthRender.rendered !== true || depthRender.format !== format || depthRender.context !== 'transition') {
+      throw new Error('Native ' + format + ' rendering returned invalid metadata: ' + JSON.stringify(depthRender));
+    }
+    const depthOutput = await readFile(depthOutputPath);
+    const bytesPerComponent = format === 'RGBA16F' ? 2 : 4;
+    if (depthOutput.byteLength !== width * height * 4 * bytesPerComponent) {
+      throw new Error(format + ' output buffer has the wrong byte length.');
+    }
+    const expected = [60 / 255, 80 / 255, 100 / 255, 1];
+    for (let pixel = 0; pixel < width * height; pixel++) {
+      for (let channel = 0; channel < 4; channel++) {
+        const byteOffset = (pixel * 4 + channel) * bytesPerComponent;
+        const actual = format === 'RGBA16F'
+          ? decodeHalf(depthOutput.readUInt16LE(byteOffset))
+          : depthOutput.readFloatLE(byteOffset);
+        if (!Number.isFinite(actual) || Math.abs(actual - expected[channel]) > 0.002) {
+          throw new Error(format + ' pixel mismatch at pixel ' + pixel + ', channel ' + channel +
+            ': expected ' + expected[channel] + ', got ' + actual);
+        }
+      }
+    }
+  }
+
   const exited = once(child, 'close');
   const shutdown = await request('ci-shutdown', 'host.shutdown');
   if (shutdown.shutdown !== true) throw new Error('The native OFX helper did not acknowledge shutdown.');
@@ -224,7 +287,7 @@ try {
     exited,
     new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000)),
   ]);
-  process.stdout.write('Native OpenFX smoke test passed: handshake, descriptor/parameter scan, Filter render, connected SourceFrom/SourceTo Transition render, timestamp interpolation, persistent OFX instance reuse, progress updates and exact RGBA8 pixels.\\n');
+  process.stdout.write('Native OpenFX smoke test passed: handshake, descriptor/parameter scan, Filter render, connected SourceFrom/SourceTo Transition render, timestamp interpolation, persistent OFX instance reuse, progress updates and exact RGBA8/RGBA16F/RGBA32F pixels.\\n');
 } catch (error) {
   child.kill();
   throw error;
