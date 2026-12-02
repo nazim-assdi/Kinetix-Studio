@@ -15,7 +15,7 @@
           };
         }
 
-        const createSolid = (r, g, b) => {
+        const createSolid = (r, g, b, alpha = 255) => {
           const canvas = document.createElement('canvas');
           canvas.width = 4;
           canvas.height = 4;
@@ -25,7 +25,7 @@
             image.data[offset] = r;
             image.data[offset + 1] = g;
             image.data[offset + 2] = b;
-            image.data[offset + 3] = 255;
+            image.data[offset + 3] = alpha;
           }
           context.putImageData(image, 0, 0);
           return canvas;
@@ -97,16 +97,59 @@
             throw new Error('Unexpected GPU pixel. Expected approximately ' +
               expected.join(',') + ', received ' + actual.join(',') + '.');
           }
-          return {
-            ok: true,
-            skipped: false,
-            adapterInfo: executor.adapterInfo,
-            actualPixel: actual,
-            expectedPixel: expected,
-            intermediateFormat: 'rgba16float',
-            outputFormat: 'rgba8unorm',
-            passCount: result.graph.orderedNodes.length,
-          };
+          const alphaNodes = [
+            {
+              id: 'alpha-output',
+              kind: 'output',
+              inputs: ['alpha-linear'],
+              output: resource('alpha-final', 'rgba8unorm'),
+              parameters: { toneMap: 'none' },
+            },
+            {
+              id: 'alpha-linearize',
+              kind: 'transform',
+              inputs: ['alpha-source'],
+              output: resource('alpha-linear', 'rgba16float'),
+              parameters: { decodeSrgb: true },
+            },
+            {
+              id: 'alpha-source-node',
+              kind: 'source',
+              inputs: [],
+              output: resource('alpha-source', 'rgba8unorm'),
+            },
+          ];
+          const alphaResult = await executor.render(
+            alphaNodes,
+            'alpha-output',
+            new Map([['alpha-source', createSolid(255, 0, 0, 128)]])
+          );
+          try {
+            const alphaFrame = await alphaResult.readback();
+            const alphaPixel = [...alphaFrame.data.slice(0, 4)];
+            const alphaExpected = [255, 0, 0, 128];
+            const alphaMatches = alphaPixel.every((value, index) =>
+              Math.abs(value - alphaExpected[index]) <= 3
+            );
+            if (!alphaMatches) {
+              throw new Error('Straight-alpha readback mismatch. Expected ' +
+                alphaExpected.join(',') + ', received ' + alphaPixel.join(',') + '.');
+            }
+            return {
+              ok: true,
+              skipped: false,
+              adapterInfo: executor.adapterInfo,
+              actualPixel: actual,
+              expectedPixel: expected,
+              alphaPixel,
+              alphaExpected,
+              intermediateFormat: 'rgba16float',
+              outputFormat: 'rgba8unorm',
+              passCount: result.graph.orderedNodes.length + alphaResult.graph.orderedNodes.length,
+            };
+          } finally {
+            alphaResult.destroy();
+          }
         } finally {
           result?.destroy();
           executor.destroy();
