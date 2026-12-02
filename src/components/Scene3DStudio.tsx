@@ -678,6 +678,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         },
         graphics: gpuReport ? {
           status: 'passed', adapter: gpuReport.adapter, architecture: gpuReport.architecture,
+          features: gpuReport.features, limits: gpuReport.limits,
           grid: gpuReport.grid, activeVoxels: gpuReport.activeVoxels,
           outputBytes: gpuReport.outputBytes, elapsedMs: gpuReport.elapsedMs,
         } : { status: 'failed-or-unavailable', error: gpuError },
