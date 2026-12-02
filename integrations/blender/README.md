@@ -16,7 +16,7 @@ Kinetix 3D Studio can export its current scene as an embedded-asset GLB and pass
 - Runtime-detected denoising: OpenImageDenoise with Accurate prefiltering and albedo/normal guides when available; otherwise OptiX when exposed by Blender; if neither exists, the manifest reports denoising unavailable rather than silently claiming it ran.
 - Cycles path tracing, physically based glTF Principled materials, imported lights/cameras and mesh geometry.
 - Transparent 16-bit multilayer OpenEXR (ZIP), selecting the actual OpenEXR enum accepted by the installed Blender build; supported Z, position, UV, normal, diffuse, glossy, transmission, emission, environment, shadow, AO, mist, vector, object/material index and Cryptomatte passes are enabled when available.
-- GPU is selected when a supported backend/device is found; failed GPU renders are retried on CPU.
+- Kinetix probes OPTIX, CUDA, HIP, ONEAPI and METAL, enables every compatible device in the selected backend, and reuses that backend across animation frames. If a render fails it tries the other supported GPU backends before using CPU.
 
 Each frame is written as `frame_000001.exr`, `frame_000002.exr`, and so on, into a dedicated sequence folder. `Kinetix-Cycles-Manifest.json` records the render fingerprint, Blender version, device, frame range, samples, colour-management mode, camera, lights, passes and completed frames. Re-running the same job with the same scene/settings skips already validated EXR frames; invalid or stale frames are re-rendered. The Kinetix UI displays per-frame progress and can cancel an active process.
 
