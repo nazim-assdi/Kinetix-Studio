@@ -40,6 +40,7 @@ export interface NativeOfxPluginDescriptor {
   apiVersion: number;
   contexts: OfxRenderContext[];
   pixelFormats: OfxPixelFormat[];
+  parameters: Array<{ name: string; label: string; type: string; editable: boolean; secret: boolean; default?: number; min?: number; max?: number; options?: string[] }>;
   binarySha256: string;
   trustedByUser: boolean;
 }
@@ -117,17 +118,6 @@ export function validateNativeOfxHandshake(value: unknown): HandshakeValidation 
   return { ok: true, value: value as unknown as NativeOfxHostHandshake };
 }
 
-export function validateSharedImagePlane(value: unknown): value is SharedImagePlane {
-  if (!isRecord(value)) return false;
-  const { handle, byteOffset, byteLength, width, height, rowStrideBytes, pixelFormat } = value;
-  if (typeof handle !== 'string' || !/^[a-zA-Z0-9_-]{8,128}$/.test(handle)) return false;
-  if (![byteOffset, byteLength, width, height, rowStrideBytes].every((item) => Number.isSafeInteger(item) && Number(item) >= 0)) return false;
-  if (Number(width) < 1 || Number(height) < 1 || Number(byteLength) < 1) return false;
-  if (!['RGBA8', 'RGBA16F', 'RGBA32F'].includes(String(pixelFormat))) return false;
-  const bytesPerPixel = pixelFormat === 'RGBA8' ? 4 : pixelFormat === 'RGBA16F' ? 8 : 16;
-  if (Number(rowStrideBytes) < Number(width) * bytesPerPixel) return false;
-  return Number(byteLength) >= Number(rowStrideBytes) * Number(height);
-}
 
 export function validateNativeOfxPluginDescriptor(value: unknown): value is NativeOfxPluginDescriptor {
   if (!isRecord(value) || !isRecord(value.version)) return false;
@@ -135,7 +125,7 @@ export function validateNativeOfxPluginDescriptor(value: unknown): value is Nati
   if (typeof value.label !== 'string' || !value.label.trim() || typeof value.vendor !== 'string' || !value.vendor.trim()) return false;
   if (!['OfxImageEffectPluginAPI'].includes(String(value.api)) || value.apiVersion !== 1) return false;
   if (![value.version.major, value.version.minor, value.version.patch].every((part) => Number.isInteger(part) && Number(part) >= 0)) return false;
-  if (!Array.isArray(value.contexts) || !value.contexts.every((item) => ['filter', 'general', 'transition'].includes(String(item)))) return false;
+  if (!Array.isArray(value.contexts) || !value.contexts.every((item) => ['filter', 'transition'].includes(String(item)))) return false;
   if (!Array.isArray(value.pixelFormats) || !value.pixelFormats.every((item) => ['RGBA8', 'RGBA16F', 'RGBA32F'].includes(String(item)))) return false;
   if (typeof value.binarySha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(value.binarySha256)) return false;
   return typeof value.trustedByUser === 'boolean';
