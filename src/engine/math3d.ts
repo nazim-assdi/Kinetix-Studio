@@ -1,4 +1,4 @@
-import { TimelineClip, TransformState } from '../types/editor';
+import { CompositionSettings, TimelineClip, TransformState } from '../types/editor';
 import { evaluateClipTransform } from './keyframes';
 import { clamp } from './timecode';
 import {
@@ -158,14 +158,15 @@ export function worldTransformToState(world: WorldTransform3D): TransformState {
 export function resolveWorldTransform(
   clip: TimelineClip,
   allClips: TimelineClip[],
-  globalTime: number
+  globalTime: number,
+  composition?: CompositionSettings
 ): WorldTransform3D {
   const chain: { clip: TimelineClip; transform: TransformState }[] = [];
   const visited = new Set<string>();
   let current: TimelineClip | undefined = clip;
   while (current && !visited.has(current.id)) {
     visited.add(current.id);
-    chain.push({ clip: current, transform: evaluateClipTransform(current, globalTime, allClips) });
+    chain.push({ clip: current, transform: evaluateClipTransform(current, globalTime, allClips, new Set(), composition) });
     if (!current.parentId) break;
     current = allClips.find((candidate) => candidate.id === current!.parentId);
   }
@@ -206,7 +207,8 @@ export function resolveCameraViewState(
   allClips: TimelineClip[],
   globalTime: number,
   compWidth: number,
-  compHeight: number = compWidth
+  compHeight: number = compWidth,
+  composition?: CompositionSettings
 ): CameraViewState {
   let position: Vector3 = { x: 0, y: 0, z: -900 };
   let orientation = IDENTITY_QUATERNION;
@@ -219,7 +221,7 @@ export function resolveCameraViewState(
 
   if (cameraClip?.cameraProps) {
     const props = cameraClip.cameraProps;
-    const cameraWorld = resolveWorldTransform(cameraClip, allClips, globalTime);
+    const cameraWorld = resolveWorldTransform(cameraClip, allClips, globalTime, composition);
     position = { x: cameraWorld.x, y: cameraWorld.y, z: -900 + cameraWorld.z };
     focalLength = clamp(props.focalLength || 35, 4, 500);
     sensorWidth = clamp(props.sensorWidth ?? 36, 8, 100);
@@ -274,9 +276,10 @@ export function projectLayerPointThroughCamera(
   localX: number,
   localY: number,
   localZ = 0,
-  cameraState?: CameraViewState
+  cameraState?: CameraViewState,
+  composition?: CompositionSettings
 ): { x: number; y: number; depth: number; visible: boolean } {
-  const camera = cameraState ?? resolveCameraViewState(cameraClip, allClips, globalTime, compWidth, compHeight);
+  const camera = cameraState ?? resolveCameraViewState(cameraClip, allClips, globalTime, compWidth, compHeight, composition)
   const worldPoint = transformPoint3(world.matrix, { x: localX, y: localY, z: localZ });
   const view = rotateVector3(
     {
@@ -320,9 +323,10 @@ export function projectLayerThroughCamera(
   allClips: TimelineClip[],
   globalTime: number,
   compWidth: number,
-  compHeight: number
+  compHeight: number,
+  composition?: CompositionSettings
 ): CameraProjectionResult {
-  const camera = resolveCameraViewState(cameraClip, allClips, globalTime, compWidth, compHeight);
+  const camera = resolveCameraViewState(cameraClip, allClips, globalTime, compWidth, compHeight, composition)
   const cameraPosition = camera.position;
   const cameraInverse = camera.inverseOrientation;
   const focalPx = camera.focalPixels;
@@ -386,7 +390,8 @@ export function computeLightShading(
   layerWorld: WorldTransform3D,
   lights: TimelineClip[],
   allClips: TimelineClip[],
-  globalTime: number
+  globalTime: number,
+  composition?: CompositionSettings
 ): LightShading {
   if (lights.length === 0) {
     return { brightnessFactor: 1, tintColor: '#ffffff', tintAlpha: 0 };
@@ -405,7 +410,7 @@ export function computeLightShading(
   for (const light of lights) {
     const props = light.lightProps;
     if (!props) continue;
-    const lightWorld = resolveWorldTransform(light, allClips, globalTime);
+    const lightWorld = resolveWorldTransform(light, allClips, globalTime, composition);
     const intensity = clamp(props.intensity / 100, 0, 10);
 
     if (props.lightType === 'ambient') {

@@ -755,7 +755,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       clips,
       playheadTime,
       composition.width,
-      composition.height
+      composition.height,
+      composition
     );
 
     let hitInfo: {
@@ -779,7 +780,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         playheadTime >= c.start && playheadTime <= c.start + c.duration
       ).sort((a, b) => Number(b.id === selectedClipId) - Number(a.id === selectedClipId));
       for (const c of candidates) {
-        const world = resolveWorldTransform(c, clips, playheadTime);
+        const world = resolveWorldTransform(c, clips, playheadTime, composition);
         let cx = composition.width / 2 + world.x;
         let cy = composition.height / 2 + world.y;
         const m = world.matrix;
@@ -794,7 +795,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           skewX = (Math.cos(rotationRad) * basisY.x + Math.sin(rotationRad) * basisY.y) / effScaleY;
         }
         if (c.is3D) {
-          const projection = projectLayerThroughCamera(world, activeCamera, clips, playheadTime, composition.width, composition.height);
+          const projection = projectLayerThroughCamera(world, activeCamera, clips, playheadTime, composition.width, composition.height, composition);
           if (!projection.visible) continue;
           cx = projection.screenX;
           cy = projection.screenY;
@@ -813,7 +814,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           baseW = c.solidProps.width;
           baseH = c.solidProps.height;
         } else if (c.kind === 'shape' && c.shapeProps) {
-          const shapeTransform = evaluateClipTransform(c, playheadTime, clips);
+          const shapeTransform = evaluateClipTransform(c, playheadTime, clips, new Set(), composition);
           baseW = Math.max(1, shapeTransform.shapeWidth ?? c.shapeProps.width);
           baseH = Math.max(1, shapeTransform.shapeHeight ?? c.shapeProps.height);
         } else if (c.kind === 'text' && c.textProps) {
@@ -901,7 +902,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               point.x,
               point.y,
               frontDepth,
-              activeCameraView
+              activeCameraView,
+              composition
             )
           );
           isInside = maskControlHit || (
@@ -925,7 +927,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
     const { clip: hitClip, localX, localY, halfW, halfH, scaleX: layerScaleX, scaleY: layerScaleY, rotationRad, centerX, centerY, baseWidth, baseHeight } = hitInfo;
     onSelectClip(hitClip.id);
-    const transform = evaluateClipTransform(hitClip, playheadTime, clips);
+    const transform = evaluateClipTransform(hitClip, playheadTime, clips, new Set(), composition);
 
     // Select, Mask and Pin tools can all grab an enabled mask directly in the preview.
     // Mask handles take priority over the pivot so a mask never becomes unreachable.
@@ -1081,7 +1083,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       });
       if (handle) {
         if (hitClip.kind === 'shape' && hitClip.shapeProps) {
-          const shapeTransform = evaluateClipTransform(hitClip, playheadTime, clips);
+          const shapeTransform = evaluateClipTransform(hitClip, playheadTime, clips, new Set(), composition);
           dragRef.current = {
             mode: 'resize-shape',
             clipId: hitClip.id,

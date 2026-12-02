@@ -1370,7 +1370,7 @@ export default function App() {
     (clipId: string) => {
       const target = clips.find((c) => c.id === clipId);
       if (!target) return;
-      const evalT = evaluateClipTransform(target, playheadRef.current, clips);
+      const evalT = evaluateClipTransform(target, playheadRef.current, clips, new Set(), composition);
       const frozen = freezeFrameClip(target, playheadRef.current, evalT);
       commitHistory(tracks, [...clips, frozen]);
       setSelectedClipId(frozen.id);
@@ -1392,7 +1392,7 @@ export default function App() {
     (clipId: string, anchorX: number, anchorY: number) => {
       updateClipById(clipId, (clip) => {
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-        const current = evaluateClipTransform(clip, playheadRef.current, clips);
+        const current = evaluateClipTransform(clip, playheadRef.current, clips, new Set(), composition);
         const deltaAnchorX = anchorX - (current.anchorX ?? 0);
         const deltaAnchorY = anchorY - (current.anchorY ?? 0);
         const radians = (current.rotation * Math.PI) / 180;
