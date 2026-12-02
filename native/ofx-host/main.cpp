@@ -233,6 +233,9 @@ void destroyPersistentOfxSession() {
   }
 #endif
   gPersistentOfxSession->instance.reset();
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  if (auto* context = getOfxOpenGLContext()) context->releaseCurrent();
+#endif
   // The SDK's process-global cache owns plugin binaries/handlers. Clear it
   // while the associated Host and ImageEffect PluginCache are still alive.
   OFX::Host::PluginCache::clearPluginCache();
@@ -809,14 +812,22 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
       result << '"' << jsonEscape(context) << '"';
     }
     std::set<std::string> supportedFormats;
+    std::vector<std::string> gpuContexts;
     std::map<std::string, std::set<std::string>> formatsByContext;
     for (const auto& context : plugin->getContexts()) {
       auto* contextDescriptor = plugin->getContext(context);
       if (!contextDescriptor) continue;
+      const std::string gpuSupport = contextDescriptor->getProps().getStringProperty(kOfxImageEffectPropOpenGLRenderSupported);
+      if (gpuSupport == "true" || gpuSupport == "needed") gpuContexts.push_back(context);
       auto& formats = formatsByContext[context];
       if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthByte)) { formats.insert("RGBA8"); supportedFormats.insert("RGBA8"); }
       if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthHalf)) { formats.insert("RGBA16F"); supportedFormats.insert("RGBA16F"); }
       if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthFloat)) { formats.insert("RGBA32F"); supportedFormats.insert("RGBA32F"); }
+    }
+    result << "],\"gpuContexts\":[";
+    for (std::size_t i = 0; i < gpuContexts.size(); ++i) {
+      if (i) result << ',';
+      result << "\"" << jsonEscape(gpuContexts[i]) << "\"";
     }
     result << "],\"pixelFormats\":[";
     bool firstFormat = true;
