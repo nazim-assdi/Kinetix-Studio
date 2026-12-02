@@ -1239,7 +1239,7 @@ test('AE expression engine evaluates wiggle, loopOut, math, and rejects unsafe s
   const ctx = { time: 1.5, localTime: 1.5, duration: 4, value: 100, onError: (error: unknown) => expressionErrors.push(String(error)) };
   const wig = evaluateExpression('value + wiggle(3, 25)', ctx);
   assert.deepEqual(expressionErrors, [], 'wiggle expression should not enter the safe fallback path');
-  assert.ok(Number.isFinite(wig) && wig >= 75 && wig <= 125 && wig !== 100);
+  assert.ok(Number.isFinite(wig) && wig >= 75 && wig <= 125 && wig !== 100, `wiggle result=${wig}; errors=${expressionErrors.join('; ')}`);
 
   const looped = evaluateExpression('loopOut(2) * 10', { ...ctx, localTime: 3.0 });
   assert.equal(looped, 1250);
