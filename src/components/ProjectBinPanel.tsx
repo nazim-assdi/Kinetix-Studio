@@ -161,6 +161,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onRemoveAsset,
   onUpdateSelectedTextProps,
   onAddAssetToTimeline,
+  onAddGeneratedAsset,
   onApplyEffectToSelected,
   onToggleEffect,
   onRemoveEffect,
