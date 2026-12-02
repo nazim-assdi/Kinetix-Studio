@@ -155,8 +155,10 @@ This document defines the production pipeline target for Kinetix Studio. It sepa
 The current feature branch includes an optional Blender Cycles path-traced still-frame route for the 3D Studio scene:
 
 - 3D Studio exports its current visible scene to an embedded-asset GLB. The desktop bridge invokes an installed Blender executable in background mode.
-- Blender imports the GLB and renders with Cycles using adaptive sampling, OpenImageDenoise, and a 16-bit multilayer OpenEXR file. The bridge enables the supported Z, normal, diffuse, glossy, transmission, emission, environment, shadow, ambient-occlusion, vector and Cryptomatte passes where exposed by the installed Blender version.
+- Blender imports the GLB and renders with Cycles using 512-sample adaptive sampling, Light Tree, accurately prefiltered OpenImageDenoise, and a 16-bit multilayer OpenEXR file. The bridge enables the supported Z, normal, diffuse, glossy, transmission, emission, environment, shadow, ambient-occlusion, vector and Cryptomatte passes where exposed by the installed Blender version.
 - A supported GPU backend/device is selected when available; a failed GPU render is retried on CPU. Blender must be installed separately. GPU backend support is hardware/driver-specific.
 - ACEScg is only selected when an external OCIO config is supplied and its `scene_linear` role explicitly points to ACEScg. Otherwise the pipeline uses Blender's scene-linear working data with its available display transform (normally AgX) and is explicitly not labelled ACEScg.
 
 **Scope boundary:** this first Cycles integration renders one still frame from the current 3D Studio GLB. It does not yet render the complete 2D video timeline, animated 3D sequence, Kinetix transitions/effects, or edit-ready multilayer AOV compositing inside Kinetix. MP4 timeline output remains the Canvas 2D/2.5D compositor plus FFmpeg encoder. The Cycles frame export also depends on the subset of scene/material/animation data that the GLB exporter can preserve.
+
+- The 3D Studio default is 512 Cycles samples with a 0.005 adaptive noise threshold, Light Tree and Accurate OpenImageDenoise prefiltering; users may adjust scene complexity or resolution externally if memory/time is constrained.
