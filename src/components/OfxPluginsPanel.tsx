@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Blocks, Check, FolderSearch, ImagePlus, Loader2, ShieldAlert, TerminalSquare } from 'lucide-react';
 import type { TimelineClip } from '../types/editor';
 
+type OfxPixelFormat = 'RGBA8' | 'RGBA16F' | 'RGBA32F';
+
 type OfxPluginParameter = {
   name: string;
   label: string;
@@ -58,6 +60,7 @@ interface OfxPluginsPanelProps {
     label: string;
     duration: number;
     parameters: Record<string, number | boolean>;
+    pixelFormat: OfxPixelFormat;
   }) => void;
 }
 
@@ -76,9 +79,21 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
   const [transitionToFile, setTransitionToFile] = useState<File | null>(null);
   const [timelineTransitionDuration, setTimelineTransitionDuration] = useState(0.75);
   const [parameterValues, setParameterValues] = useState<Record<string, Record<string, number | boolean>>>({});
+  const [selectedPixelFormats, setSelectedPixelFormats] = useState<Record<string, OfxPixelFormat>>({});
   const [preview, setPreview] = useState<{ pluginId: string; pluginLabel: string; width: number; height: number; rgba: ArrayBuffer; source: 'test' | 'selected-still' | 'transition' } | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const transitionFileInputRef = useRef<HTMLInputElement>(null);
+
+  const getRenderPixelFormat = (plugin: OfxPlugin): OfxPixelFormat => {
+    const formats = (plugin.pixelFormats ?? []).filter((format): format is OfxPixelFormat =>
+      format === 'RGBA8' || format === 'RGBA16F' || format === 'RGBA32F'
+    );
+    const selected = selectedPixelFormats[plugin.identifier];
+    if (selected && formats.includes(selected)) return selected;
+    if (formats.includes('RGBA16F')) return 'RGBA16F';
+    if (formats.includes('RGBA32F')) return 'RGBA32F';
+    return 'RGBA8';
+  };
 
   const getRenderParameters = (plugin: OfxPlugin): Record<string, number | boolean> => {
     const values = parameterValues[plugin.identifier] ?? {};
@@ -162,6 +177,10 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
         timeSeconds: 0,
         pixelAspect: 1,
         rgba: frame.data.slice().buffer,
+        pixelFormat: getRenderPixelFormat(plugins.find((plugin) => plugin.identifier === pluginId) ?? {
+          identifier: pluginId, label: pluginId, vendor: '', version: { major: 0, minor: 0, patch: 0 },
+          api: '', apiVersion: 1, contexts: [], pixelFormats: ['RGBA8'], parameters: [], trustedByUser: false,
+        }),
         parameters: getRenderParameters(plugins.find((plugin) => plugin.identifier === pluginId) ?? {
           identifier: pluginId, label: pluginId, vendor: '', version: { major: 0, minor: 0, patch: 0 },
           api: '', apiVersion: 1, contexts: [], pixelFormats: [], parameters: [], trustedByUser: false,
@@ -219,6 +238,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
           fps: 30,
           timeSeconds: 0,
           pixelAspect: 1,
+          pixelFormat: getRenderPixelFormat(plugin),
           rgba: frame.data.slice().buffer,
           parameters: getRenderParameters(plugin),
         });
@@ -259,6 +279,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
       label: plugin.label || plugin.identifier,
       duration: Math.max(2 / 120, Math.min(4, timelineTransitionDuration)),
       parameters,
+      pixelFormat: getRenderPixelFormat(plugin),
     });
     setWarning('OpenFX transition attached to the selected edit point. Adjust its duration in the Timeline transition controls.');
   };
@@ -325,6 +346,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
         fps: 30,
         timeSeconds: 0,
         pixelAspect: 1,
+        pixelFormat: getRenderPixelFormat(plugin),
         inputs: [
           { name: 'SourceFrom', frames: [{ timeSeconds: 0, rgba: sourceFrom }] },
           { name: 'SourceTo', frames: [{ timeSeconds: 0, rgba: sourceTo }] },
@@ -477,6 +499,23 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
                 <span className="rounded bg-[#273142] px-1.5 py-1 text-[#C6D2E5]">v{plugin.version.major}.{plugin.version.minor}.{plugin.version.patch}</span>
                 {plugin.contexts.map((context) => <span key={context} className="rounded bg-[#202B3C] px-1.5 py-1 text-[#AFC8ED]">{formatContext(context)}</span>)}
                 {plugin.pixelFormats.map((format) => <span key={format} className="rounded bg-[#2B2A25] px-1.5 py-1 text-[#DDC991]">{format}</span>)}
+                {plugin.pixelFormats.length > 1 && (
+                  <label className="ml-auto flex items-center gap-1 text-[9px] text-[#B8C7DB]">
+                    Render depth
+                    <select
+                      value={getRenderPixelFormat(plugin)}
+                      onChange={(event) => setSelectedPixelFormats((current) => ({
+                        ...current,
+                        [plugin.identifier]: event.target.value as OfxPixelFormat,
+                      }))}
+                      className="rounded border border-[#3B4A5D] bg-[#1B2431] px-1.5 py-1 text-[9px] text-white"
+                    >
+                      {plugin.pixelFormats.filter((format): format is OfxPixelFormat =>
+                        format === 'RGBA8' || format === 'RGBA16F' || format === 'RGBA32F'
+                      ).map((format) => <option key={format} value={format}>{format}</option>)}
+                    </select>
+                  </label>
+                )}
               </div>
               {plugin.parameters?.some((parameter) => parameter.editable && !parameter.secret) && (
                 <div className="mt-3 space-y-2 rounded border border-[#2D3A4B] bg-[#111923] p-2">
