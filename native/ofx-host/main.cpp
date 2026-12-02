@@ -196,7 +196,7 @@ double readNumberField(const std::string& line, const std::string& key, double f
 
 std::map<std::string, double> readNumericParameters(const std::string& line) {
   std::map<std::string, double> values;
-  const auto key = line.find("\\"parameters\\"");
+  const auto key = line.find("\"parameters\"");
   if (key == std::string::npos) return values;
   const auto open = line.find('{', key);
   if (open == std::string::npos) return values;
@@ -208,7 +208,7 @@ std::map<std::string, double> readNumericParameters(const std::string& line) {
     const char ch = line[i];
     if (inString) {
       if (escaped) escaped = false;
-      else if (ch == '\\\\') escaped = true;
+      else if (ch == '\\') escaped = true;
       else if (ch == '"') inString = false;
       continue;
     }
@@ -218,7 +218,7 @@ std::map<std::string, double> readNumericParameters(const std::string& line) {
   }
   if (close == std::string::npos) return values;
   const std::string object = line.substr(open + 1, close - open - 1);
-  const std::regex field(R"("((?:\\\\.|[^"\\\\])*)"\\s*:\\s*(-?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
+  const std::regex field(R"("((?:\\.|[^"\\])*)"\s*:\s*(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
   for (std::sregex_iterator it(object.begin(), object.end(), field), end; it != end; ++it) {
     try {
       const double value = std::stod((*it)[2].str());
