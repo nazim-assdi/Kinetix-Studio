@@ -5,16 +5,23 @@ on:
     branches:
       - main
       - desktop/windows-installer
+      - feature/pro-mask-toolkit
   pull_request:
     branches:
       - main
+      - feature/unified-effects-auto-keyframes-workspace
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: kinetix-windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows-installer:
+    name: Build Windows x64 NSIS installer
     runs-on: windows-latest
     steps:
       - name: Check out repository
@@ -24,6 +31,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Install dependencies (retry transient release-asset download failures)
         shell: pwsh
@@ -53,10 +61,27 @@ jobs:
       - name: Build Windows installer
         run: npm run dist:win
 
+      - name: Verify installer and write SHA-256 checksum
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem -Path release -Filter '*.exe' -File | Sort-Object Length -Descending | Select-Object -First 1
+          if (-not $installer) {
+            throw "No Windows installer was produced in release/."
+          }
+          if ($installer.Length -lt 1MB) {
+            throw "Installer is unexpectedly small ($($installer.Length) bytes)."
+          }
+          $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash
+          "$hash  $($installer.Name)" | Set-Content -Path release/SHA256SUMS.txt -Encoding ascii
+          Write-Host "Verified installer: $($installer.Name) ($($installer.Length) bytes)"
+          Write-Host "SHA-256: $hash"
+
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
           name: Kinetix-Studio-Windows-Installer
-          path: release/*.exe
+          path: |
+            release/*.exe
+            release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
