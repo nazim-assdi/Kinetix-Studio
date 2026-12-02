@@ -53,6 +53,7 @@ type RenderSession = {
 
 type CyclesTimelineSession = {
   id: string;
+  blenderPath: string;
   inputDirectory: string;
   outputDirectory: string;
   audioPath: string;
@@ -1833,7 +1834,7 @@ ipcMain.handle('kinetix:start-cycles-timeline-render', async (_event, request: {
   const previewPath = path.join(outputDirectory, path.basename(basePath) + '_Preview.mp4');
   await writeFile(audioPath, Buffer.alloc(0), { flag: 'wx' });
   const session: CyclesTimelineSession = {
-    id, inputDirectory, outputDirectory, audioPath, basePath, previewPath,
+    id, blenderPath, inputDirectory, outputDirectory, audioPath, basePath, previewPath,
     width, height, fps, duration, frameCount, samples,
     nextFrame: 0, audioBytes: 0,
   };
@@ -1885,7 +1886,7 @@ ipcMain.handle('kinetix:finish-cycles-timeline-render', async (_event, sessionId
   if (session.nextFrame !== session.frameCount) {
     throw new Error('Timeline upload is incomplete: received ' + session.nextFrame + ' of ' + session.frameCount + ' frames.');
   }
-  const blenderPath = await findBlenderExecutable();
+  const blenderPath = session.blenderPath;
   if (!blenderPath) throw new Error('Blender is not available for the final Cycles timeline pass.');
   const scriptPath = app.isPackaged
     ? path.join(process.resourcesPath, 'blender', 'kinetix_cycles_timeline_render.py')
