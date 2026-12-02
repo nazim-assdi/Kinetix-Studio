@@ -71,11 +71,10 @@ export interface GpuBackendCapabilities {
   float16Renderable?: boolean;
 }
 
-export type GpuBackendKind = 'webgpu' | 'webgl2' | 'canvas2d';
+export type GpuBackendKind = 'webgpu' | 'canvas2d';
 
 export function selectGpuBackend(capabilities: GpuBackendCapabilities): GpuBackendKind {
   if (capabilities.webgpu) return 'webgpu';
-  if (capabilities.webgl2) return 'webgl2';
   return 'canvas2d';
 }
 
