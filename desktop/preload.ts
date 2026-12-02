@@ -83,10 +83,12 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     width?: number; height?: number; crf?: number;
   }): Promise<{ id: string; name: string; src: string; width: number; height: number; duration: number; size: number; sourceName: string; proxyPath: string }> =>
     ipcRenderer.invoke('kinetix:generate-media-proxy', request),
-  generateGlbLods: (glb: ArrayBuffer | Uint8Array, ratios?: number[]): Promise<{
+  generateGlbLods: (glb: ArrayBuffer | Uint8Array, ratios?: number[], options?: {
+    automatic?: boolean; assetName?: string;
+  }): Promise<{
     outputDirectory: string; manifestPath: string; sourceSha256: string; blenderVersion: string;
     levels: Array<{ level: number; file: string; ratio: number; triangles?: number; sourceTriangles?: number; sha256: string; bytes: number }>;
-  } | null> => ipcRenderer.invoke('kinetix:generate-glb-lods', { glb, ratios }),
+  } | null> => ipcRenderer.invoke('kinetix:generate-glb-lods', { glb, ratios, ...(options ?? {}) }),
   startCyclesTimelineRender: (request: {
     width: number; height: number; fps: number; duration: number; frameCount: number; samples?: number; projectName: string;
   }): Promise<{ sessionId: string; totalFrames: number; sequenceDirectory: string } | null> =>
