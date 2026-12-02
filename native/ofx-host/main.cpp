@@ -556,7 +556,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
   result << "{\"rendered\":true,\"identifier\":\"" << jsonEscape(pluginIdentifier)
          << "\",\"width\":" << width << ",\"height\":" << height
          << ",\"format\":\"" << pixelFormat << "\",\"context\":\"" << contextName
-         << "\\",\\\"timeSeconds\\\":" << timeSeconds << ",\\\"transitionProgress\\\":";
+         << "\",\"timeSeconds\":" << timeSeconds << ",\"transitionProgress\":";
   const auto progress = MyHost::gRenderFrameContext.numericParameters.find(kOfxImageEffectTransitionParamName);
   if (progress == MyHost::gRenderFrameContext.numericParameters.end()) result << "null";
   else result << progress->second;
