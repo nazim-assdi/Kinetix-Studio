@@ -869,13 +869,7 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     duration: ctx.duration,
     value: ctx.value,
     source: ctx.source ?? (clip ? (ctx.host?.getSourceInfo?.(clip.id) ?? clip.sourceInfo ?? clip) : ctx.value),
-    footage: markFunction((clipRef?: string | number) => {
-      const layer = clipRef === undefined ? clip : typeof clipRef === 'number'
-        ? (ctx.allClips ?? [])[Math.max(0, Math.floor(clipRef) - 1)]
-        : (ctx.allClips ?? []).find((item) => item.id === clipRef || item.name === clipRef);
-      if (!layer) return undefined;
-      return ctx.host?.getSourceInfo?.(layer.id) ?? layer.sourceInfo;
-    }, state),
+
     sampleImage: markFunction((point: number[], radius = [0.5, 0.5], postEffect = true) =>
       ctx.host?.sampleImage?.(clip?.id ?? '', point, radius, postEffect, state.currentTime) ?? [0, 0, 0, 0], state),
     sampleImageAsync: markFunction((point: number[], radius = [0.5, 0.5], postEffect = true) =>
