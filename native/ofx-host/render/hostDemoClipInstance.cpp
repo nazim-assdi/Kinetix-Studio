@@ -206,7 +206,8 @@ namespace MyHost {
   //  1 if the images can only be sampled continuously (eg: the clip is in fact an animating roto spline and can be rendered anywhen). 
   bool MyClipInstance::getContinuousSamples() const
   {
-    return false;
+    const auto found = gRenderFrameContext.clipInputs.find(_name);
+    return found != gRenderFrameContext.clipInputs.end() && found->second.size() > 1;
   }
 
 
@@ -246,10 +247,10 @@ namespace MyHost {
       return _outputImage;
     }
     else {
-      const TimedInputFrame* frame = gRenderFrameContext.findInputFrame(_name, time);
-      if (!frame) return nullptr;
-      // The plug-in owns the fetched image reference and releases it after use.
-      return new MyImage(*this, time, &frame->rgbaTopDown);
+      TimedInputFrame frame;
+      if (!gRenderFrameContext.sampleInputFrame(_name, time, frame)) return nullptr;
+      // Frame bytes are copied into the host image before this temporary sample is released.
+      return new MyImage(*this, time, &frame.rgbaTopDown);
     }
   }
 
