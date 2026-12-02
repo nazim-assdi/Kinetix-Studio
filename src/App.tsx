@@ -1642,9 +1642,15 @@ export default function App() {
         const definition = EFFECT_LIBRARY.find((entry) => entry.type === effect.type);
         if (definition) return { ...effect, params: { ...definition.defaultParams }, keyframes: undefined, enabled: true };
         if (effect.nativeOfxIdentifier) {
+          const nativeParameters = effect.nativeOfxParameters ?? [];
           return {
             ...effect,
-            params: Object.fromEntries((effect.nativeOfxParameters ?? []).map((parameter) => [parameter.id, parameter.defaultValue])),
+            params: Object.fromEntries(nativeParameters
+              .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) <= 1)
+              .map((parameter) => [parameter.id, parameter.defaultValue])),
+            nativeOfxVectorParams: Object.fromEntries(nativeParameters
+              .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) > 1)
+              .map((parameter) => [parameter.id, (parameter.defaultValues ?? []).slice(0, 4)])),
             keyframes: undefined,
             enabled: true,
           };
@@ -3379,25 +3385,41 @@ export default function App() {
               onRunAiInpaint={handleRunAiInpaint}
               onApplyPersonMatte={(clipId, personMatte) => updateClipById(clipId, (clip) => ({ ...clip, personMatte }), true)}
               onApplyNativeOfxRender={handleApplyNativeOfxRender}
-              onAddNativeOfxEffect={(clipId, plugin) => updateClipById(
-                clipId,
-                (clip) => ({
-                  ...clip,
-                  effects: [
-                    ...clip.effects,
-                    {
-                      id: 'fx_native_ofx_' + crypto.randomUUID(),
-                      type: 'native-ofx' as const,
-                      name: plugin.label || plugin.identifier,
-                      enabled: true,
-                      params: Object.fromEntries((plugin.parameters ?? []).map((parameter) => [parameter.id, parameter.defaultValue])),
-                      nativeOfxIdentifier: plugin.identifier,
-                      nativeOfxParameters: plugin.parameters,
-                    },
-                  ],
-                }),
-                true
-              )}
+              onAddNativeOfxEffect={(clipId, plugin) => {
+                const parameters = plugin.parameters ?? [];
+                const scalarParams = Object.fromEntries(parameters
+                  .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) <= 1)
+                  .map((parameter) => [parameter.id, parameter.defaultValue]));
+                const vectorParams = Object.fromEntries(parameters
+                  .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) > 1)
+                  .map((parameter) => [
+                    parameter.id,
+                    (parameter.defaultValues ?? Array.from(
+                      { length: parameter.dimension ?? 2 },
+                      () => parameter.defaultValue
+                    )).slice(0, 4),
+                  ]));
+                updateClipById(
+                  clipId,
+                  (clip) => ({
+                    ...clip,
+                    effects: [
+                      ...clip.effects,
+                      {
+                        id: 'fx_native_ofx_' + crypto.randomUUID(),
+                        type: 'native-ofx' as const,
+                        name: plugin.label || plugin.identifier,
+                        enabled: true,
+                        params: scalarParams,
+                        nativeOfxIdentifier: plugin.identifier,
+                        nativeOfxParameters: parameters,
+                        nativeOfxVectorParams: vectorParams,
+                      },
+                    ],
+                  }),
+                  true
+                );
+              }}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
