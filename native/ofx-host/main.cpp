@@ -402,6 +402,15 @@ std::string renderPluginFrame(const std::string& requestLine) {
   MyHost::gRenderFrameContext.pixelFormat = pixelFormat;
   readRenderInputs(requestLine, expectedBytes, timeSeconds);
   readRenderParameters(requestLine);
+  if (contextName == "transition") {
+    const double explicitProgress = readNumberField(
+      requestLine, kOfxImageEffectTransitionParamName,
+      std::numeric_limits<double>::quiet_NaN()
+    );
+    if (std::isfinite(explicitProgress)) {
+      MyHost::gRenderFrameContext.numericParameters[kOfxImageEffectTransitionParamName] = explicitProgress;
+    }
+  }
 
   if (contextName == "filter" && !MyHost::gRenderFrameContext.hasConnectedInput(kOfxImageEffectSimpleSourceClipName)) {
     throw std::runtime_error("Filter-context rendering requires a connected Source input frame.");
@@ -547,7 +556,11 @@ std::string renderPluginFrame(const std::string& requestLine) {
   result << "{\"rendered\":true,\"identifier\":\"" << jsonEscape(pluginIdentifier)
          << "\",\"width\":" << width << ",\"height\":" << height
          << ",\"format\":\"" << pixelFormat << "\",\"context\":\"" << contextName
-         << "\",\"timeSeconds\":" << timeSeconds << "}";
+         << "\\",\\\"timeSeconds\\\":" << timeSeconds << ",\\\"transitionProgress\\\":";
+  const auto progress = MyHost::gRenderFrameContext.numericParameters.find(kOfxImageEffectTransitionParamName);
+  if (progress == MyHost::gRenderFrameContext.numericParameters.end()) result << "null";
+  else result << progress->second;
+  result << "}";
   return result.str();
 }
 
