@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - feature/unified-effects-auto-keyframes-workspace
+      - feature/pro-mask-toolkit
 
 permissions:
   contents: read
@@ -29,10 +30,20 @@ jobs:
         run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py
       - name: Validate Cinema 4D, OpenVDB and Blender bridge Python syntax
         run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py integrations/openvdb/kinetix_openvdb_bridge.py integrations/blender/kinetix_cycles_render.py integrations/blender/smoke_scene.py
-      - name: Test OpenVDB bridge cache codec
-        run: python integrations/openvdb/kinetix_openvdb_bridge.py --self-test
+      - name: Validate render worker, farm, LOD and interchange Python syntax
+        run: python -m py_compile integrations/blender/kinetix_render_worker.py integrations/blender/kinetix_render_farm.py integrations/blender/kinetix_generate_lods.py integrations/blender/kinetix_interchange_package.py integrations/blender/kinetix_cycles_hardware_qa.py
+      - name: Test OpenVDB and new render/interchange helpers
+        run: |
+          python integrations/openvdb/kinetix_openvdb_bridge.py --self-test
+          python integrations/blender/kinetix_render_worker.py --self-test
+          python integrations/blender/kinetix_render_farm.py --self-test
+          python integrations/blender/kinetix_generate_lods.py --self-test
+          python integrations/blender/kinetix_interchange_package.py --self-test
+          python integrations/blender/kinetix_cycles_hardware_qa.py --self-test
       - name: Run engine tests
         run: npm test
+      - name: Test non-destructive FFmpeg proxy generation
+        run: npm run test:media-proxy
       - name: Type-check
         run: npm run lint
       - name: Build production bundle
