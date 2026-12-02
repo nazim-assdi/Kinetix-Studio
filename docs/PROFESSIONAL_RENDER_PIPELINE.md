@@ -150,24 +150,18 @@ This document defines the production pipeline target for Kinetix Studio. It sepa
 - Memory-pressure scene with large textures and a defined low-memory fallback.
 
 
-## Implemented offline renderer: Blender Cycles 3D Studio stills
+## Implemented offline renderer: Blender Cycles 3D Studio animation sequence
 
-The current feature branch includes an optional Blender Cycles path-traced still-frame route for the 3D Studio scene:
+The current feature branch includes an offline Blender Cycles path-traced animation route for the 3D Studio scene:
 
-- 3D Studio exports its current visible scene to an embedded-asset GLB. The desktop bridge invokes an installed Blender executable in background mode.
-- Blender imports the GLB and renders with Cycles using 512-sample adaptive sampling, Light Tree, accurately prefiltered OpenImageDenoise, and a 16-bit multilayer OpenEXR file. The bridge enables the supported Z, normal, diffuse, glossy, transmission, emission, environment, shadow, ambient-occlusion, vector and Cryptomatte passes where exposed by the installed Blender version.
-- A supported GPU backend/device is selected when available; a failed GPU render is retried on CPU. Blender must be installed separately. GPU backend support is hardware/driver-specific.
-- ACEScg is only selected when an external OCIO config is supplied and its `scene_linear` role explicitly points to ACEScg. Otherwise the pipeline uses Blender's scene-linear working data with its available display transform (normally AgX) and is explicitly not labelled ACEScg.
+- 3D Studio exports visible geometry, supported Principled materials/textures, cameras, lights and transform keyframes to an embedded-asset GLB. The desktop bridge launches an installed Blender executable in background mode.
+- Cycles renders each frame at the master setting (1920×1080, 512 samples, adaptive noise threshold 0.005, Light Tree). The frame renderer writes transparent 16-bit multilayer OpenEXR (ZIP), using the multilayer format enum actually accepted by the installed Blender build. This handles Blender 4.x legacy enums and Blender 5.x media-type/dynamic enum variants.
+- Denoising is detected at runtime: OpenImageDenoise with Albedo+Normal, Accurate prefiltering and High quality when available; OptiX is used only when Blender exposes it; otherwise denoising is reported as unavailable and is not falsely marked enabled.
+- Supported Z, position, UV, normal, diffuse, glossy, transmission, emission, environment, shadow, ambient-occlusion, mist, vector, object/material index and Cryptomatte passes are enabled where the installed Blender API exposes them. Object/material IDs are assigned deterministically. Imported/generated lights and the world are assigned to separate Light Groups through their data-block properties where supported.
+- glTF coordinates are kept in Metric/Meters (1 Blender unit = 1 meter). The exporter embeds the GLB scene assets, avoiding broken external texture paths for the supported glTF data.
+- GPU selection is attempted only when a supported Cycles backend/device is detected. GPU render failure removes the partial frame and retries it on CPU. Actual backend support still depends on installed GPU, driver and Blender build.
+- Each frame is saved to a temporary filename, checked for a valid OpenEXR signature, then atomically promoted. A job fingerprint includes the source GLB, frame range, FPS, quality and Blender version; only validated frames from a matching job are skipped on resume. The UI receives progress events and supports cancellation.
+- A display-managed PNG preview is derived from each EXR through Blender's active view transform. Bundled FFmpeg creates a BT.709 MP4 preview and registers it in Kinetix Project Bin. That preview can be edited on the regular timeline while the EXR sequence remains the master output.
+- For ACEScg, the desktop bridge downloads the official OpenColorIO-Config-ACES 4.0.0 CG config (ACES 2.0 / OCIO 2.5), verifies its pinned SHA-256 digest, caches it in user data and probes whether the installed Blender/OCIO runtime can load it. A custom config is accepted only when its `scene_linear` role identifies ACEScg. If download, validation or runtime compatibility fails, Blender scene-linear + AgX is used and manifest labels it as not ACEScg.
 
-**Scope boundary:** this first Cycles integration renders one still frame from the current 3D Studio GLB. It does not yet render the complete 2D video timeline, animated 3D sequence, Kinetix transitions/effects, or edit-ready multilayer AOV compositing inside Kinetix. MP4 timeline output remains the Canvas 2D/2.5D compositor plus FFmpeg encoder. The Cycles sequence export depends on the subset of scene/material/animation data that the GLB exporter can preserve; it currently exports transform animation, not all editor-only simulations, procedural nodes, material keyframes or proprietary shader graphs.
-
-- The 3D Studio default is 512 Cycles samples with a 0.005 adaptive noise threshold, Light Tree and Accurate OpenImageDenoise prefiltering; users may adjust scene complexity or resolution externally if memory/time is constrained.
-
-- The Cycles bridge computes a render fingerprint from the GLB, frame range, FPS, quality settings and Blender version. It resumes only frames with a valid OpenEXR signature from a matching job, writes each new frame to a temporary file and atomically promotes it after validation.
-- Progress events are emitted per rendered or skipped frame; the desktop app can cancel the active Blender process. A successful job writes a complete manifest only after every frame has passed validation.
-
-- ACES configuration source is pinned to the official OpenColorIO-Config-ACES v4.0.0 release asset with SHA-256 validation before caching; the application does not trust an unverified downloaded config.
-
-- A display-managed BT.709 MP4 preview is built from PNGs derived from the completed EXR renders and registered in the Kinetix Project Bin. The MP4 can be edited in the regular timeline, while the multilayer EXR remains the unflattened master.
-- Blender view layers receive per-light and world Light Groups where available. Object and material pass indices are assigned deterministically, and supported position/UV/depth/normal/vector/cryptomatte AOVs are enabled.
-- The imported glTF scene is explicitly configured for metric units with one Blender unit equal to one meter; no arbitrary rescaling is applied to imported geometry.
+**Scope boundary:** this route renders the animated 3D Studio GLB scene, not the entire Kinetix 2D video timeline. It does not convert Kinetix editor-only effects/transitions, particle/volume/simulation solvers, proprietary Cinema 4D/OFX nodes or every procedural shader into Cycles equivalents. The resulting MP4 preview can be placed on the existing timeline for normal Kinetix 2D editing/effects, but this does not mean those effects were rendered by Cycles. There is no network render farm yet. Cross-hardware visual parity, production colour-chart validation and rendering on the user's own GPU/Blender installation remain pending until verified on target hardware.
