@@ -212,14 +212,14 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         }
         gpuExecutorRef.current = executor;
         onGpuPreviewStatus(executor
-          ? 'WebGPU ready · single still-image paused preview'
-          : 'WebGPU unavailable · Canvas2D fallback');
+          ? 'WebGPU ready · multi-layer timeline compositor'
+          : 'WebGPU unavailable · Canvas2D compatibility renderer');
         onMediaLoaded();
       })
       .catch((error) => {
         if (!cancelled) {
           gpuExecutorRef.current = null;
-          onGpuPreviewStatus('WebGPU unavailable · ' + (error instanceof Error ? error.message : String(error)));
+          onGpuPreviewStatus('WebGPU unavailable · Canvas2D fallback · ' + (error instanceof Error ? error.message : String(error)));
           onMediaLoaded();
         }
       });
