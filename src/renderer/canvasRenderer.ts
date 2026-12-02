@@ -1905,6 +1905,94 @@ function renderAdvancedWarpEffect(
   return true;
 }
 
+function applyNativeOpenFxPostEffect(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fx: EffectItem,
+  time: number,
+  mediaCache: MediaCache
+): boolean {
+  const identifier = fx.nativeOfxIdentifier;
+  if (!identifier) return false;
+  const renderer = mediaCache.nativeOfxRenderer;
+  if (!renderer || width < 1 || height < 1 || width > 4096 || height > 4096) return true;
+
+  let source: ImageData;
+  try {
+    source = ctx.getImageData(0, 0, width, height);
+  } catch {
+    // Cross-origin/tainted frames are not passed to native code.
+    return true;
+  }
+
+  // Fingerprint the actual upstream pixels as well as effect/time/parameter state.
+  // This makes cache entries safe when the source frame, an earlier effect, or a
+  // keyframed OFX parameter changes while the clip ID remains stable.
+  let hash = 2166136261;
+  for (let index = 0; index < source.data.length; index++) {
+    hash ^= source.data[index];
+    hash = Math.imul(hash, 16777619);
+  }
+  const parameters: Record<string, number> = {};
+  for (const [key, raw] of Object.entries(fx.params ?? {})) {
+    if (/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(key) && Number.isFinite(raw)) {
+      parameters[key] = raw;
+    }
+  }
+  const parameterKey = Object.keys(parameters).sort().map((key) => key + '=' + parameters[key]).join(';');
+  const cacheKey = [
+    fx.id, identifier, time.toFixed(5), width + 'x' + height,
+    (hash >>> 0).toString(16), parameterKey,
+  ].join('|');
+
+  const cached = mediaCache.nativeOfxFrames.get(cacheKey);
+  if (cached && cached.width === width && cached.height === height) {
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(cached.pixels), width, height), 0, 0);
+    mediaCache.nativeOfxFrames.delete(cacheKey);
+    mediaCache.nativeOfxFrames.set(cacheKey, cached);
+    return true;
+  }
+
+  if (!mediaCache.nativeOfxPending.has(cacheKey)) {
+    const input = source.data.slice().buffer;
+    const request = renderer({
+      identifier,
+      width,
+      height,
+      fps: mediaCache.nativeOfxFps ?? 30,
+      timeSeconds: Math.max(0, time),
+      pixelAspect: 1,
+      parameters,
+      rgba: input,
+    }).then((result) => {
+      if (result.width !== width || result.height !== height ||
+          result.format !== 'RGBA8' || result.rgba.byteLength !== width * height * 4) {
+        throw new Error('The native OFX helper returned an invalid RGBA8 timeline frame.');
+      }
+      const pixels = new Uint8ClampedArray(result.rgba.slice(0));
+      mediaCache.nativeOfxFrames.set(cacheKey, { width, height, pixels });
+      while (mediaCache.nativeOfxFrames.size > 48) {
+        const oldest = mediaCache.nativeOfxFrames.keys().next().value;
+        if (!oldest) break;
+        mediaCache.nativeOfxFrames.delete(oldest);
+      }
+    }).catch((error) => {
+      // Keep the current frame unmodified when a plug-in rejects this frame.
+      // The same frame is not retried continuously; a time/parameter/input change
+      // generates a new cache key and allows a fresh render attempt.
+      console.warn('[Kinetix OFX]', fx.name, error instanceof Error ? error.message : String(error));
+    }).finally(() => {
+      mediaCache.nativeOfxPending.delete(cacheKey);
+      mediaCache.nativeOfxOnReady?.();
+    });
+    mediaCache.nativeOfxPending.set(cacheKey, request);
+  }
+  // While native rendering is in flight, preserve the last fully rendered input.
+  // The preview/export wrapper re-renders as soon as the native frame is ready.
+  return true;
+}
+
 function applyAdvancedPostEffect(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -1913,6 +2001,9 @@ function applyAdvancedPostEffect(
   time: number,
   mediaCache: MediaCache
 ): boolean {
+  if (fx.nativeOfxIdentifier) {
+    return applyNativeOpenFxPostEffect(ctx, width, height, fx, time, mediaCache);
+  }
   const type = fx.type as AdvancedEffectType;
   if (fx.pluginId && fx.pluginEffectId) {
     const input = getScratchCanvas(mediaCache, 'plugin-input-' + fx.id, width, height);
@@ -2913,6 +3004,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   // renders share that private cache, but never share or seek active preview videos.
   const sampleRuntime = inheritedSampleRuntime ?? createExpressionSampleRuntime();
   if (nativeOfxRenderer) mediaCache.nativeOfxRenderer = nativeOfxRenderer;
+  mediaCache.nativeOfxFps = composition.fps;
   if (onMediaLoaded) mediaCache.nativeOfxOnReady = onMediaLoaded;
   if (!expressionSamplingDisabled && !inheritedSampleRuntime) {
     mediaCache.expressionSampleRuntime = sampleRuntime;
