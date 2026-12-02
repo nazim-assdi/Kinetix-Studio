@@ -54,9 +54,16 @@ A successful texture bake preserves the evaluated appearance as a bitmap, **not*
 
 The importer does **not** rebuild arbitrary Cinema 4D node-material graphs, XPresso graphs, dynamics/pyro caches, renderer-specific settings, all constraints, or every object/plugin type losslessly. Render settings are metadata; they do not reproduce the original renderer's pipeline. Plugin discovery is not proof that every plugin was executed or imported correctly.
 
-## On-device QA
+## On-device QA and evidence export
 
-- **GPU Visual QA** dispatches the actual WebGPU compute/pressure step on the current adapter, reads its result back and displays it in the 3D viewport. Inspect the result on the target GPU. The readback preview is not zero-copy WebGPU rendering.
-- **Test C4D Runtime** starts the installed `c4dpy` host after a warning/consent prompt, creates a temporary cube, runs Current State to Object, and reports host version, discovered plugin count and resulting polygon count. It does not run every plugin or certify every project.
+Open **Scene 3D Studio** in the installed Kinetix desktop build. Run these tests on the same PC and GPU/driver that will be used for production:
 
-These diagnostic buttons must be run on the target machine to obtain hardware/runtime evidence. CI validates Python syntax, the OpenVDB cache codec, engine tests, TypeScript and the production bundle; it cannot substitute for testing a locally licensed Cinema 4D installation or the user's actual GPU/driver.
+1. **GPU Visual QA** performs a real WebGPU compute dispatch, pressure step and CPU readback against the current adapter. If WebGPU is unavailable, the report records that failure but still attempts the CPU sparse Pyro and MAC/APIC paths.
+2. The test also runs three sparse-brick CPU Pyro steps and three staggered MAC/APIC FLIP steps, verifies finite simulation buffers and creates side-by-side WebGPU, sparse-atlas and MAC/APIC raymarch previews in the viewport.
+3. Inspect the three previews for missing/black volumes, flicker, holes, unexpected orientation or device loss. The WebGPU display is a readback-to-WebGL preview, not zero-copy WebGPU rendering.
+4. **Test C4D + Bake** starts the installed `c4dpy` host after a warning/consent prompt. It creates a temporary cube, evaluates it to polygons, creates a standard material and UVW texture tag, runs the native `InitBakeTexture` / `BakeTexture` operation, validates the returned PNG signature and reports the installed host version, plugin inventory, polygon count and bake size. A successful host launch without a successful material bake is a failed QA result.
+5. **Open .c4d Scene** runs the real project importer against a user-selected project. The resulting QA report records source file name, mesh/vertex/hierarchy counts, animation tracks, FieldLists, node graph inventory, native-baked material assets/assignments and importer warnings. Inspect the imported scene visually; a temporary cube test alone does not certify a real project.
+
+Use **Export QA Report + PNG** to save `Kinetix-Runtime-QA-Report.json` and a screenshot of the current 3D viewport. Run the GPU test, C4D runtime+bake test, and open a representative real `.c4d` project before exporting the final report. The JSON distinguishes passed, failed and not-yet-run tests.
+
+CI validates Python syntax, the OpenVDB cache codec, engine tests, TypeScript and the production bundle. It cannot execute a licensed local Cinema 4D runtime or inspect your GPU's actual rendered output. Do not mark the hardware/runtime QA as passed until the tests have been run locally and the exported screenshot has been visually inspected.
