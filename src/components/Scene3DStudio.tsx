@@ -1933,10 +1933,15 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
     try {
       unsubscribeProgress = desktop.onCyclesFarmProgress?.((progress) => {
         if (progress.renderId !== renderId) return;
-        setFarmProgress({
+        setFarmProgress((current) => ({
+          ...(current ?? { renderId, stage: 'worker' }),
           ...progress,
+          renderId,
+          // Worker percent is chunk-local; keep the overall job frame count from
+          // the initial event and label the current chunk explicitly in the UI.
+          totalFrames: current?.totalFrames,
           workerStatus: progress.status,
-        });
+        }));
         if (progress.stage === 'worker') {
           setStatus(
             'Network Farm · ' + (progress.worker ?? 'worker') + ' · frames ' +
@@ -3254,9 +3259,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
           <button type="button" onClick={() => void generateSceneLodSet()} disabled={lodBusy || cyclesBusy || farmBusy} title="Create a separate, hash-verified GLB LOD set. The current scene is not modified." className="flex items-center gap-1.5 rounded border border-[#486B55] bg-[#17291E] px-2.5 py-1.5 text-[11px] text-[#CDE7D1] hover:bg-[#203D2C] disabled:opacity-45"><Layers className="h-3.5 w-3.5" />{lodBusy ? 'Building LODs…' : 'Generate LODs'}</button>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
-          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">EXR <select aria-label="Cycles render resolution" value={cyclesResolution} disabled={cyclesBusy} onChange={(event) => setCyclesResolution(event.target.value as '1080p' | '1440p' | '2160p')} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value="1080p">1080p</option><option value="1440p">1440p</option><option value="2160p">4K</option></select></label>
-          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">Samples <select aria-label="Cycles render samples" value={cyclesSamples} disabled={cyclesBusy} onChange={(event) => setCyclesSamples(Number(event.target.value) as 512 | 1024)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={512}>512</option><option value={1024}>1024</option></select></label>
-          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">FPS <select aria-label="Cycles render frame rate" value={cyclesFps} disabled={cyclesBusy} onChange={(event) => setCyclesFps(Number(event.target.value) as 24 | 30 | 60)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={24}>24</option><option value={30}>30</option><option value={60}>60</option></select></label>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">EXR <select aria-label="Cycles render resolution" value={cyclesResolution} disabled={cyclesBusy || farmBusy} onChange={(event) => setCyclesResolution(event.target.value as '1080p' | '1440p' | '2160p')} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value="1080p">1080p</option><option value="1440p">1440p</option><option value="2160p">4K</option></select></label>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">Samples <select aria-label="Cycles render samples" value={cyclesSamples} disabled={cyclesBusy || farmBusy} onChange={(event) => setCyclesSamples(Number(event.target.value) as 512 | 1024)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={512}>512</option><option value={1024}>1024</option></select></label>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">FPS <select aria-label="Cycles render frame rate" value={cyclesFps} disabled={cyclesBusy || farmBusy} onChange={(event) => setCyclesFps(Number(event.target.value) as 24 | 30 | 60)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={24}>24</option><option value={30}>30</option><option value={60}>60</option></select></label>
           <button type="button" disabled={farmBusy} onClick={() => { if (cyclesBusy && cyclesProgress?.renderId) { void window.kinetixDesktop?.cancelCyclesRender(cyclesProgress.renderId); setStatus("Cancelling Cycles render…"); } else if (!cyclesBusy) { void renderSceneWithCycles(); } }} title="Render an animated 16-bit multilayer EXR sequence with Blender Cycles; click again to cancel" className="flex items-center gap-1.5 rounded border border-[#6F8D56] bg-[#253A25] px-2.5 py-1.5 text-[11px] font-semibold text-[#E3F2D8] hover:bg-[#314B30] disabled:opacity-45"><Sun className="h-3.5 w-3.5" />{cyclesBusy ? "Cancel Cycles · " + (cyclesProgress?.percent ?? 0) + "%" : "Cycles Master EXR"}</button>
           <button type="button" onClick={() => setShowFarmSetup(true)} disabled={cyclesBusy || farmBusy || lodBusy} title="Distribute the current 3D Studio GLB animation across authenticated Cycles workers" className="flex items-center gap-1.5 rounded border border-[#3F6786] bg-[#172C3D] px-2.5 py-1.5 text-[11px] font-semibold text-[#D6ECFA] hover:bg-[#1D4059] disabled:opacity-45"><GitBranch className="h-3.5 w-3.5" />{farmBusy ? 'Farm ' + (farmProgress?.percent ?? 0) + '%' : 'Network Farm'}</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
@@ -3315,7 +3320,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
                 <div aria-live="polite" className="rounded border border-[#345A70] bg-[#0D1C27] p-3">
                   <div className="mb-1 flex items-center justify-between gap-3 text-[10px] text-[#D1E8F5]">
                     <span>{farmBusy ? 'Distributed rendering' : farmProgress.stage === 'complete' ? 'Render complete' : 'Last farm status'}</span>
-                    <span className="font-mono">{farmProgress.percent ?? 0}% · {farmProgress.completedFrames ?? 0}/{farmProgress.totalFrames ?? 0} frames</span>
+                    <span className="font-mono">{farmProgress.worker ? 'Chunk ' + (farmProgress.frameStart ?? '?') + '–' + (farmProgress.frameEnd ?? '?') + ' · ' + (farmProgress.percent ?? 0) + '%' : (farmProgress.percent ?? 0) + '% · ' + (farmProgress.completedFrames ?? 0) + '/' + (farmProgress.totalFrames ?? 0) + ' frames'}</span>
                   </div>
                   <div className="h-1.5 overflow-hidden rounded bg-[#263A49]">
                     <div className="h-full rounded bg-[#6EB4D8] transition-[width]" style={{ width: (farmProgress.percent ?? 0) + '%' }} />
