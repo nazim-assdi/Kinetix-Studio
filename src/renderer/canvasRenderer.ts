@@ -1942,7 +1942,7 @@ function applyNativeOpenFxPostEffect(
   }
   const parameterKey = JSON.stringify(Object.keys(parameters).sort().map((key) => [key, parameters[key]]));
   const cacheKey = [
-    fx.id, identifier, time.toFixed(5), width + 'x' + height,
+    fx.id, identifier, fx.nativeOfxContext ?? 'OfxImageEffectContextFilter', time.toFixed(5), width + 'x' + height,
     (hash >>> 0).toString(16), parameterKey,
   ].join('|');
 
@@ -1959,6 +1959,7 @@ function applyNativeOpenFxPostEffect(
     const input = source.data.slice().buffer;
     const request = renderer({
       identifier,
+      context: fx.nativeOfxContext ?? 'OfxImageEffectContextFilter',
       width,
       height,
       fps: mediaCache.nativeOfxFps ?? 30,
