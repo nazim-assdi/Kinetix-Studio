@@ -525,6 +525,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
   const [status, setStatus] = useState('Ready');
   const [cyclesBusy, setCyclesBusy] = useState(false);
   const [lodBusy, setLodBusy] = useState(false);
+  const [autoLodOnImport, setAutoLodOnImport] = useState(false);
+  const autoLodQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [cyclesResolution, setCyclesResolution] = useState<'1080p' | '1440p' | '2160p'>('1080p');
   const [cyclesSamples, setCyclesSamples] = useState<512 | 1024>(512);
   const [cyclesFps, setCyclesFps] = useState<24 | 30 | 60>(24);
@@ -1593,6 +1595,48 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
       scene.add(root);
       selectObject(root);
       setStatus(animationCount ? 'Imported ' + file.name + ' · ' + animationCount + ' animation clip(s)' : 'Imported model: ' + file.name);
+      if (autoLodOnImport) {
+        autoLodQueueRef.current = autoLodQueueRef.current.then(async () => {
+          const desktop = window.kinetixDesktop;
+          if (!desktop?.generateGlbLods) {
+            setError('Auto LOD requires the installed Kinetix desktop build and Blender 4.x/5.x.');
+            return;
+          }
+          setLodBusy(true);
+          setError('');
+          setStatus('Auto LOD · exporting ' + name + ' as a separate GLB…');
+          try {
+            const exporter = new GLTFExporter();
+            const modelGlb = await new Promise<ArrayBuffer>((resolve, reject) => {
+              exporter.parse(
+                root,
+                (result) => result instanceof ArrayBuffer
+                  ? resolve(result)
+                  : reject(new Error('The automatic LOD exporter requires a binary GLB.')),
+                (cause) => reject(cause instanceof Error ? cause : new Error(String(cause))),
+                { binary: true, onlyVisible: true, trs: false }
+              );
+            });
+            const result = await desktop.generateGlbLods(
+              modelGlb,
+              [0.5, 0.25, 0.125],
+              { automatic: true, assetName: name }
+            );
+            if (result) {
+              setStatus('Imported ' + name + ' · automatic LOD0–LOD3 saved to ' + result.outputDirectory);
+            }
+          } catch (cause) {
+            const message = cause instanceof Error ? cause.message : 'Automatic LOD generation failed.';
+            setError('Model imported successfully, but Auto LOD failed: ' + message);
+            setStatus('Model imported · Auto LOD failed');
+          } finally {
+            setLodBusy(false);
+          }
+        }).catch((cause) => {
+          setError(cause instanceof Error ? cause.message : 'Automatic LOD queue failed.');
+          setLodBusy(false);
+        });
+      }
     };
     try {
       const extension = file.name.toLowerCase().split('.').pop();
@@ -1640,7 +1684,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
       setError(cause instanceof Error ? cause.message : 'Could not open this model.');
       setStatus('Import failed');
     }
-  }, [markObject, selectObject]);
+  }, [markObject, selectObject, autoLodOnImport]);
 
   const importAlembic = useCallback(async () => {
     const scene = sceneRef.current;
@@ -3258,6 +3302,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
           </>}
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
           <button type="button" onClick={() => void generateSceneLodSet()} disabled={lodBusy || cyclesBusy || farmBusy} title="Create a separate, hash-verified GLB LOD set. The current scene is not modified." className="flex items-center gap-1.5 rounded border border-[#486B55] bg-[#17291E] px-2.5 py-1.5 text-[11px] text-[#CDE7D1] hover:bg-[#203D2C] disabled:opacity-45"><Layers className="h-3.5 w-3.5" />{lodBusy ? 'Building LODs…' : 'Generate LODs'}</button>
+          <label className="flex items-center gap-1 rounded border border-[#354B5B] bg-[#131F2A] px-1.5 py-1 text-[9px] text-[#B6CCDD]" title="Generate verified LOD0–LOD3 files after each newly imported 3D model">
+            <input type="checkbox" checked={autoLodOnImport} disabled={lodBusy || farmBusy || cyclesBusy} onChange={(event) => setAutoLodOnImport(event.target.checked)} className="accent-[#73B6D8]" />
+            Auto LOD
+          </label>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
           <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">EXR <select aria-label="Cycles render resolution" value={cyclesResolution} disabled={cyclesBusy || farmBusy} onChange={(event) => setCyclesResolution(event.target.value as '1080p' | '1440p' | '2160p')} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value="1080p">1080p</option><option value="1440p">1440p</option><option value="2160p">4K</option></select></label>
           <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">Samples <select aria-label="Cycles render samples" value={cyclesSamples} disabled={cyclesBusy || farmBusy} onChange={(event) => setCyclesSamples(Number(event.target.value) as 512 | 1024)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={512}>512</option><option value={1024}>1024</option></select></label>
