@@ -334,7 +334,7 @@ void readRenderParameters(const std::string& requestLine) {
   const auto object = extractJsonContainer(requestLine, "parameters", '{', '}');
   // Parameter names are OFX identifiers (ASCII); use a deliberately small
   // grammar rather than a complex escaped-string expression here.
-  const std::regex entry(R"("([A-Za-z0-9_.-]+)"\s*:\s*(true|false|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?))");
+  const std::regex entry("\"([A-Za-z0-9_.-]+)\"\\s*:\\s*(true|false|-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?)");
   for (std::sregex_iterator it(object.begin(), object.end(), entry), end; it != end; ++it) {
     const std::string name = (*it)[1].str();
     const std::string raw = (*it)[2].str();
