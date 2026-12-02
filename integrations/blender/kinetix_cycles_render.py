@@ -55,7 +55,16 @@ def configure_colour_management(scene):
         except OSError:
             ocio_text = ""
 
-    is_aces_config = "ACEScg" in ocio_text or "acescg" in ocio_text.lower()
+    # Only label the working space ACEScg when the OCIO config explicitly
+    # assigns its scene_linear role to ACEScg. Merely listing a colour space
+    # named ACEScg is not enough to prove the working-space role.
+    role_match = None
+    for line in ocio_text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("scene_linear:"):
+            role_match = stripped.split(":", 1)[1].strip().strip("\"'")
+            break
+    is_aces_config = role_match is not None and "ACEScg" in role_match
     if is_aces_config:
         preferred = (
             "ACES 2.0 SDR-video",
@@ -123,15 +132,21 @@ def frame_scene_if_needed(scene):
 
 
 def add_studio_lights_if_needed(scene):
-    if any(obj.type == "LIGHT" for obj in scene.objects):
+    existing_lights = [obj for obj in scene.objects if obj.type == "LIGHT"]
+    if len(existing_lights) >= 2:
         return "Imported lights"
 
+    # GLB exports from Kinetix commonly contain its default directional key
+    # light. Add broad fill/rim area lights rather than treating that single
+    # key as a complete studio rig.
     light_specs = (
-        ("Kinetix Key", (4.0, 6.0, 4.5), (1.0, 0.91, 0.8), 1350.0, 5.0),
         ("Kinetix Fill", (-4.0, 2.5, 2.0), (0.56, 0.72, 1.0), 620.0, 4.0),
         ("Kinetix Rim", (1.0, 4.0, -5.0), (0.76, 0.86, 1.0), 1050.0, 3.0),
     )
+    existing_names = {obj.name for obj in existing_lights}
     for name, location, colour, energy, size in light_specs:
+        if name in existing_names:
+            continue
         data = bpy.data.lights.new(name, "AREA")
         data.energy = energy
         data.shape = "DISK"
@@ -149,7 +164,7 @@ def add_studio_lights_if_needed(scene):
     if background:
         background.inputs["Color"].default_value = (0.12, 0.14, 0.18, 1.0)
         background.inputs["Strength"].default_value = 0.22
-    return "Generated three-point studio lighting"
+    return "Imported key light with generated fill/rim lighting"
 
 
 def configure_render_passes(scene):
