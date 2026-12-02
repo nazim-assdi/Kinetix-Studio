@@ -77,6 +77,23 @@ add_custom_command(TARGET kinetix-test-invert POST_BUILD
   VERBATIM
 )
 
+# A real Transition-context fixture verifies two connected clips and progress.
+add_library(kinetix-test-transition MODULE test-plugin/transition.cpp)
+target_include_directories(kinetix-test-transition PRIVATE "${OFX_HEADER_DIR}")
+set_target_properties(kinetix-test-transition PROPERTIES
+  PREFIX ""
+  SUFFIX ".ofx"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugin-bin"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugin-bin"
+  WINDOWS_EXPORT_ALL_SYMBOLS ON
+)
+set(OFX_TEST_TRANSITION_BUNDLE_DIR "${CMAKE_BINARY_DIR}/test-plugins/kinetix-transition-test.ofx.bundle/Contents/${OFX_TEST_ARCH}")
+add_custom_command(TARGET kinetix-test-transition POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${OFX_TEST_TRANSITION_BUNDLE_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:kinetix-test-transition>" "${OFX_TEST_TRANSITION_BUNDLE_DIR}/kinetix-transition-test.ofx"
+  VERBATIM
+)
+
 
 if(WIN32)
   target_compile_definitions(kinetix-ofx-host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
