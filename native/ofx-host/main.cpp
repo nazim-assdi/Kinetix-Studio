@@ -284,6 +284,108 @@ double readNumberField(const std::string& line, const std::string& key, double f
   try { return std::stod(match[1].str()); } catch (...) { return fallback; }
 }
 
+std::vector<std::string> readObjectArrayField(const std::string& line, const std::string& key) {
+  std::vector<std::string> objects;
+  const auto keyPosition = line.find("\"" + key + "\"");
+  if (keyPosition == std::string::npos) return objects;
+  const auto arrayStart = line.find('[', keyPosition);
+  if (arrayStart == std::string::npos) return objects;
+  bool inString = false;
+  bool escaped = false;
+  int objectDepth = 0;
+  std::size_t objectStart = std::string::npos;
+  for (std::size_t i = arrayStart + 1; i < line.size(); ++i) {
+    const char ch = line[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch == '\\') escaped = true;
+      else if (ch == '"') inString = false;
+      continue;
+    }
+    if (ch == '"') inString = true;
+    else if (ch == '{') {
+      if (objectDepth++ == 0) objectStart = i;
+    } else if (ch == '}') {
+      if (objectDepth > 0 && --objectDepth == 0 && objectStart != std::string::npos) {
+        objects.push_back(line.substr(objectStart, i - objectStart + 1));
+        objectStart = std::string::npos;
+      }
+    } else if (ch == ']' && objectDepth == 0) {
+      break;
+    }
+    if (objects.size() >= 64) break;
+  }
+  return objects;
+}
+
+std::map<std::string, std::vector<MyHost::NativeOfxInputFrame>> readInputFrames(
+    const std::string& line,
+    const std::vector<std::uint8_t>& defaultSource,
+    int defaultWidth,
+    int defaultHeight,
+    double defaultPixelAspect,
+    double defaultTime,
+    bool includeDefaultSource) {
+  std::map<std::string, std::vector<MyHost::NativeOfxInputFrame>> frames;
+  if (includeDefaultSource && !defaultSource.empty()) {
+    MyHost::NativeOfxInputFrame source;
+    source.timeSeconds = defaultTime;
+    source.width = defaultWidth;
+    source.height = defaultHeight;
+    source.pixelAspect = defaultPixelAspect;
+    source.rgbaTopDown = defaultSource;
+    frames["Source"].push_back(std::move(source));
+  }
+
+  std::size_t totalBytes = defaultSource.size();
+  for (const auto& object : readObjectArrayField(line, "inputFrames")) {
+    const std::string clipName = readStringField(object, "clipName");
+    const std::string inputPath = readStringField(object, "inputPath");
+    const int width = static_cast<int>(readNumberField(object, "width", 0));
+    const int height = static_cast<int>(readNumberField(object, "height", 0));
+    const double pixelAspect = readNumberField(object, "pixelAspect", defaultPixelAspect);
+    const double timeSeconds = readNumberField(object, "timeSeconds", defaultTime);
+    if (clipName.empty() || !std::regex_match(clipName, std::regex("[A-Za-z_][A-Za-z0-9_.:-]{0,127}"))) {
+      throw std::runtime_error("An OFX temporal input frame has an invalid clip name.");
+    }
+    if (inputPath.empty() || width < 1 || height < 1 || width > 4096 || height > 4096 ||
+        static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) > 16'777'216ULL ||
+        !std::isfinite(timeSeconds) || timeSeconds < 0.0 ||
+        !std::isfinite(pixelAspect) || pixelAspect < 0.25 || pixelAspect > 4.0) {
+      throw std::runtime_error("An OFX temporal input frame has invalid dimensions, path or timing.");
+    }
+    const auto& current = frames[clipName];
+    if (current.size() >= 16) {
+      throw std::runtime_error("An OFX clip may provide at most 16 temporal source frames per render request.");
+    }
+    const std::size_t byteCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
+    totalBytes += byteCount;
+    if (totalBytes > 256ULL * 1024ULL * 1024ULL) {
+      throw std::runtime_error("The combined OFX temporal input frames exceed the 256 MB request limit.");
+    }
+    std::ifstream inputFile(inputPath, std::ios::binary);
+    if (!inputFile) throw std::runtime_error("Could not open named OFX input frame: " + clipName);
+    MyHost::NativeOfxInputFrame frame;
+    frame.timeSeconds = timeSeconds;
+    frame.width = width;
+    frame.height = height;
+    frame.pixelAspect = pixelAspect;
+    frame.rgbaTopDown.resize(byteCount);
+    inputFile.read(reinterpret_cast<char*>(frame.rgbaTopDown.data()), static_cast<std::streamsize>(byteCount));
+    if (inputFile.gcount() != static_cast<std::streamsize>(byteCount) ||
+        inputFile.peek() != std::char_traits<char>::eof()) {
+      throw std::runtime_error("Named OFX input frame has an unexpected byte length: " + clipName);
+    }
+    inputFile.close();
+    frames[clipName].push_back(std::move(frame));
+  }
+  for (auto& entry : frames) {
+    std::sort(entry.second.begin(), entry.second.end(),
+      [](const auto& left, const auto& right) { return left.timeSeconds < right.timeSeconds; });
+  }
+  return frames;
+}
+
 std::map<std::string, std::vector<double>> readNumericParameters(const std::string& line) {
   std::map<std::string, std::vector<double>> values;
   const auto key = line.find("\"parameters\"");
