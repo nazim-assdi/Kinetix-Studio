@@ -23,10 +23,13 @@ export function resolveActiveTimelineContentRange(
   const activeIds = new Set<string>();
 
   for (const clip of clips) {
+    const clipEnd = clip.start + clip.duration;
     if (
       !Number.isFinite(clip.start) ||
       !Number.isFinite(clip.duration) ||
-      clip.duration <= 0
+      !Number.isFinite(clipEnd) ||
+      clip.duration <= 0 ||
+      clipEnd <= 0
     ) continue;
 
     const track = trackById.get(clip.trackId);
