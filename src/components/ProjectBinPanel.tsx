@@ -854,7 +854,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     )}
                   </div>
 
-                  {asset.kind === 'video' && (
+                  {asset.kind === 'video' && !asset.proxyForAssetId && (
                     <button
                       type="button"
                       onClick={() => void handleGenerateProxy(asset)}
