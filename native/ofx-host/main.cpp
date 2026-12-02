@@ -459,6 +459,15 @@ struct ScopedOpenGLContextRelease {
 OfxStatus renderWithOpenGLEnabled(
     OFX::Host::ImageEffect::Instance& instance, OfxTime time,
     const OfxRectI& renderWindow, OfxPointD renderScale) {
+  auto* outputClip = dynamic_cast<MyHost::MyClipInstance*>(
+    instance.getClip(kOfxImageEffectOutputClipName));
+  if (!outputClip) return kOfxStatGLRenderFailed;
+  const char* format = MyHost::gRenderFrameContext.pixelFormat == "RGBA16F" ? kOfxBitDepthHalf
+    : MyHost::gRenderFrameContext.pixelFormat == "RGBA32F" ? kOfxBitDepthFloat : kOfxBitDepthByte;
+  OFX::Host::ImageEffect::Texture* outputTexture = outputClip->loadTexture(time, format, nullptr);
+  if (!outputTexture) return kOfxStatGLRenderFailed;
+  const int textureIndex = outputTexture->getProps().getIntProperty(kOfxImageEffectPropOpenGLTextureIndex);
+  const int textureTarget = outputTexture->getProps().getIntProperty(kOfxImageEffectPropOpenGLTextureTarget);
   const OFX::Host::Property::PropSpec renderProperties[] = {
     { kOfxPropTime, OFX::Host::Property::eDouble, 1, true, "0" },
     { kOfxImageEffectPropFieldToRender, OFX::Host::Property::eString, 1, true, kOfxImageFieldNone },
@@ -468,13 +477,20 @@ OfxStatus renderWithOpenGLEnabled(
     { kOfxImageEffectPropInteractiveRenderStatus, OFX::Host::Property::eInt, 1, true, "0" },
     { kOfxImageEffectPropRenderQualityDraft, OFX::Host::Property::eInt, 1, true, "0" },
     { kOfxImageEffectPropOpenGLEnabled, OFX::Host::Property::eInt, 1, true, "1" },
+    { kOfxImageEffectPropOpenGLTextureIndex, OFX::Host::Property::eInt, 1, true, "0" },
+    { kOfxImageEffectPropOpenGLTextureTarget, OFX::Host::Property::eInt, 1, true, "0" },
     OFX::Host::Property::propSpecEnd
   };
   OFX::Host::Property::Set inArgs(renderProperties);
   inArgs.setDoubleProperty(kOfxPropTime, time);
   inArgs.setIntPropertyN(kOfxImageEffectPropRenderWindow, &renderWindow.x1, 4);
   inArgs.setDoublePropertyN(kOfxImageEffectPropRenderScale, &renderScale.x, 2);
-  return instance.mainEntry(kOfxImageEffectActionRender, instance.getHandle(), &inArgs, nullptr);
+  inArgs.setIntProperty(kOfxImageEffectPropOpenGLTextureIndex, textureIndex);
+  inArgs.setIntProperty(kOfxImageEffectPropOpenGLTextureTarget, textureTarget);
+  const OfxStatus status = instance.mainEntry(
+    kOfxImageEffectActionRender, instance.getHandle(), &inArgs, nullptr);
+  outputTexture->releaseReference();
+  return status;
 }
 #endif
 
