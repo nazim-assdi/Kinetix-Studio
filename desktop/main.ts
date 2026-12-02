@@ -17,6 +17,10 @@ let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
 let lastChosenOfxDirectories: string[] = [];
+let persistentOfxRenderChild: ReturnType<typeof spawn> | null = null;
+let persistentOfxRenderHelperPath = '';
+let persistentOfxRenderStderr = '';
+let persistentOfxRenderQueue: Promise<void> = Promise.resolve();
 
 const RENDER_QUALITY = {
   compact: { preset: 'slow', crf: 22, audioBitrate: '160k' },
@@ -227,7 +231,8 @@ type OfxHelperReply = {
 
 function sendOfxHelperRequest(
   child: ReturnType<typeof spawn>,
-  request: { id: string; method: string; directories?: string[]; [key: string]: unknown }
+  request: { id: string; method: string; directories?: string[]; [key: string]: unknown },
+  timeoutMs = 20_000
 ): Promise<OfxHelperReply> {
   return new Promise((resolve, reject) => {
     const stream = child.stdout;
@@ -272,8 +277,8 @@ function sendOfxHelperRequest(
     };
     const timeout = setTimeout(() => {
       cleanup();
-      reject(new Error('The native OFX helper did not respond within 20 seconds.'));
-    }, 20_000);
+      reject(new Error('The native OFX helper did not respond within ' + Math.round(timeoutMs / 1000) + ' seconds.'));
+    }, timeoutMs);
     stream.on('data', onData);
     child.once('error', onError);
     child.once('close', onClose);
@@ -284,6 +289,72 @@ function sendOfxHelperRequest(
       reject(error instanceof Error ? error : new Error(String(error)));
     }
   });
+}
+
+async function acquirePersistentOfxRenderLock(): Promise<() => void> {
+  const previous = persistentOfxRenderQueue;
+  let release!: () => void;
+  persistentOfxRenderQueue = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  return release;
+}
+
+async function getPersistentOfxRenderHelper(helperPath: string): Promise<ReturnType<typeof spawn>> {
+  if (
+    persistentOfxRenderChild &&
+    persistentOfxRenderHelperPath === helperPath &&
+    !persistentOfxRenderChild.killed &&
+    persistentOfxRenderChild.exitCode === null &&
+    persistentOfxRenderChild.signalCode === null
+  ) {
+    return persistentOfxRenderChild;
+  }
+
+  if (persistentOfxRenderChild) {
+    const previous = persistentOfxRenderChild;
+    try {
+      await sendOfxHelperRequest(previous, { id: randomUUID(), method: 'host.shutdown' }, 2_000);
+    } catch {
+      // A failed or already exited worker is replaced below.
+    }
+    previous.kill();
+    persistentOfxRenderChild = null;
+    persistentOfxRenderHelperPath = '';
+  }
+
+  const child = spawn(helperPath, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  persistentOfxRenderChild = child;
+  persistentOfxRenderHelperPath = helperPath;
+  persistentOfxRenderStderr = '';
+  child.stderr?.on('data', (chunk: Buffer | string) => {
+    if (persistentOfxRenderChild === child) {
+      persistentOfxRenderStderr = (persistentOfxRenderStderr + String(chunk)).slice(-8_000);
+    }
+  });
+  child.once('close', () => {
+    if (persistentOfxRenderChild === child) {
+      persistentOfxRenderChild = null;
+      persistentOfxRenderHelperPath = '';
+    }
+  });
+  try {
+    const handshake = await sendOfxHelperRequest(child, {
+      id: randomUUID(),
+      method: 'host.handshake',
+    }, 20_000);
+    const result = handshake.result ?? {};
+    if (result.hostName !== 'Kinetix OFX Host' || result.imageTransport !== 'temporary-file') {
+      throw new Error('The persistent native OFX helper returned an incompatible handshake.');
+    }
+    return child;
+  } catch (error) {
+    if (persistentOfxRenderChild === child) {
+      persistentOfxRenderChild = null;
+      persistentOfxRenderHelperPath = '';
+    }
+    child.kill();
+    throw error;
+  }
 }
 
 ipcMain.handle('kinetix:scan-ofx-plugins', async () => {
