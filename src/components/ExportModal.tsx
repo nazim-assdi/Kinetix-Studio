@@ -11,6 +11,7 @@ import {
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
+import { resolveActiveTimelineContentRange } from '../engine/timelineRenderRange';
 import type { ProjectAsset } from '../types/editor';
 
 interface ExportModalProps {
@@ -103,30 +104,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  // Render only content on active tracks. Work Area and composition tail are
-  // intentionally ignored; hidden video tracks and muted audio tracks cannot
-  // extend the rendered range with invisible/silent clips.
-  const trackById = new Map(tracks.map((track) => [track.id, track]));
-  const hasSoloVideo = tracks.some((track) => track.kind === 'video' && track.solo);
-  // The offline audio mixer treats a solo track as exclusive for the audio mix.
-  const hasSoloAnyTrack = tracks.some((track) => track.solo);
-  const contentClips = clips.filter((clip) => {
-    if (!Number.isFinite(clip.start) || !Number.isFinite(clip.duration) || clip.duration <= 0) return false;
-    const track = trackById.get(clip.trackId);
-    if (!track) return false;
-    if (track.kind === 'video') return track.visible && (!hasSoloVideo || track.solo);
-    return !track.muted && (!hasSoloAnyTrack || track.solo);
-  });
-  const hasContent = contentClips.length > 0;
-  const contentStartTime = hasContent
-    ? Math.max(0, contentClips.reduce((start, clip) => Math.min(start, clip.start), Number.POSITIVE_INFINITY))
-    : 0;
-  const contentEndTime = hasContent
-    ? contentClips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0)
-    : 0;
-  const startSec = contentStartTime;
-  const endSec = contentEndTime;
-  const exportDuration = Number(Math.max(0, endSec - startSec).toFixed(3));
+  const contentRange = resolveActiveTimelineContentRange(clips, tracks);
+  const hasContent = contentRange.hasContent;
+  const contentClips = contentRange.clips;
+  const startSec = contentRange.startSec;
+  const endSec = contentRange.endSec;
+  const exportDuration = contentRange.duration;
 
   const handleSnapshotPng = async () => {
     try {
