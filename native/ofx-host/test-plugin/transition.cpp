@@ -92,9 +92,9 @@ static void writeComponent(std::uint8_t* destination, const char* depth, float v
 
 static OfxStatus defineRgbaClip(OfxImageEffectHandle effect, const char* name) {
   OfxPropertySetHandle properties = nullptr;
-  const OfxStatus status = gEffectSuite->clipDefine(effect, name, &properties);
+  OfxStatus status = gEffectSuite->clipDefine(effect, name, &properties);
   if (status != kOfxStatOK) return status;
-  OfxStatus status = gPropertySuite->propSetString(properties, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+  status = gPropertySuite->propSetString(properties, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
   if (status != kOfxStatOK) return status;
   gPropertySuite->propSetString(properties, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthByte);
   gPropertySuite->propSetString(properties, kOfxImageEffectPropSupportedPixelDepths, 1, kOfxBitDepthHalf);
