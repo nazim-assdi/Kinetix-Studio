@@ -200,20 +200,35 @@ export function evaluateClipTransform(
 ): TransformState {
   const localTime = getClipTimelineTime(clip, globalTime);
   const exp = clip.expressions ?? {};
-  const evalProp = (prop: AnimatableProperty, baseVal: number, seedOffset: number) => {
+  const evalProp = (prop: AnimatableProperty, baseVal: number, seedOffset: number): number => {
+    const propertyKey = `${clip.id}:${prop}`;
     const interpolated = interpolateKeyframes(clip.keyframes[prop], localTime, baseVal);
-    const ownExpression = exp[prop];
-    const ownValue = ownExpression ? evaluateExpression(ownExpression, {
-      time: globalTime, localTime, duration: clip.duration, value: interpolated, seedOffset,
-    }) : interpolated;
-    const link = clip.propertyLinks?.[prop];
-    if (!link || link.enabled === false || !allClips?.length) return ownValue;
-    const key = `${clip.id}:${prop}`;
-    if (evaluationStack.has(key)) return ownValue;
-    const sourceClip = allClips.find((candidate) => candidate.id === link.sourceClipId);
-    if (!sourceClip) return ownValue;
-    evaluationStack.add(key);
+    // Expression recursion reads the pre-expression value on re-entry, preventing dependency loops.
+    if (evaluationStack.has(propertyKey)) return interpolated;
+    evaluationStack.add(propertyKey);
     try {
+      const sampleValueAtTime = (sampleTime: number) =>
+        interpolateKeyframes(clip.keyframes[prop], getClipTimelineTime(clip, sampleTime), baseVal);
+      const sampleLayerProperty = (sourceClipId: string, sourceProperty: string, sampleTime: number) => {
+        const sourceClip = allClips?.find((candidate) => candidate.id === sourceClipId);
+        if (!sourceClip) return undefined;
+        if (sourceProperty.startsWith('controller:')) {
+          return sourceClip.controllerSliders?.find((item) => item.id === sourceProperty.slice(11))?.value;
+        }
+        const sourceTransform = evaluateClipTransform(sourceClip, sampleTime, allClips, evaluationStack);
+        if (sourceProperty === 'scale') return sourceTransform.scale;
+        return (sourceTransform as unknown as Partial<Record<AnimatableProperty, number>>)[sourceProperty as AnimatableProperty];
+      };
+      const ownExpression = exp[prop];
+      const ownValue = ownExpression ? evaluateExpression(ownExpression, {
+        time: globalTime, localTime, duration: clip.duration, value: interpolated,
+        seedOffset, property: prop, clip, allClips, keyframes: clip.keyframes[prop] ?? [],
+        sampleValueAtTime, sampleLayerProperty,
+      }) : interpolated;
+      const link = clip.propertyLinks?.[prop];
+      if (!link || link.enabled === false || !allClips?.length) return ownValue;
+      const sourceClip = allClips.find((candidate) => candidate.id === link.sourceClipId);
+      if (!sourceClip) return ownValue;
       let sourceValue: number | undefined;
       if (link.sourceProperty.startsWith('controller:')) {
         sourceValue = sourceClip.controllerSliders?.find((item) => item.id === link.sourceProperty.slice(11))?.value;
@@ -223,9 +238,13 @@ export function evaluateClipTransform(
       }
       if (typeof sourceValue !== 'number' || !Number.isFinite(sourceValue)) return ownValue;
       return evaluateExpression(link.expression ?? 'source', {
-        time: globalTime, localTime, duration: clip.duration, value: ownValue, source: sourceValue, seedOffset,
+        time: globalTime, localTime, duration: clip.duration, value: ownValue,
+        source: sourceValue, seedOffset, property: prop, clip, allClips,
+        keyframes: clip.keyframes[prop] ?? [], sampleValueAtTime, sampleLayerProperty,
       });
-    } finally { evaluationStack.delete(key); }
+    } finally {
+      evaluationStack.delete(propertyKey);
+    }
   };
 
   return {
@@ -235,6 +254,15 @@ export function evaluateClipTransform(
     anchorX: evalProp('anchorX', clip.transform.anchorX ?? 0, 4.1),
     anchorY: evalProp('anchorY', clip.transform.anchorY ?? 0, 5.2),
     scale: evalProp('scale', clip.transform.scale, 6.4),
+    scaleX: (clip.transform.scaleX !== undefined || clip.keyframes.scaleX?.length || exp.scaleX)
+      ? evalProp('scaleX', clip.transform.scaleX ?? clip.transform.scale, 6.41)
+      : evalProp('scale', clip.transform.scale, 6.4),
+    scaleY: (clip.transform.scaleY !== undefined || clip.keyframes.scaleY?.length || exp.scaleY)
+      ? evalProp('scaleY', clip.transform.scaleY ?? clip.transform.scale, 6.42)
+      : evalProp('scale', clip.transform.scale, 6.4),
+    scaleZ: (clip.transform.scaleZ !== undefined || clip.keyframes.scaleZ?.length || exp.scaleZ)
+      ? evalProp('scaleZ', clip.transform.scaleZ ?? clip.transform.scale, 6.43)
+      : evalProp('scale', clip.transform.scale, 6.4),
     rotation: evalProp('rotation', clip.transform.rotation, 7.8),
     rotationX: evalProp('rotationX', clip.transform.rotationX ?? 0, 8.5),
     rotationY: evalProp('rotationY', clip.transform.rotationY ?? 0, 9.9),
@@ -275,6 +303,9 @@ export function getAnimatableBaseValue(clip: TimelineClip, prop: AnimatablePrope
   if (prop === 'shapeWidth') return clip.shapeProps?.width ?? 0;
   if (prop === 'shapeHeight') return clip.shapeProps?.height ?? 0;
   if (prop === 'volume') return clip.volume;
+  if (prop === 'scaleX') return clip.transform.scaleX ?? clip.transform.scale;
+  if (prop === 'scaleY') return clip.transform.scaleY ?? clip.transform.scale;
+  if (prop === 'scaleZ') return clip.transform.scaleZ ?? clip.transform.scale;
   const maskField = MASK_ANIMATABLE_FIELDS[prop];
   if (maskField) {
     const value = clip.mask?.[maskField];
