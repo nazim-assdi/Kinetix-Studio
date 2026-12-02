@@ -43,6 +43,7 @@ import { getPersonMatteFrame } from '../engine/personMatteStore';
 
 export interface CachedOfxTransitionFrame {
   frameIndex: number;
+  signature: string;
   canvas: HTMLCanvasElement;
 }
 
@@ -774,8 +775,6 @@ export async function prepareOfxTimelineTransitionsForFrame(
 
   for (const incoming of active) {
     const transition = incoming.transitionIn!;
-    const cached = cache.ofxTransitionFrames.get(transition.id);
-    if (cached?.frameIndex === frameIndex) continue;
     const outgoing = findAdjacentOutgoingClip(clips, incoming, composition.fps);
     if (!outgoing || !outgoing.src || !incoming.src) {
       throw new Error('Both neighbouring media clips must remain connected for an OpenFX timeline transition.');
@@ -783,6 +782,19 @@ export async function prepareOfxTimelineTransitionsForFrame(
     if (!['video', 'image'].includes(outgoing.kind) || !['video', 'image'].includes(incoming.kind)) {
       throw new Error('Native OpenFX timeline transitions currently require two video or image clips.');
     }
+    const progress = getTransitionProgress(transition, incoming.start, playheadTime);
+    const parameters = { ...(transition.ofxParameters ?? {}), Transition: progress };
+    const pixelFormat = transition.ofxPixelFormat ?? 'RGBA8';
+    const signature = JSON.stringify({
+      plugin: transition.ofxPluginId,
+      parameters,
+      pixelFormat,
+      duration: transition.duration,
+      outgoing: { src: outgoing.src, sourceIn: outgoing.sourceIn, reversed: outgoing.reversed },
+      incoming: { src: incoming.src, sourceIn: incoming.sourceIn, reversed: incoming.reversed },
+    });
+    const cached = cache.ofxTransitionFrames.get(transition.id);
+    if (cached?.frameIndex === frameIndex && cached.signature === signature) continue;
 
     const makeInput = (source: CanvasImageSource, key: string): ArrayBuffer => {
       const canvas = getScratchCanvas(cache, key, width, height);
@@ -815,8 +827,6 @@ export async function prepareOfxTimelineTransitionsForFrame(
         toSource.restore();
       }
     }
-    const progress = getTransitionProgress(transition, incoming.start, playheadTime);
-    const parameters = { ...(transition.ofxParameters ?? {}), Transition: progress };
     const result = await bridge({
       identifier: transition.ofxPluginId!,
       context: 'transition',
@@ -825,7 +835,7 @@ export async function prepareOfxTimelineTransitionsForFrame(
       fps: composition.fps,
       timeSeconds: playheadTime,
       pixelAspect: 1,
-      pixelFormat: transition.ofxPixelFormat ?? 'RGBA8',
+      pixelFormat,
       inputs: [
         { name: 'SourceFrom', frames: sourceFromFrames },
         { name: 'SourceTo', frames: sourceToFrames },
@@ -840,7 +850,7 @@ export async function prepareOfxTimelineTransitionsForFrame(
     const outputContext = outputCanvas.getContext('2d');
     if (!outputContext) throw new Error('Could not prepare the native OpenFX transition output canvas.');
     outputContext.putImageData(new ImageData(new Uint8ClampedArray(result.rgba), width, height), 0, 0);
-    cache.ofxTransitionFrames.set(transition.id, { frameIndex, canvas: outputCanvas });
+    cache.ofxTransitionFrames.set(transition.id, { frameIndex, signature, canvas: outputCanvas });
   }
 
   while (cache.ofxTransitionFrames.size > 12) {
