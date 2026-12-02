@@ -40,6 +40,7 @@ export interface GpuRenderNode {
   parameters?: {
     opacity?: number;
     mixAmount?: number;
+    intensity?: number;
     brightness?: number;
     contrast?: number;
     saturation?: number;
