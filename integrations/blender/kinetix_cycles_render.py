@@ -203,7 +203,8 @@ def configure_cycles(scene, width, height, samples):
     cycles = scene.cycles
     cycles.samples = max(32, min(int(samples), 4096))
     safe_set(cycles, "use_adaptive_sampling", True)
-    safe_set(cycles, "adaptive_threshold", 0.01)
+    safe_set(cycles, "adaptive_threshold", 0.005)
+    safe_set(cycles, "use_light_tree", True)
     safe_set(cycles, "adaptive_min_samples", 16)
     safe_set(cycles, "max_bounces", 12)
     safe_set(cycles, "diffuse_bounces", 4)
@@ -213,6 +214,7 @@ def configure_cycles(scene, width, height, samples):
     safe_set(cycles, "use_denoising", True)
     safe_set(cycles, "denoiser", "OPENIMAGEDENOISE")
     safe_set(cycles, "denoising_input_passes", "RGB_ALBEDO_NORMAL")
+    safe_set(cycles, "denoising_prefilter", "ACCURATE")
     safe_set(cycles, "denoising_use_gpu", False)
 
     scene.render.resolution_x = int(width)
@@ -270,6 +272,24 @@ def render_with_device_fallback(scene, device):
         return "CPU (GPU fallback)"
 
 
+def enable_gltf_importer():
+    try:
+        import addon_utils
+        addon_names = ("io_scene_gltf2", "bl_ext.blender_org.io_scene_gltf2")
+        for addon_name in addon_names:
+            try:
+                addon_utils.enable(addon_name, default_set=False, persistent=True)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    if not hasattr(bpy.ops.import_scene, "gltf"):
+        raise RuntimeError(
+            "Blender's glTF 2.0 importer is unavailable. Enable/install the official glTF importer "
+            "in Blender Preferences and try again."
+        )
+
+
 def main():
     input_path, output_path, settings = parse_args()
     if not os.path.isfile(input_path):
@@ -279,7 +299,7 @@ def main():
 
     width = int(settings.get("width", 1920))
     height = int(settings.get("height", 1080))
-    samples = int(settings.get("samples", 256))
+    samples = int(settings.get("samples", 512))
     if width < 64 or height < 64 or width > 8192 or height > 8192:
         raise RuntimeError("Render dimensions must be between 64 and 8192 pixels.")
     if width * height > 33_554_432:
@@ -288,6 +308,7 @@ def main():
         raise RuntimeError("Cycles samples must be between 32 and 4096.")
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    enable_gltf_importer()
     bpy.ops.import_scene.gltf(filepath=input_path)
     scene = bpy.context.scene
     camera_status = frame_scene_if_needed(scene)
