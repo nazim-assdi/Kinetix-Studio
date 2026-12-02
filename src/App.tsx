@@ -2281,6 +2281,7 @@ export default function App() {
       label: string;
       duration: number;
       parameters: Record<string, number | boolean>;
+      pixelFormat: 'RGBA8' | 'RGBA16F' | 'RGBA32F';
     }
   ) => {
     const anchor = clips.find((clip) => clip.id === clipId);
@@ -2323,6 +2324,7 @@ export default function App() {
       duration,
       intensity: 1,
       ofxPluginId: payload.identifier,
+      ofxPixelFormat: payload.pixelFormat,
       ofxParameters: Object.fromEntries(
         Object.entries(payload.parameters ?? {}).filter(([, value]) =>
           typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
