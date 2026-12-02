@@ -122,7 +122,7 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setStringProperty(kOfxPropLabel, "Kinetix OFX Host");
     _properties.setIntProperty(kOfxPropVersion, 1, 0);
     _properties.setIntProperty(kOfxPropVersion, 0, 1);
-    _properties.setStringProperty(kOfxPropVersionLabel, "0.2");
+    _properties.setStringProperty(kOfxPropVersionLabel, "0.3");
     _properties.setIntProperty(kOfxImageEffectHostPropIsBackground, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
@@ -130,8 +130,7 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentAlpha, 1);
-    // The discovery helper advertises byte RGBA/alpha only until the full
-    // Kinetix float/half-float frame-buffer adapter is implemented.
+    // Only byte-depth RGBA/alpha frames are currently implemented and advertised.
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextTransition, 1);
