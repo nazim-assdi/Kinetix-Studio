@@ -33,14 +33,18 @@ This document separates working editor workflows, verified native subsystems and
 
 **Still missing:** manual stroke propagation between frames, hair/edge decontamination, hole repair, chatter reduction, accurate multi-person/fast-motion handling, reverse/speed-ramp support and professional Rotobrush quality. The current block-matching optical flow is a coarse CPU approximation, not a production dense optical-flow engine. The model targets prominent people/portrait footage.
 
-## GPU preview — partial live Program Monitor route
+## GPU timeline compositor — shared preview and export path
 
-- src/renderer/gpuRenderGraph.ts validates GPU pass dependencies and resource lifetimes.
-- src/renderer/gpuRenderExecutor.ts executes WebGPU source upload, transform sampling, colour adjustment, alpha mask, alpha-over, crossfade and readback passes.
-- Program Monitor has an optional GPU toggle. The first live route uses WebGPU for a paused, single, unmodified still-image layer in the Active Camera view. It uploads the fitted/background-composited image, runs a GPU colour pass and reads the frame back for display.
-- Unsupported scenes (video playback, multiple layers, transforms, effects, masks, colour grades, 3D, selection/guides or other viewports) explicitly fall back to the Canvas2D renderer.
+- `src/renderer/gpuRenderGraph.ts` validates the active timeline render graph, dependencies and texture lifetimes.
+- `src/renderer/gpuRenderExecutor.ts` requests a high-performance WebGPU device and runs RGBA8 source-upload, linear RGBA16F conversion, transition, composite/blend, supported adjustment and tone-map/output passes.
+- `src/renderer/gpuTimelineRenderer.ts` builds the frame graph from visible/solo video tracks, clip ordering, track mattes, edit-point transitions and supported adjustment layers.
+- The existing clip renderer rasterizes each media/geometry/effect layer into an isolated transparent surface so existing text, vector, video, mask/person-matte, 3D projection and legacy per-clip effects retain their behaviour. Those source layers are uploaded to the GPU; the timeline compositor and supported frame passes run in WebGPU.
+- GPU passes support normal source-over, multiply, screen, overlay and add blend modes; cross-dissolve, dip-black, dip-white, wipe, push and zoom transitions; simple brightness/exposure, contrast, saturation and black-and-white adjustment layers; and ACES tone mapping.
+- Program Monitor uses GPU-first rendering by default in the Active Camera view, including playback. The GPU device is reused and stale asynchronous frames are discarded. Selection/guide overlays and unsupported passes use the Canvas2D compatibility renderer.
+- PNG snapshot and offline MP4 frame generation call the same GPU timeline renderer. One WebGPU executor is reused over the export frames and released on success, failure or cancellation. MP4 frames are read back as RGBA8 and passed to the existing native FFmpeg H.264/AAC encoder; timeline audio mix/mux remains unchanged.
+- If WebGPU is not available or device creation, a graph pass or readback fails, Program Monitor and export switch to the Canvas2D reference renderer. An unsupported adjustment effect switches the current export to CPU fallback instead of silently omitting the effect.
 
-**Still missing:** full multi-layer timeline graph generation, GPU video decode/import, animated transforms, mask/effect/transition parity in the timeline, WebGL2 fallback, GPU texture pooling, device-loss recovery, 3D camera/light/shadow/material passes, async GPU playback scheduling and GPU export. Canvas2D remains the general renderer and export backend.
+**Remaining GPU limits:** This is a hybrid GPU timeline compositor, not an all-GPU media engine. Browser image/video decode and seeking remain CPU/browser-managed; layer rasterization for text, vectors, clip effects, detailed LUT/color-grade, masks/person mattes and 3D projection remains on the Canvas2D reference path before GPU upload. Only the listed adjustment kernels have native GPU passes. There is no WebGL2 executor, GPU-native 3D mesh/camera/shadow pipeline, native OpenFX-to-WebGPU texture interop, GPU audio processing or HDR/10-bit output. Final composition and current FFmpeg input are SDR RGBA8 after RGBA16F working composition. Actual GPU hardware acceleration depends on the browser/driver adapter and must be checked on the target PC; a software WebGPU adapter is not evidence of hardware acceleration.
 
 ## Proprietary compatibility boundary
 
