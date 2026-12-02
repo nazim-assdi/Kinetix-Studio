@@ -200,7 +200,7 @@ namespace MyHost {
   {
   }
 
-  OfxStatus   OfxStatus MyRGBAInstance::get(double& r,double& g,double& b,double& a)
+  OfxStatus MyRGBAInstance::get(double& r,double& g,double& b,double& a)
   {
     const auto found = gRenderFrameContext.parameterValues.find(_name);
     double v0 = 0;
@@ -234,7 +234,7 @@ namespace MyHost {
     return kOfxStatOK;
   }
 
-  OfxStatus   OfxStatus MyRGBAInstance::get(OfxTime, double& r,double& g,double& b,double& a)
+  OfxStatus MyRGBAInstance::get(OfxTime, double& r,double& g,double& b,double& a)
   {
     return get(r,g,b,a);
   }
@@ -260,7 +260,7 @@ namespace MyHost {
   {
   }
 
-  OfxStatus   OfxStatus MyRGBInstance::get(double& r,double& g,double& b)
+  OfxStatus MyRGBInstance::get(double& r,double& g,double& b)
   {
     const auto found = gRenderFrameContext.parameterValues.find(_name);
     double v0 = 0;
@@ -287,7 +287,7 @@ namespace MyHost {
     return kOfxStatOK;
   }
 
-  OfxStatus   OfxStatus MyRGBInstance::get(OfxTime, double& r,double& g,double& b)
+  OfxStatus MyRGBInstance::get(OfxTime, double& r,double& g,double& b)
   {
     return get(r,g,b);
   }
@@ -313,7 +313,7 @@ namespace MyHost {
   {
   }
 
-  OfxStatus   OfxStatus MyDouble2DInstance::get(double& x,double& y)
+  OfxStatus MyDouble2DInstance::get(double& x,double& y)
   {
     const auto found = gRenderFrameContext.parameterValues.find(_name);
     double v0 = 0;
@@ -333,7 +333,7 @@ namespace MyHost {
     return kOfxStatOK;
   }
 
-  OfxStatus   OfxStatus MyDouble2DInstance::get(OfxTime, double& x,double& y)
+  OfxStatus MyDouble2DInstance::get(OfxTime, double& x,double& y)
   {
     return get(x,y);
   }
@@ -359,7 +359,7 @@ namespace MyHost {
   {
   }
 
-  OfxStatus   OfxStatus MyInteger2DInstance::get(int& x,int& y)
+  OfxStatus MyInteger2DInstance::get(int& x,int& y)
   {
     const auto found = gRenderFrameContext.parameterValues.find(_name);
     int v0 = 0;
@@ -379,7 +379,7 @@ namespace MyHost {
     return kOfxStatOK;
   }
 
-  OfxStatus   OfxStatus MyInteger2DInstance::get(OfxTime, int& x,int& y)
+  OfxStatus MyInteger2DInstance::get(OfxTime, int& x,int& y)
   {
     return get(x,y);
   }
