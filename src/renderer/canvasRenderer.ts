@@ -825,6 +825,7 @@ export async function prepareOfxTimelineTransitionsForFrame(
       fps: composition.fps,
       timeSeconds: playheadTime,
       pixelAspect: 1,
+      pixelFormat: transition.ofxPixelFormat ?? 'RGBA8',
       inputs: [
         { name: 'SourceFrom', frames: sourceFromFrames },
         { name: 'SourceTo', frames: sourceToFrames },
