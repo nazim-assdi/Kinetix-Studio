@@ -36,6 +36,15 @@ type Cinema4DSceneImportResult = {
       transparent?: boolean; reflectanceColor?: [number, number, number]; reflectanceIntensity?: number;
       channelStates?: Record<string, boolean>; nodeBased?: boolean;
       shaderInventory?: Array<{ name: string; type: number }>;
+      nodeGraphInventory?: Array<{
+        space: string;
+        nodeCount: number;
+        nodes: Array<{ id: string; path: string }>;
+        truncated?: boolean;
+      }>;
+      bakedColorMapId?: string;
+      bakedColorMapResolution?: number;
+      bakeSource?: string;
     };
     sourceType?: string; sourceMatrix?: number[];
   }>;
