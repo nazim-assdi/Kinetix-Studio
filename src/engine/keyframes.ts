@@ -8,7 +8,8 @@ import {
   TransformState,
 } from '../types/editor';
 import { clamp } from './timecode';
-import { evaluateExpression, ExpressionRuntimeHost } from './expressions';
+import { evaluateExpression } from './expressions';
+import type { ExpressionRuntimeHost } from './expressions';
 import { createTextDocument } from './textDocument';
 import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4, transformPoint3, transformDirection3 } from './matrix4';
 

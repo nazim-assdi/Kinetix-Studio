@@ -38,6 +38,7 @@ import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
 import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
+import { createTextDocument } from '../engine/textDocument';
 import { wouldCreateParentCycle } from '../engine/parenting';
 import { TEXT_ANIMATORS } from '../data/textAnimators';
 import { ColorPalettePicker } from './ColorPalettePicker';
@@ -304,6 +305,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     0,
     Math.min(selectedClip.duration, playheadTime - selectedClip.start)
   );
+  const selectedTextDocument = selectedClip.kind === 'text' && selectedClip.textProps
+    ? selectedClip.textProps.document ?? createTextDocument(selectedClip.textProps)
+    : undefined;
   const currentTransform = evaluateClipTransform(selectedClip, playheadTime, allClips);
   const isVisual =
     selectedClip.kind !== 'audio' &&
@@ -1425,6 +1429,67 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     className="w-10 h-7 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
                 </div>
                 <span className="text-[9px] text-[#8B95A7]">Text is rasterized into the existing 3D camera plane; extrusion depth and material are editable per text layer.</span>
+              </div>
+            )}
+
+            {selectedTextDocument && (
+              <div className="pt-2 border-t border-[#2B303A] space-y-2">
+                <div className="text-[10px] font-semibold text-[#9BA1AD] uppercase tracking-wider">TextDocument · Editable Ranges</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[10px] text-[#9BA1AD]">Baseline Shift
+                    <input type="number" value={selectedTextDocument.baselineShift}
+                      onChange={(event) => {
+                        const baselineShift = Number(event.target.value);
+                        if (Number.isFinite(baselineShift)) onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, baselineShift } });
+                      }}
+                      className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-white" />
+                  </label>
+                  <label className="text-[10px] text-[#9BA1AD]">Box Width
+                    <input type="number" min={0} value={selectedTextDocument.boxWidth}
+                      onChange={(event) => {
+                        const boxWidth = Math.max(0, Number(event.target.value));
+                        if (Number.isFinite(boxWidth)) onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, boxWidth } });
+                      }}
+                      className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-white" />
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex items-center gap-1.5 text-[10px] text-[#A9B5C5]">
+                    <input type="checkbox" checked={selectedTextDocument.fauxBold}
+                      onChange={(event) => onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, fauxBold: event.target.checked } })} />
+                    Faux Bold
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[10px] text-[#A9B5C5]">
+                    <input type="checkbox" checked={selectedTextDocument.fauxItalic}
+                      onChange={(event) => onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, fauxItalic: event.target.checked } })} />
+                    Faux Italic
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[10px] text-[#A9B5C5]">
+                    <input type="checkbox" checked={Boolean(selectedTextDocument.smallCaps)}
+                      onChange={(event) => onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, smallCaps: event.target.checked } })} />
+                    Small Caps
+                  </label>
+                </div>
+                <label className="block text-[9px] text-[#8899AE]">Character Style Ranges · JSON</label>
+                <textarea key={selectedClip.id + '-character-ranges'} rows={3} spellCheck={false}
+                  defaultValue={JSON.stringify(selectedTextDocument.characterStyles, null, 2)}
+                  onBlur={(event) => {
+                    try {
+                      const characterStyles = JSON.parse(event.currentTarget.value);
+                      if (Array.isArray(characterStyles)) onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, characterStyles } });
+                    } catch { /* Invalid JSON stays local and is not written into the project. */ }
+                  }}
+                  className="w-full resize-y bg-[#090D13] border border-[#2B3747] rounded px-2 py-1.5 text-[9px] leading-relaxed font-mono text-[#D7E5F5] focus:outline-none focus:border-[#60A5FA]" />
+                <label className="block text-[9px] text-[#8899AE]">Paragraph Style Ranges · JSON</label>
+                <textarea key={selectedClip.id + '-paragraph-ranges'} rows={3} spellCheck={false}
+                  defaultValue={JSON.stringify(selectedTextDocument.paragraphStyles, null, 2)}
+                  onBlur={(event) => {
+                    try {
+                      const paragraphStyles = JSON.parse(event.currentTarget.value);
+                      if (Array.isArray(paragraphStyles)) onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, paragraphStyles } });
+                    } catch { /* Invalid JSON stays local and is not written into the project. */ }
+                  }}
+                  className="w-full resize-y bg-[#090D13] border border-[#2B3747] rounded px-2 py-1.5 text-[9px] leading-relaxed font-mono text-[#D7E5F5] focus:outline-none focus:border-[#60A5FA]" />
               </div>
             )}
 

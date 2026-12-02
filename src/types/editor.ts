@@ -511,6 +511,7 @@ export interface TextDocument {
   baselineShift: number;
   fauxBold: boolean;
   fauxItalic: boolean;
+  smallCaps?: boolean;
   applyFill: boolean;
   applyStroke: boolean;
   boxText: boolean;
