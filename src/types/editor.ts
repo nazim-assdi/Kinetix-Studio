@@ -257,6 +257,16 @@ export interface EffectPropertyGroup {
   properties: EffectProperty[];
   groups?: EffectPropertyGroup[];
 }
+export interface NativeOfxParameterDefinition {
+  id: string;
+  label: string;
+  type: string;
+  defaultValue: number;
+  min: number;
+  max: number;
+  step: number;
+}
+
 export interface EffectItem {
   id: string;
   type: EffectType;
@@ -272,6 +282,8 @@ export interface EffectItem {
   pluginEffectId?: string;
   /** Native OpenFX identifier, executed only by the separate trusted native helper process. */
   nativeOfxIdentifier?: string;
+  /** Supported scalar parameter descriptors returned by the explicitly scanned OFX plug-in. */
+  nativeOfxParameters?: NativeOfxParameterDefinition[];
 }
 
 export type LayerMaskShape = 'rect' | 'rounded-rect' | 'ellipse' | 'pen' | 'brush' | 'lasso' | 'curve' | 'line';
