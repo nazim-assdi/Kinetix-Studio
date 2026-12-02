@@ -31,6 +31,32 @@ export interface NativeOfxHostHandshake {
   };
 }
 
+/**
+ * @deprecated Legacy shared-image-plane validation utility. The native helper
+ * currently transports RGBA8 images through temporary files, not shared memory.
+ */
+export interface SharedImagePlane {
+  handle: string;
+  byteOffset: number;
+  byteLength: number;
+  width: number;
+  height: number;
+  rowStrideBytes: number;
+  pixelFormat: OfxPixelFormat;
+}
+
+export function validateSharedImagePlane(value: unknown): value is SharedImagePlane {
+  if (!isRecord(value)) return false;
+  const { handle, byteOffset, byteLength, width, height, rowStrideBytes, pixelFormat } = value;
+  if (typeof handle !== 'string' || !/^[a-zA-Z0-9_-]{8,128}$/.test(handle)) return false;
+  if (![byteOffset, byteLength, width, height, rowStrideBytes].every((item) => Number.isSafeInteger(item) && Number(item) >= 0)) return false;
+  if (Number(width) < 1 || Number(height) < 1 || Number(byteLength) < 1) return false;
+  if (!['RGBA8', 'RGBA16F', 'RGBA32F'].includes(String(pixelFormat))) return false;
+  const bytesPerPixel = pixelFormat === 'RGBA8' ? 4 : pixelFormat === 'RGBA16F' ? 8 : 16;
+  if (Number(rowStrideBytes) < Number(width) * bytesPerPixel) return false;
+  return Number(byteLength) >= Number(rowStrideBytes) * Number(height);
+}
+
 export interface NativeOfxPluginDescriptor {
   identifier: string;
   label: string;
@@ -49,7 +75,6 @@ export interface NativeOfxPluginDescriptor {
 export type NativeOfxCommand =
   | { id: string; method: 'host.handshake' }
   | { id: string; method: 'plugin.scan'; directories: string[] }
-  | { id: string; method: 'plugin.describe'; identifier: string }
   | {
       id: string;
       method: 'plugin.render';
