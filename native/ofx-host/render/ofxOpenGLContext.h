@@ -84,3 +84,6 @@ private:
   static std::size_t bytesPerPixel(const std::string& pixelFormat);
 };
 
+
+OfxOpenGLContext* getOfxOpenGLContext();
+bool ensureOfxOpenGLContext();
