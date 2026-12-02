@@ -53,12 +53,19 @@ interface OfxPluginsPanelProps {
     height: number;
     rgba: ArrayBuffer;
   }) => void | Promise<void>;
+  onAttachTransitionToTimeline: (clipId: string, transition: {
+    identifier: string;
+    label: string;
+    duration: number;
+    parameters: Record<string, number | boolean>;
+  }) => void;
 }
 
 export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
   selectedClip,
   sourceUrl,
   onApplyToClip,
+  onAttachTransitionToTimeline,
 }) => {
   const [loading, setLoading] = useState(false);
   const [plugins, setPlugins] = useState<OfxPlugin[]>([]);
@@ -67,6 +74,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
   const [renderingId, setRenderingId] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
   const [transitionToFile, setTransitionToFile] = useState<File | null>(null);
+  const [timelineTransitionDuration, setTimelineTransitionDuration] = useState(0.75);
   const [parameterValues, setParameterValues] = useState<Record<string, Record<string, number | boolean>>>({});
   const [preview, setPreview] = useState<{ pluginId: string; pluginLabel: string; width: number; height: number; rgba: ArrayBuffer; source: 'test' | 'selected-still' | 'transition' } | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -233,6 +241,26 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
     } finally {
       setRenderingId(null);
     }
+  };
+
+  const attachTimelineTransition = (plugin: OfxPlugin) => {
+    if (!selectedClip) {
+      setError('Select an incoming video clip on the timeline first.');
+      return;
+    }
+    if (!supportsTransitionContext(plugin.contexts)) {
+      setError('This plug-in does not expose the OpenFX Transition context.');
+      return;
+    }
+    const parameters = getRenderParameters(plugin);
+    delete parameters.Transition;
+    onAttachTransitionToTimeline(selectedClip.id, {
+      identifier: plugin.identifier,
+      label: plugin.label || plugin.identifier,
+      duration: Math.max(2 / 120, Math.min(4, timelineTransitionDuration)),
+      parameters,
+    });
+    setWarning('OpenFX transition attached to the selected edit point. Adjust its duration in the Timeline transition controls.');
   };
 
   const renderTransition = async (plugin: OfxPlugin) => {
@@ -509,6 +537,23 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
                 </div>
               )}
 
+              {supportsTransitionContext(plugin.contexts) && (
+                <label className="mt-3 block rounded border border-[#49385F] bg-[#171422] p-2 text-[9px] text-[#C9B9E1]">
+                  <span className="mb-1 flex justify-between gap-2">
+                    <span>Timeline transition duration</span>
+                    <span className="font-mono">{timelineTransitionDuration.toFixed(2)} s</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={4}
+                    step={0.05}
+                    value={timelineTransitionDuration}
+                    onChange={(event) => setTimelineTransitionDuration(Number(event.target.value))}
+                    className="w-full accent-[#A78BFA]"
+                  />
+                </label>
+              )}
               <div className="mt-3 grid grid-cols-1 gap-1.5">
                 <button
                   type="button"
@@ -526,6 +571,14 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
                 >
                   {renderingId === plugin.identifier ? <Loader2 className="h-3 w-3 animate-spin" /> : <ImagePlus className="h-3 w-3" />}
                   Apply to selected still
+                </button>
+                <button
+                  type="button"
+                  onClick={() => attachTimelineTransition(plugin)}
+                  disabled={!selectedClip || !supportsTransitionContext(plugin.contexts)}
+                  className="w-full rounded border border-[#7A5BA0] bg-[#30213F] px-3 py-2 text-[10px] font-semibold text-[#E8D8FA] hover:bg-[#49305F] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Attach OpenFX transition to selected cut
                 </button>
                 <button
                   type="button"
