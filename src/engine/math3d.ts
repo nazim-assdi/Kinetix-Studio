@@ -1,6 +1,16 @@
 import { TimelineClip, TransformState } from '../types/editor';
 import { evaluateClipTransform } from './keyframes';
 import { clamp } from './timecode';
+import {
+  Matrix4,
+  decomposeAffineMatrix,
+  identityMatrix4,
+  invertMatrix4,
+  matrix4FromTransform,
+  multiplyMatrix4,
+  transformDirection3,
+  transformPoint3,
+} from './matrix4';
 
 export type Vector3 = { x: number; y: number; z: number };
 export type Quaternion = { x: number; y: number; z: number; w: number };
@@ -13,14 +23,21 @@ export interface WorldTransform3D extends Vector3 {
   anchorX?: number;
   anchorY?: number;
   scale: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
+  shearXY: number;
+  shearXZ: number;
+  shearYZ: number;
   rotation: number;
   rotationX: number;
   rotationY: number;
   opacity: number;
-  /** Full world orientation, composed from every parent and local transform. */
+  /** Exact affine local-to-world matrix, column-major. */
+  matrix: Matrix4;
+  /** Orthonormalized rotation component for camera/light direction calculations. */
   orientation?: Quaternion;
 }
-
 export function quaternionMultiply(a: Quaternion, b: Quaternion): Quaternion {
   return {
     x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -87,42 +104,56 @@ export function quaternionToEuler(qInput: Quaternion): {
 }
 
 
+function worldTransformFromMatrix(matrix: Matrix4, anchorX = 0, anchorY = 0, opacity = 100): WorldTransform3D {
+  const decomposed = decomposeAffineMatrix(matrix);
+  const scale = Math.cbrt(
+    (decomposed.scaleX / 100) * (decomposed.scaleY / 100) * (decomposed.scaleZ / 100)
+  ) * 100;
+  return {
+    ...decomposed.position,
+    anchorX, anchorY,
+    scale, scaleX: decomposed.scaleX, scaleY: decomposed.scaleY, scaleZ: decomposed.scaleZ,
+    shearXY: decomposed.shearXY, shearXZ: decomposed.shearXZ, shearYZ: decomposed.shearYZ,
+    rotation: decomposed.rotation, rotationX: decomposed.rotationX, rotationY: decomposed.rotationY,
+    opacity, matrix: [...matrix], orientation: decomposed.orientation,
+  };
+}
+
 export function identityWorldTransform(): WorldTransform3D {
-  return { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100, anchorX: 0, anchorY: 0, orientation: IDENTITY_QUATERNION };
+  return worldTransformFromMatrix(identityMatrix4());
 }
+
 export function worldTransformFromState(tf: TransformState): WorldTransform3D {
-  const orientation = normalizeQuaternion(quaternionFromEuler(tf.rotationX ?? 0, tf.rotationY ?? 0, tf.rotation ?? 0));
-  return { x: tf.x, y: tf.y, z: tf.z ?? 0, anchorX: tf.anchorX ?? 0, anchorY: tf.anchorY ?? 0,
-    scale: tf.scale, rotation: tf.rotation, rotationX: tf.rotationX ?? 0, rotationY: tf.rotationY ?? 0, opacity: tf.opacity, orientation };
+  return worldTransformFromMatrix(matrix4FromTransform(tf), tf.anchorX ?? 0, tf.anchorY ?? 0, tf.opacity);
 }
+
+/** Full affine matrix composition; shear and non-uniform scale are not decomposed between hierarchy levels. */
 export function composeWorldTransforms(parent: WorldTransform3D, local: WorldTransform3D): WorldTransform3D {
-  const parentOrientation = getWorldOrientation(parent);
-  const orientation = normalizeQuaternion(quaternionMultiply(parentOrientation, getWorldOrientation(local)));
-  const offset = rotateVector3({ x: local.x * parent.scale / 100, y: local.y * parent.scale / 100, z: local.z * parent.scale / 100 }, parentOrientation);
-  const euler = quaternionToEuler(orientation);
-  return { x: parent.x + offset.x, y: parent.y + offset.y, z: parent.z + offset.z,
-    anchorX: local.anchorX ?? 0, anchorY: local.anchorY ?? 0, scale: parent.scale * local.scale / 100,
-    rotation: euler.rotation, rotationX: euler.rotationX, rotationY: euler.rotationY,
-    opacity: parent.opacity * local.opacity / 100, orientation };
+  const matrix = multiplyMatrix4(parent.matrix, local.matrix);
+  return worldTransformFromMatrix(
+    matrix,
+    local.anchorX ?? 0,
+    (parent.opacity * local.opacity) / 100
+  );
 }
-export function invertWorldTransform(world: WorldTransform3D): WorldTransform3D {
-  const q = getWorldOrientation(world);
-  const inverseOrientation = normalizeQuaternion({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
-  const safeScale = Math.abs(world.scale) < 0.0001 ? 0.0001 : world.scale;
-  const pos = rotateVector3({ x: -world.x, y: -world.y, z: -world.z }, inverseOrientation);
-  const euler = quaternionToEuler(inverseOrientation);
-  return { x: pos.x * 100 / safeScale, y: pos.y * 100 / safeScale, z: pos.z * 100 / safeScale,
-    anchorX: 0, anchorY: 0, scale: 10000 / safeScale, rotation: euler.rotation,
-    rotationX: euler.rotationX, rotationY: euler.rotationY,
-    opacity: world.opacity > 0.0001 ? 10000 / world.opacity : 100, orientation: inverseOrientation };
+
+/** Returns a decomposed inverse while the exact inverse matrix is retained. */
+export function invertWorldTransform(world: WorldTransform3D): WorldTransform3D | null {
+  const inverse = invertMatrix4(world.matrix);
+  return inverse ? worldTransformFromMatrix(inverse, 0, 0, world.opacity > 0.0001 ? 10000 / world.opacity : 100) : null;
 }
+
 export function worldTransformToState(world: WorldTransform3D): TransformState {
-  return { x: world.x, y: world.y, z: world.z, anchorX: world.anchorX ?? 0, anchorY: world.anchorY ?? 0,
-    scale: world.scale, rotation: world.rotation, rotationX: world.rotationX, rotationY: world.rotationY, opacity: world.opacity };
+  return {
+    x: world.x, y: world.y, z: world.z, anchorX: world.anchorX ?? 0, anchorY: world.anchorY ?? 0,
+    scale: world.scale, scaleX: world.scaleX, scaleY: world.scaleY, scaleZ: world.scaleZ,
+    rotation: world.rotation, rotationX: world.rotationX, rotationY: world.rotationY, opacity: world.opacity,
+  };
 }
+
 /**
- * Resolves the complete 3D parent hierarchy. Stored parentOffset is composed
- * after the parent and before the child local animated transform.
+ * Resolves the complete parent hierarchy in exact affine space.
+ * parentOffsetMatrix is lossless; the older TransformState offset remains readable for saved projects.
  */
 export function resolveWorldTransform(
   clip: TimelineClip,
@@ -138,14 +169,21 @@ export function resolveWorldTransform(
     if (!current.parentId) break;
     current = allClips.find((candidate) => candidate.id === current!.parentId);
   }
-  let world = identityWorldTransform();
+
+  let matrix = identityMatrix4();
+  let opacity = 100;
   for (let index = chain.length - 1; index >= 0; index--) {
     const node = chain[index];
-    if (node.clip.parentOffset) world = composeWorldTransforms(world, worldTransformFromState(node.clip.parentOffset));
-    world = composeWorldTransforms(world, worldTransformFromState(node.transform));
+    if (node.clip.parentOffsetMatrix?.length === 16) {
+      matrix = multiplyMatrix4(matrix, node.clip.parentOffsetMatrix);
+    } else if (node.clip.parentOffset) {
+      matrix = multiplyMatrix4(matrix, matrix4FromTransform(node.clip.parentOffset));
+    }
+    matrix = multiplyMatrix4(matrix, matrix4FromTransform(node.transform));
+    opacity = opacity * node.transform.opacity / 100;
   }
   const leaf = chain[0]?.transform;
-  return { ...world, anchorX: leaf?.anchorX ?? 0, anchorY: leaf?.anchorY ?? 0 };
+  return worldTransformFromMatrix(matrix, leaf?.anchorX ?? 0, opacity);
 }
 
 export interface CameraViewState {
@@ -235,19 +273,7 @@ export function projectLayerPointThroughCamera(
   cameraState?: CameraViewState
 ): { x: number; y: number; depth: number; visible: boolean } {
   const camera = cameraState ?? resolveCameraViewState(cameraClip, allClips, globalTime, compWidth, compHeight);
-  const localOffset = rotateVector3(
-    {
-      x: localX * world.scale / 100,
-      y: localY * world.scale / 100,
-      z: localZ * world.scale / 100,
-    },
-    getWorldOrientation(world)
-  );
-  const worldPoint = {
-    x: world.x + localOffset.x,
-    y: world.y + localOffset.y,
-    z: world.z + localOffset.z,
-  };
+  const worldPoint = transformPoint3(world.matrix, { x: localX, y: localY, z: localZ });
   const view = rotateVector3(
     {
       x: worldPoint.x - camera.position.x,
@@ -308,17 +334,16 @@ export function projectLayerThroughCamera(
   const safeDepth = Math.max(nearClip, depth);
   const perspectiveScale = focalPx / safeDepth;
 
-  const worldAxisX = rotateVector3({ x: 1, y: 0, z: 0 }, getWorldOrientation(world));
-  const worldAxisY = rotateVector3({ x: 0, y: 1, z: 0 }, getWorldOrientation(world));
+  const worldAxisX = transformDirection3(world.matrix, { x: 1, y: 0, z: 0 });
+  const worldAxisY = transformDirection3(world.matrix, { x: 0, y: 1, z: 0 });
   const viewAxisX = rotateVector3(worldAxisX, cameraInverse);
   const viewAxisY = rotateVector3(worldAxisY, cameraInverse);
-  const layerScale = world.scale / 100;
-  const ux = viewAxisX.x * layerScale;
-  const uy = viewAxisX.y * layerScale;
-  const uz = viewAxisX.z * layerScale;
-  const vx = viewAxisY.x * layerScale;
-  const vy = viewAxisY.y * layerScale;
-  const vz = viewAxisY.z * layerScale;
+  const ux = viewAxisX.x;
+  const uy = viewAxisX.y;
+  const uz = viewAxisX.z;
+  const vx = viewAxisY.x;
+  const vy = viewAxisY.y;
+  const vz = viewAxisY.z;
 
   // Differential of the perspective divide at the layer origin.
   const depthSquared = safeDepth * safeDepth;
@@ -366,7 +391,12 @@ export function computeLightShading(
   let totalLight = 0.22;
   let dominantTint = '#ffffff';
   let highestContribution = 0;
-  const normal = rotateVector3({ x: 0, y: 0, z: -1 }, getWorldOrientation(layerWorld));
+  const inverseWorld = invertMatrix4(layerWorld.matrix);
+  const normalRaw = inverseWorld ? {
+    x: -(inverseWorld[2]), y: -(inverseWorld[6]), z: -(inverseWorld[10]),
+  } : rotateVector3({ x: 0, y: 0, z: -1 }, getWorldOrientation(layerWorld));
+  const normalLength = Math.hypot(normalRaw.x, normalRaw.y, normalRaw.z) || 1;
+  const normal = { x: normalRaw.x / normalLength, y: normalRaw.y / normalLength, z: normalRaw.z / normalLength };
 
   for (const light of lights) {
     const props = light.lightProps;
