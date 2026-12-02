@@ -62,6 +62,14 @@ export interface MediaCache {
   scratch: Map<string, HTMLCanvasElement>;
   /** Async Source Text expression results keyed by clip/expression/frame. */
   expressionText: Map<string, ExpressionTextCacheEntry>;
+  /** Private video elements used by renderer-backed sampleImage calls; never seek the active preview videos. */
+  expressionSampleVideos: Map<string, Map<string, HTMLVideoElement>>;
+  /** Scene identity for invalidating private expression-sampling media after edits. */
+  expressionSampleScene?: {
+    composition: CompositionSettings;
+    clips: TimelineClip[];
+    tracks: TimelineTrack[];
+  };
   /** Small in-memory window around the playhead; full sequences remain in IndexedDB. */
   personMatteFrames: Map<string, Map<number, MatteFrame>>;
   /** Sequence revision associated with each clip's cached matte-frame window. */
@@ -74,6 +82,7 @@ export function createMediaCache(): MediaCache {
     videos: new Map(),
     scratch: new Map(),
     expressionText: new Map(),
+    expressionSampleVideos: new Map(),
     personMatteFrames: new Map(),
     personMatteRevisions: new Map(),
   };
@@ -2828,6 +2837,37 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     disableTransitions = false,
   } = options;
 
+  // Top-level frames own the lifecycle of private sample-video caches. Nested sample
+  // renders share that private cache, but never share or seek active preview videos.
+  if (!expressionSamplingDisabled) {
+    const previousScene = mediaCache.expressionSampleScene;
+    const sceneMatches = previousScene &&
+      previousScene.composition === composition &&
+      previousScene.clips.length === clips.length &&
+      previousScene.clips.every((clip, index) => clip === clips[index]) &&
+      previousScene.tracks.length === tracks.length &&
+      previousScene.tracks.every((track, index) => track === tracks[index]);
+    if (!sceneMatches) {
+      for (const videoMap of mediaCache.expressionSampleVideos.values()) {
+        for (const video of videoMap.values()) {
+          try {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+          } catch {
+            // A detached or already-disposed sample decoder is safe to discard.
+          }
+        }
+      }
+      mediaCache.expressionSampleVideos.clear();
+      mediaCache.expressionSampleScene = {
+        composition,
+        clips: [...clips],
+        tracks: [...tracks],
+      };
+    }
+  }
+
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.imageSmoothingEnabled = true;
@@ -2916,7 +2956,35 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const sampleCanvas = document.createElement('canvas');
     const sampleCache = createMediaCache();
     sampleCache.images = new Map(mediaCache.images);
-    sampleCache.videos = waitForMedia ? new Map() : new Map(mediaCache.videos);
+    // Keep one isolated decoder pool per sampled layer/effect mode, not per frame.
+    // A moving sampleTime can therefore seek these private videos without touching
+    // the active preview element or repeatedly creating video decoders.
+    const sampleVideoCacheKey = clipId + ':' + (postEffect ? 'post' : 'pre') + ':' + (waitForMedia ? 'async' : 'sync');
+    let privateVideos = mediaCache.expressionSampleVideos.get(sampleVideoCacheKey);
+    if (!privateVideos) {
+      privateVideos = new Map();
+      mediaCache.expressionSampleVideos.set(sampleVideoCacheKey, privateVideos);
+    } else {
+      // Refresh insertion order for bounded LRU cleanup.
+      mediaCache.expressionSampleVideos.delete(sampleVideoCacheKey);
+      mediaCache.expressionSampleVideos.set(sampleVideoCacheKey, privateVideos);
+    }
+    sampleCache.videos = privateVideos;
+    while (mediaCache.expressionSampleVideos.size > 24) {
+      const oldestKey = mediaCache.expressionSampleVideos.keys().next().value;
+      if (!oldestKey) break;
+      const oldestVideos = mediaCache.expressionSampleVideos.get(oldestKey);
+      mediaCache.expressionSampleVideos.delete(oldestKey);
+      for (const video of oldestVideos?.values() ?? []) {
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch {
+          // Ignore cleanup errors from disposed browser media elements.
+        }
+      }
+    }
     sampleCache.personMatteFrames = new Map(
       [...mediaCache.personMatteFrames.entries()].map(([id, frames]) => [id, new Map(frames)])
     );
@@ -2935,6 +3003,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         cameraAngle: 'active',
         isPlaying: false,
         mediaCache: sampleCache,
+        onMediaLoaded,
         drawGizmo: false,
         activeTool: 'select',
         renderScale: 1,
@@ -3091,6 +3160,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             cameraAngle: 'active',
             isPlaying: false,
             mediaCache: frame.cache,
+            onMediaLoaded,
             drawGizmo: false,
             activeTool: 'select',
             renderScale: 1,
