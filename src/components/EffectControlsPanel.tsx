@@ -1267,7 +1267,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
         )}
 
         {/* Text Layer Properties — direct typography controls, no preset palette. */}
-        {selectedClip.kind === 'text' && selectedClip.textProps && (
+        {selectedClip.kind === 'text' && selectedTextProps && (
           <div className="p-3 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#E6E8EC]">Text & Typography</span>
@@ -1283,7 +1283,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <input
               type="text"
               aria-label="Text Content"
-              value={selectedClip.textProps.text}
+              value={selectedTextProps.text}
               onChange={(e) => onUpdateTextProps(selectedClip.id, { text: e.target.value })}
               className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#3B82F6]"
             />
@@ -1295,7 +1295,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <textarea
                 aria-label="Source Text Expression"
                 spellCheck={false}
-                value={selectedClip.textProps.sourceTextExpression ?? ''}
+                value={selectedTextProps.sourceTextExpression ?? ''}
                 onChange={(e) => onUpdateTextProps(selectedClip.id, { sourceTextExpression: e.target.value || undefined })}
                 placeholder={'value.text + " · " + time.toFixed(2)'}
                 rows={3}
@@ -1304,30 +1304,30 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <p className="text-[9px] leading-relaxed text-[#8899AE]">Returns a string or TextDocument. Supports thisLayer, thisComp, effect properties, sampleImage() and async/await for Source Text sampling. Async results redraw when ready.</p>
               <div className="grid grid-cols-2 gap-2">
                 <label className="flex items-center gap-1.5 text-[10px] text-[#A9B5C5]">
-                  <input type="checkbox" checked={Boolean(selectedClip.textProps.document?.boxText)}
-                    onChange={(e) => onUpdateTextProps(selectedClip.id, { document: { ...(selectedClip.textProps.document ?? {
-                      text: selectedClip.textProps.text, fontFamily: selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans',
-                      fontSize: selectedClip.textProps.fontSize, fontWeight: selectedClip.textProps.fontWeight,
-                      fillColor: selectedClip.textProps.color, strokeColor: selectedClip.textProps.strokeColor ?? '#000000',
-                      strokeWidth: selectedClip.textProps.strokeWidth ?? 0, tracking: selectedClip.textProps.letterSpacing,
-                      leading: selectedClip.textProps.fontSize * 1.2, justification: selectedClip.textProps.align,
-                      baselineShift: 0, fauxBold: false, fauxItalic: false, applyFill: true, applyStroke: (selectedClip.textProps.strokeWidth ?? 0) > 0,
+                  <input type="checkbox" checked={Boolean(selectedTextProps.document?.boxText)}
+                    onChange={(e) => onUpdateTextProps(selectedClip.id, { document: { ...(selectedTextProps.document ?? {
+                      text: selectedTextProps.text, fontFamily: selectedTextProps.fontFamily ?? 'Plus Jakarta Sans',
+                      fontSize: selectedTextProps.fontSize, fontWeight: selectedTextProps.fontWeight,
+                      fillColor: selectedTextProps.color, strokeColor: selectedTextProps.strokeColor ?? '#000000',
+                      strokeWidth: selectedTextProps.strokeWidth ?? 0, tracking: selectedTextProps.letterSpacing,
+                      leading: selectedTextProps.fontSize * 1.2, justification: selectedTextProps.align,
+                      baselineShift: 0, fauxBold: false, fauxItalic: false, applyFill: true, applyStroke: (selectedTextProps.strokeWidth ?? 0) > 0,
                       boxText: false, boxWidth: 0, boxHeight: 0, characterStyles: [], paragraphStyles: [],
                     }), boxText: e.target.checked } })}
                   />
                   Box Text
                 </label>
                 <label className="text-[10px] text-[#A9B5C5]">Leading
-                  <input type="number" min={1} max={1000} value={selectedClip.textProps.document?.leading ?? selectedClip.textProps.fontSize * 1.2}
+                  <input type="number" min={1} max={1000} value={selectedTextProps.document?.leading ?? selectedTextProps.fontSize * 1.2}
                     onChange={(e) => {
                       const leading = Number(e.target.value);
-                      if (Number.isFinite(leading) && leading > 0) onUpdateTextProps(selectedClip.id, { document: { ...(selectedClip.textProps.document ?? {
-                        text: selectedClip.textProps.text, fontFamily: selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans',
-                        fontSize: selectedClip.textProps.fontSize, fontWeight: selectedClip.textProps.fontWeight,
-                        fillColor: selectedClip.textProps.color, strokeColor: selectedClip.textProps.strokeColor ?? '#000000',
-                        strokeWidth: selectedClip.textProps.strokeWidth ?? 0, tracking: selectedClip.textProps.letterSpacing,
-                        leading: selectedClip.textProps.fontSize * 1.2, justification: selectedClip.textProps.align,
-                        baselineShift: 0, fauxBold: false, fauxItalic: false, applyFill: true, applyStroke: (selectedClip.textProps.strokeWidth ?? 0) > 0,
+                      if (Number.isFinite(leading) && leading > 0) onUpdateTextProps(selectedClip.id, { document: { ...(selectedTextProps.document ?? {
+                        text: selectedTextProps.text, fontFamily: selectedTextProps.fontFamily ?? 'Plus Jakarta Sans',
+                        fontSize: selectedTextProps.fontSize, fontWeight: selectedTextProps.fontWeight,
+                        fillColor: selectedTextProps.color, strokeColor: selectedTextProps.strokeColor ?? '#000000',
+                        strokeWidth: selectedTextProps.strokeWidth ?? 0, tracking: selectedTextProps.letterSpacing,
+                        leading: selectedTextProps.fontSize * 1.2, justification: selectedTextProps.align,
+                        baselineShift: 0, fauxBold: false, fauxItalic: false, applyFill: true, applyStroke: (selectedTextProps.strokeWidth ?? 0) > 0,
                         boxText: false, boxWidth: 0, boxHeight: 0, characterStyles: [], paragraphStyles: [],
                       }), leading } });
                     }}
@@ -1340,7 +1340,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <label className="text-[10px] text-[#9BA1AD]">Font Family
                 <select
                   aria-label="Text Font Family"
-                  value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}
+                  value={selectedTextProps.fontFamily ?? 'Plus Jakarta Sans'}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { fontFamily: e.target.value })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
                 >
@@ -1359,7 +1359,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <label className="text-[10px] text-[#9BA1AD]">Alignment
                 <select
                   aria-label="Text Alignment"
-                  value={selectedClip.textProps.align}
+                  value={selectedTextProps.align}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { align: e.target.value as 'left' | 'center' | 'right' })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
                 >
@@ -1369,39 +1369,39 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-[10px] text-[#9BA1AD]">
-                Font Size · {selectedClip.textProps.fontSize}px
-                <input type="range" aria-label="Font Size" min={8} max={300} value={selectedClip.textProps.fontSize}
+                Font Size · {selectedTextProps.fontSize}px
+                <input type="range" aria-label="Font Size" min={8} max={300} value={selectedTextProps.fontSize}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { fontSize: Number(e.target.value) })} className="mt-1 w-full studio-slider" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
-                Font Weight · {selectedClip.textProps.fontWeight}
-                <input type="range" aria-label="Font Weight" min={100} max={900} step={100} value={selectedClip.textProps.fontWeight}
+                Font Weight · {selectedTextProps.fontWeight}
+                <input type="range" aria-label="Font Weight" min={100} max={900} step={100} value={selectedTextProps.fontWeight}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { fontWeight: Number(e.target.value) })} className="mt-1 w-full studio-slider" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
-                Tracking · {selectedClip.textProps.letterSpacing}px
-                <input type="range" aria-label="Letter Spacing" min={-8} max={60} value={selectedClip.textProps.letterSpacing}
+                Tracking · {selectedTextProps.letterSpacing}px
+                <input type="range" aria-label="Letter Spacing" min={-8} max={60} value={selectedTextProps.letterSpacing}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { letterSpacing: Number(e.target.value) })} className="mt-1 w-full studio-slider" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
-                Outline · {selectedClip.textProps.strokeWidth ?? 0}px
-                <input type="range" aria-label="Text Outline Width" min={0} max={16} step={0.5} value={selectedClip.textProps.strokeWidth ?? 0}
+                Outline · {selectedTextProps.strokeWidth ?? 0}px
+                <input type="range" aria-label="Text Outline Width" min={0} max={16} step={0.5} value={selectedTextProps.strokeWidth ?? 0}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { strokeWidth: Number(e.target.value) })} className="mt-1 w-full studio-slider" />
               </label>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Fill
-                <input type="color" aria-label="Text Color" value={selectedClip.textProps.color}
+                <input type="color" aria-label="Text Color" value={selectedTextProps.color}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { color: e.target.value })}
                   className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
               </label>
               <label className="text-[10px] text-[#9BA1AD]">Outline
-                <input type="color" aria-label="Text Outline Color" value={selectedClip.textProps.strokeColor ?? '#0F172A'}
+                <input type="color" aria-label="Text Outline Color" value={selectedTextProps.strokeColor ?? '#0F172A'}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { strokeColor: e.target.value })}
                   className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
               </label>
               <label className="text-[10px] text-[#9BA1AD]">Background
-                <input type="color" aria-label="Text Background Color" value={selectedClip.textProps.backgroundColor ?? '#111827'}
+                <input type="color" aria-label="Text Background Color" value={selectedTextProps.backgroundColor ?? '#111827'}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { backgroundColor: e.target.value })}
                   className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
               </label>
@@ -1417,15 +1417,15 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <div className="rounded border border-[#8B5CF6]/40 bg-[#171422] p-2.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-[#C4B5FD]">3D Text Extrusion</span>
-                  <span className="text-[10px] font-mono-tabular text-[#DDD6FE]">{selectedClip.textProps.extrusionDepth ?? 24}px</span>
+                  <span className="text-[10px] font-mono-tabular text-[#DDD6FE]">{selectedTextProps.extrusionDepth ?? 24}px</span>
                 </div>
                 <input type="range" aria-label="3D Text Extrusion Depth" min={0} max={2000} step={1}
-                  value={selectedClip.textProps.extrusionDepth ?? 24}
+                  value={selectedTextProps.extrusionDepth ?? 24}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { extrusionDepth: Number(e.target.value) })}
                   className="w-full studio-slider" />
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-[10px] text-[#9BA1AD]">Side Material</label>
-                  <input type="color" aria-label="3D Text Extrusion Color" value={selectedClip.textProps.extrusionColor ?? '#334155'}
+                  <input type="color" aria-label="3D Text Extrusion Color" value={selectedTextProps.extrusionColor ?? '#334155'}
                     onChange={(e) => onUpdateTextProps(selectedClip.id, { extrusionColor: e.target.value })}
                     className="w-10 h-7 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
                 </div>
@@ -1500,7 +1500,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#C8CDD6]">Animator</label>
                 <select
                   aria-label="Text Animator Preset"
-                  value={selectedClip.textProps.animator ?? 'none'}
+                  value={selectedTextProps.animator ?? 'none'}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { animator: e.target.value as TextAnimatorPreset })}
                   className="w-48 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
                 >
