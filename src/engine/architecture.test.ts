@@ -48,6 +48,7 @@ test('native OFX binary needs an approved descriptor before rendering', () => {
     apiVersion: 1,
     contexts: ['filter'],
     pixelFormats: ['RGBA8'],
+    parameters: [],
     binarySha256: 'a'.repeat(64),
     trustedByUser: true,
   };
