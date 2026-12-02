@@ -167,16 +167,22 @@ def main():
                         "passed": True, "outputBytes": size,
                     })
                     denoisers = enum_values(scene.cycles, "denoiser")
-                    if backend == "OPTIX" and "OPTIX" in denoisers:
+                    for denoiser in ("OPTIX", "OPENIMAGEDENOISE"):
+                        if denoiser not in denoisers:
+                            continue
                         try:
-                            size = render_probe(bpy, scene, scratch / "optix-denoised.png", "GPU", "OPTIX")
+                            size = render_probe(
+                                bpy, scene,
+                                scratch / (backend.lower() + "-" + denoiser.lower() + ".png"),
+                                "GPU", denoiser,
+                            )
                             report["results"].append({
-                                "device": backend, "deviceNames": names, "denoiser": "OPTIX",
+                                "device": backend, "deviceNames": names, "denoiser": denoiser,
                                 "passed": True, "outputBytes": size,
                             })
                         except Exception as error:
                             report["results"].append({
-                                "device": backend, "deviceNames": names, "denoiser": "OPTIX",
+                                "device": backend, "deviceNames": names, "denoiser": denoiser,
                                 "passed": False, "error": str(error),
                             })
                 except Exception as error:
