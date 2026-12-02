@@ -2396,6 +2396,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderScale = 1,
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
+    renderOnlyClipIds,
+    ignoreTransitions = false,
+    ignoreClipBlendModes = false,
   } = options;
   const renderOnlyIds = renderOnlyClipIds ? new Set(renderOnlyClipIds) : null;
 
