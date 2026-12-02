@@ -108,13 +108,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   // extend the rendered range with invisible/silent clips.
   const trackById = new Map(tracks.map((track) => [track.id, track]));
   const hasSoloVideo = tracks.some((track) => track.kind === 'video' && track.solo);
-  const hasSoloAudio = tracks.some((track) => track.kind === 'audio' && track.solo);
+  // The offline audio mixer treats a solo track as exclusive for the audio mix.
+  const hasSoloAnyTrack = tracks.some((track) => track.solo);
   const contentClips = clips.filter((clip) => {
     if (!Number.isFinite(clip.start) || !Number.isFinite(clip.duration) || clip.duration <= 0) return false;
     const track = trackById.get(clip.trackId);
     if (!track) return false;
     if (track.kind === 'video') return track.visible && (!hasSoloVideo || track.solo);
-    return !track.muted && (!hasSoloAudio || track.solo);
+    return !track.muted && (!hasSoloAnyTrack || track.solo);
   });
   const hasContent = contentClips.length > 0;
   const contentStartTime = hasContent
