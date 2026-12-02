@@ -38,11 +38,19 @@ declare global {
         }>;
 
       renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
-        width?: number; height?: number; samples?: number;
+        width?: number; height?: number; samples?: number; fps?: number;
+        frameStart?: number; frameEnd?: number;
       }) => Promise<{
-        fileName: string; size: number; renderDevice: string; blenderVersion: string;
-        colourPipeline: string; manifestPath: string;
+        renderId: string; fileName: string; sequenceDirectory: string; size: number;
+        renderDevice: string; blenderVersion: string; colourPipeline: string; manifestPath: string;
+        frameStart: number; frameEnd: number; totalFrames: number; renderedFrames: number; skippedFrames: number;
       } | null>;
+      cancelCyclesRender: (renderId: string) => Promise<boolean>;
+      onCyclesRenderProgress: (handler: (progress: {
+        renderId: string; stage: string; message?: string; frame?: number; frameStart?: number;
+        frameEnd?: number; totalFrames?: number; completedFrames?: number; percent?: number;
+        renderDevice?: string; outputDirectory?: string;
+      }) => void) => (() => void);
       exportOpenVdbCache: (cache: Uint8Array | ArrayBuffer) => Promise<{ fileName: string; size: number } | null>;
       importOpenVdbCache: () => Promise<{ fileName: string; cache: ArrayBuffer } | null>;
       testCinema4DRuntime: () => Promise<{
