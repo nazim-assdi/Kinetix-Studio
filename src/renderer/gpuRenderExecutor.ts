@@ -10,6 +10,8 @@ const RENDER_ATTACHMENT = 0x10;
 const BUFFER_MAP_READ = 0x01;
 const BUFFER_COPY_DST = 0x08;
 
+export type GpuRenderSource = CanvasImageSource | (() => CanvasImageSource);
+
 export interface WebGpuRenderResult {
   graph: CompiledGpuRenderGraph;
   outputTexture: GpuTextureLike;
@@ -24,7 +26,7 @@ export interface WebGpuRenderExecutor {
   render(
     nodes: GpuRenderNode[],
     outputNodeId: string,
-    sources: Map<string, CanvasImageSource>
+    sources: Map<string, GpuRenderSource>
   ): Promise<WebGpuRenderResult>;
   destroy(): void;
 }
@@ -391,8 +393,9 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
 
           if (node.kind === 'source') {
             if (format !== 'rgba8unorm') throw new Error('External Canvas/video uploads must use rgba8unorm source textures.');
-            const source = sources.get(node.output.id);
-            if (!source) throw new Error('No source image was supplied for GPU resource: ' + node.output.id);
+            const suppliedSource = sources.get(node.output.id);
+            if (!suppliedSource) throw new Error('No source image was supplied for GPU resource: ' + node.output.id);
+            const source = typeof suppliedSource === 'function' ? suppliedSource() : suppliedSource;
             device.queue.copyExternalImageToTexture(
               { source, premultipliedAlpha: true, colorSpace: 'srgb' },
               { texture },
