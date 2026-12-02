@@ -816,15 +816,38 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
   }
 }
 
+function isSafeExpressionAst(node: Node): boolean {
+  if (!node || typeof node !== 'object') return true;
+  if (node.type === 'Identifier' && isForbiddenProperty(node.name)) return false;
+  if (node.type === 'MemberExpression') {
+    const property = node.computed
+      ? (node.property?.type === 'Literal' ? String(node.property.value) : undefined)
+      : node.property?.name;
+    if (property && isForbiddenProperty(property)) return false;
+  }
+  if (['NewExpression', 'AwaitExpression', 'TaggedTemplateExpression', 'ImportExpression', 'Super'].includes(node.type)) {
+    return false;
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'start' || key === 'end' || key === 'loc') continue;
+    if (Array.isArray(value)) {
+      if (value.some((child) => child && typeof child === 'object' && !isSafeExpressionAst(child))) return false;
+    } else if (value && typeof value === 'object' && !isSafeExpressionAst(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function validateExpressionSyntax(expr: string): boolean {
   if (!expr.trim()) return true;
   try {
-    parse('function __kinetix_expression__(){\n' + expr + '\n}', {
+    const ast = parse('function __kinetix_expression__(){\n' + expr + '\n}', {
       ecmaVersion: 'latest',
       sourceType: 'script',
       allowReturnOutsideFunction: false,
-    });
-    return true;
+    }) as unknown as Node;
+    return isSafeExpressionAst(ast);
   } catch {
     return false;
   }
