@@ -2659,6 +2659,54 @@ test('sampleImage expression returns normalized pixel averages from the register
   assert.deepEqual(result, [0.25, 0.5, 0.75, 1]);
 });
 
+test('sampleImage delegates to the full renderer-backed layer sampler before source fallback', () => {
+  const caller = makeClip({ id: 'sample-render-caller', name: 'Caller' });
+  const target = makeClip({ id: 'sample-render-target', name: 'Rendered Target', kind: 'shape' });
+  const result = evaluateExpression(
+    'return thisComp.layer("Rendered Target").sampleImage([18, 26], [3, 4], true, 1.25);',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0,
+      clip: caller, allClips: [caller, target],
+      host: {
+        sampleRenderedLayerImage: (clipId, point, radius, postEffect, sampleTime) => {
+          assert.equal(clipId, target.id);
+          assert.deepEqual(point, [18, 26]);
+          assert.deepEqual(radius, [3, 4]);
+          assert.equal(postEffect, true);
+          assert.equal(sampleTime, 1.25);
+          return [0.1, 0.2, 0.3, 0.4];
+        },
+        sampleImage: () => { throw new Error('Source-only fallback must not run when the rendered sampler exists.'); },
+      },
+    }
+  );
+  assert.deepEqual(result, [0.1, 0.2, 0.3, 0.4]);
+});
+
+test('sampleImageAsync awaits the full renderer-backed sample frame', async () => {
+  const caller = makeClip({ id: 'async-sample-caller', name: 'Async Caller' });
+  const target = makeClip({ id: 'async-sample-target', name: 'Async Target', kind: 'text' });
+  const result = await evaluateExpressionAsync(
+    'return await thisComp.layer("Async Target").sampleImageAsync([8, 12], [1, 2], true, 2);',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0,
+      clip: caller, allClips: [caller, target],
+      host: {
+        sampleRenderedLayerImageAsync: async (clipId, point, radius, postEffect, sampleTime) => {
+          assert.equal(clipId, target.id);
+          assert.deepEqual(point, [8, 12]);
+          assert.deepEqual(radius, [1, 2]);
+          assert.equal(postEffect, true);
+          assert.equal(sampleTime, 2);
+          return [0.4, 0.3, 0.2, 1];
+        },
+        sampleImageAsync: async () => { throw new Error('Source-only async fallback must not run.'); },
+      },
+    }
+  );
+  assert.deepEqual(result, [0.4, 0.3, 0.2, 1]);
+});
+
 test('TextDocument expressions can create, edit and return a complete source-text document', () => {
   const clip = makeClip({ id: 'text-document', kind: 'text' });
   const result = evaluateExpressionValue(
