@@ -3442,6 +3442,7 @@ export default function App() {
                         enabled: true,
                         params: scalarParams,
                         nativeOfxIdentifier: plugin.identifier,
+                        nativeOfxContext: plugin.context as EffectItem['nativeOfxContext'],
                         nativeOfxParameters: parameters,
                         nativeOfxVectorParams: vectorParams,
                       },
