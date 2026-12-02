@@ -66,6 +66,8 @@ export interface MediaCache {
   expressionSampleVideos: Map<string, Map<string, HTMLVideoElement>>;
   /** Decoded image elements used by renderer-backed sampleImage calls, including hidden source layers. */
   expressionSampleImages: Map<string, Map<string, HTMLImageElement>>;
+  /** Serializes async sample seeks per target/mode so concurrent expressions cannot race one decoder. */
+  expressionSampleQueues: Map<string, Promise<void>>;
   /** Scene identity for invalidating private expression-sampling media after edits. */
   expressionSampleScene?: {
     composition: CompositionSettings;
@@ -86,6 +88,7 @@ export function createMediaCache(): MediaCache {
     expressionText: new Map(),
     expressionSampleVideos: new Map(),
     expressionSampleImages: new Map(),
+    expressionSampleQueues: new Map(),
     personMatteFrames: new Map(),
     personMatteRevisions: new Map(),
   };
@@ -2864,6 +2867,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
       mediaCache.expressionSampleVideos.clear();
       mediaCache.expressionSampleImages.clear();
+      mediaCache.expressionSampleQueues.clear();
       mediaCache.expressionSampleScene = {
         composition,
         clips: [...clips],
@@ -2974,8 +2978,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     // Keep one isolated decoder pool per sampled layer/effect mode, not per frame.
     // A moving sampleTime can therefore seek these private videos without touching
     // the active preview element or repeatedly creating video decoders.
-    const sampleVideoCacheKey = sampleImageCacheKey + '|' +
-      (waitForMedia ? 'async:' + sampleTime.toFixed(5) : 'sync');
+    const sampleVideoCacheKey = sampleImageCacheKey + '|' + (waitForMedia ? 'async' : 'sync');
     let privateVideos = mediaCache.expressionSampleVideos.get(sampleVideoCacheKey);
     if (!privateVideos) {
       privateVideos = new Map();
@@ -3151,38 +3154,54 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         : [0, 0, 0, 0];
     };
     expressionHost.sampleRenderedLayerImageAsync = async (clipId, point, radius, postEffect, sampleTime) => {
-      const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, true);
-      if (!frame) return [0, 0, 0, 0];
-      const sampleKey = 'async:' + clipId + ':' + sampleTime.toFixed(5) + ':' + (postEffect ? 'post' : 'pre');
-      if (!renderedExpressionSampleFrames.has(sampleKey)) {
-        await awaitMediaReadyForFrame(frame.cache, frame.mediaClips, sampleTime, composition.fps);
-        // Re-render after the private sample cache has decoded/searched the exact media frame.
-        renderCompositionFrame({
-          canvas: frame.canvas,
-          composition,
-          tracks,
-          clips: frame.clips,
-          playheadTime: sampleTime,
-          selectedClipId: null,
-          showSafeMargins: false,
-          showTransparencyGrid: true,
-          showWireframes: false,
-          cameraAngle: 'active',
-          isPlaying: false,
-          mediaCache: frame.cache,
-          onMediaLoaded,
-          drawGizmo: false,
-          activeTool: 'select',
-          renderScale: 1,
-          perspectiveQuality: 'preview',
-          expressionSamplingDisabled: true,
-          renderClipIds: frame.renderClipIds,
-          clipIdsWithoutEffects: postEffect ? [] : [clipId],
-          disableTransitions: true,
-        });
-        renderedExpressionSampleFrames.set(sampleKey, frame);
+      const queueKey = clipId + ':' + (postEffect ? 'post' : 'pre');
+      const previous = mediaCache.expressionSampleQueues.get(queueKey) ?? Promise.resolve();
+      const sample = async () => {
+        const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, true);
+        if (!frame) return [0, 0, 0, 0];
+        const sampleKey = 'async:' + clipId + ':' + sampleTime.toFixed(5) + ':' + (postEffect ? 'post' : 'pre');
+        if (!renderedExpressionSampleFrames.has(sampleKey)) {
+          await awaitMediaReadyForFrame(frame.cache, frame.mediaClips, sampleTime, composition.fps);
+          // Re-render after the private sample cache has decoded/searched the exact media frame.
+          renderCompositionFrame({
+            canvas: frame.canvas,
+            composition,
+            tracks,
+            clips: frame.clips,
+            playheadTime: sampleTime,
+            selectedClipId: null,
+            showSafeMargins: false,
+            showTransparencyGrid: true,
+            showWireframes: false,
+            cameraAngle: 'active',
+            isPlaying: false,
+            mediaCache: frame.cache,
+            onMediaLoaded,
+            drawGizmo: false,
+            activeTool: 'select',
+            renderScale: 1,
+            perspectiveQuality: 'preview',
+            expressionSamplingDisabled: true,
+            renderClipIds: frame.renderClipIds,
+            clipIdsWithoutEffects: postEffect ? [] : [clipId],
+            disableTransitions: true,
+          });
+          renderedExpressionSampleFrames.set(sampleKey, frame);
+        }
+        return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
+      };
+      // The sample-video pool is private to this layer; serialize seeks so two async
+      // expressions at different sample times cannot read the same decoder mid-seek.
+      const task = previous.then(sample, sample);
+      const queueTail = task.then(() => undefined, () => undefined);
+      mediaCache.expressionSampleQueues.set(queueKey, queueTail);
+      try {
+        return await task;
+      } finally {
+        if (mediaCache.expressionSampleQueues.get(queueKey) === queueTail) {
+          mediaCache.expressionSampleQueues.delete(queueKey);
+        }
       }
-      return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
     };
   }
   const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
