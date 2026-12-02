@@ -45,6 +45,7 @@ export interface GpuRenderNode {
     scaleY?: number;
     offsetX?: number;
     offsetY?: number;
+    feather?: number;
     decodeSrgb?: boolean;
     blendMode?: 'normal' | 'multiply' | 'screen' | 'overlay' | 'add';
     transitionStyle?: 'cross-dissolve' | 'dip-black' | 'dip-white' | 'wipe' | 'push' | 'zoom';
