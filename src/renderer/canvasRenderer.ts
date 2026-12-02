@@ -2051,6 +2051,12 @@ export interface RenderOptions {
   viewportOrbit?: ViewportOrbitState;
   /** Extra editable stage around the sequence frame, in composition pixels. Preview only. */
   previewOverflow?: number;
+  /** Rasterize only these clip IDs while preserving the full scene's camera/parent/matte context. */
+  renderOnlyClipIds?: string[];
+  /** Do not draw edit-point transitions; GPU timeline assembly resolves them as explicit passes. */
+  ignoreTransitions?: boolean;
+  /** Leave blend-mode evaluation to the downstream GPU compositor. */
+  ignoreClipBlendModes?: boolean;
 }
 
 export interface BoundingBox {
@@ -2481,7 +2487,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   }[] = [];
   for (const incoming of clips) {
     const transition = incoming.transitionIn;
-    if (!transition || !visibleTrackIds.has(incoming.trackId)) continue;
+    if (ignoreTransitions || !transition || !visibleTrackIds.has(incoming.trackId)) continue;
     const outgoing = findAdjacentOutgoingClip(clips, incoming, composition.fps);
     if (!outgoing) continue;
     const halfDuration = transition.duration / 2;
@@ -3518,6 +3524,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const activeClips = clips.filter(
       (c) =>
         c.trackId === track.id &&
+        (!renderOnlyClipIds || renderOnlyClipIds.includes(c.id)) &&
         c.kind !== 'camera' &&
         c.kind !== 'light' &&
         c.kind !== 'audio' &&
@@ -3700,7 +3707,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             }
 
             ctx.save();
-            ctx.globalCompositeOperation = toCompositeOp(clip.blendMode);
+            ctx.globalCompositeOperation = ignoreClipBlendModes ? 'source-over' : toCompositeOp(clip.blendMode);
             ctx.drawImage(layerBuf, 0, 0);
             ctx.restore();
             continue;
@@ -3708,7 +3715,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
 
-      const box = drawSingleClipToContext(ctx, clip, false);
+      const box = drawSingleClipToContext(ctx, clip, Boolean(ignoreClipBlendModes));
       if (box) selectedBox = box;
     }
   }
