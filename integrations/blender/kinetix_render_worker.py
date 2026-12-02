@@ -344,7 +344,14 @@ def make_handler(config):
                 process.terminate()
                 job["status"] = "cancelled"
                 return self._json(202, {"jobId": job["jobId"], "status": "cancelling"})
-            return self._fail(409, "Job is not running.")
+            if job.get("status") == "running":
+                return self._fail(409, "Job is finalizing; retry cleanup after its status changes.")
+            directory = job.get("directory")
+            with jobs_lock:
+                jobs.pop(job["jobId"], None)
+            if isinstance(directory, str):
+                shutil.rmtree(directory, ignore_errors=True)
+            return self._json(200, {"jobId": job["jobId"], "status": "deleted"})
 
     return Handler
 
