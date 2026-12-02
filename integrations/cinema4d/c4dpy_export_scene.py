@@ -750,12 +750,22 @@ def _export(source_path, output_path):
 
 
 def _probe_runtime():
-    """Exercise headless startup, native plugin discovery and polygon evaluation."""
+    """Exercise c4dpy startup, evaluated geometry, UVW generation and native material baking."""
     document = c4d.documents.BaseDocument()
     cube = c4d.BaseObject(c4d.Ocube)
     cube.SetName("Kinetix c4dpy QA Cube")
     document.InsertObject(cube)
     settings = c4d.BaseContainer()
+    warnings = []
+    bake_report = {
+        "attempted": False,
+        "succeeded": False,
+        "assetId": None,
+        "resolution": BAKED_TEXTURE_SIZE,
+        "bytes": 0,
+        "nodeGraphSpaces": [],
+        "nodeCount": 0,
+    }
     try:
         settings[c4d.MDATA_CURRENTSTATETOOBJECT_BUILDFLAGS] = c4d.BUILDFLAGS_EXPORTONLY
         evaluated = c4d.utils.SendModelingCommand(
@@ -768,15 +778,76 @@ def _probe_runtime():
         )
         if not evaluated or not evaluated[0].CheckType(c4d.Opolygon):
             raise RuntimeError("Headless Current State to Object did not produce polygon geometry.")
-        polygon_count = int(evaluated[0].GetPolygonCount())
-        if polygon_count < 1:
+        polygon = evaluated[0]
+        if int(polygon.GetPolygonCount()) < 1:
             raise RuntimeError("The test cube contains no polygons after evaluation.")
+        document.InsertObject(polygon)
+
+        # Build a known standard material + UVW texture tag, then run the exact
+        # exporter material path instead of treating successful host startup as a bake test.
+        material = c4d.BaseMaterial(c4d.Mmaterial)
+        if material is None:
+            raise RuntimeError("Cinema 4D could not allocate the QA standard material.")
+        material.SetName("Kinetix QA Standard Material")
+        try:
+            material[c4d.MATERIAL_COLOR_COLOR] = c4d.Vector(0.15, 0.42, 0.82)
+            material[c4d.MATERIAL_COLOR_ROUGHNESS] = 0.37
+        except Exception as error:
+            warnings.append("Standard material parameters could not all be assigned: " + str(error))
+        document.InsertMaterial(material)
+        texture_tag = polygon.MakeTag(c4d.Ttexture)
+        if texture_tag is None:
+            raise RuntimeError("Cinema 4D could not create the QA texture tag.")
+        texture_tag[c4d.TEXTURETAG_MATERIAL] = material
+        texture_tag[c4d.TEXTURETAG_PROJECTION] = c4d.TEXTURETAG_PROJECTION_CUBIC
+        uvw = c4d.utils.GenerateUVW(polygon, polygon.GetMg(), texture_tag, polygon.GetMg())
+        if uvw is None:
+            uvw = polygon.GetTag(c4d.Tuvw)
+        if uvw is None:
+            raise RuntimeError("Cinema 4D could not generate UVW coordinates for the QA cube.")
+        texture_tag[c4d.TEXTURETAG_PROJECTION] = c4d.TEXTURETAG_PROJECTION_UVW
+
+        bake_report["attempted"] = True
+        budget = {"doc": document, "vertices": 0}
+        baked_material = _find_material(polygon, document, warnings, budget)
+        asset_id = baked_material.get("bakedColorMapId") if isinstance(baked_material, dict) else None
+        baked_asset = budget.get("baked_textures", {}).get(asset_id) if asset_id else None
+        if baked_asset:
+            data_url = baked_asset.get("dataUrl", "")
+            prefix = "data:image/png;base64,"
+            if not data_url.startswith(prefix):
+                raise RuntimeError("Cinema 4D bake returned an invalid PNG data URL.")
+            encoded = data_url[len(prefix):]
+            try:
+                import base64
+                payload = base64.b64decode(encoded, validate=True)
+            except Exception as error:
+                raise RuntimeError("Cinema 4D bake returned an invalid base64 PNG: " + str(error))
+            if len(payload) < 64 or not payload.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+                raise RuntimeError("Cinema 4D bake output is not a valid PNG image.")
+            bake_report.update({
+                "succeeded": True,
+                "assetId": asset_id,
+                "bytes": len(payload),
+            })
+        else:
+            bake_warnings = [item for item in warnings if "bake" in item.lower()]
+            raise RuntimeError(
+                "Cinema 4D host ran, but native material BakeTexture did not produce a PNG. " +
+                (" ".join(bake_warnings[:3]) if bake_warnings else "No UVW-compatible baked material asset was returned.")
+            )
+
+        graph_inventory = _node_graph_inventory(material, warnings)
+        bake_report["nodeGraphSpaces"] = [item.get("space", "") for item in graph_inventory]
+        bake_report["nodeCount"] = sum(int(item.get("nodeCount", 0)) for item in graph_inventory)
         return {
             "ok": True,
             "hostVersion": int(c4d.GetC4DVersion()),
             "pluginCount": len(_plugin_inventory()),
-            "testPolygonCount": polygon_count,
+            "testPolygonCount": int(polygon.GetPolygonCount()),
             "pluginNames": [item["name"] for item in _plugin_inventory()[:128]],
+            "materialBake": bake_report,
+            "warnings": warnings[:40],
         }
     finally:
         try:
