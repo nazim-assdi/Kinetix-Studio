@@ -70,11 +70,28 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   } | null> => ipcRenderer.invoke('kinetix:test-cinema4d-runtime'),
 
   renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
-    width?: number; height?: number; samples?: number;
+    width?: number; height?: number; samples?: number; fps?: number;
+    frameStart?: number; frameEnd?: number;
   }): Promise<{
-    fileName: string; size: number; renderDevice: string; blenderVersion: string;
-    colourPipeline: string; manifestPath: string;
+    renderId: string; fileName: string; sequenceDirectory: string; size: number;
+    renderDevice: string; blenderVersion: string; colourPipeline: string; manifestPath: string;
+    frameStart: number; frameEnd: number; totalFrames: number; renderedFrames: number; skippedFrames: number;
   } | null> => ipcRenderer.invoke('kinetix:render-cycles-scene', { glb, ...(settings ?? {}) }),
+  cancelCyclesRender: (renderId: string): Promise<boolean> =>
+    ipcRenderer.invoke('kinetix:cancel-cycles-render', renderId),
+  onCyclesRenderProgress: (handler: (progress: {
+    renderId: string; stage: string; message?: string; frame?: number; frameStart?: number;
+    frameEnd?: number; totalFrames?: number; completedFrames?: number; percent?: number;
+    renderDevice?: string; outputDirectory?: string;
+  }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: {
+      renderId: string; stage: string; message?: string; frame?: number; frameStart?: number;
+      frameEnd?: number; totalFrames?: number; completedFrames?: number; percent?: number;
+      renderDevice?: string; outputDirectory?: string;
+    }) => handler(progress);
+    ipcRenderer.on('kinetix:cycles-render-progress', listener);
+    return () => ipcRenderer.removeListener('kinetix:cycles-render-progress', listener);
+  },
   exportOpenVdbCache: (cache: Uint8Array | ArrayBuffer): Promise<{ fileName: string; size: number } | null> =>
     ipcRenderer.invoke('kinetix:export-openvdb-cache', cache),
   importOpenVdbCache: (): Promise<{ fileName: string; cache: ArrayBuffer } | null> =>
