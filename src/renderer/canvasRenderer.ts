@@ -24,7 +24,7 @@ import {
   resolveWorldTransform,
   rotateVector3,
 } from '../engine/math3d';
-import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime } from '../engine/keyframes';
+import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime, interpolateKeyframes } from '../engine/keyframes';
 import { evaluateExpressionValue, evaluateExpressionAsync } from '../engine/expressions';
 import type { ExpressionRuntimeHost } from '../engine/expressions';
 import { layerPointToComp, compPointToLayer, layerVectorToComp, compVectorToLayer } from '../engine/expressionProjection';
@@ -864,6 +864,24 @@ export function createExpressionRuntimeHost(
       const effect = clip?.effects.find((candidate) => candidate.id === effectId);
       if (!clip || !effect || typeof effect.params[parameter] !== 'number') return undefined;
       const value = evaluateEffectParamValue(effect, parameter, getClipTimelineTime(clip, time));
+      return Number.isFinite(value) ? value : undefined;
+    },
+    sampleNestedEffectProperty: (clipId, effectId, propertyId, time) => {
+      const clip = clipById(clipId);
+      const effect = clip?.effects.find((candidate) => candidate.id === effectId);
+      if (!clip || !effect) return undefined;
+      const findProperty = (groups: import('../types/editor').EffectPropertyGroup[]): import('../types/editor').EffectProperty | undefined => {
+        for (const group of groups) {
+          const found = group.properties?.find((property) => property.id === propertyId);
+          if (found) return found;
+          const nested = findProperty(group.groups ?? []);
+          if (nested) return nested;
+        }
+        return undefined;
+      };
+      const property = findProperty(effect.propertyGroups ?? []);
+      if (!property || typeof property.value !== 'number') return undefined;
+      const value = interpolateKeyframes(property.keyframes, getClipTimelineTime(clip, time), property.value);
       return Number.isFinite(value) ? value : undefined;
     },
   };
