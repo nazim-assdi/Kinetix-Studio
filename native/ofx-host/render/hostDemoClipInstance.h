@@ -19,7 +19,7 @@ namespace MyHost {
   protected :
     OfxRGBAColourB   *_data; // where we are keeping our image data
   public :
-    explicit MyImage(MyClipInstance &clip, OfxTime t, int view = 0);
+    explicit MyImage(MyClipInstance &clip, OfxTime t, const std::vector<std::uint8_t>* rgbaTopDown = nullptr, int view = 0);
     OfxRGBAColourB* pixel(int x, int y) const;
     OfxRGBAColourB* data() const { return _data; }
     ~MyImage();
