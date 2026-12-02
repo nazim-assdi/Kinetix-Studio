@@ -32,6 +32,9 @@ export type AnimatableProperty =
   | 'y'
   | 'z'
   | 'scale'
+  | 'scaleX'
+  | 'scaleY'
+  | 'scaleZ'
   | 'rotation'
   | 'rotationX'
   | 'rotationY'
@@ -196,6 +199,10 @@ export interface TransformState {
   anchorY?: number;
   /** Percentage where 100 = 100% (1.0x) */
   scale: number;
+  /** Per-axis percentage scales. Missing values inherit the legacy uniform scale. */
+  scaleX?: number;
+  scaleY?: number;
+  scaleZ?: number;
   /** Z-axis rotation in degrees */
   rotation: number;
   /** 3D X-axis pitch rotation in degrees */
@@ -624,6 +631,8 @@ export interface TimelineClip {
   parentId?: string | null;
   /** Static transform inserted between parent world space and local animation. */
   parentOffset?: TransformState;
+  /** Exact column-major affine offset matrix for lossless reparenting (includes shear). */
+  parentOffsetMatrix?: number[];
   propertyLinks?: Partial<Record<AnimatableProperty, PropertyLink>>;
   controllerSliders?: SliderController[];
   blendMode: BlendMode;
