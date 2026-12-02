@@ -319,10 +319,13 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
   let destroyed = false;
   let lostReason: string | null = null;
   const texturePool = new Map<string, GpuTextureLike[]>();
+  const MAX_TEXTURE_POOL_BYTES = 128 * 1024 * 1024;
+  let pooledTextureBytes = 0;
   void device.lost.then((info: { message?: string }) => {
     lostReason = info?.message ?? 'The WebGPU device was lost.';
     for (const list of texturePool.values()) list.forEach((texture) => texture.destroy());
     texturePool.clear();
+    pooledTextureBytes = 0;
   });
 
   const shader = device.createShaderModule({ code: SHADER });
@@ -348,11 +351,16 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
     if (lostReason) throw new Error('The WebGPU device is unavailable: ' + lostReason);
   };
   const textureKey = (width: number, height: number, format: GpuTextureFormat) => width + 'x' + height + ':' + format;
+  const textureByteSize = (width: number, height: number, format: GpuTextureFormat) =>
+    width * height * (format === 'rgba16float' ? 8 : 4);
   const acquireTexture = (width: number, height: number, format: GpuTextureFormat): GpuTextureLike => {
     const key = textureKey(width, height, format);
     const pooled = texturePool.get(key);
     const existing = pooled?.pop();
-    if (existing) return existing;
+    if (existing) {
+      pooledTextureBytes = Math.max(0, pooledTextureBytes - textureByteSize(width, height, format));
+      return existing;
+    }
     return device.createTexture({
       size: { width, height, depthOrArrayLayers: 1 },
       format,
@@ -363,8 +371,14 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
     if (destroyed || lostReason) { texture.destroy(); return; }
     const key = textureKey(width, height, format);
     const list = texturePool.get(key) ?? [];
-    if (list.length >= 8) texture.destroy();
-    else { list.push(texture); texturePool.set(key, list); }
+    const bytes = textureByteSize(width, height, format);
+    if (pooledTextureBytes + bytes > MAX_TEXTURE_POOL_BYTES) {
+      texture.destroy();
+    } else {
+      list.push(texture);
+      texturePool.set(key, list);
+      pooledTextureBytes += bytes;
+    }
   };
 
   return {
@@ -535,6 +549,7 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
       destroyed = true;
       for (const list of texturePool.values()) list.forEach((texture) => texture.destroy());
       texturePool.clear();
+      pooledTextureBytes = 0;
       device.destroy();
     },
   };
