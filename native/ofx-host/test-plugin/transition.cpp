@@ -38,7 +38,7 @@ static OfxStatus describe(OfxImageEffectHandle effect) {
 }
 
 static OfxStatus describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs) {
-  const char* context = nullptr;
+  char* context = nullptr;
   gPropertySuite->propGetString(inArgs, kOfxImageEffectPropContext, 0, &context);
   if (!context || std::strcmp(context, kOfxImageEffectContextTransition) != 0) return kOfxStatErrUnsupported;
 
@@ -149,9 +149,9 @@ cleanup:
 
 static OfxStatus onLoad() {
   if (!gHost) return kOfxStatErrMissingHostFeature;
-  gEffectSuite = static_cast<OfxImageEffectSuiteV1*>(gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1));
-  gPropertySuite = static_cast<OfxPropertySuiteV1*>(gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1));
-  gParameterSuite = static_cast<OfxParameterSuiteV1*>(gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1));
+  gEffectSuite = reinterpret_cast<OfxImageEffectSuiteV1*>(const_cast<void*>(gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1)));
+  gPropertySuite = reinterpret_cast<OfxPropertySuiteV1*>(const_cast<void*>(gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1)));
+  gParameterSuite = reinterpret_cast<OfxParameterSuiteV1*>(const_cast<void*>(gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1)));
   return gEffectSuite && gPropertySuite && gParameterSuite ? kOfxStatOK : kOfxStatErrMissingHostFeature;
 }
 
