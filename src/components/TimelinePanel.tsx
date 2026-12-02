@@ -23,6 +23,7 @@ import {
   EffectType,
   MotionPresetItem,
   TimelineClip,
+  TimelineTransition,
   TimelineMarker,
   TimelineTrack,
   ToolMode,
@@ -155,6 +156,8 @@ interface TimelinePanelProps {
   onDropPreset?: (clipId: string, item: MotionPresetItem) => void;
   onDropPresetToSelection?: (clipIds: string[], item: MotionPresetItem) => void;
   onDropTransitionAtEditPoint?: (incomingClipId: string, item: MotionPresetItem) => void;
+  onUpdateTransition?: (incomingClipId: string, patch: Partial<TimelineTransition>) => void;
+  onRemoveTransition?: (incomingClipId: string) => void;
   onMoveClips?: (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => void;
   onDeleteClips?: (clipIds: string[]) => void;
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
@@ -201,6 +204,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onDropPreset,
   onDropPresetToSelection,
   onDropTransitionAtEditPoint,
+  onUpdateTransition,
+  onRemoveTransition,
   onMoveClips,
   onDeleteClips,
   onSetClipSpeed,
@@ -608,6 +613,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     selectedTransitionPair &&
     !tracks.find((item) => item.id === selectedClip?.trackId)?.locked
   );
+  const selectedTransition = selectedTransitionPair?.incoming.transitionIn ?? null;
+  const selectedTransitionMaxDuration = selectedTransitionPair
+    ? Math.max(
+        2 / Math.max(1, composition.fps),
+        Math.min(selectedTransitionPair.outgoing.duration, selectedTransitionPair.incoming.duration)
+      )
+    : 4;
 
   // Build tick marks every second
   const maxRulerSec = Math.ceil(totalWidth / pxPerSecond);
@@ -745,6 +757,38 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 <ArrowLeftRight className="w-3 h-3" />
                 <span>Add Transition</span>
               </button>
+              {selectedTransition && selectedTransitionPair && (
+                <div className="flex items-center gap-1 rounded border border-[#57416F] bg-[#211B2C] px-2 py-1">
+                  <span className="max-w-[100px] truncate text-[9px] font-semibold text-[#D9C9F0]" title={selectedTransition.name}>
+                    {selectedTransition.style === 'ofx' ? 'OFX · ' : ''}{selectedTransition.name}
+                  </span>
+                  <input
+                    aria-label="Timeline transition duration"
+                    type="range"
+                    min={2 / Math.max(1, composition.fps)}
+                    max={Math.max(2 / Math.max(1, composition.fps), Math.min(4, selectedTransitionMaxDuration))}
+                    step={1 / Math.max(1, composition.fps)}
+                    value={Math.min(selectedTransition.duration, selectedTransitionMaxDuration)}
+                    onChange={(event) => onUpdateTransition?.(selectedTransitionPair.incoming.id, {
+                      duration: Number(event.target.value),
+                    })}
+                    className="w-16 accent-[#A78BFA]"
+                    title="Adjust transition duration"
+                  />
+                  <span className="w-8 text-right font-mono text-[9px] text-[#C9B9E1]">
+                    {selectedTransition.duration.toFixed(2)}s
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveTransition?.(selectedTransitionPair.incoming.id)}
+                    aria-label="Remove selected timeline transition"
+                    title="Remove transition from edit point"
+                    className="rounded p-1 text-[#C9A7D9] hover:bg-[#4B2B54] hover:text-white"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
               {onRippleDeleteClip && (
                 <button
                   type="button"
