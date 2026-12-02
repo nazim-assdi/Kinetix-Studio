@@ -1109,7 +1109,7 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   const outputPath = path.join(outputDirectory, fileName);
   const audioPath = path.join(outputDirectory, `.${renderId}.audio.f32le.tmp`);
   const audioInput = createWriteStream(audioPath, { flags: 'wx' });
-  const quality = request.quality && request.quality in RENDER_QUALITY ? request.quality : 'compact';
+  const quality = request.quality && request.quality in RENDER_QUALITY ? request.quality : 'master';
 
   const session: RenderSession = {
     child: null,
