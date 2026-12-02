@@ -1,49 +1,70 @@
 # Kinetix Native OpenFX Host
 
-Status: **Filter and Transition contexts have a native RGBA8 render path with explicit connected inputs, bounded discrete temporal samples, scalar parameter values and temporary-file image transport. Production timeline integration remains in progress.**
+Status: **Native Filter and Transition contexts are connected to the editable video timeline. The host supports timestamped source frames with temporal interpolation, persistent plug-in instances per render session, and RGBA8/RGBA16F/RGBA32F processing when the selected plug-in context advertises that depth. The current Electron compositor/export output remains RGBA8. Native GPU suites remain disabled.**
 
 ## Build and SDK
 
-- CMake builds `kinetix-ofx-host` and the native test plug-ins.
-- OpenFX HostSupport and Expat are fetched at pinned upstream revisions.
-- The helper runs as a separate child process. Electron sends newline-delimited JSON over stdin and reads replies from stdout; diagnostics use stderr.
-- The Windows installer builds and includes the helper. The native workflow builds and smoke-tests Windows and Linux.
+- CMake builds `kinetix-ofx-host` and the native test plug-ins against the pinned OpenFX HostSupport SDK and Expat.
+- The helper runs out-of-process. Electron sends newline-delimited JSON over stdin and reads replies from stdout; diagnostics use stderr.
+- Electron keeps a serialized native render worker alive across frames. The native helper retains the selected OpenFX Host, SDK cache, context descriptor and effect instance while plug-in id, context, search paths, frame dimensions, frame rate, pixel aspect and pixel format remain unchanged.
+- A session is recreated when one of those render-session properties changes. The instance is destroyed and the SDK cache is cleared in a controlled order when replacing a session or shutting down the helper.
+- CI builds the native helper on Windows and Linux and runs the native smoke suite on both platforms.
 
-## What the current host does
+## Editable timeline transition integration
 
-1. The user explicitly chooses one or more plug-in folders in the OFX dock panel.
-2. Electron starts the helper as a child process. Vendor bundles are not loaded into the Electron renderer or main process.
-3. The helper scans selected folders using the OpenFX HostSupport SDK and reports identifiers, labels, versions, contexts, pixel format and scalar parameter schemas.
-4. The host advertises only the Filter and Transition contexts and byte-depth frames. It does not claim Generator, General, Paint or Retimer context support.
-5. For Filter rendering, the request supplies a named `Source` input. For Transition rendering, the request supplies separate `SourceFrom` and `SourceTo` clip inputs and can set the OFX `Transition` progress parameter.
-6. Each connected clip contains one or more RGBA8 frames with explicit timestamps. The host exposes discrete samples only at timestamps supplied by the caller (with a small floating-point comparison tolerance); it does not interpolate, decode video, seek media or substitute an unrelated frame when a requested time is absent.
-7. The helper creates a plug-in instance for the requested context and runs create-instance, clip-preferences, begin-render, ROI, render and end-render actions. It writes the output RGBA8 frame to a temporary file; Electron reads the result and removes the temporary files.
-8. The dock panel can render a test Filter frame, apply a Filter to a selected still image, or preview a Transition between the selected still image (`SourceFrom`) and a second still image chosen in the panel (`SourceTo`). Scalar Double, Integer, Boolean and Choice parameters are exposed as simple controls.
-9. A completed still-image render can be applied as a baked image to the selected layer. The original media remains in the Project Bin.
+1. The user scans a trusted OpenFX bundle in the OFX panel and chooses a plug-in that exposes the Transition context.
+2. The user selects a video/image clip at an edit point, sets transition duration and attaches the OpenFX transition. The incoming clip stores the plug-in identifier, selected render depth and editable scalar parameters in its `transitionIn` data.
+3. The Timeline panel shows the attached transition, supports duration edits/removal, and exposes editable numeric and Boolean OFX parameters.
+4. Program Monitor preview and offline video export both call the same timeline-frame preparation path. It resolves the outgoing/incoming clips, maps timeline time through source in-point, reverse and speed, seeks the source videos, and obtains samples at the previous/current/next frame times.
+5. The helper receives separate `SourceFrom` and `SourceTo` inputs with timestamps and the OFX `Transition` progress value. It renders the transition and returns a frame for the compositor. The current preview/export compositor consumes an RGBA8 canvas frame.
+6. The result cache is keyed by frame and a signature of plug-in id, source clips, transition duration, parameters and pixel format. Editing a parameter or depth invalidates the prior cached result.
 
-## Native smoke test
+Built-in Cross Dissolve, Dip, Wipe, Push and Zoom transitions continue to use the existing timeline renderer. Native OpenFX is an additional editable transition style.
 
-The native smoke test builds two fixtures:
-- the OpenFX Invert Filter example, which is rendered against an 8×4 RGBA8 input and checked against exact expected output pixels;
-- a dedicated Transition-context plug-in with `SourceFrom`, `SourceTo` and the required `Transition` progress parameter. The test supplies distinct pixel buffers and a progress value of 0.25, then checks that the connected two-input blend returns the exact expected pixels.
+## Temporal inputs
 
-The smoke test also exercises handshake, SDK discovery, parameter schema serialization, instance lifecycle and helper shutdown. CI is the authoritative build verification; a local developer should still run the native build on their target platform before distributing a binary.
+- A connected clip can supply a bounded set of timestamped RGBA8 frames. The editor supplies neighbouring video samples around the requested playhead time.
+- The host returns exact supplied frames where possible and linearly interpolates RGBA channel values between bracketing timestamps when a plug-in requests an intermediate time.
+- A sample outside the supplied interval is only edge-held within half a project frame; farther requests fail rather than silently returning an unrelated image.
+- The current timeline adapter obtains video samples using the browser media decoder and precise seek events. The temporal interpolation is currently performed on RGBA8 source samples, so it does not preserve source precision above 8-bit before the plug-in receives those converted samples.
+
+## Render pixel formats
+
+- Scanner output includes a union of pixel formats and a `pixelFormatsByContext` map. The UI chooses Filter and Transition render depth independently using the actual context capability list.
+- The native host can create byte, half-float and float RGBA image buffers. RGBA8 source frames are converted to the selected plug-in depth before the OFX render action.
+- The selected OFX context must advertise the requested depth. The host rejects an unsupported format rather than silently substituting another one.
+- The output file uses the selected native depth. Electron decodes RGBA16F/RGBA32F output to RGBA8 for the current Canvas/ImageData preview and export pipeline.
+- Therefore RGBA16F/RGBA32F are supported at the native OFX effect processing boundary, but this is not yet a fully high-bit-depth/HDR project pipeline. Source decoding, temporal interpolation and final composition/export are still 8-bit RGBA.
+
+## Persistent parameters and instances
+
+- Scalar Double, Integer, Boolean and Choice values are passed through the desktop bridge and applied to the persistent OFX parameter instances for each rendered frame.
+- The current host supports simple scalar controls. Full timed OFX parameter keyframe interpolation, animated complex parameter types, custom UI/interact suites and arbitrary vendor parameter types are not implemented.
+- The transition progress parameter is supplied explicitly on every frame and is verified by the native smoke fixture across successive frames on the same instance.
+
+## Native smoke tests
+
+The native smoke suite builds:
+- the OpenFX Invert Filter example, checked against exact RGBA8 output pixels;
+- a Transition fixture with `SourceFrom`, `SourceTo` and the required `Transition` progress parameter.
+
+The Transition fixture checks context discovery and parameter schema, interpolates two timestamped source frames at a half-frame time, renders a 0.25 blend, reuses the same plug-in instance for a later 0.75 blend, and verifies exact output values in RGBA8 plus numeric/tolerance output checks for RGBA16F and RGBA32F.
+
+CI results are authoritative. The helper builds in Windows and Linux CI; a local workstation/GPU has not been tested by CI.
 
 ## Current limits
 
-- Only RGBA8 / byte-depth image data is implemented. RGBA16F, RGBA32F, color-managed linear-light buffers and other component layouts are not supported.
-- The caller must supply every discrete timestamp a plug-in requests. There is no temporal interpolation, source decoder, timeline frame provider or video clip seek integration yet.
-- The current panel's Transition UI is a two-still preview, not an editable timeline transition attached to two video clips.
-- Native plug-ins are not persistently attached as editable timeline effects or rendered continuously during playback/export. The panel can bake a rendered still result only.
-- Double, Integer, Boolean and Choice scalar parameters can be passed for a render. Their UI values are not persistent OFX instances or keyframe tracks; timed parameter animation and rich parameter types (RGBA/RGB, 2D/3D, strings, custom data, curves, groups) are not implemented.
-- The host launches a fresh helper and plug-in instance per render request. Persistent plug-in instances, shared-memory transport and frame caching are not implemented.
-- Tiles, multi-resolution images, multi-threaded rendering, GPU suites, vendor extension suites, custom UI/interact suites and comprehensive crash recovery are not implemented.
+- **GPU suites are not enabled.** OpenGL rendering support remains disabled in CMake. A real WGL/EGL/CGL context, context ownership/lifetime bridge, and cross-platform OpenFX GPU suite implementation are not present. The host reports `gpuRender:false`; it does not claim GPU rendering.
+- Tiles, multi-resolution images, multi-threaded rendering, vendor extension suites and custom UI/interact suites are not implemented.
+- RGBA16F/RGBA32F are supported within the native plug-in processing path, but source decoding, timeline interpolation, preview canvas and final output remain RGBA8.
+- Persistent plug-in instances exist within one native worker session. They are not serialized with the project and are recreated when the session key changes or the helper shuts down.
+- The host supports the Filter and Transition contexts only; it does not claim Generator, General, Paint or Retimer context support.
 - Native plug-ins are arbitrary code. Process separation is not a complete OS sandbox; scanning still executes vendor code.
 
 ## Security
 
-The UI requires the user to choose a plug-in folder and warns that discovery executes native code. Do not scan untrusted directories. Add per-binary SHA-256 approval, OS-level least-privilege isolation and stronger crash recovery before unattended or automatic scanning.
+The UI requires the user to choose a plug-in folder and warns that discovery executes native code. Do not scan untrusted directories. Per-binary approval, OS-level least-privilege isolation and stronger crash recovery are still required before unattended or automatic scanning.
 
 ## Compatibility boundary
 
-OpenFX is not the After Effects `.aex` ABI. Sapphire, Continuum, Universe and Element 3D binaries are not supported by this host. Vendor-authorised integration or supported interchange formats are required; proprietary `.aex` binaries must not be loaded as OpenFX plug-ins.
+OpenFX is not the After Effects `.aex` ABI. Proprietary `.aex` binaries must not be loaded as OpenFX plug-ins. Vendor-authorised integration or supported interchange formats are required for proprietary plug-in ecosystems.
