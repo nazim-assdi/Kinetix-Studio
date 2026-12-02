@@ -63,10 +63,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   workArea,
   onRenderAdded,
 }) => {
-  const [resId, setResId] = useState<string>('1080p');
+  const [resId, setResId] = useState<string>(() => {
+    const maxDimension = Math.max(composition.width, composition.height);
+    if (maxDimension >= 3500) return '4k';
+    if (maxDimension >= 2300) return '2k';
+    if (maxDimension >= 1700) return '1080p';
+    return '720p';
+  });
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
-  const [qualityId, setQualityId] = useState<ExportQualityId>('compact');
+  const [qualityId, setQualityId] = useState<ExportQualityId>('master');
   const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>(
     workArea?.enabled ? 'workArea' : 'full'
   );
@@ -83,6 +89,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   useEffect(() => {
     setExportFps(composition.fps);
   }, [composition.fps]);
+
+  // Start at the sequence's native resolution so a high-resolution project is
+  // not silently exported at 1080p. Users can still choose any explicit preset.
+  useEffect(() => {
+    const maxDimension = Math.max(composition.width, composition.height);
+    const nextResolution = maxDimension >= 3500 ? '4k'
+      : maxDimension >= 2300 ? '2k'
+      : maxDimension >= 1700 ? '1080p'
+      : '720p';
+    setResId(nextResolution);
+  }, [composition.width, composition.height]);
 
   useEffect(() => {
     return () => {
@@ -236,6 +253,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           isPlaying: false,
           mediaCache,
           drawGizmo: false,
+          perspectiveQuality: qualityId === 'master'
+            ? 'master'
+            : qualityId === 'balanced' || qualityId === 'compact'
+              ? 'balanced'
+              : 'preview',
         });
 
         const pixels = context.getImageData(0, 0, outW, outH);
