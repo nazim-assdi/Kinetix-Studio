@@ -779,6 +779,23 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
 
   const exportRuntimeQaReport = () => {
     const canvas = rendererRef.current?.domElement;
+    const nav = typeof navigator !== 'undefined'
+      ? navigator as Navigator & { deviceMemory?: number }
+      : null;
+    let webglInfo: Record<string, unknown> | null = null;
+    const activeRenderer = rendererRef.current;
+    if (activeRenderer) {
+      const gl = activeRenderer.getContext();
+      const debugInfo = gl.getExtension('WEBGL_debug_renderer_info') as
+        { UNMASKED_VENDOR_WEBGL: number; UNMASKED_RENDERER_WEBGL: number } | null;
+      webglInfo = {
+        context: activeRenderer.capabilities.isWebGL2 ? 'WebGL2' : 'WebGL',
+        vendor: debugInfo ? String(gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL)) : null,
+        renderer: debugInfo ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER)),
+        maxTextureSize: activeRenderer.capabilities.maxTextureSize,
+        maxTextures: activeRenderer.capabilities.maxTextures,
+      };
+    }
     const baseReport = {
       ...runtimeQaReportRef.current,
       exportedAt: new Date().toISOString(),
@@ -786,13 +803,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         ...((runtimeQaReportRef.current.target as Record<string, unknown> | undefined) ?? {}),
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
         platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
-        hardwareConcurrency: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency ?? null : null,
+        hardwareConcurrency: nav?.hardwareConcurrency ?? null,
+        deviceMemoryGiB: nav?.deviceMemory ?? null,
         devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : null,
-        webgl: rendererRef.current ? {
-          renderer: rendererRef.current.capabilities.isWebGL2 ? 'WebGL2' : 'WebGL',
-          maxTextureSize: rendererRef.current.capabilities.maxTextureSize,
-          maxTextures: rendererRef.current.capabilities.maxTextures,
-        } : null,
+        webgl: webglInfo,
       },
       note: 'The screenshot is a visual inspection aid. Hardware/runtime pass statuses only appear after their corresponding local test buttons have completed.',
     };
