@@ -177,7 +177,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     fps: number;
     timeSeconds: number;
     pixelAspect?: number;
-    parameters?: Record<string, number | boolean | string>;
+    parameters?: Record<string, number | boolean | string | number[]>;
     rgba: ArrayBuffer | Uint8Array;
   }): Promise<{ width: number; height: number; format: 'RGBA8'; rgba: ArrayBuffer }> =>
     ipcRenderer.invoke('kinetix:render-ofx-frame', args),
@@ -200,6 +200,8 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
           label: string;
           type: string;
           defaultValue: number;
+          defaultValues?: number[];
+          dimension?: number;
           min: number;
           max: number;
           step: number;
