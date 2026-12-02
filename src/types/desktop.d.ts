@@ -40,6 +40,11 @@ declare global {
       importOpenVdbCache: () => Promise<{ fileName: string; cache: ArrayBuffer } | null>;
       testCinema4DRuntime: () => Promise<{
         hostVersion: number; pluginCount: number; testPolygonCount: number; pluginNames: string[];
+        materialBake: {
+          attempted: boolean; succeeded: boolean; resolution: number; bytes: number;
+          nodeGraphSpaces: string[]; nodeCount: number;
+        };
+        warnings: string[];
       } | null>;
       importCinema4DScene: () => Promise<{
         format: 'kinetix-cinema4d-scene'; version: 1; sourceFile: string; documentName: string;
