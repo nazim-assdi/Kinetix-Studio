@@ -1640,9 +1640,16 @@ export default function App() {
       effects: clip.effects.map((effect) => {
         if (effect.id !== effectId) return effect;
         const definition = EFFECT_LIBRARY.find((entry) => entry.type === effect.type);
-        return definition
-          ? { ...effect, params: { ...definition.defaultParams }, keyframes: undefined, enabled: true }
-          : effect;
+        if (definition) return { ...effect, params: { ...definition.defaultParams }, keyframes: undefined, enabled: true };
+        if (effect.nativeOfxIdentifier) {
+          return {
+            ...effect,
+            params: Object.fromEntries((effect.nativeOfxParameters ?? []).map((parameter) => [parameter.id, parameter.defaultValue])),
+            keyframes: undefined,
+            enabled: true,
+          };
+        }
+        return effect;
       }),
     }), true);
   };
@@ -1653,12 +1660,14 @@ export default function App() {
       effects: clip.effects.map((effect) => {
         if (effect.id !== effectId) return effect;
         const definition = EFFECT_LIBRARY.find((entry) => entry.type === effect.type);
-        if (!definition || !(paramKey in definition.defaultParams)) return effect;
+        const nativeParameter = effect.nativeOfxParameters?.find((parameter) => parameter.id === paramKey);
+        const defaultValue = definition?.defaultParams[paramKey] ?? nativeParameter?.defaultValue;
+        if (defaultValue === undefined) return effect;
         const keyframes = { ...(effect.keyframes ?? {}) };
         delete keyframes[paramKey];
         return {
           ...effect,
-          params: { ...effect.params, [paramKey]: definition.defaultParams[paramKey] },
+          params: { ...effect.params, [paramKey]: defaultValue },
           keyframes: Object.keys(keyframes).length ? keyframes : undefined,
         };
       }),
