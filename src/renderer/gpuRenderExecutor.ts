@@ -394,7 +394,7 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
             const source = sources.get(node.output.id);
             if (!source) throw new Error('No source image was supplied for GPU resource: ' + node.output.id);
             device.queue.copyExternalImageToTexture(
-              { source },
+              { source, premultipliedAlpha: true, colorSpace: 'srgb' },
               { texture },
               { width, height }
             );
