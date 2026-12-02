@@ -438,27 +438,60 @@ def choose_gpu_device(scene):
 
 
 def render_with_device_fallback(scene, device):
-    if device == "CPU":
-        scene.cycles.device = "CPU"
-        bpy.ops.render.render(write_still=True)
-        return "CPU"
+    addon = bpy.context.preferences.addons.get("cycles")
+    preferences = addon.preferences if addon is not None else None
+    attempted = []
+    backend_order = ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
+
+    if preferences is not None:
+        candidates = ([device] if device in backend_order else []) + [
+            backend for backend in backend_order if backend != device
+        ]
+        for backend in candidates:
+            try:
+                preferences.compute_device_type = backend
+                preferences.get_devices()
+                devices = list(preferences.devices)
+                selected = [
+                    item for item in devices
+                    if getattr(item, "type", "") == backend
+                ]
+                if not selected:
+                    continue
+
+                for item in devices:
+                    item.use = item in selected
+                scene.cycles.device = "GPU"
+                attempted.append(backend)
+                names = ", ".join(getattr(item, "name", backend) for item in selected)
+                print(
+                    "KINETIX_CYCLES_GPU_ATTEMPT: " + backend + " · " + names,
+                    flush=True,
+                )
+                bpy.ops.render.render(write_still=True)
+                return backend + " · " + names
+            except Exception as gpu_error:
+                print(
+                    "KINETIX_CYCLES_GPU_FALLBACK: " + backend + " · " + str(gpu_error),
+                    flush=True,
+                )
+                # Remove a partial GPU output before trying another backend.
+                for candidate in (scene.render.filepath, scene.render.filepath + ".exr"):
+                    if os.path.isfile(candidate):
+                        try:
+                            os.remove(candidate)
+                        except OSError:
+                            pass
+
+    scene.cycles.device = "CPU"
     try:
-        scene.cycles.device = "GPU"
         bpy.ops.render.render(write_still=True)
-        return device
-    except Exception as gpu_error:
-        print("KINETIX_CYCLES_GPU_FALLBACK: " + str(gpu_error), flush=True)
-        # Remove a partial GPU output before retrying the same frame on CPU.
-        candidate_paths = [scene.render.filepath, scene.render.filepath + ".exr"]
-        for candidate in candidate_paths:
-            if os.path.isfile(candidate):
-                try:
-                    os.remove(candidate)
-                except OSError:
-                    pass
-        scene.cycles.device = "CPU"
-        bpy.ops.render.render(write_still=True)
-        return "CPU (GPU fallback)"
+    except Exception as cpu_error:
+        raise RuntimeError(
+            "All supported Cycles GPU backends failed and CPU rendering also failed: "
+            + str(cpu_error)
+        ) from cpu_error
+    return "CPU (GPU fallback)" if attempted else "CPU"
 
 
 def enable_gltf_importer():
