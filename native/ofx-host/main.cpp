@@ -440,7 +440,50 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
            << "\",\"version\":{\"major\":" << plugin->getVersionMajor()
            << ",\"minor\":" << plugin->getVersionMinor()
            << ",\"patch\":0},\"api\":\"OfxImageEffectPluginAPI\",\"apiVersion\":1,"
-           << "\"contexts\":[";
+           << "\"parameters\":[";
+    bool firstParameter = true;
+    for (auto* parameter : descriptor.getParamList()) {
+      if (!parameter) continue;
+      const std::string parameterType = parameter->getType();
+      const bool isDouble = parameterType == kOfxParamTypeDouble;
+      const bool isInteger = parameterType == kOfxParamTypeInteger ||
+                             parameterType == kOfxParamTypeBoolean ||
+                             parameterType == kOfxParamTypeChoice;
+      if (!isDouble && !isInteger) continue;
+      const auto& properties = parameter->getProperties();
+      double defaultValue = 0.0;
+      double minimum = parameterType == kOfxParamTypeBoolean ? 0.0 : -1000000.0;
+      double maximum = parameterType == kOfxParamTypeBoolean ? 1.0 : 1000000.0;
+      try {
+        defaultValue = isDouble
+          ? properties.getDoubleProperty(kOfxParamPropDefault, 0)
+          : static_cast<double>(properties.getIntProperty(kOfxParamPropDefault, 0));
+      } catch (...) { /* Optional default; keep the safe zero value. */ }
+      try {
+        minimum = isDouble
+          ? properties.getDoubleProperty(kOfxParamPropMin, 0)
+          : static_cast<double>(properties.getIntProperty(kOfxParamPropMin, 0));
+      } catch (...) { /* Optional bound. */ }
+      try {
+        maximum = isDouble
+          ? properties.getDoubleProperty(kOfxParamPropMax, 0)
+          : static_cast<double>(properties.getIntProperty(kOfxParamPropMax, 0));
+      } catch (...) { /* Optional bound. */ }
+      if (!std::isfinite(defaultValue)) defaultValue = 0.0;
+      if (!std::isfinite(minimum)) minimum = -1000000.0;
+      if (!std::isfinite(maximum) || maximum < minimum) maximum = minimum + 1000000.0;
+      defaultValue = std::max(minimum, std::min(maximum, defaultValue));
+      if (!firstParameter) result << ',';
+      firstParameter = false;
+      result << "{\"id\":\"" << jsonEscape(parameter->getName())
+             << "\",\"label\":\"" << jsonEscape(parameter->getLabel())
+             << "\",\"type\":\"" << jsonEscape(parameterType)
+             << "\",\"defaultValue\":" << defaultValue
+             << ",\"min\":" << minimum
+             << ",\"max\":" << maximum
+             << ",\"step\":" << (isDouble ? 0.1 : 1.0) << "}";
+    }
+    result << "],\"contexts\":[";
     bool firstContext = true;
     for (const auto& context : plugin->getContexts()) {
       if (!firstContext) result << ',';
