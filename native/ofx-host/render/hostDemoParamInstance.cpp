@@ -99,7 +99,6 @@ namespace MyHost {
   OfxStatus MyDoubleInstance::get(double& value)
   {
     value = numericValue(_name, _descriptor);
-    std::cerr << "[OFX param query] " << _name << "=" << value << "\\n";
     return kOfxStatOK;
   }
 
