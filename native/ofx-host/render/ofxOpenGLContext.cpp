@@ -273,21 +273,28 @@ bool OfxOpenGLContext::beginOutputTarget(
     int width, int height, const std::string& pixelFormat,
     TextureId& texture, FramebufferId& framebuffer) {
   if (!_ready || !makeCurrent() || width < 1 || height < 1) return false;
-  if (texture) glDeleteTextures(1, &texture);
-  if (framebuffer) _deleteFramebuffers(1, &framebuffer);
-  texture = 0;
-  framebuffer = 0;
-  glGenTextures(1, &texture);
-  if (!texture) return false;
-  glBindTexture(GL_TEXTURE_2D, texture);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
-  glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(internalFormat(pixelFormat)),
-    width, height, 0, GL_RGBA, dataType(pixelFormat), nullptr);
-  _genFramebuffers(1, &framebuffer);
-  if (!framebuffer) return false;
+  const bool allocate = texture == 0 || framebuffer == 0;
+  if (allocate) {
+    if (texture) glDeleteTextures(1, &texture);
+    if (framebuffer) _deleteFramebuffers(1, &framebuffer);
+    texture = 0;
+    framebuffer = 0;
+    glGenTextures(1, &texture);
+    if (!texture) return false;
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(internalFormat(pixelFormat)),
+      width, height, 0, GL_RGBA, dataType(pixelFormat), nullptr);
+    _genFramebuffers(1, &framebuffer);
+    if (!framebuffer) return false;
+  } else {
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexImage2D(GL_TEXTURE_2D, 0, static_cast<GLint>(internalFormat(pixelFormat)),
+      width, height, 0, GL_RGBA, dataType(pixelFormat), nullptr);
+  }
   _bindFramebuffer(kFramebuffer, framebuffer);
   _framebufferTexture2D(kFramebuffer, kColorAttachment0, GL_TEXTURE_2D, texture, 0);
   const bool complete = _checkFramebufferStatus(kFramebuffer) == kFramebufferComplete;
