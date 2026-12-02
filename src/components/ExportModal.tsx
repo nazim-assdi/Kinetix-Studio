@@ -13,6 +13,8 @@ import {
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
+import { createWebGpuRenderExecutor, type WebGpuRenderExecutor } from '../renderer/gpuRenderExecutor';
+import { renderTimelineFrameGpu } from '../renderer/gpuTimelineRenderer';
 import type { ProjectAsset } from '../types/editor';
 
 interface ExportModalProps {
@@ -112,31 +114,58 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const exportDuration = Number((endSec - startSec).toFixed(2));
 
   const handleSnapshotPng = async () => {
+    let gpuExecutor: WebGpuRenderExecutor | null = null;
     try {
-      await awaitMediaReadyForFrame(mediaCache, clips, playheadTime, composition.fps);
-      await prepareOfxTimelineTransitionsForFrame(mediaCache, composition, clips, playheadTime);
-      const offscreen = document.createElement('canvas');
-      offscreen.width = outW;
-      offscreen.height = outH;
-      renderCompositionFrame({
-        canvas: offscreen,
-        composition: {
+      const frameComposition = {
         ...composition,
         width: outW,
         height: outH,
         fitMode: aspectId === 'sequence' ? composition.fitMode ?? 'contain' : 'cover',
-      },
-        tracks,
-        clips,
-        playheadTime,
-        selectedClipId: null,
-        showSafeMargins: false,
-        showTransparencyGrid: false,
-        cameraAngle: 'active',
-        isPlaying: false,
-        mediaCache,
-        drawGizmo: false,
-      });
+      };
+      const offscreen = document.createElement('canvas');
+      offscreen.width = outW;
+      offscreen.height = outH;
+      const context = offscreen.getContext('2d');
+      if (!context) throw new Error('Could not create the snapshot output surface.');
+
+      gpuExecutor = await createWebGpuRenderExecutor();
+      if (gpuExecutor) {
+        try {
+          const frame = await renderTimelineFrameGpu({
+            executor: gpuExecutor,
+            composition: frameComposition,
+            tracks,
+            clips,
+            playheadTime,
+            mediaCache,
+            isPlaying: false,
+          });
+          context.putImageData(frame.image, 0, 0);
+        } catch {
+          gpuExecutor.destroy();
+          gpuExecutor = null;
+        }
+      }
+
+      if (!gpuExecutor) {
+        await awaitMediaReadyForFrame(mediaCache, clips, playheadTime, composition.fps);
+        await prepareOfxTimelineTransitionsForFrame(mediaCache, frameComposition, clips, playheadTime);
+        renderCompositionFrame({
+          canvas: offscreen,
+          composition: frameComposition,
+          tracks,
+          clips,
+          playheadTime,
+          selectedClipId: null,
+          showSafeMargins: false,
+          showTransparencyGrid: false,
+          cameraAngle: 'active',
+          isPlaying: false,
+          mediaCache,
+          drawGizmo: false,
+        });
+      }
+
       const url = offscreen.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = url;
@@ -145,6 +174,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Snapshot export failed.');
       setStatus('error');
+    } finally {
+      gpuExecutor?.destroy();
     }
   };
 
@@ -163,6 +194,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setCompletedRender(null);
     abortRef.current = false;
     let renderId: string | null = null;
+    let gpuExecutor: WebGpuRenderExecutor | null = null;
+    let gpuFallbackReason = '';
 
     try {
       const canvas = document.createElement('canvas');
@@ -219,30 +252,66 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         fitMode: aspectId === 'sequence' ? composition.fitMode ?? 'contain' : 'cover',
       };
 
+      setFrameLabel('Preparing WebGPU timeline renderer...');
+      gpuExecutor = await createWebGpuRenderExecutor();
+      if (gpuExecutor) {
+        setFrameLabel('WebGPU export active · RGBA16F composition');
+      } else {
+        gpuFallbackReason = 'WebGPU device unavailable';
+        setFrameLabel('CPU compatibility renderer · ' + gpuFallbackReason);
+      }
+
       for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
         if (abortRef.current) throw new Error('Render cancelled.');
         const time = Math.min(endSec, startSec + frameIndex / exportFps);
-        await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
-        await prepareOfxTimelineTransitionsForFrame(mediaCache, frameComposition, clips, time);
         if (abortRef.current) throw new Error('Render cancelled.');
+        let pixels: ImageData | null = null;
+        if (gpuExecutor) {
+          try {
+            const gpuFrame = await renderTimelineFrameGpu({
+              executor: gpuExecutor,
+              composition: frameComposition,
+              tracks,
+              clips,
+              playheadTime: time,
+              mediaCache,
+              isPlaying: false,
+            });
+            pixels = gpuFrame.image;
+            if (frameIndex === 0) {
+              setFrameLabel('GPU export · ' + gpuFrame.layerCount + ' layers · ' +
+                gpuFrame.passCount + ' passes · RGBA16F working');
+            }
+          } catch (gpuError) {
+            gpuFallbackReason = gpuError instanceof Error ? gpuError.message : String(gpuError);
+            gpuExecutor.destroy();
+            gpuExecutor = null;
+            setFrameLabel('Switching to CPU compatibility renderer · ' + gpuFallbackReason);
+          }
+        }
 
-        renderCompositionFrame({
-          canvas,
-          composition: frameComposition,
-          tracks,
-          clips,
-          playheadTime: time,
-          selectedClipId: null,
-          showSafeMargins: false,
-          showTransparencyGrid: false,
-          cameraAngle: 'active',
-          isPlaying: false,
-          mediaCache,
-          drawGizmo: false,
-        });
+        if (!pixels) {
+          await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
+          await prepareOfxTimelineTransitionsForFrame(mediaCache, frameComposition, clips, time);
+          renderCompositionFrame({
+            canvas,
+            composition: frameComposition,
+            tracks,
+            clips,
+            playheadTime: time,
+            selectedClipId: null,
+            showSafeMargins: false,
+            showTransparencyGrid: false,
+            cameraAngle: 'active',
+            isPlaying: false,
+            mediaCache,
+            drawGizmo: false,
+          });
+          pixels = context.getImageData(0, 0, outW, outH);
+        }
 
-        const pixels = context.getImageData(0, 0, outW, outH);
         if (frameIndex === 0) {
+          context.putImageData(pixels, 0, 0);
           try { renderThumbnail = canvas.toDataURL('image/jpeg', 0.72); } catch { /* Thumbnail is optional. */ }
         }
         // IPC sends a compact transferable payload per frame and waits for the
@@ -294,6 +363,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (abortRef.current) { setStatus('idle'); return; }
       setErrorMsg(err instanceof Error ? err.message : 'Native FFmpeg render failed.');
       setStatus('error');
+    } finally {
+      gpuExecutor?.destroy();
     }
   };
 
