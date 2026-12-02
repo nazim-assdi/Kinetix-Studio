@@ -183,6 +183,36 @@ jobs:
               assert frame_file.read_bytes()[:4] == bytes((0x76, 0x2f, 0x31, 0x01)), frame_file
           print('Authenticated LAN Cycles render-farm integration test passed.')
           PY
+          python - <<'PY'
+          import json, os, uuid
+          import urllib.error, urllib.request
+          token = os.environ.get('KINETIX_WORKER_TOKEN', '')
+          def call(path, method='GET', payload=None):
+              data = json.dumps(payload).encode() if payload is not None else None
+              req = urllib.request.Request(
+                  'http://127.0.0.1:8765' + path, data=data, method=method,
+                  headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
+              )
+              with urllib.request.urlopen(req, timeout=10) as response:
+                  return json.loads(response.read().decode())
+          job_id = str(uuid.uuid4())
+          payload = {
+              'jobId': job_id, 'sceneSha256': 'a' * 64,
+              'frameStart': 1, 'frameEnd': 1,
+              'settings': {'width': 64, 'height': 64, 'samples': 32, 'fps': 30},
+          }
+          created = call('/v1/jobs', 'POST', payload)
+          assert created['status'] == 'awaiting-upload', created
+          deleted = call('/v1/jobs/' + job_id, 'DELETE')
+          assert deleted['status'] == 'deleted', deleted
+          try:
+              call('/v1/jobs/' + job_id)
+          except urllib.error.HTTPError as error:
+              assert error.code == 404, error.code
+          else:
+              raise AssertionError('Deleted worker job remained accessible.')
+          print('Authenticated worker cancellation and job-directory cleanup test passed.')
+          PY
       - name: Render full Kinetix timeline composite through Cycles
         run: |
           blender --background --factory-startup --python integrations/blender/kinetix_cycles_timeline_render.py -- --input-dir /tmp/kinetix-cycles-smoke/output/Preview-PNG --output-dir /tmp/kinetix-cycles-smoke/timeline-cycles --settings '{"width":64,"height":64,"fps":30,"samples":16,"frameCount":3}'
