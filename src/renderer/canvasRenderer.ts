@@ -3346,7 +3346,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           await awaitMediaReadyForFrame(frame.cache, frame.mediaClips, sampleTime, composition.fps);
           // Render may schedule native OFX requests; async sampling waits for them,
           // then repeats the render until all native stages have reached a stable frame.
-          for (let pass = 0; pass < 16; pass++) {
+          for (let pass = 0; pass < 128; pass++) {
             renderCompositionFrame({
               canvas: frame.canvas,
               composition,
@@ -4982,15 +4982,16 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
  */
 export async function renderCompositionFrameAsync(options: RenderOptions): Promise<BoundingBox | null> {
   let selectedBox: BoundingBox | null = null;
-  const maxPasses = 24;
+  const maxPasses = 128;
   for (let pass = 0; pass < maxPasses; pass++) {
     selectedBox = renderCompositionFrame(options);
     const pending = [...options.mediaCache.nativeOfxPending.values()];
     if (pending.length === 0) return selectedBox;
     await Promise.all(pending);
   }
-  // A graph which continually changes its own source pixels cannot be allowed to
-  // block export forever. Return the last deterministic renderer pass with explicit
-  // caching rules; any remaining native stages can finish and trigger a preview repaint.
-  return selectedBox ?? renderCompositionFrame(options);
+  const remaining = options.mediaCache.nativeOfxPending.size;
+  if (remaining > 0) {
+    throw new Error('Native OpenFX render graph did not settle after 128 passes. Check for a plug-in that changes its own input indefinitely.');
+  }
+  return selectedBox;
 }
