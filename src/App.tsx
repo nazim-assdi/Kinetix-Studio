@@ -3219,6 +3219,11 @@ export default function App() {
                 setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
                 insertAssetToTimeline(asset);
               }}
+              onAddGeneratedAsset={(asset) => {
+                setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
+                setSaveBadgeText('Media proxy added to Project Bin · original preserved');
+                window.setTimeout(() => setSaveBadgeText(null), 2800);
+              }}
               onApplyEffectToSelected={(fxType) => {
                 const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
                 handleAddEffectToClips(targets, fxType);
