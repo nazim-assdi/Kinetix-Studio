@@ -1382,7 +1382,6 @@ ipcMain.handle('kinetix:render-cycles-farm', async (_event, request: {
       '--scene', scenePath,
       '--output', outputDirectory,
       ...workers.flatMap((worker) => ['--worker', worker]),
-      '--token', token,
       '--frame-start', String(frameStart),
       '--frame-end', String(frameEnd),
       '--chunk-size', String(chunkSize),
@@ -1395,7 +1394,7 @@ ipcMain.handle('kinetix:render-cycles-farm', async (_event, request: {
     const child = spawn(blenderPath, args, {
       windowsHide: true,
       cwd: path.dirname(blenderPath),
-      env: { ...process.env },
+      env: { ...process.env, KINETIX_WORKER_TOKEN: token },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     cyclesRenderProcesses.set(renderId, child);
