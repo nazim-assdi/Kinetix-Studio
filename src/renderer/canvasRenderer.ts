@@ -58,6 +58,8 @@ export interface ExpressionTextCacheEntry {
   frame: number;
 }
 
+export type NativeOfxParameterValue = number | boolean | string | number[];
+
 export type NativeOfxRenderRequest = {
   identifier: string;
   width: number;
@@ -65,7 +67,7 @@ export type NativeOfxRenderRequest = {
   fps: number;
   timeSeconds: number;
   pixelAspect?: number;
-  parameters?: Record<string, number | boolean | string>;
+  parameters?: Record<string, NativeOfxParameterValue>;
   rgba: ArrayBuffer | Uint8Array;
 };
 
@@ -1914,13 +1916,20 @@ function applyNativeOpenFxPostEffect(
     hash ^= source.data[index];
     hash = Math.imul(hash, 16777619);
   }
-  const parameters: Record<string, number> = {};
+  const parameters: Record<string, NativeOfxParameterValue> = {};
   for (const [key, raw] of Object.entries(fx.params ?? {})) {
     if (/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(key) && Number.isFinite(raw)) {
       parameters[key] = raw;
     }
   }
-  const parameterKey = Object.keys(parameters).sort().map((key) => key + '=' + parameters[key]).join(';');
+  for (const [key, raw] of Object.entries(fx.nativeOfxVectorParams ?? {})) {
+    if (/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(key) &&
+        Array.isArray(raw) && raw.length >= 2 && raw.length <= 4 &&
+        raw.every((component) => Number.isFinite(component))) {
+      parameters[key] = raw.slice();
+    }
+  }
+  const parameterKey = JSON.stringify(Object.keys(parameters).sort().map((key) => [key, parameters[key]]));
   const cacheKey = [
     fx.id, identifier, time.toFixed(5), width + 'x' + height,
     (hash >>> 0).toString(16), parameterKey,
