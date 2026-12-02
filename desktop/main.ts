@@ -1419,6 +1419,56 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
       throw new Error('Cycles sequence is incomplete. Validated frames remain on disk and can be resumed by rendering to the same sequence name.');
     }
 
+    let previewAsset: {
+      id: string; name: string; kind: 'video'; src: string;
+      duration: number; width: number; height: number;
+    } | null = null;
+    if (manifest.previewComplete === true) {
+      const ffmpegPath = ffmpegExecutablePath();
+      await access(ffmpegPath);
+      const previewDirectory = path.join(outputDirectory, String(manifest.previewDirectory ?? 'Preview-PNG'));
+      const previewPath = path.join(outputDirectory, path.basename(basePath) + '_Preview.mp4');
+      const previewId = randomUUID();
+      const previewArgs = [
+        '-hide_banner', '-loglevel', 'error', '-y',
+        '-framerate', String(fps),
+        '-start_number', String(Number(manifest.frameStart)),
+        '-i', path.join(previewDirectory, 'frame_%06d.png'),
+        '-frames:v', String(Number(manifest.totalFrames)),
+        '-an',
+        '-c:v', 'libx264', '-preset', 'slow', '-crf', '18',
+        '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
+        '-movflags', '+faststart',
+        previewPath,
+      ];
+      try {
+        await execFileAsync(ffmpegPath, previewArgs, {
+          timeout: 30 * 60 * 1000,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        });
+        const previewInfo = await stat(previewPath);
+        if (!previewInfo.isFile() || previewInfo.size < 512) {
+          throw new Error('The Cycles display preview MP4 is empty or incomplete.');
+        }
+        renderedMedia.set(previewId, previewPath);
+        await saveRenderRegistry();
+        previewAsset = {
+          id: previewId,
+          name: path.basename(previewPath),
+          kind: 'video',
+          src: 'http://127.0.0.1:' + DESKTOP_SERVER_PORT + '/api/rendered/' + previewId,
+          duration: Number(manifest.totalFrames) / fps,
+          width,
+          height,
+        };
+      } catch (previewError) {
+        const message = previewError instanceof Error ? previewError.message : String(previewError);
+        throw new Error('EXR master sequence was completed, but its timeline preview MP4 could not be generated: ' + message);
+      }
+    }
+
     const frameStartValue = Number(manifest.frameStart);
     const frameEndValue = Number(manifest.frameEnd);
     const firstFrame = path.join(outputDirectory, 'frame_' + String(frameStartValue).padStart(6, '0') + '.exr');
@@ -1462,6 +1512,7 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
       totalFrames: Number(manifest.totalFrames),
       renderedFrames: Number(manifest.renderedThisRun ?? 0),
       skippedFrames: Number(manifest.skippedFrames ?? 0),
+      previewAsset,
     };
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
