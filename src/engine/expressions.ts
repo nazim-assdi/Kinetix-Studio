@@ -38,6 +38,7 @@ export interface ExpressionContext {
   fromWorld?: (clipId: string, point: number[], time: number) => number[];
   toComp?: (clipId: string, point: number[], time: number) => number[];
   fromComp?: (clipId: string, point: number[], time: number) => number[];
+  onError?: (error: unknown) => void;
 }
 
 export const EXPRESSION_TEMPLATES: { label: string; expr: string }[] = [
@@ -762,7 +763,8 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
     const completion = evalStatement({ type: 'BlockStatement', body }, scope, state, true);
     const result = completion.type === 'return' ? completion.value : completion.value;
     return typeof result === 'number' && Number.isFinite(result) ? result : ctx.value;
-  } catch {
+  } catch (error) {
+    ctx.onError?.(error);
     return ctx.value;
   }
 }

@@ -1235,8 +1235,10 @@ test('motion tracking never fabricates points without decoded video frames; meas
 });
 
 test('AE expression engine evaluates wiggle, loopOut, math, and rejects unsafe syntax', () => {
-  const ctx = { time: 1.5, localTime: 1.5, duration: 4, value: 100 };
+  const expressionErrors: string[] = [];
+  const ctx = { time: 1.5, localTime: 1.5, duration: 4, value: 100, onError: (error: unknown) => expressionErrors.push(String(error)) };
   const wig = evaluateExpression('value + wiggle(3, 25)', ctx);
+  assert.deepEqual(expressionErrors, [], 'wiggle expression should not enter the safe fallback path');
   assert.ok(Number.isFinite(wig) && wig >= 75 && wig <= 125 && wig !== 100);
 
   const looped = evaluateExpression('loopOut(2) * 10', { ...ctx, localTime: 3.0 });
