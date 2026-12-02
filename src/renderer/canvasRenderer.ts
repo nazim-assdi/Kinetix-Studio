@@ -165,9 +165,18 @@ function drawPerspectiveLayerPlane(
   anchorX: number,
   anchorY: number,
   cameraState: CameraViewState,
-  planeDepth = 0
+  planeDepth = 0,
+  perspectiveQuality: 'preview' | 'balanced' | 'master' = 'preview'
 ) {
-  const segments = 8;
+  // A single affine triangle cannot represent perspective-correct interpolation.
+  // Higher offline tiers subdivide the plane more densely to prevent visible
+  // diagonal seams and stretched texture patches in exported 3D layers.
+  const maxDimension = Math.max(width, height);
+  const segments = perspectiveQuality === 'master'
+    ? Math.max(16, Math.min(28, Math.ceil(maxDimension / 144)))
+    : perspectiveQuality === 'balanced'
+      ? Math.max(12, Math.min(20, Math.ceil(maxDimension / 192)))
+      : 8;
   const left = width / 2 - layerWidth / 2 - anchorX;
   const top = height / 2 - layerHeight / 2 - anchorY;
   const cellW = layerWidth / segments;
@@ -299,9 +308,16 @@ function drawExtrudedShapeSides(
     const frontB = project(b, depth);
     if (!backA.visible || !backB.visible || !frontA.visible || !frontB.visible) continue;
 
-    const shade = 0.48 + (index % 5) * 0.065;
+    const edgeX = b.x - a.x;
+    const edgeY = b.y - a.y;
+    const edgeLength = Math.hypot(edgeX, edgeY) || 1;
+    // Light the side wall from its actual edge direction. The old index-based
+    // five-step shade cycle created artificial repeating vertical bands.
+    const normalX = edgeY / edgeLength;
+    const normalY = -edgeX / edgeLength;
+    const lightAmount = Math.max(0, normalX * -0.45 + normalY * -0.7);
+    const shade = 0.4 + Math.min(0.48, lightAmount * 0.48);
     ctx.fillStyle = shadeHexColor(props.fillColor, shade);
-    ctx.strokeStyle = shadeHexColor(props.strokeColor, 0.72);
     ctx.beginPath();
     ctx.moveTo(backA.x, backA.y);
     ctx.lineTo(backB.x, backB.y);
@@ -309,7 +325,22 @@ function drawExtrudedShapeSides(
     ctx.lineTo(frontA.x, frontA.y);
     ctx.closePath();
     ctx.fill();
-    if (props.strokeWidth > 0) ctx.stroke();
+  }
+
+  // Stroke the rear silhouette once, not every tessellated side face. Per-face
+  // strokes drew dozens of internal seams on circles and extruded polygons.
+  if (props.strokeWidth > 0) {
+    const backOutline = outline.map((point) => project(point, 0));
+    if (backOutline.every((point) => point.visible)) {
+      ctx.strokeStyle = shadeHexColor(props.strokeColor, 0.72);
+      ctx.beginPath();
+      ctx.moveTo(backOutline[0].x, backOutline[0].y);
+      for (let index = 1; index < backOutline.length; index++) {
+        ctx.lineTo(backOutline[index].x, backOutline[index].y);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }
@@ -2064,6 +2095,8 @@ export interface RenderOptions {
   activeTool?: ToolMode;
   /** Preview backing-store scale; capped to avoid excessive GPU/CPU memory use. */
   renderScale?: number;
+  /** Higher tessellation for offline output; interactive preview remains lightweight. */
+  perspectiveQuality?: 'preview' | 'balanced' | 'master';
   viewportOrbit?: ViewportOrbitState;
   /** Extra editable stage around the sequence frame, in composition pixels. Preview only. */
   previewOverflow?: number;
@@ -2406,6 +2439,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderScale = 1,
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
+    perspectiveQuality = 'preview',
   } = options;
 
   const ctx = canvas.getContext('2d');
@@ -3281,7 +3315,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         ax,
         ay,
         activeCameraView,
-        planeDepth
+        planeDepth,
+        perspectiveQuality
       );
       targetCtx.restore();
     } else {
