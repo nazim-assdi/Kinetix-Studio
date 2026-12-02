@@ -319,7 +319,7 @@ export function evaluateClipTransform(
       if (link.sourceProperty.startsWith('controller:')) {
         sourceValue = sourceClip.controllerSliders?.find((item) => item.id === link.sourceProperty.slice(11))?.value;
       } else {
-        const sourceTransform = evaluateClipTransform(sourceClip, globalTime, allClips, evaluationStack);
+        const sourceTransform = evaluateClipTransform(sourceClip, globalTime, allClips, evaluationStack, composition, runtimeHost);
         sourceValue = (sourceTransform as unknown as Partial<Record<AnimatableProperty, number>>)[link.sourceProperty as AnimatableProperty];
       }
       if (typeof sourceValue !== 'number' || !Number.isFinite(sourceValue)) return ownValue;
