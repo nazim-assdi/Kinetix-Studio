@@ -101,6 +101,24 @@ test('GPU graph rejects missing resources and cycles', () => {
   assert.throws(() => compileGpuRenderGraph(cyclic, 'output'), /cycle/);
 });
 
+test('GPU timeline graph supports separate clip uploads, RGBA16F transitions and SDR tone mapping', () => {
+  const graph = compileGpuRenderGraph([
+    { id: 'final', kind: 'output', inputs: ['timeline-linear'], output: { id: 'final-sdr', width: 1920, height: 1080, format: 'rgba8unorm' }, parameters: { toneMap: 'aces' } },
+    { id: 'timeline-composite', kind: 'composite', inputs: ['background-linear', 'transition-linear'], output: { id: 'timeline-linear', width: 1920, height: 1080, format: 'rgba16float' }, parameters: { blendMode: 'screen', opacity: 1 } },
+    { id: 'transition', kind: 'transition', inputs: ['clip-a-linear', 'clip-b-linear'], output: { id: 'transition-linear', width: 1920, height: 1080, format: 'rgba16float' }, parameters: { transitionStyle: 'push', direction: 'left', mixAmount: 0.35 } },
+    { id: 'background-linearize', kind: 'transform', inputs: ['background-rgba8'], output: { id: 'background-linear', width: 1920, height: 1080, format: 'rgba16float' }, parameters: { decodeSrgb: true } },
+    { id: 'clip-a-linearize', kind: 'transform', inputs: ['clip-a-rgba8'], output: { id: 'clip-a-linear', width: 1920, height: 1080, format: 'rgba16float' }, parameters: { decodeSrgb: true } },
+    { id: 'clip-b-linearize', kind: 'transform', inputs: ['clip-b-rgba8'], output: { id: 'clip-b-linear', width: 1920, height: 1080, format: 'rgba16float' }, parameters: { decodeSrgb: true } },
+    { id: 'background', kind: 'source', inputs: [], output: { id: 'background-rgba8', width: 1920, height: 1080, format: 'rgba8unorm' } },
+    { id: 'clip-a', kind: 'source', inputs: [], output: { id: 'clip-a-rgba8', width: 1920, height: 1080, format: 'rgba8unorm' } },
+    { id: 'clip-b', kind: 'source', inputs: [], output: { id: 'clip-b-rgba8', width: 1920, height: 1080, format: 'rgba8unorm' } },
+  ], 'final');
+  assert.equal(graph.orderedNodes.at(-1)?.output.format, 'rgba8unorm');
+  assert.ok(graph.orderedNodes.some((item) => item.id === 'transition' && item.output.format === 'rgba16float'));
+  assert.ok(graph.orderedNodes.some((item) => item.id === 'timeline-composite' && item.parameters?.blendMode === 'screen'));
+  assert.ok(graph.resourceLifetimes.some((item) => item.resourceId === 'clip-a-rgba8' && item.lastUse > item.firstUse));
+});
+
 test('renderer backend selection prefers GPU and retains Canvas2D fallback', () => {
   assert.equal(selectGpuBackend({ webgpu: true, webgl2: true }), 'webgpu');
   assert.equal(selectGpuBackend({ webgpu: false, webgl2: true }), 'webgl2');
