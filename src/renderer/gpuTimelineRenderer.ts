@@ -169,6 +169,12 @@ function resolveAdjustmentParameters(effects: EffectItem[]): {
   contrast: number;
   saturation: number;
 } {
+  const enabledEffects = effects.filter((item) => item.enabled);
+  if (enabledEffects.length > 1) {
+    throw new GpuTimelineUnsupportedError(
+      'Stacked adjustment effects still use the Canvas2D reference renderer to preserve effect ordering and exact appearance.'
+    );
+  }
   let brightness = 1;
   let contrast = 1;
   let saturation = 1;
