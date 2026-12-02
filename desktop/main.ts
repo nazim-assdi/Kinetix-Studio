@@ -51,6 +51,26 @@ type RenderSession = {
   done: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | null;
 };
 
+type CyclesTimelineSession = {
+  id: string;
+  blenderPath: string;
+  inputDirectory: string;
+  outputDirectory: string;
+  audioPath: string;
+  basePath: string;
+  previewPath: string;
+  width: number;
+  height: number;
+  fps: number;
+  duration: number;
+  frameCount: number;
+  samples: number;
+  nextFrame: number;
+  audioBytes: number;
+};
+
+const cyclesTimelineSessions = new Map<string, CyclesTimelineSession>();
+
 const renderSessions = new Map<string, RenderSession>();
 const renderedMedia = new Map<string, string>();
 const renderLibraryRoot = () => path.join(app.getPath('userData'), 'Project Renders');
@@ -1261,6 +1281,297 @@ function startFfmpegForSession(session: RenderSession): void {
 }
 
 
+
+ipcMain.handle('kinetix:render-cycles-farm', async (_event, request: {
+  renderId: string;
+  glb: ArrayBuffer | Uint8Array;
+  workers: string[];
+  token: string;
+  width: number; height: number; samples: number; fps: number;
+  frameStart: number; frameEnd: number; chunkSize?: number;
+}) => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  if (!request || typeof request !== 'object') throw new Error('Invalid Cycles farm request.');
+  const renderId = String(request.renderId || '');
+  if (!/^[a-f0-9-]{36}$/i.test(renderId)) throw new Error('A UUID render ID is required.');
+  if (cyclesRenderProcesses.has(renderId)) throw new Error('This render ID is already active.');
+  const glbBytes = request.glb instanceof ArrayBuffer
+    ? Buffer.from(request.glb)
+    : ArrayBuffer.isView(request.glb)
+      ? Buffer.from(request.glb.buffer, request.glb.byteOffset, request.glb.byteLength)
+      : null;
+  if (!glbBytes || glbBytes.length < 20 || glbBytes.length > 256 * 1024 * 1024 ||
+      glbBytes.subarray(0, 4).toString('ascii') !== 'glTF') {
+    throw new Error('Network Cycles rendering requires a valid binary GLB scene (maximum 256 MB).');
+  }
+  if (!Array.isArray(request.workers) || request.workers.length < 1 || request.workers.length > 32) {
+    throw new Error('Provide between one and 32 authenticated render workers.');
+  }
+  const workers = [...new Set(request.workers.map((value) => String(value).trim()).filter(Boolean))];
+  if (workers.length !== request.workers.length) throw new Error('Worker URLs must be non-empty and unique.');
+  for (const endpoint of workers) {
+    let parsed: URL;
+    try { parsed = new URL(endpoint); } catch { throw new Error('Invalid worker URL: ' + endpoint); }
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password ||
+        parsed.pathname !== '/' || parsed.search || parsed.hash) {
+      throw new Error('Worker URL must be an http(s) origin without credentials or a path: ' + endpoint);
+    }
+  }
+  const token = String(request.token || '').trim();
+  if (token.length < 24 || token.length > 512) throw new Error('Worker bearer token must be 24–512 characters.');
+  const width = Math.floor(Number(request.width));
+  const height = Math.floor(Number(request.height));
+  const samples = Math.floor(Number(request.samples));
+  const fps = Math.floor(Number(request.fps));
+  const frameStart = Math.floor(Number(request.frameStart));
+  const frameEnd = Math.floor(Number(request.frameEnd));
+  const chunkSize = Math.floor(Number(request.chunkSize ?? 8));
+  if (width < 64 || height < 64 || width > 8192 || height > 8192 || width * height > 33_554_432) {
+    throw new Error('Farm render dimensions must be 64–8192 pixels and below 32 megapixels.');
+  }
+  if (samples < 32 || samples > 4096 || fps < 1 || fps > 120) {
+    throw new Error('Farm samples must be 32–4096 and FPS must be 1–120.');
+  }
+  if (frameStart < 1 || frameEnd < frameStart || frameEnd - frameStart + 1 > 200_000) {
+    throw new Error('Farm frame range must contain between 1 and 200,000 frames.');
+  }
+  if (chunkSize < 1 || chunkSize > 10_000) throw new Error('Farm chunk size must be 1–10,000 frames.');
+
+  let blenderPath = await findBlenderExecutable();
+  if (!blenderPath) {
+    const selected = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Blender for Network Cycles rendering',
+      properties: ['openFile'],
+      filters: [{ name: 'Blender', extensions: [process.platform === 'win32' ? 'exe' : '*'] }],
+    });
+    if (selected.canceled || !selected.filePaths[0]) {
+      throw new Error('Install Blender 4.x/5.x or select its executable to run the Cycles farm coordinator.');
+    }
+    blenderPath = selected.filePaths[0];
+    await execFileAsync(blenderPath, ['--version'], {
+      timeout: 10_000, windowsHide: true, maxBuffer: 512 * 1024,
+    });
+  }
+
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'blender', 'kinetix_render_farm.py')
+    : path.join(app.getAppPath(), 'integrations', 'blender', 'kinetix_render_farm.py');
+  await access(scriptPath);
+  const projectFolder = safeProjectFolder('Kinetix-Network-Cycles');
+  const save = await dialog.showSaveDialog(mainWindow, {
+    title: 'Choose Network Cycles preview filename',
+    defaultPath: path.join(app.getPath('videos'), projectFolder + '-Preview.mp4'),
+    buttonLabel: 'Render Network Farm',
+    filters: [{ name: 'H.264 MP4 Preview', extensions: ['mp4'] }],
+  });
+  if (save.canceled || !save.filePath) return null;
+  const previewPath = path.extname(save.filePath).toLowerCase() === '.mp4'
+    ? save.filePath
+    : save.filePath + '.mp4';
+  const outputBase = previewPath.slice(0, -path.extname(previewPath).length);
+  const outputDirectory = outputBase + '_FarmFrames_' + renderId.slice(0, 8);
+  const tempRoot = path.join(app.getPath('temp'), 'Kinetix-Cycles-Farm-' + renderId);
+  const scenePath = path.join(tempRoot, 'Kinetix-Scene.glb');
+  await mkdir(tempRoot, { recursive: true });
+  await mkdir(outputDirectory, { recursive: false });
+  try {
+    await writeFile(scenePath, glbBytes, { flag: 'wx' });
+    const args = [
+      '--background', '--factory-startup', '--python', scriptPath, '--',
+      'render',
+      '--scene', scenePath,
+      '--output', outputDirectory,
+      ...workers.flatMap((worker) => ['--worker', worker]),
+      '--frame-start', String(frameStart),
+      '--frame-end', String(frameEnd),
+      '--chunk-size', String(chunkSize),
+      '--width', String(width),
+      '--height', String(height),
+      '--samples', String(samples),
+      '--fps', String(fps),
+      '--timeout', String(4 * 60 * 60),
+    ];
+    const child = spawn(blenderPath, args, {
+      windowsHide: true,
+      cwd: path.dirname(blenderPath),
+      env: { ...process.env, KINETIX_WORKER_TOKEN: token },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    cyclesRenderProcesses.set(renderId, child);
+    let stdout = '';
+    let stderr = '';
+    let lineBuffer = '';
+    const maxLogLength = 2 * 1024 * 1024;
+    const sendProgress = (value: Record<string, unknown>) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('kinetix:cycles-farm-progress', { renderId, ...value });
+      }
+    };
+    sendProgress({
+      stage: 'starting',
+      message: 'Distributing Cycles frame chunks across ' + workers.length + ' worker(s)...',
+      totalFrames: frameEnd - frameStart + 1,
+      frameStart,
+      frameEnd,
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          child.kill();
+          reject(new Error('Network Cycles render exceeded the four-hour safety limit.'));
+        }, 4 * 60 * 60 * 1000);
+        const settle = (error?: Error) => {
+          clearTimeout(timeout);
+          cyclesRenderProcesses.delete(renderId);
+          if (error) reject(error);
+          else resolve();
+        };
+        child.once('error', (error) => settle(error));
+        child.stdout?.on('data', (chunk: Buffer | string) => {
+          const text = String(chunk);
+          stdout = (stdout + text).slice(-maxLogLength);
+          lineBuffer += text;
+          const lines = lineBuffer.split(/\r?\n/);
+          lineBuffer = lines.pop() ?? '';
+          for (const line of lines) {
+            if (line.startsWith('KINETIX_CYCLES_FARM_PROGRESS:')) {
+              try {
+                const progress = JSON.parse(line.slice('KINETIX_CYCLES_FARM_PROGRESS:'.length)) as Record<string, unknown>;
+                sendProgress({ ...progress, stage: 'worker' });
+              } catch { /* Keep the final farm manifest as the authoritative status. */ }
+            }
+          }
+        });
+        child.stderr?.on('data', (chunk: Buffer | string) => {
+          stderr = (stderr + String(chunk)).slice(-20_000);
+        });
+        child.once('close', (code, signal) => {
+          if (code === 0) settle();
+          else {
+            const cancelled = !cyclesRenderProcesses.has(renderId);
+            const detail = stderr.slice(-6000) || stdout.slice(-6000);
+            settle(new Error(cancelled
+              ? 'Network Cycles farm render cancelled.'
+              : 'Cycles farm coordinator exited with code ' + String(code) + ' (' + String(signal) + '). ' + detail));
+          }
+        });
+      });
+    } finally {
+      cyclesRenderProcesses.delete(renderId);
+    }
+
+    const manifestPath = path.join(outputDirectory, 'Kinetix-Cycles-Farm-Manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+      complete: boolean; totalFrames: number; frameStart: number; frameEnd: number;
+      completedFrames: number[]; chunks: Array<{ renderDevice?: string; blenderVersion?: string }>;
+    };
+    const totalFrames = frameEnd - frameStart + 1;
+    if (manifest.complete !== true || manifest.frameStart !== frameStart || manifest.frameEnd !== frameEnd ||
+        manifest.totalFrames !== totalFrames || manifest.completedFrames.length !== totalFrames) {
+      throw new Error('Network farm did not return a complete, verified frame sequence.');
+    }
+    const previewDirectory = path.join(outputDirectory, 'Preview-PNG');
+    let totalExrBytes = 0;
+    for (let frame = frameStart; frame <= frameEnd; frame += 1) {
+      const exrPath = path.join(outputDirectory, 'frame_' + String(frame).padStart(6, '0') + '.exr');
+      const exrHandle = await open(exrPath, 'r');
+      const exrMagic = Buffer.alloc(4);
+      try { await exrHandle.read(exrMagic, 0, 4, 0); } finally { await exrHandle.close(); }
+      if (!exrMagic.equals(Buffer.from([0x76, 0x2f, 0x31, 0x01]))) {
+        throw new Error('Network farm returned an invalid EXR frame: ' + path.basename(exrPath));
+      }
+      totalExrBytes += (await stat(exrPath)).size;
+      const pngPath = path.join(previewDirectory, 'frame_' + String(frame).padStart(6, '0') + '.png');
+      const pngHandle = await open(pngPath, 'r');
+      const pngMagic = Buffer.alloc(8);
+      try { await pngHandle.read(pngMagic, 0, 8, 0); } finally { await pngHandle.close(); }
+      if (!pngMagic.equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+        throw new Error('Network farm returned an invalid preview frame: ' + path.basename(pngPath));
+      }
+    }
+    const ffmpegPath = ffmpegExecutablePath();
+    await access(ffmpegPath);
+    const ffmpegArgs = [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-framerate', String(fps),
+      '-start_number', String(frameStart),
+      '-i', path.join(previewDirectory, 'frame_%06d.png'),
+      '-frames:v', String(totalFrames),
+      '-an',
+      '-c:v', 'libx264', '-preset', 'slow', '-crf', '18',
+      '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+      '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
+      '-movflags', '+faststart',
+      previewPath,
+    ];
+    await execFileAsync(ffmpegPath, ffmpegArgs, {
+      timeout: 60 * 60 * 1000,
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+    });
+    const previewInfo = await stat(previewPath);
+    if (!previewInfo.isFile() || previewInfo.size < 512) {
+      throw new Error('Network farm MP4 preview is empty or incomplete.');
+    }
+    const mediaId = randomUUID();
+    renderedMedia.set(mediaId, previewPath);
+    await saveRenderRegistry();
+    const devices = [...new Set(manifest.chunks.map((chunk) => String(chunk.renderDevice || 'Unknown')))];
+    const versions = [...new Set(manifest.chunks.map((chunk) => String(chunk.blenderVersion || 'Unknown')))];
+    const result = {
+      renderId,
+      fileName: path.basename(previewPath),
+      sequenceDirectory: outputDirectory,
+      manifestPath,
+      size: totalExrBytes,
+      renderDevice: devices.join(', ') || 'Distributed Cycles',
+      blenderVersion: versions.join(', ') || 'Blender Cycles',
+      workerCount: workers.length,
+      frameStart,
+      frameEnd,
+      totalFrames,
+      previewAsset: {
+        id: mediaId,
+        name: path.basename(previewPath),
+        kind: 'video' as const,
+        src: 'http://127.0.0.1:' + DESKTOP_SERVER_PORT + '/api/rendered/' + mediaId,
+        duration: totalFrames / fps,
+        width,
+        height,
+      },
+    };
+    sendProgress({
+      stage: 'complete', percent: 100, completedFrames: totalFrames, totalFrames,
+      outputDirectory, message: 'Network Cycles render farm complete',
+    });
+    return result;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timed out|killed|ETIMEDOUT/i.test(message)) {
+      throw new Error('Network Cycles farm exceeded the safety limit. Completed chunks remain on disk.');
+    }
+    throw new Error('Network Cycles farm failed: ' + message.slice(-6000));
+  } finally {
+    cyclesRenderProcesses.delete(renderId);
+    try { await unlink(scenePath); } catch { /* Render output remains for recovery/inspection. */ }
+    try { await import('node:fs/promises').then(({ rm }) => rm(tempRoot, { recursive: true, force: true })); } catch { /* Cleanup is best effort. */ }
+  }
+});
+
+ipcMain.handle('kinetix:cancel-cycles-farm-render', async (_event, renderId: string) => {
+  if (typeof renderId !== 'string' || !/^[a-f0-9-]{36}$/i.test(renderId)) return false;
+  const processHandle = cyclesRenderProcesses.get(renderId);
+  if (!processHandle) return false;
+  processHandle.kill();
+  cyclesRenderProcesses.delete(renderId);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('kinetix:cycles-farm-progress', {
+      renderId, stage: 'cancelling', message: 'Stopping Network Cycles worker coordinator...',
+    });
+  }
+  return true;
+});
+
 ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
   glb: ArrayBuffer | Uint8Array;
   width?: number;
@@ -1593,6 +1904,406 @@ ipcMain.handle('kinetix:cancel-cycles-render', async (_event, renderId: string) 
   return true;
 });
 
+
+
+ipcMain.handle('kinetix:generate-media-proxy', async (_event, request: {
+  bytes: ArrayBuffer | Uint8Array;
+  fileName: string;
+  duration: number;
+  width?: number;
+  height?: number;
+  crf?: number;
+}) => {
+  if (!request || typeof request !== 'object') throw new Error('Invalid media proxy request.');
+  const bytes = request.bytes instanceof ArrayBuffer
+    ? Buffer.from(request.bytes)
+    : ArrayBuffer.isView(request.bytes)
+      ? Buffer.from(request.bytes.buffer, request.bytes.byteOffset, request.bytes.byteLength)
+      : null;
+  if (!bytes || bytes.length < 1024 || bytes.length > 512 * 1024 * 1024) {
+    throw new Error('Proxy source media must be between 1 KB and 512 MB.');
+  }
+  const duration = Number(request.duration);
+  if (!Number.isFinite(duration) || duration <= 0 || duration > 14_400) {
+    throw new Error('Proxy source duration is invalid.');
+  }
+  const width = Math.floor(Number(request.width ?? 960));
+  const height = Math.floor(Number(request.height ?? 540));
+  const crf = Math.floor(Number(request.crf ?? 28));
+  if (width < 320 || width > 3840 || height < 180 || height > 2160 || crf < 16 || crf > 40) {
+    throw new Error('Proxy dimensions or quality setting is outside the supported range.');
+  }
+  const ffmpegPath = ffmpegExecutablePath();
+  await access(ffmpegPath).catch(() => {
+    throw new Error('Bundled FFmpeg is unavailable. Reinstall Kinetix Editor to restore the media proxy engine.');
+  });
+  const safeName = path.basename(String(request.fileName || 'video.mp4')).replace(/[^\w.-]+/g, '_').slice(0, 120);
+  const extension = path.extname(safeName).toLowerCase();
+  const supportedExtension = /^\.[a-z0-9]{1,8}$/.test(extension) ? extension : '.mp4';
+  const proxyDirectory = path.join(renderOutputRoot(), 'Proxies');
+  await mkdir(proxyDirectory, { recursive: true });
+  const id = randomUUID();
+  const sourcePath = path.join(proxyDirectory, '.' + id + '.source' + supportedExtension);
+  const outputName = path.basename(safeName, extension || undefined) + '_' + width + 'x' + height + '_proxy.mp4';
+  const outputPath = path.join(proxyDirectory, id + '_' + outputName);
+  try {
+    await writeFile(sourcePath, bytes, { flag: 'wx' });
+    const filter = 'scale=' + width + ':' + height + ':force_original_aspect_ratio=decrease:force_divisible_by=2,pad=' + width + ':' + height + ':(ow-iw)/2:(oh-ih)/2';
+    const args = [
+      '-hide_banner', '-loglevel', 'error', '-y', '-i', sourcePath,
+      '-map', '0:v:0', '-map', '0:a?',
+      '-vf', filter,
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '128k', '-ar', '48000',
+      '-map_metadata', '0', '-movflags', '+faststart',
+      outputPath,
+    ];
+    await execFileAsync(ffmpegPath, args, {
+      timeout: Math.min(60 * 60 * 1000, Math.max(120_000, duration * 20_000)),
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+    });
+    const info = await stat(outputPath);
+    if (!info.isFile() || info.size < 1024) throw new Error('FFmpeg created an empty or incomplete proxy.');
+    const idForMedia = randomUUID();
+    renderedMedia.set(idForMedia, outputPath);
+    await saveRenderRegistry();
+    return {
+      id: idForMedia,
+      name: outputName,
+      src: 'http://127.0.0.1:' + DESKTOP_SERVER_PORT + '/api/rendered/' + idForMedia,
+      width,
+      height,
+      duration,
+      size: info.size,
+      sourceName: safeName,
+      proxyPath: outputPath,
+    };
+  } catch (error) {
+    try { await unlink(outputPath); } catch { /* Remove partial proxy output. */ }
+    throw new Error('Media proxy generation failed: ' + (error instanceof Error ? error.message : String(error)));
+  } finally {
+    try { await unlink(sourcePath); } catch { /* Temporary source is removed after FFmpeg exits. */ }
+  }
+});
+
+ipcMain.handle('kinetix:generate-glb-lods', async (_event, request: {
+  glb: ArrayBuffer | Uint8Array;
+  ratios?: number[];
+  automatic?: boolean;
+  assetName?: string;
+}) => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const glbBytes = request?.glb instanceof ArrayBuffer
+    ? Buffer.from(request.glb)
+    : ArrayBuffer.isView(request?.glb)
+      ? Buffer.from(request.glb.buffer, request.glb.byteOffset, request.glb.byteLength)
+      : null;
+  if (!glbBytes || glbBytes.length < 20 || glbBytes.length > 256 * 1024 * 1024 ||
+      glbBytes.subarray(0, 4).toString('ascii') !== 'glTF') {
+    throw new Error('LOD generation requires a valid binary GLB scene (maximum 256 MB).');
+  }
+  const ratios = Array.isArray(request.ratios) && request.ratios.length
+    ? request.ratios.map(Number)
+    : [0.5, 0.25, 0.125];
+  if (ratios.length > 6 || ratios.some((value) => !Number.isFinite(value) || value < 0.01 || value >= 1) ||
+      new Set(ratios).size !== ratios.length) {
+    throw new Error('LOD ratios must be unique values between 0.01 and 0.99 (maximum six levels).');
+  }
+  let blenderPath = await findBlenderExecutable();
+  if (!blenderPath) {
+    const selected = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Blender for GLB LOD generation',
+      properties: ['openFile'],
+      filters: [{ name: 'Blender', extensions: [process.platform === 'win32' ? 'exe' : '*'] }],
+    });
+    if (selected.canceled || !selected.filePaths[0]) throw new Error('Blender is required to generate GLB LOD levels.');
+    blenderPath = selected.filePaths[0];
+    await execFileAsync(blenderPath, ['--version'], { timeout: 10_000, windowsHide: true, maxBuffer: 512 * 1024 });
+  }
+  const id = randomUUID();
+  let outputRoot: string;
+  if (request.automatic === true) {
+    outputRoot = path.join(app.getPath('videos'), 'Kinetix 3D LODs');
+    await mkdir(outputRoot, { recursive: true });
+  } else {
+    const folder = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a folder for the GLB LOD set',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (folder.canceled || !folder.filePaths[0]) return null;
+    outputRoot = folder.filePaths[0];
+  }
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'blender', 'kinetix_generate_lods.py')
+    : path.join(app.getAppPath(), 'integrations', 'blender', 'kinetix_generate_lods.py');
+  await access(scriptPath);
+  const tempRoot = path.join(app.getPath('temp'), 'Kinetix-LOD-' + id);
+  const inputPath = path.join(tempRoot, 'Kinetix-Scene.glb');
+  const label = safeProjectFolder(String(request.assetName || 'Imported-Model'));
+  const suffix = new Date().toISOString().replace(/[:.]/g, '-') + '-' + id.slice(0, 8);
+  const outputDirectory = path.join(outputRoot, 'Kinetix-LOD-' + label + '-' + suffix);
+  await mkdir(tempRoot, { recursive: true });
+  await mkdir(outputDirectory, { recursive: true });
+  try {
+    await writeFile(inputPath, glbBytes, { flag: 'wx' });
+    const args = [
+      '--background', '--factory-startup', '--python', scriptPath, '--',
+      '--input', inputPath, '--output', outputDirectory,
+      '--ratios', ratios.join(','),
+    ];
+    await execFileAsync(blenderPath, args, {
+      timeout: 60 * 60 * 1000,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+      cwd: path.dirname(blenderPath),
+    });
+    const manifestPath = path.join(outputDirectory, 'Kinetix-LOD-Manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+      levels: Array<{ level: number; file: string; ratio: number; triangles?: number; sourceTriangles?: number; sha256: string; bytes: number }>;
+      sourceSha256: string;
+      blenderVersion: string;
+    };
+    if (!Array.isArray(manifest.levels) || manifest.levels.length !== ratios.length + 1 ||
+        manifest.levels[0]?.file !== 'LOD0.glb' ||
+        manifest.sourceSha256 !== createHash('sha256').update(glbBytes).digest('hex')) {
+      throw new Error('Blender LOD manifest failed source/level verification.');
+    }
+    for (const level of manifest.levels) {
+      const target = path.join(outputDirectory, path.basename(level.file));
+      const data = await readFile(target);
+      if (data.subarray(0, 4).toString('ascii') !== 'glTF' ||
+          createHash('sha256').update(data).digest('hex') !== level.sha256) {
+        throw new Error('LOD output validation failed for ' + level.file + '.');
+      }
+    }
+    return { outputDirectory, manifestPath, sourceSha256: manifest.sourceSha256, blenderVersion: manifest.blenderVersion, levels: manifest.levels };
+  } finally {
+    try { await unlink(inputPath); } catch { /* Temporary file may already be removed. */ }
+    try { await import('node:fs/promises').then(({ rm }) => rm(tempRoot, { recursive: true, force: true })); } catch { /* Cleanup is best effort. */ }
+  }
+});
+
+ipcMain.handle('kinetix:start-cycles-timeline-render', async (_event, request: {
+  width: number; height: number; fps: number; duration: number; frameCount: number;
+  samples?: number; projectName: string;
+}) => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const width = Math.floor(Number(request?.width));
+  const height = Math.floor(Number(request?.height));
+  const fps = Math.floor(Number(request?.fps));
+  const duration = Number(request?.duration);
+  const frameCount = Math.floor(Number(request?.frameCount));
+  const samples = Math.floor(Number(request?.samples ?? 128));
+  if (width < 64 || height < 64 || width > 8192 || height > 8192 || width * height > 33_554_432) {
+    throw new Error('Cycles timeline dimensions must be between 64 and 8192 pixels and below 32 megapixels.');
+  }
+  if (fps < 1 || fps > 120 || !Number.isFinite(duration) || duration <= 0 || duration > 14_400 ||
+      frameCount < 1 || frameCount > 200_000 || samples < 16 || samples > 4096) {
+    throw new Error('Cycles timeline frame range, samples or duration are invalid.');
+  }
+  const expectedFrames = Math.ceil(duration * fps);
+  if (Math.abs(frameCount - expectedFrames) > 1) throw new Error('Timeline frame count does not match duration and FPS.');
+  let blenderPath = await findBlenderExecutable();
+  if (!blenderPath) {
+    const selected = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Blender for Cycles timeline rendering',
+      properties: ['openFile'],
+      filters: [{ name: 'Blender', extensions: [process.platform === 'win32' ? 'exe' : '*'] }],
+    });
+    if (selected.canceled || !selected.filePaths[0]) throw new Error('Install Blender 4.x/5.x or select its executable for Cycles timeline rendering.');
+    blenderPath = selected.filePaths[0];
+    await execFileAsync(blenderPath, ['--version'], { timeout: 10_000, windowsHide: true, maxBuffer: 512 * 1024 });
+  }
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'blender', 'kinetix_cycles_timeline_render.py')
+    : path.join(app.getAppPath(), 'integrations', 'blender', 'kinetix_cycles_timeline_render.py');
+  await access(scriptPath);
+  const projectFolder = safeProjectFolder(String(request.projectName || 'Untitled Project'));
+  const save = await dialog.showSaveDialog(mainWindow, {
+    title: 'Choose Cycles Timeline Master EXR sequence name',
+    defaultPath: path.join(app.getPath('videos'), projectFolder + '_Cycles-Timeline.exr'),
+    buttonLabel: 'Render Cycles Timeline',
+    filters: [{ name: 'OpenEXR Multilayer Sequence', extensions: ['exr'] }],
+  });
+  if (save.canceled || !save.filePath) return null;
+  const basePath = path.extname(save.filePath).toLowerCase() === '.exr' ? save.filePath.slice(0, -4) : save.filePath;
+  const outputDirectory = basePath + '_frames';
+  const inputDirectory = path.join(outputDirectory, 'Timeline-PNG');
+  await mkdir(inputDirectory, { recursive: true });
+  const id = randomUUID();
+  const audioPath = path.join(outputDirectory, '.timeline-' + id + '.f32le.tmp');
+  const previewPath = path.join(outputDirectory, path.basename(basePath) + '_Preview.mp4');
+  await writeFile(audioPath, Buffer.alloc(0), { flag: 'wx' });
+  const session: CyclesTimelineSession = {
+    id, blenderPath, inputDirectory, outputDirectory, audioPath, basePath, previewPath,
+    width, height, fps, duration, frameCount, samples,
+    nextFrame: 0, audioBytes: 0,
+  };
+  cyclesTimelineSessions.set(id, session);
+  return { sessionId: id, totalFrames: frameCount, sequenceDirectory: outputDirectory };
+});
+
+ipcMain.handle('kinetix:write-cycles-timeline-frame', async (_event, sessionId: string, frameIndex: number, input: ArrayBuffer | Uint8Array) => {
+  const session = cyclesTimelineSessions.get(sessionId);
+  if (!session) throw new Error('Cycles timeline render session was not found.');
+  const bytes = input instanceof ArrayBuffer
+    ? Buffer.from(input)
+    : ArrayBuffer.isView(input)
+      ? Buffer.from(input.buffer, input.byteOffset, input.byteLength)
+      : null;
+  if (!Number.isInteger(frameIndex) || frameIndex !== session.nextFrame || frameIndex < 0 || frameIndex >= session.frameCount) {
+    throw new Error('Timeline frame upload is out of order or outside the expected range.');
+  }
+  if (!bytes || bytes.length < 64 || bytes.length > 64 * 1024 * 1024 ||
+      !bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    throw new Error('Timeline frame upload must be a valid PNG image no larger than 64 MB.');
+  }
+  const filename = path.join(session.inputDirectory, 'frame_' + String(frameIndex + 1).padStart(6, '0') + '.png');
+  await writeFile(filename, bytes, { flag: 'wx' });
+  session.nextFrame += 1;
+  return { frameIndex, completedFrames: session.nextFrame, percent: Math.round((session.nextFrame / session.frameCount) * 100) };
+});
+
+ipcMain.handle('kinetix:write-cycles-timeline-audio', async (_event, sessionId: string, input: ArrayBuffer | Uint8Array) => {
+  const session = cyclesTimelineSessions.get(sessionId);
+  if (!session) throw new Error('Cycles timeline render session was not found.');
+  const bytes = input instanceof ArrayBuffer
+    ? Buffer.from(input)
+    : ArrayBuffer.isView(input)
+      ? Buffer.from(input.buffer, input.byteOffset, input.byteLength)
+      : null;
+  if (!bytes || bytes.length < 1 || bytes.length > 16 * 1024 * 1024 ||
+      session.audioBytes + bytes.length > 8 * 1024 * 1024 * 1024) {
+    throw new Error('Invalid timeline audio chunk or audio stream exceeds the 8 GB safety limit.');
+  }
+  await writeFile(session.audioPath, bytes, { flag: 'a' });
+  session.audioBytes += bytes.length;
+  return { bytesWritten: session.audioBytes };
+});
+
+ipcMain.handle('kinetix:finish-cycles-timeline-render', async (_event, sessionId: string) => {
+  const session = cyclesTimelineSessions.get(sessionId);
+  if (!session) throw new Error('Cycles timeline render session was not found.');
+  if (session.nextFrame !== session.frameCount) {
+    throw new Error('Timeline upload is incomplete: received ' + session.nextFrame + ' of ' + session.frameCount + ' frames.');
+  }
+  const blenderPath = session.blenderPath;
+  if (!blenderPath) throw new Error('Blender is not available for the final Cycles timeline pass.');
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'blender', 'kinetix_cycles_timeline_render.py')
+    : path.join(app.getAppPath(), 'integrations', 'blender', 'kinetix_cycles_timeline_render.py');
+  const settings = { width: session.width, height: session.height, fps: session.fps, samples: session.samples, frameCount: session.frameCount };
+  const args = ['--background', '--factory-startup', '--python', scriptPath, '--',
+    '--input-dir', session.inputDirectory, '--output-dir', session.outputDirectory, '--settings', JSON.stringify(settings)];
+  const renderId = session.id;
+  const child = spawn(blenderPath, args, { windowsHide: true, cwd: path.dirname(blenderPath), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  cyclesRenderProcesses.set(renderId, child);
+  let stdout = '';
+  let stderr = '';
+  let lineBuffer = '';
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        child.kill();
+        reject(new Error('Cycles timeline render exceeded the four-hour safety limit.'));
+      }, 4 * 60 * 60 * 1000);
+      const settle = (error?: Error) => {
+        clearTimeout(timeout);
+        cyclesRenderProcesses.delete(renderId);
+        if (error) reject(error);
+        else resolve();
+      };
+      child.once('error', (error) => settle(error));
+      child.stdout?.on('data', (chunk: Buffer | string) => {
+        const text = String(chunk);
+        stdout = (stdout + text).slice(-2 * 1024 * 1024);
+        lineBuffer += text;
+        const lines = lineBuffer.split(/\r?\n/);
+        lineBuffer = lines.pop() ?? '';
+        for (const line of lines) {
+          if (!line.startsWith('KINETIX_CYCLES_TIMELINE_PROGRESS:')) continue;
+          try {
+            const progress = JSON.parse(line.slice('KINETIX_CYCLES_TIMELINE_PROGRESS:'.length)) as Record<string, unknown>;
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('kinetix:cycles-timeline-progress', { sessionId, ...progress });
+            }
+          } catch { /* Final manifest remains authoritative. */ }
+        }
+      });
+      child.stderr?.on('data', (chunk: Buffer | string) => { stderr = (stderr + String(chunk)).slice(-20_000); });
+      child.once('close', (code, signal) => code === 0
+        ? settle()
+        : settle(new Error('Blender Cycles timeline exited with code ' + String(code) + ' (' + String(signal) + '). ' + (stderr || stdout).slice(-6000))));
+    });
+    const manifestPath = path.join(session.outputDirectory, 'Kinetix-Cycles-Timeline-Manifest.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+      complete: boolean; previewComplete: boolean; totalFrames: number; completedFrames: number[]; renderDevice: string;
+    };
+    if (!manifest.complete || !manifest.previewComplete || manifest.totalFrames !== session.frameCount ||
+        manifest.completedFrames.length !== session.frameCount) {
+      throw new Error('Cycles timeline EXR sequence failed complete-frame verification.');
+    }
+    const ffmpegPath = ffmpegExecutablePath();
+    await access(ffmpegPath);
+    const ffmpegArgs = [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      '-framerate', String(session.fps), '-start_number', '1',
+      '-i', path.join(session.outputDirectory, 'Preview-PNG', 'frame_%06d.png'),
+    ];
+    if (session.audioBytes > 0) ffmpegArgs.push('-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', session.audioPath);
+    ffmpegArgs.push(
+      '-frames:v', String(session.frameCount),
+      '-map', '0:v:0',
+      ...(session.audioBytes > 0 ? ['-map', '1:a:0', '-c:a', 'aac', '-b:a', '256k', '-af', 'apad'] : ['-an']),
+      '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+      '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
+      '-t', session.duration.toFixed(3), '-movflags', '+faststart', session.previewPath,
+    );
+    await execFileAsync(ffmpegPath, ffmpegArgs, { timeout: 60 * 60 * 1000, maxBuffer: 4 * 1024 * 1024, windowsHide: true });
+    const previewInfo = await stat(session.previewPath);
+    if (!previewInfo.isFile() || previewInfo.size < 512) throw new Error('Cycles timeline MP4 preview is empty or incomplete.');
+    const mediaId = randomUUID();
+    renderedMedia.set(mediaId, session.previewPath);
+    await saveRenderRegistry();
+    const manifestInfo = await stat(manifestPath);
+    return {
+      id: mediaId,
+      name: path.basename(session.previewPath),
+      src: 'http://127.0.0.1:' + DESKTOP_SERVER_PORT + '/api/rendered/' + mediaId,
+      width: session.width,
+      height: session.height,
+      fps: session.fps,
+      duration: session.duration,
+      size: previewInfo.size,
+      sequenceDirectory: session.outputDirectory,
+      manifestPath,
+      manifestSize: manifestInfo.size,
+      renderDevice: manifest.renderDevice || 'CPU',
+      blenderVersion: 'Blender Cycles',
+      renderedFrames: session.frameCount,
+    };
+  } finally {
+    cyclesRenderProcesses.delete(renderId);
+    cyclesTimelineSessions.delete(sessionId);
+    try { await unlink(session.audioPath); } catch { /* Preserve PNG and EXR sequence for resume/inspection. */ }
+  }
+});
+
+ipcMain.handle('kinetix:cancel-cycles-timeline-render', async (_event, sessionId: string) => {
+  if (typeof sessionId !== 'string' || !sessionId) return false;
+  const processHandle = cyclesRenderProcesses.get(sessionId);
+  if (processHandle) {
+    processHandle.kill();
+    cyclesRenderProcesses.delete(sessionId);
+  }
+  const session = cyclesTimelineSessions.get(sessionId);
+  if (session) {
+    cyclesTimelineSessions.delete(sessionId);
+    try { await unlink(session.audioPath); } catch { /* Partial PNG frames remain for diagnosis. */ }
+  }
+  return Boolean(processHandle || session);
+});
 
 ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) => {
   if (!request || typeof request !== 'object') throw new Error('Invalid render settings.');

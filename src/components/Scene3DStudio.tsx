@@ -524,6 +524,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Ready');
   const [cyclesBusy, setCyclesBusy] = useState(false);
+  const [lodBusy, setLodBusy] = useState(false);
+  const [autoLodOnImport, setAutoLodOnImport] = useState(false);
+  const autoLodQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [cyclesResolution, setCyclesResolution] = useState<'1080p' | '1440p' | '2160p'>('1080p');
   const [cyclesSamples, setCyclesSamples] = useState<512 | 1024>(512);
   const [cyclesFps, setCyclesFps] = useState<24 | 30 | 60>(24);
@@ -531,6 +534,16 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
     renderId?: string; stage: string; percent?: number; frame?: number;
     totalFrames?: number; completedFrames?: number; outputDirectory?: string;
   } | null>(null);
+  const [showFarmSetup, setShowFarmSetup] = useState(false);
+  const [farmWorkersText, setFarmWorkersText] = useState('');
+  const [farmToken, setFarmToken] = useState('');
+  const [farmBusy, setFarmBusy] = useState(false);
+  const [farmProgress, setFarmProgress] = useState<{
+    renderId?: string; stage: string; worker?: string; workerStatus?: string;
+    frameStart?: number; frameEnd?: number; percent?: number;
+    completedFrames?: number; totalFrames?: number; message?: string; outputDirectory?: string;
+  } | null>(null);
+  const activeFarmRenderIdRef = useRef<string | null>(null);
   const [toolMode, setToolMode] = useState<'select' | 'translate' | 'rotate' | 'scale'>('select');
   const [spaceMode, setSpaceMode] = useState<'local' | 'world'>('local');
   const [showGrid, setShowGrid] = useState(true);
@@ -1582,6 +1595,48 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
       scene.add(root);
       selectObject(root);
       setStatus(animationCount ? 'Imported ' + file.name + ' · ' + animationCount + ' animation clip(s)' : 'Imported model: ' + file.name);
+      if (autoLodOnImport) {
+        autoLodQueueRef.current = autoLodQueueRef.current.then(async () => {
+          const desktop = window.kinetixDesktop;
+          if (!desktop?.generateGlbLods) {
+            setError('Auto LOD requires the installed Kinetix desktop build and Blender 4.x/5.x.');
+            return;
+          }
+          setLodBusy(true);
+          setError('');
+          setStatus('Auto LOD · exporting ' + name + ' as a separate GLB…');
+          try {
+            const exporter = new GLTFExporter();
+            const modelGlb = await new Promise<ArrayBuffer>((resolve, reject) => {
+              exporter.parse(
+                root,
+                (result) => result instanceof ArrayBuffer
+                  ? resolve(result)
+                  : reject(new Error('The automatic LOD exporter requires a binary GLB.')),
+                (cause) => reject(cause instanceof Error ? cause : new Error(String(cause))),
+                { binary: true, onlyVisible: true, trs: false }
+              );
+            });
+            const result = await desktop.generateGlbLods(
+              modelGlb,
+              [0.5, 0.25, 0.125],
+              { automatic: true, assetName: name }
+            );
+            if (result) {
+              setStatus('Imported ' + name + ' · automatic LOD0–LOD3 saved to ' + result.outputDirectory);
+            }
+          } catch (cause) {
+            const message = cause instanceof Error ? cause.message : 'Automatic LOD generation failed.';
+            setError('Model imported successfully, but Auto LOD failed: ' + message);
+            setStatus('Model imported · Auto LOD failed');
+          } finally {
+            setLodBusy(false);
+          }
+        }).catch((cause) => {
+          setError(cause instanceof Error ? cause.message : 'Automatic LOD queue failed.');
+          setLodBusy(false);
+        });
+      }
     };
     try {
       const extension = file.name.toLowerCase().split('.').pop();
@@ -1629,7 +1684,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
       setError(cause instanceof Error ? cause.message : 'Could not open this model.');
       setStatus('Import failed');
     }
-  }, [markObject, selectObject]);
+  }, [markObject, selectObject, autoLodOnImport]);
 
   const importAlembic = useCallback(async () => {
     const scene = sceneRef.current;
@@ -1715,6 +1770,57 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
     }, { binary: true, onlyVisible: true, animations, trs: false });
   }, []);
 
+
+  const generateSceneLodSet = useCallback(async () => {
+    if (lodBusy) return;
+    const scene = sceneRef.current;
+    const desktop = window.kinetixDesktop;
+    if (!scene) return;
+    if (!desktop?.generateGlbLods) {
+      setError('GLB LOD generation is available in the installed Kinetix desktop build.');
+      return;
+    }
+    setLodBusy(true);
+    setError('');
+    setStatus('Exporting source GLB for non-destructive LOD generation...');
+    const helperVisibility: Array<{ object: THREE.Object3D; visible: boolean }> = [];
+    try {
+      scene.userData.kinetixFieldStack = fieldStackRef.current;
+      scene.traverse((object) => {
+        if (object.userData.kinetixStudioHelper) {
+          helperVisibility.push({ object, visible: object.visible });
+          object.visible = false;
+        }
+      });
+      const exporter = new GLTFExporter();
+      const animations = buildAnimationClips(scene);
+      const glb = await new Promise<ArrayBuffer>((resolve, reject) => {
+        exporter.parse(
+          scene,
+          (result) => result instanceof ArrayBuffer
+            ? resolve(result)
+            : reject(new Error('The LOD generator requires a binary GLB scene.')),
+          (cause) => reject(cause instanceof Error ? cause : new Error(String(cause))),
+          { binary: true, onlyVisible: true, animations, trs: false }
+        );
+      });
+      setStatus('Blender is building LOD0–LOD3 and verifying mesh hashes...');
+      const result = await desktop.generateGlbLods(glb, [0.5, 0.25, 0.125]);
+      if (!result) {
+        setStatus('LOD generation cancelled.');
+        return;
+      }
+      const details = result.levels.map((level) => 'LOD' + level.level + (typeof level.triangles === 'number' ? ' · ' + level.triangles.toLocaleString() + ' triangles' : '')).join(' · ');
+      setStatus('GLB LOD set created · ' + details + ' · ' + result.outputDirectory);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'GLB LOD generation failed.';
+      setError(message);
+      setStatus('LOD generation failed');
+    } finally {
+      helperVisibility.forEach(({ object, visible }) => { object.visible = visible; });
+      setLodBusy(false);
+    }
+  }, [lodBusy]);
 
   const renderSceneWithCycles = useCallback(async () => {
     if (cyclesBusy) return;
@@ -1830,6 +1936,161 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
       setCyclesBusy(false);
     }
   }, [cyclesBusy, cyclesFps, cyclesResolution, cyclesSamples]);
+
+  const renderSceneOnFarm = useCallback(async () => {
+    if (farmBusy || cyclesBusy) return;
+    const scene = sceneRef.current;
+    const desktop = window.kinetixDesktop;
+    if (!scene) return;
+    if (!desktop?.renderCyclesFarm) {
+      setError('Network Cycles Farm is available in the installed Kinetix desktop build. Update Kinetix Editor first.');
+      return;
+    }
+    const workers = farmWorkersText
+      .split(/[\r\n,;]+/)
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const token = farmToken.trim();
+    if (workers.length < 1) {
+      setError('Enter at least one worker URL. Start the authenticated Blender worker on that PC first.');
+      return;
+    }
+    if (token.length < 24) {
+      setError('The worker bearer token must be at least 24 characters.');
+      return;
+    }
+    if (new Set(workers).size !== workers.length) {
+      setError('Remove duplicate worker URLs before starting the farm.');
+      return;
+    }
+
+    const renderId = window.crypto.randomUUID();
+    const renderWidth = cyclesResolution === '2160p' ? 3840 : cyclesResolution === '1440p' ? 2560 : 1920;
+    const renderHeight = cyclesResolution === '2160p' ? 2160 : cyclesResolution === '1440p' ? 1440 : 1080;
+    const helperVisibility: Array<{ object: THREE.Object3D; visible: boolean }> = [];
+    let unsubscribeProgress: (() => void) | null = null;
+    activeFarmRenderIdRef.current = renderId;
+    setFarmBusy(true);
+    setFarmProgress({ renderId, stage: 'starting', percent: 0 });
+    setError('');
+    setStatus('Preparing the 3D Studio GLB scene for distributed Cycles rendering…');
+    try {
+      unsubscribeProgress = desktop.onCyclesFarmProgress?.((progress) => {
+        if (progress.renderId !== renderId) return;
+        setFarmProgress((current) => ({
+          ...(current ?? { renderId, stage: 'worker' }),
+          ...progress,
+          renderId,
+          // Worker percent is chunk-local; keep the overall job frame count from
+          // the initial event and label the current chunk explicitly in the UI.
+          totalFrames: current?.totalFrames,
+          workerStatus: progress.status,
+        }));
+        if (progress.stage === 'worker') {
+          setStatus(
+            'Network Farm · ' + (progress.worker ?? 'worker') + ' · frames ' +
+            (progress.frameStart ?? '?') + '–' + (progress.frameEnd ?? '?') +
+            ' · ' + (progress.percent ?? 0) + '%'
+          );
+        } else if (progress.stage === 'complete') {
+          setStatus('Network Cycles Farm complete · ' + (progress.totalFrames ?? 0) + ' frames');
+        } else {
+          setStatus(progress.message ?? 'Network Cycles Farm is starting…');
+        }
+      }) ?? null;
+
+      scene.userData.kinetixFieldStack = fieldStackRef.current;
+      scene.traverse((object) => {
+        if (object.userData.kinetixStudioHelper) {
+          helperVisibility.push({ object, visible: object.visible });
+          object.visible = false;
+        }
+      });
+
+      const exporter = new GLTFExporter();
+      const animations = buildAnimationClips(scene);
+      const durationSeconds = animations.reduce((duration, animation) => Math.max(duration, animation.duration), 0);
+      const renderFps = cyclesFps;
+      const frameEnd = durationSeconds > 0
+        ? Math.max(1, Math.ceil(durationSeconds * renderFps) + 1)
+        : 1;
+      const glb = await new Promise<ArrayBuffer>((resolve, reject) => {
+        exporter.parse(
+          scene,
+          (result) => result instanceof ArrayBuffer
+            ? resolve(result)
+            : reject(new Error('Network Cycles Farm requires a binary GLB export.')),
+          (cause) => reject(cause instanceof Error ? cause : new Error(String(cause))),
+          { binary: true, onlyVisible: true, animations, trs: false }
+        );
+      });
+      setStatus('Sending GLB scene to ' + workers.length + ' authenticated worker(s)…');
+      const result = await desktop.renderCyclesFarm({
+        renderId,
+        glb,
+        workers,
+        token,
+        width: renderWidth,
+        height: renderHeight,
+        samples: cyclesSamples,
+        fps: renderFps,
+        frameStart: 1,
+        frameEnd,
+        chunkSize: 8,
+      });
+      if (!result) {
+        setStatus('Network Cycles Farm cancelled before rendering started.');
+        return;
+      }
+      if (result.previewAsset && onCyclesPreviewAdded) {
+        onCyclesPreviewAdded({
+          ...result.previewAsset,
+          duration: result.previewAsset.duration,
+        });
+      }
+      const sizeMb = (result.size / (1024 * 1024)).toFixed(1);
+      setFarmProgress({
+        renderId,
+        stage: 'complete',
+        percent: 100,
+        completedFrames: result.totalFrames,
+        totalFrames: result.totalFrames,
+        outputDirectory: result.sequenceDirectory,
+        message: result.workerCount + ' worker(s) · ' + result.renderDevice,
+      });
+      setStatus(
+        'Network Cycles Farm complete · ' + result.totalFrames + ' frames · ' +
+        result.workerCount + ' worker(s) · ' + result.renderDevice +
+        ' · ' + sizeMb + ' MB EXR · preview added to Project Bin'
+      );
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Network Cycles Farm failed.';
+      if (/cancelled/i.test(message)) {
+        setStatus('Network Cycles Farm cancelled · validated worker chunks remain available on disk.');
+      } else {
+        setError(message);
+        setStatus('Network Cycles Farm failed');
+      }
+      setFarmProgress((current) => current ? { ...current, stage: 'error', message } : null);
+    } finally {
+      unsubscribeProgress?.();
+      helperVisibility.forEach(({ object, visible }) => { object.visible = visible; });
+      activeFarmRenderIdRef.current = null;
+      setFarmBusy(false);
+      // Worker credentials are deliberately transient and are not persisted.
+      setFarmToken('');
+    }
+  }, [
+    farmBusy, cyclesBusy, farmWorkersText, farmToken,
+    cyclesResolution, cyclesFps, cyclesSamples, onCyclesPreviewAdded,
+  ]);
+
+  const cancelNetworkFarm = useCallback(() => {
+    const renderId = activeFarmRenderIdRef.current;
+    if (!renderId) return;
+    void window.kinetixDesktop?.cancelCyclesFarmRender(renderId);
+    setStatus('Cancelling Network Cycles Farm coordinator…');
+  }, []);
 
   const stopPhysics = useCallback(() => {
     if (physicsFrameRef.current !== null) cancelAnimationFrame(physicsFrameRef.current);
@@ -3040,13 +3301,19 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
             <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Strength <input aria-label="Sculpt brush strength" type="range" min="0.01" max="1" step="0.01" value={sculptStrength} onChange={(event) => setSculptStrength(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
           </>}
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
+          <button type="button" onClick={() => void generateSceneLodSet()} disabled={lodBusy || cyclesBusy || farmBusy} title="Create a separate, hash-verified GLB LOD set. The current scene is not modified." className="flex items-center gap-1.5 rounded border border-[#486B55] bg-[#17291E] px-2.5 py-1.5 text-[11px] text-[#CDE7D1] hover:bg-[#203D2C] disabled:opacity-45"><Layers className="h-3.5 w-3.5" />{lodBusy ? 'Building LODs…' : 'Generate LODs'}</button>
+          <label className="flex items-center gap-1 rounded border border-[#354B5B] bg-[#131F2A] px-1.5 py-1 text-[9px] text-[#B6CCDD]" title="Generate verified LOD0–LOD3 files after each newly imported 3D model">
+            <input type="checkbox" checked={autoLodOnImport} disabled={lodBusy || farmBusy || cyclesBusy} onChange={(event) => setAutoLodOnImport(event.target.checked)} className="accent-[#73B6D8]" />
+            Auto LOD
+          </label>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
-          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">EXR <select aria-label="Cycles render resolution" value={cyclesResolution} disabled={cyclesBusy} onChange={(event) => setCyclesResolution(event.target.value as '1080p' | '1440p' | '2160p')} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value="1080p">1080p</option><option value="1440p">1440p</option><option value="2160p">4K</option></select></label>
-          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">Samples <select aria-label="Cycles render samples" value={cyclesSamples} disabled={cyclesBusy} onChange={(event) => setCyclesSamples(Number(event.target.value) as 512 | 1024)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={512}>512</option><option value={1024}>1024</option></select></label>
-          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">FPS <select aria-label="Cycles render frame rate" value={cyclesFps} disabled={cyclesBusy} onChange={(event) => setCyclesFps(Number(event.target.value) as 24 | 30 | 60)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={24}>24</option><option value={30}>30</option><option value={60}>60</option></select></label>
-          <button type="button" onClick={() => { if (cyclesBusy && cyclesProgress?.renderId) { void window.kinetixDesktop?.cancelCyclesRender(cyclesProgress.renderId); setStatus("Cancelling Cycles render…"); } else if (!cyclesBusy) { void renderSceneWithCycles(); } }} title="Render an animated 16-bit multilayer EXR sequence with Blender Cycles; click again to cancel" className="flex items-center gap-1.5 rounded border border-[#6F8D56] bg-[#253A25] px-2.5 py-1.5 text-[11px] font-semibold text-[#E3F2D8] hover:bg-[#314B30]"><Sun className="h-3.5 w-3.5" />{cyclesBusy ? "Cancel Cycles · " + (cyclesProgress?.percent ?? 0) + "%" : "Cycles Master EXR"}</button>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">EXR <select aria-label="Cycles render resolution" value={cyclesResolution} disabled={cyclesBusy || farmBusy} onChange={(event) => setCyclesResolution(event.target.value as '1080p' | '1440p' | '2160p')} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value="1080p">1080p</option><option value="1440p">1440p</option><option value="2160p">4K</option></select></label>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">Samples <select aria-label="Cycles render samples" value={cyclesSamples} disabled={cyclesBusy || farmBusy} onChange={(event) => setCyclesSamples(Number(event.target.value) as 512 | 1024)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={512}>512</option><option value={1024}>1024</option></select></label>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">FPS <select aria-label="Cycles render frame rate" value={cyclesFps} disabled={cyclesBusy || farmBusy} onChange={(event) => setCyclesFps(Number(event.target.value) as 24 | 30 | 60)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={24}>24</option><option value={30}>30</option><option value={60}>60</option></select></label>
+          <button type="button" disabled={farmBusy} onClick={() => { if (cyclesBusy && cyclesProgress?.renderId) { void window.kinetixDesktop?.cancelCyclesRender(cyclesProgress.renderId); setStatus("Cancelling Cycles render…"); } else if (!cyclesBusy) { void renderSceneWithCycles(); } }} title="Render an animated 16-bit multilayer EXR sequence with Blender Cycles; click again to cancel" className="flex items-center gap-1.5 rounded border border-[#6F8D56] bg-[#253A25] px-2.5 py-1.5 text-[11px] font-semibold text-[#E3F2D8] hover:bg-[#314B30] disabled:opacity-45"><Sun className="h-3.5 w-3.5" />{cyclesBusy ? "Cancel Cycles · " + (cyclesProgress?.percent ?? 0) + "%" : "Cycles Master EXR"}</button>
+          <button type="button" onClick={() => setShowFarmSetup(true)} disabled={cyclesBusy || farmBusy || lodBusy} title="Distribute the current 3D Studio GLB animation across authenticated Cycles workers" className="flex items-center gap-1.5 rounded border border-[#3F6786] bg-[#172C3D] px-2.5 py-1.5 text-[11px] font-semibold text-[#D6ECFA] hover:bg-[#1D4059] disabled:opacity-45"><GitBranch className="h-3.5 w-3.5" />{farmBusy ? 'Farm ' + (farmProgress?.percent ?? 0) + '%' : 'Network Farm'}</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
-          <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
+          <button type="button" onClick={onClose} disabled={farmBusy || cyclesBusy} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white disabled:opacity-40"><X className="h-4 w-4" /></button>
           <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz" className="hidden" onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void importModel(file);
@@ -3054,6 +3321,74 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
           }} />
         </div>
       </header>
+
+      {showFarmSetup && (
+        <div className="absolute inset-0 z-[160] flex items-center justify-center bg-black/70 p-4">
+          <section role="dialog" aria-modal="true" aria-label="Network Cycles render farm" className="w-full max-w-[560px] overflow-hidden rounded-xl border border-[#36536B] bg-[#101A25] shadow-2xl">
+            <header className="flex items-center justify-between border-b border-[#293D50] px-4 py-3">
+              <div>
+                <div className="text-sm font-semibold text-[#E1F2FF]">Network Cycles Render Farm</div>
+                <div className="mt-0.5 text-[10px] text-[#8EA9BE]">Distribute this 3D Studio GLB animation across authenticated Blender workers</div>
+              </div>
+              <button type="button" onClick={() => { if (!farmBusy) { setShowFarmSetup(false); setFarmToken(''); } }} disabled={farmBusy} aria-label="Close Network Cycles Farm" className="rounded p-1.5 text-[#98AFC2] hover:bg-[#203448] disabled:opacity-40"><X className="h-4 w-4" /></button>
+            </header>
+            <div className="space-y-3 p-4">
+              <div>
+                <label htmlFor="kinetix-farm-workers" className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-[#9DB4C9]">Worker URLs · one per line</label>
+                <textarea
+                  id="kinetix-farm-workers"
+                  rows={3}
+                  disabled={farmBusy}
+                  value={farmWorkersText}
+                  onChange={(event) => setFarmWorkersText(event.target.value)}
+                  placeholder={'http://192.168.1.20:8765\nhttp://192.168.1.21:8765'}
+                  className="w-full resize-y rounded border border-[#304A61] bg-[#0B131C] px-3 py-2 font-mono text-[11px] text-[#DBEDFC] outline-none focus:border-[#5B95BE] disabled:opacity-50"
+                />
+                <p className="mt-1 text-[9px] leading-4 text-[#7791A7]">Start integrations/blender/kinetix_render_worker.py on each worker PC first. Use the same trusted LAN or VPN on every machine.</p>
+              </div>
+              <div>
+                <label htmlFor="kinetix-farm-token" className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-[#9DB4C9]">Shared bearer token</label>
+                <input
+                  id="kinetix-farm-token"
+                  type="password"
+                  autoComplete="off"
+                  disabled={farmBusy}
+                  value={farmToken}
+                  onChange={(event) => setFarmToken(event.target.value)}
+                  placeholder="At least 24 random characters"
+                  className="w-full rounded border border-[#304A61] bg-[#0B131C] px-3 py-2 font-mono text-[11px] text-[#DBEDFC] outline-none focus:border-[#5B95BE] disabled:opacity-50"
+                />
+                <p className="mt-1 text-[9px] text-[#7791A7]">This token is used for this render only and is not saved in project preferences.</p>
+              </div>
+              <div className="flex items-center justify-between rounded border border-[#304253] bg-[#0C151F] px-3 py-2 text-[10px] text-[#AFC5D7]">
+                <span>{cyclesResolution} · {cyclesSamples} samples · {cyclesFps} FPS · chunk size 8</span>
+                <span>{farmWorkersText.split(/[\r\n,;]+/).filter((value) => value.trim()).length} worker(s)</span>
+              </div>
+              {farmProgress && (
+                <div aria-live="polite" className="rounded border border-[#345A70] bg-[#0D1C27] p-3">
+                  <div className="mb-1 flex items-center justify-between gap-3 text-[10px] text-[#D1E8F5]">
+                    <span>{farmBusy ? 'Distributed rendering' : farmProgress.stage === 'complete' ? 'Render complete' : 'Last farm status'}</span>
+                    <span className="font-mono">{farmProgress.worker ? 'Chunk ' + (farmProgress.frameStart ?? '?') + '–' + (farmProgress.frameEnd ?? '?') + ' · ' + (farmProgress.percent ?? 0) + '%' : (farmProgress.percent ?? 0) + '% · ' + (farmProgress.completedFrames ?? 0) + '/' + (farmProgress.totalFrames ?? 0) + ' frames'}</span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded bg-[#263A49]">
+                    <div className="h-full rounded bg-[#6EB4D8] transition-[width]" style={{ width: (farmProgress.percent ?? 0) + '%' }} />
+                  </div>
+                  <div className="mt-1.5 text-[9px] text-[#91ABBE]">{farmProgress.message ?? (farmProgress.worker ? farmProgress.worker + ' · ' + (farmProgress.workerStatus ?? farmProgress.stage) : farmProgress.stage)}</div>
+                  {farmProgress.outputDirectory && <div className="mt-1 truncate font-mono text-[9px] text-[#7795A9]">{farmProgress.outputDirectory}</div>}
+                </div>
+              )}
+              <footer className="flex items-center justify-end gap-2 border-t border-[#293D50] pt-3">
+                <button type="button" onClick={() => { if (!farmBusy) { setShowFarmSetup(false); setFarmToken(''); } }} disabled={farmBusy} className="rounded border border-[#344A5E] px-3 py-2 text-[10px] text-[#B9CBDB] hover:bg-[#1C2C3B] disabled:opacity-40">Close</button>
+                {farmBusy ? (
+                  <button type="button" onClick={cancelNetworkFarm} className="rounded border border-[#874E54] bg-[#3B2228] px-3 py-2 text-[10px] font-semibold text-[#FFD9DE] hover:bg-[#512A32]">Cancel Farm</button>
+                ) : (
+                  <button type="button" onClick={() => void renderSceneOnFarm()} disabled={!farmWorkersText.trim() || farmToken.trim().length < 24 || cyclesBusy || lodBusy} className="rounded border border-[#4D85A7] bg-[#1A4764] px-3 py-2 text-[10px] font-semibold text-[#E1F4FF] hover:bg-[#235D7F] disabled:opacity-40">Start Distributed Render</button>
+                )}
+              </footer>
+            </div>
+          </section>
+        </div>
+      )}
 
       {maskMode && (
         <div className="shrink-0 border-b border-[#3A3038] bg-[#17151B] px-3 py-2">

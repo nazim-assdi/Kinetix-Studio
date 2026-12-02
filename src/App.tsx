@@ -679,7 +679,7 @@ export default function App() {
         start,
         duration: asset.duration,
         sourceIn: 0,
-        src: asset.src,
+        src: asset.kind === 'video' ? (asset.proxySrc ?? asset.src) : asset.src,
         is3D: asset.kind === 'camera' || asset.kind === 'light',
         blendMode: 'normal',
         transform: {
@@ -725,7 +725,7 @@ export default function App() {
 
       // Dropping a video asset onto an audio lane extracts only its audio edit.
       if (asset.kind === 'video' && targetTrack?.kind === 'audio') {
-        const audioAsset: ProjectAsset = { ...asset, kind: 'audio' };
+        const audioAsset: ProjectAsset = { ...asset, kind: 'audio', proxySrc: undefined };
         const audioClip = buildClipFromAsset(audioAsset, targetTrack.id, startTime);
         if (!audioClip) return;
         const seed = asset.name.split('').reduce((sum, character) => sum + character.charCodeAt(0), 0);
@@ -3219,6 +3219,28 @@ export default function App() {
                 setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
                 insertAssetToTimeline(asset);
               }}
+              onAddGeneratedAsset={(proxyAsset) => {
+                const sourceAssetId = proxyAsset.proxyForAssetId;
+                if (sourceAssetId) {
+                  setAssets((previous) => [
+                    proxyAsset,
+                    ...previous
+                      .filter((item) => item.id !== proxyAsset.id && item.proxyForAssetId !== sourceAssetId)
+                      .map((item) => item.id === sourceAssetId
+                        ? { ...item, proxySrc: proxyAsset.src, proxyAssetId: proxyAsset.id }
+                        : item),
+                  ]);
+                  setClips((previous) => previous.map((clip) =>
+                    clip.assetId === sourceAssetId && clip.kind === 'video'
+                      ? { ...clip, src: proxyAsset.src }
+                      : clip
+                  ));
+                } else {
+                  setAssets((previous) => [proxyAsset, ...previous.filter((item) => item.id !== proxyAsset.id)]);
+                }
+                setSaveBadgeText('Editing proxy linked · final export uses the original master');
+                window.setTimeout(() => setSaveBadgeText(null), 3200);
+              }}
               onApplyEffectToSelected={(fxType) => {
                 const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
                 handleAddEffectToClips(targets, fxType);
@@ -3632,6 +3654,7 @@ export default function App() {
         composition={composition}
         tracks={tracks}
         clips={clips}
+        assets={assets}
         mediaCache={mediaCache}
         playheadTime={playheadTime}
         onRenderAdded={(asset) => {

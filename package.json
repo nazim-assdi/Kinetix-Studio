@@ -18,7 +18,9 @@
     "test:visual-qa": "tsx --test src/engine/effectVisualQA.test.ts",
     "prepare:bundle-qa-media": "node scripts/prepare-bundled-qa-media.mjs",
     "build:ofx": "cmake -S native/ofx-host -B native/ofx-host/build -A x64 -DCMAKE_BUILD_TYPE=Release && cmake --build native/ofx-host/build --config Release",
-    "test:ofx": "node scripts/smoke-test-ofx-host.mjs native/ofx-host/build/bin/kinetix-ofx-host.exe"
+    "test:ofx": "node scripts/smoke-test-ofx-host.mjs native/ofx-host/build/bin/kinetix-ofx-host.exe",
+    "media:proxy": "node scripts/generate-media-proxy.mjs",
+    "test:media-proxy": "node --test scripts/generate-media-proxy.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

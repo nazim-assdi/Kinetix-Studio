@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Film, CheckCircle2, AlertCircle, Camera, FolderOpen } from 'lucide-react';
 import {
   CompositionSettings,
@@ -20,6 +20,7 @@ interface ExportModalProps {
   composition: CompositionSettings;
   tracks: TimelineTrack[];
   clips: TimelineClip[];
+  assets: ProjectAsset[];
   mediaCache: MediaCache;
   playheadTime?: number;
   onRenderAdded?: (asset: ProjectAsset) => void;
@@ -48,6 +49,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   composition,
   tracks,
   clips,
+  assets,
   mediaCache,
   playheadTime = 0,
   onRenderAdded,
@@ -65,11 +67,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     'idle'
   );
   const [progress, setProgress] = useState(0);
+  const [renderEngine, setRenderEngine] = useState<'native' | 'cycles'>('native');
   const [frameLabel, setFrameLabel] = useState<string>('');
   const [completedRender, setCompletedRender] = useState<{ id: string; name: string; size: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const abortRef = useRef(false);
   const activeRenderIdRef = useRef<string | null>(null);
+  const activeCyclesSessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setExportFps(composition.fps);
@@ -91,8 +95,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       abortRef.current = true;
       const renderId = activeRenderIdRef.current;
       if (renderId) void window.kinetixDesktop?.cancelNativeRender(renderId);
+      const cyclesSessionId = activeCyclesSessionIdRef.current;
+      if (cyclesSessionId) void window.kinetixDesktop?.cancelCyclesTimelineRender(cyclesSessionId);
     };
   }, []);
+
+  const exportClips = useMemo(() => clips.map((clip) => {
+    const timelineAsset = assets.find((asset) => asset.id === clip.assetId);
+    const originalAsset = timelineAsset?.proxyForAssetId
+      ? assets.find((asset) => asset.id === timelineAsset.proxyForAssetId)
+      : timelineAsset;
+    // Timeline preview may use a linked proxy (including a proxy asset placed
+    // directly on the timeline); every master export resolves the original.
+    if (originalAsset?.kind === 'video' && originalAsset.src && clip.src !== originalAsset.src) {
+      return { ...clip, src: originalAsset.src };
+    }
+    return clip;
+  }), [clips, assets]);
 
   if (!isOpen) return null;
 
@@ -104,7 +123,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  const contentRange = resolveActiveTimelineContentRange(clips, tracks);
+  const contentRange = resolveActiveTimelineContentRange(exportClips, tracks);
   const hasContent = contentRange.hasContent;
   const contentClips = contentRange.clips;
   const startSec = contentRange.startSec;
@@ -113,7 +132,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleSnapshotPng = async () => {
     try {
-      await awaitMediaReadyForFrame(mediaCache, clips, playheadTime, composition.fps);
+      await awaitMediaReadyForFrame(mediaCache, exportClips, playheadTime, composition.fps);
       const offscreen = document.createElement('canvas');
       offscreen.width = outW;
       offscreen.height = outH;
@@ -126,7 +145,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         fitMode: aspectId === 'sequence' ? composition.fitMode ?? 'contain' : 'cover',
       },
         tracks,
-        clips,
+        clips: exportClips,
         playheadTime,
         selectedClipId: null,
         showSafeMargins: false,
@@ -156,7 +175,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
     const desktop = window.kinetixDesktop;
-    if (!desktop?.startNativeRender || !desktop.writeRenderChunk || !desktop.endRenderStream || !desktop.finishNativeRender) {
+    const cyclesSelected = renderEngine === 'cycles';
+    if (cyclesSelected) {
+      if (!desktop?.startCyclesTimelineRender || !desktop.writeCyclesTimelineFrame ||
+          !desktop.writeCyclesTimelineAudio || !desktop.finishCyclesTimelineRender) {
+        setErrorMsg('The Cycles timeline master renderer is available in the installed desktop build. Install Blender 4.x/5.x and restart Kinetix Editor.');
+        setStatus('error');
+        return;
+      }
+    } else if (!desktop?.startNativeRender || !desktop.writeRenderChunk || !desktop.endRenderStream || !desktop.finishNativeRender) {
       setErrorMsg('The native FFmpeg codec engine is available in the Windows desktop build. Open Kinetix Editor from its installer to render.');
       setStatus('error');
       return;
@@ -169,6 +196,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setCompletedRender(null);
     abortRef.current = false;
     let renderId: string | null = null;
+    let cyclesSessionId: string | null = null;
 
     try {
       // Render directly at the selected delivery dimensions. Master perspective
@@ -186,7 +214,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       // PCM stream with H.264 video, so the final MP4 has one consistent timeline.
       setFrameLabel('Mixing timeline audio...');
       const pcm = await renderTimelineAudioPcm({
-        clips,
+        clips: exportClips,
         tracks,
         startSec,
         endSec,
@@ -198,30 +226,49 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       });
       if (abortRef.current) { setStatus('idle'); return; }
 
-      const renderSession = await desktop.startNativeRender({
-        width: outW,
-        height: outH,
-        fps: exportFps,
-        duration: exportDuration,
-        projectName: composition.name,
-        quality: 'master',
-      });
-      renderId = renderSession.renderId;
-      activeRenderIdRef.current = renderId;
-
-      // Feed PCM first and close that input. FFmpeg can then read video frames
-      // continuously without waiting on an audio pipe that has not been written.
+      const totalFrames = Math.max(1, Math.ceil(exportDuration * exportFps));
       const audioChunkFloats = 512 * 1024;
       const audioTotalChunks = Math.ceil(pcm.length / audioChunkFloats);
-      for (let offset = 0, chunkIndex = 0; offset < pcm.length; offset += audioChunkFloats, chunkIndex++) {
-        if (abortRef.current) throw new Error('Render cancelled.');
-        const chunk = pcm.slice(offset, Math.min(pcm.length, offset + audioChunkFloats));
-        await desktop.writeRenderChunk(renderId, 'audio', chunk.buffer as ArrayBuffer);
-        setProgress(8 + Math.round(((chunkIndex + 1) / Math.max(1, audioTotalChunks)) * 4));
-      }
-      await desktop.endRenderStream(renderId, 'audio');
 
-      const totalFrames = Math.max(1, Math.ceil(exportDuration * exportFps));
+      if (cyclesSelected) {
+        const session = await desktop.startCyclesTimelineRender({
+          width: outW,
+          height: outH,
+          fps: exportFps,
+          duration: exportDuration,
+          frameCount: totalFrames,
+          samples: 128,
+          projectName: composition.name,
+        });
+        if (!session) { setStatus('idle'); return; }
+        cyclesSessionId = session.sessionId;
+        activeCyclesSessionIdRef.current = cyclesSessionId;
+        setFrameLabel('Uploading audio mix for Cycles master...');
+        for (let offset = 0, chunkIndex = 0; offset < pcm.length; offset += audioChunkFloats, chunkIndex++) {
+          if (abortRef.current) throw new Error('Render cancelled.');
+          const chunk = pcm.slice(offset, Math.min(pcm.length, offset + audioChunkFloats));
+          await desktop.writeCyclesTimelineAudio(cyclesSessionId, chunk.buffer as ArrayBuffer);
+          setProgress(8 + Math.round(((chunkIndex + 1) / Math.max(1, audioTotalChunks)) * 4));
+        }
+      } else {
+        const renderSession = await desktop.startNativeRender({
+          width: outW,
+          height: outH,
+          fps: exportFps,
+          duration: exportDuration,
+          projectName: composition.name,
+          quality: 'master',
+        });
+        renderId = renderSession.renderId;
+        activeRenderIdRef.current = renderId;
+        for (let offset = 0, chunkIndex = 0; offset < pcm.length; offset += audioChunkFloats, chunkIndex++) {
+          if (abortRef.current) throw new Error('Render cancelled.');
+          const chunk = pcm.slice(offset, Math.min(pcm.length, offset + audioChunkFloats));
+          await desktop.writeRenderChunk(renderId, 'audio', chunk.buffer as ArrayBuffer);
+          setProgress(8 + Math.round(((chunkIndex + 1) / Math.max(1, audioTotalChunks)) * 4));
+        }
+        await desktop.endRenderStream(renderId, 'audio');
+      }
       let renderThumbnail: string | undefined;
       const frameComposition = {
         ...composition,
@@ -233,14 +280,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
         if (abortRef.current) throw new Error('Render cancelled.');
         const time = Math.min(endSec, startSec + frameIndex / exportFps);
-        await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
+        await awaitMediaReadyForFrame(mediaCache, exportClips, time, exportFps);
         if (abortRef.current) throw new Error('Render cancelled.');
 
         renderCompositionFrame({
           canvas,
           composition: frameComposition,
           tracks,
-          clips,
+          clips: exportClips,
           playheadTime: time,
           selectedClipId: null,
           showSafeMargins: false,
@@ -260,18 +307,29 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (frameIndex === 0) {
           try { renderThumbnail = outputCanvas.toDataURL('image/jpeg', 0.88); } catch { /* Thumbnail is optional. */ }
         }
-        // IPC sends a compact transferable payload per frame and waits for the
-        // native pipe write to complete, preventing an unbounded frame queue.
-        const pixelData = pixels.data;
-        const frameBuffer = pixelData.byteOffset === 0 && pixelData.byteLength === pixelData.buffer.byteLength
-          ? pixelData.buffer
-          : pixelData.buffer.slice(pixelData.byteOffset, pixelData.byteOffset + pixelData.byteLength);
-        await desktop.writeRenderChunk(renderId, 'video', frameBuffer as ArrayBuffer);
-
-        if (frameIndex % 2 === 0 || frameIndex === totalFrames - 1) {
-          const percent = 12 + Math.round(((frameIndex + 1) / totalFrames) * 87);
-          setProgress(Math.min(99, percent));
-          setFrameLabel(`Encoding frame ${frameIndex + 1}/${totalFrames} · H.264/AAC`);
+        if (cyclesSelected && cyclesSessionId) {
+          const png = await new Promise<Blob>((resolve, reject) => {
+            outputCanvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Could not encode the timeline frame as PNG.')), 'image/png');
+          });
+          await desktop.writeCyclesTimelineFrame(cyclesSessionId, frameIndex, await png.arrayBuffer());
+          if (frameIndex % 2 === 0 || frameIndex === totalFrames - 1) {
+            const percent = 12 + Math.round(((frameIndex + 1) / totalFrames) * 70);
+            setProgress(Math.min(82, percent));
+            setFrameLabel('Preparing Cycles frame ' + (frameIndex + 1) + '/' + totalFrames);
+          }
+        } else if (renderId) {
+          // Native FFmpeg mode uses a bounded RGBA stream; Cycles mode uploads a
+          // PNG frame sequence so Blender can produce a scene-linear EXR master.
+          const pixelData = pixels.data;
+          const frameBuffer = pixelData.byteOffset === 0 && pixelData.byteLength === pixelData.buffer.byteLength
+            ? pixelData.buffer
+            : pixelData.buffer.slice(pixelData.byteOffset, pixelData.byteOffset + pixelData.byteLength);
+          await desktop.writeRenderChunk(renderId, 'video', frameBuffer as ArrayBuffer);
+          if (frameIndex % 2 === 0 || frameIndex === totalFrames - 1) {
+            const percent = 12 + Math.round(((frameIndex + 1) / totalFrames) * 87);
+            setProgress(Math.min(99, percent));
+            setFrameLabel('Encoding frame ' + (frameIndex + 1) + '/' + totalFrames + ' · H.264/AAC');
+          }
         }
         // Yield periodically so progress and cancel controls stay responsive without
         // throttling every offline frame to the monitor refresh rate.
@@ -280,6 +338,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         }
       }
 
+      if (cyclesSelected && cyclesSessionId) {
+        setProgress(84);
+        setFrameLabel('Rendering Cycles multilayer EXR master...');
+        const result = await desktop.finishCyclesTimelineRender(cyclesSessionId);
+        activeCyclesSessionIdRef.current = null;
+        cyclesSessionId = null;
+        const asset: ProjectAsset = {
+          id: 'render_' + result.id,
+          name: result.name,
+          kind: 'video',
+          src: result.src,
+          duration: result.duration,
+          width: result.width,
+          height: result.height,
+          thumbnail: renderThumbnail,
+        };
+        onRenderAdded?.(asset);
+        setProgress(100);
+        setFrameLabel('Cycles EXR master + H.264/AAC preview saved');
+        setCompletedRender({ id: result.id, name: result.name, size: result.size });
+        setStatus('done');
+        return;
+      }
+
+      if (!renderId) throw new Error('Native render session was lost.');
       await desktop.endRenderStream(renderId, 'video');
       setFrameLabel('Finalizing MP4 container...');
       const result = await desktop.finishNativeRender(renderId);
@@ -287,7 +370,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       renderId = null;
 
       const asset: ProjectAsset = {
-        id: `render_${result.id}`,
+        id: 'render_' + result.id,
         name: result.name,
         kind: 'video',
         src: result.src,
@@ -306,6 +389,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         await desktop.cancelNativeRender(renderId).catch(() => false);
         if (activeRenderIdRef.current === renderId) activeRenderIdRef.current = null;
       }
+      if (cyclesSessionId) {
+        await desktop.cancelCyclesTimelineRender?.(cyclesSessionId).catch(() => false);
+        if (activeCyclesSessionIdRef.current === cyclesSessionId) activeCyclesSessionIdRef.current = null;
+      }
       if (abortRef.current) { setStatus('idle'); return; }
       setErrorMsg(err instanceof Error ? err.message : 'Native FFmpeg render failed.');
       setStatus('error');
@@ -317,6 +404,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     const renderId = activeRenderIdRef.current;
     activeRenderIdRef.current = null;
     if (renderId) void window.kinetixDesktop?.cancelNativeRender(renderId);
+    const cyclesSessionId = activeCyclesSessionIdRef.current;
+    activeCyclesSessionIdRef.current = null;
+    if (cyclesSessionId) void window.kinetixDesktop?.cancelCyclesTimelineRender(cyclesSessionId);
     setStatus('idle');
     onClose();
   };
@@ -353,9 +443,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] text-[#9BA1AD] mb-1">Frame Renderer</label>
-              <div className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-2 text-xs text-white">
-                Canvas 2D / 2.5D Compositor
-              </div>
+              <select
+                aria-label="Frame renderer"
+                disabled={status === 'rendering'}
+                value={renderEngine}
+                onChange={(event) => setRenderEngine(event.target.value as 'native' | 'cycles')}
+                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
+              >
+                <option value="native">Canvas 2D / 2.5D + FFmpeg</option>
+                <option value="cycles">Cycles Hybrid Master · EXR</option>
+              </select>
             </div>
             <div>
               <label
@@ -422,11 +519,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="flex flex-col justify-end">
               <span className="block text-[11px] text-[#9BA1AD] mb-1">Export Quality</span>
               <div className="rounded border border-[#2B303A] bg-[#111215] px-2.5 py-1.5 text-xs text-[#E6E8EC]">
-                Master · H.264 CRF 16 · Slow · AAC 256k
+                {renderEngine === 'cycles' ? '128 Cycles samples · 16-bit multilayer EXR + H.264/AAC' : 'Master · H.264 CRF 16 · Slow · AAC 256k'}
               </div>
             </div>
           </div>
 
+          {renderEngine === 'cycles' && (
+            <div className="rounded border border-[#496848] bg-[#142218] p-2.5 text-[10px] leading-relaxed text-[#DDEED7]">
+              Full timeline composite: Canvas evaluates all visible tracks, transitions, masks and editor effects frame-by-frame; Blender Cycles then renders those frames to a scene-linear EXR master. Effects are baked into the source frames, not translated into native Cycles nodes.
+            </div>
+          )}
           <div className="rounded bg-[#111215] border border-[#262B34] p-3 text-xs text-[#9BA1AD] space-y-1">
             <div className="flex justify-between">
               <span>Output Dimensions</span>
@@ -471,7 +573,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="p-3 rounded bg-[#14B8A6]/10 border border-[#14B8A6]/40 space-y-1.5">
               <div className="flex items-center gap-2 text-xs text-[#5EEAD4]">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Render complete · {outW}×{outH} · H.264/AAC MP4</span>
+                <span>{renderEngine === 'cycles' ? 'Cycles master complete · ' : 'Render complete · '}{outW}×{outH} · H.264/AAC MP4</span>
               </div>
               <div className="text-[11px] text-[#A7F3D0] break-all">{completedRender.name}</div>
               <div className="text-[11px] text-[#9BA1AD]">
@@ -515,7 +617,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               onClick={handleStartRender}
               className="px-4 py-1.5 rounded bg-[#3B82F6] hover:bg-[#2563EB] disabled:opacity-50 text-xs font-semibold text-white"
             >
-              {status === 'rendering' ? 'Rendering...' : 'Start Render'}
+              {status === 'rendering' ? 'Rendering...' : renderEngine === 'cycles' ? 'Render Cycles Master' : 'Start Render'}
             </button>
           </div>
         </div>

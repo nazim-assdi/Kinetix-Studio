@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - feature/unified-effects-auto-keyframes-workspace
+      - feature/pro-mask-toolkit
 
 permissions:
   contents: read
@@ -29,10 +30,21 @@ jobs:
         run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py
       - name: Validate Cinema 4D, OpenVDB and Blender bridge Python syntax
         run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py integrations/openvdb/kinetix_openvdb_bridge.py integrations/blender/kinetix_cycles_render.py integrations/blender/smoke_scene.py
-      - name: Test OpenVDB bridge cache codec
-        run: python integrations/openvdb/kinetix_openvdb_bridge.py --self-test
+      - name: Validate render worker, farm, LOD and interchange Python syntax
+        run: python -m py_compile integrations/blender/kinetix_render_worker.py integrations/blender/kinetix_render_farm.py integrations/blender/kinetix_generate_lods.py integrations/blender/kinetix_interchange_package.py integrations/blender/kinetix_cycles_hardware_qa.py integrations/blender/kinetix_cycles_timeline_render.py
+      - name: Test OpenVDB and new render/interchange helpers
+        run: |
+          python integrations/openvdb/kinetix_openvdb_bridge.py --self-test
+          python integrations/blender/kinetix_render_worker.py --self-test
+          python integrations/blender/kinetix_render_farm.py --self-test
+          python integrations/blender/kinetix_generate_lods.py --self-test
+          python integrations/blender/kinetix_interchange_package.py --self-test
+          python integrations/blender/kinetix_cycles_hardware_qa.py --self-test
+          python integrations/blender/kinetix_cycles_timeline_render.py --self-test
       - name: Run engine tests
         run: npm test
+      - name: Test non-destructive FFmpeg proxy generation
+        run: npm run test:media-proxy
       - name: Type-check
         run: npm run lint
       - name: Build production bundle
@@ -109,4 +121,117 @@ jobs:
           assert manifest['renderedThisRun'] == 0, manifest
           assert manifest['skippedFrames'] == manifest['totalFrames'], manifest
           print('Cycles resume test passed: both validated frames were reused.')
+          PY
+
+      - name: Generate and verify GLB geometry LOD levels in Blender
+        run: |
+          blender --background --factory-startup --python integrations/blender/kinetix_generate_lods.py -- --input /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb --output /tmp/kinetix-cycles-smoke/lods --ratios 0.5,0.25,0.125
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root = Path('/tmp/kinetix-cycles-smoke')
+          source = root / 'output' / 'Kinetix-Scene.glb'
+          lod_root = root / 'lods'
+          manifest = json.loads((lod_root / 'Kinetix-LOD-Manifest.json').read_text())
+          digest = hashlib.sha256(source.read_bytes()).hexdigest()
+          assert manifest['sourceSha256'] == digest, manifest
+          assert len(manifest['levels']) == 4, manifest
+          assert manifest['levels'][0]['sourcePreservedByteForByte'] is True, manifest['levels'][0]
+          assert (lod_root / 'LOD0.glb').read_bytes() == source.read_bytes()
+          for level in manifest['levels']:
+              target = lod_root / level['file']
+              assert target.is_file() and target.stat().st_size > 20, target
+              assert hashlib.sha256(target.read_bytes()).hexdigest() == level['sha256'], level
+          assert hashlib.sha256(source.read_bytes()).hexdigest() == digest, 'LOD generation modified the source GLB'
+          print('Blender GLB LOD round-trip/export test passed:', len(manifest['levels']), 'levels')
+          PY
+      - name: Run authenticated Cycles worker and render-farm end-to-end test
+        run: |
+          TOKEN="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export KINETIX_WORKER_TOKEN="$TOKEN"
+          python integrations/blender/kinetix_render_worker.py --blender "$(command -v blender)" --host 127.0.0.1 --port 8765 --token "$TOKEN" --workspace /tmp/kinetix-cycles-smoke/worker > /tmp/kinetix-cycles-smoke/worker.log 2>&1 &
+          WORKER_PID=$!
+          trap 'kill "$WORKER_PID" 2>/dev/null || true' EXIT
+          READY=0
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent --show-error -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8765/health >/dev/null 2>&1; then
+              READY=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            cat /tmp/kinetix-cycles-smoke/worker.log
+            exit 1
+          fi
+          python integrations/blender/kinetix_render_farm.py render \
+            --scene /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb \
+            --output /tmp/kinetix-cycles-smoke/farm-output \
+            --worker http://127.0.0.1:8765 \
+            --token "$TOKEN" --frame-start 1 --frame-end 3 --chunk-size 3 \
+            --width 64 --height 64 --samples 32 --fps 30 --timeout 600
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('/tmp/kinetix-cycles-smoke/farm-output')
+          manifest = json.loads((root / 'Kinetix-Cycles-Farm-Manifest.json').read_text())
+          assert manifest['complete'] is True, manifest
+          assert manifest['totalFrames'] == 3, manifest
+          assert manifest['completedFrames'] == [1, 2, 3], manifest
+          assert len(manifest['chunks']) == 1, manifest
+          for frame in range(1, 4):
+              frame_file = root / f'frame_{frame:06d}.exr'
+              assert frame_file.read_bytes()[:4] == bytes((0x76, 0x2f, 0x31, 0x01)), frame_file
+          print('Authenticated LAN Cycles render-farm integration test passed.')
+          PY
+          python - <<'PY'
+          import json, os, uuid
+          import urllib.error, urllib.request
+          token = os.environ.get('KINETIX_WORKER_TOKEN', '')
+          def call(path, method='GET', payload=None):
+              data = json.dumps(payload).encode() if payload is not None else None
+              req = urllib.request.Request(
+                  'http://127.0.0.1:8765' + path, data=data, method=method,
+                  headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
+              )
+              with urllib.request.urlopen(req, timeout=10) as response:
+                  return json.loads(response.read().decode())
+          job_id = str(uuid.uuid4())
+          payload = {
+              'jobId': job_id, 'sceneSha256': 'a' * 64,
+              'frameStart': 1, 'frameEnd': 1,
+              'settings': {'width': 64, 'height': 64, 'samples': 32, 'fps': 30},
+          }
+          created = call('/v1/jobs', 'POST', payload)
+          assert created['status'] == 'awaiting-upload', created
+          deleted = call('/v1/jobs/' + job_id, 'DELETE')
+          assert deleted['status'] == 'deleted', deleted
+          try:
+              call('/v1/jobs/' + job_id)
+          except urllib.error.HTTPError as error:
+              assert error.code == 404, error.code
+          else:
+              raise AssertionError('Deleted worker job remained accessible.')
+          print('Authenticated worker cancellation and job-directory cleanup test passed.')
+          PY
+      - name: Render full Kinetix timeline composite through Cycles
+        run: |
+          blender --background --factory-startup --python integrations/blender/kinetix_cycles_timeline_render.py -- --input-dir /tmp/kinetix-cycles-smoke/output/Preview-PNG --output-dir /tmp/kinetix-cycles-smoke/timeline-cycles --settings '{"width":64,"height":64,"fps":30,"samples":16,"frameCount":3}'
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('/tmp/kinetix-cycles-smoke/timeline-cycles')
+          manifest = json.loads((root / 'Kinetix-Cycles-Timeline-Manifest.json').read_text())
+          assert manifest['complete'] is True, manifest
+          assert manifest['previewComplete'] is True, manifest
+          assert manifest['totalFrames'] == 3, manifest
+          assert manifest['timelineBridge'].startswith('Kinetix Canvas 2D/2.5D'), manifest
+          assert manifest['effectsExecutedIn'].startswith('Kinetix native Canvas'), manifest
+          assert manifest['effectsTranslatedToCyclesNodes'] is False, manifest
+          for frame in range(1, 4):
+              exr = root / ('frame_%06d.exr' % frame)
+              png = root / 'Preview-PNG' / ('frame_%06d.png' % frame)
+              assert exr.read_bytes()[:4] == bytes((0x76, 0x2f, 0x31, 0x01)), exr
+              assert png.read_bytes()[:8] == bytes((0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)), png
+          print('Full Kinetix timeline-to-Cycles EXR/preview integration test passed.')
           PY

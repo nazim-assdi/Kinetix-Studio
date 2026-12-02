@@ -96,6 +96,7 @@ interface ProjectBinPanelProps {
   onRemoveAsset: (assetId: string) => void;
   onUpdateSelectedTextProps: (patch: Partial<TextLayerProps>) => void;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
+  onAddGeneratedAsset?: (asset: ProjectAsset) => void;
   onApplyEffectToSelected: (effectType: EffectType) => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
@@ -160,6 +161,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onRemoveAsset,
   onUpdateSelectedTextProps,
   onAddAssetToTimeline,
+  onAddGeneratedAsset,
   onApplyEffectToSelected,
   onToggleEffect,
   onRemoveEffect,
@@ -225,6 +227,12 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     'Arial', 'Calibri', 'Cambria', 'Consolas', 'Georgia', 'Segoe UI', 'Times New Roman', 'Verdana',
   ]);
   const [confirmRemoveAssetId, setConfirmRemoveAssetId] = useState<string | null>(null);
+  const [proxyBusyAssetId, setProxyBusyAssetId] = useState<string | null>(null);
+  const [proxyError, setProxyError] = useState<string | null>(null);
+  const [autoProxyOnImport, setAutoProxyOnImport] = useState(false);
+  const autoProxySeenIdsRef = useRef<Set<string>>(new Set(assets.map((asset) => asset.id)));
+  const autoProxyToggleRef = useRef(false);
+  const autoProxyQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     let cancelled = false;
@@ -452,6 +460,75 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     onAddAssetToTimeline(asset);
   };
 
+  const handleGenerateProxy = async (asset: ProjectAsset) => {
+    if (asset.kind !== 'video' || !asset.src) return;
+    const desktop = window.kinetixDesktop;
+    if (!desktop?.generateMediaProxy) {
+      setProxyError('Media proxy generation is available in the installed Kinetix desktop build.');
+      return;
+    }
+    setProxyBusyAssetId(asset.id);
+    setProxyError(null);
+    try {
+      const response = await fetch(asset.src);
+      if (!response.ok) throw new Error('Could not read source video (' + response.status + ').');
+      const source = await response.blob();
+      const result = await desktop.generateMediaProxy({
+        bytes: await source.arrayBuffer(),
+        fileName: asset.name,
+        duration: asset.duration,
+        width: 960,
+        height: 540,
+        crf: 28,
+      });
+      onAddGeneratedAsset?.({
+        id: 'proxy_' + result.id,
+        name: asset.name.replace(/\.[^.]+$/, '') + ' · 540p Proxy',
+        kind: 'video',
+        src: result.src,
+        duration: result.duration,
+        width: result.width,
+        height: result.height,
+        thumbnail: asset.thumbnail,
+        proxyForAssetId: asset.id,
+        sourceProvider: 'Kinetix Proxy',
+        sourceLicense: 'Derived editing copy · original asset preserved',
+        sourceCreator: 'Kinetix Editor',
+        attributionRequired: false,
+      });
+    } catch (error) {
+      setProxyError(error instanceof Error ? error.message : 'Media proxy generation failed.');
+    } finally {
+      setProxyBusyAssetId(null);
+    }
+  };
+
+  const enqueueProxyGeneration = (asset: ProjectAsset) => {
+    autoProxyQueueRef.current = autoProxyQueueRef.current
+      .then(() => handleGenerateProxy(asset))
+      .catch((error) => {
+        setProxyError(error instanceof Error ? error.message : 'Media proxy queue failed.');
+      });
+    return autoProxyQueueRef.current;
+  };
+
+  useEffect(() => {
+    // Toggling the preference only affects future imports; loaded project assets are
+    // never unexpectedly reprocessed when a project opens or the setting changes.
+    if (autoProxyToggleRef.current !== autoProxyOnImport) {
+      autoProxyToggleRef.current = autoProxyOnImport;
+      assets.forEach((asset) => autoProxySeenIdsRef.current.add(asset.id));
+      return;
+    }
+    for (const asset of assets) {
+      if (autoProxySeenIdsRef.current.has(asset.id)) continue;
+      autoProxySeenIdsRef.current.add(asset.id);
+      if (!autoProxyOnImport || asset.kind !== 'video' || !asset.src ||
+          !asset.src.startsWith('blob:') || asset.proxyForAssetId || asset.proxySrc) continue;
+      void enqueueProxyGeneration(asset);
+    }
+  }, [assets, autoProxyOnImport]);
+
   const saveAiApiKey = async () => {
     const key = aiApiKey.trim();
     if (!key) return;
@@ -661,6 +738,16 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <Upload className="w-3.5 h-3.5 text-[#3B82F6]" />
                 <span>Import Media / PSD / AI / SVG</span>
               </button>
+              <label className="flex cursor-pointer items-center gap-2 rounded border border-[#283846] bg-[#111A22] px-2.5 py-2 text-[10px] text-[#AFC3D4]">
+                <input
+                  type="checkbox"
+                  checked={autoProxyOnImport}
+                  onChange={(event) => setAutoProxyOnImport(event.target.checked)}
+                  className="accent-[#62B79E]"
+                />
+                <span className="flex-1">Auto Proxy on Import · 540p</span>
+                <span className="text-[9px] text-[#718B9D]">{autoProxyOnImport ? 'Enabled for new videos' : 'Manual'}</span>
+              </label>
             </>
           )}
 
@@ -750,6 +837,14 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
       {/* Content Area */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0">
+        {activeTab === 'bin' && proxyError && (
+          <div role="alert" className="rounded border border-[#7B3F43] bg-[#2B1B20] px-2.5 py-2 text-[10px] text-[#F6C1C7]">
+            <div className="flex items-start justify-between gap-2">
+              <span>{proxyError}</span>
+              <button type="button" onClick={() => setProxyError(null)} aria-label="Dismiss proxy error" className="shrink-0 text-[#F6C1C7]"><X className="h-3 w-3" /></button>
+            </div>
+          </div>
+        )}
         {activeTab === 'bin' &&
           (filteredAssets.length === 0 ? (
             <p className="text-xs text-[#6E7685] text-center py-6">
@@ -783,6 +878,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     <div className="text-[10px] text-[#8D95A5] font-mono-tabular">
                       {asset.kind} · {asset.duration.toFixed(1)}s
                     </div>
+                    {asset.proxySrc && (
+                      <div className="mt-0.5 text-[9px] text-[#7DD3B0]">Proxy linked for editing · original used for master export</div>
+                    )}
                     {asset.sourceLicense && (
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[9px] leading-relaxed">
                         <span className="text-[#8DDAC6]">{asset.sourceLicense}</span>
@@ -796,6 +894,18 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     )}
                   </div>
 
+                  {asset.kind === 'video' && !asset.proxyForAssetId && (
+                    <button
+                      type="button"
+                      onClick={() => void enqueueProxyGeneration(asset)}
+                      disabled={proxyBusyAssetId !== null}
+                      title="Create a 960×540 H.264 editing proxy. The source video remains unchanged."
+                      aria-label={proxyBusyAssetId === asset.id ? 'Generating media proxy' : 'Generate media proxy'}
+                      className="p-1.5 rounded-md border border-[#355B53] bg-[#172C28] hover:bg-[#1E463E] text-[#8DE0CA] disabled:opacity-50 transition-colors shrink-0"
+                    >
+                      {proxyBusyAssetId === asset.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onAddAssetToTimeline(asset)}

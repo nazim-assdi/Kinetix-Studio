@@ -9,6 +9,7 @@ import json
 import math
 import hashlib
 import os
+import re
 import sys
 import traceback
 
@@ -732,6 +733,15 @@ def main():
     except Exception:
         view_exposure, view_gamma, view_look = 0.0, 1.0, "default"
 
+    output_root = os.path.abspath(output_directory)
+    input_absolute = os.path.abspath(input_path)
+    source_asset = None
+    try:
+        if os.path.commonpath((output_root, input_absolute)) == output_root:
+            source_asset = os.path.relpath(input_absolute, output_root).replace(os.sep, "/")
+    except ValueError:
+        source_asset = None
+
     job_payload = {
         "sourceSha256": digest.hexdigest(),
         "sourceAsset": source_asset,
@@ -762,14 +772,6 @@ def main():
         "blenderVersion": bpy.app.version_string,
     }
     job_hash = hashlib.sha256(json.dumps(job_payload, sort_keys=True).encode("utf-8")).hexdigest()
-    output_root = os.path.abspath(output_directory)
-    input_absolute = os.path.abspath(input_path)
-    source_asset = None
-    try:
-        if os.path.commonpath((output_root, input_absolute)) == output_root:
-            source_asset = os.path.relpath(input_absolute, output_root).replace(os.sep, "/")
-    except ValueError:
-        source_asset = None
     manifest_path = os.path.join(output_directory, "Kinetix-Cycles-Manifest.json")
     previous = {}
     try:
@@ -800,6 +802,9 @@ def main():
         "version": 2,
         "jobHash": job_hash,
         "renderer": "Blender Cycles path tracer",
+        "sourceSha256": digest.hexdigest(),
+        "sourceAsset": source_asset,
+        "assetPackaging": "Embedded GLB scene assets" if source_asset else "External GLB input",
         "blenderVersion": bpy.app.version_string,
         "renderDevice": selected_device,
         "detectedDevice": device_name,

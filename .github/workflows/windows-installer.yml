@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - feature/unified-effects-auto-keyframes-workspace
+      - feature/pro-mask-toolkit
   workflow_dispatch:
 
 permissions:
@@ -52,6 +53,9 @@ jobs:
 
       - name: Verify FFmpeg H.264/AAC pipe renderer
         run: npm run test:ffmpeg
+
+      - name: Test non-destructive FFmpeg proxy generation
+        run: npm run test:media-proxy
 
       - name: Type-check
         run: npm run lint

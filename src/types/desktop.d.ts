@@ -37,6 +37,50 @@ declare global {
           diagnostics?: string;
         }>;
 
+      generateMediaProxy: (request: {
+        bytes: ArrayBuffer | Uint8Array; fileName: string; duration: number;
+        width?: number; height?: number; crf?: number;
+      }) => Promise<{
+        id: string; name: string; src: string; width: number; height: number; duration: number;
+        size: number; sourceName: string; proxyPath: string;
+      }>;
+      generateGlbLods: (glb: ArrayBuffer | Uint8Array, ratios?: number[], options?: {
+        automatic?: boolean; assetName?: string;
+      }) => Promise<{
+        outputDirectory: string; manifestPath: string; sourceSha256: string; blenderVersion: string;
+        levels: Array<{ level: number; file: string; ratio: number; triangles?: number; sourceTriangles?: number; sha256: string; bytes: number }>;
+      } | null>;
+      startCyclesTimelineRender: (request: {
+        width: number; height: number; fps: number; duration: number; frameCount: number; samples?: number; projectName: string;
+      }) => Promise<{ sessionId: string; totalFrames: number; sequenceDirectory: string } | null>;
+      writeCyclesTimelineFrame: (sessionId: string, frameIndex: number, png: ArrayBuffer | Uint8Array) =>
+        Promise<{ frameIndex: number; completedFrames: number; percent: number }>;
+      writeCyclesTimelineAudio: (sessionId: string, bytes: ArrayBuffer | Uint8Array) => Promise<{ bytesWritten: number }>;
+      finishCyclesTimelineRender: (sessionId: string) => Promise<{
+        id: string; name: string; src: string; width: number; height: number; fps: number; duration: number;
+        size: number; sequenceDirectory: string; manifestPath: string; manifestSize: number;
+        renderDevice: string; blenderVersion: string; renderedFrames: number;
+      }>;
+      cancelCyclesTimelineRender: (sessionId: string) => Promise<boolean>;
+      onCyclesTimelineProgress: (handler: (progress: {
+        sessionId: string; stage: string; frame?: number; totalFrames?: number; completedFrames?: number; percent?: number;
+      }) => void) => (() => void);
+      renderCyclesFarm: (request: {
+        renderId: string; glb: ArrayBuffer | Uint8Array; workers: string[]; token: string;
+        width: number; height: number; samples: number; fps: number;
+        frameStart: number; frameEnd: number; chunkSize?: number;
+      }) => Promise<{
+        renderId: string; fileName: string; sequenceDirectory: string; manifestPath: string; size: number;
+        renderDevice: string; blenderVersion: string; workerCount: number;
+        frameStart: number; frameEnd: number; totalFrames: number;
+        previewAsset: { id: string; name: string; kind: 'video'; src: string; duration: number; width: number; height: number };
+      } | null>;
+      cancelCyclesFarmRender: (renderId: string) => Promise<boolean>;
+      onCyclesFarmProgress: (handler: (progress: {
+        renderId: string; stage: string; worker?: string; status?: string;
+        frameStart?: number; frameEnd?: number; percent?: number; completedFrames?: number;
+        totalFrames?: number; message?: string; outputDirectory?: string;
+      }) => void) => (() => void);
       renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
         width?: number; height?: number; samples?: number; fps?: number;
         frameStart?: number; frameEnd?: number;
