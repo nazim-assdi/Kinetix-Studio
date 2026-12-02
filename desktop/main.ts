@@ -1389,7 +1389,7 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
     };
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
-    sendProgress({ stage: 'error', message, outputDirectory });
+    // Renderer errors are returned to the invoking UI; frame progress remains in the manifest.
     if (/timed out|killed|ETIMEDOUT/i.test(message)) {
       throw new Error('Cycles render exceeded the two-hour safety limit. Completed frames remain on disk; rerun with the same sequence name to resume.');
     }
