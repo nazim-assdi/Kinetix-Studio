@@ -34,12 +34,14 @@ interface OfxPluginsPanelProps {
     height: number;
     rgba: ArrayBuffer;
   }) => void | Promise<void>;
+  onAddToTimeline: (clipId: string, plugin: { identifier: string; label: string }) => void;
 }
 
 export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
   selectedClip,
   sourceUrl,
   onApplyToClip,
+  onAddToTimeline,
 }) => {
   const [loading, setLoading] = useState(false);
   const [plugins, setPlugins] = useState<OfxPlugin[]>([]);
@@ -294,6 +296,20 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
               <div className="mt-3 grid grid-cols-1 gap-1.5">
                 <button
                   type="button"
+                  onClick={() => {
+                    if (!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind)) return;
+                    onAddToTimeline(selectedClip.id, {
+                      identifier: plugin.identifier,
+                      label: plugin.label || plugin.identifier,
+                    });
+                  }}
+                  disabled={!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind) || !supportsFilterContext(plugin.contexts)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded border border-[#5B6486] bg-[#242B43] px-3 py-2 text-[10px] font-semibold text-[#D7DFFF] hover:bg-[#303A5D] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Add live timeline effect
+                </button>
+                <button
+                  type="button"
                   onClick={() => void renderTestFrame(plugin.identifier)}
                   disabled={Boolean(renderingId) || !supportsFilterContext(plugin.contexts)}
                   className="w-full rounded border border-[#52729B] bg-[#243B58] px-3 py-2 text-[10px] font-semibold text-[#D9E8FF] hover:bg-[#2B4C73] disabled:cursor-not-allowed disabled:opacity-45"
@@ -327,7 +343,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
       )}
 
       <p className="mt-auto text-[9px] leading-4 text-[#77869A]">
-        This host renders Filter-context RGBA8 frames for test patterns and selected still images. Results can be baked to a new PNG clip. Persistent editable timeline effects, dynamic OFX parameter controls, direct video playback/export, float/half formats and GPU suites are not implemented. After Effects .aex binaries are not OpenFX plug-ins.
+        Scanned Filter-context plug-ins can be attached as editable timeline effects and evaluated per preview/export frame through the isolated native helper. The first bridge supports RGBA8 plus scalar double, integer, boolean and choice values forwarded from the effect parameter map; native GPU/temporal suites, spatial/RGB/RGBA parameter editing and vendor-specific custom UI remain unsupported. After Effects .aex binaries are not OpenFX plug-ins.
       </p>
     </div>
   );
