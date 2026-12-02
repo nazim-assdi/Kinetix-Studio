@@ -214,6 +214,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [pxPerSecond, setPxPerSecond] = useState(72);
   const [verticalZoom, setVerticalZoom] = useState(100);
   const [gainPenMode, setGainPenMode] = useState(false);
+  const [showTransitionParameters, setShowTransitionParameters] = useState(false);
   const [showKeyframeDopeSheet, setShowKeyframeDopeSheet] = useState(false);
   const [expandedKeyframeTracks, setExpandedKeyframeTracks] = useState<string[]>([]);
   const [selectedKf, setSelectedKf] = useState<{
@@ -758,7 +759,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 <span>Add Transition</span>
               </button>
               {selectedTransition && selectedTransitionPair && (
-                <div className="flex items-center gap-1 rounded border border-[#57416F] bg-[#211B2C] px-2 py-1">
+                <div className="relative flex items-center gap-1 rounded border border-[#57416F] bg-[#211B2C] px-2 py-1">
                   <span className="max-w-[100px] truncate text-[9px] font-semibold text-[#D9C9F0]" title={selectedTransition.name}>
                     {selectedTransition.style === 'ofx' ? 'OFX · ' : ''}{selectedTransition.name}
                   </span>
@@ -778,6 +779,61 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   <span className="w-8 text-right font-mono text-[9px] text-[#C9B9E1]">
                     {selectedTransition.duration.toFixed(2)}s
                   </span>
+                  {selectedTransition.style === 'ofx' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTransitionParameters((current) => !current)}
+                      aria-expanded={showTransitionParameters}
+                      className="rounded border border-[#57416F] px-1.5 py-1 text-[9px] text-[#D9C9F0] hover:bg-[#42304F]"
+                      title="Edit native OpenFX transition parameters"
+                    >
+                      Parameters
+                    </button>
+                  )}
+                  {selectedTransition.style === 'ofx' && showTransitionParameters && (
+                    <div className="absolute left-0 top-full z-40 mt-1 max-h-64 w-64 overflow-y-auto rounded border border-[#57416F] bg-[#171421] p-2 shadow-xl">
+                      <div className="mb-2 text-[9px] font-semibold uppercase tracking-wide text-[#BFA8D9]">
+                        OpenFX transition parameters
+                      </div>
+                      {Object.entries(selectedTransition.ofxParameters ?? {}).map(([name, value]) => (
+                        <label key={name} className="mb-2 flex items-center justify-between gap-3 text-[10px] text-[#D7CBE6]">
+                          <span className="min-w-0 flex-1 truncate" title={name}>{name}</span>
+                          {typeof value === 'boolean' ? (
+                            <input
+                              type="checkbox"
+                              checked={value}
+                              onChange={(event) => onUpdateTransition?.(selectedTransitionPair.incoming.id, {
+                                ofxParameters: {
+                                  ...(selectedTransition.ofxParameters ?? {}),
+                                  [name]: event.target.checked,
+                                },
+                              })}
+                            />
+                          ) : (
+                            <input
+                              type="number"
+                              step="0.01"
+                              value={value}
+                              onChange={(event) => {
+                                const nextValue = event.target.valueAsNumber;
+                                if (!Number.isFinite(nextValue)) return;
+                                onUpdateTransition?.(selectedTransitionPair.incoming.id, {
+                                  ofxParameters: {
+                                    ...(selectedTransition.ofxParameters ?? {}),
+                                    [name]: nextValue,
+                                  },
+                                });
+                              }}
+                              className="w-20 rounded border border-[#3F3A4E] bg-[#252033] px-1.5 py-1 text-right font-mono text-[10px] text-white"
+                            />
+                          )}
+                        </label>
+                      ))}
+                      {!Object.keys(selectedTransition.ofxParameters ?? {}).length && (
+                        <div className="text-[9px] text-[#8F879F]">This transition has no additional scalar parameters.</div>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => onRemoveTransition?.(selectedTransitionPair.incoming.id)}
