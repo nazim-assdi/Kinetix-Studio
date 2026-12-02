@@ -1,6 +1,6 @@
 # Kinetix Native OpenFX Host
 
-Status: **Native Filter and Transition contexts are connected to the editable video timeline. The host supports timestamped source frames with temporal interpolation, persistent plug-in instances per render session, and RGBA8/RGBA16F/RGBA32F processing when the selected plug-in context advertises that depth. The current Electron compositor/export output remains RGBA8. Native GPU suites remain disabled.**
+Status: **Native Filter and Transition contexts are connected to the editable video timeline. The host supports timestamped source frames with temporal interpolation, persistent plug-in instances per render session, RGBA8/RGBA16F/RGBA32F plug-in processing and the OpenFX OpenGL render suite through WGL/EGL/CGL context backends. The Linux CI GPU fixture successfully renders and verifies pixels through Mesa llvmpipe (software OpenGL); Windows CI verifies safe CPU fallback when the runner has no usable WGL/FBO context. Physical-GPU acceleration has not yet been verified on the user's PC. The current Electron compositor/export output remains RGBA8.**
 
 ## Build and SDK
 
@@ -8,7 +8,7 @@ Status: **Native Filter and Transition contexts are connected to the editable vi
 - The helper runs out-of-process. Electron sends newline-delimited JSON over stdin and reads replies from stdout; diagnostics use stderr.
 - Electron keeps a serialized native render worker alive across frames. The native helper retains the selected OpenFX Host, SDK cache, context descriptor and effect instance while plug-in id, context, search paths, frame dimensions, frame rate, pixel aspect and pixel format remain unchanged.
 - A session is recreated when one of those render-session properties changes. The instance is destroyed and the SDK cache is cleared in a controlled order when replacing a session or shutting down the helper.
-- CI builds the native helper on Windows and Linux and runs the native smoke suite on both platforms.
+- CI builds the native helper on Windows, Linux and macOS. The smoke suite exercises OpenGL rendering when a valid context is exposed and verifies CPU fallback otherwise.
 
 ## Editable timeline transition integration
 
@@ -21,6 +21,16 @@ Status: **Native Filter and Transition contexts are connected to the editable vi
 
 Built-in Cross Dissolve, Dip, Wipe, Push and Zoom transitions continue to use the existing timeline renderer. Native OpenFX is an additional editable transition style.
 
+## Native OpenFX OpenGL rendering
+
+- CMake enables the pinned OpenFX HostSupport OpenGL render suite (`OFX_SUPPORTS_OPENGLRENDER`) and links the platform OpenGL libraries.
+- The helper owns one process-lifetime off-screen OpenGL context: hidden-window WGL on Windows, surfaceless EGL/Pbuffer on Linux, and a legacy CGL context on macOS. It advertises GPU rendering only when context creation and the required framebuffer API both succeed.
+- The host handles `kOfxActionOpenGLContextAttached` and `kOfxActionOpenGLContextDetached` around persistent plug-in instance lifetime. Rendering is serialized on the native helper's render thread; the context is made current for each GPU frame and released with scoped cleanup.
+- `MyClipInstance::loadTexture` bridges the OpenFX `clipLoadTexture` suite. Input frames are uploaded to OpenGL textures; the output clip gets a host-owned texture attached to an FBO. The host supplies `OpenGLEnabled`, output texture index and target on the render action, then reads the output FBO back for the current Electron frame transport.
+- `clipFreeTexture` releases input texture storage. Output texture/FBO storage is retained by the clip instance and reused between texture requests, then freed when the native session is destroyed. OpenFX resource flush is routed to `glFinish`.
+- Plug-ins advertising OpenGL support as optional (`true`) fall back to the CPU render action if the context cannot be created, GL rendering fails, or GPU readback fails. Plug-ins marking OpenGL as required (`needed`) fail clearly instead of silently producing a CPU frame.
+- The handshake reports the GL vendor, renderer, version, OpenGL suite availability and whether the renderer appears hardware accelerated. A successful OpenGL render on llvmpipe verifies the API path but is software-rendered, not proof of physical GPU acceleration.
+- The CI GPU fixture uses the actual `OfxImageEffectOpenGLRenderSuiteV1`, requests source/output textures, draws a texture copy into the host FBO and checks the returned RGBA pixels against the input. This tests the host/plug-in texture contract rather than only context creation.
 ## Temporal inputs
 
 - A connected clip can supply a bounded set of timestamped RGBA8 frames. The editor supplies neighbouring video samples around the requested playhead time.
@@ -46,7 +56,8 @@ Built-in Cross Dissolve, Dip, Wipe, Push and Zoom transitions continue to use th
 
 The native smoke suite builds:
 - the OpenFX Invert Filter example, checked against exact RGBA8 output pixels;
-- a Transition fixture with `SourceFrom`, `SourceTo` and the required `Transition` progress parameter.
+- a Transition fixture with `SourceFrom`, `SourceTo` and the required `Transition` progress parameter;
+- a GPU Filter fixture that uses the OpenFX OpenGL render suite to copy an input texture into the host output texture and verifies the returned bytes exactly (or exercises CPU fallback when the host cannot create a supported GL context).
 
 The Transition fixture checks context discovery and parameter schema, interpolates two timestamped source frames at a half-frame time, renders a 0.25 blend, reuses the same plug-in instance for a later 0.75 blend, and verifies exact output values in RGBA8 plus numeric/tolerance output checks for RGBA16F and RGBA32F.
 
@@ -54,7 +65,7 @@ CI results are authoritative. The helper builds in Windows and Linux CI; a local
 
 ## Current limits
 
-- **GPU suites are not enabled.** OpenGL rendering support remains disabled in CMake. A real WGL/EGL/CGL context, context ownership/lifetime bridge, and cross-platform OpenFX GPU suite implementation are not present. The host reports `gpuRender:false`; it does not claim GPU rendering.
+- The OpenFX OpenGL render suite is implemented through WGL/EGL/CGL and exercised by the GPU fixture. Runtime GPU availability depends on the local driver and framebuffer support. CI's Linux path passed using Mesa llvmpipe (software rendering); Windows CI had no usable WGL/FBO context and verified CPU fallback. The user's physical GPU and macOS CGL runtime still require machine-level validation. This is OpenGL suite support only, not a CUDA/Metal suite or a complete GPU timeline renderer.
 - Tiles, multi-resolution images, multi-threaded rendering, vendor extension suites and custom UI/interact suites are not implemented.
 - RGBA16F/RGBA32F are supported within the native plug-in processing path, but source decoding, timeline interpolation, preview canvas and final output remain RGBA8.
 - Persistent plug-in instances exist within one native worker session. They are not serialized with the project and are recreated when the session key changes or the helper shuts down.
