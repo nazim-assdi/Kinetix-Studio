@@ -16,6 +16,7 @@
     "dist:win": "npm run build:ofx && npm run test:ofx && npm run prepare:bundle-qa-media && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-windows-icon.ps1 && npm run build && npm run desktop:build && electron-builder --win nsis --x64 --publish never",
     "test:ffmpeg": "node scripts/smoke-test-ffmpeg-pipes.mjs",
     "test:visual-qa": "tsx --test src/engine/effectVisualQA.test.ts",
+    "test:webgpu": "node scripts/smoke-test-webgpu.mjs",
     "prepare:bundle-qa-media": "node scripts/prepare-bundled-qa-media.mjs",
     "build:ofx": "cmake -S native/ofx-host -B native/ofx-host/build -A x64 -DCMAKE_BUILD_TYPE=Release && cmake --build native/ofx-host/build --config Release",
     "test:ofx": "node scripts/smoke-test-ofx-host.mjs native/ofx-host/build/bin/kinetix-ofx-host.exe"
