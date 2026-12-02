@@ -38,7 +38,7 @@ namespace MyHost {
     return {0, 0, gRenderFrameContext.width, gRenderFrameContext.height};
   }
 
-  MyImage::MyImage(MyClipInstance &clip, OfxTime time, int view)
+  MyImage::MyImage(MyClipInstance &clip, OfxTime time, const std::vector<std::uint8_t>* rgbaTopDown, int view)
     : OFX::Host::ImageEffect::Image(clip), _data(nullptr)
   {
     std::cerr << "[OFX render] Building " << (clip.isOutputClip() ? "output" : "input") << " image\\n";
@@ -47,19 +47,19 @@ namespace MyHost {
     if (width < 1 || height < 1) throw std::runtime_error("Invalid OFX render dimensions.");
     _data = new OfxRGBAColourB[static_cast<std::size_t>(width) * static_cast<std::size_t>(height)];
     std::memset(_data, 0, static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sizeof(OfxRGBAColourB));
-    if (!clip.isOutputClip()) {
+    if (!clip.isOutputClip() && rgbaTopDown) {
       const std::size_t expected = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
-      if (gRenderFrameContext.inputRgbaTopDown.size() != expected) {
+      if (rgbaTopDown->size() != expected) {
         delete[] _data;
         _data = nullptr;
-        throw std::runtime_error("The input RGBA8 frame size does not match the requested dimensions.");
+        throw std::runtime_error("The connected input RGBA8 frame size does not match the requested dimensions.");
       }
       auto* bytes = reinterpret_cast<std::uint8_t*>(_data);
       const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
       for (int y = 0; y < height; ++y) {
         const auto sourceOffset = static_cast<std::size_t>(height - 1 - y) * rowBytes;
         const auto destinationOffset = static_cast<std::size_t>(y) * rowBytes;
-        std::memcpy(bytes + destinationOffset, gRenderFrameContext.inputRgbaTopDown.data() + sourceOffset, rowBytes);
+        std::memcpy(bytes + destinationOffset, rgbaTopDown->data() + sourceOffset, rowBytes);
       }
     }
 
@@ -108,15 +108,17 @@ namespace MyHost {
   /// Get the Raw Unmapped Pixel Depth from the host. We are always 8 bits in our example
   const std::string &MyClipInstance::getUnmappedBitDepth() const
   {
-    static const std::string v(kOfxBitDepthByte);
-    return v;
+    static const std::string byteDepth(kOfxBitDepthByte);
+    static const std::string noDepth(kOfxBitDepthNone);
+    return getConnected() ? byteDepth : noDepth;
   }
     
   /// Get the Raw Unmapped Components from the host. In our example we are always RGBA
   const std::string &MyClipInstance::getUnmappedComponents() const
   {
-    static const std::string v(kOfxImageComponentRGBA);
-    return v;
+    static const std::string rgba(kOfxImageComponentRGBA);
+    static const std::string none(kOfxImageComponentNone);
+    return getConnected() ? rgba : none;
   }
 
   // PreMultiplication -
@@ -151,9 +153,13 @@ namespace MyHost {
   //  The frame range over which a clip has images.
   void MyClipInstance::getFrameRange(double &startFrame, double &endFrame) const
   {
-    // pretend we have a second's worth of PAL SD
-    startFrame = 0;
-    endFrame = 1.0;
+    const auto found = gRenderFrameContext.clipInputs.find(_name);
+    if (found == gRenderFrameContext.clipInputs.end() || found->second.empty()) {
+      startFrame = endFrame = 0.0;
+      return;
+    }
+    startFrame = found->second.front().timeSeconds;
+    endFrame = found->second.back().timeSeconds + (1.0 / gRenderFrameContext.fps);
   }
 
   /// Field Order - Which spatial field occurs temporally first in a frame.
@@ -173,7 +179,7 @@ namespace MyHost {
   //  Says whether the clip is actually connected at the moment.
   bool MyClipInstance::getConnected() const
   {
-    return true;
+    return isOutputClip() || gRenderFrameContext.hasConnectedInput(_name);
   }
   
   // Unmapped Frame Rate -
@@ -191,9 +197,7 @@ namespace MyHost {
   // this is applicable only to hosts and plugins that allow a plugin to change frame rates
   void MyClipInstance::getUnmappedFrameRange(double &unmappedStartFrame, double &unmappedEndFrame) const
   {
-    // pretend we have a second's worth of PAL SD
-    unmappedStartFrame = 0;
-    unmappedEndFrame = 1.0;
+    getFrameRange(unmappedStartFrame, unmappedEndFrame);
   }
 
   // Continuous Samples -
@@ -242,14 +246,10 @@ namespace MyHost {
       return _outputImage;
     }
     else {
-      // Fetch on demand for the input clip.
-      // It does get deleted after the plugin is done with it as we
-      // have not incremented the auto ref
-      // 
-      // You should do somewhat more sophisticated image management
-      // than this.
-      MyImage *image = new MyImage(*this, time);
-      return image;
+      const TimedInputFrame* frame = gRenderFrameContext.findInputFrame(_name, time);
+      if (!frame) return nullptr;
+      // The plug-in owns the fetched image reference and releases it after use.
+      return new MyImage(*this, time, &frame->rgbaTopDown);
     }
   }
 
