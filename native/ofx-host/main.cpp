@@ -332,9 +332,11 @@ void readRenderInputs(const std::string& requestLine, std::size_t expectedBytes,
 
 void readRenderParameters(const std::string& requestLine) {
   const auto object = extractJsonContainer(requestLine, "parameters", '{', '}');
-  const std::regex entry(R"json("((?:\\.|[^"\\])*)"\s*:\s*(true|false|-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))json");
+  // Parameter names are OFX identifiers (ASCII); use a deliberately small
+  // grammar rather than a complex escaped-string expression here.
+  const std::regex entry(R"("([A-Za-z0-9_.-]+)"\s*:\s*(true|false|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?))");
   for (std::sregex_iterator it(object.begin(), object.end(), entry), end; it != end; ++it) {
-    std::string name = (*it)[1].str();
+    const std::string name = (*it)[1].str();
     const std::string raw = (*it)[2].str();
     if (name.empty() || name.size() > 128) continue;
     if (raw == "true" || raw == "false") {
@@ -345,6 +347,16 @@ void readRenderParameters(const std::string& requestLine) {
         if (std::isfinite(value)) MyHost::gRenderFrameContext.numericParameters[name] = value;
       } catch (...) {}
     }
+  }
+  // The transition progress is mandatory and is queried by every Transition
+  // context plug-in at render time. Preserve an explicit 0.0 rather than
+  // accidentally falling back to a plug-in's default value.
+  const double progress = readNumberField(
+    object, kOfxImageEffectTransitionParamName,
+    std::numeric_limits<double>::quiet_NaN()
+  );
+  if (std::isfinite(progress)) {
+    MyHost::gRenderFrameContext.numericParameters[kOfxImageEffectTransitionParamName] = progress;
   }
 }
 
