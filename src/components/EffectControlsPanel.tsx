@@ -1282,6 +1282,55 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               onChange={(e) => onUpdateTextProps(selectedClip.id, { text: e.target.value })}
               className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#3B82F6]"
             />
+            <div className="rounded border border-[#344154] bg-[#121923] p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[#AFC9EA]">Source Text Expression</span>
+                <span className="text-[9px] text-[#7F91A8]">JS · per frame</span>
+              </div>
+              <textarea
+                aria-label="Source Text Expression"
+                spellCheck={false}
+                value={selectedClip.textProps.sourceTextExpression ?? ''}
+                onChange={(e) => onUpdateTextProps(selectedClip.id, { sourceTextExpression: e.target.value || undefined })}
+                placeholder={'value.text + " · " + time.toFixed(2)'}
+                rows={3}
+                className="w-full resize-y bg-[#090D13] border border-[#2B3747] rounded px-2 py-1.5 text-[10px] leading-relaxed font-mono text-[#D7E5F5] focus:outline-none focus:border-[#60A5FA]"
+              />
+              <p className="text-[9px] leading-relaxed text-[#8899AE]">Returns a string or TextDocument. Supports thisLayer, thisComp, effect properties, sampleImage() and async/await for Source Text sampling. Async results redraw when ready.</p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center gap-1.5 text-[10px] text-[#A9B5C5]">
+                  <input type="checkbox" checked={Boolean(selectedClip.textProps.document?.boxText)}
+                    onChange={(e) => onUpdateTextProps(selectedClip.id, { document: { ...(selectedClip.textProps.document ?? {
+                      text: selectedClip.textProps.text, fontFamily: selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans',
+                      fontSize: selectedClip.textProps.fontSize, fontWeight: selectedClip.textProps.fontWeight,
+                      fillColor: selectedClip.textProps.color, strokeColor: selectedClip.textProps.strokeColor ?? '#000000',
+                      strokeWidth: selectedClip.textProps.strokeWidth ?? 0, tracking: selectedClip.textProps.letterSpacing,
+                      leading: selectedClip.textProps.fontSize * 1.2, justification: selectedClip.textProps.align,
+                      baselineShift: 0, fauxBold: false, fauxItalic: false, applyFill: true, applyStroke: (selectedClip.textProps.strokeWidth ?? 0) > 0,
+                      boxText: false, boxWidth: 0, boxHeight: 0, characterStyles: [], paragraphStyles: [],
+                    }), boxText: e.target.checked } })}
+                  />
+                  Box Text
+                </label>
+                <label className="text-[10px] text-[#A9B5C5]">Leading
+                  <input type="number" min={1} max={1000} value={selectedClip.textProps.document?.leading ?? selectedClip.textProps.fontSize * 1.2}
+                    onChange={(e) => {
+                      const leading = Number(e.target.value);
+                      if (Number.isFinite(leading) && leading > 0) onUpdateTextProps(selectedClip.id, { document: { ...(selectedClip.textProps.document ?? {
+                        text: selectedClip.textProps.text, fontFamily: selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans',
+                        fontSize: selectedClip.textProps.fontSize, fontWeight: selectedClip.textProps.fontWeight,
+                        fillColor: selectedClip.textProps.color, strokeColor: selectedClip.textProps.strokeColor ?? '#000000',
+                        strokeWidth: selectedClip.textProps.strokeWidth ?? 0, tracking: selectedClip.textProps.letterSpacing,
+                        leading: selectedClip.textProps.fontSize * 1.2, justification: selectedClip.textProps.align,
+                        baselineShift: 0, fauxBold: false, fauxItalic: false, applyFill: true, applyStroke: (selectedClip.textProps.strokeWidth ?? 0) > 0,
+                        boxText: false, boxWidth: 0, boxHeight: 0, characterStyles: [], paragraphStyles: [],
+                      }), leading } });
+                    }}
+                    className="mt-1 w-full bg-[#090D13] border border-[#2B3747] rounded px-2 py-1 text-[10px] text-white"
+                  />
+                </label>
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Font Family
                 <select

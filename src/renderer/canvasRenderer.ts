@@ -3121,16 +3121,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
                   entry.value = value;
                   delete entry.promise;
                   while (mediaCache.expressionText.size > 256) {
-                    const oldest = mediaCache.expressionText.entries().next();
-                    if (oldest.done) break;
-                    if (oldest[1].status === 'pending') {
-                      // Rotate pending work so an in-flight expression is not discarded.
-                      mediaCache.expressionText.delete(oldest[0]);
-                      mediaCache.expressionText.set(oldest[0], oldest[1]);
-                      if ([...mediaCache.expressionText.values()].every((item) => item.status === 'pending')) break;
-                      continue;
-                    }
-                    mediaCache.expressionText.delete(oldest[0]);
+                    const oldestKey = mediaCache.expressionText.keys().next().value;
+                    if (!oldestKey) break;
+                    // A stale in-flight result is harmless: its completion handler checks map identity.
+                    mediaCache.expressionText.delete(oldestKey);
                   }
                   onMediaLoaded?.();
                 }
@@ -3265,6 +3259,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
 
+      renderCtx.font = `${textDocument.fontWeight} ${textDocument.fontSize}px "${textDocument.fontFamily}", sans-serif`;
       const textLines = renderText.split(/\\r?\\n/);
       const paragraphMetrics = textLines.map((line) => renderCtx.measureText(line).width);
       const measuredWidth = Math.max(0, ...paragraphMetrics);
@@ -3316,7 +3311,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         for (let charIndex = 0; charIndex < line.length; charIndex++) {
           const absoluteIndex = sourceOffset + charIndex;
           const style = getTextCharacterStyle(textDocument, absoluteIndex);
-          const char = style.allCaps ? line[charIndex].toUpperCase() : line[charIndex];
+          const char = style.allCaps || style.smallCaps || textDocument.smallCaps
+            ? line[charIndex].toUpperCase()
+            : line[charIndex];
           const fontSize = style.fontSize ?? textDocument.fontSize;
           const fontWeight = style.fontWeight ?? textDocument.fontWeight;
           const fontFamily = style.fontFamily ?? textDocument.fontFamily;
