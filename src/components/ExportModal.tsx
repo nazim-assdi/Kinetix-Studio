@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Film, CheckCircle2, AlertCircle, Camera, FolderOpen } from 'lucide-react';
 import {
   CompositionSettings,
@@ -20,6 +20,7 @@ interface ExportModalProps {
   composition: CompositionSettings;
   tracks: TimelineTrack[];
   clips: TimelineClip[];
+  assets: ProjectAsset[];
   mediaCache: MediaCache;
   playheadTime?: number;
   onRenderAdded?: (asset: ProjectAsset) => void;
@@ -48,6 +49,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   composition,
   tracks,
   clips,
+  assets,
   mediaCache,
   playheadTime = 0,
   onRenderAdded,
@@ -108,7 +110,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  const contentRange = resolveActiveTimelineContentRange(clips, tracks);
+  const exportClips = useMemo(() => clips.map((clip) => {
+    const sourceAsset = assets.find((asset) => asset.id === clip.assetId);
+    // Timeline preview may use a linked proxy; all master exports restore the original source.
+    if (sourceAsset?.kind === 'video' && sourceAsset.src && clip.src !== sourceAsset.src) {
+      return { ...clip, src: sourceAsset.src };
+    }
+    return clip;
+  }), [clips, assets]);
+  const contentRange = resolveActiveTimelineContentRange(exportClips, tracks);
   const hasContent = contentRange.hasContent;
   const contentClips = contentRange.clips;
   const startSec = contentRange.startSec;
@@ -117,7 +127,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleSnapshotPng = async () => {
     try {
-      await awaitMediaReadyForFrame(mediaCache, clips, playheadTime, composition.fps);
+      await awaitMediaReadyForFrame(mediaCache, exportClips, playheadTime, composition.fps);
       const offscreen = document.createElement('canvas');
       offscreen.width = outW;
       offscreen.height = outH;
@@ -130,7 +140,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         fitMode: aspectId === 'sequence' ? composition.fitMode ?? 'contain' : 'cover',
       },
         tracks,
-        clips,
+        clips: exportClips,
         playheadTime,
         selectedClipId: null,
         showSafeMargins: false,
@@ -199,7 +209,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       // PCM stream with H.264 video, so the final MP4 has one consistent timeline.
       setFrameLabel('Mixing timeline audio...');
       const pcm = await renderTimelineAudioPcm({
-        clips,
+        clips: exportClips,
         tracks,
         startSec,
         endSec,
@@ -265,14 +275,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
         if (abortRef.current) throw new Error('Render cancelled.');
         const time = Math.min(endSec, startSec + frameIndex / exportFps);
-        await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
+        await awaitMediaReadyForFrame(mediaCache, exportClips, time, exportFps);
         if (abortRef.current) throw new Error('Render cancelled.');
 
         renderCompositionFrame({
           canvas,
           composition: frameComposition,
           tracks,
-          clips,
+          clips: exportClips,
           playheadTime: time,
           selectedClipId: null,
           showSafeMargins: false,
