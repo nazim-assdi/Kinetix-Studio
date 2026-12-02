@@ -51,6 +51,7 @@ import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, createSparseVol
 import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
 import { encodeSparsePyroCache, decodeSparsePyroCache } from '../engine/volumeCache';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
+import type { ProjectAsset } from '../types/editor';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
 import {
@@ -467,9 +468,10 @@ function downloadBlob(blob: Blob, filename: string): void {
 interface Scene3DStudioProps {
   isOpen: boolean;
   onClose: () => void;
+  onCyclesPreviewAdded?: (asset: ProjectAsset) => void;
 }
 
-export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose }) => {
+export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, onCyclesPreviewAdded }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const helperSceneRef = useRef<THREE.Scene | null>(null);
@@ -1783,6 +1785,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       if (!result) {
         setStatus('Cycles render cancelled.');
         return;
+      }
+      if (result.previewAsset && onCyclesPreviewAdded) {
+        onCyclesPreviewAdded({
+          ...result.previewAsset,
+          duration: result.previewAsset.duration,
+        });
       }
       const sizeMb = (result.size / (1024 * 1024)).toFixed(1);
       setStatus(
