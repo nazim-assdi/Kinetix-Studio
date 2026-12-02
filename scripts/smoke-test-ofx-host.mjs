@@ -93,6 +93,11 @@ try {
   if (!Array.isArray(handshake.openFxApiVersions) || !handshake.openFxApiVersions.includes('1.5')) {
     throw new Error('The native OFX helper did not advertise the pinned OpenFX API generation.');
   }
+  console.log('[OFX smoke] OpenGL context:', {
+    supported: handshake.capabilities?.gpuRender === true,
+    hardwareAccelerated: handshake.capabilities?.gpuHardwareAcceleration === true,
+    renderer: handshake.gpuRenderer ?? '',
+  });
 
   const helperDir = path.dirname(helperPath);
   const pluginDirectory = path.resolve(helperDir, '..', 'test-plugins');
@@ -105,6 +110,12 @@ try {
   const invertIdentifier = 'uk.co.thefoundry.OfxInvertExample';
   if (!scan.plugins.some((plugin) => plugin.identifier === invertIdentifier && plugin.contexts.includes('OfxImageEffectContextFilter'))) {
     throw new Error('The SDK did not discover the bundled OFX Invert test plug-in: ' + JSON.stringify(scan.plugins));
+  }
+  const gpuIdentifier = 'org.ntech.kinetix.OpenGLTextureCopyTest';
+  const gpuDescriptor = scan.plugins.find((plugin) => plugin.identifier === gpuIdentifier);
+  if (!gpuDescriptor || !gpuDescriptor.contexts.includes('OfxImageEffectContextFilter') ||
+      !gpuDescriptor.gpuContexts?.includes('OfxImageEffectContextFilter')) {
+    throw new Error('The OpenFX scanner did not report the GPU-enabled Filter fixture: ' + JSON.stringify(gpuDescriptor));
   }
   const transitionIdentifier = 'org.ntech.kinetix.TransitionBlendTest';
   const transitionDescriptor = scan.plugins.find((plugin) => plugin.identifier === transitionIdentifier);
@@ -286,6 +297,41 @@ try {
     }
   }
 
+  const gpuOutputPath = path.join(tempDir, 'gpu-output.rgba');
+  console.log('[OFX smoke] rendering through the OpenFX OpenGL suite');
+  const gpuRender = await request('ci-gpu-render', 'plugin.render', {
+    directories: [pluginDirectory],
+    identifier: gpuIdentifier,
+    inputPath,
+    outputPath: gpuOutputPath,
+    width,
+    height,
+    fps: 30,
+    timeSeconds: 0,
+    pixelAspect: 1,
+  });
+  if (gpuRender.rendered !== true || gpuRender.width !== width || gpuRender.height !== height) {
+    throw new Error('The OpenFX GPU fixture did not render a valid frame: ' + JSON.stringify(gpuRender));
+  }
+  if (handshake.capabilities?.gpuRender === true && gpuRender.gpuRendered !== true) {
+    throw new Error('The helper advertised OpenGL rendering, but the plugin did not complete a GPU render: ' + JSON.stringify(gpuRender));
+  }
+  if (gpuRender.gpuRendered === true && !String(gpuRender.gpuRenderer ?? '').length) {
+    throw new Error('The GPU render result did not identify its OpenGL renderer.');
+  }
+  const gpuOutput = await readFile(gpuOutputPath);
+  if (gpuOutput.byteLength !== input.byteLength) throw new Error('The OpenFX GPU output has the wrong byte length.');
+  for (let pixel = 0; pixel < width * height; pixel++) {
+    for (let channel = 0; channel < 4; channel++) {
+      const offset = pixel * 4 + channel;
+      if (gpuOutput[offset] !== input[offset]) {
+        throw new Error('OpenFX GPU/CPU fixture pixel mismatch at pixel ' + pixel +
+          ', channel ' + channel + ': expected ' + input[offset] + ', got ' + gpuOutput[offset]);
+      }
+    }
+  }
+  console.log('[OFX smoke] GPU fixture result:', gpuRender);
+
   const exited = once(child, 'close');
   const shutdown = await request('ci-shutdown', 'host.shutdown');
   if (shutdown.shutdown !== true) throw new Error('The native OFX helper did not acknowledge shutdown.');
@@ -293,7 +339,7 @@ try {
     exited,
     new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000)),
   ]);
-  process.stdout.write('Native OpenFX smoke test passed: handshake, descriptor/parameter scan, Filter render, connected SourceFrom/SourceTo Transition render, timestamp interpolation, persistent OFX instance reuse, progress updates and exact RGBA8/RGBA16F/RGBA32F pixels.\\n');
+  process.stdout.write('Native OpenFX smoke test passed: handshake, OpenGL capability scan, GPU/CPU texture-copy fixture, descriptor/parameter scan, Filter render, connected SourceFrom/SourceTo Transition render, timestamp interpolation, persistent OFX instance reuse, progress updates and exact RGBA8/RGBA16F/RGBA32F pixels.\\n');
 } catch (error) {
   child.kill();
   throw error;
