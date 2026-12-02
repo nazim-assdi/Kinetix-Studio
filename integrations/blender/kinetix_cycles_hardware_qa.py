@@ -111,7 +111,8 @@ def main():
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--output", default="kinetix-cycles-hardware-qa")
     parser.add_argument("--require-gpu", action="store_true")
-    args = parser.parse_args()
+    blender_args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    args = parser.parse_args(blender_args)
     if args.self_test:
         self_test()
         return
