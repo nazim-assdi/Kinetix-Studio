@@ -521,6 +521,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Ready');
+  const [cyclesBusy, setCyclesBusy] = useState(false);
   const [toolMode, setToolMode] = useState<'select' | 'translate' | 'rotate' | 'scale'>('select');
   const [spaceMode, setSpaceMode] = useState<'local' | 'world'>('local');
   const [showGrid, setShowGrid] = useState(true);
@@ -1704,6 +1705,70 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       setStatus('Export failed');
     }, { binary: true, onlyVisible: true, animations, trs: false });
   }, []);
+
+
+  const renderSceneWithCycles = useCallback(async () => {
+    if (cyclesBusy) return;
+    const scene = sceneRef.current;
+    const desktop = window.kinetixDesktop;
+    if (!scene) return;
+    if (!desktop?.renderCyclesScene) {
+      setError('Cycles rendering is available in the installed Kinetix desktop build. Install Blender 4.x/5.x to use the offline PBR renderer.');
+      return;
+    }
+
+    setCyclesBusy(true);
+    setError('');
+    setStatus('Preparing a clean GLB scene for Blender Cycles...');
+    const helperVisibility: Array<{ object: THREE.Object3D; visible: boolean }> = [];
+    try {
+      scene.userData.kinetixFieldStack = fieldStackRef.current;
+      scene.traverse((object) => {
+        if (object.userData.kinetixStudioHelper) {
+          helperVisibility.push({ object, visible: object.visible });
+          object.visible = false;
+        }
+      });
+
+      const exporter = new GLTFExporter();
+      const animations = buildAnimationClips(scene);
+      const glb = await new Promise<ArrayBuffer>((resolve, reject) => {
+        exporter.parse(
+          scene,
+          (result) => {
+            if (result instanceof ArrayBuffer) resolve(result);
+            else reject(new Error('The Cycles bridge requires a binary GLB scene export.'));
+          },
+          (cause) => reject(cause instanceof Error ? cause : new Error(String(cause))),
+          { binary: true, onlyVisible: true, animations, trs: false }
+        );
+      });
+
+      setStatus('Rendering with Blender Cycles · 1920×1080 · 256 adaptive samples · OpenImageDenoise...');
+      const result = await desktop.renderCyclesScene(glb, {
+        width: 1920,
+        height: 1080,
+        samples: 256,
+      });
+      if (!result) {
+        setStatus('Cycles render cancelled.');
+        return;
+      }
+      const sizeMb = (result.size / (1024 * 1024)).toFixed(1);
+      setStatus(
+        'Cycles master EXR saved · ' + result.renderDevice +
+        ' · Blender ' + result.blenderVersion +
+        ' · ' + sizeMb + ' MB · ' + result.colourPipeline
+      );
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Blender Cycles render failed.';
+      setError(message);
+      setStatus('Cycles render failed');
+    } finally {
+      helperVisibility.forEach(({ object, visible }) => { object.visible = visible; });
+      setCyclesBusy(false);
+    }
+  }, [cyclesBusy]);
 
   const stopPhysics = useCallback(() => {
     if (physicsFrameRef.current !== null) cancelAnimationFrame(physicsFrameRef.current);
@@ -2915,6 +2980,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           </>}
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
+          <button type="button" onClick={() => void renderSceneWithCycles()} disabled={cyclesBusy} title="Offline physically based path-traced render to 16-bit multilayer OpenEXR" className="flex items-center gap-1.5 rounded border border-[#6F8D56] bg-[#253A25] px-2.5 py-1.5 text-[11px] font-semibold text-[#E3F2D8] hover:bg-[#314B30] disabled:cursor-wait disabled:opacity-60"><Sun className="h-3.5 w-3.5" />{cyclesBusy ? "Cycles Rendering…" : "Cycles Master EXR"}</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
           <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz" className="hidden" onChange={(event) => {
