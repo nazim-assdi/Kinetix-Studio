@@ -515,7 +515,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       if (autoProxySeenIdsRef.current.has(asset.id)) continue;
       autoProxySeenIdsRef.current.add(asset.id);
       if (!autoProxyOnImport || asset.kind !== 'video' || !asset.src ||
-          asset.proxyForAssetId || asset.proxySrc) continue;
+          !asset.src.startsWith('blob:') || asset.proxyForAssetId || asset.proxySrc) continue;
       autoProxyQueueRef.current = autoProxyQueueRef.current
         .then(() => handleGenerateProxy(asset))
         .catch((error) => {
