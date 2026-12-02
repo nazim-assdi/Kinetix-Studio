@@ -56,6 +56,54 @@ export interface ExpressionTextCacheEntry {
   frame: number;
 }
 
+export type NativeOfxRenderRequest = {
+  identifier: string;
+  width: number;
+  height: number;
+  fps: number;
+  timeSeconds: number;
+  pixelAspect?: number;
+  parameters?: Record<string, number | boolean | string>;
+  rgba: ArrayBuffer | Uint8Array;
+};
+
+export type NativeOfxRenderResult = {
+  width: number;
+  height: number;
+  format: 'RGBA8';
+  rgba: ArrayBuffer;
+};
+
+export type NativeOfxRenderer = (request: NativeOfxRenderRequest) => Promise<NativeOfxRenderResult>;
+
+export interface ExpressionSampleRuntime {
+  active: Set<string>;
+  depth: number;
+  totalRequests: number;
+  maxDepth: number;
+  maxRequests: number;
+}
+
+export function createExpressionSampleRuntime(maxDepth = 32, maxRequests = 512): ExpressionSampleRuntime {
+  return { active: new Set(), depth: 0, totalRequests: 0, maxDepth, maxRequests };
+}
+
+export function enterExpressionSample(runtime: ExpressionSampleRuntime, key: string): (() => void) | null {
+  if (runtime.active.has(key) || runtime.depth >= runtime.maxDepth || runtime.totalRequests >= runtime.maxRequests) {
+    return null;
+  }
+  runtime.active.add(key);
+  runtime.depth += 1;
+  runtime.totalRequests += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    runtime.active.delete(key);
+    runtime.depth = Math.max(0, runtime.depth - 1);
+  };
+}
+
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
@@ -68,6 +116,16 @@ export interface MediaCache {
   expressionSampleImages: Map<string, Map<string, HTMLImageElement>>;
   /** Serializes async sample seeks per target/mode so concurrent expressions cannot race one decoder. */
   expressionSampleQueues: Map<string, Promise<void>>;
+  /** Shared recursion/cycle budget for nested renderer-backed sampleImage calls. */
+  expressionSampleRuntime?: ExpressionSampleRuntime;
+  /** Native OpenFX frame renderer supplied by the Electron preload bridge. */
+  nativeOfxRenderer?: NativeOfxRenderer;
+  /** Completed native OFX RGBA8 outputs, keyed by effect/time/input pixels/parameters. */
+  nativeOfxFrames: Map<string, { width: number; height: number; pixels: Uint8ClampedArray }>;
+  /** In-flight native OFX per-frame helper requests. */
+  nativeOfxPending: Map<string, Promise<void>>;
+  /** Last renderer callback used to repaint after a native OFX frame completes. */
+  nativeOfxOnReady?: () => void;
   /** Scene identity for invalidating private expression-sampling media after edits. */
   expressionSampleScene?: {
     composition: CompositionSettings;
@@ -89,6 +147,8 @@ export function createMediaCache(): MediaCache {
     expressionSampleVideos: new Map(),
     expressionSampleImages: new Map(),
     expressionSampleQueues: new Map(),
+    nativeOfxFrames: new Map(),
+    nativeOfxPending: new Map(),
     personMatteFrames: new Map(),
     personMatteRevisions: new Map(),
   };
@@ -2495,6 +2555,10 @@ export interface RenderOptions {
   clipIdsWithoutEffects?: string[];
   /** Internal-only switch to render an isolated sample without replaying edit-point transitions. */
   disableTransitions?: boolean;
+  /** Native OpenFX bridge, available in desktop builds after the user scans a trusted plug-in folder. */
+  nativeOfxRenderer?: NativeOfxRenderer;
+  /** Internal shared cycle/budget object for recursive sampleImage rendering. */
+  expressionSampleRuntime?: ExpressionSampleRuntime;
 }
 
 export interface BoundingBox {
@@ -2841,11 +2905,17 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderClipIds,
     clipIdsWithoutEffects = [],
     disableTransitions = false,
+    nativeOfxRenderer,
+    expressionSampleRuntime: inheritedSampleRuntime,
   } = options;
 
   // Top-level frames own the lifecycle of private sample-video caches. Nested sample
   // renders share that private cache, but never share or seek active preview videos.
-  if (!expressionSamplingDisabled) {
+  const sampleRuntime = inheritedSampleRuntime ?? createExpressionSampleRuntime();
+  if (nativeOfxRenderer) mediaCache.nativeOfxRenderer = nativeOfxRenderer;
+  if (onMediaLoaded) mediaCache.nativeOfxOnReady = onMediaLoaded;
+  if (!expressionSamplingDisabled && !inheritedSampleRuntime) {
+    mediaCache.expressionSampleRuntime = sampleRuntime;
     const previousScene = mediaCache.expressionSampleScene;
     const sceneMatches = previousScene &&
       previousScene.composition === composition &&
