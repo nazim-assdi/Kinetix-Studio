@@ -25,6 +25,7 @@ import {
   rotateVector3,
 } from '../engine/math3d';
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime } from '../engine/keyframes';
+import { evaluateExpressionValue } from '../engine/expressions';
 import type { ExpressionRuntimeHost } from '../engine/expressions';
 import { layerPointToComp, compPointToLayer, layerVectorToComp, compVectorToLayer } from '../engine/expressionProjection';
 import { createTextDocument, normalizeTextDocument, getTextCharacterStyle, getTextParagraphStyle } from '../engine/textDocument';
@@ -3077,7 +3078,34 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
     } else if (clip.kind === 'text' && clip.textProps) {
-      const tp = clip.textProps;
+      const originalTextProps = clip.textProps;
+      const baseTextDocument = createTextDocument(originalTextProps, width, height);
+      const evaluatedTextSource = originalTextProps.sourceTextExpression
+        ? evaluateExpressionValue(originalTextProps.sourceTextExpression, {
+            time: playheadTime,
+            localTime: localPlayT,
+            duration: clip.duration,
+            value: baseTextDocument,
+            clip,
+            allClips: clips,
+            textDocument: baseTextDocument,
+            composition: { width, height, duration: composition.duration, fps: composition.fps },
+            host: expressionHost,
+          })
+        : baseTextDocument;
+      const textDocument = normalizeTextDocument(evaluatedTextSource, originalTextProps);
+      const tp = {
+        ...originalTextProps,
+        text: textDocument.text,
+        fontFamily: textDocument.fontFamily,
+        fontSize: textDocument.fontSize,
+        fontWeight: textDocument.fontWeight,
+        letterSpacing: textDocument.tracking,
+        align: textDocument.justification === 'justify' ? 'left' as const : textDocument.justification,
+        color: textDocument.fillColor,
+        strokeColor: textDocument.strokeColor,
+        strokeWidth: textDocument.applyStroke ? textDocument.strokeWidth : 0,
+      };
       const localT = localPlayT;
       const anim = tp.animator ?? 'none';
       let renderText = tp.text;
@@ -3180,15 +3208,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
 
-      renderCtx.font = `${tp.fontWeight} ${tp.fontSize}px "${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
-      renderCtx.textAlign = tp.align;
-      renderCtx.textBaseline = 'middle';
-      if ('letterSpacing' in renderCtx) {
-        (renderCtx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${tp.letterSpacing + animTracking}px`;
-      }
-      const metrics = renderCtx.measureText(tp.text);
-      baseW = Math.max(120, metrics.width + 40);
-      baseH = Math.max(48, tp.fontSize * 1.45);
+      const textLines = renderText.split(/\\r?\\n/);
+      const paragraphMetrics = textLines.map((line) => renderCtx.measureText(line).width);
+      const measuredWidth = Math.max(0, ...paragraphMetrics);
+      const documentWidth = textDocument.boxText && textDocument.boxWidth > 0 ? textDocument.boxWidth : measuredWidth;
+      baseW = Math.max(120, documentWidth + 40);
+      baseH = Math.max(48, textLines.length * Math.max(1, textDocument.leading || textDocument.fontSize * 1.2) + 20);
 
       renderCtx.save();
       renderCtx.translate(0, animOffsetY);
@@ -3197,33 +3222,86 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (animBlur > 0) renderCtx.filter = `blur(${animBlur.toFixed(1)}px)`;
       if (tp.backgroundColor) {
         renderCtx.fillStyle = tp.backgroundColor;
-        const rx =
-          tp.align === 'left' ? -16 : tp.align === 'right' ? -baseW + 16 : -baseW / 2;
+        const rx = tp.align === 'left' ? -16 : tp.align === 'right' ? -baseW + 16 : -baseW / 2;
         renderCtx.beginPath();
         renderCtx.roundRect(rx, -baseH / 2, baseW, baseH, 6);
         renderCtx.fill();
       }
-      // 3D text uses a controllable stacked extrusion on its local plane.
-      // The resulting text texture is then projected by the scene camera with the other 3D layers.
+
+      // Character and paragraph ranges are rendered independently, so the TextDocument remains editable.
+      const lineHeight = Math.max(1, textDocument.leading || textDocument.fontSize * 1.2);
+      const totalTextHeight = textLines.length * lineHeight;
+      let sourceOffset = 0;
+      for (let lineIndex = 0; lineIndex < textLines.length; lineIndex++) {
+        const line = textLines[lineIndex];
+        const paragraphStyle = getTextParagraphStyle(textDocument, sourceOffset);
+        const justify = paragraphStyle?.justification ?? textDocument.justification;
+        const leftMargin = paragraphStyle?.leftMargin ?? 0;
+        const rightMargin = paragraphStyle?.rightMargin ?? 0;
+        const usableWidth = Math.max(1, (textDocument.boxText ? textDocument.boxWidth : baseW) - leftMargin - rightMargin);
+        const firstIndent = paragraphStyle?.firstLineIndent ?? 0;
+        let lineWidth = 0;
+        for (let charIndex = 0; charIndex < line.length; charIndex++) {
+          const style = getTextCharacterStyle(textDocument, sourceOffset + charIndex);
+          const fontSize = style.fontSize ?? textDocument.fontSize;
+          const fontWeight = style.fontWeight ?? textDocument.fontWeight;
+          const fontFamily = style.fontFamily ?? textDocument.fontFamily;
+          renderCtx.font = `${style.fauxItalic ?? textDocument.fauxItalic ? 'italic ' : ''}${style.fauxBold ?? textDocument.fauxBold ? '700' : fontWeight} ${fontSize}px "${fontFamily}", sans-serif`;
+          lineWidth += renderCtx.measureText(line[charIndex]).width + (style.tracking ?? textDocument.tracking) + animTracking;
+        }
+        lineWidth = Math.max(0, lineWidth - textDocument.tracking - animTracking);
+        let penX = justify === 'center'
+          ? -lineWidth / 2
+          : justify === 'right'
+            ? usableWidth / 2 - lineWidth - rightMargin + firstIndent
+            : -usableWidth / 2 + leftMargin + firstIndent;
+        const baselineY = -totalTextHeight / 2 + lineIndex * lineHeight + lineHeight / 2 + (paragraphStyle?.spaceBefore ?? 0);
+        for (let charIndex = 0; charIndex < line.length; charIndex++) {
+          const absoluteIndex = sourceOffset + charIndex;
+          const style = getTextCharacterStyle(textDocument, absoluteIndex);
+          const char = style.allCaps ? line[charIndex].toUpperCase() : line[charIndex];
+          const fontSize = style.fontSize ?? textDocument.fontSize;
+          const fontWeight = style.fontWeight ?? textDocument.fontWeight;
+          const fontFamily = style.fontFamily ?? textDocument.fontFamily;
+          const tracking = (style.tracking ?? textDocument.tracking) + animTracking;
+          renderCtx.font = `${style.fauxItalic ?? textDocument.fauxItalic ? 'italic ' : ''}${style.fauxBold ?? textDocument.fauxBold ? '700' : fontWeight} ${fontSize}px "${fontFamily}", sans-serif`;
+          const glyphWidth = renderCtx.measureText(char).width;
+          const baselineShift = style.baselineShift ?? textDocument.baselineShift;
+          if (textDocument.applyStroke && (style.strokeWidth ?? textDocument.strokeWidth) > 0) {
+            renderCtx.lineJoin = 'round';
+            renderCtx.lineWidth = style.strokeWidth ?? textDocument.strokeWidth;
+            renderCtx.strokeStyle = style.strokeColor ?? textDocument.strokeColor;
+            renderCtx.strokeText(char, penX, baselineY - baselineShift);
+          }
+          if (textDocument.applyFill) {
+            renderCtx.fillStyle = style.fillColor ?? textDocument.fillColor;
+            renderCtx.fillText(char, penX, baselineY - baselineShift);
+            if (style.fauxBold ?? textDocument.fauxBold) renderCtx.fillText(char, penX + 0.45, baselineY - baselineShift);
+          }
+          if (style.underline || style.strikethrough) {
+            renderCtx.strokeStyle = style.fillColor ?? textDocument.fillColor;
+            renderCtx.lineWidth = Math.max(1, fontSize / 18);
+            renderCtx.beginPath();
+            const lineY = style.underline ? baselineY + fontSize * 0.12 : baselineY - fontSize * 0.3;
+            renderCtx.moveTo(penX, lineY - baselineShift);
+            renderCtx.lineTo(penX + glyphWidth, lineY - baselineShift);
+            renderCtx.stroke();
+          }
+          penX += glyphWidth + tracking;
+        }
+        sourceOffset += line.length + 1;
+      }
+
+      // 3D text extrusion retains the legacy single-colour side pass.
       const extrusionDepth = clip.is3D ? Math.max(0, Math.min(2000, tp.extrusionDepth ?? 24)) : 0;
       if (extrusionDepth > 0) {
         const steps = Math.min(96, Math.max(1, Math.ceil(extrusionDepth / 8)));
-        const sideColor = tp.extrusionColor ?? '#334155';
-        renderCtx.fillStyle = sideColor;
+        renderCtx.fillStyle = tp.extrusionColor ?? '#334155';
         for (let step = steps; step >= 1; step--) {
           const amount = extrusionDepth * (step / steps);
           renderCtx.fillText(renderText, amount * 0.34, amount * 0.58);
         }
       }
-      const outlineWidth = Math.max(0, Math.min(24, tp.strokeWidth ?? 0));
-      if (outlineWidth > 0) {
-        renderCtx.lineJoin = 'round';
-        renderCtx.lineWidth = outlineWidth;
-        renderCtx.strokeStyle = tp.strokeColor ?? '#0F172A';
-        renderCtx.strokeText(renderText, 0, 0);
-      }
-      renderCtx.fillStyle = tp.color;
-      renderCtx.fillText(renderText, 0, 0);
       renderCtx.restore();
     } else if (clip.kind === 'particles' && clip.particleProps) {
       const pp = clip.particleProps;
