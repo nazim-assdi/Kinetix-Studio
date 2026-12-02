@@ -2894,15 +2894,6 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     // Keep all clips in the nested scene so expressions, parenting, camera and lights
     // can resolve references; renderClipIds limits which visual layers are actually drawn.
-    const sampleCanvas = document.createElement('canvas');
-    const sampleCache = createMediaCache();
-    sampleCache.images = new Map(mediaCache.images);
-    sampleCache.videos = waitForMedia ? new Map() : new Map(mediaCache.videos);
-    sampleCache.personMatteFrames = new Map(
-      [...mediaCache.personMatteFrames.entries()].map(([id, frames]) => [id, new Map(frames)])
-    );
-    sampleCache.personMatteRevisions = new Map(mediaCache.personMatteRevisions);
-
     const sampleTarget = target.kind === 'adjustment'
       ? target
       : { ...target, blendMode: 'normal' as const };
@@ -2921,6 +2912,15 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     );
     const cached = renderedExpressionSampleFrames.get(cacheKey);
     if (cached) return cached;
+
+    const sampleCanvas = document.createElement('canvas');
+    const sampleCache = createMediaCache();
+    sampleCache.images = new Map(mediaCache.images);
+    sampleCache.videos = waitForMedia ? new Map() : new Map(mediaCache.videos);
+    sampleCache.personMatteFrames = new Map(
+      [...mediaCache.personMatteFrames.entries()].map(([id, frames]) => [id, new Map(frames)])
+    );
+    sampleCache.personMatteRevisions = new Map(mediaCache.personMatteRevisions);
 
     const render = () => renderCompositionFrame({
         canvas: sampleCanvas,
