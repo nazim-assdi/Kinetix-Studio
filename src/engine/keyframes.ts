@@ -282,7 +282,7 @@ export function evaluateClipTransform(
           Number(point[2] ?? 0),
         ], sampleTime);
       };
-      const toCompVec = (layerId: string, vector: number[], sampleTime: number) =>
+          const toCompVec = (layerId: string, vector: number[], sampleTime: number) =>
         runtimeHost?.toCompVec?.(layerId, vector, sampleTime, resolveLayerMatrix(layerId, sampleTime)) ?? vector;
       const fromCompVec = (layerId: string, vector: number[], sampleTime: number) =>
         runtimeHost?.fromCompVec?.(layerId, vector, sampleTime, resolveLayerMatrix(layerId, sampleTime)) ?? vector;
@@ -293,6 +293,7 @@ export function evaluateClipTransform(
         composition: composition ? { width: composition.width, height: composition.height, duration: composition.duration, fps: composition.fps } : undefined,
         textDocument: clip.textProps ? createTextDocument(clip.textProps) : undefined,
         host: runtimeHost,
+        activeCameraId: runtimeHost?.getActiveCameraId?.(globalTime),
         sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, toWorld, fromWorld, toComp, fromComp,
       }) : interpolated;
       const link = clip.propertyLinks?.[prop];

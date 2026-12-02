@@ -21,6 +21,7 @@ export type ExpressionClipContext = Pick<
 
 export interface ExpressionRuntimeHost {
   getSourceInfo?: (clipId: string) => import('../types/editor').SourceInfo | undefined;
+  getActiveCameraId?: (time: number) => string | undefined;
   sampleImage?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => number[];
   sampleImageAsync?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => Promise<number[]>;
   toComp?: (clipId: string, point: number[], time: number, worldMatrix: number[]) => number[];
