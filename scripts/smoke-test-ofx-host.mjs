@@ -183,7 +183,7 @@ try {
     for (let channel = 0; channel < 4; channel++) {
       const actual = transitionOutput[pixel * 4 + channel];
       if (actual !== expected[channel]) {
-        throw new Error('OFX connected transition pixel mismatch at pixel ' + pixel + ', channel ' + channel + ': expected ' + expected[channel] + ', got ' + actual);
+        throw new Error('OFX connected transition pixel mismatch at pixel ' + pixel + ', channel ' + channel + ': expected ' + expected[channel] + ', got ' + actual + '\\nNative helper stderr:\\n' + stderr);
       }
     }
   }
