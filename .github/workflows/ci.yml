@@ -1,4 +1,5 @@
 name: Kinetix Studio CI
+# CI validates code/build; local GPU and licensed Cinema 4D QA are captured by the desktop diagnostic report.
 
 on:
   push:
