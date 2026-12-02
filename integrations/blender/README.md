@@ -11,7 +11,7 @@ Kinetix 3D Studio can export its current scene as an embedded-asset GLB and pass
 
 ## Render defaults
 
-- 1920 × 1080, 512 Cycles samples.
+- UI-selectable 1920×1080 / 2560×1440 / 3840×2160 output, 512 or 1024 Cycles samples and 24/30/60 FPS; defaults to 1080p, 512 samples and 24 FPS.
 - Adaptive sampling with a noise threshold of 0.005 with the Light Tree enabled.
 - Runtime-detected denoising: OpenImageDenoise with Accurate prefiltering and albedo/normal guides when available; otherwise OptiX when exposed by Blender; if neither exists, the manifest reports denoising unavailable rather than silently claiming it ran.
 - Cycles path tracing, physically based glTF Principled materials, imported lights/cameras and mesh geometry.
@@ -30,6 +30,6 @@ If the OCIO runtime cannot load the downloaded config (for example, an older Ble
 
 - This feature renders the animated **3D Studio scene** to a resumable multilayer EXR frame sequence, including the transform keyframes exported by the GLB writer. The resulting display-managed MP4 preview is automatically added to the Project Bin so it can be cut/graded/effected on the standard Kinetix timeline. The complete Kinetix 2D video timeline, its transitions and editor-only effects are still evaluated by the existing Kinetix compositor, not by Cycles.
 - It exports the current GLB scene. Kinetix-only simulation data, proprietary Cinema 4D/OFX nodes, unsupported procedural shader graphs and all animation/constraint semantics are not guaranteed to survive GLB interchange.
-- The pass set includes supported Z-depth, position, UV, normal, diffuse, glossy, transmission, emission, environment, shadow, AO, mist, vector, object/material index and Cryptomatte passes. Imported/generated lights are assigned through their Light data-blocks, and the world to separate Light Groups when the installed Blender version supports them.
+- The pass set includes supported Z-depth, position, UV, normal, diffuse, glossy, transmission, emission, environment, shadow, AO, mist, vector, object/material index and Cryptomatte passes. Imported/generated lights are assigned through their `Object.lightgroup` property, and the world through `World.lightgroup`, to separate Light Groups when the installed Blender version supports them.
 - The EXR frame sequence has local crash-resume and output validation. There is no network render farm yet. The GLB contains exported/embedded geometry, supported Principled materials and textures, cameras, lights and exported transform animations; editor-only simulation/procedural data and proprietary Cinema 4D/OFX graphs still require explicit conversion before they can render in Cycles. ACEScg still requires a valid ACES OCIO config. Production colour-chart and cross-hardware parity validation remains pending.
 - The master output is a transparent multilayer OpenEXR sequence. A display-managed MP4 preview is generated and placed in Project Bin; once placed on the timeline, existing Kinetix 2D edits/effects/transitions can be applied to that flattened video. The complete editor timeline is still not evaluated inside Cycles itself.
