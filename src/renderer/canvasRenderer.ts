@@ -2057,6 +2057,8 @@ export interface RenderOptions {
   ignoreTransitions?: boolean;
   /** Leave blend-mode evaluation to the downstream GPU compositor. */
   ignoreClipBlendModes?: boolean;
+  /** Suppress the dashed sequence boundary when rasterizing isolated GPU layer textures. */
+  showSequenceBoundary?: boolean;
 }
 
 export interface BoundingBox {
@@ -2399,6 +2401,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderOnlyClipIds,
     ignoreTransitions = false,
     ignoreClipBlendModes = false,
+    showSequenceBoundary = true,
   } = options;
   const renderOnlyIds = renderOnlyClipIds ? new Set(renderOnlyClipIds) : null;
 
@@ -3832,7 +3835,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     ctx.restore();
   }
 
-  if (overflow > 0) {
+  if (overflow > 0 && showSequenceBoundary) {
     // Dashed sequence boundary distinguishes the export frame from the
     // surrounding editable workspace area.
     ctx.save();
