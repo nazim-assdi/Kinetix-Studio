@@ -652,7 +652,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const selectedTrack = selected ? tracks.find((track) => track.id === selected.trackId) : null;
       if (selected && selected.kind !== 'audio' && !selectedTrack?.locked) {
         const promoteTo3D = !selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light';
-        const transform = evaluateClipTransform(selected, playheadTime);
+        const transform = evaluateClipTransform(selected, playheadTime, clips);
         dragRef.current = e.shiftKey ? {
           mode: 'rotate-ortho-object',
           clipId: selected.id,
@@ -694,7 +694,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const selectedTrack = selected ? tracks.find((track) => track.id === selected.trackId) : null;
       if (!selected || selected.kind === 'audio' || selectedTrack?.locked) return;
       const promoteTo3D = !selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light';
-      const transform = evaluateClipTransform(selected, playheadTime);
+      const transform = evaluateClipTransform(selected, playheadTime, clips);
       dragRef.current = e.altKey ? {
         mode: 'rotate-ortho-object',
         clipId: selected.id,
@@ -806,7 +806,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           baseW = c.solidProps.width;
           baseH = c.solidProps.height;
         } else if (c.kind === 'shape' && c.shapeProps) {
-          const shapeTransform = evaluateClipTransform(c, playheadTime);
+          const shapeTransform = evaluateClipTransform(c, playheadTime, clips);
           baseW = Math.max(1, shapeTransform.shapeWidth ?? c.shapeProps.width);
           baseH = Math.max(1, shapeTransform.shapeHeight ?? c.shapeProps.height);
         } else if (c.kind === 'text' && c.textProps) {
@@ -916,7 +916,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
     const { clip: hitClip, localX, localY, halfW, halfH, scaleX: layerScaleX, scaleY: layerScaleY, rotationRad, centerX, centerY, baseWidth, baseHeight } = hitInfo;
     onSelectClip(hitClip.id);
-    const transform = evaluateClipTransform(hitClip, playheadTime);
+    const transform = evaluateClipTransform(hitClip, playheadTime, clips);
 
     // Select, Mask and Pin tools can all grab an enabled mask directly in the preview.
     // Mask handles take priority over the pivot so a mask never becomes unreachable.
@@ -1072,7 +1072,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       });
       if (handle) {
         if (hitClip.kind === 'shape' && hitClip.shapeProps) {
-          const shapeTransform = evaluateClipTransform(hitClip, playheadTime);
+          const shapeTransform = evaluateClipTransform(hitClip, playheadTime, clips);
           dragRef.current = {
             mode: 'resize-shape',
             clipId: hitClip.id,

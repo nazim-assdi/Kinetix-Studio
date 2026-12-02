@@ -250,7 +250,7 @@ function drawExtrudedShapeSides(
 ) {
   const props = clip.shapeProps;
   if (!props || Math.abs(depth) <= 0.01) return;
-  const shapeTransform = evaluateClipTransform(clip, playheadTime);
+  const shapeTransform = evaluateClipTransform(clip, playheadTime, clips);
   const shapeWidth = Math.max(1, shapeTransform.shapeWidth ?? props.width);
   const shapeHeight = Math.max(1, shapeTransform.shapeHeight ?? props.height);
   const halfW = shapeWidth / 2;
@@ -2312,7 +2312,7 @@ function renderOrthographic3DView(
       ctx.font = '600 11px "JetBrains Mono", monospace';
       ctx.fillText('LIGHT', lightOrigin.x + 10, lightOrigin.y + 4);
     } else if (clip.kind !== 'audio') {
-      const shapeTransform = clip.kind === 'shape' ? evaluateClipTransform(clip, playheadTime) : null;
+      const shapeTransform = clip.kind === 'shape' ? evaluateClipTransform(clip, playheadTime, clips) : null;
       const baseW = clip.shapeProps
         ? (shapeTransform?.shapeWidth ?? clip.shapeProps.width)
         : clip.kind === 'text' ? Math.max(180, (clip.textProps?.text.length ?? 12) * (clip.textProps?.fontSize ?? 28) * 0.62) : 180;
@@ -3124,7 +3124,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
     } else if (clip.kind === 'shape' && clip.shapeProps) {
       const sp = clip.shapeProps;
-      const shapeTransform = evaluateClipTransform(clip, playheadTime);
+      const shapeTransform = evaluateClipTransform(clip, playheadTime, clips);
       const shapeWidth = Math.max(1, shapeTransform.shapeWidth ?? sp.width);
       const shapeHeight = Math.max(1, shapeTransform.shapeHeight ?? sp.height);
       baseW = shapeWidth;
