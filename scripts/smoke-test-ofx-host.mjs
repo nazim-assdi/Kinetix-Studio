@@ -56,7 +56,9 @@ const height = 4;
 const inputPath = path.join(tempDir, 'input.rgba');
 const outputPath = path.join(tempDir, 'output.rgba');
 const fromPath = path.join(tempDir, 'source-from.rgba');
+const fromNextPath = path.join(tempDir, 'source-from-next.rgba');
 const toPath = path.join(tempDir, 'source-to.rgba');
+const toNextPath = path.join(tempDir, 'source-to-next.rgba');
 const transitionOutputPath = path.join(tempDir, 'transition-output.rgba');
 const input = Buffer.alloc(width * height * 4);
 for (let pixel = 0; pixel < width * height; pixel++) {
@@ -67,13 +69,19 @@ for (let pixel = 0; pixel < width * height; pixel++) {
 }
 await writeFile(inputPath, input);
 const sourceFrom = Buffer.alloc(width * height * 4);
+const sourceFromNext = Buffer.alloc(width * height * 4);
 const sourceTo = Buffer.alloc(width * height * 4);
+const sourceToNext = Buffer.alloc(width * height * 4);
 for (let pixel = 0; pixel < width * height; pixel++) {
   sourceFrom.set([20, 40, 60, 255], pixel * 4);
+  sourceFromNext.set([60, 80, 100, 255], pixel * 4);
   sourceTo.set([100, 120, 140, 255], pixel * 4);
+  sourceToNext.set([140, 160, 180, 255], pixel * 4);
 }
 await writeFile(fromPath, sourceFrom);
+await writeFile(fromNextPath, sourceFromNext);
 await writeFile(toPath, sourceTo);
+await writeFile(toNextPath, sourceToNext);
 
 try {
   console.log('[OFX smoke] handshake');
@@ -140,15 +148,21 @@ try {
     identifier: transitionIdentifier,
     context: 'transition',
     inputs: [
-      { name: 'SourceFrom', frames: [{ timeSeconds: 0, inputPath: fromPath }] },
-      { name: 'SourceTo', frames: [{ timeSeconds: 0, inputPath: toPath }] },
+      { name: 'SourceFrom', frames: [
+        { timeSeconds: 0, inputPath: fromPath },
+        { timeSeconds: 1, inputPath: fromNextPath },
+      ] },
+      { name: 'SourceTo', frames: [
+        { timeSeconds: 0, inputPath: toPath },
+        { timeSeconds: 1, inputPath: toNextPath },
+      ] },
     ],
     parameters: { Transition: 0.25 },
     outputPath: transitionOutputPath,
     width,
     height,
     fps: 30,
-    timeSeconds: 0,
+    timeSeconds: 0.5,
     pixelAspect: 1,
   });
   if (transitionRender.rendered !== true || transitionRender.context !== 'transition') {
@@ -156,7 +170,7 @@ try {
   }
   const transitionOutput = await readFile(transitionOutputPath);
   for (let pixel = 0; pixel < width * height; pixel++) {
-    const expected = [40, 60, 80, 255];
+    const expected = [60, 80, 100, 255];
     for (let channel = 0; channel < 4; channel++) {
       const actual = transitionOutput[pixel * 4 + channel];
       if (actual !== expected[channel]) {
@@ -172,7 +186,7 @@ try {
     exited,
     new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000)),
   ]);
-  process.stdout.write('Native OpenFX smoke test passed: handshake, descriptor/parameter scan, Filter render, connected SourceFrom/SourceTo Transition render, progress parameter and exact RGBA8 pixels.\\n');
+  process.stdout.write('Native OpenFX smoke test passed: handshake, descriptor/parameter scan, Filter render, connected SourceFrom/SourceTo Transition render, timestamp interpolation, progress parameter and exact RGBA8 pixels.\\n');
 } catch (error) {
   child.kill();
   throw error;
