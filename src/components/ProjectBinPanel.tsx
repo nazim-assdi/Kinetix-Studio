@@ -96,6 +96,7 @@ interface ProjectBinPanelProps {
   onRemoveAsset: (assetId: string) => void;
   onUpdateSelectedTextProps: (patch: Partial<TextLayerProps>) => void;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
+  onAddGeneratedAsset?: (asset: ProjectAsset) => void;
   onApplyEffectToSelected: (effectType: EffectType) => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
@@ -225,6 +226,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     'Arial', 'Calibri', 'Cambria', 'Consolas', 'Georgia', 'Segoe UI', 'Times New Roman', 'Verdana',
   ]);
   const [confirmRemoveAssetId, setConfirmRemoveAssetId] = useState<string | null>(null);
+  const [proxyBusyAssetId, setProxyBusyAssetId] = useState<string | null>(null);
+  const [proxyError, setProxyError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -450,6 +453,48 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       attributionRequired: result.attributionRequired,
     };
     onAddAssetToTimeline(asset);
+  };
+
+  const handleGenerateProxy = async (asset: ProjectAsset) => {
+    if (proxyBusyAssetId || asset.kind !== 'video' || !asset.src) return;
+    const desktop = window.kinetixDesktop;
+    if (!desktop?.generateMediaProxy) {
+      setProxyError('Media proxy generation is available in the installed Kinetix desktop build.');
+      return;
+    }
+    setProxyBusyAssetId(asset.id);
+    setProxyError(null);
+    try {
+      const response = await fetch(asset.src);
+      if (!response.ok) throw new Error('Could not read source video (' + response.status + ').');
+      const source = await response.blob();
+      const result = await desktop.generateMediaProxy({
+        bytes: await source.arrayBuffer(),
+        fileName: asset.name,
+        duration: asset.duration,
+        width: 960,
+        height: 540,
+        crf: 28,
+      });
+      onAddGeneratedAsset?.({
+        id: 'proxy_' + result.id,
+        name: asset.name.replace(/\.[^.]+$/, '') + ' · 540p Proxy',
+        kind: 'video',
+        src: result.src,
+        duration: result.duration,
+        width: result.width,
+        height: result.height,
+        thumbnail: asset.thumbnail,
+        sourceProvider: 'Kinetix Proxy',
+        sourceLicense: 'Derived editing copy · original asset preserved',
+        sourceCreator: 'Kinetix Editor',
+        attributionRequired: false,
+      });
+    } catch (error) {
+      setProxyError(error instanceof Error ? error.message : 'Media proxy generation failed.');
+    } finally {
+      setProxyBusyAssetId(null);
+    }
   };
 
   const saveAiApiKey = async () => {
@@ -750,6 +795,14 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
       {/* Content Area */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0">
+        {activeTab === 'bin' && proxyError && (
+          <div role="alert" className="rounded border border-[#7B3F43] bg-[#2B1B20] px-2.5 py-2 text-[10px] text-[#F6C1C7]">
+            <div className="flex items-start justify-between gap-2">
+              <span>{proxyError}</span>
+              <button type="button" onClick={() => setProxyError(null)} aria-label="Dismiss proxy error" className="shrink-0 text-[#F6C1C7]"><X className="h-3 w-3" /></button>
+            </div>
+          </div>
+        )}
         {activeTab === 'bin' &&
           (filteredAssets.length === 0 ? (
             <p className="text-xs text-[#6E7685] text-center py-6">
@@ -796,6 +849,18 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     )}
                   </div>
 
+                  {asset.kind === 'video' && (
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateProxy(asset)}
+                      disabled={proxyBusyAssetId !== null}
+                      title="Create a 960×540 H.264 editing proxy. The source video remains unchanged."
+                      aria-label={proxyBusyAssetId === asset.id ? 'Generating media proxy' : 'Generate media proxy'}
+                      className="p-1.5 rounded-md border border-[#355B53] bg-[#172C28] hover:bg-[#1E463E] text-[#8DE0CA] disabled:opacity-50 transition-colors shrink-0"
+                    >
+                      {proxyBusyAssetId === asset.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onAddAssetToTimeline(asset)}
