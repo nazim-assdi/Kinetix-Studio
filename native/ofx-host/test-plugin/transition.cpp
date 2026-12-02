@@ -142,7 +142,6 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
   OfxTime time = 0.0;
   OfxRectI window{};
   gPropertySuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
-  std::fprintf(stderr, "[OFX fixture] RenderTime=%0.6f\\n", time);
   gPropertySuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &window.x1);
 
   OfxParamSetHandle paramSet = nullptr;
@@ -154,7 +153,6 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
   double progress = 0.5;
   if (gParameterSuite->paramGetValueAtTime(transitionParam, time, &progress) != kOfxStatOK) return kOfxStatFailed;
   progress = std::max(0.0, std::min(1.0, progress));
-  std::fprintf(stderr, "[OFX fixture] Transition=%0.6f\\n", progress);
 
   OfxImageClipHandle fromClip = nullptr, toClip = nullptr, outputClip = nullptr;
   if (gEffectSuite->clipGetHandle(effect, kOfxImageEffectTransitionSourceFromClipName, &fromClip, nullptr) != kOfxStatOK ||
@@ -221,10 +219,6 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
         for (int channel = 0; channel < 4; ++channel) {
           const float fromValue = fromPixel ? readComponent(fromPixel + static_cast<std::size_t>(channel) * componentBytes, pixelDepth) : 0.0f;
           const float toValue = toPixel ? readComponent(toPixel + static_cast<std::size_t>(channel) * componentBytes, pixelDepth) : 0.0f;
-          if (x == window.x1 && y == window.y1 && channel == 0) {
-            std::fprintf(stderr, "[OFX fixture pixels] depth=%s from=%0.6f to=%0.6f progress=%0.6f\\n",
-              pixelDepth, fromValue, toValue, progress);
-          }
           writeComponent(destination + static_cast<std::size_t>(channel) * componentBytes, pixelDepth,
             fromValue + (toValue - fromValue) * static_cast<float>(progress));
         }
