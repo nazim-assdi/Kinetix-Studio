@@ -25,6 +25,8 @@ import {
   WorkAreaRange,
   WorkspacePreset,
   TextLayerProps,
+  PropertyLink,
+  SliderController,
 } from './types/editor';
 import {
   INITIAL_ASSETS,
@@ -71,6 +73,7 @@ import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectPar
 import { createMediaCache } from './renderer/canvasRenderer';
 import { loadNamedProject, loadProjectFromIndexedDb, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
 import { orderFusionEffectIds } from './engine/fusionGraph';
+import { reparentClipKeepWorld, wouldCreatePropertyLinkCycle } from './engine/parenting';
 import { createTimelineTransition, resolveTransitionPairForClip } from './engine/transitions';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { audioEngine } from './audio/audioEngine';
@@ -1367,7 +1370,7 @@ export default function App() {
     (clipId: string) => {
       const target = clips.find((c) => c.id === clipId);
       if (!target) return;
-      const evalT = evaluateClipTransform(target, playheadRef.current);
+      const evalT = evaluateClipTransform(target, playheadRef.current, clips);
       const frozen = freezeFrameClip(target, playheadRef.current, evalT);
       commitHistory(tracks, [...clips, frozen]);
       setSelectedClipId(frozen.id);
@@ -1389,7 +1392,7 @@ export default function App() {
     (clipId: string, anchorX: number, anchorY: number) => {
       updateClipById(clipId, (clip) => {
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-        const current = evaluateClipTransform(clip, localTime);
+        const current = evaluateClipTransform(clip, playheadRef.current, clips);
         const deltaAnchorX = anchorX - (current.anchorX ?? 0);
         const deltaAnchorY = anchorY - (current.anchorY ?? 0);
         const radians = (current.rotation * Math.PI) / 180;
@@ -1567,7 +1570,7 @@ export default function App() {
         if (near) {
           return removeKeyframeAtTime(clip, prop, near.id);
         }
-        const currentVal = evaluateAnimatableValue(clip, prop, playheadTime);
+        const currentVal = evaluateAnimatableValue(clip, prop, playheadTime, clips);
         return upsertKeyframe(clip, prop, localTime, Number(currentVal.toFixed(1)));
       },
       true
@@ -1840,7 +1843,7 @@ export default function App() {
       clipId,
       (clip) => {
         let list = [...(clip.keyframes[prop] ?? [])].sort((a, b) => a.time - b.time);
-        const currentValue = evaluateAnimatableValue(clip, prop, playheadRef.current);
+        const currentValue = evaluateAnimatableValue(clip, prop, playheadRef.current, clips);
         if (list.length < 2) {
           const idBase = `kf_graph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
           if (list.length === 0) {
@@ -3384,8 +3387,29 @@ export default function App() {
               onToggle3D={(clipId) =>
                 updateClipById(clipId, (c) => ({ ...c, is3D: !c.is3D }), true)
               }
-              onSetParent={(clipId, parentId) =>
-                updateClipById(clipId, (c) => ({ ...c, parentId }), true)
+              onSetParent={(clipId, parentId) => {
+                const nextClips = reparentClipKeepWorld(clips, clipId, parentId, playheadRef.current);
+                if (!nextClips) {
+                  setSaveBadgeText('Parent link rejected · hierarchy cycle or missing layer');
+                  return;
+                }
+                commitHistory(tracks, nextClips);
+                setSaveBadgeText(parentId ? 'Parent linked · world transform preserved' : 'Parent removed · world transform preserved');
+              }}
+              onUpdatePropertyLink={(clipId, prop, link: PropertyLink | null) => {
+                if (link && wouldCreatePropertyLinkCycle(clips, clipId, prop, link)) {
+                  setSaveBadgeText('Pick Whip link rejected · dependency cycle');
+                  return;
+                }
+                updateClipById(clipId, (clip) => {
+                  const propertyLinks = { ...(clip.propertyLinks ?? {}) };
+                  if (link) propertyLinks[prop] = link;
+                  else delete propertyLinks[prop];
+                  return { ...clip, propertyLinks };
+                }, true);
+              }}
+              onUpdateControllerSliders={(clipId, controllerSliders: SliderController[]) =>
+                updateClipById(clipId, (clip) => ({ ...clip, controllerSliders }), true)
               }
               onResetTransform={handleResetTransform}
               onUpdateBlendMode={(clipId, blendMode: BlendMode) =>

@@ -17,6 +17,7 @@ import {
   Zap,
   Snowflake,
   FunctionSquare,
+  Unlink,
   ArrowUp,
   ArrowDown,
 } from 'lucide-react';
@@ -30,11 +31,14 @@ import {
   TimelineClip,
   TrackMatteMode,
   SpeedRampPoint,
+  PropertyLink,
+  SliderController,
 } from '../types/editor';
 import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
 import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
+import { wouldCreateParentCycle } from '../engine/parenting';
 import { TEXT_ANIMATORS } from '../data/textAnimators';
 import { ColorPalettePicker } from './ColorPalettePicker';
 
@@ -56,6 +60,8 @@ interface EffectControlsPanelProps {
   onToggleKeyframeAtPlayhead: (clipId: string, prop: AnimatableProperty) => void;
   onToggle3D: (clipId: string) => void;
   onSetParent: (clipId: string, parentId: string | null) => void;
+  onUpdatePropertyLink: (clipId: string, prop: AnimatableProperty, link: PropertyLink | null) => void;
+  onUpdateControllerSliders: (clipId: string, sliders: SliderController[]) => void;
   onResetTransform: (clipId: string) => void;
   onUpdateBlendMode: (clipId: string, mode: BlendMode) => void;
   onUpdateTrackMatte: (clipId: string, mode: TrackMatteMode) => void;
@@ -211,6 +217,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onToggleKeyframeAtPlayhead,
   onToggle3D,
   onSetParent,
+  onUpdatePropertyLink,
+  onUpdateControllerSliders,
   onResetTransform,
   onUpdateBlendMode,
   onUpdateTrackMatte,
@@ -290,7 +298,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     0,
     Math.min(selectedClip.duration, playheadTime - selectedClip.start)
   );
-  const currentTransform = evaluateClipTransform(selectedClip, playheadTime);
+  const currentTransform = evaluateClipTransform(selectedClip, playheadTime, allClips);
   const isVisual =
     selectedClip.kind !== 'audio' &&
     selectedClip.kind !== 'camera' &&
@@ -300,7 +308,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     (r) => (!r.only3D || selectedClip.is3D || selectedClip.kind === 'camera' || selectedClip.kind === 'light') && (!r.onlyShape || selectedClip.kind === 'shape')
   );
   const parentCandidates = allClips.filter(
-    (c) => c.id !== selectedClip.id && c.kind !== 'audio'
+    (c) => c.id !== selectedClip.id && c.kind !== 'audio' &&
+      !wouldCreateParentCycle(allClips, selectedClip.id, c.id)
   );
   const speedRampPoints = selectedClip.speedRamp ?? [];
   const effectSearchText = effectSearch.trim().toLowerCase();
@@ -460,6 +469,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 const hasKfHere = kfs.some((k) => Math.abs(k.time - localTime) <= 0.05);
                 const val = Number((((currentTransform as unknown as Record<string, number>)[row.prop]) ?? 0).toFixed(1));
                 const expr = selectedClip.expressions?.[row.prop];
+                const propertyLink = selectedClip.propertyLinks?.[row.prop];
+                const propertyLinkValue = propertyLink
+                  ? `${propertyLink.sourceClipId}::${propertyLink.sourceProperty}`
+                  : '';
 
                 return (
                   <div key={row.prop} className="space-y-1">
@@ -599,6 +612,50 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </select>
                       </div>
                     )}
+
+                    <div className="flex items-center gap-1 pt-1">
+                      <span className="text-[9px] uppercase tracking-wide text-[#718096] w-12 shrink-0">Pick Whip</span>
+                      <select
+                        aria-label={`${row.label} Pick Whip Source`}
+                        value={propertyLinkValue}
+                        onChange={(event) => {
+                          const selected = event.target.value;
+                          if (!selected) { onUpdatePropertyLink(selectedClip.id, row.prop, null); return; }
+                          const separator = selected.indexOf('::');
+                          if (separator < 0) return;
+                          const sourceClipId = selected.slice(0, separator);
+                          const sourceProperty = selected.slice(separator + 2) as PropertyLink['sourceProperty'];
+                          onUpdatePropertyLink(selectedClip.id, row.prop, {
+                            sourceClipId, sourceProperty, expression: propertyLink?.expression ?? 'source', enabled: true,
+                          });
+                        }}
+                        className="min-w-0 flex-1 bg-[#111215] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] text-[#C8CDD6]"
+                      >
+                        <option value="">Unlinked</option>
+                        {allClips.filter((source) => source.kind !== 'audio' && source.id !== selectedClip.id).map((source) => (
+                          <optgroup key={source.id} label={source.name}>
+                            {(['x','y','z','scale','rotation','rotationX','rotationY','opacity','anchorX','anchorY'] as AnimatableProperty[]).map((sourceProp) => (
+                              <option key={sourceProp} value={`${source.id}::${sourceProp}`}>{sourceProp}</option>
+                            ))}
+                            {(source.controllerSliders ?? []).map((controller) => (
+                              <option key={controller.id} value={`${source.id}::controller:${controller.id}`}>{controller.name} · Slider</option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                      {propertyLink && (
+                        <>
+                          <input aria-label={`${row.label} Pick Whip Math Expression`}
+                            title='Use "source" for the linked value and "value" for this property'
+                            value={propertyLink.expression ?? 'source'}
+                            onChange={(event) => onUpdatePropertyLink(selectedClip.id, row.prop, { ...propertyLink, expression: event.target.value })}
+                            className="w-24 min-w-0 bg-[#0E1013] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] font-mono text-[#9FE3D2]" />
+                          <button type="button" aria-label={`Unlink ${row.label}`} title="Remove Pick Whip link"
+                            onClick={() => onUpdatePropertyLink(selectedClip.id, row.prop, null)}
+                            className="p-1 rounded text-[#F87171] hover:bg-[#3A2024]"><Unlink className="w-3 h-3" /></button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -632,6 +689,49 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   ))}
                 </select>
               </div>
+
+              {selectedClip.kind === 'null' && (
+                <div className="rounded border border-[#3B3326] bg-[#191710] p-2 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-[#F2C36B]">Null Master Sliders</span>
+                    <button type="button" onClick={() => onUpdateControllerSliders(selectedClip.id, [
+                      ...(selectedClip.controllerSliders ?? []),
+                      { id: `slider_${Date.now()}`, name: `Slider ${(selectedClip.controllerSliders?.length ?? 0) + 1}`, value: 50, min: 0, max: 100 },
+                    ])} className="flex items-center gap-1 rounded bg-[#3B2D16] px-2 py-1 text-[10px] text-[#FFE2A5] hover:bg-[#57401D]">
+                      <Plus className="h-3 w-3" /> Add Slider
+                    </button>
+                  </div>
+                  {(selectedClip.controllerSliders ?? []).map((controller) => (
+                    <div key={controller.id} className="rounded bg-[#111215] border border-[#302A20] p-2 space-y-1.5">
+                      <div className="flex items-center gap-1">
+                        <input aria-label="Slider Controller Name" value={controller.name} maxLength={50}
+                          onChange={(event) => onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, name: event.target.value } : item))}
+                          className="min-w-0 flex-1 bg-transparent text-[10px] text-[#E6E8EC] outline-none" />
+                        <button type="button" aria-label="Delete Slider Controller" onClick={() => onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).filter((item) => item.id !== controller.id))}
+                          className="p-1 text-[#F87171] hover:bg-[#3A2024] rounded"><Trash2 className="h-3 w-3" /></button>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <input aria-label="Slider Minimum" type="number" value={controller.min} onChange={(event) => {
+                          const min = Number(event.target.value);
+                          if (Number.isFinite(min)) onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, min, max: Math.max(min, item.max), value: Math.max(min, item.value) } : item));
+                        }} className="w-14 bg-[#0B0D10] border border-[#30343D] rounded px-1 py-1 text-[9px] text-[#9BA1AD]" />
+                        <input aria-label="Master Slider Value" type="range" min={controller.min} max={Math.max(controller.min, controller.max)} value={Math.max(controller.min, Math.min(controller.max, controller.value))}
+                          onChange={(event) => onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, value: Number(event.target.value) } : item))}
+                          className="min-w-0 flex-1 studio-slider" />
+                        <input aria-label="Slider Value" type="number" value={controller.value} onChange={(event) => {
+                          const value = Number(event.target.value);
+                          if (Number.isFinite(value)) onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, value: Math.min(item.max, Math.max(item.min, value)) } : item));
+                        }} className="w-14 bg-[#0B0D10] border border-[#30343D] rounded px-1 py-1 text-[9px] text-[#E6E8EC]" />
+                        <input aria-label="Slider Maximum" type="number" value={controller.max} onChange={(event) => {
+                          const max = Number(event.target.value);
+                          if (Number.isFinite(max)) onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, max: Math.max(item.min, max), value: Math.min(Math.max(item.min, max), item.value) } : item));
+                        }} className="w-14 bg-[#0B0D10] border border-[#30343D] rounded px-1 py-1 text-[9px] text-[#9BA1AD]" />
+                      </div>
+                    </div>
+                  ))}
+                  {(selectedClip.controllerSliders ?? []).length === 0 && <p className="text-[9px] text-[#7E8594]">Add a slider, then Pick Whip another layer property to this Null controller.</p>}
+                </div>
+              )}
 
               {isVisual && selectedClip.kind !== 'null' && (
                 <>
