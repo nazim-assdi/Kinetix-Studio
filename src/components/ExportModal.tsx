@@ -100,6 +100,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     };
   }, []);
 
+  const exportClips = useMemo(() => clips.map((clip) => {
+    const sourceAsset = assets.find((asset) => asset.id === clip.assetId);
+    // Timeline preview may use a linked proxy; all master exports restore the original source.
+    if (sourceAsset?.kind === 'video' && sourceAsset.src && clip.src !== sourceAsset.src) {
+      return { ...clip, src: sourceAsset.src };
+    }
+    return clip;
+  }), [clips, assets]);
+
   if (!isOpen) return null;
 
   const preset =
@@ -110,14 +119,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  const exportClips = useMemo(() => clips.map((clip) => {
-    const sourceAsset = assets.find((asset) => asset.id === clip.assetId);
-    // Timeline preview may use a linked proxy; all master exports restore the original source.
-    if (sourceAsset?.kind === 'video' && sourceAsset.src && clip.src !== sourceAsset.src) {
-      return { ...clip, src: sourceAsset.src };
-    }
-    return clip;
-  }), [clips, assets]);
   const contentRange = resolveActiveTimelineContentRange(exportClips, tracks);
   const hasContent = contentRange.hasContent;
   const contentClips = contentRange.clips;
