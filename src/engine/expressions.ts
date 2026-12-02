@@ -1,5 +1,6 @@
 import type { TimelineClip } from '../types/editor';
 import { parse } from 'acorn';
+import { createTextDocument } from './textDocument';
 
 type RuntimeFunction = (...args: any[]) => any;
 type RuntimeValue = any;
@@ -8,7 +9,7 @@ type Node = any;
 export interface ExpressionKeyframe {
   id?: string;
   time: number;
-  value: any;
+  value: number;
   easing?: string;
 }
 
@@ -32,13 +33,15 @@ export interface ExpressionContext {
   time: number;
   localTime: number;
   duration: number;
-  value: number;
+  value: any;
   source?: number;
   seedOffset?: number;
   property?: string;
   clip?: ExpressionClipContext;
   textDocument?: import('../types/editor').TextDocument;
   host?: ExpressionRuntimeHost;
+  activeCameraId?: string;
+  markers?: { time: number; comment?: string; chapter?: string }[];
   allClips?: ExpressionClipContext[];
   keyframes?: ExpressionKeyframe[];
   composition?: { width: number; height: number; duration: number; fps: number };
@@ -465,6 +468,34 @@ function evalStatement(node: Node, scope: Scope, state: RuntimeState, captureLas
   }
 }
 
+function createExpressionPropertyGroup(group: import('../types/editor').EffectPropertyGroup, state: RuntimeState): RuntimeFunction & Record<string, RuntimeValue> {
+  const children = [...(group.properties ?? []), ...(group.groups ?? []).map((item) => ({ id: item.id, name: item.name, matchName: item.matchName, value: undefined, enabled: item.enabled, children: item.properties }))];
+  const find = (reference: number | string) => typeof reference === 'number'
+    ? children[Math.max(0, Math.floor(reference) - 1)]
+    : children.find((item) => item.name.toLowerCase() === String(reference).toLowerCase() || item.matchName?.toLowerCase() === String(reference).toLowerCase() || item.id === String(reference));
+  const callable = markFunction((reference: number | string) => {
+    const item = find(reference);
+    if (!item) return undefined;
+    if ('properties' in item) return createExpressionPropertyGroup(item as any, state);
+    const property = item as import('../types/editor').EffectProperty;
+    const wrapped = property.value;
+    if (typeof wrapped === 'number') {
+      const result = new Number(wrapped);
+      Object.assign(result, { value: wrapped, name: property.name, matchName: property.matchName, enabled: property.enabled ?? true });
+      return result;
+    }
+    return Object.freeze({ ...property });
+  }, state) as RuntimeFunction & Record<string, RuntimeValue>;
+  Object.assign(callable, {
+    nameLabel: group.name,
+    matchName: group.matchName ?? group.name,
+    enabled: group.enabled ?? true,
+    numProperties: children.length,
+    property: markFunction((reference: number | string) => callable(reference), state),
+  });
+  return callable;
+}
+
 function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Scope {
   const scope = new Scope();
   const clip = ctx.clip;
@@ -588,12 +619,72 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     nextVisited.add(layer.id);
     const transform = transformForClip(layer, time);
     const parent = layer.parentId ? ctx.allClips?.find((candidate) => candidate.id === layer.parentId) : undefined;
-    const width = layer.shapeProps?.width ?? layer.solidProps?.width ?? Math.max(120, (layer.textProps?.text?.length ?? 8) * (layer.textProps?.fontSize ?? 48) * 0.65);
-    const height = layer.shapeProps?.height ?? layer.solidProps?.height ?? Math.max(48, (layer.textProps?.fontSize ?? 48) * 1.45);
+    const sourceInfo = ctx.host?.getSourceInfo?.(layer.id) ?? layer.sourceInfo ?? {
+      name: layer.name, width: 0, height: 0, duration: layer.duration,
+      frameRate: ctx.composition?.fps ?? 30, pixelAspect: 1, displayStartTime: 0,
+      hasVideo: layer.kind === 'video' || layer.kind === 'image',
+      hasAudio: layer.kind === 'video' || layer.kind === 'audio',
+      sourceType: layer.kind === 'video' ? 'video' : layer.kind === 'image' ? 'still' : layer.kind === 'audio' ? 'audio' : layer.kind === 'text' ? 'text' : layer.kind === 'shape' ? 'shape' : 'generated',
+    };
+    const textDocument = ctx.textDocument ?? (layer.textProps ? createTextDocument(layer.textProps) : undefined);
+    const sourceRect = (includeExtents = false) => {
+      const width = sourceInfo.width || layer.shapeProps?.width || layer.solidProps?.width ||
+        Math.max(120, (layer.textProps?.text?.length ?? 8) * (layer.textProps?.fontSize ?? 48) * 0.65);
+      const height = sourceInfo.height || layer.shapeProps?.height || layer.solidProps?.height ||
+        Math.max(48, (layer.textProps?.fontSize ?? 48) * 1.45);
+      const expand = includeExtents ? (layer.textProps?.strokeWidth ?? 0) * 2 : 0;
+      return Object.freeze({ top: -height / 2 - expand, left: -width / 2 - expand, width: width + expand * 2, height: height + expand * 2, right: width / 2 + expand, bottom: height / 2 + expand });
+    };
+    const footage = Object.freeze({
+      name: sourceInfo.name || layer.name,
+      fileName: sourceInfo.fileName ?? sourceInfo.name ?? layer.name,
+      width: sourceInfo.width,
+      height: sourceInfo.height,
+      duration: sourceInfo.duration,
+      frameRate: sourceInfo.frameRate,
+      pixelAspect: sourceInfo.pixelAspect,
+      displayStartTime: sourceInfo.displayStartTime,
+      hasVideo: sourceInfo.hasVideo,
+      hasAudio: sourceInfo.hasAudio,
+      sourceType: sourceInfo.sourceType,
+      colorSpace: sourceInfo.colorSpace ?? 'sRGB',
+      isStill: sourceInfo.sourceType === 'still',
+      isMissing: !layer.src && sourceInfo.sourceType !== 'generated',
+    });
     const toWorld = (point: number[]) => ctx.toWorld?.(layer.id, point, time) ?? point;
     const fromWorld = (point: number[]) => ctx.fromWorld?.(layer.id, point, time) ?? point;
     const toComp = (point: number[]) => ctx.toComp?.(layer.id, point, time) ?? point;
     const fromComp = (point: number[]) => ctx.fromComp?.(layer.id, point, time) ?? point;
+    const toCompVec = (vector: number[]) => ctx.host?.toCompVec?.(layer.id, vector, time, []) ?? vector;
+    const fromCompVec = (vector: number[]) => ctx.host?.fromCompVec?.(layer.id, vector, time, []) ?? vector;
+    const sampleImage = (point: number[], radius = [0.5, 0.5], postEffect = true, sampleTime = time) =>
+      ctx.host?.sampleImage?.(layer.id, point, radius, postEffect, sampleTime) ?? [0, 0, 0, 0];
+    const sampleImageAsync = (point: number[], radius = [0.5, 0.5], postEffect = true, sampleTime = time) =>
+      ctx.host?.sampleImageAsync?.(layer.id, point, radius, postEffect, sampleTime) ??
+      Promise.resolve(sampleImage(point, radius, postEffect, sampleTime));
+    const textApi = textDocument ? Object.freeze({
+      sourceText: textDocument,
+      animator: Object.freeze({ selector: Object.freeze({ amount: 100 }) }),
+      characterRange: markFunction((start: number, length = 1) => {
+        const style = textDocument.characterStyles.find((range) => start >= range.start && start < range.end)?.style ?? {};
+        return Object.freeze({ start, length, ...style, text: textDocument.text.slice(start, start + length) });
+      }, state),
+      paragraphRange: markFunction((start: number, length = 1) => {
+        const style = textDocument.paragraphStyles.find((range) => start >= range.start && start < range.end);
+        return Object.freeze({ start, length, ...(style ?? {}) });
+      }, state),
+    }) : undefined;
+    const markerApi = Object.freeze({
+      numKeys: (ctx.markers ?? []).length,
+      key: markFunction((index: number) => {
+        const marker = ctx.markers?.[index - 1];
+        return marker ? Object.freeze({ index, time: marker.time, comment: marker.comment ?? '', chapter: marker.chapter ?? '' }) : undefined;
+      }, state),
+      nearestKey: markFunction((sampleTime: number) => {
+        const marker = [...(ctx.markers ?? [])].sort((a, b) => Math.abs(a.time - sampleTime) - Math.abs(b.time - sampleTime))[0];
+        return marker ? Object.freeze({ time: marker.time, comment: marker.comment ?? '', chapter: marker.chapter ?? '' }) : undefined;
+      }, state),
+    });
     return Object.freeze({
       name: layer.name,
       id: layer.id,
@@ -602,14 +693,25 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       outPoint: layer.start + layer.duration,
       startTime: layer.start,
       duration: layer.duration,
+      source: footage,
+      footage,
+      hasVideo: sourceInfo.hasVideo,
+      hasAudio: sourceInfo.hasAudio,
       hasParent: Boolean(parent),
+      hasVideoFrame: sourceInfo.hasVideo,
+      marker: markerApi,
+      text: textApi,
       parent: parent ? layerProxy(parent, time, nextVisited) : null,
       transform,
       toWorld: markFunction(toWorld, state),
       fromWorld: markFunction(fromWorld, state),
       toComp: markFunction(toComp, state),
       fromComp: markFunction(fromComp, state),
-      sourceRectAtTime: markFunction(() => Object.freeze({ top: -height / 2, left: -width / 2, width, height, right: width / 2, bottom: height / 2 }), state),
+      toCompVec: markFunction(toCompVec, state),
+      fromCompVec: markFunction(fromCompVec, state),
+      sampleImage: markFunction(sampleImage, state),
+      sampleImageAsync: markFunction(sampleImageAsync, state),
+      sourceRectAtTime: markFunction((_sampleTime = time, includeExtents = false) => sourceRect(Boolean(includeExtents)), state),
       effect: markFunction((effectRef: number | string) => {
         const effects = layer.effects ?? [];
         const found = typeof effectRef === 'number'
@@ -619,11 +721,15 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
               item.id === String(effectRef));
         if (!found) return undefined;
         const parameterKeys = Object.keys(found.params ?? {});
+        const nestedProperties = found.propertyGroups ?? [];
         const parameterValue = (parameterRef: number | string) => {
           const parameter = typeof parameterRef === 'number'
             ? parameterKeys[Math.max(0, Math.floor(parameterRef) - 1)]
             : parameterKeys.find((key) => key.toLowerCase() === String(parameterRef).toLowerCase());
-          if (!parameter) return undefined;
+          if (!parameter) {
+            const childGroup = nestedProperties.find((group) => group.name.toLowerCase() === String(parameterRef).toLowerCase() || group.matchName?.toLowerCase() === String(parameterRef).toLowerCase());
+            return childGroup ? createExpressionPropertyGroup(childGroup, state) : undefined;
+          }
           const base = Number(found.params[parameter] ?? 0);
           const value = ctx.sampleEffectProperty?.(layer.id, found.id, parameter, time) ?? base;
           const wrapped = new Number(value);
@@ -646,14 +752,19 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
           effectName: found.name,
           id: found.id,
           enabled: found.enabled,
-          numProperties: parameterKeys.length,
+          numProperties: parameterKeys.length + nestedProperties.length,
+          property: markFunction((index: number | string) => parameterValue(index), state),
           param: markFunction((index: number) => parameterValue(index), state),
+          group: markFunction((name: string) => parameterValue(name), state),
         });
         return group;
       }, state),
     });
   };
   const thisLayer = layerProxy(clip, ctx.time);
+  const activeCameraClip = ctx.activeCameraId
+    ? ctx.allClips?.find((candidate) => candidate.id === ctx.activeCameraId)
+    : ctx.allClips?.find((candidate) => candidate.kind === 'camera' && state.currentTime >= candidate.start && state.currentTime <= candidate.start + candidate.duration);
   const thisComp = Object.freeze({
     width: ctx.composition?.width ?? 1920,
     height: ctx.composition?.height ?? 1080,
@@ -661,6 +772,8 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     frameRate: ctx.composition?.fps ?? 30,
     frameDuration,
     displayStartTime: 0,
+    numLayers: (ctx.allClips ?? []).filter((candidate) => !['audio','light'].includes(candidate.kind)).length,
+    activeCamera: activeCameraClip ? layerProxy(activeCameraClip, ctx.time) : null,
     layer: markFunction((layerRef: number | string) => {
       const layers = ctx.allClips ?? [];
       const layer = typeof layerRef === 'number'
@@ -724,7 +837,20 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     localTime: state.currentLocalTime,
     duration: ctx.duration,
     value: ctx.value,
-    source: ctx.source ?? ctx.value,
+    source: ctx.source ?? (clip ? (ctx.host?.getSourceInfo?.(clip.id) ?? clip.sourceInfo ?? clip) : ctx.value),
+    footage: markFunction((clipRef?: string | number) => {
+      const layer = clipRef === undefined ? clip : typeof clipRef === 'number'
+        ? (ctx.allClips ?? [])[Math.max(0, Math.floor(clipRef) - 1)]
+        : (ctx.allClips ?? []).find((item) => item.id === clipRef || item.name === clipRef);
+      if (!layer) return undefined;
+      return ctx.host?.getSourceInfo?.(layer.id) ?? layer.sourceInfo;
+    }, state),
+    sampleImage: markFunction((point: number[], radius = [0.5, 0.5], postEffect = true) =>
+      ctx.host?.sampleImage?.(clip?.id ?? '', point, radius, postEffect, state.currentTime) ?? [0, 0, 0, 0], state),
+    sampleImageAsync: markFunction((point: number[], radius = [0.5, 0.5], postEffect = true) =>
+      ctx.host?.sampleImageAsync?.(clip?.id ?? '', point, radius, postEffect, state.currentTime) ?? Promise.resolve([0, 0, 0, 0]), state),
+    thisSource: clip ? (ctx.host?.getSourceInfo?.(clip.id) ?? clip.sourceInfo) : undefined,
+    thisCompWidth: ctx.composition?.width ?? 1920,
     inPoint: clip?.start ?? 0,
     outPoint: (clip?.start ?? 0) + (clip?.duration ?? ctx.duration),
     thisComp,
@@ -748,6 +874,11 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       fromEntries: markFunction((entries: any[]) => Object.fromEntries(entries), state),
       is: markFunction(Object.is, state),
       hasOwn: markFunction((value: any, key: string) => Object.prototype.hasOwnProperty.call(value, key), state),
+    }),
+    Promise: Object.freeze({
+      resolve: markFunction((value: any) => Promise.resolve(value), state),
+      all: markFunction((values: any[]) => Promise.all(values), state),
+      race: markFunction((values: any[]) => Promise.race(values), state),
     }),
     wiggle: markFunction(wiggle, state),
     random: markFunction(random, state),
@@ -775,6 +906,27 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     normalize: markFunction((values: number[]) => {
       const magnitude = Math.hypot(...values);
       return magnitude ? values.map((value) => value / magnitude) : values.map(() => 0);
+    }, state),
+    smooth: markFunction((sampleTime: number, width = 5, samples = 5) => {
+      const count = Math.max(2, Math.min(64, Math.floor(samples)));
+      const span = Math.max(frameDuration, Number(width) || 5);
+      let total = 0;
+      for (let index = 0; index < count; index++) {
+        const at = sampleTime - span / 2 + (span * index) / (count - 1);
+        total += sample(at);
+      }
+      return total / count;
+    }, state),
+    createPath: markFunction((points: number[][], inTangents: number[][] = [], outTangents: number[][] = [], isClosed = false) =>
+      Object.freeze({
+        vertices: points.map((point) => [...point]),
+        inTangents: inTangents.map((point) => [...point]),
+        outTangents: outTangents.map((point) => [...point]),
+        isClosed: Boolean(isClosed),
+      }), state),
+    createTextDocument: markFunction((text: string) => {
+      if (!clip?.textProps) return { text: String(text ?? ''), fontFamily: 'Arial', fontSize: 48, fontWeight: 400, fillColor: '#FFFFFF', strokeColor: '#000000', strokeWidth: 0, tracking: 0, leading: 57.6, justification: 'left', baselineShift: 0, fauxBold: false, fauxItalic: false, applyFill: true, applyStroke: false, boxText: false, boxWidth: 0, boxHeight: 0, characterStyles: [], paragraphStyles: [] };
+      return createTextDocument({ ...clip.textProps, text: String(text ?? '') });
     }, state),
     lookAt: markFunction((from: number[], to: number[]) => {
       const dx = to[0] - from[0], dy = to[1] - from[1], dz = (to[2] ?? 0) - (from[2] ?? 0);
