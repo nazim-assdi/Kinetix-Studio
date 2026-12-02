@@ -7,15 +7,15 @@ Status: **A shared WebGPU timeline compositor now drives the Active Camera Progr
 1. The editor evaluates the active timeline time, visible/solo tracks, neighbouring transition clips, track mattes, transforms, cameras/lights and media frames.
 2. Each clip is rasterized in isolation by the existing reference layer renderer. It preserves the established video/image frame decode, text and vector drawing, per-clip effects and color grades, masks/person mattes, parent transforms and 3D camera projection. The isolated result is a transparent layer surface with clip opacity baked in and its blend mode left for the compositor.
 3. Each isolated canvas is uploaded to a WebGPU RGBA8 source texture. A shader pass converts the encoded colour values into linear premultiplied RGBA16F working textures.
-4. The GPU render graph applies layer order, source-over and supported blend modes (multiply, screen, overlay, add), built-in cross-dissolve/dip/wipe/push/zoom transitions, and supported adjustment-layer brightness/contrast/saturation passes.
+4. The GPU render graph applies layer order, premultiplied-alpha source-over and supported blend modes (multiply, screen, overlay, add), built-in cross-dissolve/dip/wipe/push/zoom transitions (including push/zoom intensity), and supported adjustment-layer brightness/contrast/saturation passes. Final readback converts the GPU's premultiplied linear working pixels to straight-alpha sRGB for ImageData and FFmpeg.
 5. An ACES tone-map and sRGB output pass writes the final RGBA8 SDR frame. Program Monitor displays the frame; PNG snapshot and offline MP4 export use the same frame function. The native FFmpeg worker still performs audio muxing and video encoding.
 
 ## WebGPU graph and resources
 
 - `src/renderer/gpuRenderGraph.ts` validates pass dependencies, rejects missing resources/cycles and calculates resource lifetimes.
-- `src/renderer/gpuRenderExecutor.ts` requests a high-performance WebGPU adapter/device and compiles render pipelines for `rgba8unorm` and `rgba16float`.
+- `src/renderer/gpuRenderExecutor.ts` requests a high-performance WebGPU adapter/device and compiles render pipelines for `rgba8unorm` and `rgba16float`. Intermediate sampling uses manual bilinear `textureLoad`, avoiding the optional `float16-filterable` feature on adapters that do not expose it.
 - Intermediate clip, transition, composite and adjustment surfaces are RGBA16F. External Canvas/video-decoder frame uploads are RGBA8. Final output is RGBA8 SDR for the current H.264/PNG and browser-canvas handoff.
-- Textures are pooled by dimensions and format, reused only after their final dependent pass has been submitted, and destroyed when the executor/device is torn down.
+- Textures are pooled by dimensions and format, reused only after their final dependent pass has been submitted, and destroyed when the executor/device is torn down. The reuse pool is capped at 128 MiB; larger transient textures are released rather than retained across frames.
 - WebGPU device loss or pass failure rejects the frame. Program Monitor and export catch the error and use the Canvas2D reference frame for that frame/export continuation.
 - The export path creates one executor for the render, reuses it over frames and destroys it on completion, failure or cancellation.
 
@@ -53,7 +53,7 @@ Status: **A shared WebGPU timeline compositor now drives the Active Camera Progr
 
 ## Verification boundaries
 
-- Render-graph architecture tests cover dependency order, resource lifetimes, multi-source transition passes, RGBA16F intermediates, blend pass metadata and RGBA8 output.
+- Render-graph architecture tests cover dependency order, resource lifetimes, stable source/conversion scheduling, multi-source transition passes, RGBA16F intermediates, blend pass metadata and RGBA8 output. The Electron WebGPU smoke page verifies a linear-light red/blue cross-dissolve and straight-alpha RGBA8 readback when a browser WebGPU adapter is available.
 - CI TypeScript checking and production build validate the integration. A browser with an actual WebGPU adapter is still required to validate shader compilation and the rendered GPU pixels at runtime.
 - A software WebGPU implementation can validate functional execution but is not evidence of physical GPU acceleration. The user's PC, driver and browser must be tested independently.
 - WebGL2 is not yet a fallback executor. Without WebGPU, the renderer deliberately uses Canvas2D.
