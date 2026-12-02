@@ -9,6 +9,7 @@ import {
   awaitMediaReadyForFrame,
   MediaCache,
   renderCompositionFrame,
+  renderCompositionFrameAsync,
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import { resolveActiveTimelineContentRange } from '../engine/timelineRenderRange';
@@ -136,7 +137,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const offscreen = document.createElement('canvas');
       offscreen.width = outW;
       offscreen.height = outH;
-      renderCompositionFrame({
+      await renderCompositionFrameAsync({
         canvas: offscreen,
         composition: {
         ...composition,
@@ -156,6 +157,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         drawGizmo: false,
         renderScale: 1,
         perspectiveQuality: 'master',
+        nativeOfxRenderer: window.kinetixDesktop?.renderOpenFxFrame,
       });
       const url = offscreen.toDataURL('image/png');
       const a = document.createElement('a');
@@ -283,7 +285,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         await awaitMediaReadyForFrame(mediaCache, exportClips, time, exportFps);
         if (abortRef.current) throw new Error('Render cancelled.');
 
-        renderCompositionFrame({
+        await renderCompositionFrameAsync({
           canvas,
           composition: frameComposition,
           tracks,
@@ -298,6 +300,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           drawGizmo: false,
           renderScale: 1,
           perspectiveQuality: 'master',
+          nativeOfxRenderer: desktop?.renderOpenFxFrame,
         });
 
         outputContext.setTransform(1, 0, 0, 1, 0, 0);
