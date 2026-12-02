@@ -1,9 +1,9 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
-import { access, mkdir, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createWriteStream } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Writable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import { config as loadEnv } from 'dotenv';
@@ -1049,6 +1049,57 @@ ipcMain.handle('kinetix:remove-gemini-key', async () => {
 
 
 
+async function ensureCyclesAcesCgConfig(): Promise<string | null> {
+  const officialConfigUrl = 'https://github.com/AcademySoftwareFoundation/OpenColorIO-Config-ACES/releases/download/v4.0.0/cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio';
+  const expectedSha256 = '9e3ec773a7fbc0bb6666e428dedd8ccec4f59b8b6d40506c825cc7a8c02ff2ff';
+  const configuredPath = process.env.KINETIX_ACES_OCIO?.trim();
+
+  const validateConfig = async (filePath: string): Promise<boolean> => {
+    try {
+      const content = await readFile(filePath, 'utf8');
+      if (!content.includes('ACEScg')) return false;
+      return /^\\s*scene_linear\\s*:\\s*.*ACEScg.*$/m.test(content);
+    } catch {
+      return false;
+    }
+  };
+
+  if (configuredPath && await validateConfig(configuredPath)) return configuredPath;
+
+  const configDirectory = path.join(app.getPath('userData'), 'color-management');
+  const configPath = path.join(configDirectory, 'cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio');
+  if (await validateConfig(configPath)) return configPath;
+
+  try {
+    const response = await fetch(officialConfigUrl, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error('Official ACES OCIO config download returned HTTP ' + response.status + '.');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength < 1024 || bytes.byteLength > 256 * 1024) {
+      throw new Error('Downloaded ACES OCIO config has an unexpected size.');
+    }
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    if (digest !== expectedSha256) throw new Error('Official ACES OCIO config failed SHA-256 verification.');
+    const content = bytes.toString('utf8');
+    if (!/^\\s*scene_linear\\s*:\\s*.*ACEScg.*$/m.test(content)) {
+      throw new Error('The downloaded OCIO config does not declare ACEScg as its scene_linear role.');
+    }
+
+    await mkdir(configDirectory, { recursive: true });
+    const temporaryPath = configPath + '.' + randomUUID() + '.tmp';
+    try {
+      await writeFile(temporaryPath, bytes, { flag: 'wx' });
+      await rename(temporaryPath, configPath);
+    } catch (cause) {
+      try { await unlink(temporaryPath); } catch { /* Temporary file may not have been created. */ }
+      if (!(await validateConfig(configPath))) throw cause;
+    }
+    return configPath;
+  } catch {
+    // Offline machines or blocked downloads retain Blender's scene-linear AgX fallback.
+    return null;
+  }
+}
+
 async function findBlenderExecutable(): Promise<string | null> {
   const candidates: string[] = [];
   const configured = process.env.BLENDER_PATH?.trim();
@@ -1246,13 +1297,9 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
 
   try {
     const env = { ...process.env };
-    const acesConfig = process.env.KINETIX_ACES_OCIO?.trim();
-    if (acesConfig) {
-      try {
-        const configInfo = await stat(acesConfig);
-        if (configInfo.isFile()) env.OCIO = acesConfig;
-      } catch { /* The Blender bridge uses its verified scene-linear fallback. */ }
-    }
+    const acesConfig = await ensureCyclesAcesCgConfig();
+    if (acesConfig) env.OCIO = acesConfig;
+    else delete env.OCIO;
 
     const args = [
       '--background',
