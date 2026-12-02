@@ -129,7 +129,8 @@ function renderIsolatedClip(
   playheadTime: number,
   mediaCache: MediaCache,
   renderScale: number,
-  isPlaying: boolean
+  isPlaying: boolean,
+  previewOverflow: number
 ): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   renderCompositionFrame({
@@ -149,7 +150,7 @@ function renderIsolatedClip(
     drawGizmo: false,
     activeTool: 'select',
     renderScale,
-    previewOverflow: 0,
+    previewOverflow,
     renderOnlyClipIds: [clip.id],
     ignoreTransitions: true,
     ignoreClipBlendModes: true,
@@ -284,13 +285,28 @@ async function buildTimelinePassPlan(options: {
   mediaCache: MediaCache;
   renderScale: number;
   isPlaying: boolean;
+  previewOverflow: number;
 }): Promise<TimelinePassPlan> {
   const { composition, tracks, clips, playheadTime, mediaCache, renderScale, isPlaying } = options;
-  const backing = resolveBackingSize(composition.width, composition.height, renderScale);
+  const overflow = Math.max(0, Math.min(640, Math.round(options.previewOverflow)));
+  const stageWidth = composition.width + overflow * 2;
+  const stageHeight = composition.height + overflow * 2;
+  const backing = resolveBackingSize(stageWidth, stageHeight, renderScale);
   const workingComposition = { ...composition };
   const nodes: GpuRenderNode[] = [];
   const sources = new Map<string, CanvasImageSource>();
-  const background = createSolidBackground(backing.width, backing.height, composition.backgroundColor);
+  const background = document.createElement('canvas');
+  background.width = backing.width;
+  background.height = backing.height;
+  const backgroundContext = background.getContext('2d');
+  if (!backgroundContext) throw new Error('Could not create the GPU sequence background texture.');
+  backgroundContext.fillStyle = composition.backgroundColor || '#090A0D';
+  backgroundContext.fillRect(
+    Math.round(overflow * backing.scale),
+    Math.round(overflow * backing.scale),
+    Math.round(composition.width * backing.scale),
+    Math.round(composition.height * backing.scale)
+  );
   let accumulator = addRasterSource(
     nodes, sources, 'sequence-background', background, backing.width, backing.height
   );
@@ -310,7 +326,7 @@ async function buildTimelinePassPlan(options: {
   const addClipLayer = (clip: TimelineClip, key: string): string => {
     const canvas = renderIsolatedClip(
       clip, workingComposition, tracks, clips, playheadTime,
-      mediaCache, backing.scale, isPlaying
+      mediaCache, backing.scale, isPlaying, overflow
     );
     const id = addRasterSource(nodes, sources, key, canvas, canvas.width, canvas.height);
     layerCount += 1;
@@ -449,6 +465,7 @@ export async function renderTimelineFrameGpu(options: {
     mediaCache,
     isPlaying = false,
     renderScale = 1,
+    previewOverflow = 0,
   } = options;
   if (!isPlaying) {
     await awaitMediaReadyForFrame(mediaCache, clips, playheadTime, composition.fps);
@@ -462,6 +479,7 @@ export async function renderTimelineFrameGpu(options: {
     mediaCache,
     renderScale,
     isPlaying,
+    previewOverflow,
   });
   const result = await executor.render(plan.nodes, 'tone-map-output', plan.sources);
   try {
