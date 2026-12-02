@@ -155,6 +155,7 @@ export type EffectType =
   | 'bevelalpha'
   | 'channelshift'
   | 'mattechoker'
+  | 'native-ofx'
   | `plugin:${string}`;
 
 export type TextAnimatorPreset =
@@ -269,6 +270,8 @@ export interface EffectItem {
   /** Registry identity for a compiled Kinetix effect extension. */
   pluginId?: string;
   pluginEffectId?: string;
+  /** Native OpenFX identifier, executed only by the separate trusted native helper process. */
+  nativeOfxIdentifier?: string;
 }
 
 export type LayerMaskShape = 'rect' | 'rounded-rect' | 'ellipse' | 'pen' | 'brush' | 'lasso' | 'curve' | 'line';
