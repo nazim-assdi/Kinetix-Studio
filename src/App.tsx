@@ -1589,6 +1589,36 @@ export default function App() {
     );
   };
 
+  const handleUpdateNativeOfxVectorParam = (
+    clipId: string,
+    effectId: string,
+    paramId: string,
+    component: number,
+    value: number
+  ) => {
+    updateClipById(clipId, (clip) => ({
+      ...clip,
+      effects: clip.effects.map((effect) => {
+        if (effect.id !== effectId || !effect.nativeOfxIdentifier) return effect;
+        const descriptor = effect.nativeOfxParameters?.find((parameter) => parameter.id === paramId);
+        if (!descriptor) return effect;
+        const dimension = Math.max(2, Math.min(4, descriptor.dimension ?? descriptor.defaultValues?.length ?? 2));
+        if (!Number.isInteger(component) || component < 0 || component >= dimension || !Number.isFinite(value)) return effect;
+        const defaults = descriptor.defaultValues ?? Array.from({ length: dimension }, () => descriptor.defaultValue);
+        const current = effect.nativeOfxVectorParams?.[paramId] ?? defaults;
+        const next = [...current];
+        next[component] = Math.max(descriptor.min, Math.min(descriptor.max, value));
+        return {
+          ...effect,
+          nativeOfxVectorParams: {
+            ...(effect.nativeOfxVectorParams ?? {}),
+            [paramId]: next,
+          },
+        };
+      }),
+    }));
+  };
+
   const handleUpdateEffectParam = (clipId: string, effectId: string, paramKey: string, value: number) => {
     updateClipById(clipId, (clip) => {
       const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
@@ -3561,6 +3591,7 @@ export default function App() {
                 )
               }
               onUpdateEffectParam={handleUpdateEffectParam}
+              onUpdateNativeOfxVectorParam={handleUpdateNativeOfxVectorParam}
               onToggleEffectParamKeyframing={handleToggleEffectParamKeyframing}
               onToggleEffectParamKeyframeAtPlayhead={handleToggleEffectParamKeyframeAtPlayhead}
               onRemoveEffect={(clipId, effectId) =>
