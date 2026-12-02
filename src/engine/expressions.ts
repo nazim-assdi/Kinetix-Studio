@@ -471,25 +471,34 @@ function evalStatement(node: Node, scope: Scope, state: RuntimeState, captureLas
 }
 
 function createExpressionPropertyGroup(group: import('../types/editor').EffectPropertyGroup, state: RuntimeState): RuntimeFunction & Record<string, RuntimeValue> {
-  const children = [...(group.properties ?? []), ...(group.groups ?? []).map((item) => ({ id: item.id, name: item.name, matchName: item.matchName, value: undefined, enabled: item.enabled, children: item.properties }))];
+  type Child =
+    | { kind: 'property'; item: import('../types/editor').EffectProperty }
+    | { kind: 'group'; item: import('../types/editor').EffectPropertyGroup };
+  const children: Child[] = [
+    ...(group.properties ?? []).map((item): Child => ({ kind: 'property', item })),
+    ...(group.groups ?? []).map((item): Child => ({ kind: 'group', item })),
+  ];
   const find = (reference: number | string) => typeof reference === 'number'
     ? children[Math.max(0, Math.floor(reference) - 1)]
-    : children.find((item) => item.name.toLowerCase() === String(reference).toLowerCase() || item.matchName?.toLowerCase() === String(reference).toLowerCase() || item.id === String(reference));
-  const callable = markFunction((reference: number | string) => {
-    const item = find(reference);
-    if (!item) return undefined;
-    if ('properties' in item) return createExpressionPropertyGroup(item as any, state);
-    const property = item as import('../types/editor').EffectProperty;
-    const wrapped = property.value;
-    if (typeof wrapped === 'number') {
-      const result = new Number(wrapped);
-      Object.assign(result, { value: wrapped, name: property.name, matchName: property.matchName, enabled: property.enabled ?? true });
+    : children.find((child) => child.item.name.toLowerCase() === String(reference).toLowerCase() ||
+        child.item.matchName?.toLowerCase() === String(reference).toLowerCase() || child.item.id === String(reference));
+  const wrapProperty = (property: import('../types/editor').EffectProperty): RuntimeValue => {
+    const value = property.value;
+    if (typeof value === 'number') {
+      const result = new Number(value);
+      Object.assign(result, { value, name: property.name, matchName: property.matchName, enabled: property.enabled ?? true });
       return result;
     }
     return Object.freeze({ ...property });
+  };
+  const wrap = (child: Child): RuntimeValue =>
+    child.kind === 'group' ? createExpressionPropertyGroup(child.item, state) : wrapProperty(child.item);
+  const callable = markFunction((reference: number | string) => {
+    const child = find(reference);
+    return child ? wrap(child) : undefined;
   }, state) as RuntimeFunction & Record<string, RuntimeValue>;
   Object.assign(callable, {
-    nameLabel: group.name,
+    groupName: group.name,
     matchName: group.matchName ?? group.name,
     enabled: group.enabled ?? true,
     numProperties: children.length,
