@@ -1,9 +1,11 @@
 /**
- * Backend-neutral sequence render graph foundation.
+ * Sequence render graph shared by the WebGPU executor and timeline renderer.
  *
- * This compiler validates dependencies and plans pass/resource lifetimes. It is
- * not a WebGPU/WebGL renderer; the current Canvas2D renderer remains the active
- * playback/export implementation until a real executor and parity tests exist.
+ * This compiler validates pass dependencies, rejects missing resources/cycles
+ * and plans GPU texture lifetimes. The graph supports RGBA8 source/output
+ * surfaces and RGBA16F linear working textures. Canvas2D remains the reference
+ * rasterizer for legacy clip content, while this graph drives timeline
+ * compositing, supported transitions/adjustments and final frame output.
  */
 export type GpuRenderNodeKind =
   | 'source'
