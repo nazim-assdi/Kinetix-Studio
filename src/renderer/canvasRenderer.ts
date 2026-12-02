@@ -2849,7 +2849,6 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const target = clips.find((clip) => clip.id === clipId);
     if (!target || target.kind === 'camera' || target.kind === 'light' || target.kind === 'audio') return null;
     const stackKey = clipId + ':' + sampleTime.toFixed(5);
-    if (expressionSampleStack.has(stackKey)) return null;
     const cacheKey = (waitForMedia ? 'async:' : 'sync:') + stackKey + ':' + (postEffect ? 'post' : 'pre');
     const cached = renderedExpressionSampleFrames.get(cacheKey);
     if (cached) return { ...cached, target };
