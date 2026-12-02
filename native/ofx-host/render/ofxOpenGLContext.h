@@ -11,6 +11,9 @@
 #else
 #include <GL/gl.h>
 #endif
+#ifndef APIENTRY
+#define APIENTRY
+#endif
 
 #include <cstdint>
 #include <string>
