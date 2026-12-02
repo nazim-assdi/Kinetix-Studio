@@ -2,11 +2,12 @@
 """Kinetix Studio — offline Blender Cycles scene renderer.
 
 Input: an embedded-asset GLB exported by Kinetix 3D Studio.
-Output: one 16-bit multilayer OpenEXR frame plus a JSON render manifest.
+Output: a resumable sequence of 16-bit multilayer OpenEXR frames plus a JSON render manifest.
 """
 
 import json
 import math
+import hashlib
 import os
 import sys
 import traceback
@@ -290,22 +291,67 @@ def enable_gltf_importer():
         )
 
 
+def valid_exr(path):
+    if not os.path.isfile(path) or os.path.getsize(path) < 128:
+        return False
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(4) == b"\x76\x2f\x31\x01"
+    except OSError:
+        return False
+
+
+def atomic_write_json(path, value):
+    temporary = path + ".writing"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(value, handle, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+def render_single_frame(scene, device, destination):
+    temporary = destination + ".partial.exr"
+    if os.path.exists(temporary):
+        os.remove(temporary)
+    scene.render.filepath = temporary
+    try:
+        actual = render_with_device_fallback(scene, device)
+    except Exception:
+        if os.path.exists(temporary):
+            os.remove(temporary)
+        raise
+    if not valid_exr(temporary):
+        if os.path.exists(temporary):
+            os.remove(temporary)
+        raise RuntimeError("Cycles did not produce a valid OpenEXR frame: " + os.path.basename(destination))
+    os.replace(temporary, destination)
+    return actual
+
+
 def main():
-    input_path, output_path, settings = parse_args()
+    input_path, output_directory, settings = parse_args()
     if not os.path.isfile(input_path):
         raise RuntimeError("The Kinetix GLB scene file does not exist.")
     if os.path.getsize(input_path) < 20:
         raise RuntimeError("The Kinetix GLB scene file is empty or incomplete.")
+    if not os.path.isdir(output_directory):
+        os.makedirs(output_directory, exist_ok=True)
 
     width = int(settings.get("width", 1920))
     height = int(settings.get("height", 1080))
     samples = int(settings.get("samples", 512))
+    fps = int(settings.get("fps", 24))
+    requested_start = settings.get("frameStart")
+    requested_end = settings.get("frameEnd")
     if width < 64 or height < 64 or width > 8192 or height > 8192:
         raise RuntimeError("Render dimensions must be between 64 and 8192 pixels.")
     if width * height > 33_554_432:
         raise RuntimeError("The requested render exceeds the 32-megapixel safety limit.")
     if samples < 32 or samples > 4096:
         raise RuntimeError("Cycles samples must be between 32 and 4096.")
+    if fps < 1 or fps > 120:
+        raise RuntimeError("Render FPS must be between 1 and 120.")
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     enable_gltf_importer()
@@ -316,42 +362,202 @@ def main():
     configure_cycles(scene, width, height, samples)
     active_passes = configure_render_passes(scene)
     colour_pipeline, display_transform = configure_colour_management(scene)
-    scene.render.filepath = output_path
+
+    # Determine the complete imported GLB animation span. Kinetix key times are
+    # in seconds; the glTF importer maps them to Blender frame coordinates.
+    animation_ranges = []
+    for action in bpy.data.actions:
+        try:
+            begin, finish = action.frame_range
+            if math.isfinite(begin) and math.isfinite(finish) and finish >= begin:
+                animation_ranges.append((float(begin), float(finish)))
+        except Exception:
+            continue
+
+    if requested_start is not None:
+        frame_start = int(requested_start)
+    elif animation_ranges:
+        frame_start = max(1, int(math.floor(min(item[0] for item in animation_ranges))))
+    else:
+        frame_start = 1
+
+    if requested_end is not None:
+        frame_end = int(requested_end)
+    elif animation_ranges:
+        frame_end = max(frame_start, int(math.ceil(max(item[1] for item in animation_ranges))))
+    else:
+        frame_end = frame_start
+
+    if frame_start < 1 or frame_end < frame_start:
+        raise RuntimeError("Invalid Cycles frame range.")
+    total_frames = frame_end - frame_start + 1
+    if total_frames > 200_000:
+        raise RuntimeError("Cycles animation exceeds the 200,000-frame safety limit.")
+
+    scene.render.fps = fps
+    scene.render.fps_base = 1.0
+    scene.frame_start = frame_start
+    scene.frame_end = frame_end
     scene.render.image_settings.file_format = "OPEN_EXR_MULTILAYER"
     scene.render.image_settings.color_depth = "16"
     scene.render.image_settings.color_mode = "RGBA"
+    safe_set(scene.render.image_settings, "exr_codec", "ZIP")
+    scene.render.use_file_extension = True
+    scene.render.filepath = ""
 
     selected_device, device_name = choose_gpu_device(scene)
-    actual_device = render_with_device_fallback(scene, selected_device)
+    current_device = "GPU" if selected_device != "CPU" else "CPU"
 
-    if not os.path.isfile(output_path):
-        raise RuntimeError("Cycles exited without producing the requested EXR file.")
-    if os.path.getsize(output_path) < 128:
-        raise RuntimeError("Cycles produced an unexpectedly small OpenEXR file.")
+    # Fingerprint the source scene and all quality-critical render parameters.
+    # Completed frames are reusable only when this identity matches exactly.
+    digest = hashlib.sha256()
+    with open(input_path, "rb") as source:
+        for chunk in iter(lambda: source.read(4 * 1024 * 1024), b""):
+            digest.update(chunk)
+    job_payload = {
+        "sourceSha256": digest.hexdigest(),
+        "resolution": [width, height],
+        "fps": fps,
+        "frameStart": frame_start,
+        "frameEnd": frame_end,
+        "samples": samples,
+        "engine": "CYCLES",
+        "adaptiveThreshold": 0.005,
+        "denoiser": "OPENIMAGEDENOISE",
+        "passes": active_passes,
+        "colourPipeline": colour_pipeline,
+        "displayTransform": display_transform,
+        "blenderVersion": bpy.app.version_string,
+    }
+    job_hash = hashlib.sha256(json.dumps(job_payload, sort_keys=True).encode("utf-8")).hexdigest()
+    manifest_path = os.path.join(output_directory, "Kinetix-Cycles-Manifest.json")
+    previous = {}
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as handle:
+            previous = json.load(handle)
+    except (OSError, ValueError):
+        previous = {}
+
+    matching_job = previous.get("jobHash") == job_hash
+    completed_frames = set()
+    if matching_job:
+        for frame_value in previous.get("completedFrames", []):
+            try:
+                frame_number = int(frame_value)
+                if frame_start <= frame_number <= frame_end:
+                    frame_path = os.path.join(output_directory, "frame_{:06d}.exr".format(frame_number))
+                    if valid_exr(frame_path):
+                        completed_frames.add(frame_number)
+            except (TypeError, ValueError):
+                continue
 
     manifest = {
-        "format": "KinetixCyclesRender",
-        "version": 1,
+        "format": "KinetixCyclesSequence",
+        "version": 2,
+        "jobHash": job_hash,
         "renderer": "Blender Cycles path tracer",
         "blenderVersion": bpy.app.version_string,
-        "renderDevice": actual_device,
+        "renderDevice": selected_device,
         "detectedDevice": device_name,
         "resolution": [width, height],
+        "fps": fps,
+        "frameStart": frame_start,
+        "frameEnd": frame_end,
+        "totalFrames": total_frames,
         "samples": samples,
         "adaptiveSampling": bool(getattr(scene.cycles, "use_adaptive_sampling", False)),
+        "adaptiveThreshold": 0.005,
         "denoiser": "OpenImageDenoise",
-        "output": os.path.basename(output_path),
-        "outputFormat": "OpenEXR Multilayer 16-bit ZIP",
+        "denoisingPrefilter": "Accurate",
+        "outputDirectory": os.path.basename(output_directory),
+        "outputFormat": "OpenEXR Multilayer 16-bit ZIP per frame",
         "colourPipeline": colour_pipeline,
         "displayTransform": display_transform,
         "camera": camera_status,
         "lighting": lighting_status,
         "passes": active_passes,
-        "note": "This is a still-frame 3D scene render. It does not replace the 2D video timeline compositor.",
+        "completedFrames": sorted(completed_frames),
+        "skippedFrames": 0,
+        "failedFrame": None,
+        "complete": False,
+        "note": "Cycles-rendered 3D Studio animation sequence. This remains a 3D scene render, not a render of the complete Kinetix 2D video timeline.",
     }
-    manifest_path = output_path + ".kinetix.json"
-    with open(manifest_path, "w", encoding="utf-8") as handle:
-        json.dump(manifest, handle, indent=2)
+    atomic_write_json(manifest_path, manifest)
+
+    print("KINETIX_CYCLES_PROGRESS:" + json.dumps({
+        "stage": "starting", "frameStart": frame_start, "frameEnd": frame_end,
+        "totalFrames": total_frames, "completedFrames": len(completed_frames),
+        "percent": int(len(completed_frames) * 100 / max(1, total_frames)),
+        "outputDirectory": output_directory,
+    }, separators=(",", ":")), flush=True)
+
+    rendered_now = 0
+    skipped_now = 0
+    actual_devices = set()
+    try:
+        for frame_number in range(frame_start, frame_end + 1):
+            frame_path = os.path.join(output_directory, "frame_{:06d}.exr".format(frame_number))
+            if frame_number in completed_frames and valid_exr(frame_path):
+                skipped_now += 1
+                print("KINETIX_CYCLES_PROGRESS:" + json.dumps({
+                    "stage": "resume-skip", "frame": frame_number,
+                    "frameStart": frame_start, "frameEnd": frame_end,
+                    "totalFrames": total_frames,
+                    "completedFrames": len(completed_frames),
+                    "percent": int(len(completed_frames) * 100 / max(1, total_frames)),
+                    "outputDirectory": output_directory,
+                }, separators=(",", ":")), flush=True)
+                continue
+
+            scene.frame_set(frame_number)
+            try:
+                actual_device = render_single_frame(scene, current_device, frame_path)
+                if actual_device.startswith("CPU"):
+                    current_device = "CPU"
+                actual_devices.add(actual_device)
+            except Exception as render_error:
+                manifest["failedFrame"] = frame_number
+                atomic_write_json(manifest_path, manifest)
+                raise RuntimeError("Cycles failed on frame {}: {}".format(frame_number, render_error))
+
+            completed_frames.add(frame_number)
+            rendered_now += 1
+            manifest["completedFrames"] = sorted(completed_frames)
+            manifest["renderDevice"] = sorted(actual_devices)[-1] if actual_devices else current_device
+            manifest["skippedFrames"] = skipped_now
+            atomic_write_json(manifest_path, manifest)
+
+            print("KINETIX_CYCLES_PROGRESS:" + json.dumps({
+                "stage": "frame", "frame": frame_number,
+                "frameStart": frame_start, "frameEnd": frame_end,
+                "totalFrames": total_frames,
+                "completedFrames": len(completed_frames),
+                "percent": int(len(completed_frames) * 100 / max(1, total_frames)),
+                "renderDevice": actual_device,
+                "outputDirectory": output_directory,
+            }, separators=(",", ":")), flush=True)
+
+    except Exception:
+        manifest["completedFrames"] = sorted(completed_frames)
+        manifest["complete"] = False
+        atomic_write_json(manifest_path, manifest)
+        raise
+
+    manifest["completedFrames"] = sorted(completed_frames)
+    manifest["renderedThisRun"] = rendered_now
+    manifest["skippedFrames"] = skipped_now
+    manifest["renderDevice"] = (
+        "Mixed: " + ", ".join(sorted(actual_devices)) if len(actual_devices) > 1
+        else next(iter(actual_devices)) if actual_devices
+        else "Reused validated frames"
+    )
+    manifest["complete"] = len(completed_frames) == total_frames and all(
+        valid_exr(os.path.join(output_directory, "frame_{:06d}.exr".format(frame_number)))
+        for frame_number in range(frame_start, frame_end + 1)
+    )
+    if not manifest["complete"]:
+        raise RuntimeError("Cycles sequence ended with missing or invalid frames.")
+    atomic_write_json(manifest_path, manifest)
 
     print("KINETIX_CYCLES_RESULT:" + json.dumps(manifest, separators=(",", ":")), flush=True)
 
