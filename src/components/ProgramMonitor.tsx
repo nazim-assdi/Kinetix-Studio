@@ -52,6 +52,7 @@ import {
 } from '../engine/math3d';
 import {
   MediaCache,
+  prepareOfxTimelineTransitionsForFrame,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
 import { createWebGpuRenderExecutor, type WebGpuRenderExecutor } from '../renderer/gpuRenderExecutor';
@@ -193,6 +194,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gpuExecutorRef = useRef<WebGpuRenderExecutor | null>(null);
   const gpuRenderTokenRef = useRef(0);
+  const ofxTransitionRenderTokenRef = useRef(0);
   const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
 
   useEffect(() => {
@@ -233,7 +235,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const renderCanvas2D = () => renderCompositionFrame({
+    const renderFrameNow = () => renderCompositionFrame({
       canvas,
       composition,
       tracks,
@@ -255,12 +257,43 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       previewOverflow: angle === 'active' ? previewOverflow : 0,
     });
 
+    const renderCanvas2D = () => {
+      ofxTransitionRenderTokenRef.current += 1;
+      const token = ofxTransitionRenderTokenRef.current;
+      const hasActiveOfxTransition = angle === 'active' && clips.some((clip) => {
+        const transition = clip.transitionIn;
+        if (!transition || transition.style !== 'ofx') return false;
+        const halfDuration = transition.duration / 2;
+        return playheadTime >= clip.start - halfDuration && playheadTime <= clip.start + halfDuration;
+      });
+      if (!hasActiveOfxTransition) {
+        renderFrameNow();
+        return;
+      }
+      void prepareOfxTimelineTransitionsForFrame(mediaCache, composition, clips, playheadTime)
+        .then(() => {
+          if (token === ofxTransitionRenderTokenRef.current) renderFrameNow();
+        })
+        .catch((error) => {
+          if (token !== ofxTransitionRenderTokenRef.current) return;
+          onGpuPreviewStatus('Native OFX transition failed · built-in dissolve fallback: ' +
+            (error instanceof Error ? error.message : String(error)));
+          renderFrameNow();
+        });
+    };
+
     gpuRenderTokenRef.current += 1;
     if (angle === 'active' && gpuPreviewEnabled) {
       const eligibility = resolveSimpleImageGpuPreview(tracks, clips, playheadTime);
       const unsupportedOverlay =
         isPlaying ||
         Boolean(selectedClipId) ||
+        clips.some((clip) => {
+          const transition = clip.transitionIn;
+          return Boolean(transition?.style === 'ofx' &&
+            playheadTime >= clip.start - transition.duration / 2 &&
+            playheadTime <= clip.start + transition.duration / 2);
+        }) ||
         showSafeMargins ||
         showTransparencyGrid ||
         showWireframes ||
