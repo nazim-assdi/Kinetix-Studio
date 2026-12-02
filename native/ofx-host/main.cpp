@@ -28,6 +28,8 @@
 #include "render/hostDemoEffectInstance.h"
 #include "render/hostDemoClipInstance.h"
 #include "render/renderFrameContext.h"
+#include "render/ofxOpenGLContext.h"
+#include "ofxGPURender.h"
 
 namespace {
 std::string jsonEscape(const std::string& value) {
@@ -130,6 +132,8 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 0);
     _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
+    _properties.setStringProperty(kOfxImageEffectPropOpenGLRenderSupported,
+      ensureOfxOpenGLContext() ? "true" : "false");
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentAlpha, 1);
     // The host converts RGBA8 sources into the selected byte, half or float plug-in depth.
@@ -152,6 +156,15 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setIntProperty(kOfxParamHostPropPageRowColumnCount, 0, 0);
     _properties.setIntProperty(kOfxParamHostPropPageRowColumnCount, 0, 1);
   }
+
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  OfxStatus flushOpenGLResources() const override {
+    auto* context = getOfxOpenGLContext();
+    if (!context || !context->ready()) return kOfxStatReplyDefault;
+    context->flush();
+    return kOfxStatOK;
+  }
+#endif
 
   OFX::Host::ImageEffect::Instance* newInstance(
       void*,
@@ -201,12 +214,24 @@ struct PersistentOfxSession {
   double fps = 0.0;
   double pixelAspect = 1.0;
   std::string pixelFormat = "RGBA8";
+  std::string gpuRenderSupport = "false";
+  bool glContextAttached = false;
 };
 
 std::unique_ptr<PersistentOfxSession> gPersistentOfxSession;
 
 void destroyPersistentOfxSession() {
   if (!gPersistentOfxSession) return;
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  if (gPersistentOfxSession->glContextAttached && gPersistentOfxSession->instance) {
+    if (auto* context = getOfxOpenGLContext(); context && context->makeCurrent()) {
+      gPersistentOfxSession->instance->contextDetachedAction();
+      context->flush();
+      context->releaseCurrent();
+    }
+    gPersistentOfxSession->glContextAttached = false;
+  }
+#endif
   gPersistentOfxSession->instance.reset();
   // The SDK's process-global cache owns plugin binaries/handlers. Clear it
   // while the associated Host and ImageEffect PluginCache are still alive.
