@@ -104,6 +104,15 @@ namespace MyHost {
     if(_outputImage)
       _outputImage->releaseReference();
   }
+
+  void MyClipInstance::prepareForFrame()
+  {
+    if (!_outputImage || !_outputImage->data()) return;
+    const std::size_t bytes =
+      static_cast<std::size_t>(gRenderFrameContext.width) *
+      static_cast<std::size_t>(gRenderFrameContext.height) * 4;
+    std::memset(_outputImage->data(), 0, bytes);
+  }
    
   /// Get the Raw Unmapped Pixel Depth from the host. We are always 8 bits in our example
   const std::string &MyClipInstance::getUnmappedBitDepth() const
