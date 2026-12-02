@@ -1423,9 +1423,8 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
       id: string; name: string; kind: 'video'; src: string;
       duration: number; width: number; height: number;
     } | null = null;
+    let previewWarning: string | null = null;
     if (manifest.previewComplete === true) {
-      const ffmpegPath = ffmpegExecutablePath();
-      await access(ffmpegPath);
       const previewDirectory = path.join(outputDirectory, String(manifest.previewDirectory ?? 'Preview-PNG'));
       const previewPath = path.join(outputDirectory, path.basename(basePath) + '_Preview.mp4');
       const previewId = randomUUID();
@@ -1443,6 +1442,8 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
         previewPath,
       ];
       try {
+        const ffmpegPath = ffmpegExecutablePath();
+        await access(ffmpegPath);
         await execFileAsync(ffmpegPath, previewArgs, {
           timeout: 30 * 60 * 1000,
           maxBuffer: 4 * 1024 * 1024,
@@ -1465,8 +1466,16 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
         };
       } catch (previewError) {
         const message = previewError instanceof Error ? previewError.message : String(previewError);
-        throw new Error('EXR master sequence was completed, but its timeline preview MP4 could not be generated: ' + message);
+        previewWarning = 'EXR master sequence is complete, but the MP4 preview was not created: ' + message;
+        try { await unlink(previewPath); } catch { /* Remove a partial MP4 when present. */ }
       }
+    } else {
+      const reasons = Array.isArray(manifest.previewWarnings)
+        ? manifest.previewWarnings.filter((item) => typeof item === 'string').join(' · ')
+        : '';
+      previewWarning = reasons
+        ? 'EXR master sequence is complete, but some display preview frames are missing: ' + reasons
+        : 'EXR master sequence is complete, but the display preview PNG sequence is incomplete.';
     }
 
     const frameStartValue = Number(manifest.frameStart);
@@ -1513,6 +1522,7 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
       renderedFrames: Number(manifest.renderedThisRun ?? 0),
       skippedFrames: Number(manifest.skippedFrames ?? 0),
       previewAsset,
+      previewWarning,
     };
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
