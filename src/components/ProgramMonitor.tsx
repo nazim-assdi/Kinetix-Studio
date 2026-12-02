@@ -1469,7 +1469,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               setGpuPreviewEnabled((enabled) => !enabled);
               setGpuPreviewStatus(gpuPreviewEnabled ? 'GPU preview disabled · Canvas2D active' : 'Requesting WebGPU device…');
             }}
-            title="Optional WebGPU preview for one unmodified still-image layer; all unsupported scenes keep Canvas2D"
+            title="WebGPU timeline compositor for preview and playback; unsupported layer effects safely use the CPU compatibility renderer"
             aria-label="Toggle GPU Preview"
             aria-pressed={gpuPreviewEnabled}
             className={`flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-semibold transition-colors ${gpuPreviewEnabled ? 'border-[#326B59] bg-[#172B25] text-[#9FE2C7]' : 'border-[#2B303A] bg-[#111215] text-[#9BA1AD] hover:text-white'}`}
