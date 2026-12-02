@@ -174,6 +174,9 @@ try {
   if (transitionRender.rendered !== true || transitionRender.context !== 'transition') {
     throw new Error('The native OFX transition render returned invalid metadata: ' + JSON.stringify(transitionRender));
   }
+  if (Math.abs(Number(transitionRender.transitionProgress) - 0.25) > 1e-6) {
+    throw new Error('The native OFX host did not apply the requested 0.25 Transition parameter: ' + JSON.stringify(transitionRender));
+  }
   const transitionOutput = await readFile(transitionOutputPath);
   for (let pixel = 0; pixel < width * height; pixel++) {
     const expected = [60, 80, 100, 255];
@@ -210,6 +213,9 @@ try {
   });
   if (persistentRender.rendered !== true || persistentRender.context !== 'transition') {
     throw new Error('The persistent OpenFX session did not render the next frame: ' + JSON.stringify(persistentRender));
+  }
+  if (Math.abs(Number(persistentRender.transitionProgress) - 0.75) > 1e-6) {
+    throw new Error('The persistent OpenFX instance did not accept the updated 0.75 Transition parameter: ' + JSON.stringify(persistentRender));
   }
   const persistentOutput = await readFile(persistentTransitionOutputPath);
   for (let pixel = 0; pixel < width * height; pixel++) {
