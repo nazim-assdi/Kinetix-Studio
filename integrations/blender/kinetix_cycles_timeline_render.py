@@ -91,21 +91,31 @@ def configure_exr_output(scene):
             multi_layer_category = image_settings.media_type == "MULTI_LAYER_IMAGE"
         except Exception:
             multi_layer_category = False
-    available = enum_values(image_settings, "file_format")
-    if multi_layer_category and "OPEN_EXR" in available:
-        image_settings.file_format = "OPEN_EXR"
-        selected = "OPEN_EXR"
-        multilayer = True
-    elif "OPEN_EXR_MULTILAYER" in available:
-        image_settings.file_format = "OPEN_EXR_MULTILAYER"
-        selected = "OPEN_EXR_MULTILAYER"
-        multilayer = True
-    elif "OPEN_EXR" in available:
-        image_settings.file_format = "OPEN_EXR"
-        selected = "OPEN_EXR"
-        multilayer = False
-    else:
-        raise RuntimeError("This Blender build exposes no supported OpenEXR output format.")
+    selected = None
+    multilayer = False
+    if multi_layer_category:
+        # Blender 5 exposes OPEN_EXR for the multi-layer image category, but
+        # some packaged builds reject it dynamically and still accept the legacy enum.
+        try:
+            image_settings.file_format = "OPEN_EXR"
+            selected = "OPEN_EXR"
+            multilayer = True
+        except Exception:
+            pass
+    if selected is None:
+        try:
+            image_settings.file_format = "OPEN_EXR_MULTILAYER"
+            selected = "OPEN_EXR_MULTILAYER"
+            multilayer = True
+        except Exception:
+            pass
+    if selected is None:
+        try:
+            image_settings.file_format = "OPEN_EXR"
+            selected = "OPEN_EXR"
+            multilayer = False
+        except Exception as error:
+            raise RuntimeError("This Blender build exposes no assignable OpenEXR output format.") from error
     image_settings.color_depth = "16"
     image_settings.color_mode = "RGBA"
     try:
