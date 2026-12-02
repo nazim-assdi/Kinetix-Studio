@@ -288,6 +288,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       renderScale,
       viewportOrbit,
       previewOverflow: angle === 'active' ? previewOverflow : 0,
+      nativeOfxRenderer: window.kinetixDesktop?.renderOpenFxFrame,
     });
 
     gpuRenderTokenRef.current += 1;
