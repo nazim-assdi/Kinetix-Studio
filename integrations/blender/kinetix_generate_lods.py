@@ -112,7 +112,8 @@ def main():
     parser.add_argument("--input")
     parser.add_argument("--output", help="Output directory.")
     parser.add_argument("--ratios", default="0.5,0.25,0.125")
-    args = parser.parse_args()
+    blender_args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    args = parser.parse_args(blender_args)
     if args.self_test:
         self_test()
         return
