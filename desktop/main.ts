@@ -1298,8 +1298,37 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
   try {
     const env = { ...process.env };
     const acesConfig = await ensureCyclesAcesCgConfig();
-    if (acesConfig) env.OCIO = acesConfig;
-    else delete env.OCIO;
+    if (acesConfig) {
+      const ocioProbeEnv = { ...env, OCIO: acesConfig, BLENDER_OCIO: acesConfig };
+      try {
+        const probe = await execFileAsync(blenderPath, [
+          '--background', '--factory-startup',
+          '--python-expr',
+          "import bpy; print('KINETIX_OCIO_READY:' + str(bpy.context.scene.view_settings.view_transform))",
+        ], {
+          timeout: 45_000,
+          maxBuffer: 1024 * 1024,
+          windowsHide: true,
+          cwd: path.dirname(blenderPath),
+          env: ocioProbeEnv,
+        });
+        if (String(probe.stdout ?? '').includes('KINETIX_OCIO_READY:')) {
+          env.OCIO = acesConfig;
+          env.BLENDER_OCIO = acesConfig;
+        } else {
+          delete env.OCIO;
+          delete env.BLENDER_OCIO;
+        }
+      } catch {
+        // Older Blender/OCIO builds may not load the pinned ACES 2.0 config.
+        // The render proceeds with their supported scene-linear AgX fallback.
+        delete env.OCIO;
+        delete env.BLENDER_OCIO;
+      }
+    } else {
+      delete env.OCIO;
+      delete env.BLENDER_OCIO;
+    }
 
     const args = [
       '--background',
