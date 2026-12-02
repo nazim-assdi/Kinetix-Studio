@@ -46,11 +46,23 @@ The script uses the same Cinema 4D SDK runtime that opens the project. It does n
 2. Run `kinetix_import_field_stack.py` in the Cinema 4D Script Manager.
 3. Pick the preset and save the resulting .c4d project.
 
-## 5. Plug-in execution boundary
+## 5. Run the local runtime + bake QA
+
+In the installed Kinetix desktop application, open **Scene 3D Studio** and click **Test C4D + Bake**. After the trust confirmation, the app launches the installed `c4dpy` host and tests:
+
+1. Headless startup and plug-in discovery.
+2. Current State to Object geometry evaluation.
+3. A temporary standard material and UVW-mapped texture tag.
+4. Native `c4d.utils.InitBakeTexture` and `c4d.utils.BakeTexture`.
+5. PNG signature and payload validation.
+
+The button only reports success when the host, geometry evaluation and native material bake all pass. It does not modify a source project. Then use **Open .c4d Scene** to run a representative real project through the import path. The final report records mesh/vertex counts, hierarchy, animation, FieldLists, baked material assets, node graph metadata and exporter warnings.
+
+## 6. Plug-in execution boundary
 
 Third-party Cinema 4D plug-ins are loaded by Cinema 4D itself in the c4dpy child process. Kinetix imports evaluated geometry, field values, node graph inventory and baked material images; it does not load or reverse-engineer plug-in binaries in its own process. Plug-ins that require an interactive GUI, a viewport, proprietary render context or unavailable external assets may be unavailable in headless mode.
 
-## 6. Current conversion coverage and limitations
+## 7. Current conversion coverage and limitations
 
 Kinetix imports evaluated polygon geometry, UVs, hierarchy and sampled transform animation, common material values, baked material appearance where supported, basic lights/cameras and renderer/timing metadata. Lights and cameras are approximations; render settings are metadata rather than a recreation of the source renderer's pipeline.
 
