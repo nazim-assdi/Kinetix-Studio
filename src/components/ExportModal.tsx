@@ -370,9 +370,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="p-4 space-y-3.5">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] text-[#9BA1AD] mb-1">Render Engine</label>
+              <label className="block text-[11px] text-[#9BA1AD] mb-1">Frame Renderer</label>
               <div className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-2 text-xs text-white">
-                FFmpeg Native Codec · H.264 + AAC
+                Canvas 2D / 2.5D Compositor
               </div>
             </div>
             <div>
