@@ -44,6 +44,7 @@ declare global {
         renderId: string; fileName: string; sequenceDirectory: string; size: number;
         renderDevice: string; blenderVersion: string; colourPipeline: string; manifestPath: string;
         frameStart: number; frameEnd: number; totalFrames: number; renderedFrames: number; skippedFrames: number;
+        previewAsset: { id: string; name: string; kind: 'video'; src: string; duration: number; width: number; height: number } | null;
       } | null>;
       cancelCyclesRender: (renderId: string) => Promise<boolean>;
       onCyclesRenderProgress: (handler: (progress: {
