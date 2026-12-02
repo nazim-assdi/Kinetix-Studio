@@ -3106,7 +3106,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           composition: { width, height, duration: composition.duration, fps: composition.fps },
           host: expressionHost,
         };
-        const isAsyncSourceText = /\\bawait\\b|\\basync\\s+function\\b/.test(sourceExpression);
+        const isAsyncSourceText = /\bawait\b|\basync\s+function\b/.test(sourceExpression);
         if (isAsyncSourceText) {
           const frame = Math.round(playheadTime * Math.max(1, composition.fps));
           const cacheKey = clip.id + '::' + frame + '::' + sourceExpression;
@@ -3260,9 +3260,35 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
 
       renderCtx.font = `${textDocument.fontWeight} ${textDocument.fontSize}px "${textDocument.fontFamily}", sans-serif`;
-      const textLines = renderText.split(/\\r?\\n/);
-      const paragraphMetrics = textLines.map((line) => renderCtx.measureText(line).width);
-      const measuredWidth = Math.max(0, ...paragraphMetrics);
+      renderCtx.font = `${textDocument.fontWeight} ${textDocument.fontSize}px "${textDocument.fontFamily}", sans-serif`;
+      renderCtx.textAlign = 'left';
+      renderCtx.textBaseline = 'middle';
+      const maxTextWidth = textDocument.boxText && textDocument.boxWidth > 0
+        ? textDocument.boxWidth
+        : Infinity;
+      const textLines: { text: string; start: number }[] = [];
+      let sourcePosition = 0;
+      const rawLines = renderText.split(/\r?\n/);
+      for (const rawLine of rawLines) {
+        let currentLine = '';
+        let lineStart = sourcePosition;
+        for (let charIndex = 0; charIndex < rawLine.length; charIndex++) {
+          const character = rawLine[charIndex];
+          const candidate = currentLine + character;
+          const candidateWidth = renderCtx.measureText(candidate).width +
+            Math.max(0, candidate.length - 1) * textDocument.tracking;
+          if (currentLine.length > 0 && candidateWidth > maxTextWidth) {
+            textLines.push({ text: currentLine, start: lineStart });
+            currentLine = character;
+            lineStart = sourcePosition + charIndex;
+          } else {
+            currentLine = candidate;
+          }
+        }
+        textLines.push({ text: currentLine, start: lineStart });
+        sourcePosition += rawLine.length + 1;
+      }
+      const measuredWidth = Math.max(0, ...textLines.map((line) => renderCtx.measureText(line.text).width));
       const documentWidth = textDocument.boxText && textDocument.boxWidth > 0 ? textDocument.boxWidth : measuredWidth;
       baseW = Math.max(120, documentWidth + 40);
       baseH = Math.max(48, textLines.length * Math.max(1, textDocument.leading || textDocument.fontSize * 1.2) + 20);
@@ -3283,10 +3309,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       // Character and paragraph ranges are rendered independently, so the TextDocument remains editable.
       const lineHeight = Math.max(1, textDocument.leading || textDocument.fontSize * 1.2);
       const totalTextHeight = textLines.length * lineHeight;
-      let sourceOffset = 0;
       for (let lineIndex = 0; lineIndex < textLines.length; lineIndex++) {
-        const line = textLines[lineIndex];
-        const paragraphStyle = getTextParagraphStyle(textDocument, sourceOffset);
+        const lineLayout = textLines[lineIndex];
+        const line = lineLayout.text;
+        const paragraphStyle = getTextParagraphStyle(textDocument, lineLayout.start);
         const justify = paragraphStyle?.justification ?? textDocument.justification;
         const leftMargin = paragraphStyle?.leftMargin ?? 0;
         const rightMargin = paragraphStyle?.rightMargin ?? 0;
@@ -3294,7 +3320,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         const firstIndent = paragraphStyle?.firstLineIndent ?? 0;
         let lineWidth = 0;
         for (let charIndex = 0; charIndex < line.length; charIndex++) {
-          const style = getTextCharacterStyle(textDocument, sourceOffset + charIndex);
+          const style = getTextCharacterStyle(textDocument, lineLayout.start + charIndex);
           const fontSize = style.fontSize ?? textDocument.fontSize;
           const fontWeight = style.fontWeight ?? textDocument.fontWeight;
           const fontFamily = style.fontFamily ?? textDocument.fontFamily;
@@ -3309,12 +3335,13 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             : -usableWidth / 2 + leftMargin + firstIndent;
         const baselineY = -totalTextHeight / 2 + lineIndex * lineHeight + lineHeight / 2 + (paragraphStyle?.spaceBefore ?? 0);
         for (let charIndex = 0; charIndex < line.length; charIndex++) {
-          const absoluteIndex = sourceOffset + charIndex;
+          const absoluteIndex = lineLayout.start + charIndex;
           const style = getTextCharacterStyle(textDocument, absoluteIndex);
-          const char = style.allCaps || style.smallCaps || textDocument.smallCaps
-            ? line[charIndex].toUpperCase()
-            : line[charIndex];
-          const fontSize = style.fontSize ?? textDocument.fontSize;
+          const sourceChar = line[charIndex];
+          const isSmallCaps = Boolean(style.smallCaps ?? textDocument.smallCaps) &&
+            sourceChar.toLocaleLowerCase() === sourceChar && sourceChar.toLocaleUpperCase() !== sourceChar;
+          const char = style.allCaps || isSmallCaps ? sourceChar.toUpperCase() : sourceChar;
+          const fontSize = (style.fontSize ?? textDocument.fontSize) * (isSmallCaps ? 0.8 : 1);
           const fontWeight = style.fontWeight ?? textDocument.fontWeight;
           const fontFamily = style.fontFamily ?? textDocument.fontFamily;
           const tracking = (style.tracking ?? textDocument.tracking) + animTracking;
@@ -3343,7 +3370,6 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           }
           penX += glyphWidth + tracking;
         }
-        sourceOffset += line.length + 1;
       }
 
       // 3D text extrusion retains the legacy single-colour side pass.

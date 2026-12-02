@@ -1471,7 +1471,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   </label>
                 </div>
                 <label className="block text-[9px] text-[#8899AE]">Character Style Ranges · JSON</label>
-                <textarea key={selectedClip.id + '-character-ranges'} rows={3} spellCheck={false}
+                <textarea key={selectedClip.id + '-character-ranges-' + JSON.stringify(selectedTextDocument.characterStyles)} rows={3} spellCheck={false}
                   defaultValue={JSON.stringify(selectedTextDocument.characterStyles, null, 2)}
                   onBlur={(event) => {
                     try {
@@ -1481,7 +1481,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   }}
                   className="w-full resize-y bg-[#090D13] border border-[#2B3747] rounded px-2 py-1.5 text-[9px] leading-relaxed font-mono text-[#D7E5F5] focus:outline-none focus:border-[#60A5FA]" />
                 <label className="block text-[9px] text-[#8899AE]">Paragraph Style Ranges · JSON</label>
-                <textarea key={selectedClip.id + '-paragraph-ranges'} rows={3} spellCheck={false}
+                <textarea key={selectedClip.id + '-paragraph-ranges-' + JSON.stringify(selectedTextDocument.paragraphStyles)} rows={3} spellCheck={false}
                   defaultValue={JSON.stringify(selectedTextDocument.paragraphStyles, null, 2)}
                   onBlur={(event) => {
                     try {
