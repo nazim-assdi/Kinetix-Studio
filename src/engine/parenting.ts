@@ -1,6 +1,7 @@
 import type { AnimatableProperty, PropertyLink, TimelineClip, TransformState } from '../types/editor';
 import { evaluateClipTransform } from './keyframes';
-import { composeWorldTransforms, identityWorldTransform, invertWorldTransform, resolveWorldTransform, worldTransformFromState, worldTransformToState } from './math3d';
+import { resolveWorldTransform } from './math3d';
+import { invertMatrix4, matrix4FromTransform, multiplyMatrix4 } from './matrix4';
 
 export function wouldCreateParentCycle(clips: TimelineClip[], childId: string, parentId: string | null): boolean {
   if (!parentId) return false;
@@ -16,19 +17,27 @@ export function wouldCreateParentCycle(clips: TimelineClip[], childId: string, p
   return false;
 }
 
-/** Keep evaluated world TRS identical at the reparent frame without rewriting keyframes or expressions. */
+/** Keep the exact evaluated affine world matrix when changing parents. */
 export function reparentClipKeepWorld(clips: TimelineClip[], clipId: string, parentId: string | null, globalTime: number): TimelineClip[] | null {
   const child = clips.find((clip) => clip.id === clipId);
   if (!child || (parentId && !clips.some((clip) => clip.id === parentId))) return null;
   if (wouldCreateParentCycle(clips, clipId, parentId)) return null;
   if ((child.parentId ?? null) === parentId) return clips;
+
   const worldBefore = resolveWorldTransform(child, clips, globalTime);
   const parent = parentId ? clips.find((clip) => clip.id === parentId) : undefined;
-  const parentWorld = parent ? resolveWorldTransform(parent, clips, globalTime) : identityWorldTransform();
-  const localWorld = worldTransformFromState(evaluateClipTransform(child, globalTime, clips));
-  const offset = composeWorldTransforms(composeWorldTransforms(invertWorldTransform(parentWorld), worldBefore), invertWorldTransform(localWorld));
-  const parentOffset: TransformState = worldTransformToState(offset);
-  return clips.map((clip) => clip.id === clipId ? { ...clip, parentId, parentOffset } : clip);
+  const parentWorld = parent ? resolveWorldTransform(parent, clips, globalTime) : null;
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const parentInverse = parentWorld ? invertMatrix4(parentWorld.matrix) : identity;
+  const localTransform = evaluateClipTransform(child, globalTime, clips);
+  const localInverse = invertMatrix4(matrix4FromTransform(localTransform));
+  // Singular matrices have no unique inverse; reject instead of introducing a snap.
+  if (!parentInverse || !localInverse) return null;
+  const parentOffsetMatrix = multiplyMatrix4(multiplyMatrix4(parentInverse, worldBefore.matrix), localInverse);
+  return clips.map((clip) => clip.id === clipId
+    ? { ...clip, parentId, parentOffset: undefined, parentOffsetMatrix }
+    : clip
+  );
 }
 
 export function wouldCreatePropertyLinkCycle(clips: TimelineClip[], targetClipId: string, targetProperty: AnimatableProperty, nextLink: PropertyLink | null): boolean {
