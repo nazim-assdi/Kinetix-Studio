@@ -137,6 +137,12 @@ interface ProjectBinPanelProps {
     height: number;
     rgba: ArrayBuffer;
   }) => void | Promise<void>;
+  onAttachNativeOfxTransition: (clipId: string, transition: {
+    identifier: string;
+    label: string;
+    duration: number;
+    parameters: Record<string, number | boolean>;
+  }) => void;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
@@ -181,6 +187,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onRunAiInpaint,
   onApplyPersonMatte,
   onApplyNativeOfxRender,
+  onAttachNativeOfxTransition,
   onApplyMotionCreatorCurve,
   onUpdateFusionGraph,
   onAdd3DLayer,
@@ -1218,6 +1225,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             selectedClip={selectedClip}
             sourceUrl={ofxSourceUrl}
             onApplyToClip={onApplyNativeOfxRender}
+            onAttachTransitionToTimeline={onAttachNativeOfxTransition}
           />
         )}
 
