@@ -152,7 +152,10 @@ const BASE_ROWS: {
   { prop: 'z', label: 'Position Z (Depth)', step: 1, unit: 'px', only3D: true },
   { prop: 'anchorX', label: 'Anchor Point X', step: 1, unit: 'px' },
   { prop: 'anchorY', label: 'Anchor Point Y', step: 1, unit: 'px' },
-  { prop: 'scale', label: 'Scale', step: 1, unit: '%' },
+  { prop: 'scale', label: 'Uniform Scale', step: 1, unit: '%' },
+  { prop: 'scaleX', label: 'Scale X', step: 1, unit: '%' },
+  { prop: 'scaleY', label: 'Scale Y', step: 1, unit: '%' },
+  { prop: 'scaleZ', label: 'Scale Z', step: 1, unit: '%', only3D: true },
   { prop: 'rotationX', label: 'X Rotation', step: 1, unit: '°', only3D: true },
   { prop: 'rotationY', label: 'Y Rotation', step: 1, unit: '°', only3D: true },
   { prop: 'rotation', label: 'Z Rotation', step: 1, unit: '°' },
@@ -548,6 +551,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     {(() => {
                       const bounds: Record<AnimatableProperty, [number, number]> = {
                         x: [-4000, 4000], y: [-4000, 4000], z: [-10000, 10000], scale: [0, 1000],
+                        scaleX: [-1000, 1000], scaleY: [-1000, 1000], scaleZ: [-1000, 1000],
                         rotation: [-720, 720], rotationX: [-720, 720], rotationY: [-720, 720], opacity: [0, 100],
                         anchorX: [-4000, 4000], anchorY: [-4000, 4000], shapeWidth: [1, 8192], shapeHeight: [1, 8192], volume: [0, 200],
                         maskX: [-200, 200], maskY: [-200, 200], maskWidth: [1, 400], maskHeight: [1, 400], maskFeather: [0, 120], maskOpacity: [0, 100],

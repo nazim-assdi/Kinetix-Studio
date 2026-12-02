@@ -2596,9 +2596,17 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const world = resolveWorldTransform(clip, clips, playheadTime);
     let cx = width / 2 + world.x;
     let cy = height / 2 + world.y;
-    let effScaleX = world.scale / 100;
-    let effScaleY = world.scale / 100;
+    const m = world.matrix;
+    const basisX = { x: m[0], y: m[1] };
+    const basisY = { x: m[4], y: m[5] };
+    let effScaleX = Math.hypot(basisX.x, basisX.y);
+    const determinant2D = basisX.x * basisY.y - basisX.y * basisY.x;
+    let effScaleY = effScaleX > 0.000001 ? determinant2D / effScaleX : Math.hypot(basisY.x, basisY.y);
     let skewX = 0;
+    if (Math.abs(effScaleY) > 0.000001 && effScaleX > 0.000001) {
+      const rotation = Math.atan2(basisX.y, basisX.x);
+      skewX = (Math.cos(rotation) * basisY.x + Math.sin(rotation) * basisY.y) / effScaleY;
+    }
     let projection: ReturnType<typeof projectLayerThroughCamera> | null = null;
 
     if (clip.is3D) {
@@ -2622,7 +2630,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       ? computeLightShading(world, activeLights, clips, playheadTime)
       : { brightnessFactor: 1, tintColor: '#ffffff', tintAlpha: 0 };
 
-    const rotRad = projection?.rotationRad ?? (world.rotation * Math.PI) / 180;
+    const rotRad = projection?.rotationRad ?? Math.atan2(world.matrix[1], world.matrix[0]);
     const evaluatedEffects = evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
 
     if (clip.kind === 'null') {
@@ -2702,11 +2710,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       renderCtx.translate(width / 2, height / 2);
     } else {
       renderCtx.translate(cx, cy);
-      renderCtx.rotate(rotRad);
-      if (skewX !== 0) {
-        renderCtx.transform(1, 0, skewX, 1, 0, 0);
-      }
-      renderCtx.scale(effScaleX, effScaleY);
+      // Apply the exact 2D affine basis extracted from the full world Matrix4.
+      renderCtx.transform(world.matrix[0], world.matrix[1], world.matrix[4], world.matrix[5], 0, 0);
     }
     if (ax !== 0 || ay !== 0) {
       renderCtx.translate(-ax, -ay);

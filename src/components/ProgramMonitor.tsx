@@ -782,10 +782,17 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         const world = resolveWorldTransform(c, clips, playheadTime);
         let cx = composition.width / 2 + world.x;
         let cy = composition.height / 2 + world.y;
-        let effScaleX = world.scale / 100;
-        let effScaleY = world.scale / 100;
+        const m = world.matrix;
+        const basisX = { x: m[0], y: m[1] };
+        const basisY = { x: m[4], y: m[5] };
+        let effScaleX = Math.hypot(basisX.x, basisX.y);
+        const determinant2D = basisX.x * basisY.y - basisX.y * basisY.x;
+        let effScaleY = effScaleX > 0.000001 ? determinant2D / effScaleX : Math.hypot(basisY.x, basisY.y);
         let skewX = 0;
-        let rotationRad = (world.rotation * Math.PI) / 180;
+        let rotationRad = Math.atan2(basisX.y, basisX.x);
+        if (Math.abs(effScaleY) > 0.000001 && effScaleX > 0.000001) {
+          skewX = (Math.cos(rotationRad) * basisY.x + Math.sin(rotationRad) * basisY.y) / effScaleY;
+        }
         if (c.is3D) {
           const projection = projectLayerThroughCamera(world, activeCamera, clips, playheadTime, composition.width, composition.height);
           if (!projection.visible) continue;
@@ -830,8 +837,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         const halfH = Math.abs(baseH * effScaleY) / 2;
         const dx = compX - screenCx;
         const dy = compY - screenCy;
-        const localX = dx * Math.cos(-rotationRad) - dy * Math.sin(-rotationRad);
-        const localY = dx * Math.sin(-rotationRad) + dy * Math.cos(-rotationRad);
+        const rotatedX = dx * Math.cos(rotationRad) + dy * Math.sin(rotationRad);
+        const localY = -dx * Math.sin(rotationRad) + dy * Math.cos(rotationRad);
+        // Keep the hit-test coordinates in post-scale pixels while removing the X shear.
+        const localX = rotatedX - skewX * localY;
         const hitPadding = 16 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
         const rotatePadding = 14 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
         const rotationHandleHit =
