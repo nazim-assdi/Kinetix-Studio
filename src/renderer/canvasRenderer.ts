@@ -29,6 +29,7 @@ import { evaluateExpressionValue } from '../engine/expressions';
 import type { ExpressionRuntimeHost } from '../engine/expressions';
 import { layerPointToComp, compPointToLayer, layerVectorToComp, compVectorToLayer } from '../engine/expressionProjection';
 import { createTextDocument, normalizeTextDocument, getTextCharacterStyle, getTextParagraphStyle } from '../engine/textDocument';
+import { invertMatrix4, transformDirection3, transformPoint3 } from '../engine/matrix4';
 import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
