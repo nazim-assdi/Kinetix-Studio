@@ -1,5 +1,6 @@
 import {
   AnimatableProperty,
+  CompositionSettings,
   EasingType,
   Keyframe,
   LayerMask,
@@ -8,6 +9,7 @@ import {
 } from '../types/editor';
 import { clamp } from './timecode';
 import { evaluateExpression } from './expressions';
+import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4, transformPoint3 } from './matrix4';
 
 export function getClipTimelineTime(clip: TimelineClip, globalTime: number): number {
   return clamp(globalTime - clip.start, 0, clip.duration);
@@ -196,7 +198,8 @@ export function interpolateKeyframes(
 
 export function evaluateClipTransform(
   clip: TimelineClip, globalTime: number, allClips?: TimelineClip[],
-  evaluationStack: Set<string> = new Set()
+  evaluationStack: Set<string> = new Set(),
+  composition?: CompositionSettings
 ): TransformState {
   const localTime = getClipTimelineTime(clip, globalTime);
   const exp = clip.expressions ?? {};
@@ -215,15 +218,58 @@ export function evaluateClipTransform(
         if (sourceProperty.startsWith('controller:')) {
           return sourceClip.controllerSliders?.find((item) => item.id === sourceProperty.slice(11))?.value;
         }
-        const sourceTransform = evaluateClipTransform(sourceClip, sampleTime, allClips, evaluationStack);
+        const sourceTransform = evaluateClipTransform(sourceClip, sampleTime, allClips, evaluationStack, composition);
         if (sourceProperty === 'scale') return sourceTransform.scale;
         return (sourceTransform as unknown as Partial<Record<AnimatableProperty, number>>)[sourceProperty as AnimatableProperty];
       };
+      const resolveLayerMatrix = (layerId: string, sampleTime: number) => {
+        const chain: TimelineClip[] = [];
+        const visited = new Set<string>();
+        let layer = allClips?.find((candidate) => candidate.id === layerId);
+        while (layer && !visited.has(layer.id)) {
+          visited.add(layer.id);
+          chain.push(layer);
+          layer = layer.parentId ? allClips?.find((candidate) => candidate.id === layer!.parentId) : undefined;
+        }
+        let matrix = identityMatrix4();
+        for (let index = chain.length - 1; index >= 0; index--) {
+          const node = chain[index];
+          if (node.parentOffsetMatrix?.length === 16) matrix = multiplyMatrix4(matrix, node.parentOffsetMatrix);
+          else if (node.parentOffset) matrix = multiplyMatrix4(matrix, matrix4FromTransform(node.parentOffset));
+          const nodeTransform = evaluateClipTransform(node, sampleTime, allClips, evaluationStack, composition);
+          matrix = multiplyMatrix4(matrix, matrix4FromTransform(nodeTransform));
+        }
+        return matrix;
+      };
+      const toWorld = (layerId: string, point: number[], sampleTime: number) => {
+        const worldPoint = transformPoint3(resolveLayerMatrix(layerId, sampleTime), {
+          x: Number(point[0] ?? 0), y: Number(point[1] ?? 0), z: Number(point[2] ?? 0),
+        });
+        return [worldPoint.x, worldPoint.y, worldPoint.z];
+      };
+      const fromWorld = (layerId: string, point: number[], sampleTime: number) => {
+        const inverse = invertMatrix4(resolveLayerMatrix(layerId, sampleTime));
+        if (!inverse) return point;
+        const localPoint = transformPoint3(inverse, {
+          x: Number(point[0] ?? 0), y: Number(point[1] ?? 0), z: Number(point[2] ?? 0),
+        });
+        return [localPoint.x, localPoint.y, localPoint.z];
+      };
+      const toComp = (layerId: string, point: number[], sampleTime: number) => {
+        const worldPoint = toWorld(layerId, point, sampleTime);
+        return [worldPoint[0] + (composition?.width ?? 1920) / 2, worldPoint[1] + (composition?.height ?? 1080) / 2, worldPoint[2]];
+      };
+      const fromComp = (layerId: string, point: number[], sampleTime: number) => fromWorld(layerId, [
+        Number(point[0] ?? 0) - (composition?.width ?? 1920) / 2,
+        Number(point[1] ?? 0) - (composition?.height ?? 1080) / 2,
+        Number(point[2] ?? 0),
+      ], sampleTime);
       const ownExpression = exp[prop];
       const ownValue = ownExpression ? evaluateExpression(ownExpression, {
         time: globalTime, localTime, duration: clip.duration, value: interpolated,
         seedOffset, property: prop, clip, allClips, keyframes: clip.keyframes[prop] ?? [],
-        sampleValueAtTime, sampleLayerProperty,
+        composition: composition ? { width: composition.width, height: composition.height, duration: composition.duration, fps: composition.fps } : undefined,
+        sampleValueAtTime, sampleLayerProperty, toWorld, fromWorld, toComp, fromComp,
       }) : interpolated;
       const link = clip.propertyLinks?.[prop];
       if (!link || link.enabled === false || !allClips?.length) return ownValue;
@@ -334,7 +380,7 @@ export function evaluateClipMask(
 
 /** Reads any animatable numeric property, including mask properties, at sequence time. */
 export function evaluateAnimatableValue(
-  clip: TimelineClip, prop: AnimatableProperty, globalTime: number, allClips?: TimelineClip[]
+  clip: TimelineClip, prop: AnimatableProperty, globalTime: number, allClips?: TimelineClip[], composition?: CompositionSettings
 ): number {
   const mask = evaluateClipMask(clip, globalTime);
   switch (prop) {
@@ -345,7 +391,7 @@ export function evaluateAnimatableValue(
     case 'maskFeather': return mask?.feather ?? getAnimatableBaseValue(clip, prop);
     case 'maskOpacity': return mask?.opacity ?? getAnimatableBaseValue(clip, prop);
     default: {
-      const transform = evaluateClipTransform(clip, globalTime, allClips);
+      const transform = evaluateClipTransform(clip, globalTime, allClips, new Set(), composition);
       return (transform as unknown as Partial<Record<AnimatableProperty, number>>)[prop]
         ?? getAnimatableBaseValue(clip, prop);
     }
