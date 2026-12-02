@@ -49,6 +49,7 @@ struct Params {
   offsetX: f32,
   offsetY: f32,
   feather: f32,
+  intensity: f32,
 };
 
 @group(0) @binding(0) var linearSampler: sampler;
@@ -113,6 +114,18 @@ fn blendRgb(backdrop: vec3<f32>, source: vec3<f32>) -> vec3<f32> {
   return source;
 }
 
+fn sourceOver(
+  backdropPremult: vec4<f32>,
+  sourcePremult: vec4<f32>,
+  opacity: f32
+) -> vec4<f32> {
+  let source = sourcePremult * clamp(opacity, 0.0, 1.0);
+  return vec4<f32>(
+    source.rgb + backdropPremult.rgb * (1.0 - source.a),
+    source.a + backdropPremult.a * (1.0 - source.a)
+  );
+}
+
 fn composite(backdropPremult: vec4<f32>, sourcePremult: vec4<f32>) -> vec4<f32> {
   let src = sourcePremult * clamp(params.opacity, 0.0, 1.0);
   let dst = backdropPremult;
@@ -159,37 +172,39 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
       let axis = select(input.uv.x, input.uv.y, params.direction >= 2u);
       let reverse = (params.direction == 1u || params.direction == 2u);
       let reveal = select(axis <= p, axis >= (1.0 - p), reverse);
-      return select(a, b, reveal);
+      return select(a, sourceOver(a, b, 1.0), reveal);
     }
     if (params.transitionStyle == 4u) {
       var fromUv = input.uv;
       var toUv = input.uv;
       if (params.direction == 0u) {
-        fromUv.x = input.uv.x + p;
-        toUv.x = input.uv.x - (1.0 - p);
+        fromUv.x = input.uv.x + p * clamp(params.intensity, 0.5, 1.8);
+        toUv.x = input.uv.x - (1.0 - p) * clamp(params.intensity, 0.5, 1.8);
       } else if (params.direction == 1u) {
-        fromUv.x = input.uv.x - p;
-        toUv.x = input.uv.x + (1.0 - p);
+        fromUv.x = input.uv.x - p * clamp(params.intensity, 0.5, 1.8);
+        toUv.x = input.uv.x + (1.0 - p) * clamp(params.intensity, 0.5, 1.8);
       } else if (params.direction == 2u) {
-        fromUv.y = input.uv.y + p;
-        toUv.y = input.uv.y - (1.0 - p);
+        fromUv.y = input.uv.y + p * clamp(params.intensity, 0.5, 1.8);
+        toUv.y = input.uv.y - (1.0 - p) * clamp(params.intensity, 0.5, 1.8);
       } else {
-        fromUv.y = input.uv.y - p;
-        toUv.y = input.uv.y + (1.0 - p);
+        fromUv.y = input.uv.y - p * clamp(params.intensity, 0.5, 1.8);
+        toUv.y = input.uv.y + (1.0 - p) * clamp(params.intensity, 0.5, 1.8);
       }
       let fromInside = all(fromUv >= vec2<f32>(0.0)) && all(fromUv <= vec2<f32>(1.0));
       let toInside = all(toUv >= vec2<f32>(0.0)) && all(toUv <= vec2<f32>(1.0));
       let fromColor = select(vec4<f32>(0.0), textureSample(sourceA, linearSampler, clamp(fromUv, vec2<f32>(0.0), vec2<f32>(1.0))), fromInside);
       let toColor = select(vec4<f32>(0.0), textureSample(sourceB, linearSampler, clamp(toUv, vec2<f32>(0.0), vec2<f32>(1.0))), toInside);
-      return mix(fromColor, toColor, select(0.0, 1.0, toInside));
+      return sourceOver(fromColor, toColor, 1.0);
     }
     if (params.transitionStyle == 5u) {
-      let zoom = 0.90 + 0.10 * p;
+      let startScale = clamp(0.94 - (clamp(params.intensity, 0.5, 1.8) - 1.0) * 0.06, 0.72, 0.98);
+      let zoom = startScale + (1.0 - startScale) * p;
       let zoomUv = (input.uv - vec2<f32>(0.5)) / zoom + vec2<f32>(0.5);
+      let inside = all(zoomUv >= vec2<f32>(0.0)) && all(zoomUv <= vec2<f32>(1.0));
       let incoming = textureSample(sourceB, linearSampler, clamp(zoomUv, vec2<f32>(0.0), vec2<f32>(1.0)));
-      return mix(a, incoming, p);
+      return select(a, sourceOver(a, incoming, p), inside);
     }
-    return mix(a, b, p);
+    return sourceOver(a, b, p);
   }
 
   if (params.mode == 3u) {
@@ -296,6 +311,7 @@ function writeUniforms(buffer: ArrayBuffer, node: GpuRenderNode): void {
   view.setFloat32(52, finiteParam(params.offsetX, 0), true);
   view.setFloat32(56, finiteParam(params.offsetY, 0), true);
   view.setFloat32(60, finiteParam(params.feather, 0), true);
+  view.setFloat32(64, Math.max(0.5, Math.min(1.8, finiteParam(params.intensity, 1))), true);
 }
 
 function alignTo(value: number, alignment: number): number {
@@ -425,7 +441,7 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
             if (!first || !second) throw new Error('GPU pass inputs are unavailable for ' + node.id);
             const pipeline = pipelines.get(format);
             if (!pipeline) throw new Error('No WebGPU render pipeline exists for ' + format + '.');
-            const uniformData = new ArrayBuffer(64);
+            const uniformData = new ArrayBuffer(80);
             writeUniforms(uniformData, node);
             const uniformBuffer = device.createBuffer({ size: uniformData.byteLength, usage: 0x40 | 0x08 });
             device.queue.writeBuffer(uniformBuffer, 0, uniformData);
