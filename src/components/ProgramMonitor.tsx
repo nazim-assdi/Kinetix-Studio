@@ -56,8 +56,7 @@ import {
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
 import { createWebGpuRenderExecutor, type WebGpuRenderExecutor } from '../renderer/gpuRenderExecutor';
-import type { GpuRenderNode } from '../renderer/gpuRenderGraph';
-import { resolveSimpleImageGpuPreview } from '../renderer/gpuPreviewEligibility';
+import { renderTimelineFrameGpu } from '../renderer/gpuTimelineRenderer';
 
 function pointInProjectedQuad(
   x: number,
@@ -283,131 +282,60 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     };
 
     gpuRenderTokenRef.current += 1;
+    const token = gpuRenderTokenRef.current;
     if (angle === 'active' && gpuPreviewEnabled) {
-      const eligibility = resolveSimpleImageGpuPreview(tracks, clips, playheadTime);
-      const unsupportedOverlay =
-        isPlaying ||
+      const unsupportedOverlay = !isPlaying && (
         Boolean(selectedClipId) ||
-        clips.some((clip) => {
-          const transition = clip.transitionIn;
-          return Boolean(transition?.style === 'ofx' &&
-            playheadTime >= clip.start - transition.duration / 2 &&
-            playheadTime <= clip.start + transition.duration / 2);
-        }) ||
         showSafeMargins ||
         showTransparencyGrid ||
         showWireframes ||
         penDraftPoints.length > 0 ||
-        tool !== 'select';
-
+        tool !== 'select'
+      );
       if (unsupportedOverlay) {
-        onGpuPreviewStatus(isPlaying
-          ? 'GPU preview is paused-frame only · Canvas2D playback active'
-          : 'Guides, selection and drawing tools use Canvas2D · fallback active');
+        onGpuPreviewStatus('Editing guides and selection handles use the Canvas2D overlay path.');
         renderCanvas2D();
         return;
       }
-      if (!eligibility.supported) {
-        onGpuPreviewStatus(eligibility.reason);
-        renderCanvas2D();
-        return;
-      }
+
       const executor = gpuExecutorRef.current;
-      const image = mediaCache.images.get(eligibility.clip.src ?? '');
-      if (!executor || !image || !image.complete || image.naturalWidth < 1 || image.naturalHeight < 1) {
-        onGpuPreviewStatus(executor
-          ? 'Waiting for the still image to decode · Canvas2D fallback'
-          : 'Preparing WebGPU device · Canvas2D fallback');
+      if (!executor) {
+        onGpuPreviewStatus('Preparing WebGPU device · Canvas2D fallback');
         renderCanvas2D();
         return;
       }
 
-      const stageWidth = composition.width + previewOverflow * 2;
-      const stageHeight = composition.height + previewOverflow * 2;
-      const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
-      const maxBackingPixels = 16_777_216;
-      const safeScale = Math.min(
-        requestedScale,
-        Math.sqrt(maxBackingPixels / Math.max(1, stageWidth * stageHeight)),
-        8192 / Math.max(1, stageWidth),
-        8192 / Math.max(1, stageHeight)
-      );
-      const backingWidth = Math.max(1, Math.round(stageWidth * safeScale));
-      const backingHeight = Math.max(1, Math.round(stageHeight * safeScale));
-      const sourceCanvas = document.createElement('canvas');
-      sourceCanvas.width = backingWidth;
-      sourceCanvas.height = backingHeight;
-      const sourceContext = sourceCanvas.getContext('2d');
-      if (!sourceContext) {
-        onGpuPreviewStatus('Could not create GPU upload surface · Canvas2D fallback');
+      onGpuPreviewStatus(isPlaying
+        ? 'WebGPU · rendering timeline playback…'
+        : 'WebGPU · compiling multi-track composition…');
+      void renderTimelineFrameGpu({
+        executor,
+        composition,
+        tracks,
+        clips,
+        playheadTime,
+        mediaCache,
+        isPlaying,
+        renderScale,
+        previewOverflow,
+      }).then((frame) => {
+        if (token !== gpuRenderTokenRef.current) return;
+        canvas.width = frame.width;
+        canvas.height = frame.height;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('The Program Monitor could not display the GPU frame.');
+        context.putImageData(frame.image, 0, 0);
+        onGpuPreviewStatus(
+          'WebGPU active · ' + frame.layerCount + ' layers · ' + frame.passCount +
+          ' passes · RGBA16F working · SDR RGBA8 output'
+        );
+      }).catch((error) => {
+        if (token !== gpuRenderTokenRef.current) return;
+        onGpuPreviewStatus(
+          'GPU timeline fallback · ' + (error instanceof Error ? error.message : String(error))
+        );
         renderCanvas2D();
-        return;
-      }
-      sourceContext.imageSmoothingEnabled = true;
-      sourceContext.imageSmoothingQuality = 'high';
-      sourceContext.setTransform(
-        backingWidth / stageWidth, 0, 0, backingHeight / stageHeight, 0, 0
-      );
-      const sequenceX = previewOverflow;
-      const sequenceY = previewOverflow;
-      sourceContext.fillStyle = composition.backgroundColor || '#090A0D';
-      sourceContext.fillRect(sequenceX, sequenceY, composition.width, composition.height);
-
-      const fitMode = composition.fitMode ?? 'contain';
-      const fitScale = fitMode === 'stretch'
-        ? 1
-        : fitMode === 'cover'
-          ? Math.max(composition.width / image.naturalWidth, composition.height / image.naturalHeight)
-          : Math.min(composition.width / image.naturalWidth, composition.height / image.naturalHeight);
-      const drawWidth = fitMode === 'stretch' ? composition.width : image.naturalWidth * fitScale;
-      const drawHeight = fitMode === 'stretch' ? composition.height : image.naturalHeight * fitScale;
-      const fitX = Math.max(0, Math.min(100, composition.fitPositionX ?? 50)) / 100;
-      const fitY = Math.max(0, Math.min(100, composition.fitPositionY ?? 50)) / 100;
-      const drawX = sequenceX + (composition.width - drawWidth) * fitX;
-      const drawY = sequenceY + (composition.height - drawHeight) * fitY;
-      sourceContext.drawImage(image, drawX, drawY, drawWidth, drawHeight);
-
-      const makeResource = (id: string) => ({
-        id,
-        width: backingWidth,
-        height: backingHeight,
-        format: 'rgba8unorm' as const,
       });
-      const gpuNodes: GpuRenderNode[] = [
-        { id: 'source', kind: 'source', inputs: [], output: makeResource('source-texture') },
-        {
-          id: 'color-pass',
-          kind: 'effect',
-          inputs: ['source-texture'],
-          output: makeResource('color-texture'),
-          label: 'GPU colour pass',
-          parameters: { opacity: 1, brightness: 0, contrast: 1, saturation: 1 },
-        },
-        { id: 'output', kind: 'output', inputs: ['color-texture'], output: makeResource('final-texture') },
-      ];
-      const token = gpuRenderTokenRef.current;
-      onGpuPreviewStatus('WebGPU · rendering paused still-image frame…');
-      void (async () => {
-        let result: Awaited<ReturnType<WebGpuRenderExecutor['render']>> | null = null;
-        try {
-          result = await executor.render(gpuNodes, 'output', new Map([['source-texture', sourceCanvas]]));
-          const frame = await result.readback();
-          if (token !== gpuRenderTokenRef.current) return;
-          canvas.width = frame.width;
-          canvas.height = frame.height;
-          const context = canvas.getContext('2d');
-          if (!context) throw new Error('The Program Monitor could not display the GPU readback frame.');
-          context.putImageData(frame, 0, 0);
-          onGpuPreviewStatus('WebGPU active · one still-image 2D pass · Canvas2D fallback for other scenes');
-        } catch (error) {
-          if (token === gpuRenderTokenRef.current) {
-            onGpuPreviewStatus('GPU pass failed · Canvas2D fallback: ' + (error instanceof Error ? error.message : String(error)));
-            renderCanvas2D();
-          }
-        } finally {
-          result?.destroy();
-        }
-      })();
       return;
     }
 
