@@ -309,6 +309,11 @@ def render_timeline(bpy, input_dir, output_dir, settings):
         "frameCount": frame_count,
         "renderer": "Blender Cycles",
         "timelineBridge": "Kinetix Canvas 2D/2.5D full-frame composite baked to image sequence",
+        "blenderVersion": bpy.app.version_string,
+        "deviceBackend": selected_device,
+        "deviceName": device_name,
+        "outputFormat": output_format,
+        "multiLayerExr": multilayer,
     }
     job_hash = hashlib.sha256(json.dumps(job_payload, sort_keys=True).encode("utf-8")).hexdigest()
     manifest_path = output_dir / "Kinetix-Cycles-Timeline-Manifest.json"
@@ -319,11 +324,15 @@ def render_timeline(bpy, input_dir, output_dir, settings):
         previous = {}
     resume = previous.get("jobHash") == job_hash
     completed = set()
+    frame_render_devices = {}
     if resume:
+        previous_devices = previous.get("frameRenderDevices", {})
         for index in range(1, frame_count + 1):
             frame_path = exr_dir / ("frame_{:06d}.exr".format(index))
             if valid_exr(frame_path):
                 completed.add(index)
+                if isinstance(previous_devices, dict) and str(index) in previous_devices:
+                    frame_render_devices[str(index)] = str(previous_devices[str(index)])
 
     scene, plane = make_scene(bpy, width, height, fps, samples)
     output_format, multilayer = configure_exr_output(scene)
@@ -355,10 +364,12 @@ def render_timeline(bpy, input_dir, output_dir, settings):
         "totalFrames": frame_count,
         "outputFormat": output_format + " · 16-bit RGBA ZIP",
         "multiLayerExr": multilayer,
+        "blenderVersion": bpy.app.version_string,
         "denoiser": "Disabled for the baked Canvas-composite pass",
         "denoisingEnabled": False,
         "renderDevice": selected_device,
         "detectedDevice": device_name,
+        "frameRenderDevices": frame_render_devices,
         "completedFrames": sorted(completed),
         "renderedThisRun": 0,
         "skippedFrames": len(completed),
@@ -385,6 +396,8 @@ def render_timeline(bpy, input_dir, output_dir, settings):
         scene.render.filepath = str(exr_dir / (".frame_{:06d}.tmp.exr".format(index)))
         temporary = Path(scene.render.filepath)
         render_device = render_with_device_fallback(bpy, scene, temporary, selected_device)
+        frame_render_devices[str(index)] = render_device
+        manifest["frameRenderDevices"] = frame_render_devices
         manifest["renderDevice"] = render_device
         manifest["detectedDevice"] = device_name
         if not valid_exr(temporary):
@@ -409,6 +422,10 @@ def render_timeline(bpy, input_dir, output_dir, settings):
     manifest["completedFrames"] = sorted(completed)
     manifest["renderedThisRun"] = rendered_now
     manifest["skippedFrames"] = frame_count - rendered_now
+    device_values = sorted(set(frame_render_devices.values()))
+    manifest["renderDevices"] = device_values
+    manifest["renderDevice"] = device_values[0] if len(device_values) == 1 else ("Mixed devices" if device_values else selected_device)
+    manifest["deviceName"] = device_name
     atomic_json(manifest_path, manifest)
     print("KINETIX_CYCLES_TIMELINE_RESULT:" + json.dumps(manifest, separators=(",", ":")), flush=True)
     if not manifest["complete"] or not manifest["previewComplete"]:
