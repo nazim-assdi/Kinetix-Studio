@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     renderId: string; fileName: string; sequenceDirectory: string; size: number;
     renderDevice: string; blenderVersion: string; colourPipeline: string; manifestPath: string;
     frameStart: number; frameEnd: number; totalFrames: number; renderedFrames: number; skippedFrames: number;
+    previewAsset: { id: string; name: string; kind: 'video'; src: string; duration: number; width: number; height: number } | null;
   } | null> => ipcRenderer.invoke('kinetix:render-cycles-scene', { glb, ...(settings ?? {}) }),
   cancelCyclesRender: (renderId: string): Promise<boolean> =>
     ipcRenderer.invoke('kinetix:cancel-cycles-render', renderId),
