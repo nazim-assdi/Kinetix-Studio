@@ -1986,10 +1986,11 @@ function applyAdvancedPostEffect(
   height: number,
   fx: EffectItem,
   time: number,
-  mediaCache: MediaCache
+  mediaCache: MediaCache,
+  nativeTime = time
 ): boolean {
   if (fx.nativeOfxIdentifier) {
-    return applyNativeOpenFxPostEffect(ctx, width, height, fx, time, mediaCache);
+    return applyNativeOpenFxPostEffect(ctx, width, height, fx, nativeTime, mediaCache);
   }
   const type = fx.type as AdvancedEffectType;
   if (fx.pluginId && fx.pluginEffectId) {
@@ -2158,11 +2159,12 @@ function applyPostOverlays(
   height: number,
   effects: EffectItem[],
   time: number,
-  mediaCache: MediaCache
+  mediaCache: MediaCache,
+  nativeTime = time
 ) {
   for (const fx of effects) {
     if (!fx.enabled) continue;
-    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache)) continue;
+    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache, nativeTime)) continue;
 
     if (fx.type === 'invert') {
       applyPixelPostEffect(ctx, mediaCache, width, height, 'invert', fx.params);
@@ -4339,7 +4341,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     if (evaluatedEffects.some((effect) => effect.enabled)) {
       // The renderer owns both legacy post effects and the extensible native plug-in stack.
-      applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache);
+      applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache, localPlayT);
     }
 
     if (evaluatedMask?.enabled && maskTransform) {
@@ -4792,7 +4794,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             ctx.drawImage(temp, 0, 0);
           }
         }
-        applyPostOverlays(ctx, width, height, adjustmentEffects, playheadTime, mediaCache);
+        applyPostOverlays(ctx, width, height, adjustmentEffects, playheadTime, mediaCache, getClipLocalTime(clip, playheadTime));
         continue;
       }
 
