@@ -220,6 +220,19 @@ test('timeline render range is empty when all content is hidden, muted or invali
   assert.equal(range.duration, 0);
 });
 
+test('timeline render range ignores clips entirely before zero and trims clips crossing zero', () => {
+  const clips = [
+    makeClip({ id: 'before-zero', trackId: 'video', start: -4, duration: 2 }),
+    makeClip({ id: 'crosses-zero', trackId: 'video', start: -2, duration: 5 }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, [makeTrack({ id: 'video' })]);
+
+  assert.deepEqual(range.clips.map((clip) => clip.id), ['crosses-zero']);
+  assert.equal(range.startSec, 0);
+  assert.equal(range.endSec, 3);
+  assert.equal(range.duration, 3);
+});
+
 
 
 test('Gemini word annotations become measured readable subtitle cues', () => {
