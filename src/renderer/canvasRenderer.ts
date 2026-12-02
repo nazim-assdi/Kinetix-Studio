@@ -801,7 +801,7 @@ export function createExpressionRuntimeHost(
     },
     toComp: (clipId, point, time, matrix) => {
       const camera = cameraAt(time);
-      if (activeCameraAt(time)) {
+      if (clipById(clipId)?.is3D) {
         return layerPointToComp(matrix, point, camera, composition.width, composition.height);
       }
       const local = transformPoint3(matrix, { x: point[0] ?? 0, y: point[1] ?? 0, z: point[2] ?? 0 });
@@ -809,7 +809,7 @@ export function createExpressionRuntimeHost(
     },
     fromComp: (clipId, point, time, matrix) => {
       const camera = cameraAt(time);
-      if (activeCameraAt(time)) {
+      if (clipById(clipId)?.is3D) {
         return compPointToLayer(matrix, point, camera, composition.width, composition.height);
       }
       const inverse = invertMatrix4(matrix);
@@ -821,17 +821,17 @@ export function createExpressionRuntimeHost(
       });
       return [local.x, local.y, local.z];
     },
-    toCompVec: (_clipId, vector, time, matrix) => {
+    toCompVec: (clipId, vector, time, matrix) => {
       const camera = cameraAt(time);
-      if (activeCameraAt(time)) {
+      if (clipById(clipId)?.is3D) {
         return layerVectorToComp(matrix, vector, camera, composition.width, composition.height);
       }
       const v = transformDirection3(matrix, { x: vector[0] ?? 0, y: vector[1] ?? 0, z: vector[2] ?? 0 });
       return [v.x, v.y, v.z];
     },
-    fromCompVec: (_clipId, vector, time, matrix) => {
+    fromCompVec: (clipId, vector, time, matrix) => {
       const camera = cameraAt(time);
-      if (activeCameraAt(time)) {
+      if (clipById(clipId)?.is3D) {
         return compVectorToLayer(matrix, vector, camera, composition.width, composition.height);
       }
       const inverse = invertMatrix4(matrix);
