@@ -11,17 +11,19 @@ This document separates working editor workflows, verified native subsystems and
 | Point optical tracking | Decoded video frame patch correlation with measured confidence and keyframe baking. | Tracks a patch, not a person silhouette. |
 | Free media | Wikimedia Commons reusable-licence filtering with attribution metadata. | Confirm source-page attribution and share-alike requirements. |
 
-## Native OpenFX host — working Filter RGBA8 render milestone
+## Native OpenFX host — timeline Filter/Transition and OpenGL suite
 
 - A separate native C++ helper is built against the pinned AcademySoftwareFoundation OpenFX HostSupport SDK and Expat.
-- The Electron OFX dock lets the user choose a plug-in folder. The helper loads selected .ofx bundles and runs SDK-backed load/describe/context discovery.
-- The helper exposes host.handshake, plugin.scan, plugin.render and host.shutdown over newline-delimited JSON.
-- plugin.render currently creates a Filter-context instance, calls create-instance, clip-preferences, begin-render, ROI, render and end-render actions, and exchanges a real top-down RGBA8 frame through temporary files.
-- The OFX dock can render a test frame or process a selected still-image clip through a discovered Filter-context plugin. The native RGBA8 output is previewed, then can be applied to the selected clip as a new PNG asset; the original source asset remains in Project Bin.
-- CI builds the helper on Windows and Linux and runs the official OpenFX Invert test bundle. The smoke test checks every output pixel against the expected inverted RGBA8 values.
+- The helper exposes host.handshake, plugin.scan, plugin.render and host.shutdown over newline-delimited JSON and keeps a persistent instance within a render session.
+- Native Filter and Transition contexts are supported. Editable OFX transitions can be attached to a video timeline cut with duration and scalar parameters; Program Monitor and offline export prepare the native transition frame before final composition.
+- The host supports RGBA8, RGBA16F and RGBA32F at the native plug-in processing boundary when advertised by the selected OFX context. The current Electron compositor/output still converts the result to SDR RGBA8.
+- OpenFX OpenGL rendering is wired to WGL on Windows, EGL on Linux and CGL on macOS. The host exposes clipLoadTexture/clipFreeTexture, output texture/FBO binding, render-action GPU properties, context attach/detach, resource flush and readback.
+- Optional GPU plug-ins fall back to CPU when no usable OpenGL context exists or the GPU render/readback fails. A plug-in requiring OpenGL fails clearly instead of silently rendering on CPU.
+- The GPU fixture exercises the actual OpenFX OpenGL render suite and pixel readback. Linux CI passed on Mesa llvmpipe (software OpenGL); Windows CI passed native build and safe CPU fallback where the runner did not expose a usable WGL/FBO context. Physical GPU acceleration on the user's PC and macOS CGL runtime verification remain outstanding.
+- OpenFX's native OpenGL host and the WebGPU timeline compositor are separate. OFX output is transported back as a frame/layer; there is not yet direct OpenGL-to-WebGPU texture interop.
 
-**Still missing:** connecting a selected OFX plugin to a timeline clip as a persistent effect, dynamic parameter editing/keyframes, a project-managed plug-in cache, full plug-in lifecycle across playback, export integration, float/half formats, multi-resolution/tiles/temporal access, GPU suites, crash recovery and production third-party certification. The native helper runs user-selected native code in a separate process; this is not a complete OS security sandbox. Rendering currently uses per-request temporary frame files, not the shared-memory transport contract.
-
+**Still missing:** full arbitrary vendor-suite coverage (tiles/multi-resolution/temporal extensions beyond current host support), project-managed plug-in binary approvals, crash recovery and production third-party certification. The native helper runs user-selected native code in a separate process; this is not a complete OS security sandbox. Rendering still uses per-request temporary frame files, not shared-memory transport.
+ 
 ## AI person matte — preview, manual frame refinement and export cache hydration
 
 - MediaPipe Selfie Segmenter runs locally with GPU-first and CPU fallback.
