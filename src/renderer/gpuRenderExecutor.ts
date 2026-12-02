@@ -218,7 +218,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
       linearToSrgbChannel(straight.g),
       linearToSrgbChannel(straight.b)
     );
-    return vec4<f32>(encoded * alpha, alpha);
+    // ImageData and the FFmpeg RGBA frame pipe use straight (unassociated) alpha.
+    return vec4<f32>(encoded, alpha);
   }
 
   return a;
@@ -495,41 +496,50 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
               size: bytesPerRow * height,
               usage: BUFFER_MAP_READ | BUFFER_COPY_DST,
             });
-            const encoder = device.createCommandEncoder();
-            encoder.copyTextureToBuffer(
-              { texture: outputTexture },
-              { buffer: readBuffer, bytesPerRow, rowsPerImage: height },
-              { width, height, depthOrArrayLayers: 1 }
-            );
-            device.queue.submit([encoder.finish()]);
-            await readBuffer.mapAsync(1);
-            const mapped = new Uint8Array(readBuffer.getMappedRange());
-            const pixels = new Uint8ClampedArray(width * height * 4);
-            for (let y = 0; y < height; y++) {
-              const srcRow = y * bytesPerRow;
-              for (let x = 0; x < width; x++) {
-                const pixel = y * width + x;
-                if (bytesPerPixel === 4) {
-                  const offset = srcRow + x * 4;
-                  pixels[pixel * 4] = mapped[offset];
-                  pixels[pixel * 4 + 1] = mapped[offset + 1];
-                  pixels[pixel * 4 + 2] = mapped[offset + 2];
-                  pixels[pixel * 4 + 3] = mapped[offset + 3];
-                } else {
-                  const view = new DataView(mapped.buffer, mapped.byteOffset + srcRow + x * 8, 8);
-                  const alpha = Math.max(0, Math.min(1, decodeHalf(view.getUint16(6, true))));
-                  for (let channel = 0; channel < 3; channel++) {
-                    const linear = Math.max(0, decodeHalf(view.getUint16(channel * 2, true)));
-                    const encoded = Math.max(0, Math.min(1, Math.pow(linear, 1 / 2.2)));
-                    pixels[pixel * 4 + channel] = Math.round(encoded * 255);
+            let isMapped = false;
+            try {
+              const encoder = device.createCommandEncoder();
+              encoder.copyTextureToBuffer(
+                { texture: outputTexture },
+                { buffer: readBuffer, bytesPerRow, rowsPerImage: height },
+                { width, height, depthOrArrayLayers: 1 }
+              );
+              device.queue.submit([encoder.finish()]);
+              await readBuffer.mapAsync(1);
+              isMapped = true;
+              const mapped = new Uint8Array(readBuffer.getMappedRange());
+              const pixels = new Uint8ClampedArray(width * height * 4);
+              for (let y = 0; y < height; y++) {
+                const srcRow = y * bytesPerRow;
+                for (let x = 0; x < width; x++) {
+                  const pixel = y * width + x;
+                  if (bytesPerPixel === 4) {
+                    const offset = srcRow + x * 4;
+                    pixels[pixel * 4] = mapped[offset];
+                    pixels[pixel * 4 + 1] = mapped[offset + 1];
+                    pixels[pixel * 4 + 2] = mapped[offset + 2];
+                    pixels[pixel * 4 + 3] = mapped[offset + 3];
+                  } else {
+                    const view = new DataView(mapped.buffer, mapped.byteOffset + srcRow + x * 8, 8);
+                    const alpha = Math.max(0, Math.min(1, decodeHalf(view.getUint16(6, true))));
+                    for (let channel = 0; channel < 3; channel++) {
+                      const premultipliedLinear = Math.max(0, decodeHalf(view.getUint16(channel * 2, true)));
+                      const straightLinear = alpha > 0.00001 ? premultipliedLinear / alpha : 0;
+                      const bounded = Math.max(0, Math.min(1, straightLinear));
+                      const encoded = bounded <= 0.0031308
+                        ? bounded * 12.92
+                        : 1.055 * Math.pow(bounded, 1 / 2.4) - 0.055;
+                      pixels[pixel * 4 + channel] = Math.round(encoded * 255);
+                    }
+                    pixels[pixel * 4 + 3] = Math.round(alpha * 255);
                   }
-                  pixels[pixel * 4 + 3] = Math.round(alpha * 255);
                 }
               }
+              return new ImageData(pixels, width, height);
+            } finally {
+              if (isMapped) readBuffer.unmap();
+              readBuffer.destroy();
             }
-            readBuffer.unmap();
-            readBuffer.destroy();
-            return new ImageData(pixels, width, height);
           },
           destroy() {
             if (resultDestroyed) return;
