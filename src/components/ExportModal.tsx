@@ -9,6 +9,7 @@ import {
 import {
   awaitMediaReadyForFrame,
   MediaCache,
+  prepareOfxTimelineTransitionsForFrame,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
@@ -113,6 +114,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const handleSnapshotPng = async () => {
     try {
       await awaitMediaReadyForFrame(mediaCache, clips, playheadTime, composition.fps);
+      await prepareOfxTimelineTransitionsForFrame(mediaCache, composition, clips, playheadTime);
       const offscreen = document.createElement('canvas');
       offscreen.width = outW;
       offscreen.height = outH;
@@ -221,6 +223,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (abortRef.current) throw new Error('Render cancelled.');
         const time = Math.min(endSec, startSec + frameIndex / exportFps);
         await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
+        await prepareOfxTimelineTransitionsForFrame(mediaCache, frameComposition, clips, time);
         if (abortRef.current) throw new Error('Render cancelled.');
 
         renderCompositionFrame({
