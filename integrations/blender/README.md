@@ -1,6 +1,6 @@
 # Blender Cycles offline render bridge
 
-Kinetix 3D Studio can export its current scene as an embedded-asset GLB and pass it to Blender's Cycles path tracer for a still-frame master render.
+Kinetix 3D Studio can export its current scene as an embedded-asset GLB and pass it to Blender's Cycles path tracer for a high-quality animated master render.
 
 ## Requirements
 
@@ -18,7 +18,7 @@ Kinetix 3D Studio can export its current scene as an embedded-asset GLB and pass
 - 16-bit multilayer OpenEXR (ZIP), with available Z, normal, diffuse, glossy, transmission, emission, environment, shadow, ambient-occlusion, vector and Cryptomatte object/material/asset passes enabled where supported.
 - GPU is selected when a supported backend/device is found; failed GPU renders are retried on CPU.
 
-The render produces a `.kinetix.json` manifest beside the EXR recording Blender version, selected device, samples, colour-management mode, camera, lights and enabled passes.
+Each frame is written as `frame_000001.exr`, `frame_000002.exr`, and so on, into a dedicated sequence folder. `Kinetix-Cycles-Manifest.json` records the render fingerprint, Blender version, device, frame range, samples, colour-management mode, camera, lights, passes and completed frames. Re-running the same job with the same scene/settings skips already validated EXR frames; invalid or stale frames are re-rendered. The Kinetix UI displays per-frame progress and can cancel an active process.
 
 ## Colour management
 
@@ -28,8 +28,8 @@ Without such a config, the render uses Blender's scene-linear working data and A
 
 ## Current scope and limitations
 
-- This feature renders the current **3D Studio scene as one still image**. It does not render the full Kinetix 2D video timeline, transitions, video effects or the animated sequence.
+- This feature renders the animated **3D Studio scene** to a resumable multilayer EXR frame sequence, including the transform keyframes exported by the GLB writer. It does not yet route the complete Kinetix 2D video timeline, its transitions or its editor-only effects through Cycles; those remain in the existing Kinetix timeline compositor and MP4 delivery path.
 - It exports the current GLB scene. Kinetix-only simulation data, proprietary Cinema 4D/OFX nodes, unsupported procedural shader graphs and all animation/constraint semantics are not guaranteed to survive GLB interchange.
 - The current pass set is Blender's supported render-layer AOV set. A pass is enabled only when that Blender version exposes the corresponding setting.
-- No network render farm, automatic asset collection/relink manager, crash-resume frame sequence or production-verified OCIO colour chart validation is included yet.
+- The EXR frame sequence has local crash-resume and output validation. There is no network render farm yet. The GLB contains exported/embedded geometry, supported Principled materials and textures, cameras, lights and exported transform animations; editor-only simulation/procedural data and proprietary Cinema 4D/OFX graphs still require explicit conversion before they can render in Cycles. ACEScg still requires a valid ACES OCIO config. Production colour-chart and cross-hardware parity validation remains pending.
 - The master output is OpenEXR. MP4 delivery remains the separate Kinetix timeline compositor and FFmpeg encoder path.
