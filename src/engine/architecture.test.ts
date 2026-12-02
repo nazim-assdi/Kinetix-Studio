@@ -117,6 +117,11 @@ test('GPU timeline graph supports separate clip uploads, RGBA16F transitions and
   assert.ok(graph.orderedNodes.some((item) => item.id === 'transition' && item.output.format === 'rgba16float'));
   assert.ok(graph.orderedNodes.some((item) => item.id === 'timeline-composite' && item.parameters?.blendMode === 'screen'));
   assert.ok(graph.resourceLifetimes.some((item) => item.resourceId === 'clip-a-rgba8' && item.lastUse > item.firstUse));
+  const order = graph.orderedNodes.map((item) => item.id);
+  assert.ok(order.indexOf('background') < order.indexOf('background-linearize'));
+  assert.ok(order.indexOf('background-linearize') < order.indexOf('clip-a'));
+  assert.ok(order.indexOf('clip-a') < order.indexOf('clip-a-linearize'));
+  assert.ok(order.indexOf('clip-a-linearize') < order.indexOf('clip-b'));
 });
 
 test('renderer backend selection prefers GPU and retains Canvas2D fallback', () => {
