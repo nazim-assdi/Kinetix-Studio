@@ -25,7 +25,7 @@ import {
   rotateVector3,
 } from '../engine/math3d';
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime } from '../engine/keyframes';
-import { evaluateExpressionValue } from '../engine/expressions';
+import { evaluateExpressionValue, evaluateExpressionAsync } from '../engine/expressions';
 import type { ExpressionRuntimeHost } from '../engine/expressions';
 import { layerPointToComp, compPointToLayer, layerVectorToComp, compVectorToLayer } from '../engine/expressionProjection';
 import { createTextDocument, normalizeTextDocument, getTextCharacterStyle, getTextParagraphStyle } from '../engine/textDocument';
@@ -48,10 +48,20 @@ import type { MatteFrame } from '../engine/personSegmentation';
 import { getPersonMatteFrame } from '../engine/personMatteStore';
 import { evaluateVectorMaskGraph } from '../engine/vectorMasks';
 
+export interface ExpressionTextCacheEntry {
+  status: 'pending' | 'resolved';
+  value?: unknown;
+  promise?: Promise<void>;
+  expression: string;
+  frame: number;
+}
+
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
+  /** Async Source Text expression results keyed by clip/expression/frame. */
+  expressionText: Map<string, ExpressionTextCacheEntry>;
   /** Small in-memory window around the playhead; full sequences remain in IndexedDB. */
   personMatteFrames: Map<string, Map<number, MatteFrame>>;
   /** Sequence revision associated with each clip's cached matte-frame window. */
@@ -63,6 +73,7 @@ export function createMediaCache(): MediaCache {
     images: new Map(),
     videos: new Map(),
     scratch: new Map(),
+    expressionText: new Map(),
     personMatteFrames: new Map(),
     personMatteRevisions: new Map(),
   };
@@ -3081,19 +3092,64 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     } else if (clip.kind === 'text' && clip.textProps) {
       const originalTextProps = clip.textProps;
       const baseTextDocument = createTextDocument(originalTextProps, width, height);
-      const evaluatedTextSource = originalTextProps.sourceTextExpression
-        ? evaluateExpressionValue(originalTextProps.sourceTextExpression, {
-            time: playheadTime,
-            localTime: localPlayT,
-            duration: clip.duration,
-            value: baseTextDocument,
-            clip,
-            allClips: clips,
-            textDocument: baseTextDocument,
-            composition: { width, height, duration: composition.duration, fps: composition.fps },
-            host: expressionHost,
-          })
-        : baseTextDocument;
+      let evaluatedTextSource: unknown = baseTextDocument;
+      const sourceExpression = originalTextProps.sourceTextExpression?.trim();
+      if (sourceExpression) {
+        const expressionContext = {
+          time: playheadTime,
+          localTime: localPlayT,
+          duration: clip.duration,
+          value: baseTextDocument,
+          clip,
+          allClips: clips,
+          textDocument: baseTextDocument,
+          composition: { width, height, duration: composition.duration, fps: composition.fps },
+          host: expressionHost,
+        };
+        const isAsyncSourceText = /\\bawait\\b|\\basync\\s+function\\b/.test(sourceExpression);
+        if (isAsyncSourceText) {
+          const frame = Math.round(playheadTime * Math.max(1, composition.fps));
+          const cacheKey = clip.id + '::' + frame + '::' + sourceExpression;
+          let cached = mediaCache.expressionText.get(cacheKey);
+          if (!cached) {
+            cached = { status: 'pending', expression: sourceExpression, frame };
+            const entry = cached;
+            entry.promise = evaluateExpressionAsync(sourceExpression, expressionContext)
+              .then((value) => {
+                if (mediaCache.expressionText.get(cacheKey) === entry) {
+                  entry.status = 'resolved';
+                  entry.value = value;
+                  delete entry.promise;
+                  while (mediaCache.expressionText.size > 256) {
+                    const oldest = mediaCache.expressionText.entries().next();
+                    if (oldest.done) break;
+                    if (oldest[1].status === 'pending') {
+                      // Rotate pending work so an in-flight expression is not discarded.
+                      mediaCache.expressionText.delete(oldest[0]);
+                      mediaCache.expressionText.set(oldest[0], oldest[1]);
+                      if ([...mediaCache.expressionText.values()].every((item) => item.status === 'pending')) break;
+                      continue;
+                    }
+                    mediaCache.expressionText.delete(oldest[0]);
+                  }
+                  onMediaLoaded?.();
+                }
+              })
+              .catch(() => {
+                if (mediaCache.expressionText.get(cacheKey) === entry) {
+                  entry.status = 'resolved';
+                  entry.value = baseTextDocument;
+                  delete entry.promise;
+                  onMediaLoaded?.();
+                }
+              });
+            mediaCache.expressionText.set(cacheKey, entry);
+          }
+          if (cached.status === 'resolved') evaluatedTextSource = cached.value ?? baseTextDocument;
+        } else {
+          evaluatedTextSource = evaluateExpressionValue(sourceExpression, expressionContext);
+        }
+      }
       const textDocument = normalizeTextDocument(evaluatedTextSource, originalTextProps);
       const tp = {
         ...originalTextProps,
