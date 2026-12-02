@@ -4,6 +4,7 @@ import {
   CompositionSettings,
   EffectItem,
   LayerMask,
+  SourceInfo,
   PathPoint,
   TimelineClip,
   TimelineTrack,
@@ -24,6 +25,9 @@ import {
   rotateVector3,
 } from '../engine/math3d';
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime } from '../engine/keyframes';
+import type { ExpressionRuntimeHost } from '../engine/expressions';
+import { layerPointToComp, compPointToLayer, layerVectorToComp, compVectorToLayer } from '../engine/expressionProjection';
+import { createTextDocument, normalizeTextDocument, getTextCharacterStyle, getTextParagraphStyle } from '../engine/textDocument';
 import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
@@ -519,6 +523,228 @@ function getOrLoadVideo(
     return video;
   }
   return null;
+}
+
+/**
+ * Bridges the sandboxed AE-style expression host to real decoded media and the active camera.
+ * sampleImage() returns normalized RGBA; sampleImageAsync() awaits decode/seek for offline scripts.
+ */
+export function createExpressionRuntimeHost(
+  cache: MediaCache,
+  clips: TimelineClip[],
+  composition: CompositionSettings
+): ExpressionRuntimeHost {
+  const clipById = (id: string) => clips.find((clip) => clip.id === id);
+  const sourceInfo = (clip: TimelineClip): SourceInfo => clip.sourceInfo ?? {
+    name: clip.name,
+    width: 0,
+    height: 0,
+    duration: clip.duration,
+    frameRate: composition.fps,
+    pixelAspect: 1,
+    displayStartTime: 0,
+    hasVideo: clip.kind === 'video' || clip.kind === 'image',
+    hasAudio: clip.kind === 'video' || clip.kind === 'audio',
+    sourceType: clip.kind === 'video' ? 'video' : clip.kind === 'image' ? 'still' : clip.kind === 'audio' ? 'audio' : clip.kind === 'text' ? 'text' : clip.kind === 'shape' ? 'shape' : 'generated',
+  };
+  const cameraAt = (time: number) => {
+    const cameraClip = clips.find((clip) =>
+      clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration
+    ) ?? null;
+    return resolveCameraViewState(
+      cameraClip, clips, time, composition.width, composition.height, composition
+    );
+  };
+
+  const getImageElement = (clip: TimelineClip): HTMLImageElement | HTMLVideoElement | null => {
+    if (!clip.src) return null;
+    if (clip.kind === 'image') return getOrLoadImage(cache, clip.src);
+    if (clip.kind === 'video') {
+      const sourceTime = clip.sourceIn + getClipLocalTime(clip, expressionSampleTime);
+      const video = getOrLoadVideo(
+        cache, clip.src, sourceTime, false, undefined,
+        getClipSpeedAtLocalTime(clip, getClipLocalTime(clip, expressionSampleTime)),
+        clip.reversed
+      );
+      return video;
+    }
+    return null;
+  };
+
+  // The async decoder is separate from the preview path so normal frame rendering never blocks.
+  const getImageElementAsync = async (clip: TimelineClip, time: number) => {
+    if (!clip.src) return null;
+    if (clip.kind === 'image') {
+      let image = cache.images.get(clip.src);
+      if (!image) {
+        image = new Image();
+        image.crossOrigin = 'anonymous';
+        image.src = clip.src;
+        cache.images.set(clip.src, image);
+      }
+      if (!image.complete) {
+        await new Promise<void>((resolve) => {
+          const done = () => resolve();
+          image.addEventListener('load', done, { once: true });
+          image.addEventListener('error', done, { once: true });
+          setTimeout(done, 5000);
+        });
+      }
+      return image.complete && image.naturalWidth > 0 ? image : null;
+    }
+    if (clip.kind !== 'video') return null;
+    let video = cache.videos.get(clip.src);
+    if (!video) {
+      video = document.createElement('video');
+      video.src = clip.src;
+      video.muted = true;
+      video.playsInline = true;
+      video.crossOrigin = 'anonymous';
+      video.preload = 'auto';
+      cache.videos.set(clip.src, video);
+    }
+    if (video.readyState < 2) {
+      await new Promise<void>((resolve) => {
+        const done = () => resolve();
+        video.addEventListener('loadeddata', done, { once: true });
+        video.addEventListener('error', done, { once: true });
+        setTimeout(done, 7000);
+      });
+    }
+    if (video.readyState < 2) return null;
+    if (!video.paused) video.pause();
+    const local = getClipLocalTime(clip, time);
+    const target = Math.max(0, Math.min(video.duration || local, clip.sourceIn + local));
+    if (Math.abs(video.currentTime - target) > 0.02) {
+      await new Promise<void>((resolve) => {
+        const done = () => resolve();
+        video.addEventListener('seeked', done, { once: true });
+        video.currentTime = target;
+        setTimeout(done, 3000);
+      });
+    }
+    return video.readyState >= 2 && !video.seeking ? video : null;
+  };
+
+  const sampleElement = (
+    clip: TimelineClip,
+    element: CanvasImageSource,
+    point: number[],
+    radius: number[],
+    postEffect: boolean
+  ) => {
+    const dimensions = element as HTMLImageElement & HTMLVideoElement;
+    const sourceWidth = dimensions.videoWidth || dimensions.naturalWidth || sourceInfo(clip).width || 1;
+    const sourceHeight = dimensions.videoHeight || dimensions.naturalHeight || sourceInfo(clip).height || 1;
+    const rx = Math.max(0, Math.min(64, Number(radius[0] ?? 0.5)));
+    const ry = Math.max(0, Math.min(64, Number(radius[1] ?? radius[0] ?? 0.5)));
+    const sourceX = Math.max(0, Math.min(sourceWidth - 1, Number(point[0] ?? 0) - rx));
+    const sourceY = Math.max(0, Math.min(sourceHeight - 1, Number(point[1] ?? 0) - ry));
+    const sourceW = Math.max(1, Math.min(sourceWidth - sourceX, rx * 2 || 1));
+    const sourceH = Math.max(1, Math.min(sourceHeight - sourceY, ry * 2 || 1));
+    const canvas = getScratchCanvas(cache, 'expression-sample-' + clip.id, Math.max(1, Math.ceil(sourceW)), Math.max(1, Math.ceil(sourceH)));
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) return [0, 0, 0, 0];
+    context.save();
+    context.filter = 'none';
+    if (postEffect) {
+      const filters: string[] = [];
+      for (const effect of clip.effects ?? []) {
+        if (!effect.enabled) continue;
+        const params = effect.params ?? {};
+        if (effect.type === 'blur' || effect.type === 'motionblur') filters.push('blur(' + Math.max(0, Math.min(32, params.amount ?? params.radius ?? 0)) + 'px)');
+        else if (effect.type === 'color' || effect.type === 'hue_sat') {
+          filters.push('brightness(' + Math.max(0, Math.min(3, (params.brightness ?? 100) / 100)) + ')');
+          filters.push('contrast(' + Math.max(0, Math.min(3, (params.contrast ?? 100) / 100)) + ')');
+          filters.push('saturate(' + Math.max(0, Math.min(3, (params.saturation ?? 100) / 100)) + ')');
+        } else if (effect.type === 'vignette' && params.amount) filters.push('brightness(' + Math.max(0.2, 1 - params.amount / 200) + ')');
+      }
+      context.filter = filters.join(' ') || 'none';
+    }
+    try {
+      context.drawImage(element, sourceX, sourceY, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      let red = 0, green = 0, blue = 0, alpha = 0, count = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        red += pixels[index]; green += pixels[index + 1]; blue += pixels[index + 2]; alpha += pixels[index + 3]; count++;
+      }
+      const divisor = Math.max(1, count * 255);
+      return [red / divisor, green / divisor, blue / divisor, alpha / divisor];
+    } catch {
+      // Tainted/unsupported cross-origin media safely returns transparent black.
+      return [0, 0, 0, 0];
+    } finally {
+      context.restore();
+    }
+  };
+
+  let expressionSampleTime = 0;
+  const sample = (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => {
+    const clip = clipById(clipId);
+    if (!clip) return [0, 0, 0, 0];
+    expressionSampleTime = time;
+    const element = getImageElement(clip);
+    return element && !(element instanceof HTMLVideoElement && element.seeking)
+      ? sampleElement(clip, element, point, radius, postEffect)
+      : [0, 0, 0, 0];
+  };
+
+  return {
+    getSourceInfo: (clipId) => {
+      const clip = clipById(clipId);
+      return clip ? sourceInfo(clip) : undefined;
+    },
+    getActiveCameraId: (time) => clips.find((clip) =>
+      clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration
+    )?.id,
+    sampleImage: sample,
+    sampleImageAsync: async (clipId, point, radius, postEffect, time) => {
+      const clip = clipById(clipId);
+      if (!clip) return [0, 0, 0, 0];
+      const element = await getImageElementAsync(clip, time);
+      return element ? sampleElement(clip, element, point, radius, postEffect) : [0, 0, 0, 0];
+    },
+    toComp: (clipId, point, time, matrix) => {
+      const camera = cameraAt(time);
+      if (clips.some((clip) => clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration)) {
+        return layerPointToComp(matrix, point, camera, composition.width, composition.height);
+      }
+      const local = transformPoint3(matrix, { x: point[0] ?? 0, y: point[1] ?? 0, z: point[2] ?? 0 });
+      return [local.x + composition.width / 2, local.y + composition.height / 2, local.z];
+    },
+    fromComp: (clipId, point, time, matrix) => {
+      const camera = cameraAt(time);
+      if (clips.some((clip) => clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration)) {
+        return compPointToLayer(matrix, point, camera, composition.width, composition.height);
+      }
+      const inverse = invertMatrix4(matrix);
+      if (!inverse) return [Number.NaN, Number.NaN, Number.NaN];
+      const local = transformPoint3(inverse, {
+        x: Number(point[0] ?? composition.width / 2) - composition.width / 2,
+        y: Number(point[1] ?? composition.height / 2) - composition.height / 2,
+        z: Number(point[2] ?? 0),
+      });
+      return [local.x, local.y, local.z];
+    },
+    toCompVec: (_clipId, vector, time, matrix) => {
+      const camera = cameraAt(time);
+      if (clips.some((clip) => clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration)) {
+        return layerVectorToComp(matrix, vector, camera, composition.width, composition.height);
+      }
+      const v = transformDirection3(matrix, { x: vector[0] ?? 0, y: vector[1] ?? 0, z: vector[2] ?? 0 });
+      return [v.x, v.y, v.z];
+    },
+    fromCompVec: (_clipId, vector, time, matrix) => {
+      const camera = cameraAt(time);
+      if (clips.some((clip) => clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration)) {
+        return compVectorToLayer(matrix, vector, camera, composition.width, composition.height);
+      }
+      const inverse = invertMatrix4(matrix);
+      if (!inverse) return [Number.NaN, Number.NaN, Number.NaN];
+      const v = transformDirection3(inverse, { x: vector[0] ?? 0, y: vector[1] ?? 0, z: vector[2] ?? 0 });
+      return [v.x, v.y, v.z];
+    },
+  };
 }
 
 /**
