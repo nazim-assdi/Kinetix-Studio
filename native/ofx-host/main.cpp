@@ -734,7 +734,7 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
       defaultParameterDescriptor = plugin->getContext(*plugin->getContexts().begin());
     }
     writeParameterArray(defaultParameterDescriptor ? *defaultParameterDescriptor : descriptor);
-  result << "],\"contexts\":[";
+  result << ",\"contexts\":[";
     bool firstContext = true;
     for (const auto& context : plugin->getContexts()) {
       if (!firstContext) result << ',';
