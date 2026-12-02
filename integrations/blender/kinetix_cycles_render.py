@@ -376,6 +376,14 @@ def render_with_device_fallback(scene, device):
         return device
     except Exception as gpu_error:
         print("KINETIX_CYCLES_GPU_FALLBACK: " + str(gpu_error), flush=True)
+        # Remove a partial GPU output before retrying the same frame on CPU.
+        candidate_paths = [scene.render.filepath, scene.render.filepath + ".exr"]
+        for candidate in candidate_paths:
+            if os.path.isfile(candidate):
+                try:
+                    os.remove(candidate)
+                except OSError:
+                    pass
         scene.cycles.device = "CPU"
         bpy.ops.render.render(write_still=True)
         return "CPU (GPU fallback)"
@@ -422,6 +430,8 @@ def render_single_frame(scene, device, destination):
     temporary = destination + ".partial.exr"
     if os.path.exists(temporary):
         os.remove(temporary)
+    previous_extension_setting = scene.render.use_file_extension
+    scene.render.use_file_extension = False
     scene.render.filepath = temporary
     try:
         actual = render_with_device_fallback(scene, device)
@@ -429,6 +439,8 @@ def render_single_frame(scene, device, destination):
         if os.path.exists(temporary):
             os.remove(temporary)
         raise
+    finally:
+        scene.render.use_file_extension = previous_extension_setting
     if not valid_exr(temporary):
         if os.path.exists(temporary):
             os.remove(temporary)
