@@ -2637,6 +2637,8 @@ export interface RenderOptions {
   nativeOfxRenderer?: NativeOfxRenderer;
   /** Internal shared cycle/budget object for recursive sampleImage rendering. */
   expressionSampleRuntime?: ExpressionSampleRuntime;
+  /** Immutable caller ancestry; separate per request to allow independent parallel sample calls. */
+  expressionSamplePath?: string[];
 }
 
 export interface BoundingBox {
@@ -2985,6 +2987,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     disableTransitions = false,
     nativeOfxRenderer,
     expressionSampleRuntime: inheritedSampleRuntime,
+    expressionSamplePath: inheritedSamplePath = [],
   } = options;
 
   // Top-level frames own the lifecycle of private sample-video caches. Nested sample
@@ -3196,6 +3199,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       perspectiveQuality: 'preview' as const,
       nativeOfxRenderer: mediaCache.nativeOfxRenderer,
       expressionSampleRuntime: sampleRuntime,
+      expressionSamplePath: [...inheritedSamplePath, clipId],
       expressionSamplingDisabled: false,
       renderClipIds: [...renderIds],
       clipIdsWithoutEffects: postEffect ? [] : [target.id],
@@ -3316,7 +3320,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       // A layer may be sampled by other layers, but the same target layer may not
       // recursively sample itself. A bounded depth/request budget still permits
       // useful chains such as A -> B -> C while rejecting A -> B -> A.
-      const release = enterExpressionSample(sampleRuntime, clipId);
+      const release = enterExpressionSample(sampleRuntime, clipId, inheritedSamplePath);
       if (!release) return [0, 0, 0, 0];
       try {
         const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, false);
@@ -3361,6 +3365,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
               perspectiveQuality: 'preview',
               nativeOfxRenderer: frame.cache.nativeOfxRenderer,
               expressionSampleRuntime: sampleRuntime,
+              expressionSamplePath: [...inheritedSamplePath, clipId],
               expressionSamplingDisabled: false,
               renderClipIds: frame.renderClipIds,
               clipIdsWithoutEffects: postEffect ? [] : [clipId],
