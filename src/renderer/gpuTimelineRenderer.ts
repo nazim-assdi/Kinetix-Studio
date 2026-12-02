@@ -10,7 +10,7 @@ import {
   prepareOfxTimelineTransitionsForFrame,
   renderCompositionFrame,
 } from './canvasRenderer';
-import type { WebGpuRenderExecutor } from './gpuRenderExecutor';
+import type { GpuRenderSource, WebGpuRenderExecutor } from './gpuRenderExecutor';
 import type { GpuRenderNode, GpuTextureFormat } from './gpuRenderGraph';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { resolveWorldTransform } from '../engine/math3d';
@@ -41,7 +41,7 @@ interface TransitionPair {
 
 interface TimelinePassPlan {
   nodes: GpuRenderNode[];
-  sources: Map<string, CanvasImageSource>;
+  sources: Map<string, GpuRenderSource>;
   width: number;
   height: number;
   layerCount: number;
@@ -78,9 +78,9 @@ function resource(
 
 function addRasterSource(
   nodes: GpuRenderNode[],
-  sources: Map<string, CanvasImageSource>,
+  sources: Map<string, GpuRenderSource>,
   id: string,
-  canvas: HTMLCanvasElement,
+  canvas: GpuRenderSource,
   width: number,
   height: number,
   persistent = false
@@ -298,7 +298,7 @@ async function buildTimelinePassPlan(options: {
   const backing = resolveBackingSize(stageWidth, stageHeight, renderScale);
   const workingComposition = { ...composition };
   const nodes: GpuRenderNode[] = [];
-  const sources = new Map<string, CanvasImageSource>();
+  const sources = new Map<string, GpuRenderSource>();
   const background = document.createElement('canvas');
   background.width = backing.width;
   background.height = backing.height;
@@ -328,11 +328,17 @@ async function buildTimelinePassPlan(options: {
   const consumedMatteIds = buildConsumedMatteIds(tracks, clips, visibleTrackIds, playheadTime);
 
   const addClipLayer = (clip: TimelineClip, key: string): string => {
-    const canvas = renderIsolatedClip(
-      clip, workingComposition, tracks, clips, playheadTime,
-      mediaCache, backing.scale, isPlaying, overflow
+    const id = addRasterSource(
+      nodes,
+      sources,
+      key,
+      () => renderIsolatedClip(
+        clip, workingComposition, tracks, clips, playheadTime,
+        mediaCache, backing.scale, isPlaying, overflow
+      ),
+      backing.width,
+      backing.height
     );
-    const id = addRasterSource(nodes, sources, key, canvas, canvas.width, canvas.height);
     layerCount += 1;
     return id;
   };
@@ -369,9 +375,9 @@ async function buildTimelinePassPlan(options: {
           if (!cached || cached.frameIndex !== expectedFrame) {
             throw new GpuTimelineUnsupportedError('The native OpenFX transition frame is not ready for this GPU render.');
           }
-          const scaledOfxCanvas = scaleCanvasSource(cached.canvas, backing.width, backing.height);
           transitionLayer = addRasterSource(
-            nodes, sources, 'ofx-transition-' + pair.id, scaledOfxCanvas,
+            nodes, sources, 'ofx-transition-' + pair.id,
+            () => scaleCanvasSource(cached.canvas, backing.width, backing.height),
             backing.width, backing.height
           );
         } else {
