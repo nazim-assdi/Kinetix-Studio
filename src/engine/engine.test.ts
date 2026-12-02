@@ -68,6 +68,7 @@ import {
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
 import { evaluateExpression, evaluateExpressionValue, evaluateExpressionAsync, validateExpressionSyntax, validateAsyncExpressionSyntax } from './expressions';
+import { createExpressionSampleRuntime, enterExpressionSample } from './expressionSampleRuntime';
 import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4 } from './matrix4';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin, renderRegisteredPluginEffect } from './effectPlugins';
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
@@ -2636,6 +2637,51 @@ test('Footage source object exposes source dimensions, timing and media flags to
     { time: 0, localTime: 0, duration: 1, value: 0, clip: image, allClips: [image] }
   );
   assert.equal(result, 3096);
+});
+
+test('renderer-backed expression sample runtime supports nested layers and releases budgets safely', () => {
+  const runtime = createExpressionSampleRuntime(4, 8);
+  const releaseA = enterExpressionSample(runtime, 'Layer A');
+  assert.ok(releaseA);
+  const releaseB = enterExpressionSample(runtime, 'Layer B');
+  assert.ok(releaseB);
+  const releaseC = enterExpressionSample(runtime, 'Layer C');
+  assert.ok(releaseC);
+  assert.equal(runtime.depth, 3);
+  assert.deepEqual([...runtime.active], ['Layer A', 'Layer B', 'Layer C']);
+  releaseC();
+  releaseB();
+  releaseA();
+  assert.equal(runtime.depth, 0);
+  assert.equal(runtime.active.size, 0);
+});
+
+test('renderer-backed expression sample runtime detects recursive layer cycles', () => {
+  const runtime = createExpressionSampleRuntime(8, 64);
+  const releaseA = enterExpressionSample(runtime, 'Layer A');
+  const releaseB = enterExpressionSample(runtime, 'Layer B');
+  const releaseC = enterExpressionSample(runtime, 'Layer C');
+  assert.ok(releaseA && releaseB && releaseC);
+  assert.equal(enterExpressionSample(runtime, 'Layer A'), null, 'A -> B -> C -> A must be blocked');
+  assert.equal(enterExpressionSample(runtime, 'Layer C'), null, 'self sampling must be blocked');
+  releaseC();
+  releaseB();
+  releaseA();
+  assert.equal(runtime.depth, 0);
+});
+
+test('renderer-backed expression sample runtime enforces depth and total-request budgets', () => {
+  const runtime = createExpressionSampleRuntime(2, 3);
+  const releaseA = enterExpressionSample(runtime, 'Layer A');
+  const releaseB = enterExpressionSample(runtime, 'Layer B');
+  assert.ok(releaseA && releaseB);
+  assert.equal(enterExpressionSample(runtime, 'Layer C'), null, 'maximum recursion depth must be bounded');
+  releaseB();
+  const releaseC = enterExpressionSample(runtime, 'Layer C');
+  assert.ok(releaseC);
+  releaseC();
+  releaseA();
+  assert.equal(enterExpressionSample(runtime, 'Layer D'), null, 'total requests must be bounded per composition render');
 });
 
 test('sampleImage expression returns normalized pixel averages from the registered media sampler', () => {
