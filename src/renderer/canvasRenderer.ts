@@ -4990,3 +4990,25 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
   return finalSelectedBox;
 }
+
+
+/**
+ * Deterministic/offline variant of the Canvas renderer. Native OpenFX filters are
+ * asynchronous because vendor code runs in the isolated desktop helper process.
+ * Render once, await all native stages (including nested sampleImage renders), and
+ * replay until every supported filter has a cached output for this exact frame.
+ */
+export async function renderCompositionFrameAsync(options: RenderOptions): Promise<BoundingBox | null> {
+  let selectedBox: BoundingBox | null = null;
+  const maxPasses = 24;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    selectedBox = renderCompositionFrame(options);
+    const pending = [...options.mediaCache.nativeOfxPending.values()];
+    if (pending.length === 0) return selectedBox;
+    await Promise.all(pending);
+  }
+  // A graph which continually changes its own source pixels cannot be allowed to
+  // block export forever. Return the last deterministic renderer pass with explicit
+  // caching rules; any remaining native stages can finish and trigger a preview repaint.
+  return selectedBox ?? renderCompositionFrame(options);
+}
