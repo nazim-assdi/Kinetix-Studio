@@ -326,7 +326,13 @@ export function evaluateClipTransform(
       return evaluateExpression(link.expression ?? 'source', {
         time: globalTime, localTime, duration: clip.duration, value: ownValue,
         source: sourceValue, seedOffset, property: prop, clip, allClips,
-        keyframes: clip.keyframes[prop] ?? [], sampleValueAtTime, sampleLayerProperty,
+        keyframes: clip.keyframes[prop] ?? [],
+        composition: composition ? { name: composition.name, width: composition.width, height: composition.height, duration: composition.duration, fps: composition.fps } : undefined,
+        textDocument: clip.textProps ? createTextDocument(clip.textProps) : undefined,
+        host: runtimeHost,
+        activeCameraId: runtimeHost?.getActiveCameraId?.(globalTime),
+        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty,
+        toWorld, fromWorld, toComp, fromComp, toWorldVec, fromWorldVec,
       });
     } finally {
       evaluationStack.delete(propertyKey);
