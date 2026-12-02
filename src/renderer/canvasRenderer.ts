@@ -60,8 +60,19 @@ export interface ExpressionTextCacheEntry {
 
 export type NativeOfxParameterValue = number | boolean | string | number[];
 
+export type NativeOfxRenderInputFrame = {
+  clipName: string;
+  timeSeconds: number;
+  width: number;
+  height: number;
+  pixelAspect?: number;
+  rgba: ArrayBuffer | Uint8Array;
+};
+
 export type NativeOfxRenderRequest = {
   identifier: string;
+  context?: string;
+  inputFrames?: NativeOfxRenderInputFrame[];
   width: number;
   height: number;
   fps: number;
