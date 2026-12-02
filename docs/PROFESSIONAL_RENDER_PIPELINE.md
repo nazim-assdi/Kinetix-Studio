@@ -167,3 +167,7 @@ The current feature branch includes an optional Blender Cycles path-traced still
 - Progress events are emitted per rendered or skipped frame; the desktop app can cancel the active Blender process. A successful job writes a complete manifest only after every frame has passed validation.
 
 - ACES configuration source is pinned to the official OpenColorIO-Config-ACES v4.0.0 release asset with SHA-256 validation before caching; the application does not trust an unverified downloaded config.
+
+- A display-managed BT.709 MP4 preview is built from PNGs derived from the completed EXR renders and registered in the Kinetix Project Bin. The MP4 can be edited in the regular timeline, while the multilayer EXR remains the unflattened master.
+- Blender view layers receive per-light and world Light Groups where available. Object and material pass indices are assigned deterministically, and supported position/UV/depth/normal/vector/cryptomatte AOVs are enabled.
+- The imported glTF scene is explicitly configured for metric units with one Blender unit equal to one meter; no arbitrary rescaling is applied to imported geometry.
