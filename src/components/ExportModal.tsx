@@ -128,7 +128,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const context = offscreen.getContext('2d');
       if (!context) throw new Error('Could not create the snapshot output surface.');
 
-      gpuExecutor = await createWebGpuRenderExecutor();
+      try {
+        gpuExecutor = await createWebGpuRenderExecutor();
+      } catch {
+        gpuExecutor = null;
+      }
       if (gpuExecutor) {
         try {
           const frame = await renderTimelineFrameGpu({
@@ -253,7 +257,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       };
 
       setFrameLabel('Preparing WebGPU timeline renderer...');
-      gpuExecutor = await createWebGpuRenderExecutor();
+      try {
+        gpuExecutor = await createWebGpuRenderExecutor();
+      } catch (error) {
+        gpuExecutor = null;
+        gpuFallbackReason = error instanceof Error ? error.message : String(error);
+      }
       if (gpuExecutor) {
         setFrameLabel('WebGPU export active · RGBA16F composition');
       } else {
