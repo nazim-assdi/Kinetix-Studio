@@ -784,10 +784,6 @@ export async function prepareOfxTimelineTransitionsForFrame(
       throw new Error('Native OpenFX timeline transitions currently require two video or image clips.');
     }
 
-    const [fromSource, toSource] = await Promise.all([
-      getTransitionMediaFrame(cache, outgoing, playheadTime, composition.fps),
-      getTransitionMediaFrame(cache, incoming, playheadTime, composition.fps),
-    ]);
     const makeInput = (source: CanvasImageSource, key: string): ArrayBuffer => {
       const canvas = getScratchCanvas(cache, key, width, height);
       const context = canvas.getContext('2d', { willReadFrequently: true });
@@ -796,8 +792,29 @@ export async function prepareOfxTimelineTransitionsForFrame(
       const pixels = context.getImageData(0, 0, width, height).data;
       return pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
     };
-    const sourceFrom = makeInput(fromSource, 'ofx-transition-source-from');
-    const sourceTo = makeInput(toSource, 'ofx-transition-source-to');
+    const sampleStep = 1 / Math.max(1, composition.fps);
+    const sampleTimes = [playheadTime - sampleStep, playheadTime, playheadTime + sampleStep];
+    const sourceFromFrames: Array<{ timeSeconds: number; rgba: ArrayBuffer }> = [];
+    const sourceToFrames: Array<{ timeSeconds: number; rgba: ArrayBuffer }> = [];
+    for (const sampleTime of sampleTimes) {
+      const [fromSource, toSource] = await Promise.all([
+        getTransitionMediaFrame(cache, outgoing, sampleTime, composition.fps),
+        getTransitionMediaFrame(cache, incoming, sampleTime, composition.fps),
+      ]);
+      try {
+        sourceFromFrames.push({
+          timeSeconds: sampleTime,
+          rgba: makeInput(fromSource.source, 'ofx-transition-source-from'),
+        });
+        sourceToFrames.push({
+          timeSeconds: sampleTime,
+          rgba: makeInput(toSource.source, 'ofx-transition-source-to'),
+        });
+      } finally {
+        fromSource.restore();
+        toSource.restore();
+      }
+    }
     const progress = getTransitionProgress(transition, incoming.start, playheadTime);
     const parameters = { ...(transition.ofxParameters ?? {}), Transition: progress };
     const result = await bridge({
@@ -809,8 +826,8 @@ export async function prepareOfxTimelineTransitionsForFrame(
       timeSeconds: playheadTime,
       pixelAspect: 1,
       inputs: [
-        { name: 'SourceFrom', frames: [{ timeSeconds: playheadTime, rgba: sourceFrom }] },
-        { name: 'SourceTo', frames: [{ timeSeconds: playheadTime, rgba: sourceTo }] },
+        { name: 'SourceFrom', frames: sourceFromFrames },
+        { name: 'SourceTo', frames: sourceToFrames },
       ],
       parameters,
     });
