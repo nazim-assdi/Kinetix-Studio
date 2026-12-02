@@ -2338,6 +2338,19 @@ export default function App() {
     window.setTimeout(() => setSaveBadgeText(null), 2200);
   };
 
+  const handleUpdateTimelineTransition = (
+    incomingClipId: string,
+    patch: Partial<import('./types/editor').TimelineTransition>
+  ) => {
+    updateClipById(incomingClipId, (clip) => clip.transitionIn
+      ? { ...clip, transitionIn: { ...clip.transitionIn, ...patch } }
+      : clip, true);
+  };
+
+  const handleRemoveTimelineTransition = (incomingClipId: string) => {
+    updateClipById(incomingClipId, (clip) => ({ ...clip, transitionIn: undefined }), true);
+  };
+
   // Apply a rendered native OpenFX Filter result to the selected still.
   // The source asset is intentionally retained in Project Bin as a backup.
   const handleApplyNativeOfxRender = async (
@@ -3598,6 +3611,8 @@ export default function App() {
           onDropPreset={(clipId, item) => handleApplyCatalogPreset(item, clipId)}
           onDropPresetToSelection={handleApplyCatalogPresetToClips}
           onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
+          onUpdateTransition={handleUpdateTimelineTransition}
+          onRemoveTransition={handleRemoveTimelineTransition}
           onMoveKeyframe={handleMoveKeyframe}
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}
