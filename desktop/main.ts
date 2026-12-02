@@ -421,6 +421,7 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
   fps: number;
   timeSeconds: number;
   pixelAspect?: number;
+  pixelFormat?: 'RGBA8' | 'RGBA16F' | 'RGBA32F';
   rgba?: ArrayBuffer | Uint8Array;
   inputs?: Array<{
     name: string;
@@ -435,7 +436,9 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
     throw new Error('The selected OpenFX identifier is invalid.');
   }
   const context = args.context ?? 'filter';
+  const pixelFormat = args.pixelFormat ?? 'RGBA8';
   if (context !== 'filter' && context !== 'transition') throw new Error('Only Filter and Transition OpenFX contexts are currently supported.');
+  if (!['RGBA8', 'RGBA16F', 'RGBA32F'].includes(pixelFormat)) throw new Error('Unsupported OpenFX pixel format.');
   const width = Math.trunc(args.width);
   const height = Math.trunc(args.height);
   if (!Number.isInteger(width) || !Number.isInteger(height) ||
@@ -455,15 +458,17 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
     : path.resolve(process.cwd(), 'native', 'ofx-host', 'build', 'bin', helperName);
   await access(helperPath);
 
-  const expectedBytes = width * height * 4;
+  const inputBytes = width * height * 4;
+  const bytesPerComponent = pixelFormat === 'RGBA16F' ? 2 : pixelFormat === 'RGBA32F' ? 4 : 1;
+  const expectedOutputBytes = inputBytes * bytesPerComponent;
   const toFrameBuffer = (value: ArrayBuffer | Uint8Array): Buffer => {
     const bytes = value instanceof ArrayBuffer
       ? Buffer.from(value)
       : ArrayBuffer.isView(value)
         ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
         : null;
-    if (!bytes || bytes.byteLength !== expectedBytes) {
-      throw new Error('Each connected OFX input frame must contain exactly width × height × 4 RGBA8 bytes.');
+    if (!bytes || bytes.byteLength !== inputBytes) {
+      throw new Error('Each connected OFX input frame must contain exactly width × height × 4 RGBA8 source bytes.');
     }
     return bytes;
   };
@@ -556,13 +561,36 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
       fps: args.fps,
       timeSeconds: args.timeSeconds,
       pixelAspect: args.pixelAspect ?? 1,
+      pixelFormat,
     }, 60_000);
     const rendered = await readFile(outputPath);
-    if (rendered.byteLength !== expectedBytes) {
+    if (rendered.byteLength !== expectedOutputBytes) {
       throw new Error('The persistent native OFX helper returned an output frame with an unexpected byte length. ' + persistentOfxRenderStderr);
     }
-    const rgba = Uint8Array.from(rendered).buffer;
-    return { width, height, format: 'RGBA8' as const, context, rgba };
+    const rgbaBytes = new Uint8Array(inputBytes);
+    if (pixelFormat === 'RGBA8') {
+      rgbaBytes.set(rendered);
+    } else if (pixelFormat === 'RGBA32F') {
+      for (let index = 0; index < rgbaBytes.length; index += 1) {
+        const value = rendered.readFloatLE(index * 4);
+        rgbaBytes[index] = Number.isFinite(value) ? Math.max(0, Math.min(255, Math.round(value * 255))) : 0;
+      }
+    } else {
+      const halfToFloat = (half: number): number => {
+        const sign = (half & 0x8000) ? -1 : 1;
+        const exponent = (half >> 10) & 0x1f;
+        const mantissa = half & 0x03ff;
+        if (exponent === 0) return sign * Math.pow(2, -14) * (mantissa / 1024);
+        if (exponent === 0x1f) return mantissa ? Number.NaN : sign * Number.POSITIVE_INFINITY;
+        return sign * Math.pow(2, exponent - 15) * (1 + mantissa / 1024);
+      };
+      for (let index = 0; index < rgbaBytes.length; index += 1) {
+        const value = halfToFloat(rendered.readUInt16LE(index * 2));
+        rgbaBytes[index] = Number.isFinite(value) ? Math.max(0, Math.min(255, Math.round(value * 255))) : 0;
+      }
+    }
+    const rgba = rgbaBytes.buffer;
+    return { width, height, format: 'RGBA8' as const, pixelFormat, context, rgba };
   } finally {
     releaseRenderLock();
     await Promise.all(temporaryPaths.map((temporaryPath) => unlink(temporaryPath).catch(() => undefined)));
