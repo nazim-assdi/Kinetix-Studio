@@ -66,6 +66,7 @@ export interface NativeOfxPluginDescriptor {
   apiVersion: number;
   contexts: string[];
   pixelFormats: OfxPixelFormat[];
+  pixelFormatsByContext?: Record<string, OfxPixelFormat[]>;
   parameters: Array<{ name: string; label: string; type: string; editable: boolean; secret: boolean; default?: number; min?: number; max?: number; options?: string[] }>;
   binarySha256?: string;
   trustedByUser: boolean;
@@ -152,6 +153,7 @@ export function validateNativeOfxPluginDescriptor(value: unknown): value is Nati
   if (![value.version.major, value.version.minor, value.version.patch].every((part) => Number.isInteger(part) && Number(part) >= 0)) return false;
   if (!Array.isArray(value.contexts) || !value.contexts.every((item) => typeof item === 'string' && (['filter', 'transition'].includes(item) || /^OfxImageEffectContext(Filter|Transition)$/.test(item)))) return false;
   if (!Array.isArray(value.pixelFormats) || !value.pixelFormats.every((item) => ['RGBA8', 'RGBA16F', 'RGBA32F'].includes(String(item)))) return false;
+  if (value.pixelFormatsByContext !== undefined && (!isRecord(value.pixelFormatsByContext) || !Object.entries(value.pixelFormatsByContext).every(([context, formats]) => ['OfxImageEffectContextFilter', 'OfxImageEffectContextTransition'].includes(context) && Array.isArray(formats) && formats.every((item) => ['RGBA8', 'RGBA16F', 'RGBA32F'].includes(String(item)))))) return false;
   if (value.binarySha256 !== undefined && (typeof value.binarySha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(value.binarySha256))) return false;
   if (!Array.isArray(value.parameters) || !value.parameters.every((parameter) => isRecord(parameter) && typeof parameter.name === 'string' && typeof parameter.label === 'string' && typeof parameter.type === 'string' && typeof parameter.editable === 'boolean' && typeof parameter.secret === 'boolean')) return false;
   return typeof value.trustedByUser === 'boolean';
