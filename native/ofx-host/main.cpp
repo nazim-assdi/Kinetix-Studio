@@ -231,50 +231,50 @@ PersistentOfxSession& ensurePersistentOfxSession(
   }
 
   clearPersistentOfxSession();
-  auto session = std::make_unique<PersistentOfxSession>();
-  session->identifier = identifier;
-  session->context = context;
-  session->directories = directories;
-  session->width = width;
-  session->height = height;
-  session->fps = fps;
-  session->pixelAspect = pixelAspect;
-  session->host = std::make_unique<KinetixOfxHost>();
-  session->imageEffectCache = std::make_unique<OFX::Host::ImageEffect::PluginCache>(*session->host);
+  gPersistentOfxSession = std::make_unique<PersistentOfxSession>();
+  auto& session = *gPersistentOfxSession;
+  session.identifier = identifier;
+  session.context = context;
+  session.directories = directories;
+  session.width = width;
+  session.height = height;
+  session.fps = fps;
+  session.pixelAspect = pixelAspect;
 
-  auto* globalCache = OFX::Host::PluginCache::getPluginCache();
-  globalCache->setCacheVersion("KinetixOFXHost-0.3");
-  for (const auto& directory : directories) globalCache->addFileToPath(directory, true);
-  session->imageEffectCache->registerInCache(*globalCache);
-  globalCache->scanPluginFiles();
+  try {
+    session.host = std::make_unique<KinetixOfxHost>();
+    session.imageEffectCache = std::make_unique<OFX::Host::ImageEffect::PluginCache>(*session.host);
+    auto* globalCache = OFX::Host::PluginCache::getPluginCache();
+    globalCache->setCacheVersion("KinetixOFXHost-0.3");
+    for (const auto& directory : directories) globalCache->addFileToPath(directory, true);
+    session.imageEffectCache->registerInCache(*globalCache);
+    globalCache->scanPluginFiles();
 
-  session->plugin = session->imageEffectCache->getPluginById(identifier);
-  if (!session->plugin) {
+    session.plugin = session.imageEffectCache->getPluginById(identifier);
+    if (!session.plugin) {
+      throw std::runtime_error("The requested OpenFX plug-in was not found in the selected directories.");
+    }
+    if (!session.plugin->getContext(context)) {
+      throw std::runtime_error("The requested OpenFX plug-in does not expose the selected context: " + context);
+    }
+
+    session.instance.reset(session.plugin->createInstance(context, nullptr));
+    if (!session.instance) {
+      throw std::runtime_error("The OpenFX plug-in instance could not be created.");
+    }
+    const OfxStatus createStatus = session.instance->createInstanceAction();
+    if (createStatus != kOfxStatOK && createStatus != kOfxStatReplyDefault) {
+      throw std::runtime_error("The OpenFX create-instance action failed with status " + std::to_string(createStatus) + ".");
+    }
+    if (!session.instance->getClipPreferences()) {
+      throw std::runtime_error("The OpenFX plug-in rejected the host's RGBA8 clip preferences.");
+    }
+  } catch (...) {
     clearPersistentOfxSession();
-    throw std::runtime_error("The requested OpenFX plug-in was not found in the selected directories.");
-  }
-  if (!session->plugin->getContext(context)) {
-    clearPersistentOfxSession();
-    throw std::runtime_error("The requested OpenFX plug-in does not expose the selected context: " + context);
+    throw;
   }
 
-  session->instance.reset(session->plugin->createInstance(context, nullptr));
-  if (!session->instance) {
-    clearPersistentOfxSession();
-    throw std::runtime_error("The OpenFX plug-in instance could not be created.");
-  }
-  const OfxStatus createStatus = session->instance->createInstanceAction();
-  if (createStatus != kOfxStatOK && createStatus != kOfxStatReplyDefault) {
-    clearPersistentOfxSession();
-    throw std::runtime_error("The OpenFX create-instance action failed with status " + std::to_string(createStatus) + ".");
-  }
-  if (!session->instance->getClipPreferences()) {
-    clearPersistentOfxSession();
-    throw std::runtime_error("The OpenFX plug-in rejected the host's RGBA8 clip preferences.");
-  }
-
-  gPersistentOfxSession = std::move(session);
-  return *gPersistentOfxSession;
+  return session;
 }
 
 double readNumberField(const std::string& line, const std::string& key, double fallback) {
