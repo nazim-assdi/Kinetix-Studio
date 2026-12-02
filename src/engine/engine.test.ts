@@ -71,10 +71,32 @@ import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffect
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
 import { parseSrtSubtitles } from './srt';
 import { muxWebMVideo } from './webmMuxer';
-import { TimelineClip } from '../types/editor';
+import { TimelineClip, TimelineTrack } from '../types/editor';
+import { resolveActiveTimelineContentRange } from './timelineRenderRange';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
+import { createVectorMaskGraph, evaluateVectorMaskGraph, evaluateVectorMaskTile, parseVectorMaskGraph } from './vectorMasks';
+import { encodeSparsePyroCache, decodeSparsePyroCache } from './volumeCache';
+import { SparsePyroVolumeGrid, stepSparsePyroVolumeSimulation, copyDenseMaskToSparseGrid } from './volumeSparseGrid';
+import { createPyroVolumeGrid, stepPyroVolumeSimulation, encodePyroVolumeToRgba } from './volumePyro';
+import { createSparseVolumeRaymarchVisual, updateSparseVolumeRaymarchVisual, disposeVolumeRaymarchVisual } from './volumeRaymarch';
+import { createFlipParticleState, stepFlipParticleSimulation, stepMacApicParticleSimulation } from './volumeFlip';
+import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake, sampleCinema4DFieldBake } from './fieldBake';
+import {
+  applyFieldStackToParticles,
+  applyFieldStackToVertexBuffer,
+  applyFieldStackToVolume,
+  createDefaultFieldStack,
+  createFieldLayer,
+  createParticleSimulation,
+  createVolumeMaskGrid,
+  parseFieldStackPreset,
+  evaluateFieldStackAtPosition,
+  stepParticleSimulation,
+  stepVolumeSimulation,
+  type FieldStack,
+} from './fieldStack';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -107,6 +129,110 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
     ...overrides,
   };
 }
+
+function makeTrack(overrides: Partial<TimelineTrack> = {}): TimelineTrack {
+  return {
+    id: 'track_v1',
+    name: 'V1',
+    kind: 'video',
+    muted: false,
+    solo: false,
+    locked: false,
+    visible: true,
+    height: 64,
+    ...overrides,
+  };
+}
+
+test('timeline MP4 range stops at active visible video and audible unmuted audio content', () => {
+  const clips = [
+    makeClip({ id: 'visible-video', trackId: 'video-visible', start: 2, duration: 4 }),
+    makeClip({ id: 'hidden-video', trackId: 'video-hidden', start: 30, duration: 50 }),
+    makeClip({ id: 'active-audio', trackId: 'audio-active', kind: 'audio', src: 'audio.wav', start: 9, duration: 3 }),
+    makeClip({ id: 'muted-audio', trackId: 'audio-muted', kind: 'audio', src: 'muted.wav', start: 80, duration: 20 }),
+    makeClip({ id: 'stale-clip', trackId: 'missing-track', start: 100, duration: 10 }),
+  ];
+  const tracks = [
+    makeTrack({ id: 'video-visible' }),
+    makeTrack({ id: 'video-hidden', visible: false }),
+    makeTrack({ id: 'audio-active', kind: 'audio' }),
+    makeTrack({ id: 'audio-muted', kind: 'audio', muted: true }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, tracks);
+
+  assert.deepEqual(range.clips.map((clip) => clip.id), ['visible-video', 'active-audio']);
+  assert.equal(range.hasContent, true);
+  assert.equal(range.startSec, 2);
+  assert.equal(range.endSec, 12);
+  assert.equal(range.duration, 10);
+});
+
+test('timeline render range respects solo tracks and excludes other tracks from extending the output', () => {
+  const clips = [
+    makeClip({ id: 'solo-video', trackId: 'video-solo', kind: 'video', src: 'solo.mp4', start: 1, duration: 4 }),
+    makeClip({ id: 'other-video', trackId: 'video-other', kind: 'video', src: 'other.mp4', start: 10, duration: 20 }),
+    makeClip({ id: 'other-audio', trackId: 'audio-other', kind: 'audio', src: 'other.wav', start: 40, duration: 30 }),
+  ];
+  const tracks = [
+    makeTrack({ id: 'video-solo', solo: true }),
+    makeTrack({ id: 'video-other' }),
+    makeTrack({ id: 'audio-other', kind: 'audio' }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, tracks);
+
+  assert.deepEqual(range.clips.map((clip) => clip.id), ['solo-video']);
+  assert.equal(range.startSec, 1);
+  assert.equal(range.endSec, 5);
+});
+
+test('hidden video may still extend the range only when its embedded source audio is audible', () => {
+  const clips = [
+    makeClip({ id: 'hidden-but-audible', trackId: 'video-hidden-audio', kind: 'video', src: 'camera.mp4', start: 6, duration: 8 }),
+    makeClip({ id: 'hidden-silent-shape', trackId: 'video-hidden-audio', kind: 'shape', src: undefined, start: 40, duration: 30 }),
+  ];
+  const tracks = [
+    makeTrack({ id: 'video-hidden-audio', visible: false }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, tracks);
+
+  assert.deepEqual(range.clips.map((clip) => clip.id), ['hidden-but-audible']);
+  assert.equal(range.startSec, 6);
+  assert.equal(range.endSec, 14);
+});
+
+test('timeline render range is empty when all content is hidden, muted or invalid', () => {
+  const clips = [
+    makeClip({ id: 'hidden', trackId: 'hidden', start: 0, duration: 10 }),
+    makeClip({ id: 'muted', trackId: 'muted', kind: 'audio', src: 'muted.wav', start: 20, duration: 10 }),
+    makeClip({ id: 'zero-length', trackId: 'visible', start: 30, duration: 0 }),
+  ];
+  const tracks = [
+    makeTrack({ id: 'hidden', visible: false }),
+    makeTrack({ id: 'muted', kind: 'audio', muted: true }),
+    makeTrack({ id: 'visible' }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, tracks);
+
+  assert.equal(range.hasContent, false);
+  assert.deepEqual(range.clips, []);
+  assert.equal(range.startSec, 0);
+  assert.equal(range.endSec, 0);
+  assert.equal(range.duration, 0);
+});
+
+test('timeline render range ignores clips entirely before zero and trims clips crossing zero', () => {
+  const clips = [
+    makeClip({ id: 'before-zero', trackId: 'video', start: -4, duration: 2 }),
+    makeClip({ id: 'crosses-zero', trackId: 'video', start: -2, duration: 5 }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, [makeTrack({ id: 'video' })]);
+
+  assert.deepEqual(range.clips.map((clip) => clip.id), ['crosses-zero']);
+  assert.equal(range.startSec, 0);
+  assert.equal(range.endSec, 3);
+  assert.equal(range.duration, 3);
+});
+
 
 
 test('Gemini word annotations become measured readable subtitle cues', () => {
@@ -537,6 +663,14 @@ test('mask geometry, feather and opacity can be keyframed, edited and evaluated 
     feather: 4,
     inverted: false,
     opacity: 100,
+    points: [{ x: -20, y: -10 }, { x: 20, y: -10 }, { x: 0, y: 20 }],
+    paths: [[{ x: -30, y: 0 }, { x: 30, y: 0 }], [{ x: -10, y: 10 }, { x: 10, y: 10 }]],
+    strokeWidth: 18,
+    generator: 'noise' as const,
+    generatorAmount: 45,
+    grow: 2,
+    sharpen: 12,
+    smooth: 3,
   };
   let clip = makeClip({ mask: initialMask });
 
@@ -560,6 +694,15 @@ test('mask geometry, feather and opacity can be keyframed, edited and evaluated 
   assert.equal(middle.width, 80);
   assert.equal(middle.feather, 12);
   assert.equal(middle.opacity, 70);
+  assert.equal(middle.points?.length, 3);
+  assert.equal(middle.paths?.length, 2);
+  assert.equal(middle.paths?.[0].length, 2);
+  assert.equal(middle.strokeWidth, 18);
+  assert.equal(middle.generator, 'noise');
+  assert.equal(middle.generatorAmount, 45);
+  assert.equal(middle.grow, 2);
+  assert.equal(middle.sharpen, 12);
+  assert.equal(middle.smooth, 3);
   assert.equal(evaluateAnimatableValue(clip, 'maskWidth', clip.start + 2), 80);
 
   clip = updateMaskAtTime(clip, { ...middle, x: 120, width: 130, feather: 30, opacity: 25 }, clip.start + 3);
@@ -1485,13 +1628,27 @@ test('3D mask operations invert, fill, clear, blur and expand/shrink mask edges'
   geometry.dispose();
 });
 
-test('procedural geometry masks can be generated from curvature, AO proxy, topology, normal and noise', () => {
+test('procedural geometry masks can be generated from curvature, topology, normal, noise and fields', () => {
   const geometry = new THREE.SphereGeometry(1, 18, 12);
-  for (const mode of ['cavity', 'curvature', 'ambient-occlusion', 'topology', 'normal', 'noise', 'attribute', 'field'] as const) {
+  for (const mode of ['cavity', 'curvature', 'topology', 'normal', 'noise', 'attribute', 'field', 'radial-field', 'linear-field'] as const) {
     processSculptMask(geometry, 'clear');
     const changed = generateProceduralSculptMask(geometry, mode, { threshold: 0.2, strength: 1 });
     assert.ok(changed > 0, mode + ' should change mask weights');
   }
+  geometry.dispose();
+});
+
+test('geometry Ambient Occlusion uses BVH hemisphere visibility on concave mesh surfaces', () => {
+  const geometry = new THREE.TorusGeometry(0.85, 0.36, 24, 48);
+  const changed = generateProceduralSculptMask(geometry, 'ambient-occlusion', {
+    threshold: 0.01,
+    strength: 1,
+    scale: 3,
+    aoSamples: 32,
+  });
+  const mask = ensureSculptMask(geometry);
+  assert.ok(changed > 0, 'concave torus surfaces should produce occlusion weights');
+  assert.ok(Array.from(mask.array as ArrayLike<number>).some((value) => value > 0.01));
   geometry.dispose();
 });
 
@@ -1517,6 +1674,39 @@ test('projected shape, polygon group and bitmap masks target mesh vertices', () 
   assert.ok(uv);
   const pixels = new Uint8ClampedArray(2 * 2 * 4).fill(255);
   assert.ok(applyBitmapSculptMask(geometry, 2, 2, pixels) > 0);
+  geometry.dispose();
+  mesh.material.dispose();
+});
+
+test('curved projected masks split one side of an open curve and line masks split a half-plane', () => {
+  const geometry = new THREE.PlaneGeometry(2, 2, 16, 16);
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  camera.position.set(0, 0, 5);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld(true);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  mesh.updateMatrixWorld(true);
+  const viewport = { left: 0, top: 0, width: 100, height: 100 };
+  const curve = [
+    { x: 12, y: 50 },
+    { x: 30, y: 44 },
+    { x: 50, y: 42 },
+    { x: 70, y: 44 },
+    { x: 88, y: 50 },
+  ];
+  const curveTouched = applyProjectedMaskShape(
+    geometry, mesh.matrixWorld, camera, viewport, curve, { curveHalfPlane: true }
+  );
+  assert.ok(curveTouched > 0, 'curved split should mask vertices on one side of the curve');
+  assert.ok(curveTouched < geometry.getAttribute('position').count, 'curved split should not select both sides');
+  processSculptMask(geometry, 'clear');
+  const lineTouched = applyProjectedMaskShape(
+    geometry, mesh.matrixWorld, camera, viewport,
+    [{ x: 20, y: 50 }, { x: 80, y: 50 }],
+    { lineHalfPlane: true }
+  );
+  assert.ok(lineTouched > 0, 'line split should mask vertices on one side');
+  assert.ok(lineTouched < geometry.getAttribute('position').count, 'line split should leave the opposite side unmasked');
   geometry.dispose();
   mesh.material.dispose();
 });
@@ -1625,4 +1815,577 @@ test('Lumetri creative looks, faded film and shadow/highlight tints modify pixel
   const lookBefore = [...pixels];
   applyLumetriBuiltInLookToPixels(pixels, 'Teal & Orange Blockbuster', 70);
   assert.notDeepEqual([...pixels], lookBefore);
+});
+
+test('Field Stack evaluates spatial primitives, falloff, transforms and layered blend modes', () => {
+  const sphere = createFieldLayer('sphere', 1);
+  const stack: FieldStack = { layers: [sphere], defaultValue: 0, clampOutput: true };
+  assert.equal(evaluateFieldStackAtPosition(stack, [0, 0, 0]), 1);
+  assert.equal(evaluateFieldStackAtPosition(stack, [2, 0, 0]), 0);
+
+  const linear = createFieldLayer('linear', 2);
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [linear] }, [-0.5, 0, 0]), 1);
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [linear] }, [0.5, 0, 0]), 0);
+
+  const moved = { ...sphere, position: [1, 0, 0] as [number, number, number] };
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [moved] }, [1, 0, 0]), 1);
+  const scaled = { ...sphere, scale: [2, 1, 1] as [number, number, number] };
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [scaled] }, [0.7, 0, 0]), 1);
+
+  const additive = [
+    { ...sphere, strength: 0.5 },
+    { ...sphere, id: 'field-add', blend: 'add' as const, strength: 0.5 },
+  ];
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: additive }, [0, 0, 0]), 1);
+  const attribute = createFieldLayer('attribute', 3);
+  attribute.sourceAttribute = 'density';
+  assert.equal(evaluateFieldStackAtPosition({ ...stack, layers: [attribute] }, [0, 0, 0], { density: 0.73 }), 0.73);
+  const noise = createFieldLayer('noise', 4);
+  assert.equal(
+    evaluateFieldStackAtPosition({ ...stack, layers: [noise] }, [0.123, 0.456, 0.789]),
+    evaluateFieldStackAtPosition({ ...stack, layers: [noise] }, [0.123, 0.456, 0.789]),
+    'seeded noise must be deterministic'
+  );
+});
+
+test('Field Stack writes vertex masks and preserves selectable combine modes', () => {
+  const stack: FieldStack = {
+    layers: [{ ...createFieldLayer('sphere'), strength: 1 }],
+    defaultValue: 0,
+    clampOutput: true,
+  };
+  const positions = new Float32Array([0, 0, 0, 0.45, 0, 0, 2, 0, 0]);
+  const initial = new Float32Array([0.1, 0.1, 0.8]);
+  const result = applyFieldStackToVertexBuffer(positions, stack, initial, undefined, 'replace');
+  assert.equal(result.changed, 3);
+  assert.equal(result.mask[0], 1);
+  assert.ok(result.mask[1] > 0 && result.mask[1] < 1);
+  assert.equal(result.mask[2], 0);
+
+  const additive = applyFieldStackToVertexBuffer(positions, stack, new Float32Array([0.2, 0.2, 0.2]), undefined, 'add');
+  assert.equal(additive.mask[0], 1);
+});
+
+test('Particle attribute masks evaluate and affect the live particle simulation deterministically', () => {
+  const particles = createParticleSimulation(64, 901);
+  const field = createFieldLayer('box');
+  const stack: FieldStack = { layers: [field], defaultValue: 0, clampOutput: true };
+  const changed = applyFieldStackToParticles(particles, stack);
+  assert.ok(changed > 0);
+  assert.ok(Array.from(particles.mask).some((value) => value > 0.5));
+  const frozenMask = particles.mask.slice();
+  const before = particles.positions.slice();
+  stepParticleSimulation(particles, 0.04, { maskInfluence: 0.9 });
+  assert.ok(particles.elapsed > 0);
+  assert.ok(particles.positions.some((value, index) => Math.abs(value - before[index]) > 1e-8));
+  assert.deepEqual(Array.from(particles.mask), Array.from(frozenMask), 'simulation preserves the field mask weights until they are recalculated');
+  assert.ok(particles.ages.every((age, index) => age >= 0 && age < particles.lifetimes[index]));
+});
+
+test('Particle attribute masks measurably damp the motion of masked particles', () => {
+  const free = createParticleSimulation(16, 778);
+  const protectedParticles = createParticleSimulation(16, 778);
+  protectedParticles.mask.fill(1);
+  const beforeFree = free.velocities.slice();
+  const beforeMasked = protectedParticles.velocities.slice();
+  stepParticleSimulation(free, 0.05, { gravity: -0.24, maskInfluence: 1, turbulence: 0 });
+  stepParticleSimulation(protectedParticles, 0.05, { gravity: -0.24, maskInfluence: 1, turbulence: 0 });
+  let totalDifference = 0;
+  for (let index = 0; index < protectedParticles.velocities.length; index++) {
+    totalDifference += Math.abs(free.velocities[index] - protectedParticles.velocities[index]);
+  }
+  assert.ok(totalDifference > 0.1, 'fully masked particles should respond differently from unmasked particles');
+  assert.ok(protectedParticles.velocities.some((value, index) => Math.abs(value - beforeMasked[index]) > 1e-6));
+  assert.ok(free.velocities.some((value, index) => Math.abs(value - beforeFree[index]) > 1e-6));
+});
+
+test('Volume Field Stack writes bounded voxel mask weights and validates grid dimensions', () => {
+  const volume = createVolumeMaskGrid([8, 8, 8], 1.6);
+  const stack: FieldStack = {
+    layers: [{ ...createFieldLayer('sphere'), scale: [1.8, 1.8, 1.8] }],
+    defaultValue: 0,
+    clampOutput: true,
+  };
+  const changed = applyFieldStackToVolume(volume, stack);
+  assert.ok(changed > 0);
+  assert.ok(volume.mask.some((value) => value > 0.9));
+  assert.ok(volume.mask.some((value) => value === 0));
+  assert.ok(Array.from(volume.mask).every((value) => value >= 0 && value <= 1));
+  assert.throws(() => applyFieldStackToVolume({ ...volume, mask: new Float32Array(1) }, stack), /dimensions/);
+});
+
+test('Voxel volume simulation advects, diffuses and decays density while retaining mask data', () => {
+  const volume = createVolumeMaskGrid([7, 7, 7], 1.4);
+  const initial = volume.density.slice();
+  volume.mask[0] = 0.75;
+  const protectedIndex = (3 * 7 + 3) * 7 + 3;
+  volume.density[protectedIndex] = 0.62;
+  volume.mask[protectedIndex] = 1;
+  stepVolumeSimulation(volume, 0.04, { buoyancy: 1.2, diffusion: 0.2, decay: 0.1, maskInfluence: 1 });
+  assert.ok(volume.density.some((value, index) => Math.abs(value - initial[index]) > 1e-7));
+  assert.ok(Math.abs(volume.density[protectedIndex] - 0.62) < 1e-6, 'a fully masked voxel is protected from simulation updates');
+  assert.equal(volume.mask[0], 0.75);
+  assert.ok(Array.from(volume.density).every((value) => value >= 0 && value <= 1));
+  assert.throws(() => stepVolumeSimulation({ ...volume, density: new Float32Array(2) }, 0.03), /dimensions/);
+});
+
+test('Default Field Stack contains editable ordered spherical and linear layers', () => {
+  const stack = createDefaultFieldStack();
+  assert.equal(stack.layers.length, 2);
+  assert.equal(stack.layers[0].shape, 'sphere');
+  assert.equal(stack.layers[1].shape, 'linear');
+  assert.notEqual(stack.layers[0].id, stack.layers[1].id);
+});
+
+test('Field Stack preset JSON round-trips and rejects malformed untrusted data', () => {
+  const original = createDefaultFieldStack();
+  original.layers[0].position = [1.25, -0.5, 0.75];
+  original.layers[0].blend = 'multiply';
+  original.layers[1].sourceAttribute = 'normalY';
+  const roundTrip = parseFieldStackPreset(JSON.parse(JSON.stringify(original)));
+  assert.deepEqual(roundTrip, original);
+  assert.throws(() => parseFieldStackPreset(null), /JSON object/);
+  assert.throws(() => parseFieldStackPreset({ layers: [{ shape: 'unknown' }] }), /Unsupported Field Stack shape/);
+  assert.throws(() => parseFieldStackPreset({ layers: [{ ...original.layers[0], scale: [1, 2] }] }), /finite XYZ vector/);
+  const clamped = parseFieldStackPreset({
+    layers: [{ ...original.layers[0], strength: 50, contrast: 100, scale: [0, -1, 2] }],
+    defaultValue: 4,
+  });
+  assert.equal(clamped.layers[0].strength, 1);
+  assert.equal(clamped.layers[0].contrast, 8);
+  assert.deepEqual(clamped.layers[0].scale, [0.01, 1, 2]);
+  assert.equal(clamped.defaultValue, 1);
+});
+
+
+test('Vector mask graphs evaluate analytic shapes, combine operations and parse safely', () => {
+  const graph = createVectorMaskGraph();
+  assert.equal(evaluateVectorMaskGraph(graph, 0.5, 0.5), 1);
+  assert.equal(evaluateVectorMaskGraph(graph, 0.02, 0.02), 0);
+  const unionNode = { ...graph.nodes[0], id: 'second', primitive: 'rectangle' as const, operation: 'union' as const, center: [0.1, 0.1] as [number, number], size: [0.12, 0.12] as [number, number] };
+  const unionGraph = { ...graph, nodes: [...graph.nodes, unionNode], selectedNodeId: 'second' };
+  assert.ok(evaluateVectorMaskGraph(unionGraph, 0.1, 0.1) > 0.9);
+  const tile = evaluateVectorMaskTile(graph, 12, 12);
+  assert.equal(tile.length, 144);
+  assert.ok(tile.some((value) => value > 0.9));
+  assert.deepEqual(parseVectorMaskGraph(JSON.parse(JSON.stringify(unionGraph))), unionGraph);
+  assert.throws(() => parseVectorMaskGraph({ nodes: [{ primitive: 'unknown' }] }), /unsupported primitive/);
+});
+
+test('Vector mask subtract and intersect operations preserve source coverage semantics', () => {
+  const base = createVectorMaskGraph();
+  const source = { ...base.nodes[0], id: 'source', primitive: 'rectangle' as const, center: [0.5, 0.5] as [number, number], size: [0.8, 0.8] as [number, number], feather: 0 };
+  const cut = { ...source, id: 'cut', primitive: 'ellipse' as const, operation: 'subtract' as const, size: [0.3, 0.3] as [number, number] };
+  const cutGraph = { ...base, nodes: [source, cut] };
+  assert.equal(evaluateVectorMaskGraph(cutGraph, 0.5, 0.5), 0);
+  assert.equal(evaluateVectorMaskGraph(cutGraph, 0.15, 0.5), 1);
+  const intersect = { ...cut, operation: 'intersect' as const };
+  const intersectGraph = { ...base, nodes: [source, intersect] };
+  assert.equal(evaluateVectorMaskGraph(intersectGraph, 0.5, 0.5), 1);
+  assert.equal(evaluateVectorMaskGraph(intersectGraph, 0.15, 0.5), 0);
+});
+
+test('Vector polygon and stroke nodes use normalized canvas coordinates and feathered edges', () => {
+  const base = createVectorMaskGraph();
+  const polygon = {
+    ...base.nodes[0],
+    id: 'polygon',
+    primitive: 'polygon' as const,
+    center: [0.5, 0.5] as [number, number],
+    size: [0.6, 0.6] as [number, number],
+    points: [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]] as Array<[number, number]>,
+    feather: 0,
+  };
+  const polygonGraph = { ...base, nodes: [polygon] };
+  assert.equal(evaluateVectorMaskGraph(polygonGraph, 0.5, 0.5), 1);
+  assert.equal(evaluateVectorMaskGraph(polygonGraph, 0.05, 0.05), 0);
+
+  const stroke = {
+    ...polygon,
+    id: 'stroke',
+    primitive: 'stroke' as const,
+    points: [[0.2, 0.5], [0.8, 0.5]] as Array<[number, number]>,
+    strokeWidth: 0.08,
+  };
+  const strokeGraph = { ...base, nodes: [stroke] };
+  assert.equal(evaluateVectorMaskGraph(strokeGraph, 0.5, 0.5), 1);
+  assert.equal(evaluateVectorMaskGraph(strokeGraph, 0.5, 0.8), 0);
+});
+
+test('Sparse Pyro cache round-trips all volume channels, masks, dimensions and elapsed time', () => {
+  const source = createPyroVolumeGrid([9, 10, 11], 2.4);
+  const index = (9 * 10 + 5) * 9 + 3;
+  source.density[index] = 0.75;
+  source.temperature[index] = 0.6;
+  source.fuel[index] = 0.45;
+  source.flame[index] = 0.25;
+  source.velocityX[index] = 1.2;
+  source.velocityY[index] = -0.7;
+  source.velocityZ[index] = 0.3;
+  source.mask[index] = 0.8;
+  source.elapsed = 3.25;
+  const bytes = encodeSparsePyroCache(source);
+  const restored = decodeSparsePyroCache(bytes);
+  assert.deepEqual(restored.dimensions, source.dimensions);
+  assert.deepEqual(restored.origin, source.origin);
+  assert.deepEqual(restored.voxelSize, source.voxelSize);
+  assert.equal(restored.elapsed, 3.25);
+  for (const key of ['density','temperature','fuel','flame','velocityX','velocityY','velocityZ','mask'] as const) {
+    assert.ok(Math.abs(restored[key][index] - source[key][index]) < 1e-6, key + ' must survive the sparse cache');
+  }
+  assert.equal(restored.active[index], 1);
+  assert.throws(() => decodeSparsePyroCache(new Uint8Array([1,2,3])), /not a Kinetix Pyro cache/);
+  assert.throws(() => decodeSparsePyroCache(bytes.slice(0, bytes.length - 1)), /header or brick table/);
+});
+
+test('Pyro volume advects smoke and fuel into heat and flame channels', () => {
+  const grid = createPyroVolumeGrid([8, 10, 8], 1.6);
+  assert.equal(grid.temperature.length, 8 * 10 * 8);
+  assert.ok(grid.fuel.some((value) => value > 0));
+  stepPyroVolumeSimulation(grid, 1 / 60, { pressureIterations: 4, vorticity: 0.1 });
+  assert.ok(grid.flame.some((value) => value > 0), 'fuel above ignition temperature produces flame');
+  assert.ok(grid.density.some((value) => value > 0), 'burning fuel contributes soot density');
+  assert.ok(grid.velocityY.some((value) => value > 0), 'hot gas rises under buoyancy');
+  assert.ok(Array.from(grid.temperature).every((value) => Number.isFinite(value) && value >= 0 && value <= 1));
+  const packed = encodePyroVolumeToRgba(grid);
+  assert.equal(packed.length, grid.density.length * 4);
+  assert.ok(packed.some((value) => value > 0));
+  assert.throws(() => stepPyroVolumeSimulation({ ...grid, flame: new Float32Array(1) }, 0.016), /buffers/);
+});
+
+test('CPU FLIP/PIC hybrid transfers particle velocity and combustion through the pressure-projected grid', () => {
+  const grid = createPyroVolumeGrid([8, 10, 8], 1.6);
+  const particles = createFlipParticleState(grid, 512, 0.92);
+  assert.equal(particles.count, 512);
+  assert.equal(particles.positions.length, 512 * 3);
+  particles.velocities[1] = 0.6;
+  stepFlipParticleSimulation(particles, grid, 1 / 60, {
+    pressureIterations: 4, vorticity: 0.1,
+  });
+  assert.equal(particles.elapsed > 0, true);
+  assert.ok(Array.from(particles.positions).every(Number.isFinite), 'particle positions must remain finite');
+  assert.ok(Array.from(particles.velocities).every(Number.isFinite), 'particle velocities must remain finite');
+  assert.ok(grid.temperature.some((value) => value > 0), 'particle temperature must reach the volume grid');
+  assert.ok(grid.fuel.some((value) => value > 0), 'particle fuel must reach the volume grid');
+  assert.ok(grid.active.some((value) => value === 1), 'deposited particles must activate renderable voxels');
+  assert.ok(grid.velocityY.some((value) => Number.isFinite(value) && value !== 0), 'grid velocity must be updated');
+  const lowFlip = createFlipParticleState(grid, 128, 0);
+  const highFlip = createFlipParticleState(grid, 128, 1);
+  lowFlip.velocities[0] = 0.8;
+  highFlip.velocities[0] = 0.8;
+  stepFlipParticleSimulation(lowFlip, grid, 1 / 60, { pressureIterations: 2, vorticity: 0 });
+  stepFlipParticleSimulation(highFlip, grid, 1 / 60, { pressureIterations: 2, vorticity: 0 });
+  assert.equal(lowFlip.flipRatio, 0);
+  assert.equal(highFlip.flipRatio, 1);
+});
+
+test('Pyro volume mask protects density, heat, fuel and flame from solver and source changes', () => {
+  const grid = createPyroVolumeGrid([8, 10, 8], 1.6);
+  const index = (5 * 8 + 4) * 8 + 4;
+  grid.density[index] = 0.42;
+  grid.temperature[index] = 0.9;
+  grid.fuel[index] = 0.65;
+  grid.flame[index] = 0.3;
+  grid.mask[index] = 1;
+  stepPyroVolumeSimulation(grid, 1 / 60, { pressureIterations: 4, vorticity: 0, maskInfluence: 1 });
+  assert.ok(Math.abs(grid.density[index] - 0.42) < 1e-6);
+  assert.ok(Math.abs(grid.temperature[index] - 0.9) < 1e-6);
+  assert.ok(Math.abs(grid.fuel[index] - 0.65) < 1e-6);
+  assert.ok(Math.abs(grid.flame[index] - 0.3) < 1e-6);
+});
+
+test('Sparse Pyro cache keeps empty and masked bricks deterministic', () => {
+  const empty = createPyroVolumeGrid([8, 8, 8], 1.8);
+  const emptyBytes = encodeSparsePyroCache(empty);
+  const restoredEmpty = decodeSparsePyroCache(emptyBytes);
+  assert.equal(restoredEmpty.density.every((value) => value === 0), true);
+  assert.equal(restoredEmpty.mask.every((value) => value === 0), true);
+  const masked = createPyroVolumeGrid([8, 8, 8], 1.8);
+  masked.mask[0] = 1;
+  const maskedBytes = encodeSparsePyroCache(masked);
+  const roundTrip = decodeSparsePyroCache(maskedBytes);
+  assert.equal(roundTrip.mask[0], 1);
+  assert.ok(maskedBytes.length < emptyBytes.length + 17000);
+});
+
+test('Cinema 4D Field Bake validates, samples and applies to volume and mesh masks', () => {
+  const bake = parseCinema4DFieldBake({
+    format: 'kinetix-cinema4d-field-bake', version: 1,
+    source: 'Cinema 4D FieldList.SampleListSimple', objectName: 'Plain Effector', fieldListName: 'Fields',
+    dimensions: [2, 2, 2], bounds: { min: [-1, -1, -1], max: [1, 1, 1] },
+    values: [0, 1, 0, 1, 0, 1, 0, 1],
+  });
+  assert.equal(sampleCinema4DFieldBake(bake, [-1, -1, -1]), 0);
+  assert.equal(sampleCinema4DFieldBake(bake, [1, -1, -1]), 1);
+  const volume = createVolumeMaskGrid([4, 4, 4], 2);
+  assert.ok(applyCinema4DBakeToVolume(bake, volume) > 0);
+  const vertices = applyCinema4DBakeToVertices(bake, new Float32Array([-1, -1, -1, 1, -1, -1]));
+  assert.equal(vertices.mask[0], 0);
+  assert.equal(vertices.mask[1], 1);
+  assert.throws(() => parseCinema4DFieldBake({ format: 'wrong', version: 1 }), /format/);
+});
+
+
+test('Sparse Pyro brick grid round-trips every solver channel and spatial metadata', () => {
+  const dense = createPyroVolumeGrid([13, 10, 9], 2.2);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
+  const index = (7 * 10 + 5) * 13 + 11;
+  dense.density[index] = 0.72;
+  dense.temperature[index] = 0.64;
+  dense.fuel[index] = 0.38;
+  dense.flame[index] = 0.22;
+  dense.velocityX[index] = 1.25;
+  dense.velocityY[index] = -0.8;
+  dense.velocityZ[index] = 0.45;
+  dense.pressure[index] = 0.18;
+  dense.divergence[index] = -0.12;
+  dense.active[index] = 1;
+  dense.mask[index] = 0.9;
+  dense.elapsed = 4.5;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 4 });
+  const restored = sparse.toDense();
+  for (const channel of ['density', 'temperature', 'fuel', 'flame', 'velocityX', 'velocityY', 'velocityZ', 'pressure', 'divergence', 'mask'] as const) {
+    assert.ok(Math.abs(restored[channel][index] - dense[channel][index]) < 1e-6, channel);
+  }
+  assert.equal(restored.active[index], 1);
+  assert.deepEqual(restored.dimensions, dense.dimensions);
+  assert.deepEqual(restored.origin, dense.origin);
+  assert.deepEqual(restored.voxelSize, dense.voxelSize);
+  assert.equal(restored.elapsed, dense.elapsed);
+  assert.equal(sparse.getStats().activeVoxels, 1);
+});
+
+test('Sparse Pyro storage allocates bricks lazily, prunes empty bricks and rejects invalid input', () => {
+  const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  assert.equal(sparse.getStats().brickCount, 0);
+  assert.equal(sparse.getVoxel('density', 3, 3, 3), 0);
+  sparse.setVoxel('density', 3, 3, 3, 0.7);
+  sparse.setVoxel('velocityY', 3, 3, 3, 1.2);
+  assert.equal(sparse.getStats().brickCount, 1);
+  assert.ok(Math.abs(sparse.getVoxel('density', 3, 3, 3) - 0.7) < 1e-6);
+  sparse.setVoxel('density', 3, 3, 3, 0);
+  sparse.setVoxel('velocityY', 3, 3, 3, 0);
+  assert.equal(sparse.pruneEmptyBricks(), 1);
+  assert.equal(sparse.getStats().allocatedBytes, 0);
+  assert.throws(() => sparse.getVoxel('density', 16, 0, 0), /outside the grid/);
+  assert.throws(() => sparse.setVoxel('fuel', 0, 0, 0, Number.NaN), /finite/);
+  assert.throws(() => SparsePyroVolumeGrid.fromDense({ ...dense, density: new Float32Array(2) }), /buffers/);
+});
+
+test('Sparse Pyro memory statistics report brick allocation and occupancy', () => {
+  const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  sparse.setVoxel('density', 1, 1, 1, 1);
+  const stats = sparse.getStats();
+  assert.equal(stats.brickCount, 1);
+  assert.equal(stats.activeVoxels, 1);
+  assert.ok(stats.allocatedBytes > 0);
+  assert.ok(stats.denseBytes > stats.allocatedBytes);
+  assert.ok(stats.occupancy > 0 && stats.occupancy < 1);
+});
+
+
+test('Staggered MAC/APIC solver allocates face grids, transfers affine velocity and preserves finite state', () => {
+  const grid = createPyroVolumeGrid([10, 12, 10], 1.8);
+  const particles = createFlipParticleState(grid, 384, 0.82);
+  assert.equal(particles.affine?.length, particles.capacity * 9);
+  assert.equal(particles.macVelocityX?.length, 11 * 12 * 10);
+  assert.equal(particles.macVelocityY?.length, 10 * 13 * 10);
+  assert.equal(particles.macVelocityZ?.length, 10 * 12 * 11);
+  for (let particle = 0; particle < particles.count; particle++) {
+    const offset = particle * 3;
+    particles.velocities[offset] = Math.sin(particle * 0.19) * 0.6;
+    particles.velocities[offset + 1] = 0.35 + Math.cos(particle * 0.11) * 0.2;
+    particles.velocities[offset + 2] = Math.cos(particle * 0.17) * 0.5;
+  }
+  stepMacApicParticleSimulation(particles, grid, 1 / 60, {
+    pressureIterations: 12, vorticity: 0.08, maskInfluence: 0.7,
+  });
+  assert.ok(particles.elapsed > 0);
+  assert.ok(Array.from(particles.positions).every(Number.isFinite));
+  assert.ok(Array.from(particles.velocities).every(Number.isFinite));
+  assert.ok(Array.from(particles.affine ?? []).every(Number.isFinite));
+  assert.ok(Array.from(particles.macVelocityX ?? []).every(Number.isFinite));
+  assert.ok(Array.from(particles.macVelocityY ?? []).every(Number.isFinite));
+  assert.ok(Array.from(particles.macVelocityZ ?? []).every(Number.isFinite));
+  assert.ok(Array.from(grid.pressure).every(Number.isFinite));
+  assert.ok(grid.pressure.some((value) => Math.abs(value) > 1e-8), 'the pressure projection should solve a non-zero field for a divergent particle transfer');
+  assert.ok(Array.from(grid.divergence).every(Number.isFinite));
+  assert.ok(grid.density.some((value) => value > 0));
+  assert.ok(grid.temperature.some((value) => value > 0));
+});
+
+test('Staggered MAC pressure projection enforces solid domain face velocities', () => {
+  const grid = createPyroVolumeGrid([8, 9, 7], 1.5);
+  const particles = createFlipParticleState(grid, 256, 0.9);
+  stepMacApicParticleSimulation(particles, grid, 1 / 60, { pressureIterations: 8, vorticity: 0.1 });
+  const nx = grid.dimensions[0], ny = grid.dimensions[1], nz = grid.dimensions[2];
+  const u = particles.macVelocityX!;
+  const v = particles.macVelocityY!;
+  const w = particles.macVelocityZ!;
+  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) {
+    assert.equal(u[(z * ny + y) * (nx + 1)], 0);
+    assert.equal(u[(z * ny + y) * (nx + 1) + nx], 0);
+  }
+  for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
+    assert.equal(v[(z * (ny + 1)) * nx + x], 0);
+    assert.equal(v[(z * (ny + 1) + ny) * nx + x], 0);
+  }
+  for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+    assert.equal(w[y * nx + x], 0);
+    assert.equal(w[(nz * ny + y) * nx + x], 0);
+  }
+});
+
+
+test('Sparse Pyro live solver advances combustion, buoyancy and pressure only in allocated brick regions', () => {
+  const dense = createPyroVolumeGrid([24, 24, 24], 1.8);
+  // Remove the default starter source to make allocation and mask assertions deterministic.
+  dense.fuel.fill(0);
+  dense.temperature.fill(0);
+  dense.active.fill(0);
+  dense.density.fill(0);
+  dense.flame.fill(0);
+  const seed = (12 * 24 + 12) * 24 + 12;
+  dense.fuel[seed] = 0.95;
+  dense.temperature[seed] = 0.95;
+  dense.active[seed] = 1;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8, activationThreshold: 1e-6 });
+  const before = sparse.getStats();
+  const stepped = stepSparsePyroVolumeSimulation(sparse, 1 / 60, {
+    pressureIterations: 6, vorticity: 0.12, sourceRate: 0,
+  });
+  assert.ok(stepped.elapsed > 0);
+  assert.ok(stepped.getStats().brickCount >= before.brickCount);
+  assert.ok(stepped.getStats().activeVoxels > 0);
+  assert.ok(stepped.getVoxel('flame', 12, 12, 12) > 0);
+  const denseResult = stepped.toDense();
+  assert.ok(denseResult.density.some((value) => value > 0));
+  assert.ok(Array.from(denseResult.pressure).every(Number.isFinite));
+  assert.ok(Array.from(denseResult.velocityY).every(Number.isFinite));
+  assert.ok(denseResult.velocityY.some((value) => value > 0));
+});
+
+test('Sparse Pyro live solver preserves fully masked voxels and never visits empty distant regions', () => {
+  const dense = createPyroVolumeGrid([32, 32, 32], 2);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
+  const index = (16 * 32 + 16) * 32 + 16;
+  dense.density[index] = 0.4;
+  dense.temperature[index] = 0.95;
+  dense.fuel[index] = 0.7;
+  dense.flame[index] = 0.2;
+  dense.mask[index] = 1;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  const result = stepSparsePyroVolumeSimulation(sparse, 1 / 60, { maskInfluence: 1, pressureIterations: 4, vorticity: 0, sourceRate: 0 });
+  assert.ok(Math.abs(result.getVoxel('density', 16, 16, 16) - 0.4) < 1e-6);
+  assert.ok(Math.abs(result.getVoxel('temperature', 16, 16, 16) - 0.95) < 1e-6);
+  assert.ok(Math.abs(result.getVoxel('fuel', 16, 16, 16) - 0.7) < 1e-6);
+  assert.ok(Math.abs(result.getVoxel('flame', 16, 16, 16) - 0.2) < 1e-6);
+  assert.ok(result.getStats().brickCount < 32);
+  assert.equal(result.getVoxel('density', 0, 0, 0), 0);
+});
+
+test('Sparse Pyro volume masks copy into allocated simulation bricks without densifying the solver state', () => {
+  const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
+  dense.density[(8 * 16 + 8) * 16 + 8] = 0.5;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  const mask = new Float32Array(16 * 16 * 16);
+  mask[(8 * 16 + 8) * 16 + 8] = 1;
+  copyDenseMaskToSparseGrid(sparse, mask);
+  assert.equal(sparse.getVoxel('mask', 8, 8, 8), 1);
+  assert.equal(sparse.getStats().brickCount, 1);
+});
+
+test('Sparse-atlas raymarch renders allocated bricks and refreshes the same texture backing storage', () => {
+  const metadata = createPyroVolumeGrid([32, 32, 32], 2.4);
+  for (const channel of [metadata.density, metadata.temperature, metadata.fuel, metadata.flame, metadata.velocityX, metadata.velocityY, metadata.velocityZ, metadata.pressure, metadata.divergence, metadata.mask]) channel.fill(0);
+  metadata.active.fill(0);
+  const sparse = new SparsePyroVolumeGrid(metadata, { brickSize: 8 });
+  sparse.setVoxel('density', 12, 12, 12, 0.8);
+  sparse.setVoxel('temperature', 12, 12, 12, 0.7);
+  const visual = createSparseVolumeRaymarchVisual(sparse, 2.4);
+  assert.ok(visual.pageTableTexture);
+  assert.ok(visual.pageData);
+  assert.ok(visual.atlasDimensions);
+  assert.ok(visual.data.length < 32 * 32 * 32 * 4);
+  const textureData = visual.texture.image.data as Uint8Array;
+  const textureVersion = visual.texture.version;
+  sparse.setVoxel('density', 12, 12, 12, 0.25);
+  updateSparseVolumeRaymarchVisual(visual, sparse);
+  assert.equal(visual.texture.image.data, textureData);
+  assert.equal(visual.data, textureData);
+  assert.ok(visual.texture.version > textureVersion);
+  disposeVolumeRaymarchVisual(visual);
+});
+
+
+test('Sparse Pyro keeps the default source emitter alive when a cache contains no active bricks', () => {
+  const sparse = new SparsePyroVolumeGrid({
+    dimensions: [24, 24, 24],
+    origin: [-0.9, -0.9, -0.9],
+    voxelSize: [0.078, 0.078, 0.078],
+    elapsed: 0,
+  }, { brickSize: 8 });
+  const stepped = stepSparsePyroVolumeSimulation(sparse, 1 / 60, {
+    pressureIterations: 4, sourceRate: 0.45, vorticity: 0,
+  });
+  assert.ok(stepped.getVoxel('fuel', 12, 0, 12) > 0);
+  assert.ok(stepped.getVoxel('temperature', 12, 0, 12) > 0);
+  assert.ok(stepped.getStats().brickCount > 0);
+});
+
+
+test('Sparse mask updates can allocate a previously empty brick far from existing smoke', () => {
+  const dense = createPyroVolumeGrid([32, 32, 32], 2);
+  for (const channel of [dense.density, dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence, dense.mask]) channel.fill(0);
+  dense.active.fill(0);
+  dense.density[0] = 0.5;
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8 });
+  const mask = new Float32Array(32 * 32 * 32);
+  const farIndex = (24 * 32 + 24) * 32 + 24;
+  mask[farIndex] = 1;
+  copyDenseMaskToSparseGrid(sparse, mask);
+  assert.equal(sparse.getVoxel('mask', 24, 24, 24), 1);
+  assert.ok(sparse.getStats().brickCount > 1);
+});
+
+
+test('Sparse Eulerian CPU mask blending matches the dense reference for partial mask weights', () => {
+  const dense = createPyroVolumeGrid([16, 16, 16], 1.8);
+  for (const channel of [dense.temperature, dense.fuel, dense.flame, dense.velocityX, dense.velocityY, dense.velocityZ, dense.pressure, dense.divergence]) channel.fill(0);
+  dense.active.fill(0);
+  const index = (8 * 16 + 8) * 16 + 8;
+  dense.density[index] = 0.42;
+  dense.mask[index] = 0.5;
+  const denseReference = {
+    ...dense,
+    density: dense.density.slice(),
+    temperature: dense.temperature.slice(),
+    fuel: dense.fuel.slice(),
+    flame: dense.flame.slice(),
+    velocityX: dense.velocityX.slice(),
+    velocityY: dense.velocityY.slice(),
+    velocityZ: dense.velocityZ.slice(),
+    pressure: dense.pressure.slice(),
+    divergence: dense.divergence.slice(),
+    active: dense.active.slice(),
+    mask: dense.mask.slice(),
+  };
+  stepPyroVolumeSimulation(denseReference, 1 / 60, {
+    pressureIterations: 4, vorticity: 0, sourceRate: 0, maskInfluence: 1,
+  });
+  const sparse = SparsePyroVolumeGrid.fromDense(dense, { brickSize: 8, activationThreshold: 1e-7 });
+  const result = stepSparsePyroVolumeSimulation(sparse, 1 / 60, {
+    pressureIterations: 4, vorticity: 0, sourceRate: 0, maskInfluence: 1,
+  });
+  assert.ok(Math.abs(result.getVoxel('density', 8, 8, 8) - denseReference.density[index]) < 1e-5);
 });

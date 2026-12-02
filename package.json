@@ -92,6 +92,27 @@
       {
         "from": "native/ofx-host/build/bin/kinetix-ofx-host.exe",
         "to": "ofx/kinetix-ofx-host.exe"
+      },
+      {
+        "from": "integrations/blender",
+        "to": "blender",
+        "filter": [
+          "*.py"
+        ]
+      },
+      {
+        "from": "integrations/cinema4d",
+        "to": "cinema4d",
+        "filter": [
+          "*.py"
+        ]
+      },
+      {
+        "from": "integrations/openvdb",
+        "to": "openvdb",
+        "filter": [
+          "*.py"
+        ]
       }
     ],
     "win": {

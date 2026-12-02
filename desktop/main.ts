@@ -1,9 +1,9 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
-import { access, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createWriteStream } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Writable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import { config as loadEnv } from 'dotenv';
@@ -17,6 +17,7 @@ let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
 let lastChosenOfxDirectories: string[] = [];
+const cyclesRenderProcesses = new Map<string, ReturnType<typeof spawn>>();
 
 const RENDER_QUALITY = {
   compact: { preset: 'slow', crf: 22, audioBitrate: '160k' },
@@ -217,6 +218,580 @@ ipcMain.handle('kinetix:import-alembic', async () => {
   }
 });
 
+
+type Cinema4DSceneImport = {
+  format: 'kinetix-cinema4d-scene';
+  version: 1;
+  sourceFile: string;
+  documentName: string;
+  host: string;
+  hostVersion: number;
+  fps: number;
+  startFrame: number;
+  endFrame: number;
+  objectCount: number;
+  meshCount: number;
+  vertexCount: number;
+  pluginRuntime: string;
+  loadedPlugins: Array<{ id: number; name: string }>;
+  renderSettings: { width?: number; height?: number; fps?: number; format?: number; rendererId?: number; antiAliasing?: number };
+  animationTracks: Array<{
+    sourceId: string; name: string;
+    samples: Array<{ frame: number; time: number; matrix: number[] }>;
+  }>;
+  sceneObjects: Array<{
+    sourceId: string; parentId?: string | null;
+    name: string; kind: 'group' | 'light' | 'camera'; matrix: number[];
+    color?: [number, number, number]; intensity?: number; fov?: number; sourceType?: string;
+    lightType?: 'point' | 'directional' | 'spot'; coneAngle?: number;
+    sensorWidth?: number; focalLength?: number; nearClip?: number; farClip?: number;
+  }>;
+  meshes: Array<{
+    name: string;
+    positions: number[];
+    uvs?: number[];
+    indices: number[];
+    sourceId?: string;
+    material?: {
+      name: string; color: [number, number, number]; roughness?: number; metalness?: number;
+      emissive?: [number, number, number]; emissiveIntensity?: number; opacity?: number;
+      transparent?: boolean; reflectanceColor?: [number, number, number]; reflectanceIntensity?: number;
+      channelStates?: Record<string, boolean>; nodeBased?: boolean;
+      shaderInventory?: Array<{ name: string; type: number }>;
+      nodeGraphInventory?: Array<{ space: string; nodeCount: number; nodes: Array<{ id: string; path: string }>; truncated?: boolean }>;
+      bakedColorMapId?: string;
+      bakeSource?: string;
+    };
+    sourceType?: string; sourceMatrix?: number[];
+  }>;
+  fieldBakes: Array<{
+    format: string; version: number; source: string; objectName: string; fieldListName: string;
+    dimensions: [number, number, number];
+    bounds: { min: [number, number, number]; max: [number, number, number] };
+    values: number[];
+  }>;
+  materialBakes: Array<{ id: string; dataUrl: string; width: number; height: number; source: string }>;
+  warnings: string[];
+};
+
+async function findCinema4DPy(): Promise<string | null> {
+  const candidates: string[] = [];
+  const envExecutable = process.env.C4DPY_PATH?.trim();
+  const envInstall = process.env.CINEMA4D_PATH?.trim();
+  if (envExecutable) candidates.push(envExecutable);
+  if (envInstall) candidates.push(path.join(envInstall, process.platform === 'win32' ? 'c4dpy.exe' : 'c4dpy'));
+
+  if (process.platform === 'win32') {
+    const roots = [
+      process.env.ProgramW6432,
+      process.env.ProgramFiles,
+      process.env['ProgramFiles(x86)'],
+      'C:\\Program Files',
+    ].filter((value): value is string => Boolean(value));
+    for (const root of [...new Set(roots)]) {
+      try {
+        const entries = await readdir(root, { withFileTypes: true });
+        const installs = entries
+          .filter((entry) => entry.isDirectory() && /maxon.*cinema.?4d|cinema.?4d/i.test(entry.name))
+          .map((entry) => entry.name)
+          .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+        for (const install of installs) candidates.push(path.join(root, install, 'c4dpy.exe'));
+      } catch { /* Installation directory is optional. */ }
+    }
+    try {
+      const result = await execFileAsync('where.exe', ['c4dpy.exe'], { timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024 });
+      candidates.push(...String(result.stdout ?? '').split(/\r?\n/).map((value) => value.trim()).filter(Boolean));
+    } catch { /* c4dpy is not on PATH. */ }
+  } else if (process.platform === 'darwin') {
+    for (const root of ['/Applications', path.join(process.env.HOME ?? '', 'Applications')]) {
+      try {
+        const entries = await readdir(root, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory() && /cinema.?4d/i.test(entry.name)) {
+            candidates.push(path.join(root, entry.name, 'Contents', 'MacOS', 'c4dpy'));
+          }
+        }
+      } catch { /* Installation directory is optional. */ }
+    }
+  } else {
+    for (const root of ['/opt/maxon', '/opt', path.join(process.env.HOME ?? '', 'Maxon')]) {
+      try {
+        const entries = await readdir(root, { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory() && /cinema.?4d/i.test(entry.name)) {
+            candidates.push(path.join(root, entry.name, 'c4dpy'));
+          }
+        }
+      } catch { /* Installation directory is optional. */ }
+    }
+  }
+
+  for (const candidate of [...new Set(candidates)]) {
+    try {
+      const info = await stat(candidate);
+      if (info.isFile()) return candidate;
+    } catch { /* Try the next candidate. */ }
+  }
+  return null;
+}
+
+function validateCinema4DScene(value: unknown): Cinema4DSceneImport {
+  if (!value || typeof value !== 'object') throw new Error('Cinema 4D importer returned an empty scene.');
+  const scene = value as Record<string, unknown>;
+  if (scene.format !== 'kinetix-cinema4d-scene' || scene.version !== 1 || !Array.isArray(scene.meshes)) {
+    throw new Error('Cinema 4D importer returned an unsupported scene format.');
+  }
+  if (scene.meshes.length > 12000 || !Array.isArray(scene.fieldBakes) || scene.fieldBakes.length > 16 ||
+      (scene.sceneObjects !== undefined && (!Array.isArray(scene.sceneObjects) || scene.sceneObjects.length > 20000))) {
+    throw new Error('Cinema 4D scene exceeds the Kinetix import safety limits.');
+  }
+  let totalVertices = 0;
+  const sceneObjects = (Array.isArray(scene.sceneObjects) ? scene.sceneObjects : []).map((entry, index) => {
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid Cinema 4D scene object at index ' + index + '.');
+    const object = entry as Record<string, unknown>;
+    if (!['group', 'light', 'camera'].includes(String(object.kind)) ||
+        !Array.isArray(object.matrix) || object.matrix.length !== 16 ||
+        object.matrix.some((item) => typeof item !== 'number' || !Number.isFinite(item))) {
+      throw new Error('Cinema 4D scene object ' + index + ' contains invalid type or transform data.');
+    }
+    const color = Array.isArray(object.color) && object.color.length === 3 &&
+      object.color.every((item) => typeof item === 'number' && Number.isFinite(item))
+      ? object.color as [number, number, number] : undefined;
+    return {
+      sourceId: typeof object.sourceId === 'string' ? object.sourceId.slice(0, 80) : 'c4d-object-' + index,
+      parentId: typeof object.parentId === 'string' ? object.parentId.slice(0, 80) : undefined,
+      name: typeof object.name === 'string' ? object.name.slice(0, 240) : 'Cinema 4D Object ' + (index + 1),
+      kind: object.kind as 'group' | 'light' | 'camera',
+      matrix: object.matrix as number[],
+      color,
+      intensity: typeof object.intensity === 'number' && Number.isFinite(object.intensity) ? Math.min(10000, Math.max(0, object.intensity)) : undefined,
+      fov: typeof object.fov === 'number' && Number.isFinite(object.fov) ? Math.min(150, Math.max(1, object.fov)) : undefined,
+      sourceType: typeof object.sourceType === 'string' ? object.sourceType.slice(0, 200) : undefined,
+      lightType: ['point', 'directional', 'spot'].includes(String(object.lightType)) ? object.lightType as 'point' | 'directional' | 'spot' : 'point',
+      coneAngle: typeof object.coneAngle === 'number' && Number.isFinite(object.coneAngle) ? Math.min(179, Math.max(1, object.coneAngle)) : undefined,
+      sensorWidth: typeof object.sensorWidth === 'number' && Number.isFinite(object.sensorWidth) ? Math.min(1000, Math.max(1, object.sensorWidth)) : undefined,
+      focalLength: typeof object.focalLength === 'number' && Number.isFinite(object.focalLength) ? Math.min(2000, Math.max(1, object.focalLength)) : undefined,
+      nearClip: typeof object.nearClip === 'number' && Number.isFinite(object.nearClip) ? Math.min(10000, Math.max(0.001, object.nearClip)) : undefined,
+      farClip: typeof object.farClip === 'number' && Number.isFinite(object.farClip) ? Math.min(100000000, Math.max(1, object.farClip)) : undefined,
+    };
+  });
+  const validObjectIds = new Set(sceneObjects.map((item) => item.sourceId));
+  for (const item of sceneObjects) {
+    if (item.parentId && (!validObjectIds.has(item.parentId) || item.parentId === item.sourceId)) item.parentId = undefined;
+  }
+  const meshes = scene.meshes.map((entry, index) => {
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid Cinema 4D mesh at index ' + index + '.');
+    const mesh = entry as Record<string, unknown>;
+    if (!Array.isArray(mesh.positions) || !Array.isArray(mesh.indices) ||
+        mesh.positions.length < 9 || mesh.positions.length % 3 !== 0 ||
+        mesh.positions.length > 6_000_000 || mesh.indices.length < 3 || mesh.indices.length % 3 !== 0 ||
+        mesh.positions.some((item) => typeof item !== 'number' || !Number.isFinite(item)) ||
+        mesh.indices.some((item) => !Number.isSafeInteger(item) || item < 0 || item >= (mesh.positions as unknown[]).length / 3)) {
+      throw new Error('Cinema 4D mesh ' + index + ' contains invalid or oversized geometry.');
+    }
+    totalVertices += mesh.positions.length / 3;
+    if (totalVertices > 8_000_000) throw new Error('Cinema 4D scene exceeds the 8-million vertex import safety limit.');
+    const uvs = mesh.uvs === undefined ? undefined : mesh.uvs;
+    if (uvs !== undefined && (!Array.isArray(uvs) || uvs.length !== (mesh.positions as number[]).length / 3 * 2 ||
+        uvs.some((item) => typeof item !== 'number' || !Number.isFinite(item)))) {
+      throw new Error('Cinema 4D mesh ' + index + ' contains an invalid UV array.');
+    }
+    const rawMaterial = mesh.material && typeof mesh.material === 'object'
+      ? mesh.material as Record<string, unknown> : {};
+    const color = Array.isArray(rawMaterial.color) && rawMaterial.color.length === 3 &&
+      rawMaterial.color.every((item) => typeof item === 'number' && Number.isFinite(item))
+      ? rawMaterial.color as [number, number, number]
+      : [0.72, 0.74, 0.78] as [number, number, number];
+    const parseColor = (key: string): [number, number, number] | undefined => {
+      const value = rawMaterial[key];
+      return Array.isArray(value) && value.length === 3 &&
+        value.every((item) => typeof item === 'number' && Number.isFinite(item))
+        ? value as [number, number, number] : undefined;
+    };
+    const channelStates = rawMaterial.channelStates && typeof rawMaterial.channelStates === 'object'
+      ? Object.fromEntries(
+          Object.entries(rawMaterial.channelStates as Record<string, unknown>)
+            .slice(0, 32)
+            .filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
+        )
+      : undefined;
+    const shaderInventory = Array.isArray(rawMaterial.shaderInventory)
+      ? rawMaterial.shaderInventory.slice(0, 256).map((entry) => {
+          const shader = entry as Record<string, unknown>;
+          return {
+            name: typeof shader.name === 'string' ? shader.name.slice(0, 160) : 'Shader',
+            type: Number.isFinite(Number(shader.type)) ? Number(shader.type) : 0,
+          };
+        })
+      : [];
+    const nodeGraphInventory = Array.isArray(rawMaterial.nodeGraphInventory)
+      ? rawMaterial.nodeGraphInventory.slice(0, 8).flatMap((entry) => {
+          if (!entry || typeof entry !== 'object') return [];
+          const graph = entry as Record<string, unknown>;
+          const nodes = Array.isArray(graph.nodes)
+            ? graph.nodes.slice(0, 512).flatMap((node) => {
+                if (!node || typeof node !== 'object') return [];
+                const item = node as Record<string, unknown>;
+                return [{
+                  id: typeof item.id === 'string' ? item.id.slice(0, 240) : 'unknown',
+                  path: typeof item.path === 'string' ? item.path.slice(0, 512) : '',
+                }];
+              })
+            : [];
+          return [{
+            space: typeof graph.space === 'string' ? graph.space.slice(0, 160) : 'unknown',
+            nodeCount: nodes.length,
+            nodes,
+            truncated: graph.truncated === true,
+          }];
+        })
+      : [];
+    const bakedColorMapId = typeof rawMaterial.bakedColorMapId === 'string' &&
+      /^c4d-bake-[0-9]{3}$/.test(rawMaterial.bakedColorMapId)
+      ? rawMaterial.bakedColorMapId
+      : undefined;
+    return {
+      name: typeof mesh.name === 'string' ? mesh.name.slice(0, 240) : 'Cinema 4D Mesh ' + (index + 1),
+      sourceId: typeof mesh.sourceId === 'string' ? mesh.sourceId.slice(0, 80) : undefined,
+      positions: mesh.positions as number[],
+      uvs: uvs as number[] | undefined,
+      indices: mesh.indices as number[],
+      material: {
+        name: typeof rawMaterial.name === 'string' ? rawMaterial.name.slice(0, 160) : 'Imported Material',
+        color,
+        roughness: typeof rawMaterial.roughness === 'number' ? Math.min(1, Math.max(0.02, rawMaterial.roughness)) : 0.72,
+        metalness: typeof rawMaterial.metalness === 'number' ? Math.min(1, Math.max(0, rawMaterial.metalness)) : 0,
+        emissive: parseColor('emissive'),
+        emissiveIntensity: typeof rawMaterial.emissiveIntensity === 'number' ? Math.min(20, Math.max(0, rawMaterial.emissiveIntensity)) : 0,
+        opacity: typeof rawMaterial.opacity === 'number' ? Math.min(1, Math.max(0, rawMaterial.opacity)) : 1,
+        transparent: rawMaterial.transparent === true,
+        reflectanceColor: parseColor('reflectanceColor'),
+        reflectanceIntensity: typeof rawMaterial.reflectanceIntensity === 'number' ? Math.min(2, Math.max(0, rawMaterial.reflectanceIntensity)) : 0,
+        channelStates,
+        nodeBased: rawMaterial.nodeBased === true,
+        shaderInventory,
+        nodeGraphInventory,
+        bakedColorMapId,
+        bakeSource: typeof rawMaterial.bakeSource === 'string' ? rawMaterial.bakeSource.slice(0, 160) : undefined,
+      },
+      sourceType: typeof mesh.sourceType === 'string' ? mesh.sourceType : 'Cinema 4D evaluated geometry',
+      sourceMatrix: Array.isArray(mesh.sourceMatrix) && mesh.sourceMatrix.length === 16
+        ? mesh.sourceMatrix as number[] : undefined,
+    };
+  });
+  const rawTracks = Array.isArray(scene.animationTracks) ? scene.animationTracks.slice(0, 512) : [];
+  const animationTracks = rawTracks.flatMap((entry) => {
+    if (!entry || typeof entry !== 'object') return [];
+    const track = entry as Record<string, unknown>;
+    if (typeof track.sourceId !== 'string' || !Array.isArray(track.samples)) return [];
+    const samples = track.samples.slice(0, 120).flatMap((sample) => {
+      if (!sample || typeof sample !== 'object') return [];
+      const frame = sample as Record<string, unknown>;
+      return typeof frame.frame === 'number' && Number.isFinite(frame.frame) &&
+        typeof frame.time === 'number' && Number.isFinite(frame.time) &&
+        Array.isArray(frame.matrix) && frame.matrix.length === 16 &&
+        frame.matrix.every((item) => typeof item === 'number' && Number.isFinite(item))
+        ? [{ frame: Math.round(frame.frame), time: Math.max(0, frame.time), matrix: frame.matrix as number[] }]
+        : [];
+    });
+    return samples.length >= 2 && validObjectIds.has(track.sourceId)
+      ? [{ sourceId: track.sourceId, name: typeof track.name === 'string' ? track.name.slice(0, 160) : 'Cinema 4D Animation', samples }]
+      : [];
+  });
+  const rawSettings = scene.renderSettings && typeof scene.renderSettings === 'object'
+    ? scene.renderSettings as Record<string, unknown> : {};
+  const renderSettings: Cinema4DSceneImport['renderSettings'] = {};
+  for (const key of ['width', 'height', 'fps', 'format', 'rendererId', 'antiAliasing'] as const) {
+    const value = rawSettings[key];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      renderSettings[key] = Math.round(value);
+    }
+  }
+  return {
+    format: 'kinetix-cinema4d-scene',
+    version: 1,
+    sourceFile: typeof scene.sourceFile === 'string' ? scene.sourceFile.slice(0, 260) : 'Cinema 4D Scene',
+    documentName: typeof scene.documentName === 'string' ? scene.documentName.slice(0, 260) : 'Cinema 4D Scene',
+    host: typeof scene.host === 'string' ? scene.host : 'Cinema 4D c4dpy',
+    hostVersion: typeof scene.hostVersion === 'number' ? scene.hostVersion : 0,
+    fps: typeof scene.fps === 'number' && Number.isFinite(scene.fps) ? Math.min(240, Math.max(1, scene.fps)) : 30,
+    startFrame: typeof scene.startFrame === 'number' ? scene.startFrame : 0,
+    endFrame: typeof scene.endFrame === 'number' ? scene.endFrame : 0,
+    objectCount: typeof scene.objectCount === 'number' ? scene.objectCount : meshes.length,
+    meshCount: meshes.length,
+    vertexCount: totalVertices,
+    pluginRuntime: typeof scene.pluginRuntime === 'string' ? scene.pluginRuntime : 'Cinema 4D process',
+    loadedPlugins: Array.isArray(scene.loadedPlugins) ? scene.loadedPlugins.slice(0, 512).map((item) => {
+      const plugin = item as Record<string, unknown>;
+      return { id: Number(plugin.id) || 0, name: typeof plugin.name === 'string' ? plugin.name.slice(0, 160) : 'Cinema 4D Plugin' };
+    }) : [],
+    renderSettings, animationTracks,
+    sceneObjects: sceneObjects as Cinema4DSceneImport['sceneObjects'],
+    meshes: meshes as Cinema4DSceneImport['meshes'],
+    fieldBakes: scene.fieldBakes as Cinema4DSceneImport['fieldBakes'],
+    materialBakes: Array.isArray(scene.materialBakes) ? scene.materialBakes.slice(0, 48).flatMap((entry) => {
+      if (!entry || typeof entry !== 'object') return [];
+      const item = entry as Record<string, unknown>;
+      if (typeof item.id !== 'string' || !/^c4d-bake-[0-9]{3}$/.test(item.id) ||
+          typeof item.dataUrl !== 'string' || !item.dataUrl.startsWith('data:image/png;base64,') ||
+          item.dataUrl.length > 2_000_000) return [];
+      return [{
+        id: item.id,
+        dataUrl: item.dataUrl,
+        width: typeof item.width === 'number' && Number.isFinite(item.width) ? Math.min(2048, Math.max(1, item.width)) : 256,
+        height: typeof item.height === 'number' && Number.isFinite(item.height) ? Math.min(2048, Math.max(1, item.height)) : 256,
+        source: typeof item.source === 'string' ? item.source.slice(0, 200) : 'Cinema 4D texture bake',
+      }];
+    }) : [],
+    warnings: Array.isArray(scene.warnings) ? scene.warnings.filter((item): item is string => typeof item === 'string').slice(0, 200) : [],
+  };
+}
+
+ipcMain.handle('kinetix:import-cinema4d-scene', async () => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: 'Open Cinema 4D Project in Kinetix',
+    properties: ['openFile'],
+    filters: [{ name: 'Cinema 4D Project', extensions: ['c4d'] }],
+  });
+  if (selection.canceled || !selection.filePaths[0]) return null;
+
+  const confirmation = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    buttons: ['Continue Import', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'Run Cinema 4D host',
+    message: 'Kinetix will open this project in the installed Cinema 4D c4dpy runtime.',
+    detail: 'Cinema 4D may load and execute third-party plug-ins installed on this computer. Only continue with projects and plug-ins you trust. The source .c4d file is read-only; Kinetix imports evaluated geometry and baked FieldList values.',
+    noLink: true,
+  });
+  if (confirmation.response !== 0) return null;
+
+  let c4dpy = await findCinema4DPy();
+  if (!c4dpy) {
+    const manual = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Cinema 4D c4dpy',
+      properties: ['openFile'],
+      filters: [{ name: process.platform === 'win32' ? 'Cinema 4D Python Runtime' : 'Cinema 4D Python Runtime', extensions: [process.platform === 'win32' ? 'exe' : '*'] }],
+    });
+    if (manual.canceled || !manual.filePaths[0]) {
+      throw new Error('Cinema 4D c4dpy was not found. Install Cinema 4D or select its c4dpy executable.');
+    }
+    c4dpy = manual.filePaths[0];
+  }
+
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'cinema4d', 'c4dpy_export_scene.py')
+    : path.join(app.getAppPath(), 'integrations', 'cinema4d', 'c4dpy_export_scene.py');
+  await access(scriptPath);
+  const sourcePath = selection.filePaths[0];
+  const outputPath = path.join(app.getPath('temp'), 'kinetix-c4d-scene-' + randomUUID() + '.json');
+  try {
+    const result = await execFileAsync(c4dpy, [scriptPath, sourcePath, outputPath], {
+      timeout: 10 * 60 * 1000,
+      maxBuffer: 24 * 1024 * 1024,
+      windowsHide: true,
+      cwd: path.dirname(c4dpy),
+    });
+    const outputInfo = await stat(outputPath);
+    if (!outputInfo.isFile() || outputInfo.size < 64 || outputInfo.size > 512 * 1024 * 1024) {
+      throw new Error('Cinema 4D did not produce a valid scene file. ' + String(result.stderr ?? '').slice(-4000));
+    }
+    const parsed = JSON.parse(await readFile(outputPath, 'utf8')) as unknown;
+    const scene = validateCinema4DScene(parsed);
+    if (scene.meshes.length === 0 && scene.sceneObjects.length === 0) {
+      throw new Error('Cinema 4D loaded the file, but no supported scene objects were returned. ' + scene.warnings.slice(0, 5).join(' '));
+    }
+    return scene;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timed out|killed|ETIMEDOUT/i.test(message)) {
+      throw new Error('Cinema 4D c4dpy did not finish within 10 minutes. Check the Cinema 4D licence, installed plug-ins and project assets.');
+    }
+    throw new Error('Cinema 4D scene import failed: ' + message);
+  } finally {
+    await unlink(outputPath).catch(() => undefined);
+  }
+});
+
+ipcMain.handle('kinetix:test-cinema4d-runtime', async () => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const confirmation = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    buttons: ['Run Runtime Test', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    title: 'Cinema 4D plug-in runtime test',
+    message: 'Start the installed Cinema 4D headless Python host?',
+    detail: 'Cinema 4D may load and execute third-party plug-ins installed on this computer. Run this only when you trust the installed plug-ins. The test creates and evaluates a temporary cube; it does not modify your .c4d projects.',
+    noLink: true,
+  });
+  if (confirmation.response !== 0) return null;
+  let c4dpy = await findCinema4DPy();
+  if (!c4dpy) {
+    const manual = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Cinema 4D c4dpy',
+      properties: ['openFile'],
+      filters: [{ name: 'Cinema 4D Python Runtime', extensions: [process.platform === 'win32' ? 'exe' : '*'] }],
+    });
+    if (manual.canceled || !manual.filePaths[0]) {
+      throw new Error('Cinema 4D c4dpy was not found. Install Cinema 4D or select its c4dpy executable.');
+    }
+    c4dpy = manual.filePaths[0];
+  }
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'cinema4d', 'c4dpy_export_scene.py')
+    : path.join(app.getAppPath(), 'integrations', 'cinema4d', 'c4dpy_export_scene.py');
+  await access(scriptPath);
+  const result = await execFileAsync(c4dpy, [scriptPath, '--probe'], {
+    timeout: 120 * 1000,
+    maxBuffer: 4 * 1024 * 1024,
+    windowsHide: true,
+    cwd: path.dirname(c4dpy),
+  });
+  const line = String(result.stdout ?? '').split(/\r?\n/).find((item) => item.startsWith('KINETIX_C4D_PROBE:'));
+  if (!line) {
+    throw new Error('Cinema 4D started but did not return the expected QA report. ' + String(result.stderr ?? '').slice(-3000));
+  }
+  const report = JSON.parse(line.slice('KINETIX_C4D_PROBE:'.length)) as Record<string, unknown>;
+  const materialBake = report.materialBake && typeof report.materialBake === 'object'
+    ? report.materialBake as Record<string, unknown>
+    : null;
+  if (report.ok !== true || typeof report.hostVersion !== 'number' ||
+      typeof report.testPolygonCount !== 'number' || report.testPolygonCount < 1 ||
+      !materialBake || materialBake.attempted !== true || materialBake.succeeded !== true ||
+      typeof materialBake.bytes !== 'number' || materialBake.bytes < 64) {
+    const warnings = Array.isArray(report.warnings)
+      ? report.warnings.filter((value): value is string => typeof value === 'string').slice(0, 8).join(' ')
+      : '';
+    throw new Error('Cinema 4D runtime geometry/material bake QA failed. ' + warnings);
+  }
+  return {
+    hostVersion: report.hostVersion,
+    pluginCount: typeof report.pluginCount === 'number' ? report.pluginCount : 0,
+    testPolygonCount: report.testPolygonCount,
+    pluginNames: Array.isArray(report.pluginNames) ? report.pluginNames.filter((value): value is string => typeof value === 'string').slice(0, 128) : [],
+    materialBake: {
+      attempted: true,
+      succeeded: true,
+      resolution: typeof materialBake.resolution === 'number' ? materialBake.resolution : 0,
+      bytes: materialBake.bytes,
+      nodeGraphSpaces: Array.isArray(materialBake.nodeGraphSpaces) ? materialBake.nodeGraphSpaces.filter((value): value is string => typeof value === 'string').slice(0, 8) : [],
+      nodeCount: typeof materialBake.nodeCount === 'number' ? materialBake.nodeCount : 0,
+    },
+    warnings: Array.isArray(report.warnings) ? report.warnings.filter((value): value is string => typeof value === 'string').slice(0, 40) : [],
+  };
+});
+
+async function findOpenVdbPython(): Promise<string> {
+  const candidates = [
+    process.env.OPENVDB_PYTHON_PATH?.trim(),
+    process.platform === 'win32' ? 'python.exe' : 'python3',
+    'python',
+    'py',
+  ].filter((value): value is string => Boolean(value));
+  for (const candidate of [...new Set(candidates)]) {
+    try {
+      await execFileAsync(candidate, ['--version'], { timeout: 5000, windowsHide: true, maxBuffer: 256 * 1024 });
+      return candidate;
+    } catch { /* Try the next available Python runtime. */ }
+  }
+  throw new Error('Python 3 was not found. Install Python and a compatible OpenVDB Python module, or set OPENVDB_PYTHON_PATH.');
+}
+
+function openVdbBridgePath(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'openvdb', 'kinetix_openvdb_bridge.py')
+    : path.join(app.getAppPath(), 'integrations', 'openvdb', 'kinetix_openvdb_bridge.py');
+}
+
+async function runOpenVdbBridge(mode: 'import' | 'export', inputPath: string, outputPath: string): Promise<void> {
+  const python = await findOpenVdbPython();
+  const bridge = openVdbBridgePath();
+  await access(bridge);
+  try {
+    const result = await execFileAsync(python, [bridge, mode, inputPath, outputPath], {
+      timeout: 10 * 60 * 1000,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+      cwd: app.getAppPath(),
+    });
+    const outputInfo = await stat(outputPath);
+    if (!outputInfo.isFile() || outputInfo.size < 64 || outputInfo.size > 2 * 1024 * 1024 * 1024) {
+      throw new Error('OpenVDB bridge did not produce a valid output file. ' + String(result.stderr ?? '').slice(-4000));
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/timed out|killed|ETIMEDOUT/i.test(message)) {
+      throw new Error('OpenVDB conversion exceeded the 10-minute safety timeout.');
+    }
+    if (/No module named|pyopenvdb.*unavailable/i.test(message)) {
+      throw new Error('OpenVDB Python is not installed in the selected Python runtime. Install a compatible pyopenvdb package and set OPENVDB_PYTHON_PATH to that Python executable.');
+    }
+    throw new Error('OpenVDB conversion failed: ' + message);
+  }
+}
+
+ipcMain.handle('kinetix:export-openvdb-cache', async (_event, value: unknown) => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const bytes = value instanceof ArrayBuffer
+    ? Buffer.from(value)
+    : ArrayBuffer.isView(value)
+      ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+      : null;
+  if (!bytes || bytes.byteLength < 16 || bytes.byteLength > 128 * 1024 * 1024 ||
+      bytes.subarray(0, 4).toString('ascii') !== 'KPYR') {
+    throw new Error('OpenVDB export requires a valid Kinetix .kpyro cache buffer (maximum 128 MB).');
+  }
+  const selection = await dialog.showSaveDialog(mainWindow, {
+    title: 'Export Pyro Volume as OpenVDB',
+    defaultPath: 'Kinetix-Pyro.vdb',
+    filters: [{ name: 'OpenVDB Volume', extensions: ['vdb'] }],
+  });
+  if (selection.canceled || !selection.filePath) return null;
+  const id = randomUUID();
+  const inputPath = path.join(app.getPath('temp'), 'kinetix-openvdb-' + id + '.kpyro');
+  const outputPath = path.join(app.getPath('temp'), 'kinetix-openvdb-' + id + '.vdb');
+  try {
+    await writeFile(inputPath, bytes);
+    await runOpenVdbBridge('export', inputPath, outputPath);
+    await writeFile(selection.filePath, await readFile(outputPath));
+    const info = await stat(selection.filePath);
+    return { fileName: path.basename(selection.filePath), size: info.size };
+  } finally {
+    await unlink(inputPath).catch(() => undefined);
+    await unlink(outputPath).catch(() => undefined);
+  }
+});
+
+ipcMain.handle('kinetix:import-openvdb-cache', async () => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: 'Import OpenVDB Volume',
+    properties: ['openFile'],
+    filters: [{ name: 'OpenVDB Volume', extensions: ['vdb'] }],
+  });
+  if (selection.canceled || !selection.filePaths[0]) return null;
+  const inputInfo = await stat(selection.filePaths[0]);
+  if (!inputInfo.isFile() || inputInfo.size < 64 || inputInfo.size > 2 * 1024 * 1024 * 1024) {
+    throw new Error('The selected VDB file is empty or exceeds the 2 GB import safety limit.');
+  }
+  const id = randomUUID();
+  const outputPath = path.join(app.getPath('temp'), 'kinetix-openvdb-' + id + '.kpyro');
+  try {
+    await runOpenVdbBridge('import', selection.filePaths[0], outputPath);
+    const cache = await readFile(outputPath);
+    if (cache.byteLength < 16 || cache.byteLength > 128 * 1024 * 1024 || cache.subarray(0, 4).toString('ascii') !== 'KPYR') {
+      throw new Error('OpenVDB conversion returned an invalid or oversized Kinetix cache.');
+    }
+    const copy = new Uint8Array(cache.byteLength);
+    copy.set(cache);
+    return { fileName: path.basename(selection.filePaths[0]), cache: copy.buffer };
+  } finally {
+    await unlink(outputPath).catch(() => undefined);
+  }
+});
 
 type OfxHelperReply = {
   id?: string;
@@ -472,6 +1047,182 @@ ipcMain.handle('kinetix:remove-gemini-key', async () => {
 });
 
 
+
+
+async function ensureCyclesAcesCgConfig(): Promise<string | null> {
+  const officialConfigUrl = 'https://github.com/AcademySoftwareFoundation/OpenColorIO-Config-ACES/releases/download/v4.0.0/cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio';
+  const expectedSha256 = '9e3ec773a7fbc0bb6666e428dedd8ccec4f59b8b6d40506c825cc7a8c02ff2ff';
+  const configuredPath = process.env.KINETIX_ACES_OCIO?.trim();
+
+  const validateConfig = async (filePath: string): Promise<boolean> => {
+    try {
+      const content = await readFile(filePath, 'utf8');
+      if (!content.includes('ACEScg')) return false;
+      return /^\s*scene_linear\s*:\s*.*ACEScg.*$/m.test(content);
+    } catch {
+      return false;
+    }
+  };
+
+  if (configuredPath && await validateConfig(configuredPath)) return configuredPath;
+
+  const configDirectory = path.join(app.getPath('userData'), 'color-management');
+  const configPath = path.join(configDirectory, 'cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio');
+  if (await validateConfig(configPath)) return configPath;
+
+  try {
+    const response = await fetch(officialConfigUrl, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error('Official ACES OCIO config download returned HTTP ' + response.status + '.');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength < 1024 || bytes.byteLength > 256 * 1024) {
+      throw new Error('Downloaded ACES OCIO config has an unexpected size.');
+    }
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    if (digest !== expectedSha256) throw new Error('Official ACES OCIO config failed SHA-256 verification.');
+    const content = bytes.toString('utf8');
+    if (!/^\s*scene_linear\s*:\s*.*ACEScg.*$/m.test(content)) {
+      throw new Error('The downloaded OCIO config does not declare ACEScg as its scene_linear role.');
+    }
+
+    await mkdir(configDirectory, { recursive: true });
+    const temporaryPath = configPath + '.' + randomUUID() + '.tmp';
+    try {
+      await writeFile(temporaryPath, bytes, { flag: 'wx' });
+      await rename(temporaryPath, configPath);
+    } catch (cause) {
+      try { await unlink(temporaryPath); } catch { /* Temporary file may not have been created. */ }
+      if (!(await validateConfig(configPath))) throw cause;
+    }
+    return configPath;
+  } catch {
+    // Offline machines or blocked downloads retain Blender's scene-linear AgX fallback.
+    return null;
+  }
+}
+
+async function persistCyclesSourceScene(
+  outputDirectory: string,
+  glbBytes: Buffer
+): Promise<string> {
+  const destination = path.join(outputDirectory, 'Kinetix-Scene.glb');
+  const requestedDigest = createHash('sha256').update(glbBytes).digest('hex');
+
+  try {
+    const existing = await readFile(destination);
+    const existingDigest = createHash('sha256').update(existing).digest('hex');
+    if (existingDigest === requestedDigest) return destination;
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') throw cause;
+  }
+
+  const temporary = path.join(outputDirectory, '.Kinetix-Scene.' + randomUUID() + '.tmp');
+  const backup = path.join(outputDirectory, '.Kinetix-Scene.' + randomUUID() + '.bak');
+  await writeFile(temporary, glbBytes, { flag: 'wx' });
+  let backedUp = false;
+  try {
+    try {
+      await rename(destination, backup);
+      backedUp = true;
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT') throw cause;
+    }
+
+    try {
+      await rename(temporary, destination);
+    } catch (cause) {
+      if (backedUp) {
+        try { await rename(backup, destination); } catch { /* Keep the backup for manual recovery. */ }
+      }
+      throw cause;
+    }
+
+    if (backedUp) {
+      try { await unlink(backup); } catch { /* The new source scene is already safely in place. */ }
+    }
+    return destination;
+  } finally {
+    try { await unlink(temporary); } catch { /* Atomic rename may already have consumed it. */ }
+  }
+}
+
+async function findBlenderExecutable(): Promise<string | null> {
+  const candidates: string[] = [];
+  const configured = process.env.BLENDER_PATH?.trim();
+  if (configured) {
+    try {
+      const info = await stat(configured);
+      candidates.push(info.isDirectory()
+        ? path.join(configured, process.platform === 'win32' ? 'blender.exe' : 'blender')
+        : configured);
+    } catch {
+      candidates.push(configured);
+    }
+  }
+
+  if (process.platform === 'win32') {
+    const roots = [
+      process.env.ProgramW6432,
+      process.env.ProgramFiles,
+      process.env['ProgramFiles(x86)'],
+      'C:\\Program Files',
+      path.join(process.env.LOCALAPPDATA ?? '', 'Programs'),
+    ].filter((value): value is string => Boolean(value));
+    for (const root of [...new Set(roots)]) {
+      try {
+        const entries = await readdir(root, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isDirectory() || !/blender foundation/i.test(entry.name)) continue;
+          const installRoot = path.join(root, entry.name);
+          try {
+            const versions = await readdir(installRoot, { withFileTypes: true });
+            for (const version of versions) {
+              if (version.isDirectory() && /^blender/i.test(version.name)) {
+                candidates.push(path.join(installRoot, version.name, 'blender.exe'));
+              }
+            }
+          } catch { /* Continue scanning other install roots. */ }
+        }
+      } catch { /* Optional install root. */ }
+    }
+    try {
+      const result = await execFileAsync('where.exe', ['blender.exe'], {
+        timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024,
+      });
+      candidates.push(...String(result.stdout ?? '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean));
+    } catch { /* Blender is not on PATH. */ }
+  } else if (process.platform === 'darwin') {
+    candidates.push('/Applications/Blender.app/Contents/MacOS/Blender');
+    try {
+      const result = await execFileAsync('which', ['blender'], {
+        timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024,
+      });
+      candidates.push(...String(result.stdout ?? '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean));
+    } catch { /* Blender is not on PATH. */ }
+  } else {
+    candidates.push('/usr/bin/blender', '/usr/local/bin/blender', '/snap/bin/blender');
+    try {
+      const result = await execFileAsync('which', ['blender'], {
+        timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024,
+      });
+      candidates.push(...String(result.stdout ?? '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean));
+    } catch { /* Blender is not on PATH. */ }
+  }
+
+  for (const candidate of [...new Set(candidates)]) {
+    try {
+      const info = await stat(candidate);
+      if (!info.isFile()) continue;
+      await execFileAsync(candidate, ['--version'], {
+        timeout: 10_000, windowsHide: true, maxBuffer: 512 * 1024,
+      });
+      return candidate;
+    } catch { /* Try the next candidate. */ }
+  }
+  return null;
+}
+
 function startFfmpegForSession(session: RenderSession): void {
   if (session.child) throw new Error('The FFmpeg encoder has already started.');
   const quality = RENDER_QUALITY[session.quality];
@@ -509,6 +1260,340 @@ function startFfmpegForSession(session: RenderSession): void {
   });
 }
 
+
+ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
+  glb: ArrayBuffer | Uint8Array;
+  width?: number;
+  height?: number;
+  samples?: number;
+  fps?: number;
+  frameStart?: number;
+  frameEnd?: number;
+}) => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  if (!request || typeof request !== 'object') throw new Error('Invalid Cycles render request.');
+
+  const glbBytes = request.glb instanceof ArrayBuffer
+    ? Buffer.from(request.glb)
+    : ArrayBuffer.isView(request.glb)
+      ? Buffer.from(request.glb.buffer, request.glb.byteOffset, request.glb.byteLength)
+      : null;
+  if (!glbBytes || glbBytes.byteLength < 20 || glbBytes.byteLength > 256 * 1024 * 1024 ||
+      glbBytes.subarray(0, 4).toString('ascii') !== 'glTF') {
+    throw new Error('Cycles rendering requires a valid embedded-asset GLB scene (maximum 256 MB).');
+  }
+
+  const width = Math.floor(Number(request.width ?? 1920));
+  const height = Math.floor(Number(request.height ?? 1080));
+  const samples = Math.floor(Number(request.samples ?? 512));
+  const fps = Math.floor(Number(request.fps ?? 24));
+  const frameStart = request.frameStart === undefined ? undefined : Math.floor(Number(request.frameStart));
+  const frameEnd = request.frameEnd === undefined ? undefined : Math.floor(Number(request.frameEnd));
+  if (width < 64 || height < 64 || width > 8192 || height > 8192 || width * height > 33_554_432) {
+    throw new Error('Cycles render dimensions must be between 64 and 8192 pixels and below 32 megapixels.');
+  }
+  if (samples < 32 || samples > 4096) throw new Error('Cycles samples must be between 32 and 4096.');
+  if (fps < 1 || fps > 120) throw new Error('Cycles frame rate must be between 1 and 120 FPS.');
+  if ((frameStart !== undefined && frameStart < 1) ||
+      (frameEnd !== undefined && frameEnd < (frameStart ?? 1)) ||
+      (frameStart !== undefined && frameEnd !== undefined && frameEnd - frameStart > 200_000)) {
+    throw new Error('Cycles animation frame range is invalid or exceeds 200,000 frames.');
+  }
+
+  let blenderPath = await findBlenderExecutable();
+  if (!blenderPath) {
+    const selected = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Blender for Cycles rendering',
+      properties: ['openFile'],
+      filters: [{ name: 'Blender', extensions: [process.platform === 'win32' ? 'exe' : '*'] }],
+    });
+    if (selected.canceled || !selected.filePaths[0]) {
+      throw new Error('Blender was not found. Install Blender 4.x/5.x or select its executable to use the Cycles renderer.');
+    }
+    blenderPath = selected.filePaths[0];
+    try {
+      await execFileAsync(blenderPath, ['--version'], {
+        timeout: 10_000, windowsHide: true, maxBuffer: 512 * 1024,
+      });
+    } catch {
+      throw new Error('The selected file is not a working Blender executable.');
+    }
+  }
+
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'blender', 'kinetix_cycles_render.py')
+    : path.join(app.getAppPath(), 'integrations', 'blender', 'kinetix_cycles_render.py');
+  await access(scriptPath);
+
+  const save = await dialog.showSaveDialog(mainWindow, {
+    title: 'Choose Cycles Master EXR sequence name',
+    defaultPath: path.join(app.getPath('videos'), 'Kinetix-Cycles-Master.exr'),
+    buttonLabel: 'Render EXR Sequence',
+    filters: [{ name: 'OpenEXR Multilayer Sequence', extensions: ['exr'] }],
+  });
+  if (save.canceled || !save.filePath) return null;
+
+  const basePath = path.extname(save.filePath).toLowerCase() === '.exr'
+    ? save.filePath.slice(0, -4)
+    : save.filePath;
+  const outputDirectory = basePath + '_frames';
+  await mkdir(outputDirectory, { recursive: true });
+  // Archive the original self-contained GLB beside the EXR frames. Reuse it
+  // when the hash matches; replace atomically when the scene has changed.
+  const sourceScenePath = await persistCyclesSourceScene(outputDirectory, glbBytes);
+  const renderId = randomUUID();
+
+  try {
+    const env = { ...process.env };
+    const acesConfig = await ensureCyclesAcesCgConfig();
+    if (acesConfig) {
+      const ocioProbeEnv = { ...env, OCIO: acesConfig, BLENDER_OCIO: acesConfig };
+      try {
+        const probe = await execFileAsync(blenderPath, [
+          '--background', '--factory-startup',
+          '--python-expr',
+          "import bpy; print('KINETIX_OCIO_READY:' + str(bpy.context.scene.view_settings.view_transform))",
+        ], {
+          timeout: 45_000,
+          maxBuffer: 1024 * 1024,
+          windowsHide: true,
+          cwd: path.dirname(blenderPath),
+          env: ocioProbeEnv,
+        });
+        if (String(probe.stdout ?? '').includes('KINETIX_OCIO_READY:')) {
+          env.OCIO = acesConfig;
+          env.BLENDER_OCIO = acesConfig;
+        } else {
+          delete env.OCIO;
+          delete env.BLENDER_OCIO;
+        }
+      } catch {
+        // Older Blender/OCIO builds may not load the pinned ACES 2.0 config.
+        // The render proceeds with their supported scene-linear AgX fallback.
+        delete env.OCIO;
+        delete env.BLENDER_OCIO;
+      }
+    } else {
+      delete env.OCIO;
+      delete env.BLENDER_OCIO;
+    }
+
+    const args = [
+      '--background',
+      '--factory-startup',
+      '--python', scriptPath,
+      '--',
+      sourceScenePath,
+      outputDirectory,
+      JSON.stringify({
+        width, height, samples, fps,
+        ...(frameStart === undefined ? {} : { frameStart }),
+        ...(frameEnd === undefined ? {} : { frameEnd }),
+      }),
+    ];
+    const child = spawn(blenderPath, args, {
+      windowsHide: true,
+      cwd: path.dirname(blenderPath),
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    cyclesRenderProcesses.set(renderId, child);
+
+    let stdout = '';
+    let stderr = '';
+    let lineBuffer = '';
+    const maxLogLength = 2 * 1024 * 1024;
+    const sendProgress = (value: Record<string, unknown>) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('kinetix:cycles-render-progress', { renderId, ...value });
+      }
+    };
+
+    sendProgress({ stage: 'starting', message: 'Blender Cycles is starting…', outputDirectory });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          child.kill();
+          reject(new Error('Cycles render exceeded the two-hour safety limit.'));
+        }, 2 * 60 * 60 * 1000);
+        const settle = (error?: Error) => {
+          clearTimeout(timeout);
+          cyclesRenderProcesses.delete(renderId);
+          if (error) reject(error);
+          else resolve();
+        };
+        child.once('error', (error) => settle(error));
+        child.stdout?.on('data', (chunk: Buffer | string) => {
+          const text = String(chunk);
+          stdout = (stdout + text).slice(-maxLogLength);
+          lineBuffer += text;
+          const lines = lineBuffer.split(/\r?\n/);
+          lineBuffer = lines.pop() ?? '';
+          for (const line of lines) {
+            if (!line.startsWith('KINETIX_CYCLES_PROGRESS:')) continue;
+            try {
+              const progress = JSON.parse(line.slice('KINETIX_CYCLES_PROGRESS:'.length)) as Record<string, unknown>;
+              sendProgress({ ...progress, outputDirectory });
+            } catch { /* Ignore a malformed progress line; final manifest remains authoritative. */ }
+          }
+        });
+        child.stderr?.on('data', (chunk: Buffer | string) => {
+          stderr = (stderr + String(chunk)).slice(-12_000);
+        });
+        child.once('close', (code, signal) => {
+          if (code === 0) settle();
+          else {
+            const cancelled = !cyclesRenderProcesses.has(renderId);
+            const detail = stderr.slice(-5000) || stdout.slice(-5000);
+            settle(new Error(cancelled
+              ? 'Cycles render cancelled by the user.'
+              : 'Blender Cycles exited with code ' + String(code) + ' (' + String(signal) + '). ' + detail));
+          }
+        });
+      });
+    } finally {
+      cyclesRenderProcesses.delete(renderId);
+    }
+
+    const manifestPath = path.join(outputDirectory, 'Kinetix-Cycles-Manifest.json');
+    let manifest: Record<string, unknown>;
+    try {
+      manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
+    } catch {
+      throw new Error('Blender finished without a readable Cycles render manifest.');
+    }
+    if (manifest.complete !== true || !Array.isArray(manifest.completedFrames) ||
+        manifest.completedFrames.length < 1) {
+      throw new Error('Cycles sequence is incomplete. Validated frames remain on disk and can be resumed by rendering to the same sequence name.');
+    }
+
+    let previewAsset: {
+      id: string; name: string; kind: 'video'; src: string;
+      duration: number; width: number; height: number;
+    } | null = null;
+    let previewWarning: string | null = null;
+    if (manifest.previewComplete === true) {
+      const previewDirectory = path.join(outputDirectory, String(manifest.previewDirectory ?? 'Preview-PNG'));
+      const previewPath = path.join(outputDirectory, path.basename(basePath) + '_Preview.mp4');
+      const previewId = randomUUID();
+      const previewArgs = [
+        '-hide_banner', '-loglevel', 'error', '-y',
+        '-framerate', String(fps),
+        '-start_number', String(Number(manifest.frameStart)),
+        '-i', path.join(previewDirectory, 'frame_%06d.png'),
+        '-frames:v', String(Number(manifest.totalFrames)),
+        '-an',
+        '-c:v', 'libx264', '-preset', 'slow', '-crf', '18',
+        '-profile:v', 'high', '-pix_fmt', 'yuv420p',
+        '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
+        '-movflags', '+faststart',
+        previewPath,
+      ];
+      try {
+        const ffmpegPath = ffmpegExecutablePath();
+        await access(ffmpegPath);
+        await execFileAsync(ffmpegPath, previewArgs, {
+          timeout: 30 * 60 * 1000,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        });
+        const previewInfo = await stat(previewPath);
+        if (!previewInfo.isFile() || previewInfo.size < 512) {
+          throw new Error('The Cycles display preview MP4 is empty or incomplete.');
+        }
+        renderedMedia.set(previewId, previewPath);
+        await saveRenderRegistry();
+        previewAsset = {
+          id: previewId,
+          name: path.basename(previewPath),
+          kind: 'video',
+          src: 'http://127.0.0.1:' + DESKTOP_SERVER_PORT + '/api/rendered/' + previewId,
+          duration: Number(manifest.totalFrames) / fps,
+          width,
+          height,
+        };
+      } catch (previewError) {
+        const message = previewError instanceof Error ? previewError.message : String(previewError);
+        previewWarning = 'EXR master sequence is complete, but the MP4 preview was not created: ' + message;
+        try { await unlink(previewPath); } catch { /* Remove a partial MP4 when present. */ }
+      }
+    } else {
+      const reasons = Array.isArray(manifest.previewWarnings)
+        ? manifest.previewWarnings.filter((item) => typeof item === 'string').join(' · ')
+        : '';
+      previewWarning = reasons
+        ? 'EXR master sequence is complete, but some display preview frames are missing: ' + reasons
+        : 'EXR master sequence is complete, but the display preview PNG sequence is incomplete.';
+    }
+
+    const frameStartValue = Number(manifest.frameStart);
+    const frameEndValue = Number(manifest.frameEnd);
+    const firstFrame = path.join(outputDirectory, 'frame_' + String(frameStartValue).padStart(6, '0') + '.exr');
+    const lastFrame = path.join(outputDirectory, 'frame_' + String(frameEndValue).padStart(6, '0') + '.exr');
+    for (const framePath of [firstFrame, lastFrame]) {
+      const info = await stat(framePath);
+      if (info.size < 128) throw new Error('A Cycles EXR frame is unexpectedly small: ' + path.basename(framePath));
+      const handle = await open(framePath, 'r');
+      const magic = Buffer.alloc(4);
+      try { await handle.read(magic, 0, 4, 0); } finally { await handle.close(); }
+      if (!magic.equals(Buffer.from([0x76, 0x2f, 0x31, 0x01]))) {
+        throw new Error('Invalid OpenEXR signature: ' + path.basename(framePath));
+      }
+    }
+
+    const frameBytes = await readdir(outputDirectory);
+    let totalBytes = 0;
+    for (const name of frameBytes.filter((item) => /^frame_\d{6}\.exr$/i.test(item))) {
+      try { totalBytes += (await stat(path.join(outputDirectory, name))).size; } catch { /* A frame may be removed during inspection. */ }
+    }
+
+    sendProgress({
+      stage: 'complete',
+      percent: 100,
+      completedFrames: manifest.completedFrames.length,
+      totalFrames: Number(manifest.totalFrames),
+      outputDirectory,
+      message: 'Cycles EXR sequence complete',
+    });
+    return {
+      renderId,
+      fileName: path.basename(basePath),
+      sequenceDirectory: outputDirectory,
+      size: totalBytes,
+      renderDevice: String(manifest.renderDevice ?? 'Blender Cycles'),
+      blenderVersion: String(manifest.blenderVersion ?? 'Unknown'),
+      colourPipeline: String(manifest.colourPipeline ?? 'Blender scene-linear'),
+      manifestPath,
+      frameStart: frameStartValue,
+      frameEnd: frameEndValue,
+      totalFrames: Number(manifest.totalFrames),
+      renderedFrames: Number(manifest.renderedThisRun ?? 0),
+      skippedFrames: Number(manifest.skippedFrames ?? 0),
+      previewAsset,
+      previewWarning,
+    };
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    // Renderer errors are returned to the invoking UI; frame progress remains in the manifest.
+    if (/timed out|killed|ETIMEDOUT/i.test(message)) {
+      throw new Error('Cycles render exceeded the two-hour safety limit. Completed frames remain on disk; rerun with the same sequence name to resume.');
+    }
+    throw new Error('Blender Cycles render failed: ' + message.slice(-5000));
+  } finally {
+    cyclesRenderProcesses.delete(renderId);
+  }
+});
+
+ipcMain.handle('kinetix:cancel-cycles-render', async (_event, renderId: string) => {
+  if (typeof renderId !== 'string' || !renderId) return false;
+  const processHandle = cyclesRenderProcesses.get(renderId);
+  if (!processHandle) return false;
+  processHandle.kill();
+  cyclesRenderProcesses.delete(renderId);
+  return true;
+});
+
+
 ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) => {
   if (!request || typeof request !== 'object') throw new Error('Invalid render settings.');
   const width = Math.floor(Number(request.width));
@@ -535,7 +1620,8 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   const outputPath = path.join(outputDirectory, fileName);
   const audioPath = path.join(outputDirectory, `.${renderId}.audio.f32le.tmp`);
   const audioInput = createWriteStream(audioPath, { flags: 'wx' });
-  const quality = request.quality && request.quality in RENDER_QUALITY ? request.quality : 'compact';
+  // All user exports are locked to the highest native encode profile.
+  const quality: RenderQualityId = 'master';
 
   const session: RenderSession = {
     child: null,

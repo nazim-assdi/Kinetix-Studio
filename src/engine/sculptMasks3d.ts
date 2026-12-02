@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
 export type MaskPaintMode = 'add' | 'remove' | 'blur' | 'smudge';
-export type SculptMaskGenerator = 'cavity' | 'curvature' | 'ambient-occlusion' | 'topology' | 'normal' | 'noise' | 'attribute' | 'field';
+export type SculptMaskGenerator = 'cavity' | 'curvature' | 'ambient-occlusion' | 'topology' | 'normal' | 'noise' | 'attribute' | 'field' | 'linear-field' | 'radial-field';
 export type SculptMaskOperation = 'invert' | 'clear' | 'fill' | 'blur' | 'sharpen' | 'grow' | 'shrink';
 
 type GeometryWithBVH = THREE.BufferGeometry & { boundsTree?: MeshBVH };
@@ -104,7 +104,7 @@ export function applyProjectedMaskShape(
   camera: THREE.Camera,
   viewport: { left: number; top: number; width: number; height: number },
   points: Array<{ x: number; y: number }>,
-  options: { mode?: 'add' | 'remove'; backface?: boolean; lineHalfPlane?: boolean } = {}
+  options: { mode?: 'add' | 'remove'; backface?: boolean; lineHalfPlane?: boolean; curveHalfPlane?: boolean } = {}
 ): number {
   const position = geometry.getAttribute('position');
   if (!position || position.count === 0 || points.length < 2 || viewport.width <= 0 || viewport.height <= 0) return 0;
@@ -117,8 +117,30 @@ export function applyProjectedMaskShape(
   camera.getWorldPosition(cameraWorld);
   const mode = options.mode ?? 'add';
   let touched = 0;
-  const polygon = points.map((point) => ({ x: point.x, y: point.y }));
-  const lineA = polygon[0], lineB = polygon[1];
+  const boundary = points.map((point) => ({ x: point.x, y: point.y }));
+  const polygon = options.curveHalfPlane && boundary.length >= 3
+    ? (() => {
+        const start = boundary[0];
+        const nextStart = boundary[1];
+        const end = boundary[boundary.length - 1];
+        const previousEnd = boundary[boundary.length - 2];
+        const startDx = nextStart.x - start.x;
+        const startDy = nextStart.y - start.y;
+        const endDx = end.x - previousEnd.x;
+        const endDy = end.y - previousEnd.y;
+        const startLength = Math.max(1, Math.hypot(startDx, startDy));
+        const endLength = Math.max(1, Math.hypot(endDx, endDy));
+        const reach = Math.hypot(viewport.width, viewport.height) * 2;
+        const startNormal = { x: -startDy / startLength, y: startDx / startLength };
+        const endNormal = { x: -endDy / endLength, y: endDx / endLength };
+        return [
+          ...boundary,
+          { x: end.x + endNormal.x * reach, y: end.y + endNormal.y * reach },
+          { x: start.x + startNormal.x * reach, y: start.y + startNormal.y * reach },
+        ];
+      })()
+    : boundary;
+  const lineA = boundary[0], lineB = boundary[1];
 
   for (let index = 0; index < position.count; index++) {
     world.fromBufferAttribute(position, index).applyMatrix4(objectMatrixWorld);
@@ -189,7 +211,7 @@ export function applyFaceSetMask(geometry: THREE.BufferGeometry, faceIndex: numb
 export function generateProceduralSculptMask(
   geometry: THREE.BufferGeometry,
   generator: SculptMaskGenerator,
-  options: { threshold?: number; strength?: number; axis?: THREE.Vector3; scale?: number } = {}
+  options: { threshold?: number; strength?: number; axis?: THREE.Vector3; scale?: number; aoSamples?: number } = {}
 ): number {
   const position = geometry.getAttribute('position');
   if (!position || position.count === 0) return 0;
@@ -205,6 +227,18 @@ export function generateProceduralSculptMask(
   const averageNormal = new THREE.Vector3();
   const normal = new THREE.Vector3();
   const vertex = new THREE.Vector3();
+  const aoSamples = Math.max(4, Math.min(48, Math.round(options.aoSamples ?? 16)));
+  const geometryWithBvh = geometry as GeometryWithBVH;
+  const aoBvh = generator === 'ambient-occlusion'
+    ? (geometryWithBvh.boundsTree ?? new MeshBVH(geometry))
+    : null;
+  if (aoBvh) geometryWithBvh.boundsTree = aoBvh;
+  const aoReference = new THREE.Vector3();
+  const aoTangent = new THREE.Vector3();
+  const aoBitangent = new THREE.Vector3();
+  const aoOrigin = new THREE.Vector3();
+  const aoDirection = new THREE.Vector3();
+  const aoRay = new THREE.Ray();
   let touched = 0;
 
   for (let index = 0; index < position.count; index++) {
@@ -218,10 +252,13 @@ export function generateProceduralSculptMask(
       const noise = Math.sin(vertex.x * 12.9898 * scale + vertex.y * 78.233 + vertex.z * 37.719) * 43758.5453;
       value = (noise - Math.floor(noise));
       value = value >= threshold ? 1 : 0;
-    } else if (generator === 'field') {
+    } else if (generator === 'field' || generator === 'radial-field') {
       // Spherical falloff field centered at the mesh-local origin.
       vertex.fromBufferAttribute(position, index);
       value = THREE.MathUtils.clamp(1 - vertex.length() / scale, 0, 1);
+    } else if (generator === 'linear-field') {
+      vertex.fromBufferAttribute(position, index);
+      value = THREE.MathUtils.clamp(0.5 + vertex.dot(axis) / (2 * scale), 0, 1);
     } else if (generator === 'attribute') {
       // Prefer source vertex color luminance, then the U coordinate as a scalar attribute.
       const sourceColors = geometry.userData.kinetixMaskBaseColorArray as Float32Array | undefined;
@@ -247,8 +284,32 @@ export function generateProceduralSculptMask(
       if (generator === 'curvature') value = curvature;
       else if (generator === 'cavity') value = curvature;
       else if (generator === 'ambient-occlusion') {
-        // Fast geometry-only AO approximation: concavity + downward-facing bias, not a ray-traced AO bake.
-        value = THREE.MathUtils.clamp(curvature * 0.72 + Math.max(0, -normal.dot(axis)) * 0.28, 0, 1);
+        // Cosine-weighted hemisphere rays against the mesh BVH produce a real per-vertex occlusion mask.
+        if (aoBvh) {
+          aoReference.set(Math.abs(normal.y) < 0.9 ? 0 : 1, Math.abs(normal.y) < 0.9 ? 1 : 0, 0);
+          aoTangent.crossVectors(aoReference, normal).normalize();
+          aoBitangent.crossVectors(normal, aoTangent).normalize();
+          aoOrigin.copy(vertex.fromBufferAttribute(position, index)).addScaledVector(normal, Math.max(0.0005, scale * 0.0002));
+          let occlusion = 0;
+          for (let sample = 0; sample < aoSamples; sample++) {
+            const cosine = Math.sqrt((sample + 0.5) / aoSamples);
+            const sine = Math.sqrt(Math.max(0, 1 - cosine * cosine));
+            const angle = sample * 2.399963229728653;
+            aoDirection.copy(normal).multiplyScalar(cosine)
+              .addScaledVector(aoTangent, Math.cos(angle) * sine)
+              .addScaledVector(aoBitangent, Math.sin(angle) * sine)
+              .normalize();
+            aoRay.origin.copy(aoOrigin);
+            aoRay.direction.copy(aoDirection);
+            const hit = aoBvh.raycastFirst(aoRay, THREE.DoubleSide);
+            if (hit && hit.distance > 0 && hit.distance < scale) {
+              occlusion += 1 - hit.distance / scale;
+            }
+          }
+          value = THREE.MathUtils.clamp((occlusion / aoSamples) * 1.65, 0, 1);
+        } else {
+          value = curvature;
+        }
       }
     }
     value = value >= threshold ? 1 : value;

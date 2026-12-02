@@ -1,4 +1,5 @@
 import React from 'react';
+import { createVectorMaskGraph } from '../engine/vectorMasks';
 import { EffectTemplateShelf } from './EffectTemplateShelf';
 import {
   Clock,
@@ -1766,21 +1767,50 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
                   {mask.enabled && (
                     <div className="space-y-2 bg-[#14161A] border border-[#262B34] rounded p-2.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="grid grid-cols-2 gap-2">
                         <select
-                          aria-label="Mask Shape"
+                          aria-label="Mask Drawing Tool"
+                          title="Choose the geometry that the Mask tool draws in the Program Monitor"
                           value={mask.shape}
-                          onChange={(e) =>
-                            patchMask({
-                              shape: e.target.value as 'rect' | 'rounded-rect' | 'ellipse',
-                            })
-                          }
-                          className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
+                          onChange={(e) => patchMask({ shape: e.target.value as LayerMask['shape'] })}
+                          className="min-w-0 bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]"
                         >
-                          <option value="rect">Rectangle Mask</option>
-                          <option value="rounded-rect">Rounded Rectangle Mask</option>
-                          <option value="ellipse">Ellipse Mask</option>
+                          <option value="rect">Box / Rectangle</option>
+                          <option value="rounded-rect">Rounded Rectangle</option>
+                          <option value="ellipse">Circle / Ellipse</option>
+                          <option value="pen">Pen / Polygon</option>
+                          <option value="brush">Mask Brush</option>
+                          <option value="lasso">Freehand Lasso</option>
+                          <option value="curve">Curve / Split</option>
+                          <option value="line">Straight Line Split</option>
                         </select>
+                        <select
+                          aria-label="Procedural Mask Generator"
+                          title="Generate a mask from image luminance, alpha, gradients or deterministic fields"
+                          value={mask.generator ?? 'none'}
+                          onChange={(e) => patchMask({ generator: e.target.value as NonNullable<LayerMask['generator']> })}
+                          className="min-w-0 bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]"
+                        >
+                          <option value="none">Geometric / Paint Mask</option>
+                          <option value="cavity">Cavity Approximation</option>
+                          <option value="curvature">Edge / Curvature</option>
+                          <option value="ao">AO / Shadow Approximation</option>
+                          <option value="normal">Normal / Slope Approximation</option>
+                          <option value="noise">Noise / Alpha Pattern</option>
+                          <option value="alpha">Source Alpha</option>
+                          <option value="smart-dirt">Smart Dirt</option>
+                          <option value="smart-rust">Smart Rust</option>
+                          <option value="linear-field">Linear Field</option>
+                          <option value="radial-field">Radial Field</option>
+                          <optgroup label="Requires mesh / UV / ID data">
+                            <option disabled value="topology">Topology / Backface</option>
+                            <option disabled value="polygon-fill">Polygon / UV Island Fill</option>
+                            <option disabled value="color-id">Color ID Selection</option>
+                            <option disabled value="face-set">PolyGroup / Face Set</option>
+                          </optgroup>
+                        </select>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
                         <label className="flex items-center gap-1.5 text-[11px] text-[#C8CDD6] cursor-pointer">
                           <input
                             type="checkbox"
@@ -1802,6 +1832,181 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         {renderMaskField('Feather', 'feather', 'maskFeather', 0, 120, 0.1)}
                         {renderMaskField('Opacity', 'opacity', 'maskOpacity', 0, 100, 1)}
                       </div>
+
+                      {mask.shape === 'brush' && (
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Brush Size · {Math.round(mask.strokeWidth ?? 24)} px
+                          <input
+                            aria-label="Mask Brush Size"
+                            type="range"
+                            min={1}
+                            max={240}
+                            step={1}
+                            value={mask.strokeWidth ?? 24}
+                            onChange={(e) => patchMask({ strokeWidth: Number(e.target.value) })}
+                            className="w-full studio-slider"
+                          />
+                        </label>
+                      )}
+
+                      <div className="rounded border border-[#39475B] bg-[#151D2A] p-2 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-semibold text-[#BFD8F8]">Resolution-independent Vector Graph</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (mask.vectorGraph) patchMask({ vectorGraph: undefined });
+                              else patchMask({
+                                shape: 'rect', x: 0, y: 0, width: 100, height: 100,
+                                vectorGraph: createVectorMaskGraph(),
+                              });
+                            }}
+                            className="rounded border border-[#466B92] px-2 py-1 text-[9px] text-[#C7E0FF]"
+                          >
+                            {mask.vectorGraph ? 'Remove Graph' : 'Enable Vector'}
+                          </button>
+                        </div>
+                        {mask.vectorGraph && (() => {
+                          const graph = mask.vectorGraph;
+                          const active = graph.nodes.find((node) => node.id === graph.selectedNodeId) ?? graph.nodes[0];
+                          if (!active) return null;
+                          const updateNode = (patch: Partial<typeof active>) =>
+                            patchMask({ vectorGraph: { ...graph, nodes: graph.nodes.map((node) => node.id === active.id ? { ...node, ...patch } : node) } });
+                          const addNode = () => {
+                            const nextId = 'vector-node-' + Date.now().toString(36);
+                            const next = { ...active, id: nextId, name: active.name + ' Copy', operation: 'union' as const };
+                            patchMask({ vectorGraph: { ...graph, nodes: [...graph.nodes, next], selectedNodeId: nextId } });
+                          };
+                          const removeNode = () => {
+                            const nodes = graph.nodes.filter((node) => node.id !== active.id);
+                            patchMask({ vectorGraph: { ...graph, nodes, selectedNodeId: nodes[0]?.id } });
+                          };
+                          return (
+                            <div className="space-y-2">
+                              <div className="flex gap-1">
+                                <select aria-label="Active vector mask node" value={active.id} onChange={(event) => patchMask({ vectorGraph: { ...graph, selectedNodeId: event.target.value } })} className="min-w-0 flex-1 rounded border border-[#303B4C] bg-[#101722] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
+                                  {graph.nodes.map((node, index) => <option key={node.id} value={node.id}>{index + 1}. {node.name}</option>)}
+                                </select>
+                                <button type="button" onClick={addNode} className="rounded border border-[#466B92] px-2 py-1 text-[9px] text-[#C7E0FF]">+ Node</button>
+                                <button type="button" onClick={removeNode} disabled={graph.nodes.length <= 1} className="rounded border border-[#704550] px-2 py-1 text-[9px] text-[#F0C4CE] disabled:opacity-40">Delete</button>
+                              </div>
+                              <div className="grid grid-cols-2 gap-2">
+                              <label className="col-span-2 flex items-center gap-2 text-[9px] text-[#BFD8F8]">
+                                <input type="checkbox" checked={active.enabled} onChange={(event) => updateNode({ enabled: event.target.checked })} />
+                                Enable selected vector node
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Vector Shape
+                                <select value={active.primitive} onChange={(event) => {
+                                  const primitive = event.target.value as typeof active.primitive;
+                                  const [cx, cy] = active.center;
+                                  const [hx, hy] = [Math.abs(active.size[0]) / 2, Math.abs(active.size[1]) / 2];
+                                  const points = primitive === 'polygon'
+                                    ? [[cx-hx,cy-hy],[cx+hx,cy-hy],[cx+hx,cy+hy],[cx-hx,cy+hy]] as Array<[number,number]>
+                                    : primitive === 'stroke'
+                                      ? [[cx-hx,cy],[cx+hx,cy]] as Array<[number,number]>
+                                      : active.points;
+                                  updateNode({ primitive, points });
+                                }} className="mt-1 w-full rounded border border-[#303B4C] bg-[#101722] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
+                                  <option value="rectangle">Rectangle</option><option value="rounded-rectangle">Rounded Rectangle</option><option value="ellipse">Ellipse</option><option value="polygon">Polygon Path</option><option value="stroke">Vector Stroke</option><option value="linear">Linear Field</option><option value="radial">Radial Field</option><option value="noise">Vector Noise</option>
+                                </select>
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Combine
+                                <select value={active.operation} onChange={(event) => updateNode({ operation: event.target.value as typeof active.operation })} className="mt-1 w-full rounded border border-[#303B4C] bg-[#101722] px-2 py-1.5 text-[10px] text-[#E6E8EC]">
+                                  <option value="replace">Replace</option><option value="union">Union</option><option value="subtract">Subtract</option><option value="intersect">Intersect</option><option value="add">Add</option><option value="multiply">Multiply</option>
+                                </select>
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Feather · {active.feather.toFixed(3)}
+                                <input type="range" min="0" max="0.15" step="0.001" value={active.feather} onChange={(event) => updateNode({ feather: Number(event.target.value) })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Rotation · {Math.round(active.rotation)}°
+                                <input type="range" min="-180" max="180" step="1" value={active.rotation} onChange={(event) => updateNode({ rotation: Number(event.target.value) })} className="w-full studio-slider" />
+                              </label>
+                              {active.primitive === 'noise' && (
+                                <label className="block text-[9px] text-[#9BA1AD]">Noise Scale · {(active.noiseScale ?? 8).toFixed(1)}
+                                  <input type="range" min="0.1" max="64" step="0.1" value={active.noiseScale ?? 8} onChange={(event) => updateNode({ noiseScale: Number(event.target.value) })} className="w-full studio-slider" />
+                                </label>
+                              )}
+                              <label className="block text-[9px] text-[#9BA1AD]">Strength · {Math.round(active.strength * 100)}%
+                                <input type="range" min="0" max="1" step="0.01" value={active.strength} onChange={(event) => updateNode({ strength: Number(event.target.value) })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Center X · {active.center[0].toFixed(2)}
+                                <input type="range" min="0" max="1" step="0.01" value={active.center[0]} onChange={(event) => updateNode({ center: [Number(event.target.value), active.center[1]] })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Center Y · {active.center[1].toFixed(2)}
+                                <input type="range" min="0" max="1" step="0.01" value={active.center[1]} onChange={(event) => updateNode({ center: [active.center[0], Number(event.target.value)] })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Width · {active.size[0].toFixed(2)}
+                                <input type="range" min="0.01" max="1.5" step="0.01" value={active.size[0]} onChange={(event) => updateNode({ size: [Number(event.target.value), active.size[1]] })} className="w-full studio-slider" />
+                              </label>
+                              <label className="block text-[9px] text-[#9BA1AD]">Height · {active.size[1].toFixed(2)}
+                                <input type="range" min="0.01" max="1.5" step="0.01" value={active.size[1]} onChange={(event) => updateNode({ size: [active.size[0], Number(event.target.value)] })} className="w-full studio-slider" />
+                              </label>
+                              </div>
+                              {(active.primitive === 'polygon' || active.primitive === 'stroke') && (active.points ?? []).map((point, pointIndex) => (
+                                <div key={pointIndex} className="grid grid-cols-[28px_1fr_1fr] items-center gap-2">
+                                  <span className="text-[9px] text-[#A7B8CE]">P{pointIndex + 1}</span>
+                                  <label className="text-[9px] text-[#9BA1AD]">X {point[0].toFixed(2)}
+                                    <input type="range" min="0" max="1" step="0.005" value={point[0]} onChange={(event) => updateNode({ points: (active.points ?? []).map((item, index) => index === pointIndex ? [Number(event.target.value), item[1]] as [number,number] : item) })} className="w-full studio-slider" />
+                                  </label>
+                                  <label className="text-[9px] text-[#9BA1AD]">Y {point[1].toFixed(2)}
+                                    <input type="range" min="0" max="1" step="0.005" value={point[1]} onChange={(event) => updateNode({ points: (active.points ?? []).map((item, index) => index === pointIndex ? [item[0], Number(event.target.value)] as [number,number] : item) })} className="w-full studio-slider" />
+                                  </label>
+                                </div>
+                              ))}
+                              {(active.primitive === 'polygon' || active.primitive === 'stroke') && (
+                                <div className="flex gap-1">
+                                  <button type="button" onClick={() => updateNode({ points: [...(active.points ?? []), active.center] })} className="rounded border border-[#466B92] px-2 py-1 text-[9px] text-[#C7E0FF]">Add Point</button>
+                                  <button type="button" disabled={(active.points?.length ?? 0) <= (active.primitive === 'polygon' ? 3 : 2)} onClick={() => updateNode({ points: (active.points ?? []).slice(0, -1) })} className="rounded border border-[#704550] px-2 py-1 text-[9px] text-[#F0C4CE] disabled:opacity-40">Remove Point</button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                        <p className="text-[9px] leading-relaxed text-[#8293AA]">Vector primitives and field nodes stay resolution-independent; the compositor samples them at the final frame size. Image-derived cavity, alpha and color analysis remain source-image operations.</p>
+                      </div>
+
+                      {mask.generator && mask.generator !== 'none' && (
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Generator Strength · {Math.round(mask.generatorAmount ?? 65)}%
+                          <input
+                            aria-label="Procedural Mask Strength"
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={mask.generatorAmount ?? 65}
+                            onChange={(e) => patchMask({ generatorAmount: Number(e.target.value) })}
+                            className="w-full studio-slider"
+                          />
+                        </label>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button type="button" onClick={() => patchMask({ smooth: Math.min(40, (mask.smooth ?? 0) + 2) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Blur / Smooth</button>
+                        <button type="button" onClick={() => patchMask({ sharpen: Math.min(100, (mask.sharpen ?? 0) + 20) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Sharpen Edge</button>
+                        <button type="button" onClick={() => patchMask({ grow: Math.min(12, (mask.grow ?? 0) + 1) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Grow Mask</button>
+                        <button type="button" onClick={() => patchMask({ grow: Math.max(-12, (mask.grow ?? 0) - 1) })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Shrink Mask</button>
+                        <button type="button" onClick={() => patchMask({ inverted: !mask.inverted })} className="rounded border border-[#303744] bg-[#1A1D23] px-2 py-1.5 text-[10px] text-[#D5DAE3] hover:border-[#64748B]">Invert Mask</button>
+                        <button type="button" onClick={() => patchMask({ enabled: false, points: undefined, generator: 'none', vectorGraph: undefined, grow: 0, sharpen: 0, smooth: 0, inverted: false })} className="rounded border border-[#7F3B42]/60 bg-[#301C20] px-2 py-1.5 text-[10px] text-[#F2B8BE] hover:bg-[#482329]">Clear Mask</button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Grow / Shrink · {mask.grow ?? 0}px
+                          <input aria-label="Mask Grow or Shrink" type="range" min={-12} max={12} step={1} value={mask.grow ?? 0} onChange={(e) => patchMask({ grow: Number(e.target.value) })} className="w-full studio-slider" />
+                        </label>
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Edge Sharpen · {mask.sharpen ?? 0}%
+                          <input aria-label="Mask Edge Sharpen" type="range" min={0} max={100} step={1} value={mask.sharpen ?? 0} onChange={(e) => patchMask({ sharpen: Number(e.target.value) })} className="w-full studio-slider" />
+                        </label>
+                        <label className="block text-[10px] text-[#9BA1AD]">
+                          Smooth · {mask.smooth ?? 0}px
+                          <input aria-label="Mask Smooth" type="range" min={0} max={40} step={1} value={mask.smooth ?? 0} onChange={(e) => patchMask({ smooth: Number(e.target.value) })} className="w-full studio-slider" />
+                        </label>
+                      </div>
+                      <p className="text-[9px] leading-relaxed text-[#788395]">
+                        Mesh PolyGroup / Face Set, topology, backface, UV bitmap, polygon-fill and Color-ID tools are available in Scene 3D Studio. Color-ID needs baked vertex colors; 2D image generators are raster approximations, not geometry-aware sculpt masks.
+                      </p>
                     </div>
                   )}
                 </>

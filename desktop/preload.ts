@@ -1,6 +1,52 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 type RenderStream = 'video' | 'audio';
+type Cinema4DSceneImportResult = {
+  format: 'kinetix-cinema4d-scene';
+  version: 1;
+  sourceFile: string;
+  documentName: string;
+  host: string;
+  hostVersion: number;
+  fps: number;
+  startFrame: number;
+  endFrame: number;
+  objectCount: number;
+  meshCount: number;
+  vertexCount: number;
+  pluginRuntime: string;
+  loadedPlugins: Array<{ id: number; name: string }>;
+  renderSettings: { width?: number; height?: number; fps?: number; format?: number; rendererId?: number; antiAliasing?: number };
+  animationTracks: Array<{
+    sourceId: string; name: string;
+    samples: Array<{ frame: number; time: number; matrix: number[] }>;
+  }>;
+  sceneObjects: Array<{
+    sourceId: string; parentId?: string;
+    name: string; kind: 'group' | 'light' | 'camera'; matrix: number[];
+    color?: [number, number, number]; intensity?: number; fov?: number; sourceType?: string;
+    lightType?: 'point' | 'directional' | 'spot'; coneAngle?: number;
+    sensorWidth?: number; focalLength?: number; nearClip?: number; farClip?: number;
+  }>;
+  meshes: Array<{
+    name: string; sourceId?: string; positions: number[]; uvs?: number[]; indices: number[];
+    material?: {
+      name: string; color: [number, number, number]; roughness?: number; metalness?: number;
+      emissive?: [number, number, number]; emissiveIntensity?: number; opacity?: number;
+      transparent?: boolean; reflectanceColor?: [number, number, number]; reflectanceIntensity?: number;
+      channelStates?: Record<string, boolean>; nodeBased?: boolean;
+      shaderInventory?: Array<{ name: string; type: number }>;
+    };
+    sourceType?: string; sourceMatrix?: number[];
+  }>;
+  fieldBakes: Array<{
+    format: string; version: number; source: string; objectName: string; fieldListName: string;
+    dimensions: [number, number, number];
+    bounds: { min: [number, number, number]; max: [number, number, number] };
+    values: number[];
+  }>;
+  warnings: string[];
+};
 type AlembicImportResult = {
   fileName: string;
   info: { appName: string; objectCount: number; hasAnimation: boolean; fps: number; startTime: number; endTime: number };
@@ -18,6 +64,40 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
   importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
+  importCinema4DScene: (): Promise<Cinema4DSceneImportResult | null> => ipcRenderer.invoke('kinetix:import-cinema4d-scene'),
+  testCinema4DRuntime: (): Promise<{
+    hostVersion: number; pluginCount: number; testPolygonCount: number; pluginNames: string[];
+  } | null> => ipcRenderer.invoke('kinetix:test-cinema4d-runtime'),
+
+  renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
+    width?: number; height?: number; samples?: number; fps?: number;
+    frameStart?: number; frameEnd?: number;
+  }): Promise<{
+    renderId: string; fileName: string; sequenceDirectory: string; size: number;
+    renderDevice: string; blenderVersion: string; colourPipeline: string; manifestPath: string;
+    frameStart: number; frameEnd: number; totalFrames: number; renderedFrames: number; skippedFrames: number;
+    previewAsset: { id: string; name: string; kind: 'video'; src: string; duration: number; width: number; height: number } | null;
+    previewWarning: string | null;
+  } | null> => ipcRenderer.invoke('kinetix:render-cycles-scene', { glb, ...(settings ?? {}) }),
+  cancelCyclesRender: (renderId: string): Promise<boolean> =>
+    ipcRenderer.invoke('kinetix:cancel-cycles-render', renderId),
+  onCyclesRenderProgress: (handler: (progress: {
+    renderId: string; stage: string; message?: string; frame?: number; frameStart?: number;
+    frameEnd?: number; totalFrames?: number; completedFrames?: number; percent?: number;
+    renderDevice?: string; outputDirectory?: string;
+  }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: {
+      renderId: string; stage: string; message?: string; frame?: number; frameStart?: number;
+      frameEnd?: number; totalFrames?: number; completedFrames?: number; percent?: number;
+      renderDevice?: string; outputDirectory?: string;
+    }) => handler(progress);
+    ipcRenderer.on('kinetix:cycles-render-progress', listener);
+    return () => ipcRenderer.removeListener('kinetix:cycles-render-progress', listener);
+  },
+  exportOpenVdbCache: (cache: Uint8Array | ArrayBuffer): Promise<{ fileName: string; size: number } | null> =>
+    ipcRenderer.invoke('kinetix:export-openvdb-cache', cache),
+  importOpenVdbCache: (): Promise<{ fileName: string; cache: ArrayBuffer } | null> =>
+    ipcRenderer.invoke('kinetix:import-openvdb-cache'),
   renderOpenFxFrame: (args: {
     identifier: string;
     width: number;

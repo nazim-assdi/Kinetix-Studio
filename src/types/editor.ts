@@ -228,9 +228,51 @@ export interface EffectItem {
   pluginEffectId?: string;
 }
 
+export type LayerMaskShape = 'rect' | 'rounded-rect' | 'ellipse' | 'pen' | 'brush' | 'lasso' | 'curve' | 'line';
+
+export type LayerMaskGenerator =
+  | 'none'
+  | 'cavity'
+  | 'curvature'
+  | 'ao'
+  | 'normal'
+  | 'noise'
+  | 'alpha'
+  | 'smart-dirt'
+  | 'smart-rust'
+  | 'linear-field'
+  | 'radial-field';
+
+export type VectorMaskPrimitive = 'rectangle' | 'rounded-rectangle' | 'ellipse' | 'polygon' | 'stroke' | 'linear' | 'radial' | 'noise';
+export type VectorMaskOperation = 'replace' | 'union' | 'subtract' | 'intersect' | 'add' | 'multiply';
+
+export interface VectorMaskNode {
+  id: string;
+  name: string;
+  enabled: boolean;
+  primitive: VectorMaskPrimitive;
+  operation: VectorMaskOperation;
+  center: [number, number];
+  size: [number, number];
+  rotation: number;
+  feather: number;
+  strength: number;
+  strokeWidth?: number;
+  points?: Array<[number, number]>;
+  noiseScale?: number;
+  noiseSeed?: number;
+}
+
+export interface VectorMaskGraph {
+  nodes: VectorMaskNode[];
+  defaultValue: number;
+  inverted: boolean;
+  selectedNodeId?: string;
+}
+
 export interface LayerMask {
   enabled: boolean;
-  shape: 'rect' | 'rounded-rect' | 'ellipse';
+  shape: LayerMaskShape;
   x: number;
   y: number;
   width: number;
@@ -238,6 +280,24 @@ export interface LayerMask {
   feather: number;
   inverted: boolean;
   opacity: number;
+  /** Legacy single path, in normalized composition-percent coordinates relative to the mask centre. */
+  points?: Array<{ x: number; y: number }>;
+  /** Multiple additive pen/brush/selection strokes, relative to the mask centre. */
+  paths?: Array<Array<{ x: number; y: number }>>;
+  /** Brush stroke width in composition pixels. */
+  strokeWidth?: number;
+  /** Optional resolution-independent vector field graph, sampled only at final composition resolution. */
+  vectorGraph?: VectorMaskGraph;
+  /** Image-derived/procedural mask source. */
+  generator?: LayerMaskGenerator;
+  /** Generator influence, 0..100. */
+  generatorAmount?: number;
+  /** Alpha morphology radius in pixels: positive expands, negative contracts. */
+  grow?: number;
+  /** Alpha contrast around the 50% edge, 0..100. */
+  sharpen?: number;
+  /** Additional edge smoothing blur in pixels, 0..40. */
+  smooth?: number;
 }
 
 export interface ColorWheelChannel {

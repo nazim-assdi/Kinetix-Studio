@@ -27,7 +27,31 @@ import {
   type SculptMaskGenerator,
   type SculptMaskOperation,
 } from '../engine/sculptMasks3d';
+import {
+  applyFieldStackToParticles,
+  applyFieldStackToVertexBuffer,
+  applyFieldStackToVolume,
+  createDefaultFieldStack,
+  createFieldLayer,
+  createParticleSimulation,
+  createVolumeMaskGrid,
+  parseFieldStackPreset,
+  stepParticleSimulation,
+  stepVolumeSimulation,
+  type FieldLayer,
+  type FieldShape,
+  type FieldStack,
+  type ParticleSimulationState,
+} from '../engine/fieldStack';
+import { createPyroVolumeGrid, stepPyroVolumeSimulation, type PyroVolumeGrid } from '../engine/volumePyro';
+import { SparsePyroVolumeGrid, stepSparsePyroVolumeSimulation, copyDenseMaskToSparseGrid } from '../engine/volumeSparseGrid';
+import { createFlipParticleState, stepMacApicParticleSimulation, type FlipParticleState } from '../engine/volumeFlip';
+import { VolumeGpuCompute, isVolumeGpuComputeAvailable, runVolumeGpuHardwareSelfTest, type VolumeGpuOptions } from '../engine/volumeGpuCompute';
+import { createVolumeRaymarchVisual, updateVolumeRaymarchVisual, createSparseVolumeRaymarchVisual, updateSparseVolumeRaymarchVisual, disposeVolumeRaymarchVisual, setVolumeRaymarchShading, DEFAULT_VOLUME_SHADING, type VolumeRaymarchVisual, type VolumeShadingOptions } from '../engine/volumeRaymarch';
+import { applyCinema4DBakeToVertices, applyCinema4DBakeToVolume, parseCinema4DFieldBake } from '../engine/fieldBake';
+import { encodeSparsePyroCache, decodeSparsePyroCache } from '../engine/volumeCache';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
+import type { ProjectAsset } from '../types/editor';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
 import {
@@ -38,7 +62,7 @@ import {
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
-type SculptMaskTool = 'brush' | 'blur' | 'smudge' | 'rectangle' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
+type SculptMaskTool = 'brush' | 'blur' | 'smudge' | 'rectangle' | 'pen' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
 type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model';
 type TransformKey = {
   time: number;
@@ -70,6 +94,109 @@ type InspectorSnapshot = {
   cameraFar: number;
 };
 type MeshGeometryParams = { width: number; height: number; depth: number; radius: number; segments: number };
+type ParticleSystemVisual = {
+  group: THREE.Group;
+  points: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
+  state: ParticleSimulationState;
+};
+type VolumeSystemVisual = {
+  group: THREE.Group;
+  raymarch: VolumeRaymarchVisual;
+  grid: PyroVolumeGrid;
+  sparseGrid: SparsePyroVolumeGrid | null;
+  gpu: VolumeGpuCompute | null;
+  gpuBusy: boolean;
+  gpuFailed: boolean;
+  solver: 'eulerian' | 'flip';
+  flip: FlipParticleState | null;
+};
+
+function updateParticleSystemVisual(system: ParticleSystemVisual): void {
+  const geometry = system.points.geometry;
+  const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const colors = geometry.getAttribute('color') as THREE.BufferAttribute;
+  for (let index = 0; index < system.state.mask.length; index++) {
+    const amount = THREE.MathUtils.clamp(system.state.mask[index], 0, 1);
+    const offset = index * 3;
+    colors.array[offset] = 0.18 + amount * 0.82;
+    colors.array[offset + 1] = 0.5 - amount * 0.39;
+    colors.array[offset + 2] = 0.92 - amount * 0.8;
+  }
+  positions.needsUpdate = true;
+  colors.needsUpdate = true;
+  geometry.computeBoundingSphere();
+}
+
+function updateVolumeSystemVisual(system: VolumeSystemVisual): void {
+  if (system.sparseGrid) updateSparseVolumeRaymarchVisual(system.raymarch, system.sparseGrid);
+  else if (!system.gpu) updateVolumeRaymarchVisual(system.raymarch, system.grid);
+}
+
+
+function createSparsePyroProxy(sparse: SparsePyroVolumeGrid): PyroVolumeGrid {
+  const [nx, ny, nz] = sparse.dimensions;
+  const count = nx * ny * nz;
+  const proxy = {
+    dimensions: [...sparse.dimensions] as [number, number, number],
+    origin: [...sparse.origin] as [number, number, number],
+    voxelSize: [...sparse.voxelSize] as [number, number, number],
+    density: new Float32Array(count),
+    // Scalar/velocity fields are kept only in brick storage while sparse CPU mode is active.
+    temperature: new Float32Array(0),
+    fuel: new Float32Array(0),
+    flame: new Float32Array(0),
+    velocityX: new Float32Array(0),
+    velocityY: new Float32Array(0),
+    velocityZ: new Float32Array(0),
+    pressure: new Float32Array(0),
+    divergence: new Float32Array(0),
+    active: new Uint8Array(0),
+    mask: new Float32Array(count),
+    elapsed: sparse.elapsed,
+  } as PyroVolumeGrid;
+  syncSparsePyroProxy(sparse, proxy);
+  return proxy;
+}
+
+function syncSparsePyroProxy(sparse: SparsePyroVolumeGrid, proxy: PyroVolumeGrid): void {
+  const [nx, ny, nz] = sparse.dimensions;
+  if (proxy.density.length !== nx * ny * nz || proxy.mask.length !== nx * ny * nz) {
+    throw new Error('Sparse Pyro metadata proxy dimensions do not match the active brick grid.');
+  }
+  proxy.density.fill(0);
+  proxy.mask.fill(0);
+  sparse.forEachActiveVoxel((x, y, z, values) => {
+    const index = (z * ny + y) * nx + x;
+    proxy.density[index] = values.density;
+    proxy.mask[index] = values.mask;
+  });
+  proxy.elapsed = sparse.elapsed;
+}
+
+function activateSparseCpuVolume(system: VolumeSystemVisual, shading: VolumeShadingOptions): void {
+  if (system.sparseGrid) return;
+  const extent = Math.max(
+    (system.grid.dimensions[0] - 1) * system.grid.voxelSize[0],
+    (system.grid.dimensions[1] - 1) * system.grid.voxelSize[1],
+    (system.grid.dimensions[2] - 1) * system.grid.voxelSize[2],
+    0.1
+  );
+  const sparse = SparsePyroVolumeGrid.fromDense(system.grid, { brickSize: 8, activationThreshold: 1e-5 });
+  const proxy = createSparsePyroProxy(sparse);
+  const raymarch = createSparseVolumeRaymarchVisual(sparse, extent);
+  setVolumeRaymarchShading(raymarch, shading);
+  system.group.remove(system.raymarch.mesh);
+  disposeVolumeRaymarchVisual(system.raymarch);
+  system.raymarch = raymarch;
+  system.sparseGrid = sparse;
+  system.grid = proxy;
+  system.group.add(raymarch.mesh);
+  system.gpu?.dispose();
+  system.gpu = null;
+  system.gpuBusy = false;
+  system.gpuFailed = false;
+}
+
 
 const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1.5, radius: 0.72, segments: 48 };
 const KIND_LABELS: Record<SceneKind, string> = {
@@ -341,9 +468,10 @@ function downloadBlob(blob: Blob, filename: string): void {
 interface Scene3DStudioProps {
   isOpen: boolean;
   onClose: () => void;
+  onCyclesPreviewAdded?: (asset: ProjectAsset) => void;
 }
 
-export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose }) => {
+export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, onCyclesPreviewAdded }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const helperSceneRef = useRef<THREE.Scene | null>(null);
@@ -374,12 +502,35 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [curveEditorOpen, setCurveEditorOpen] = useState(false);
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [cinema4DImportBusy, setCinema4DImportBusy] = useState(false);
+  const [volumeCacheBusy, setVolumeCacheBusy] = useState(false);
+  const fieldStackInputRef = useRef<HTMLInputElement>(null);
+  const cinema4dBakeInputRef = useRef<HTMLInputElement>(null);
+  const volumeCacheInputRef = useRef<HTMLInputElement>(null);
   const fontRef = useRef<Font | null>(null);
+  const particleVisualsRef = useRef<ParticleSystemVisual[]>([]);
+  const volumeVisualsRef = useRef<VolumeSystemVisual[]>([]);
+  const cinema4DAnimationsRef = useRef<Array<{ root: THREE.Group; mixer: THREE.AnimationMixer }>>([]);
+  const webGpuQaVisualRef = useRef<Array<{ group: THREE.Group; raymarch: VolumeRaymarchVisual }>>([]);
+  const runtimeQaReportRef = useRef<Record<string, unknown>>({
+    schema: 'kinetix-runtime-qa', version: 1, createdAt: new Date().toISOString(),
+  });
+  const simulationRunningRef = useRef(false);
+  const fieldStackRef = useRef<FieldStack>(createDefaultFieldStack());
+  const simulationMaskInfluenceRef = useRef(0.85);
   const [entries, setEntries] = useState<SceneEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Ready');
+  const [cyclesBusy, setCyclesBusy] = useState(false);
+  const [cyclesResolution, setCyclesResolution] = useState<'1080p' | '1440p' | '2160p'>('1080p');
+  const [cyclesSamples, setCyclesSamples] = useState<512 | 1024>(512);
+  const [cyclesFps, setCyclesFps] = useState<24 | 30 | 60>(24);
+  const [cyclesProgress, setCyclesProgress] = useState<{
+    renderId?: string; stage: string; percent?: number; frame?: number;
+    totalFrames?: number; completedFrames?: number; outputDirectory?: string;
+  } | null>(null);
   const [toolMode, setToolMode] = useState<'select' | 'translate' | 'rotate' | 'scale'>('select');
   const [spaceMode, setSpaceMode] = useState<'local' | 'world'>('local');
   const [showGrid, setShowGrid] = useState(true);
@@ -392,6 +543,29 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [background, setBackground] = useState('#101722');
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showProceduralGraph, setShowProceduralGraph] = useState(false);
+  const [showFieldStack, setShowFieldStack] = useState(false);
+  const [fieldTarget, setFieldTarget] = useState<'mesh' | 'particles' | 'volume'>('mesh');
+  const [fieldStack, setFieldStack] = useState<FieldStack>(createDefaultFieldStack);
+  const [activeFieldId, setActiveFieldId] = useState('field-sphere');
+  const [simulationRunning, setSimulationRunning] = useState(false);
+  const [simulationMaskInfluence, setSimulationMaskInfluence] = useState(0.85);
+  const [pyroOptions, setPyroOptions] = useState<VolumeGpuOptions>({
+    buoyancy: 2.2, weight: 0.35, cooling: 0.42, dissipation: 0.12,
+    burnRate: 2.8, ignitionTemperature: 0.28, heatYield: 1.6, sootYield: 0.32,
+    velocityDamping: 0.992, vorticity: 0.32, maskInfluence: 0.82,
+    pressureIterations: 8, sourceRate: 0.45,
+  });
+  const pyroOptionsRef = useRef<VolumeGpuOptions>(pyroOptions);
+  const [pyroShading, setPyroShading] = useState<VolumeShadingOptions>(DEFAULT_VOLUME_SHADING);
+  const pyroShadingRef = useRef<VolumeShadingOptions>(DEFAULT_VOLUME_SHADING);
+  const [webGpuQaBusy, setWebGpuQaBusy] = useState(false);
+  const [cinema4DQaBusy, setCinema4DQaBusy] = useState(false);
+  const [pyroSolver, setPyroSolver] = useState<'eulerian' | 'flip'>('eulerian');
+  const pyroSolverRef = useRef<'eulerian' | 'flip'>('eulerian');
+  const [flipRatio, setFlipRatioState] = useState(0.92);
+  const flipRatioRef = useRef(0.92);
+  const [flipParticleCapacity, setFlipParticleCapacity] = useState(2048);
+  const flipParticleCapacityRef = useRef(2048);
   const [sculptMode, setSculptMode] = useState(false);
   const [sculptBrushMode, setSculptBrushMode] = useState<SculptBrushMode>('inflate');
   const [sculptRadius, setSculptRadius] = useState(0.35);
@@ -411,6 +585,278 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const maskShapePointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const maskImageInputRef = useRef<HTMLInputElement>(null);
   const [sculptLevelInfo, setSculptLevelInfo] = useState({ current: 0, count: 1 });
+
+  const runWebGpuHardwareQa = async () => {
+    if (webGpuQaBusy) return;
+    setWebGpuQaBusy(true);
+    setError('');
+    setStatus('Testing hardware WebGPU, sparse CPU Pyro, MAC/APIC and live viewport rendering…');
+    const startedAt = performance.now();
+    let gpuReport: Awaited<ReturnType<typeof runVolumeGpuHardwareSelfTest>> | null = null;
+    let gpuError = '';
+    try {
+      try {
+        gpuReport = await runVolumeGpuHardwareSelfTest();
+      } catch (cause) {
+        gpuError = cause instanceof Error ? cause.message : String(cause);
+      }
+      const scene = sceneRef.current;
+      if (!scene) throw new Error('The 3D viewport is not active; open Scene 3D Studio and retry.');
+      for (const preview of webGpuQaVisualRef.current) {
+        scene.remove(preview.group);
+        disposeVolumeRaymarchVisual(preview.raymarch);
+      }
+      webGpuQaVisualRef.current = [];
+
+      const previews: Array<{ group: THREE.Group; raymarch: VolumeRaymarchVisual }> = [];
+      const addPreview = (name: string, diagnostic: string, raymarch: VolumeRaymarchVisual, x: number) => {
+        setVolumeRaymarchShading(raymarch, pyroShadingRef.current);
+        const group = new THREE.Group();
+        markObject(group, 'group', name);
+        group.userData.kinetixDiagnostic = diagnostic;
+        group.add(raymarch.mesh);
+        group.position.set(x, 0.55, 0);
+        group.scale.setScalar(0.58);
+        scene.add(group);
+        previews.push({ group, raymarch });
+      };
+
+      if (gpuReport) {
+        const raymarch = createVolumeRaymarchVisual(gpuReport.volume, 2.4);
+        raymarch.data.set(gpuReport.rgba);
+        raymarch.texture.needsUpdate = true;
+        addPreview('QA · WebGPU Compute', 'Actual WebGPU dispatch → CPU readback → WebGL volume viewport', raymarch, -1.9);
+      }
+
+      // Run the exact sparse CPU solver and upload its brick atlas to the live raymarch shader.
+      const sparseSeed = gpuReport?.volume ?? createPyroVolumeGrid([16, 24, 16], 2.4);
+      const sparse = SparsePyroVolumeGrid.fromDense(sparseSeed, { brickSize: 8, activationThreshold: 1e-5 });
+      const sparseStarted = performance.now();
+      for (let frame = 0; frame < 3; frame++) {
+        stepSparsePyroVolumeSimulation(sparse, 1 / 60, {
+          ...pyroOptionsRef.current,
+          pressureIterations: 6,
+          maskInfluence: simulationMaskInfluenceRef.current,
+        });
+      }
+      const sparseElapsedMs = Math.max(0, performance.now() - sparseStarted);
+      const sparseStats = sparse.getStats();
+      if (sparseStats.brickCount < 1 || sparseStats.activeVoxels < 1) {
+        throw new Error('Sparse CPU Pyro QA did not activate any voxels or allocate a brick.');
+      }
+      const sparseVisual = createSparseVolumeRaymarchVisual(sparse, 2.4);
+      addPreview('QA · Sparse CPU Pyro', 'Three live sparse-brick CPU solver steps rendered through the sparse atlas/page table', sparseVisual, 0);
+
+      // Run the actual CPU staggered MAC/APIC solver and render its deposited scalar channels.
+      const apicGrid = createPyroVolumeGrid([16, 24, 16], 2.4);
+      const apicState = createFlipParticleState(apicGrid, 512, flipRatioRef.current);
+      const apicStarted = performance.now();
+      for (let frame = 0; frame < 3; frame++) {
+        stepMacApicParticleSimulation(apicState, apicGrid, 1 / 60, {
+          ...pyroOptionsRef.current,
+          pressureIterations: 8,
+          maskInfluence: simulationMaskInfluenceRef.current,
+        });
+      }
+      const apicElapsedMs = Math.max(0, performance.now() - apicStarted);
+      const apicFinite = Array.from(apicState.positions).every(Number.isFinite) &&
+        Array.from(apicState.velocities).every(Number.isFinite) &&
+        Array.from(apicState.affine ?? []).every(Number.isFinite) &&
+        Array.from(apicState.macVelocityX ?? []).every(Number.isFinite) &&
+        Array.from(apicState.macVelocityY ?? []).every(Number.isFinite) &&
+        Array.from(apicState.macVelocityZ ?? []).every(Number.isFinite) &&
+        Array.from(apicGrid.density).every(Number.isFinite) &&
+        apicGrid.density.some((value) => value > 0);
+      if (!apicFinite) throw new Error('MAC/APIC CPU QA returned an invalid or empty simulation state.');
+      const apicVisual = createVolumeRaymarchVisual(apicGrid, 2.4);
+      addPreview('QA · MAC/APIC FLIP', 'Three CPU staggered-face MAC/APIC particle transfer, pressure projection and raymarch preview', apicVisual, 1.9);
+
+      webGpuQaVisualRef.current = previews;
+      refreshScene();
+      const reportObject = {
+        schema: 'kinetix-runtime-qa', version: 1,
+        generatedAt: new Date().toISOString(),
+        target: {
+          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+          platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
+          hardwareConcurrency: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency ?? null : null,
+          devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : null,
+          viewport: rendererRef.current ? {
+            width: rendererRef.current.domElement.width,
+            height: rendererRef.current.domElement.height,
+          } : null,
+        },
+        graphics: gpuReport ? {
+          status: 'passed', adapter: gpuReport.adapter, architecture: gpuReport.architecture,
+          features: gpuReport.features, limits: gpuReport.limits,
+          grid: gpuReport.grid, activeVoxels: gpuReport.activeVoxels,
+          outputBytes: gpuReport.outputBytes, elapsedMs: gpuReport.elapsedMs,
+        } : { status: 'failed-or-unavailable', error: gpuError },
+        sparseCpuPyro: {
+          status: 'passed', frames: 3, elapsedMs: sparseElapsedMs,
+          brickSize: sparse.brickSize, brickCount: sparseStats.brickCount,
+          activeVoxels: sparseStats.activeVoxels, allocatedBytes: sparseStats.allocatedBytes,
+          denseEquivalentBytes: sparseStats.denseBytes, occupancy: sparseStats.occupancy,
+          raymarch: '3D texture atlas + page table',
+        },
+        macApicCpu: {
+          status: 'passed', frames: 3, elapsedMs: apicElapsedMs,
+          particleCount: apicState.count, faceVelocityBytes:
+            (apicState.macVelocityX?.byteLength ?? 0) +
+            (apicState.macVelocityY?.byteLength ?? 0) +
+            (apicState.macVelocityZ?.byteLength ?? 0),
+          affineTransfer: Boolean(apicState.affine?.length),
+          pressureIterations: 8, finiteState: apicFinite,
+        },
+        viewport: { status: 'preview-created', previews: previews.map((item) => item.group.name), screenshot: 'Export with the QA Report button after visually inspecting these previews.' },
+        elapsedMs: Math.max(0, performance.now() - startedAt),
+      };
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: reportObject.generatedAt,
+        target: reportObject.target,
+        volumeQa: reportObject,
+      };
+      setError(gpuReport ? '' : 'WebGPU hardware test did not pass: ' + gpuError + ' Sparse CPU and MAC/APIC previews were still generated.');
+      setStatus(
+        (gpuReport ? 'WebGPU hardware passed · ' + gpuReport.adapter : 'WebGPU unavailable · CPU paths tested') +
+        ' · Sparse CPU passed (' + sparseStats.brickCount + ' bricks, ' + sparseStats.activeVoxels + ' voxels)' +
+        ' · MAC/APIC passed (' + apicState.count.toLocaleString() + ' particles)' +
+        ' · three previews are shown side-by-side. Inspect the viewport, then export the QA Report.'
+      );
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Hardware/render QA failed.';
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: new Date().toISOString(),
+        volumeQa: { status: 'failed', error: message },
+      };
+      setError(message);
+      setStatus('Hardware / render QA failed');
+    } finally {
+      setWebGpuQaBusy(false);
+    }
+  };
+
+  const runCinema4DRuntimeQa = async () => {
+    const runner = window.kinetixDesktop?.testCinema4DRuntime;
+    if (!runner) {
+      setError('Cinema 4D runtime QA is available in the Kinetix desktop build.');
+      return;
+    }
+    if (cinema4DQaBusy) return;
+    setCinema4DQaBusy(true);
+    setError('');
+    setStatus('Launching installed Cinema 4D c4dpy: evaluating a cube, generating UVW and running native material BakeTexture…');
+    try {
+      const report = await runner();
+      if (!report) {
+        setStatus('Cinema 4D runtime QA cancelled');
+        return;
+      }
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: new Date().toISOString(),
+        cinema4dRuntime: {
+          status: 'passed', hostVersion: report.hostVersion,
+          pluginCount: report.pluginCount, pluginNames: report.pluginNames,
+          testPolygonCount: report.testPolygonCount,
+          materialBake: report.materialBake,
+          warnings: report.warnings,
+        },
+      };
+      setStatus(
+        'Cinema 4D QA passed · host ' + report.hostVersion +
+        ' · ' + report.pluginCount + ' plug-ins discovered · ' +
+        report.testPolygonCount + ' test polygons · native material bake ' +
+        report.materialBake.resolution + '×' + report.materialBake.resolution +
+        ' (' + report.materialBake.bytes.toLocaleString() + ' bytes)'
+      );
+      setError(report.warnings.length ? report.warnings.slice(0, 3).join(' · ') : '');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Cinema 4D runtime/material bake QA failed.';
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: new Date().toISOString(),
+        cinema4dRuntime: { status: 'failed', error: message },
+      };
+      setError(message);
+      setStatus('Cinema 4D runtime / material bake QA failed');
+    } finally {
+      setCinema4DQaBusy(false);
+    }
+  };
+
+  const exportRuntimeQaReport = () => {
+    const canvas = rendererRef.current?.domElement;
+    const nav = typeof navigator !== 'undefined'
+      ? navigator as Navigator & { deviceMemory?: number }
+      : null;
+    let webglInfo: Record<string, unknown> | null = null;
+    const activeRenderer = rendererRef.current;
+    if (activeRenderer) {
+      const gl = activeRenderer.getContext();
+      const debugInfo = gl.getExtension('WEBGL_debug_renderer_info') as
+        { UNMASKED_VENDOR_WEBGL: number; UNMASKED_RENDERER_WEBGL: number } | null;
+      webglInfo = {
+        context: activeRenderer.capabilities.isWebGL2 ? 'WebGL2' : 'WebGL',
+        vendor: debugInfo ? String(gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL)) : null,
+        renderer: debugInfo ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)) : String(gl.getParameter(gl.RENDERER)),
+        maxTextureSize: activeRenderer.capabilities.maxTextureSize,
+        maxTextures: activeRenderer.capabilities.maxTextures,
+      };
+    }
+    const baseReport = {
+      ...runtimeQaReportRef.current,
+      exportedAt: new Date().toISOString(),
+      target: {
+        ...((runtimeQaReportRef.current.target as Record<string, unknown> | undefined) ?? {}),
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+        platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
+        hardwareConcurrency: nav?.hardwareConcurrency ?? null,
+        deviceMemoryGiB: nav?.deviceMemory ?? null,
+        devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : null,
+        webgl: webglInfo,
+      },
+      note: 'The screenshot is a visual inspection aid. Hardware/runtime pass statuses only appear after their corresponding local test buttons have completed.',
+    };
+    downloadBlob(new Blob([JSON.stringify(baseReport, null, 2)], { type: 'application/json;charset=utf-8' }), 'Kinetix-Runtime-QA-Report.json');
+    if (canvas) {
+      try {
+        const scene = sceneRef.current;
+        const camera = cameraRef.current;
+        const renderer = rendererRef.current;
+        if (scene && camera && renderer) renderer.render(scene, camera);
+        // Read synchronously while the just-rendered WebGL drawing buffer is still available.
+        const dataUrl = canvas.toDataURL('image/png');
+        const encoded = dataUrl.split(',')[1];
+        if (!encoded) throw new Error('The WebGL canvas returned an empty screenshot.');
+        const binary = window.atob(encoded);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+        const pngBuffer = new ArrayBuffer(bytes.byteLength);
+        new Uint8Array(pngBuffer).set(bytes);
+        downloadBlob(new Blob([pngBuffer], { type: 'image/png' }), 'Kinetix-Runtime-QA-Viewport.png');
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : 'Viewport screenshot could not be captured.';
+        setError('QA JSON was exported, but viewport PNG capture failed: ' + message);
+      }
+    }
+    setStatus('Exported Kinetix Runtime QA JSON and current 3D viewport screenshot');
+  };
+
+  const updatePyroOption = (key: keyof VolumeGpuOptions, value: number) => {
+    const next = { ...pyroOptionsRef.current, [key]: value };
+    pyroOptionsRef.current = next;
+    setPyroOptions(next);
+  };
+
+  const updatePyroShading = (patch: Partial<VolumeShadingOptions>) => {
+    const next = { ...pyroShadingRef.current, ...patch };
+    pyroShadingRef.current = next;
+    setPyroShading(next);
+    volumeVisualsRef.current.forEach((system) => setVolumeRaymarchShading(system.raymarch, next));
+  };
 
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
@@ -692,9 +1138,77 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       let alive = true;
       const tick = (now: number) => {
         if (!alive || !rendererRef.current || !sceneRef.current || !cameraRef.current) return;
+        const frameDelta = lastFrameRef.current ? Math.min(0.05, (now - lastFrameRef.current) / 1000) : 0;
+        particleVisualsRef.current = particleVisualsRef.current.filter((system) => Boolean(system.group.parent));
+        volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => {
+          if (system.group.parent) return true;
+          system.gpu?.dispose();
+          disposeVolumeRaymarchVisual(system.raymarch);
+          return false;
+        });
+        if (simulationRunningRef.current && frameDelta > 0) {
+          for (const system of particleVisualsRef.current) {
+            stepParticleSimulation(system.state, frameDelta, { maskInfluence: simulationMaskInfluenceRef.current });
+            applyFieldStackToParticles(system.state, fieldStackRef.current, 'replace');
+            updateParticleSystemVisual(system);
+          }
+          for (const system of volumeVisualsRef.current) {
+            if (system.gpuFailed) continue;
+            if (system.solver === 'eulerian' && system.sparseGrid) syncSparsePyroProxy(system.sparseGrid, system.grid);
+            applyFieldStackToVolume(system.grid, fieldStackRef.current, 'replace');
+            if (system.solver === 'eulerian' && system.sparseGrid) {
+              copyDenseMaskToSparseGrid(system.sparseGrid, system.grid.mask);
+              system.sparseGrid = stepSparsePyroVolumeSimulation(system.sparseGrid, frameDelta, {
+                ...pyroOptionsRef.current,
+                maskInfluence: simulationMaskInfluenceRef.current,
+              });
+              updateVolumeSystemVisual(system);
+              continue;
+            }
+            if (system.solver === 'flip' && system.flip) {
+              stepMacApicParticleSimulation(system.flip, system.grid, frameDelta, {
+                ...pyroOptionsRef.current,
+                maskInfluence: simulationMaskInfluenceRef.current,
+              });
+              updateVolumeSystemVisual(system);
+              continue;
+            }
+            if (system.gpu) {
+              if (system.gpuBusy) continue;
+              system.gpuBusy = true;
+              const gpu = system.gpu;
+              void gpu.stepAndReadback(frameDelta, system.grid.mask, {
+                ...pyroOptionsRef.current,
+                maskInfluence: simulationMaskInfluenceRef.current,
+              }).then((rgba) => {
+                if (!system.group.parent || rgba.length !== system.raymarch.data.length) return;
+                system.raymarch.data.set(rgba);
+                system.raymarch.texture.needsUpdate = true;
+              }).catch((cause) => {
+                const message = cause instanceof Error ? cause.message : String(cause);
+                activateSparseCpuVolume(system, pyroShadingRef.current);
+                setStatus('WebGPU device failed; switched to sparse-brick CPU Pyro and sparse-atlas raymarch. ' + message);
+              }).finally(() => {
+                system.gpuBusy = false;
+              });
+            } else {
+              stepPyroVolumeSimulation(system.grid, frameDelta, {
+                ...pyroOptionsRef.current,
+                maskInfluence: simulationMaskInfluenceRef.current,
+              });
+              updateVolumeSystemVisual(system);
+            }
+          }
+        }
+        cinema4DAnimationsRef.current = cinema4DAnimationsRef.current.filter(({ root, mixer }) => {
+          if (root.parent) return true;
+          mixer.stopAllAction();
+          mixer.uncacheRoot(root);
+          return false;
+        });
         if (playingRef.current) {
-          const delta = lastFrameRef.current ? Math.min(0.06, (now - lastFrameRef.current) / 1000) : 0;
-          let nextTime = timeRef.current + delta;
+          for (const { mixer } of cinema4DAnimationsRef.current) mixer.update(frameDelta);
+          let nextTime = timeRef.current + frameDelta;
           if (nextTime > 10) nextTime = 0;
           timeRef.current = nextTime;
           applyKeyframes(scene, nextTime);
@@ -732,6 +1246,20 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     return () => {
       const renderer = rendererRef.current as (THREE.WebGLRenderer & { __kinetixCleanup?: () => void }) | null;
       renderer?.__kinetixCleanup?.();
+      simulationRunningRef.current = false;
+      particleVisualsRef.current = [];
+      volumeVisualsRef.current.forEach((system) => {
+        system.gpu?.dispose();
+        disposeVolumeRaymarchVisual(system.raymarch);
+      });
+      volumeVisualsRef.current = [];
+      cinema4DAnimationsRef.current.forEach(({ root, mixer }) => { mixer.stopAllAction(); mixer.uncacheRoot(root); });
+      cinema4DAnimationsRef.current = [];
+      for (const preview of webGpuQaVisualRef.current) {
+        sceneRef.current?.remove(preview.group);
+        disposeVolumeRaymarchVisual(preview.raymarch);
+      }
+      webGpuQaVisualRef.current = [];
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
       selectionHelperRef.current?.dispose();
@@ -755,6 +1283,25 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     playingRef.current = isPlaying;
     lastFrameRef.current = 0;
   }, [isPlaying]);
+
+  useEffect(() => {
+    fieldStackRef.current = fieldStack;
+    if (sceneRef.current) sceneRef.current.userData.kinetixFieldStack = fieldStack;
+  }, [fieldStack]);
+
+  useEffect(() => {
+    simulationRunningRef.current = simulationRunning;
+  }, [simulationRunning]);
+
+  useEffect(() => {
+    if (isOpen) return;
+    simulationRunningRef.current = false;
+    setSimulationRunning(false);
+  }, [isOpen]);
+
+  useEffect(() => {
+    simulationMaskInfluenceRef.current = simulationMaskInfluence;
+  }, [simulationMaskInfluence]);
 
   useEffect(() => {
     timeRef.current = currentTime;
@@ -884,8 +1431,22 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const deleteSelected = useCallback(() => {
     const object = selectedRef.current;
     if (!object || !sceneRef.current) return;
+    const contains = (root: THREE.Object3D, candidate: THREE.Object3D) => {
+      let current: THREE.Object3D | null = candidate;
+      while (current) {
+        if (current === root) return true;
+        current = current.parent;
+      }
+      return false;
+    };
+    particleVisualsRef.current = particleVisualsRef.current.filter((system) => !contains(object, system.group));
+    volumeVisualsRef.current = volumeVisualsRef.current.filter((system) => !contains(object, system.group));
     object.parent?.remove(object);
     disposeObject(object);
+    if (!particleVisualsRef.current.length && !volumeVisualsRef.current.length) {
+      simulationRunningRef.current = false;
+      setSimulationRunning(false);
+    }
     selectObject(null);
     setStatus('Object deleted');
   }, [selectObject]);
@@ -998,6 +1559,17 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setStatus('Loading ' + file.name + '...');
     const attachImportedModel = (root: THREE.Object3D, animationCount = 0, disposeUsd?: () => void) => {
       const name = file.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Imported Model';
+      const embeddedFieldStack = root.userData.kinetixFieldStack;
+      if (embeddedFieldStack) {
+        try {
+          const restored = parseFieldStackPreset(embeddedFieldStack);
+          fieldStackRef.current = restored;
+          setFieldStack(restored);
+          setActiveFieldId(restored.layers[0]?.id ?? '');
+        } catch {
+          setStatus('Imported model · embedded Field Stack metadata was invalid and ignored');
+        }
+      }
       markObject(root, 'model', name);
       if (disposeUsd) root.userData.kinetixUsdDispose = disposeUsd;
       root.traverse((node) => {
@@ -1128,6 +1700,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (!scene) return;
     setStatus('Building GLB scene...');
     setError('');
+    scene.userData.kinetixFieldStack = fieldStackRef.current;
     const exporter = new GLTFExporter();
     const animations = buildAnimationClips(scene);
     exporter.parse(scene, (result) => {
@@ -1141,6 +1714,122 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       setStatus('Export failed');
     }, { binary: true, onlyVisible: true, animations, trs: false });
   }, []);
+
+
+  const renderSceneWithCycles = useCallback(async () => {
+    if (cyclesBusy) return;
+    const scene = sceneRef.current;
+    const desktop = window.kinetixDesktop;
+    if (!scene) return;
+    if (!desktop?.renderCyclesScene) {
+      setError('Cycles rendering is available in the installed Kinetix desktop build. Install Blender 4.x/5.x to use the offline PBR renderer.');
+      return;
+    }
+
+    setCyclesBusy(true);
+    setCyclesProgress({ stage: 'starting', percent: 0 });
+    setError('');
+    setStatus('Preparing a clean GLB scene and animation for Blender Cycles...');
+    const helperVisibility: Array<{ object: THREE.Object3D; visible: boolean }> = [];
+    let unsubscribeProgress: (() => void) | null = null;
+    try {
+      unsubscribeProgress = desktop.onCyclesRenderProgress?.((progress) => {
+        setCyclesProgress(progress);
+        if (progress.stage === 'frame' || progress.stage === 'resume-skip') {
+          const frame = progress.frame ?? progress.completedFrames ?? 0;
+          const total = progress.totalFrames ?? 1;
+          const percent = progress.percent ?? 0;
+          setStatus('Cycles EXR sequence · frame ' + frame + '/' + total + ' · ' + percent + '%');
+        } else if (progress.stage === 'starting') {
+          setStatus('Blender Cycles starting · preparing frame sequence...');
+        } else if (progress.stage === 'complete') {
+          setStatus('Cycles EXR sequence complete · ' + (progress.totalFrames ?? 0) + ' frames');
+        } else if (progress.stage === 'error') {
+          setStatus('Cycles render stopped · completed frames can be resumed');
+        }
+      }) ?? null;
+
+      scene.userData.kinetixFieldStack = fieldStackRef.current;
+      scene.traverse((object) => {
+        if (object.userData.kinetixStudioHelper) {
+          helperVisibility.push({ object, visible: object.visible });
+          object.visible = false;
+        }
+      });
+
+      const exporter = new GLTFExporter();
+      const animations = buildAnimationClips(scene);
+      const durationSeconds = animations.reduce((duration, animation) => Math.max(duration, animation.duration), 0);
+      const renderFps = cyclesFps;
+      const renderWidth = cyclesResolution === '2160p' ? 3840 : cyclesResolution === '1440p' ? 2560 : 1920;
+      const renderHeight = cyclesResolution === '2160p' ? 2160 : cyclesResolution === '1440p' ? 1440 : 1080;
+      const inferredEndFrame = durationSeconds > 0
+        ? Math.max(1, Math.ceil(durationSeconds * renderFps) + 1)
+        : 1;
+      const glb = await new Promise<ArrayBuffer>((resolve, reject) => {
+        exporter.parse(
+          scene,
+          (result) => {
+            if (result instanceof ArrayBuffer) resolve(result);
+            else reject(new Error('The Cycles bridge requires a binary GLB scene export.'));
+          },
+          (cause) => reject(cause instanceof Error ? cause : new Error(String(cause))),
+          { binary: true, onlyVisible: true, animations, trs: false }
+        );
+      });
+
+      setStatus('Rendering animation with Blender Cycles · ' + renderWidth + '×' + renderHeight + ' · ' + cyclesSamples + ' adaptive samples · ' + renderFps + ' FPS · multilayer EXR...');
+      const result = await desktop.renderCyclesScene(glb, {
+        width: renderWidth,
+        height: renderHeight,
+        samples: cyclesSamples,
+        fps: renderFps,
+        frameStart: 1,
+        frameEnd: inferredEndFrame,
+      });
+      if (!result) {
+        setStatus('Cycles render cancelled.');
+        return;
+      }
+      if (result.previewAsset && onCyclesPreviewAdded) {
+        onCyclesPreviewAdded({
+          ...result.previewAsset,
+          duration: result.previewAsset.duration,
+        });
+      }
+      const sizeMb = (result.size / (1024 * 1024)).toFixed(1);
+      if (result.previewWarning) {
+        setStatus(
+          'Cycles EXR master saved · ' + result.totalFrames + ' frames · ' +
+          result.renderDevice + ' · ' + sizeMb + ' MB. ' + result.previewWarning
+        );
+      } else {
+        setStatus(
+          'Cycles EXR master + MP4 preview saved · ' + result.totalFrames + ' frames · ' +
+          result.renderDevice + ' · Blender ' + result.blenderVersion +
+          ' · ' + sizeMb + ' MB · ' + result.colourPipeline +
+          ' · ' + result.sequenceDirectory
+        );
+      }
+      setCyclesProgress({
+        renderId: result.renderId, stage: 'complete', percent: 100,
+        completedFrames: result.totalFrames, totalFrames: result.totalFrames,
+        outputDirectory: result.sequenceDirectory,
+      });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Blender Cycles render failed.';
+      if (/cancelled by the user/i.test(message)) {
+        setStatus('Cycles render cancelled · completed frames can be resumed using the same sequence name.');
+      } else {
+        setError(message);
+        setStatus('Cycles render failed');
+      }
+    } finally {
+      unsubscribeProgress?.();
+      helperVisibility.forEach(({ object, visible }) => { object.visible = visible; });
+      setCyclesBusy(false);
+    }
+  }, [cyclesBusy, cyclesFps, cyclesResolution, cyclesSamples]);
 
   const stopPhysics = useCallback(() => {
     if (physicsFrameRef.current !== null) cancelAnimationFrame(physicsFrameRef.current);
@@ -1320,6 +2009,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       mode: maskPaintMode === 'remove' ? 'remove' : 'add',
       backface: maskBackface,
       lineHalfPlane: maskTool === 'line',
+      curveHalfPlane: maskTool === 'curve',
     });
     const count = updateSculptMaskPreview(selected);
     setMaskVertexCount(count);
@@ -1416,6 +2106,777 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setMaskVertexCount(count);
     setStatus('Color ID mask applied · ' + touched.toLocaleString() + ' vertices');
   }, [maskColorId]);
+
+  const exportFieldStackPreset = () => {
+    const content = JSON.stringify(fieldStackRef.current, null, 2);
+    downloadBlob(new Blob([content], { type: 'application/json;charset=utf-8' }), 'Kinetix-Field-Stack.kfield.json');
+    setStatus('Field Stack preset exported');
+  };
+
+  const importFieldStackPreset = async (file: File) => {
+    try {
+      const parsed = parseFieldStackPreset(JSON.parse(await file.text()));
+      fieldStackRef.current = parsed;
+      setFieldStack(parsed);
+      setActiveFieldId(parsed.layers[0]?.id ?? '');
+      setStatus('Field Stack preset imported · ' + parsed.layers.length + ' ordered layers');
+      setError('');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not import the Field Stack preset.';
+      setError(message);
+      setStatus('Field Stack import failed');
+    }
+  };
+
+  const getSelectedVolumeSystem = (): VolumeSystemVisual | null => {
+    const selected = selectedRef.current;
+    return volumeVisualsRef.current.find((system) => system.group === selected) ??
+      volumeVisualsRef.current[volumeVisualsRef.current.length - 1] ?? null;
+  };
+
+  const savePyroVolumeCache = async () => {
+    const system = getSelectedVolumeSystem();
+    if (!system) {
+      setStatus('Create or select a Pyro Volume before saving a cache');
+      return;
+    }
+    if (system.gpu?.isBusy) {
+      setStatus('Wait for the current WebGPU frame before saving the Pyro cache');
+      return;
+    }
+    setVolumeCacheBusy(true);
+    try {
+      if (system.gpu) await system.gpu.syncToCpuGrid();
+      const bytes = encodeSparsePyroCache(system.sparseGrid ? system.sparseGrid.toDense() : system.grid);
+      const name = system.group.name.replace(/[^a-z0-9_-]+/gi, '-') || 'Pyro-Volume';
+      const blobBuffer = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(blobBuffer).set(bytes);
+      downloadBlob(new Blob([blobBuffer]), name + '.kpyro');
+      setStatus('Saved sparse Pyro cache · ' + (bytes.byteLength / 1024).toFixed(1) + ' KB');
+      setError('');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not save the Pyro volume cache.';
+      setError(message);
+      setStatus('Pyro cache export failed');
+    } finally {
+      setVolumeCacheBusy(false);
+    }
+  };
+
+  const loadPyroVolumeCache = async (file: File) => {
+    setVolumeCacheBusy(true);
+    try {
+      const restored = decodeSparsePyroCache(await file.arrayBuffer());
+      let system = getSelectedVolumeSystem();
+      if (!system) {
+        setStatus('Add a Pyro Volume first, then load the cache into it');
+        return;
+      }
+      if (system.gpu?.isBusy) throw new Error('Wait for the current WebGPU frame before loading a Pyro cache.');
+      system.gpu?.dispose();
+      system.gpu = null;
+      system.gpuFailed = false;
+      system.gpuBusy = false;
+      const oldRaymarch = system.raymarch;
+      system.group.remove(oldRaymarch.mesh);
+      disposeVolumeRaymarchVisual(oldRaymarch);
+      system.grid = restored;
+      system.sparseGrid = system.solver === 'eulerian' && !isVolumeGpuComputeAvailable()
+        ? SparsePyroVolumeGrid.fromDense(restored, { brickSize: 8, activationThreshold: 1e-5 })
+        : null;
+      if (system.sparseGrid) system.grid = createSparsePyroProxy(system.sparseGrid);
+      if (system.solver === 'flip') {
+        system.flip = createFlipParticleState(restored, flipParticleCapacityRef.current, flipRatioRef.current);
+      }
+      const extent = Math.max(
+        (restored.dimensions[0] - 1) * restored.voxelSize[0],
+        (restored.dimensions[1] - 1) * restored.voxelSize[1],
+        (restored.dimensions[2] - 1) * restored.voxelSize[2],
+        0.1
+      );
+      system.raymarch = system.sparseGrid
+        ? createSparseVolumeRaymarchVisual(system.sparseGrid, extent)
+        : createVolumeRaymarchVisual(restored, extent);
+      setVolumeRaymarchShading(system.raymarch, pyroShadingRef.current);
+      system.group.add(system.raymarch.mesh);
+      updateVolumeSystemVisual(system);
+      if (isVolumeGpuComputeAvailable()) {
+        const group = system.group;
+        setStatus('Pyro cache loaded · preparing WebGPU compute from cached state');
+        void VolumeGpuCompute.create(restored).then((gpu) => {
+          if (!group.parent) {
+            gpu.dispose();
+            return;
+          }
+          system.gpu = gpu;
+          system.gpuFailed = false;
+          setStatus('Loaded Pyro cache · WebGPU compute solver active');
+        }).catch((cause) => {
+          const message = cause instanceof Error ? cause.message : String(cause);
+          activateSparseCpuVolume(system, pyroShadingRef.current);
+          setStatus('Pyro cache loaded · sparse-brick CPU solver active. ' + message);
+        });
+      } else {
+        if (system.solver === 'eulerian' && !system.sparseGrid) activateSparseCpuVolume(system, pyroShadingRef.current);
+        setStatus('Loaded Pyro cache · sparse-brick CPU solver active');
+      }
+      setError('');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not load the Pyro volume cache.';
+      setError(message);
+      setStatus('Pyro cache import failed');
+    } finally {
+      setVolumeCacheBusy(false);
+    }
+  };
+
+  const exportOpenVdbCache = async () => {
+    const exporter = window.kinetixDesktop?.exportOpenVdbCache;
+    if (!exporter) {
+      setError('OpenVDB cache export is available in the Kinetix desktop build.');
+      return;
+    }
+    const system = getSelectedVolumeSystem();
+    if (!system) {
+      setStatus('Create or select a Pyro Volume before exporting OpenVDB');
+      return;
+    }
+    if (system.gpu?.isBusy) {
+      setStatus('Wait for the current WebGPU frame before exporting the volume');
+      return;
+    }
+    setVolumeCacheBusy(true);
+    setError('');
+    try {
+      if (system.gpu) await system.gpu.syncToCpuGrid();
+      const bytes = encodeSparsePyroCache(system.sparseGrid ? system.sparseGrid.toDense() : system.grid);
+      const result = await exporter(bytes);
+      if (!result) {
+        setStatus('OpenVDB export cancelled');
+        return;
+      }
+      setStatus('Exported ' + result.fileName + ' · ' + (result.size / 1024).toFixed(1) + ' KB');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not export the OpenVDB volume.';
+      setError(message);
+      setStatus('OpenVDB export failed');
+    } finally {
+      setVolumeCacheBusy(false);
+    }
+  };
+
+  const importOpenVdbCache = async () => {
+    const importer = window.kinetixDesktop?.importOpenVdbCache;
+    if (!importer) {
+      setError('OpenVDB cache import is available in the Kinetix desktop build.');
+      return;
+    }
+    setVolumeCacheBusy(true);
+    setError('');
+    try {
+      const result = await importer();
+      if (!result) {
+        setStatus('OpenVDB import cancelled');
+        return;
+      }
+      const bytes = new Uint8Array(result.cache);
+      const restored = decodeSparsePyroCache(bytes);
+      const target = getSelectedVolumeSystem();
+      if (!target) {
+        setStatus('Add a Pyro Volume first, then import the OpenVDB cache');
+        return;
+      }
+      const copy = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(copy).set(bytes);
+      const cacheFile = new File([copy], result.fileName.replace(/\.vdb$/i, '') + '.kpyro', {
+        type: 'application/octet-stream',
+      });
+      await loadPyroVolumeCache(cacheFile);
+      setStatus('Imported ' + result.fileName + ' · resampled to ' + restored.dimensions.join('×') + ' Kinetix voxels');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not import the OpenVDB cache.';
+      setError(message);
+      setStatus('OpenVDB import failed');
+    } finally {
+      setVolumeCacheBusy(false);
+    }
+  };
+
+  const importCinema4DScene = async () => {
+    const importer = window.kinetixDesktop?.importCinema4DScene;
+    if (!importer) {
+      setError('Cinema 4D scene import is available in the Kinetix desktop build, not in the browser preview.');
+      return;
+    }
+    const scene = sceneRef.current;
+    if (!scene) {
+      setError('Open the 3D Studio viewport before importing a Cinema 4D project.');
+      return;
+    }
+    setCinema4DImportBusy(true);
+    setError('');
+    setStatus('Starting the installed Cinema 4D host to evaluate the .c4d project…');
+    try {
+      const imported = await importer();
+      if (!imported) {
+        setStatus('Cinema 4D import cancelled');
+        return;
+      }
+      const root = new THREE.Group();
+      markObject(root, 'group', 'Cinema 4D · ' + imported.documentName);
+      root.userData.kinetixCinema4D = {
+        sourceFile: imported.sourceFile,
+        host: imported.host,
+        hostVersion: imported.hostVersion,
+        fps: imported.fps,
+        startFrame: imported.startFrame,
+        endFrame: imported.endFrame,
+        pluginRuntime: imported.pluginRuntime,
+        loadedPlugins: imported.loadedPlugins,
+        renderSettings: imported.renderSettings,
+        animationTracks: imported.animationTracks,
+        fieldBakes: imported.fieldBakes,
+        materialBakes: (imported.materialBakes ?? []).map(({ id, width, height, source }) => ({ id, width, height, source })),
+        warnings: imported.warnings ?? [],
+        fidelity: 'Evaluated geometry, sampled transform animation, common scene metadata, node graph inventory and baked material appearance. Baked textures are not editable source graphs; XPresso, simulation caches, plugin execution and renderer-specific node graphs are not reconstructed losslessly.',
+      };
+      root.userData.kinetixFieldBakes = imported.fieldBakes;
+      root.userData.kinetixMaterialBakeCount = imported.materialBakes?.length ?? 0;
+      const firstBake = imported.fieldBakes[0]
+        ? parseCinema4DFieldBake(imported.fieldBakes[0])
+        : null;
+      const materialBakeTextures = new Map<string, THREE.Texture>();
+      for (const bakedAsset of imported.materialBakes ?? []) {
+        if (!bakedAsset?.id || !bakedAsset.dataUrl) continue;
+        const texture = new THREE.TextureLoader().load(bakedAsset.dataUrl);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.name = 'Cinema 4D baked material · ' + bakedAsset.id;
+        materialBakeTextures.set(bakedAsset.id, texture);
+      }
+      const sourceNodes = new Map<string, THREE.Object3D>();
+      for (const sourceObject of imported.sceneObjects) {
+        let object: THREE.Object3D;
+        if (sourceObject.kind === 'light') {
+          const color = sourceObject.color
+            ? new THREE.Color().setRGB(sourceObject.color[0], sourceObject.color[1], sourceObject.color[2])
+            : new THREE.Color('#FFFFFF');
+          if (sourceObject.lightType === 'directional') {
+            const light = new THREE.DirectionalLight(color, sourceObject.intensity ?? 1);
+            const target = new THREE.Object3D();
+            target.position.set(0, 0, -1);
+            light.add(target);
+            light.target = target;
+            object = light;
+          } else if (sourceObject.lightType === 'spot') {
+            const angle = THREE.MathUtils.degToRad(sourceObject.coneAngle ?? 45) * 0.5;
+            const light = new THREE.SpotLight(color, sourceObject.intensity ?? 1, 0, angle, 0.25, 2);
+            const target = new THREE.Object3D();
+            target.position.set(0, 0, -1);
+            light.add(target);
+            light.target = target;
+            object = light;
+          } else {
+            object = new THREE.PointLight(color, sourceObject.intensity ?? 1, 0);
+          }
+        } else if (sourceObject.kind === 'camera') {
+          const camera = new THREE.PerspectiveCamera(
+            sourceObject.fov ?? 50, 16 / 9,
+            sourceObject.nearClip ?? 0.1, sourceObject.farClip ?? 10000
+          );
+          camera.userData.cinema4DSensorWidth = sourceObject.sensorWidth ?? 36;
+          camera.userData.cinema4DFocalLength = sourceObject.focalLength ?? 36;
+          object = camera;
+        } else {
+          object = new THREE.Group();
+        }
+        markObject(object, sourceObject.kind, sourceObject.name);
+        object.userData.kinetixCinema4DSourceType = sourceObject.sourceType ?? 'Cinema 4D object';
+        object.userData.kinetixCinema4DSourceId = sourceObject.sourceId;
+        object.userData.kinetixCinema4DParentId = sourceObject.parentId;
+        object.matrixAutoUpdate = false;
+        object.matrix.fromArray(sourceObject.matrix);
+        object.matrix.decompose(object.position, object.quaternion, object.scale);
+        object.matrixAutoUpdate = true;
+        sourceNodes.set(sourceObject.sourceId, object);
+      }
+      for (const sourceObject of imported.sceneObjects) {
+        const object = sourceNodes.get(sourceObject.sourceId);
+        if (!object) continue;
+        const parent = sourceObject.parentId ? sourceNodes.get(sourceObject.parentId) : null;
+        (parent && parent !== object ? parent : root).add(object);
+      }
+
+      let created = imported.sceneObjects.length;
+      let maskedVertices = 0;
+      for (const sourceMesh of imported.meshes) {
+        if (!sourceMesh.positions || sourceMesh.positions.length < 9 || !sourceMesh.indices?.length) continue;
+        const geometry = new THREE.BufferGeometry();
+        const localPositions = new Float32Array(sourceMesh.positions);
+        geometry.setAttribute('position', new THREE.BufferAttribute(localPositions, 3));
+        geometry.setIndex(sourceMesh.indices);
+        if (sourceMesh.uvs?.length === localPositions.length / 3 * 2) {
+          geometry.setAttribute('uv', new THREE.Float32BufferAttribute(sourceMesh.uvs, 2));
+        }
+        geometry.computeVertexNormals();
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+        const sourceMaterial = sourceMesh.material;
+        const emissive = sourceMaterial?.emissive;
+        const material = new THREE.MeshStandardMaterial({
+          color: sourceMaterial?.bakedColorMapId
+            ? new THREE.Color('#FFFFFF')
+            : sourceMaterial?.color
+              ? new THREE.Color().setRGB(sourceMaterial.color[0], sourceMaterial.color[1], sourceMaterial.color[2])
+              : new THREE.Color('#B8C5D8'),
+          roughness: sourceMaterial?.roughness ?? 0.72,
+          metalness: Math.max(sourceMaterial?.metalness ?? 0, Math.min(1, (sourceMaterial?.reflectanceIntensity ?? 0) * 0.35)),
+          emissive: emissive
+            ? new THREE.Color().setRGB(emissive[0], emissive[1], emissive[2])
+            : new THREE.Color('#000000'),
+          emissiveIntensity: sourceMaterial?.emissiveIntensity ?? 0,
+          opacity: sourceMaterial?.opacity ?? 1,
+          transparent: sourceMaterial?.transparent ?? false,
+          map: sourceMaterial?.bakedColorMapId
+            ? materialBakeTextures.get(sourceMaterial.bakedColorMapId) ?? null
+            : null,
+          side: THREE.DoubleSide,
+        });
+        const mesh = new THREE.Mesh(geometry, material);
+        markObject(mesh, 'mesh', sourceMesh.name);
+        mesh.userData.kinetixCinema4DSource = {
+          file: imported.sourceFile,
+          sourceId: sourceMesh.sourceId,
+          hostType: sourceMesh.sourceType ?? 'Cinema 4D evaluated geometry',
+          materialName: sourceMaterial?.name ?? 'Imported Material',
+          materialChannels: sourceMaterial?.channelStates ?? {},
+          nodeBasedMaterial: sourceMaterial?.nodeBased ?? false,
+          shaderInventory: sourceMaterial?.shaderInventory ?? [],
+          nodeGraphInventory: sourceMaterial?.nodeGraphInventory ?? [],
+          bakedColorMapId: sourceMaterial?.bakedColorMapId ?? null,
+          bakeSource: sourceMaterial?.bakeSource ?? null,
+          sourceReflectance: sourceMaterial?.reflectanceIntensity ?? 0,
+        };
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const parentNode = sourceMesh.sourceId ? sourceNodes.get(sourceMesh.sourceId) : null;
+        (parentNode ?? root).add(mesh);
+        root.updateMatrixWorld(true);
+        if (firstBake) {
+          const worldPositions = new Float32Array(localPositions.length);
+          const point = new THREE.Vector3();
+          for (let index = 0; index < localPositions.length; index += 3) {
+            point.fromArray(localPositions, index).applyMatrix4(mesh.matrixWorld);
+            point.toArray(worldPositions, index);
+          }
+          const result = applyCinema4DBakeToVertices(firstBake, worldPositions);
+          const vertexMask = ensureSculptMask(geometry);
+          for (let index = 0; index < result.mask.length; index++) vertexMask.setX(index, result.mask[index]);
+          vertexMask.needsUpdate = true;
+          maskedVertices += result.changed;
+          updateSculptMaskPreview(mesh);
+        }
+        created++;
+      }
+      if (!created) throw new Error('The Cinema 4D host loaded the file but returned no supported scene objects.');
+      root.updateMatrixWorld(true);
+
+      const animationTracks: THREE.KeyframeTrack[] = [];
+      const matrix = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      const quaternion = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      for (const sourceTrack of imported.animationTracks) {
+        const target = sourceNodes.get(sourceTrack.sourceId);
+        if (!target || sourceTrack.samples.length < 2) continue;
+        const times: number[] = [];
+        const positions: number[] = [];
+        const rotations: number[] = [];
+        const scales: number[] = [];
+        for (const sample of sourceTrack.samples) {
+          matrix.fromArray(sample.matrix).decompose(position, quaternion, scale);
+          times.push(sample.time);
+          positions.push(position.x, position.y, position.z);
+          rotations.push(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+          scales.push(scale.x, scale.y, scale.z);
+        }
+        const trackName = target.uuid;
+        animationTracks.push(
+          new THREE.VectorKeyframeTrack(trackName + '.position', times, positions),
+          new THREE.QuaternionKeyframeTrack(trackName + '.quaternion', times, rotations),
+          new THREE.VectorKeyframeTrack(trackName + '.scale', times, scales),
+        );
+      }
+      if (animationTracks.length) {
+        const duration = Math.max(0, (imported.endFrame - imported.startFrame) / Math.max(1, imported.fps));
+        const clip = new THREE.AnimationClip('Cinema 4D · ' + imported.documentName, duration, animationTracks);
+        root.animations.push(clip);
+        const mixer = new THREE.AnimationMixer(root);
+        mixer.clipAction(clip).play();
+        cinema4DAnimationsRef.current.push({ root, mixer });
+      }
+
+      scene.add(root);
+      root.updateMatrixWorld(true);
+      const bakedMaterialAssignments = imported.meshes.filter((mesh) => Boolean(mesh.material?.bakedColorMapId)).length;
+      const nodeBasedMaterialCount = imported.meshes.filter((mesh) => mesh.material?.nodeBased).length;
+      const nodeGraphNodeCount = imported.meshes.reduce((sum, mesh) =>
+        sum + (mesh.material?.nodeGraphInventory ?? []).reduce((graphSum, graph) => graphSum + graph.nodeCount, 0), 0);
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: new Date().toISOString(),
+        cinema4dProjectImport: {
+          status: 'passed',
+          sourceFile: imported.sourceFile,
+          documentName: imported.documentName,
+          hostVersion: imported.hostVersion,
+          meshCount: imported.meshes.length,
+          hierarchyNodeCount: imported.sceneObjects.length,
+          vertexCount: imported.vertexCount,
+          animatedObjectCount: imported.animationTracks.length,
+          loadedPluginCount: imported.loadedPlugins.length,
+          materialBakeAssets: imported.materialBakes?.length ?? 0,
+          bakedMaterialAssignments,
+          nodeBasedMaterialCount,
+          nodeGraphNodeCount,
+          fieldBakeCount: imported.fieldBakes.length,
+          warnings: imported.warnings.slice(0, 80),
+          renderSettings: imported.renderSettings,
+        },
+      };
+      selectObject(root);
+      setFieldTarget('mesh');
+      setShowFieldStack(true);
+      const render = imported.renderSettings;
+      const renderNote = render.width && render.height
+        ? ' · source render ' + render.width + '×' + render.height + (render.fps ? ' @ ' + render.fps + ' fps' : '')
+        : '';
+      setError(imported.warnings.length ? imported.warnings.slice(0, 4).join(' · ') : '');
+      setStatus(
+        'Imported ' + imported.meshes.length.toLocaleString() + ' meshes · ' +
+        imported.sceneObjects.length.toLocaleString() + ' hierarchy nodes · ' +
+        imported.animationTracks.length.toLocaleString() + ' animated objects · ' +
+        imported.loadedPlugins.length.toLocaleString() + ' host plug-ins · ' +
+        imported.fieldBakes.length.toLocaleString() + ' FieldLists · ' +
+        (imported.materialBakes?.length ?? 0).toLocaleString() + ' baked material assets · ' +
+        bakedMaterialAssignments.toLocaleString() + ' mesh bake assignments' + renderNote +
+        ' · ' + maskedVertices.toLocaleString() + ' masked vertices'
+      );
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Cinema 4D scene import failed.';
+      setError(message);
+      setStatus('Cinema 4D import failed');
+    } finally {
+      setCinema4DImportBusy(false);
+    }
+  };
+
+  const importCinema4DFieldBake = async (file: File) => {
+    try {
+      const bake = parseCinema4DFieldBake(JSON.parse(await file.text()));
+      if (fieldTarget === 'volume') {
+        if (!volumeVisualsRef.current.length) {
+          setStatus('Add a Pyro Volume before importing a Cinema 4D Field Bake');
+          return;
+        }
+        let changed = 0;
+        volumeVisualsRef.current.forEach((system) => {
+          changed += applyCinema4DBakeToVolume(bake, system.grid, 'replace');
+          updateVolumeSystemVisual(system);
+        });
+        setStatus('Cinema 4D Field Bake imported · ' + changed.toLocaleString() + ' volume voxels updated');
+        setError('');
+        return;
+      }
+      if (fieldTarget !== 'mesh') {
+        setStatus('Choose Mesh or Volume as the Field target before importing a Cinema 4D bake');
+        return;
+      }
+      const mesh = selectedRef.current as THREE.Mesh | null;
+      if (!mesh?.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) {
+        setStatus('Select one polygon mesh or choose Volume as the Field target');
+        return;
+      }
+      const position = mesh.geometry.getAttribute('position');
+      if (!position || position.count === 0) {
+        setStatus('The selected mesh has no editable vertices');
+        return;
+      }
+      mesh.updateMatrixWorld(true);
+      const worldPositions = new Float32Array(position.count * 3);
+      const worldPoint = new THREE.Vector3();
+      for (let index = 0; index < position.count; index++) {
+        worldPoint.set(position.getX(index), position.getY(index), position.getZ(index));
+        mesh.localToWorld(worldPoint);
+        worldPositions[index * 3] = worldPoint.x;
+        worldPositions[index * 3 + 1] = worldPoint.y;
+        worldPositions[index * 3 + 2] = worldPoint.z;
+      }
+      const existing = getSculptMaskValues(mesh.geometry);
+      const result = applyCinema4DBakeToVertices(bake, worldPositions, existing, 'replace');
+      const mask = ensureSculptMask(mesh.geometry);
+      for (let index = 0; index < result.mask.length; index++) mask.setX(index, result.mask[index]);
+      mask.needsUpdate = true;
+      const masked = updateSculptMaskPreview(mesh);
+      setMaskVertexCount(masked);
+      setStatus('Cinema 4D Field Bake imported · ' + result.changed.toLocaleString() + ' mesh vertices updated');
+      setError('');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not import the Cinema 4D Field Bake.';
+      setError(message);
+      setStatus('Cinema 4D Field Bake import failed');
+    }
+  };
+
+  const updateFieldLayer = (id: string, patch: Partial<FieldLayer>) => {
+    setFieldStack((current) => {
+      const updated = { ...current, layers: current.layers.map((layer) => layer.id === id ? { ...layer, ...patch } : layer) };
+      fieldStackRef.current = updated;
+      return updated;
+    });
+  };
+
+  const addFieldLayer = (shape: FieldShape) => {
+    const layer = createFieldLayer(shape, fieldStackRef.current.layers.length + 1);
+    setFieldStack((current) => {
+      const updated = { ...current, layers: [...current.layers, layer] };
+      fieldStackRef.current = updated;
+      return updated;
+    });
+    setActiveFieldId(layer.id);
+    setStatus('Added ' + layer.name + ' to Field Stack');
+  };
+
+  const removeFieldLayer = (id: string) => {
+    const layers = fieldStackRef.current.layers.filter((layer) => layer.id !== id);
+    const updated = { ...fieldStackRef.current, layers };
+    fieldStackRef.current = updated;
+    setFieldStack(updated);
+    setActiveFieldId(layers[0]?.id ?? '');
+  };
+
+  const moveFieldLayer = (id: string, direction: -1 | 1) => {
+    setFieldStack((current) => {
+      const index = current.layers.findIndex((layer) => layer.id === id);
+      const nextIndex = index + direction;
+      if (index < 0 || nextIndex < 0 || nextIndex >= current.layers.length) return current;
+      const layers = [...current.layers];
+      [layers[index], layers[nextIndex]] = [layers[nextIndex], layers[index]];
+      const updated = { ...current, layers };
+      fieldStackRef.current = updated;
+      return updated;
+    });
+  };
+
+  const duplicateFieldLayer = (id: string) => {
+    const source = fieldStackRef.current.layers.find((layer) => layer.id === id);
+    if (!source) return;
+    const identity = createFieldLayer(source.shape, fieldStackRef.current.layers.length + 1);
+    const duplicate: FieldLayer = { ...source, id: identity.id, name: source.name + ' Copy' };
+    const updated = { ...fieldStackRef.current, layers: [...fieldStackRef.current.layers, duplicate] };
+    fieldStackRef.current = updated;
+    setFieldStack(updated);
+    setActiveFieldId(duplicate.id);
+  };
+
+  const createParticleSystem = () => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const state = createParticleSimulation(560, Date.now() >>> 0);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(state.positions, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(state.mask.length * 3), 3).setUsage(THREE.DynamicDrawUsage));
+    const points = new THREE.Points(geometry, new THREE.PointsMaterial({
+      size: 0.052,
+      sizeAttenuation: true,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+    }));
+    points.name = 'Particle Attributes';
+    points.frustumCulled = false;
+    const group = new THREE.Group();
+    markObject(group, 'group', 'Particle System · ' + state.mask.length + ' particles');
+    group.userData.kinetixSimulationType = 'particles';
+    group.add(points);
+    scene.add(group);
+    const visual: ParticleSystemVisual = { group, points, state };
+    particleVisualsRef.current.push(visual);
+    updateParticleSystemVisual(visual);
+    selectObject(group);
+    setFieldTarget('particles');
+    setShowFieldStack(true);
+    setStatus('Created live particle emitter · field masks can drive particle motion');
+  };
+
+  const createVolumeSystem = () => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    let grid = createPyroVolumeGrid([24, 32, 24], 1.8);
+    const solver = pyroSolverRef.current;
+    const sparseGrid = solver === 'eulerian' && !isVolumeGpuComputeAvailable()
+      ? SparsePyroVolumeGrid.fromDense(grid, { brickSize: 8, activationThreshold: 1e-5 })
+      : null;
+    if (sparseGrid) grid = createSparsePyroProxy(sparseGrid);
+    const raymarch = sparseGrid
+      ? createSparseVolumeRaymarchVisual(sparseGrid, 1.8)
+      : createVolumeRaymarchVisual(grid, 1.8);
+    setVolumeRaymarchShading(raymarch, pyroShadingRef.current);
+    const group = new THREE.Group();
+    markObject(group, 'group', 'Pyro Volume · ' + grid.dimensions.join('×'));
+    group.userData.kinetixSimulationType = 'volume';
+    group.add(raymarch.mesh);
+    scene.add(group);
+    const flip = solver === 'flip' ? createFlipParticleState(grid, flipParticleCapacityRef.current, flipRatioRef.current) : null;
+    const visual: VolumeSystemVisual = {
+      group, raymarch, grid, sparseGrid, gpu: null, gpuBusy: false, gpuFailed: false, solver, flip,
+    };
+    volumeVisualsRef.current.push(visual);
+    updateVolumeSystemVisual(visual);
+    selectObject(group);
+    setFieldTarget('volume');
+    setShowFieldStack(true);
+    if (solver === 'eulerian' && isVolumeGpuComputeAvailable()) {
+      setStatus('Created Pyro volume · preparing WebGPU compute solver');
+      void VolumeGpuCompute.create(grid).then((gpu) => {
+        if (!group.parent) {
+          gpu.dispose();
+          return;
+        }
+        visual.gpu = gpu;
+        setStatus('WebGPU compute solver active · CPU fallback remains available for unsupported devices');
+      }).catch((cause) => {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        activateSparseCpuVolume(visual, pyroShadingRef.current);
+        setStatus('WebGPU unavailable · switched to sparse-brick CPU Pyro and sparse-atlas raymarch. ' + message);
+      });
+    } else {
+      setStatus(solver === 'flip'
+        ? 'Created Pyro volume · CPU staggered MAC/APIC FLIP with particle affine transfer and pressure projection'
+        : 'Created Pyro volume · sparse-brick CPU Eulerian solver with sparse-atlas raymarch');
+    }
+  };
+
+  const applyVolumeSolverToSelected = async () => {
+    const system = getSelectedVolumeSystem();
+    if (!system) {
+      setStatus('Create or select a Pyro Volume before changing its solver');
+      return;
+    }
+    if (system.gpu?.isBusy || system.gpuBusy) {
+      setStatus('Wait for the current WebGPU frame before changing solvers');
+      return;
+    }
+    const solver = pyroSolverRef.current;
+    if (system.sparseGrid && (solver === 'flip' || isVolumeGpuComputeAvailable())) {
+      system.grid = system.sparseGrid.toDense();
+      system.sparseGrid = null;
+      const extent = Math.max((system.grid.dimensions[0] - 1) * system.grid.voxelSize[0], (system.grid.dimensions[1] - 1) * system.grid.voxelSize[1], (system.grid.dimensions[2] - 1) * system.grid.voxelSize[2], 0.1);
+      const denseRaymarch = createVolumeRaymarchVisual(system.grid, extent);
+      setVolumeRaymarchShading(denseRaymarch, pyroShadingRef.current);
+      system.group.remove(system.raymarch.mesh);
+      disposeVolumeRaymarchVisual(system.raymarch);
+      system.raymarch = denseRaymarch;
+      system.group.add(denseRaymarch.mesh);
+    }
+    system.gpu?.dispose();
+    system.gpu = null;
+    system.gpuFailed = false;
+    system.solver = solver;
+    system.flip = solver === 'flip' ? createFlipParticleState(system.grid, flipParticleCapacityRef.current, flipRatioRef.current) : null;
+    if (solver === 'eulerian' && !isVolumeGpuComputeAvailable()) {
+      activateSparseCpuVolume(system, pyroShadingRef.current);
+      setStatus('Eulerian sparse-brick CPU solver and sparse-atlas raymarch active');
+    } else if (solver === 'eulerian' && isVolumeGpuComputeAvailable()) {
+      setStatus('Switching to Eulerian solver · preparing WebGPU compute…');
+      try {
+        const gpu = await VolumeGpuCompute.create(system.grid);
+        if (system.group.parent) system.gpu = gpu;
+        else gpu.dispose();
+        setStatus('Eulerian WebGPU solver active');
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        activateSparseCpuVolume(system, pyroShadingRef.current);
+        setStatus('WebGPU compute unavailable · Eulerian sparse-brick CPU fallback active. ' + message);
+      }
+    } else if (solver === 'eulerian') {
+      activateSparseCpuVolume(system, pyroShadingRef.current);
+      setStatus('Eulerian sparse-brick CPU solver and sparse-atlas raymarch active');
+    } else {
+      setStatus('Staggered MAC/APIC FLIP solver active · ' + system.flip?.count.toLocaleString() + ' CPU particles');
+    }
+  };
+
+  const applyFieldStackNow = () => {
+    const stack = fieldStackRef.current;
+    if (fieldTarget === 'mesh') {
+      const mesh = selectedRef.current as THREE.Mesh | null;
+      if (!mesh?.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) {
+        setStatus('Select one polygon mesh before applying the Field Stack');
+        return;
+      }
+      const position = mesh.geometry.getAttribute('position');
+      if (!position || position.count === 0) {
+        setStatus('The selected mesh has no editable vertices');
+        return;
+      }
+      const copyAttribute = (name: string) => {
+        const attribute = mesh.geometry.getAttribute(name);
+        if (!attribute) return undefined;
+        const values = new Float32Array(attribute.count * attribute.itemSize);
+        for (let index = 0; index < attribute.count; index++) {
+          for (let component = 0; component < attribute.itemSize; component++) {
+            values[index * attribute.itemSize + component] = attribute.getComponent(index, component);
+          }
+        }
+        return values;
+      };
+      const positions = copyAttribute('position')!;
+      const current = getSculptMaskValues(mesh.geometry);
+      const result = applyFieldStackToVertexBuffer(positions, stack, current, {
+        normals: copyAttribute('normal'),
+        colors: copyAttribute('color'),
+        uvs: copyAttribute('uv'),
+      }, 'replace');
+      const mask = ensureSculptMask(mesh.geometry);
+      for (let index = 0; index < result.mask.length; index++) mask.setX(index, result.mask[index]);
+      mask.needsUpdate = true;
+      const masked = updateSculptMaskPreview(mesh);
+      setMaskVertexCount(masked);
+      setStatus('Field Stack applied to mesh · ' + result.changed.toLocaleString() + ' vertex weights updated');
+      return;
+    }
+    if (fieldTarget === 'particles') {
+      if (!particleVisualsRef.current.length) {
+        setStatus('Add a Particle System before applying particle attribute masks');
+        return;
+      }
+      let changed = 0;
+      particleVisualsRef.current.forEach((system) => {
+        changed += applyFieldStackToParticles(system.state, stack, 'replace');
+        updateParticleSystemVisual(system);
+      });
+      setStatus('Particle attribute mask applied · ' + changed.toLocaleString() + ' particle weights updated');
+      return;
+    }
+    if (!volumeVisualsRef.current.length) {
+      setStatus('Add a Volume Grid before applying volume attribute masks');
+      return;
+    }
+    let changed = 0;
+    volumeVisualsRef.current.forEach((system) => {
+      changed += applyFieldStackToVolume(system.grid, stack, 'replace');
+      updateVolumeSystemVisual(system);
+    });
+    setStatus('Volume field mask applied · ' + changed.toLocaleString() + ' voxels updated');
+  };
+
+  const toggleSimulation = () => {
+    const next = !simulationRunningRef.current;
+    simulationRunningRef.current = next;
+    setSimulationRunning(next);
+    setStatus(next ? 'Particle and voxel simulations running' : 'Particle and voxel simulations paused');
+  };
 
   const clearSelectedMaskPreview = useCallback(() => {
     const selected = selectedRef.current as THREE.Mesh | null;
@@ -1521,6 +2982,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const selectedMesh = inspector?.kind === 'mesh' || inspector?.kind === 'model';
   const selectedPrimitive = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
   const isLight = inspector?.kind === 'light';
+  const activeField = fieldStack.layers.find((layer) => layer.id === activeFieldId) ?? fieldStack.layers[0] ?? null;
 
   if (!isOpen) return null;
 
@@ -1558,6 +3020,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           </div>
         </div>
         <div className="flex items-center gap-1.5">
+          <button type="button" onClick={() => setShowFieldStack((value) => !value)} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (showFieldStack ? 'border-[#6D83B9] bg-[#26334D] text-[#E4ECFF]' : 'border-[#3C5A79] bg-[#182A3D] text-[#D6E7FA] hover:bg-[#243F5B]')}><Layers className="h-3.5 w-3.5" />Field Stack</button>
           <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
           <button type="button" onClick={() => void importAlembic()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import ABC</button>
           <button type="button" onClick={() => void startPhysics()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (physicsActive ? 'border-[#9A5A5A] bg-[#351D24] text-[#FFD0D0]' : 'border-[#3B7961] bg-[#173329] text-[#C6F2DF] hover:bg-[#204A3A]')}><Activity className="h-3.5 w-3.5" />{physicsActive ? 'Stop Physics' : 'Simulate Physics'}</button>
@@ -1578,6 +3041,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           </>}
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">EXR <select aria-label="Cycles render resolution" value={cyclesResolution} disabled={cyclesBusy} onChange={(event) => setCyclesResolution(event.target.value as '1080p' | '1440p' | '2160p')} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value="1080p">1080p</option><option value="1440p">1440p</option><option value="2160p">4K</option></select></label>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">Samples <select aria-label="Cycles render samples" value={cyclesSamples} disabled={cyclesBusy} onChange={(event) => setCyclesSamples(Number(event.target.value) as 512 | 1024)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={512}>512</option><option value={1024}>1024</option></select></label>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">FPS <select aria-label="Cycles render frame rate" value={cyclesFps} disabled={cyclesBusy} onChange={(event) => setCyclesFps(Number(event.target.value) as 24 | 30 | 60)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={24}>24</option><option value={30}>30</option><option value={60}>60</option></select></label>
+          <button type="button" onClick={() => { if (cyclesBusy && cyclesProgress?.renderId) { void window.kinetixDesktop?.cancelCyclesRender(cyclesProgress.renderId); setStatus("Cancelling Cycles render…"); } else if (!cyclesBusy) { void renderSceneWithCycles(); } }} title="Render an animated 16-bit multilayer EXR sequence with Blender Cycles; click again to cancel" className="flex items-center gap-1.5 rounded border border-[#6F8D56] bg-[#253A25] px-2.5 py-1.5 text-[11px] font-semibold text-[#E3F2D8] hover:bg-[#314B30]"><Sun className="h-3.5 w-3.5" />{cyclesBusy ? "Cancel Cycles · " + (cyclesProgress?.percent ?? 0) + "%" : "Cycles Master EXR"}</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
           <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz" className="hidden" onChange={(event) => {
@@ -1600,9 +3067,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               </optgroup>
               <optgroup label="Selection & Shape">
                 <option value="rectangle">Box / Rectangle</option>
-                <option value="lasso">Lasso</option>
-                <option value="ellipse">Circle / Ellipse</option>
-                <option value="curve">Curve (closed path)</option>
+                <option value="pen">Mask Pen / Freehand Polygon</option>
+                <option value="lasso">Lasso Mask</option>
+                <option value="ellipse">Circle / Ellipse Mask</option>
+                <option value="curve">Curve / One-Side Split Mask</option>
                 <option value="line">Line / Half-plane</option>
                 <option value="face-set">PolyGroup / Face Set / Polygon Fill</option>
               </optgroup>
@@ -1618,7 +3086,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span className="text-[9px] text-[#BCA8B0]">Auto Mask</span>
             <select aria-label="Procedural mask generator" value={maskGenerator} onChange={(event) => setMaskGenerator(event.target.value as SculptMaskGenerator)} className="rounded border border-[#453541] bg-[#211A23] px-2 py-1.5 text-[10px] text-[#EBDDE7]">
-              <option value="cavity">Cavity Mask</option><option value="curvature">Edge / Curvature</option><option value="ambient-occlusion">Ambient Occlusion (approx.)</option><option value="topology">Topology / Valence</option><option value="normal">Normal / Slope</option><option value="noise">Noise / Alpha Pattern</option><option value="attribute">Attribute / Vertex Color</option><option value="field">Radial Field Mask</option>
+              <option value="cavity">Cavity Mask</option><option value="curvature">Edge / Curvature</option><option value="ambient-occlusion">Ambient Occlusion · BVH Rays</option><option value="topology">Topology / Valence</option><option value="normal">Normal / Slope</option><option value="noise">Noise / Alpha Pattern</option><option value="attribute">Attribute / Vertex Color</option><option value="field">Spherical / Radial Field</option><option value="radial-field">Radial Field (Falloff)</option><option value="linear-field">Linear Field</option>
             </select>
             <label className="flex items-center gap-1 text-[9px] text-[#D7C0C7]">Threshold <input aria-label="Procedural mask threshold" type="range" min="0" max="1" step="0.01" value={maskThreshold} onChange={(event) => setMaskThreshold(Number(event.target.value))} className="w-16 accent-[#D47D8B]" /></label>
             <button type="button" onClick={runMaskGenerator} className="rounded border border-[#694856] bg-[#392733] px-2 py-1.5 text-[10px] text-[#F5D9E1] hover:bg-[#4A3040]">Generate</button>
@@ -1637,6 +3105,211 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <span className="text-[9px] text-[#8F818A]">AO is a geometry approximation · image masks require UVs · Color ID requires vertex colors.</span>
           </div>
         </div>
+      )}
+
+      {showFieldStack && (
+        <section className="max-h-[245px] shrink-0 overflow-y-auto border-b border-[#33445C] bg-[#101A28] px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-[#B8C9E4]">Layered Field Stack</span>
+            <select aria-label="Field Stack target" value={fieldTarget} onChange={(event) => setFieldTarget(event.target.value as 'mesh' | 'particles' | 'volume')} className="rounded border border-[#40536D] bg-[#172437] px-2 py-1.5 text-[10px] text-[#E0EAF8]">
+              <option value="mesh">Selected Mesh · Vertex Mask</option>
+              <option value="particles">Particle Attributes</option>
+              <option value="volume">Volume Voxels · Density Mask</option>
+            </select>
+            <select aria-label="Add Field Layer" value="" onChange={(event) => { const shape = event.target.value as FieldShape; if (shape) addFieldLayer(shape); }} className="rounded border border-[#40536D] bg-[#172437] px-2 py-1.5 text-[10px] text-[#DCE8F7]">
+              <option value="">+ Add Field Layer</option>
+              <option value="sphere">Spherical Field</option>
+              <option value="linear">Linear Field</option>
+              <option value="box">Box Field</option>
+              <option value="cylinder">Cylindrical Field</option>
+              <option value="cone">Conical Field</option>
+              <option value="capsule">Capsule Field</option>
+              <option value="torus">Torus Field</option>
+              <option value="noise">Noise Field</option>
+              <option value="attribute">Vertex / Particle / Volume Attribute</option>
+            </select>
+            <button type="button" onClick={() => void importCinema4DScene()} disabled={cinema4DImportBusy} className="rounded border border-[#806A3F] bg-[#342B19] px-2.5 py-1.5 text-[10px] text-[#F3DEAE] hover:bg-[#483A21] disabled:opacity-50">{cinema4DImportBusy ? 'Opening .c4d…' : 'Open .c4d Scene'}</button>
+            <button type="button" onClick={() => void runCinema4DRuntimeQa()} disabled={cinema4DQaBusy} className="rounded border border-[#805A44] bg-[#33251E] px-2.5 py-1.5 text-[10px] text-[#F4D8C3] hover:bg-[#493226] disabled:opacity-50">{cinema4DQaBusy ? 'Testing C4D…' : 'Test C4D + Bake'}</button>
+            <button type="button" onClick={applyFieldStackNow} className="rounded border border-[#547EA8] bg-[#1D4165] px-2.5 py-1.5 text-[10px] font-semibold text-[#E4F1FF] hover:bg-[#295781]">Apply Stack</button>
+            <button type="button" onClick={() => fieldStackInputRef.current?.click()} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Import Preset</button>
+            <button type="button" onClick={exportFieldStackPreset} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Export Preset</button>
+            <button type="button" onClick={() => cinema4dBakeInputRef.current?.click()} className="rounded border border-[#806A3F] bg-[#342B19] px-2.5 py-1.5 text-[10px] text-[#F3DEAE] hover:bg-[#483A21]">Import C4D Bake</button>
+            <input ref={fieldStackInputRef} type="file" accept=".json,.kfield.json,application/json" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importFieldStackPreset(file); event.currentTarget.value = ''; }} />
+            <input ref={cinema4dBakeInputRef} type="file" accept=".json,.kfield-bake.json,application/json" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void importCinema4DFieldBake(file); event.currentTarget.value = ''; }} />
+            <button type="button" disabled={volumeCacheBusy} onClick={() => void savePyroVolumeCache()} className="rounded border border-[#466A82] bg-[#172A37] px-2.5 py-1.5 text-[10px] text-[#D7EEFA] hover:bg-[#1C3A4E] disabled:opacity-50">{volumeCacheBusy ? 'Cache…' : 'Save Pyro Cache'}</button>
+            <button type="button" disabled={volumeCacheBusy} onClick={() => volumeCacheInputRef.current?.click()} className="rounded border border-[#466A82] bg-[#172A37] px-2.5 py-1.5 text-[10px] text-[#D7EEFA] hover:bg-[#1C3A4E] disabled:opacity-50">Load Pyro Cache</button>
+            <input ref={volumeCacheInputRef} type="file" accept=".kpyro,application/octet-stream" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) void loadPyroVolumeCache(file); event.currentTarget.value = ''; }} />
+            <button type="button" disabled={volumeCacheBusy} onClick={() => void importOpenVdbCache()} className="rounded border border-[#52755F] bg-[#192F25] px-2.5 py-1.5 text-[10px] text-[#D5F1DE] hover:bg-[#234331] disabled:opacity-50">Import OpenVDB</button>
+            <button type="button" disabled={volumeCacheBusy} onClick={() => void exportOpenVdbCache()} className="rounded border border-[#52755F] bg-[#192F25] px-2.5 py-1.5 text-[10px] text-[#D5F1DE] hover:bg-[#234331] disabled:opacity-50">Export OpenVDB</button>
+            <button type="button" onClick={createParticleSystem} className="rounded border border-[#3C7968] bg-[#17372F] px-2.5 py-1.5 text-[10px] text-[#D2F2E6] hover:bg-[#205040]">Add Particle System</button>
+            <select aria-label="Pyro solver type" value={pyroSolver} onChange={(event) => {
+              const value = event.target.value as 'eulerian' | 'flip';
+              pyroSolverRef.current = value;
+              setPyroSolver(value);
+            }} className="rounded border border-[#53617D] bg-[#201F32] px-2 py-1.5 text-[10px] text-[#E5E3FF]">
+              <option value="eulerian">Eulerian · WebGPU / Sparse CPU</option>
+              <option value="flip">CPU MAC / APIC FLIP</option>
+            </select>
+            <label className="flex items-center gap-1 text-[9px] text-[#DAD5F3]">FLIP {Math.round(flipRatio * 100)}%
+              <input aria-label="FLIP PIC blend" type="range" min="0" max="1" step="0.01" value={flipRatio} onChange={(event) => {
+                const value = Number(event.target.value);
+                flipRatioRef.current = value;
+                setFlipRatioState(value);
+                volumeVisualsRef.current.forEach((system) => { if (system.flip) system.flip.flipRatio = value; });
+              }} className="w-16 accent-[#A99BEA]" />
+            </label>
+            <label className="flex items-center gap-1 text-[9px] text-[#DAD5F3]">Particles {flipParticleCapacity.toLocaleString()}
+              <input aria-label="FLIP particle capacity" type="range" min="512" max="8192" step="256" value={flipParticleCapacity} onChange={(event) => {
+                const value = Math.round(Number(event.target.value));
+                flipParticleCapacityRef.current = value;
+                setFlipParticleCapacity(value);
+              }} className="w-20 accent-[#A99BEA]" />
+            </label>
+            <button type="button" onClick={() => void applyVolumeSolverToSelected()} className="rounded border border-[#5A4D86] bg-[#292440] px-2.5 py-1.5 text-[10px] text-[#E6DFFF] hover:bg-[#383052]">Apply Solver</button>
+
+            <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
+            <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'GPU Visual QA'}</button>
+            <button type="button" onClick={exportRuntimeQaReport} className="rounded border border-[#49745D] bg-[#172F25] px-2.5 py-1.5 text-[10px] text-[#D9F4E5] hover:bg-[#214534]">Export QA Report + PNG</button>
+            <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
+              {simulationRunning ? 'Pause Simulation' : 'Run Simulation'}
+            </button>
+          </div>
+
+          <details className="mt-2 rounded border border-[#33475A] bg-[#0F1A25] p-2">
+            <summary className="cursor-pointer select-none text-[10px] font-semibold uppercase tracking-[0.12em] text-[#BFD5E9]">
+              Pyro Solver Controls · Combustion · Turbulence · Pressure · Volume Shading
+            </summary>
+            <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 md:grid-cols-3 xl:grid-cols-4">
+              {([
+                ['buoyancy', 'Buoyancy', 0, 8, 0.05],
+                ['weight', 'Smoke Weight', 0, 3, 0.01],
+                ['cooling', 'Cooling', 0, 2, 0.01],
+                ['dissipation', 'Density Dissipation', 0, 2, 0.01],
+                ['burnRate', 'Fuel Burn Rate', 0, 8, 0.05],
+                ['ignitionTemperature', 'Ignition Temperature', 0, 1, 0.01],
+                ['heatYield', 'Heat Yield', 0, 4, 0.02],
+                ['sootYield', 'Soot / Smoke Yield', 0, 2, 0.01],
+                ['velocityDamping', 'Velocity Damping', 0.8, 1, 0.001],
+                ['vorticity', 'Vorticity / Turbulence', 0, 3, 0.01],
+                ['pressureIterations', 'Pressure Iterations', 2, 24, 1],
+                ['sourceRate', 'Fuel Source Rate', 0, 3, 0.01],
+              ] as Array<[keyof VolumeGpuOptions, string, number, number, number]>).map(([key, label, min, max, step]) => (
+                <label key={key} className="block min-w-0 text-[9px] text-[#AFC4D8]">
+                  <span className="flex justify-between gap-2"><span>{label}</span><span className="tabular-nums text-[#DCEAF7]">{pyroOptions[key].toFixed(key === 'velocityDamping' ? 3 : 2)}</span></span>
+                  <input aria-label={label} type="range" min={min} max={max} step={step} value={pyroOptions[key]} onChange={(event) => updatePyroOption(key, Number(event.target.value))} className="w-full accent-[#73B6D2]" />
+                </label>
+              ))}
+              <label className="block min-w-0 text-[9px] text-[#AFC4D8]">
+                <span className="flex justify-between gap-2"><span>Mask Influence</span><span className="tabular-nums">{simulationMaskInfluence.toFixed(2)}</span></span>
+                <input aria-label="Pyro mask influence" type="range" min="0" max="1" step="0.01" value={simulationMaskInfluence} onChange={(event) => { const value = Number(event.target.value); setSimulationMaskInfluence(value); simulationMaskInfluenceRef.current = value; }} className="w-full accent-[#73B6D2]" />
+              </label>
+            </div>
+            <div className="mt-3 border-t border-[#293C4D] pt-2">
+              <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.12em] text-[#BFD5E9]">Advanced Volume Shading</div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 md:grid-cols-3 xl:grid-cols-4">
+                <label className="flex items-center justify-between gap-2 text-[9px] text-[#AFC4D8]">Smoke Tint <input aria-label="Smoke tint" type="color" value={pyroShading.smokeColor} onChange={(event) => updatePyroShading({ smokeColor: event.target.value })} className="h-6 w-8 rounded border border-[#41556B] bg-transparent" /></label>
+                <label className="flex items-center justify-between gap-2 text-[9px] text-[#AFC4D8]">Fire Low <input aria-label="Fire low color" type="color" value={pyroShading.fireLowColor} onChange={(event) => updatePyroShading({ fireLowColor: event.target.value })} className="h-6 w-8 rounded border border-[#41556B] bg-transparent" /></label>
+                <label className="flex items-center justify-between gap-2 text-[9px] text-[#AFC4D8]">Fire Hot <input aria-label="Fire hot color" type="color" value={pyroShading.fireHighColor} onChange={(event) => updatePyroShading({ fireHighColor: event.target.value })} className="h-6 w-8 rounded border border-[#41556B] bg-transparent" /></label>
+                {([
+                  ['densityScale', 'Smoke Density', 0.1, 40, 0.1],
+                  ['heatScale', 'Heat Opacity', 0, 20, 0.1],
+                  ['scattering', 'Scattering', 0, 2, 0.01],
+                  ['ambient', 'Ambient Light', 0, 1, 0.01],
+                  ['fireEmission', 'Fire Emission', 0, 8, 0.05],
+                  ['anisotropy', 'Anisotropy', -0.8, 0.8, 0.01],
+                  ['steps', 'Raymarch Steps', 24, 160, 1],
+                ] as Array<[keyof VolumeShadingOptions, string, number, number, number]>).map(([key, label, min, max, step]) => (
+                  <label key={key} className="block min-w-0 text-[9px] text-[#AFC4D8]">
+                    <span className="flex justify-between gap-2"><span>{label}</span><span className="tabular-nums">{Number(pyroShading[key]).toFixed(2)}</span></span>
+                    <input aria-label={label} type="range" min={min} max={max} step={step} value={pyroShading[key]} onChange={(event) => updatePyroShading({ [key]: Number(event.target.value) })} className="w-full accent-[#E8A66F]" />
+                  </label>
+                ))}
+              </div>
+              <p className="mt-2 text-[9px] leading-4 text-[#8197A9]">Lighting includes a density-gradient normal and short self-shadow approximation. High raymarch steps increase GPU cost; this is not full multiple scattering or deep volumetric lighting.</p>
+            </div>
+          </details>
+
+          <div className="mt-2 grid grid-cols-[minmax(170px,230px)_minmax(0,1fr)] gap-3">
+            <div className="min-w-0">
+              <div className="mb-1 text-[9px] uppercase tracking-[0.13em] text-[#8197B4]">Ordered Field Layers · top to bottom</div>
+              <div className="max-h-[132px] space-y-1 overflow-y-auto pr-1">
+                {fieldStack.layers.map((layer, index) => (
+                  <div key={layer.id} className={'flex items-center gap-1 rounded border px-1.5 py-1 ' + (activeFieldId === layer.id ? 'border-[#6A91C4] bg-[#20334C]' : 'border-[#2D3D52] bg-[#121D2B]')}>
+                    <button type="button" onClick={() => setActiveFieldId(layer.id)} className="min-w-0 flex-1 truncate text-left text-[10px] text-[#DFE9F7]">{index + 1}. {layer.name}</button>
+                    <button type="button" aria-label={layer.enabled ? 'Disable field layer' : 'Enable field layer'} onClick={() => updateFieldLayer(layer.id, { enabled: !layer.enabled })} className={'rounded px-1 text-[9px] ' + (layer.enabled ? 'text-[#A9E2C7]' : 'text-[#72839A]')}>{layer.enabled ? 'ON' : 'OFF'}</button>
+                  </div>
+                ))}
+                {fieldStack.layers.length === 0 && <div className="rounded border border-dashed border-[#3C4D63] p-2 text-[10px] text-[#91A3BA]">Add a field layer to start building the stack.</div>}
+              </div>
+            </div>
+
+            {activeField ? (
+              <div className="min-w-0 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[10px] font-semibold text-[#D7E4F5]">{activeField.name} · {activeField.shape}</div>
+                  <div className="flex items-center gap-1">
+                    <button type="button" onClick={() => moveFieldLayer(activeField.id, -1)} title="Move field up in stack" className="rounded border border-[#35475D] px-1.5 py-1 text-[9px] text-[#C5D5E9]">↑</button>
+                    <button type="button" onClick={() => moveFieldLayer(activeField.id, 1)} title="Move field down in stack" className="rounded border border-[#35475D] px-1.5 py-1 text-[9px] text-[#C5D5E9]">↓</button>
+                    <button type="button" onClick={() => duplicateFieldLayer(activeField.id)} className="rounded border border-[#35475D] px-1.5 py-1 text-[9px] text-[#C5D5E9]">Duplicate</button>
+                    <button type="button" onClick={() => removeFieldLayer(activeField.id)} className="rounded border border-[#794A57] px-1.5 py-1 text-[9px] text-[#F3C6CF]">Delete</button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                  <select aria-label="Field shape" value={activeField.shape} onChange={(event) => updateFieldLayer(activeField.id, { shape: event.target.value as FieldShape })} className="min-w-0 rounded border border-[#35475D] bg-[#111D2B] px-2 py-1.5 text-[10px] text-[#DDE8F7]">
+                    <option value="sphere">Sphere</option><option value="linear">Linear</option><option value="box">Box</option><option value="cylinder">Cylinder</option><option value="cone">Cone</option><option value="capsule">Capsule</option><option value="torus">Torus</option><option value="noise">Noise</option><option value="attribute">Attribute</option>
+                  </select>
+                  <select aria-label="Field blend mode" value={activeField.blend} onChange={(event) => updateFieldLayer(activeField.id, { blend: event.target.value as FieldLayer['blend'] })} className="min-w-0 rounded border border-[#35475D] bg-[#111D2B] px-2 py-1.5 text-[10px] text-[#DDE8F7]">
+                    <option value="replace">Replace</option><option value="add">Add</option><option value="subtract">Subtract</option><option value="multiply">Multiply</option><option value="max">Maximum</option><option value="min">Minimum</option>
+                  </select>
+                  <select aria-label="Field falloff" value={activeField.falloff} onChange={(event) => updateFieldLayer(activeField.id, { falloff: event.target.value as FieldLayer['falloff'] })} className="min-w-0 rounded border border-[#35475D] bg-[#111D2B] px-2 py-1.5 text-[10px] text-[#DDE8F7]">
+                    <option value="linear">Linear Falloff</option><option value="smooth">Smooth</option><option value="smoother">Smoother</option><option value="constant">Constant / Hard</option>
+                  </select>
+                  {activeField.shape === 'attribute' && (
+                    <select aria-label="Field source attribute" value={activeField.sourceAttribute} onChange={(event) => updateFieldLayer(activeField.id, { sourceAttribute: event.target.value })} className="min-w-0 rounded border border-[#35475D] bg-[#111D2B] px-2 py-1.5 text-[10px] text-[#DDE8F7]">
+                      {['density','age','ageNormalized','lifetime','speed','normalY','colorLuma','red','green','blue','u','v','xNormalized','yNormalized','zNormalized'].map((attribute) => <option key={attribute} value={attribute}>{attribute}</option>)}
+                    </select>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  <label className="block text-[9px] text-[#AFC1D8]">Strength · {Math.round(activeField.strength * 100)}%
+                    <input aria-label="Field strength" type="range" min="0" max="1" step="0.01" value={activeField.strength} onChange={(event) => updateFieldLayer(activeField.id, { strength: Number(event.target.value) })} className="w-full accent-[#81B1ED]" />
+                  </label>
+                  <label className="block text-[9px] text-[#AFC1D8]">Offset · {activeField.offset.toFixed(2)}
+                    <input aria-label="Field offset" type="range" min="-1" max="1" step="0.01" value={activeField.offset} onChange={(event) => updateFieldLayer(activeField.id, { offset: Number(event.target.value) })} className="w-full accent-[#81B1ED]" />
+                  </label>
+                  <label className="block text-[9px] text-[#AFC1D8]">Contrast · {activeField.contrast.toFixed(2)}
+                    <input aria-label="Field contrast" type="range" min="0.1" max="4" step="0.05" value={activeField.contrast} onChange={(event) => updateFieldLayer(activeField.id, { contrast: Number(event.target.value) })} className="w-full accent-[#81B1ED]" />
+                  </label>
+                  <label className="block text-[9px] text-[#AFC1D8]">Noise Scale · {activeField.noiseScale.toFixed(1)}
+                    <input aria-label="Field noise scale" type="range" min="0.5" max="16" step="0.1" value={activeField.noiseScale} onChange={(event) => updateFieldLayer(activeField.id, { noiseScale: Number(event.target.value) })} className="w-full accent-[#81B1ED]" />
+                  </label>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['X','Y','Z'] as const).map((axis, index) => (
+                    <label key={'pos-'+axis} className="text-[9px] text-[#8FA5C0]">Position {axis}
+                      <input type="number" step="0.1" value={activeField.position[index]} onChange={(event) => updateFieldLayer(activeField.id, { position: activeField.position.map((value, i) => i === index ? Number(event.target.value) || 0 : value) as [number, number, number] })} className="mt-0.5 w-full rounded border border-[#35475D] bg-[#111D2B] px-1.5 py-1 text-[10px] text-[#E0EAF7]" />
+                    </label>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['X','Y','Z'] as const).map((axis, index) => (
+                    <label key={'scale-'+axis} className="text-[9px] text-[#8FA5C0]">Scale {axis}
+                      <input type="number" min="0.01" step="0.1" value={activeField.scale[index]} onChange={(event) => updateFieldLayer(activeField.id, { scale: activeField.scale.map((value, i) => i === index ? Math.max(0.01, Number(event.target.value) || 0.01) : value) as [number, number, number] })} className="mt-0.5 w-full rounded border border-[#35475D] bg-[#111D2B] px-1.5 py-1 text-[10px] text-[#E0EAF7]" />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ) : <div className="self-center text-[11px] text-[#8CA0BA]">No Field Layer selected.</div>}
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-[#293A50] pt-2">
+            <span className="text-[9px] text-[#91A6C0]">Field Stack evaluates in layer order · red preview = high mask weight</span>
+            <label className="flex items-center gap-2 text-[9px] text-[#B6C7DB]">Simulation Mask Damping · {Math.round(simulationMaskInfluence * 100)}%
+              <input aria-label="Simulation mask damping" type="range" min="0" max="1" step="0.01" value={simulationMaskInfluence} onChange={(event) => setSimulationMaskInfluence(Number(event.target.value))} className="w-24 accent-[#81B1ED]" />
+            </label>
+            <span className="text-[9px] text-[#7187A2]">Particles: {particleVisualsRef.current.reduce((sum, system) => sum + system.state.mask.length, 0).toLocaleString()} · Volume grids: {volumeVisualsRef.current.length}</span>
+          </div>
+        </section>
       )}
 
       <div className="flex min-h-0 flex-1">
@@ -1734,7 +3407,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             }}
             onPointerMove={(event) => {
               if (maskDragRef.current) applyMaskBrushAtPointer(event.clientX, event.clientY);
-              else if (maskMode && maskShapeStartRef.current && (maskTool === 'lasso' || maskTool === 'curve')) {
+              else if (maskMode && maskShapeStartRef.current && (maskTool === 'pen' || maskTool === 'lasso' || maskTool === 'curve')) {
                 const points = maskShapePointsRef.current;
                 const last = points[points.length - 1];
                 if (!last || Math.hypot(event.clientX - last.x, event.clientY - last.y) >= 4) points.push({ x: event.clientX, y: event.clientY });
@@ -1787,6 +3460,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           {sculptMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A3D] bg-[#2A2118]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9B6]">Sculpt: {sculptBrushMode} · drag on the selected mesh · BVH accelerated</div>}
           {maskMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A5D] bg-[#2A1C25]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9E1]">Mask: {maskTool} · {maskPaintMode} · red overlay = masked · drag on selected mesh</div>}
           {error && <div className="absolute bottom-3 left-3 right-3 z-20 rounded border border-[#8D4A4A] bg-[#381D22]/95 px-3 py-2 text-[11px] text-[#FFC5C5]">{error}</div>}
+          {cyclesBusy && <div className="pointer-events-none absolute bottom-12 left-3 z-20 w-[min(420px,calc(100%-24px))] rounded border border-[#496848] bg-[#142218]/95 px-3 py-2 text-[10px] text-[#DDEED7]"><div className="mb-1 flex items-center justify-between gap-3"><span>Cycles EXR sequence</span><span className="font-mono">{cyclesProgress?.percent ?? 0}% · {cyclesProgress?.completedFrames ?? 0}/{cyclesProgress?.totalFrames ?? 0} frames</span></div><div className="h-1.5 overflow-hidden rounded bg-[#324633]"><div className="h-full rounded bg-[#8FCB79] transition-[width]" style={{ width: (cyclesProgress?.percent ?? 0) + "%" }} /></div><div className="mt-1 truncate text-[#AFC7A7]">{cyclesProgress?.outputDirectory ?? "Preparing render…"}</div></div>}
           {!error && <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-[#2D3B4C] bg-[#101925]/85 px-2.5 py-1.5 text-[10px] text-[#8DA1BA]">{status} · Drag orbit · Scroll zoom · Right-drag pan</div>}
         </section>
 

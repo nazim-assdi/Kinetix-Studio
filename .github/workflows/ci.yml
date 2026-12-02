@@ -1,12 +1,14 @@
 name: Kinetix Studio CI
+# CI validates code/build; local GPU and licensed Cinema 4D QA are captured by the desktop diagnostic report.
 
 on:
   push:
     branches:
-      - "**"
+      - main
   pull_request:
     branches:
       - main
+      - feature/unified-effects-auto-keyframes-workspace
 
 permissions:
   contents: read
@@ -23,9 +25,88 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Validate Cinema 4D bridge Python syntax
+        run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py
+      - name: Validate Cinema 4D, OpenVDB and Blender bridge Python syntax
+        run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py integrations/openvdb/kinetix_openvdb_bridge.py integrations/blender/kinetix_cycles_render.py integrations/blender/smoke_scene.py
+      - name: Test OpenVDB bridge cache codec
+        run: python integrations/openvdb/kinetix_openvdb_bridge.py --self-test
       - name: Run engine tests
         run: npm test
       - name: Type-check
         run: npm run lint
       - name: Build production bundle
         run: npm run build
+
+  cycles-smoke:
+    name: Blender Cycles EXR sequence smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install headless Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends blender python3-numpy
+          blender --version
+          blender --background --factory-startup --python-expr "import sys; print('BLENDER_PYTHON_VERSION:' + sys.version); import numpy; print('BLENDER_NUMPY_VERSION:' + numpy.__version__)"
+      - name: Verify official ACES 2.0 OCIO config in Blender
+        run: |
+          curl --fail --location --retry 3 --output /tmp/kinetix-aces-cg.ocio https://github.com/AcademySoftwareFoundation/OpenColorIO-Config-ACES/releases/download/v4.0.0/cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio
+          echo "9e3ec773a7fbc0bb6666e428dedd8ccec4f59b8b6d40506c825cc7a8c02ff2ff  /tmp/kinetix-aces-cg.ocio" | sha256sum --check
+          OCIO=/tmp/kinetix-aces-cg.ocio blender --background --factory-startup --python-expr "import bpy; import runpy; d=runpy.run_path('integrations/blender/kinetix_cycles_render.py'); result=d['configure_colour_management'](bpy.context.scene); print('KINETIX_ACES_SMOKE:' + repr(result)); assert result[0].startswith('ACEScg') and (result[1].startswith('ACES 2.0') or result[1].startswith('ACES 1.3'))"
+      - name: Create animated PBR GLB fixture
+        run: |
+          mkdir -p /tmp/kinetix-cycles-smoke/output
+          blender --background --factory-startup --python integrations/blender/smoke_scene.py -- /tmp/kinetix-cycles-smoke/animated-test.glb
+          cp /tmp/kinetix-cycles-smoke/animated-test.glb /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb
+      - name: Render multilayer EXR sequence with Cycles CPU
+        run: |
+          blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":30}'
+      - name: Verify EXR, AOV, Light Group and display preview outputs
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('/tmp/kinetix-cycles-smoke/output')
+          manifest = json.loads((root / 'Kinetix-Cycles-Manifest.json').read_text())
+          assert manifest['complete'] is True, manifest
+          assert manifest['fps'] == 30, manifest
+          assert manifest['frameEnd'] >= manifest['frameStart'] + 1, manifest
+          assert manifest['totalFrames'] == manifest['frameEnd'] - manifest['frameStart'] + 1, manifest
+          assert manifest['previewComplete'] is True, manifest.get('previewWarnings')
+          assert 'use_pass_z' in manifest['passes'], manifest['passes']
+          assert 'use_pass_object_index' in manifest['passes'], manifest['passes']
+          assert 'use_pass_material_index' in manifest['passes'], manifest['passes']
+          assert manifest['sceneUnits']['lengthUnit'] == 'METERS', manifest['sceneUnits']
+          assert manifest['sourceSha256'], manifest
+          assert manifest['assetPackaging'] == 'Embedded GLB scene assets', manifest
+          assert manifest['sourceAsset'] == 'Kinetix-Scene.glb', manifest
+          assert (root / manifest['sourceAsset']).is_file(), manifest
+          assert manifest['objectIdCount'] >= 1, manifest['objectIdCount']
+          assert manifest['materialIdCount'] >= 1, manifest['materialIdCount']
+          assert manifest['lightGroups']['groups'], manifest['lightGroups']
+          assert manifest['lightGroups']['assignedLights'], manifest['lightGroups']
+          assert isinstance(manifest['denoisingEnabled'], bool), manifest
+          assert manifest['denoiser'], manifest
+          assert manifest['renderedThisRun'] == manifest['totalFrames'], manifest
+          preview = root / 'Preview-PNG'
+          for frame in range(manifest['frameStart'], manifest['frameEnd'] + 1):
+              exr = root / f'frame_{frame:06d}.exr'
+              png = preview / f'frame_{frame:06d}.png'
+              assert exr.read_bytes()[:4] == bytes((0x76, 0x2f, 0x31, 0x01)), exr
+              assert png.read_bytes()[:8] == bytes((0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)), png
+          print('Cycles EXR/AOV/Light Group/PNG smoke test passed:', manifest['renderDevice'])
+          PY
+      - name: Verify interrupted-job resume skips validated frames
+        run: |
+          blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":30}'
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          manifest = json.loads(Path('/tmp/kinetix-cycles-smoke/output/Kinetix-Cycles-Manifest.json').read_text())
+          assert manifest['complete'] is True, manifest
+          assert manifest['renderedThisRun'] == 0, manifest
+          assert manifest['skippedFrames'] == manifest['totalFrames'], manifest
+          print('Cycles resume test passed: both validated frames were reused.')
+          PY

@@ -249,6 +249,11 @@ const DEFAULT_ANIMATABLE_MASK: LayerMask = {
   feather: 0,
   inverted: false,
   opacity: 100,
+  generator: 'none',
+  generatorAmount: 65,
+  grow: 0,
+  sharpen: 0,
+  smooth: 0,
 };
 
 const MASK_ANIMATABLE_FIELDS: Partial<Record<AnimatableProperty, keyof LayerMask>> = {
@@ -331,6 +336,14 @@ export function updateMaskAtTime(
       enabled: nextMask.enabled,
       shape: nextMask.shape,
       inverted: nextMask.inverted,
+      points: nextMask.points,
+      paths: nextMask.paths,
+      strokeWidth: nextMask.strokeWidth,
+      generator: nextMask.generator ?? 'none',
+      generatorAmount: nextMask.generatorAmount ?? 65,
+      grow: nextMask.grow ?? 0,
+      sharpen: nextMask.sharpen ?? 0,
+      smooth: nextMask.smooth ?? 0,
     },
   };
 
