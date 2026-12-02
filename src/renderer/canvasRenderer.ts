@@ -253,11 +253,12 @@ function drawExtrudedShapeSides(
   anchorX: number,
   anchorY: number,
   depth: number,
-  composition?: CompositionSettings
+  composition?: CompositionSettings,
+  runtimeHost?: ExpressionRuntimeHost
 ) {
   const props = clip.shapeProps;
   if (!props || Math.abs(depth) <= 0.01) return;
-  const shapeTransform = evaluateClipTransform(clip, playheadTime, clips, new Set(), composition);
+  const shapeTransform = evaluateClipTransform(clip, playheadTime, clips, new Set(), composition, runtimeHost);
   const shapeWidth = Math.max(1, shapeTransform.shapeWidth ?? props.width);
   const shapeHeight = Math.max(1, shapeTransform.shapeHeight ?? props.height);
   const halfW = shapeWidth / 2;
@@ -2351,7 +2352,8 @@ function renderOrthographic3DView(
   playheadTime: number,
   selectedClipId: string | null,
   orbit: ViewportOrbitState = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
-  composition?: CompositionSettings
+  composition?: CompositionSettings,
+  runtimeHost?: ExpressionRuntimeHost
 ) {
   ctx.fillStyle = '#0D0F14';
   ctx.fillRect(0, 0, width, height);
@@ -2445,7 +2447,7 @@ function renderOrthographic3DView(
   }
 
   for (const clip of activeClips) {
-    const world = resolveWorldTransform(clip, clips, playheadTime, composition);
+    const world = resolveWorldTransform(clip, clips, playheadTime, composition, runtimeHost);
     const isSelected = clip.id === selectedClipId;
     const orientation = world.orientation ?? quaternionFromEuler(world.rotationX, world.rotationY, world.rotation);
     const origin = { x: world.x, y: world.y, z: world.z };
@@ -2679,6 +2681,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   ctx.imageSmoothingQuality = 'high';
 
   const { width, height } = composition;
+  const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition);
   const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
   const overflow = Math.max(0, Math.min(640, Math.round(previewOverflow)));
   const stageWidth = width + overflow * 2;
@@ -2717,7 +2720,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       playheadTime,
       selectedClipId,
       viewportOrbit,
-      composition
+      composition,
+      expressionHost
     );
     return null;
   }
@@ -3534,7 +3538,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           ax,
           ay,
           planeDepth,
-          composition
+          composition,
+          expressionHost
         );
       }
 
@@ -3812,8 +3817,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     // Sort 3D clips back-to-front within track if multiple 3D layers share track
     activeClips.sort((a, b) => {
       if (!a.is3D && !b.is3D) return 0;
-      const wa = resolveWorldTransform(a, clips, playheadTime, composition);
-      const wb = resolveWorldTransform(b, clips, playheadTime, composition);
+      const wa = resolveWorldTransform(a, clips, playheadTime, composition, expressionHost);
+      const wb = resolveWorldTransform(b, clips, playheadTime, composition, expressionHost);
       return wb.z - wa.z;
     });
 
@@ -4057,7 +4062,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   const selectedBoxClip = finalSelectedBox
     ? clips.find((clip) => clip.id === finalSelectedBox.clipId)
     : null;
-  const selectedBoxOpacity = selectedBoxClip ? resolveWorldTransform(selectedBoxClip, clips, playheadTime, composition).opacity : 100;
+  const selectedBoxOpacity = selectedBoxClip ? resolveWorldTransform(selectedBoxClip, clips, playheadTime, composition, expressionHost).opacity : 100;
   if (drawGizmo && finalSelectedBox && selectedBoxOpacity > 0.01) {
     ctx.save();
     ctx.translate(finalSelectedBox.cx, finalSelectedBox.cy);
