@@ -34,38 +34,96 @@
 // need to enquire things from your host.
 namespace MyHost {
 
+  static std::size_t bytesPerComponent() {
+    if (gRenderFrameContext.pixelFormat == "RGBA16F") return 2;
+    if (gRenderFrameContext.pixelFormat == "RGBA32F") return 4;
+    return 1;
+  }
+
+  static const std::string& bitDepthName() {
+    static const std::string byteDepth(kOfxBitDepthByte);
+    static const std::string halfDepth(kOfxBitDepthHalf);
+    static const std::string floatDepth(kOfxBitDepthFloat);
+    if (gRenderFrameContext.pixelFormat == "RGBA16F") return halfDepth;
+    if (gRenderFrameContext.pixelFormat == "RGBA32F") return floatDepth;
+    return byteDepth;
+  }
+
+  static std::uint16_t floatToHalf(float value) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const std::uint32_t sign = (bits >> 16) & 0x8000U;
+    const std::uint32_t exponent = (bits >> 23) & 0xffU;
+    const std::uint32_t mantissa = bits & 0x7fffffU;
+    if (exponent == 0xffU) {
+      return static_cast<std::uint16_t>(sign | 0x7c00U | (mantissa ? 0x0200U : 0U));
+    }
+    int halfExponent = static_cast<int>(exponent) - 127 + 15;
+    if (halfExponent <= 0) {
+      if (halfExponent < -10) return static_cast<std::uint16_t>(sign);
+      const std::uint32_t normalized = (mantissa | 0x800000U) >> (1 - halfExponent);
+      return static_cast<std::uint16_t>(sign | ((normalized + 0x1000U) >> 13));
+    }
+    if (halfExponent >= 31) return static_cast<std::uint16_t>(sign | 0x7c00U);
+    std::uint32_t roundedMantissa = (mantissa + 0x1000U) >> 13;
+    if (roundedMantissa == 0x400U) {
+      roundedMantissa = 0;
+      ++halfExponent;
+      if (halfExponent >= 31) return static_cast<std::uint16_t>(sign | 0x7c00U);
+    }
+    return static_cast<std::uint16_t>(sign | (static_cast<std::uint32_t>(halfExponent) << 10) | roundedMantissa);
+  }
+
+  static void writeComponent(std::uint8_t* destination, std::uint8_t input) {
+    if (gRenderFrameContext.pixelFormat == "RGBA16F") {
+      const std::uint16_t half = floatToHalf(static_cast<float>(input) / 255.0f);
+      std::memcpy(destination, &half, sizeof(half));
+    } else if (gRenderFrameContext.pixelFormat == "RGBA32F") {
+      const float normalized = static_cast<float>(input) / 255.0f;
+      std::memcpy(destination, &normalized, sizeof(normalized));
+    } else {
+      *destination = input;
+    }
+  }
+
   static OfxRectI currentPixelBounds() {
     return {0, 0, gRenderFrameContext.width, gRenderFrameContext.height};
   }
 
   MyImage::MyImage(MyClipInstance &clip, OfxTime time, const std::vector<std::uint8_t>* rgbaTopDown, int view)
-    : OFX::Host::ImageEffect::Image(clip), _data(nullptr)
+    : OFX::Host::ImageEffect::Image(clip)
   {
     std::cerr << "[OFX render] Building " << (clip.isOutputClip() ? "output" : "input") << " image\\n";
     const int width = gRenderFrameContext.width;
     const int height = gRenderFrameContext.height;
     if (width < 1 || height < 1) throw std::runtime_error("Invalid OFX render dimensions.");
-    _data = new OfxRGBAColourB[static_cast<std::size_t>(width) * static_cast<std::size_t>(height)];
-    std::memset(_data, 0, static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sizeof(OfxRGBAColourB));
+    const std::size_t componentBytes = bytesPerComponent();
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4 * componentBytes;
+    const std::size_t expectedBytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
+    _storage.assign(rowBytes * static_cast<std::size_t>(height), 0);
+
     if (!clip.isOutputClip() && rgbaTopDown) {
-      const std::size_t expected = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
-      if (rgbaTopDown->size() != expected) {
-        delete[] _data;
-        _data = nullptr;
-        throw std::runtime_error("The connected input RGBA8 frame size does not match the requested dimensions.");
+      if (rgbaTopDown->size() != expectedBytes) {
+        throw std::runtime_error("The connected input frame must be RGBA8 before native OFX depth conversion.");
       }
-      auto* bytes = reinterpret_cast<std::uint8_t*>(_data);
-      const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
       for (int y = 0; y < height; ++y) {
-        const auto sourceOffset = static_cast<std::size_t>(height - 1 - y) * rowBytes;
+        const auto sourceOffset = static_cast<std::size_t>(height - 1 - y) * static_cast<std::size_t>(width) * 4;
         const auto destinationOffset = static_cast<std::size_t>(y) * rowBytes;
-        std::memcpy(bytes + destinationOffset, rgbaTopDown->data() + sourceOffset, rowBytes);
+        for (int x = 0; x < width; ++x) {
+          for (int channel = 0; channel < 4; ++channel) {
+            const auto sourceIndex = sourceOffset + static_cast<std::size_t>(x) * 4 + static_cast<std::size_t>(channel);
+            const auto destinationIndex = destinationOffset +
+              (static_cast<std::size_t>(x) * 4 + static_cast<std::size_t>(channel)) * componentBytes;
+            writeComponent(_storage.data() + destinationIndex, (*rgbaTopDown)[sourceIndex]);
+          }
+        }
       }
     }
 
     setDoubleProperty(kOfxImageEffectPropRenderScale, 1.0, 0);
     setDoubleProperty(kOfxImageEffectPropRenderScale, 1.0, 1);
-    setPointerProperty(kOfxImagePropData, _data);
+    setPointerProperty(kOfxImagePropData, _storage.data());
+    setStringProperty(kOfxImageEffectPropPixelDepth, bitDepthName());
     const OfxRectI bounds = currentPixelBounds();
     setIntProperty(kOfxImagePropBounds, bounds.x1, 0);
     setIntProperty(kOfxImagePropBounds, bounds.y1, 1);
@@ -75,21 +133,19 @@ namespace MyHost {
     setIntProperty(kOfxImagePropRegionOfDefinition, bounds.y1, 1);
     setIntProperty(kOfxImagePropRegionOfDefinition, bounds.x2, 2);
     setIntProperty(kOfxImagePropRegionOfDefinition, bounds.y2, 3);
-    setIntProperty(kOfxImagePropRowBytes, width * static_cast<int>(sizeof(OfxRGBAColourB)));
+    setIntProperty(kOfxImagePropRowBytes, static_cast<int>(rowBytes));
   }
 
   OfxRGBAColourB* MyImage::pixel(int x, int y) const {
+    if (gRenderFrameContext.pixelFormat != "RGBA8") return nullptr;
     const OfxRectI bounds = getBounds();
     if (x < bounds.x1 || x >= bounds.x2 || y < bounds.y1 || y >= bounds.y2) return nullptr;
     const int rowBytes = getIntProperty(kOfxImagePropRowBytes);
     const int offset = (y - bounds.y1) * rowBytes + (x - bounds.x1) * static_cast<int>(sizeof(OfxRGBAColourB));
-    return reinterpret_cast<OfxRGBAColourB*>(reinterpret_cast<char*>(_data) + offset);
+    return reinterpret_cast<OfxRGBAColourB*>(const_cast<std::uint8_t*>(_storage.data()) + offset);
   }
 
-  MyImage::~MyImage() {
-    delete[] _data;
-    _data = nullptr;
-  }
+  MyImage::~MyImage() = default;
 
   MyClipInstance::MyClipInstance(MyEffectInstance* effect, OFX::Host::ImageEffect::ClipDescriptor *desc)
     : OFX::Host::ImageEffect::ClipInstance(effect, *desc)
@@ -108,9 +164,8 @@ namespace MyHost {
   /// Get the Raw Unmapped Pixel Depth from the host. We are always 8 bits in our example
   const std::string &MyClipInstance::getUnmappedBitDepth() const
   {
-    static const std::string byteDepth(kOfxBitDepthByte);
     static const std::string noDepth(kOfxBitDepthNone);
-    return getConnected() ? byteDepth : noDepth;
+    return getConnected() ? bitDepthName() : noDepth;
   }
     
   /// Get the Raw Unmapped Components from the host. In our example we are always RGBA
