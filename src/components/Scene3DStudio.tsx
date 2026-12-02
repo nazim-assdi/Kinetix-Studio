@@ -810,7 +810,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         const binary = window.atob(encoded);
         const bytes = new Uint8Array(binary.length);
         for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-        downloadBlob(new Blob([bytes], { type: 'image/png' }), 'Kinetix-Runtime-QA-Viewport.png');
+        const pngBuffer = new ArrayBuffer(bytes.byteLength);
+        new Uint8Array(pngBuffer).set(bytes);
+        downloadBlob(new Blob([pngBuffer], { type: 'image/png' }), 'Kinetix-Runtime-QA-Viewport.png');
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : 'Viewport screenshot could not be captured.';
         setError('QA JSON was exported, but viewport PNG capture failed: ' + message);
