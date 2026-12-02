@@ -7,8 +7,8 @@ Status: **A shared WebGPU timeline compositor now drives the Active Camera Progr
 1. The editor evaluates the active timeline time, visible/solo tracks, neighbouring transition clips, track mattes, transforms, cameras/lights and media frames.
 2. Each clip is rasterized in isolation by the existing reference layer renderer. It preserves the established video/image frame decode, text and vector drawing, per-clip effects and color grades, masks/person mattes, parent transforms and 3D camera projection. The isolated result is a transparent layer surface with clip opacity baked in and its blend mode left for the compositor.
 3. Each isolated canvas is uploaded to a WebGPU RGBA8 source texture. A shader pass converts the encoded colour values into linear premultiplied RGBA16F working textures.
-4. The GPU render graph applies layer order, premultiplied-alpha source-over and supported blend modes (multiply, screen, overlay, add), built-in cross-dissolve/dip/wipe/push/zoom transitions (including push/zoom intensity), and supported adjustment-layer brightness/contrast/saturation passes. Final readback converts the GPU's premultiplied linear working pixels to straight-alpha sRGB for ImageData and FFmpeg.
-5. An ACES tone-map and sRGB output pass writes the final RGBA8 SDR frame. Program Monitor displays the frame; PNG snapshot and offline MP4 export use the same frame function. The native FFmpeg worker still performs audio muxing and video encoding.
+4. The GPU render graph applies layer order, premultiplied-alpha source-over and supported blend modes (multiply, screen, overlay, add), built-in cross-dissolve/dip/wipe/push/zoom transitions (including push/zoom intensity), and one supported brightness/exposure/contrast/saturation or black-and-white adjustment effect per adjustment layer. Final readback converts the GPU's premultiplied linear working pixels to straight-alpha sRGB for ImageData and FFmpeg.
+5. A linear-to-sRGB output pass writes the final straight-alpha RGBA8 SDR frame. ACES remains an optional shader path for future HDR input but is not forced on existing SDR material. Program Monitor displays the frame; PNG snapshot and offline MP4 export use the same frame function. The native FFmpeg worker still performs audio muxing and video encoding.
 
 ## WebGPU graph and resources
 
@@ -33,8 +33,8 @@ Status: **A shared WebGPU timeline compositor now drives the Active Camera Progr
 | Clip-local effect stacks, LUTs and detailed color grade | Preserved in isolated layer | Existing CPU layer renderer; not every effect has a WGSL kernel |
 | Blend modes | GPU: normal, multiply, screen, overlay and add | Advanced modes outside this set use the compatibility renderer when not represented |
 | Built-in transitions | GPU: cross-dissolve, dip-black, dip-white, wipe, push and zoom | Native OpenFX transition is prepared by the native OFX host and uploaded as a source layer |
-| Adjustment layers | GPU: simple brightness/exposure, contrast, saturation and black-and-white | Unsupported adjustment effects/parameters switch the frame/export to Canvas2D |
-| Output transform | GPU ACES tone-map + sRGB encoding to RGBA8 | No full HDR/10-bit export path yet |
+| Adjustment layers | GPU: one supported brightness/exposure/contrast/saturation or black-and-white effect per layer | Stacked or unsupported adjustment effects/parameters switch the frame/export to Canvas2D |
+| Output transform | GPU linear-to-sRGB straight-alpha encoding to RGBA8; optional ACES kernel retained but not applied to SDR input | No full HDR/10-bit export path yet |
 | MP4 export | GPU frame composition + GPU readback; native FFmpeg encodes H.264/AAC | Encoder still receives RGBA8; audio mix remains CPU |
 
 ## Program Monitor and playback
