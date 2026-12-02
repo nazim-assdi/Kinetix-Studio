@@ -26,13 +26,14 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     fps: number;
     timeSeconds: number;
     pixelAspect?: number;
+        pixelFormat?: 'RGBA8' | 'RGBA16F' | 'RGBA32F';
     rgba?: ArrayBuffer | Uint8Array;
     inputs?: Array<{
       name: string;
       frames: Array<{ timeSeconds: number; rgba: ArrayBuffer | Uint8Array }>;
     }>;
     parameters?: Record<string, number | boolean>;
-  }): Promise<{ width: number; height: number; format: 'RGBA8'; context: 'filter' | 'transition'; rgba: ArrayBuffer }> =>
+  }): Promise<{ width: number; height: number; format: 'RGBA8'; pixelFormat: 'RGBA8' | 'RGBA16F' | 'RGBA32F'; context: 'filter' | 'transition'; rgba: ArrayBuffer }> =>
     ipcRenderer.invoke('kinetix:render-ofx-frame', args),
   scanOpenFxPlugins: (): Promise<{
       cancelled: boolean;
