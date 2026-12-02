@@ -185,6 +185,28 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
   OfxStatus clearPersistentMessage() override { return kOfxStatOK; }
 };
 
+struct PersistentOfxSession {
+  std::unique_ptr<KinetixOfxHost> host;
+  std::unique_ptr<OFX::Host::ImageEffect::PluginCache> imageEffectCache;
+  std::unique_ptr<OFX::Host::ImageEffect::Instance> instance;
+  std::string identifier;
+  std::string context;
+  std::vector<std::string> directories;
+};
+
+std::unique_ptr<PersistentOfxSession> gPersistentOfxSession;
+
+void destroyPersistentOfxSession() {
+  if (!gPersistentOfxSession) return;
+  gPersistentOfxSession->instance.reset();
+  // The SDK's process-global cache owns plugin binaries/handlers. Clear it
+  // while the associated Host and ImageEffect PluginCache are still alive.
+  OFX::Host::PluginCache::clearPluginCache();
+  gPersistentOfxSession->imageEffectCache.reset();
+  gPersistentOfxSession->host.reset();
+  gPersistentOfxSession.reset();
+}
+
  
 double readNumberField(const std::string& line, const std::string& key, double fallback) {
   const std::regex expression("\"" + key + R"("\s*:\s*(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
@@ -369,30 +391,59 @@ std::string renderPluginFrame(const std::string& requestLine) {
     }
   }
 
-  KinetixOfxHost host;
-  auto* globalCache = OFX::Host::PluginCache::getPluginCache();
-  globalCache->setCacheVersion("KinetixOFXHost-0.3");
-  for (const auto& directory : readDirectories(requestLine)) globalCache->addFileToPath(directory, true);
+  const auto directories = readDirectories(requestLine);
+  const bool canReuseSession = gPersistentOfxSession &&
+    gPersistentOfxSession->identifier == pluginIdentifier &&
+    gPersistentOfxSession->context == ofxContext &&
+    gPersistentOfxSession->directories == directories;
 
-  OFX::Host::ImageEffect::PluginCache imageEffectCache(host);
-  imageEffectCache.registerInCache(*globalCache);
-  globalCache->scanPluginFiles();
-  OFX::Host::ImageEffect::ImageEffectPlugin* plugin = imageEffectCache.getPluginById(pluginIdentifier);
-  if (!plugin) throw std::runtime_error("The requested OpenFX plug-in was not found in the selected directories.");
-  if (!plugin->getContext(ofxContext)) {
-    throw std::runtime_error("This OFX plug-in does not expose the requested " + contextName + " context.");
+  if (!canReuseSession) {
+    destroyPersistentOfxSession();
+    auto session = std::make_unique<PersistentOfxSession>();
+    session->identifier = pluginIdentifier;
+    session->context = ofxContext;
+    session->directories = directories;
+    session->host = std::make_unique<KinetixOfxHost>();
+
+    auto* globalCache = OFX::Host::PluginCache::getPluginCache();
+    globalCache->setCacheVersion("KinetixOFXHost-0.4");
+    for (const auto& directory : directories) globalCache->addFileToPath(directory, true);
+
+    session->imageEffectCache = std::make_unique<OFX::Host::ImageEffect::PluginCache>(*session->host);
+    session->imageEffectCache->registerInCache(*globalCache);
+    globalCache->scanPluginFiles();
+    OFX::Host::ImageEffect::ImageEffectPlugin* plugin =
+      session->imageEffectCache->getPluginById(pluginIdentifier);
+    if (!plugin) {
+      destroyPersistentOfxSession();
+      throw std::runtime_error("The requested OpenFX plug-in was not found in the selected directories.");
+    }
+    if (!plugin->getContext(ofxContext)) {
+      destroyPersistentOfxSession();
+      throw std::runtime_error("This OFX plug-in does not expose the requested " + contextName + " context.");
+    }
+
+    session->instance.reset(plugin->createInstance(ofxContext, nullptr));
+    if (!session->instance) {
+      destroyPersistentOfxSession();
+      throw std::runtime_error("The OpenFX plug-in instance could not be created for the requested context.");
+    }
+    const OfxStatus createStatus = session->instance->createInstanceAction();
+    if (createStatus != kOfxStatOK && createStatus != kOfxStatReplyDefault) {
+      session->instance.reset();
+      OFX::Host::PluginCache::clearPluginCache();
+      throw std::runtime_error("The OpenFX create-instance action failed with status " + std::to_string(createStatus) + ".");
+    }
+    if (!session->instance->getClipPreferences()) {
+      session->instance.reset();
+      OFX::Host::PluginCache::clearPluginCache();
+      throw std::runtime_error("The OpenFX plug-in rejected the host's RGBA8 clip preferences.");
+    }
+    gPersistentOfxSession = std::move(session);
   }
 
-  std::unique_ptr<OFX::Host::ImageEffect::Instance> instance(plugin->createInstance(ofxContext, nullptr));
-  if (!instance) throw std::runtime_error("The OpenFX plug-in instance could not be created for the requested context.");
-
-  const OfxStatus createStatus = instance->createInstanceAction();
-  if (createStatus != kOfxStatOK && createStatus != kOfxStatReplyDefault) {
-    throw std::runtime_error("The OpenFX create-instance action failed with status " + std::to_string(createStatus) + ".");
-  }
-  if (!instance->getClipPreferences()) {
-    throw std::runtime_error("The OpenFX plug-in rejected the host's RGBA8 clip preferences.");
-  }
+  auto* instance = gPersistentOfxSession->instance.get();
+  if (!instance) throw std::runtime_error("The persistent OpenFX instance is not available.");
 
   OfxPointD renderScale{1.0, 1.0};
   OfxRectI renderWindow{0, 0, width, height};
@@ -444,8 +495,8 @@ std::string renderPluginFrame(const std::string& requestLine) {
   if (endStatus != kOfxStatOK && endStatus != kOfxStatReplyDefault) {
     throw std::runtime_error("The OpenFX end-render action failed with status " + std::to_string(endStatus) + ".");
   }
-  instance.reset();
-
+  // Keep this plug-in instance and its decoded vendor state alive for the next
+  // frame. The helper is shared by the editor renderer/exporter until shutdown.
   std::ostringstream result;
   result << "{\"rendered\":true,\"identifier\":\"" << jsonEscape(pluginIdentifier)
          << "\",\"width\":" << width << ",\"height\":" << height
@@ -589,6 +640,7 @@ int main() {
       } else if (method == "plugin.render") {
         sendSuccess(id, renderPluginFrame(line));
       } else if (method == "host.shutdown") {
+        destroyPersistentOfxSession();
         sendSuccess(id, "{\"shutdown\":true}");
         return 0;
       } else {
@@ -601,5 +653,6 @@ int main() {
       sendError(id, "OFX_HOST_UNKNOWN", "An unknown native OpenFX host error occurred.");
     }
   }
+  destroyPersistentOfxSession();
   return 0;
 }
