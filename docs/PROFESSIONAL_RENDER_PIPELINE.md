@@ -165,3 +165,5 @@ The current feature branch includes an optional Blender Cycles path-traced still
 
 - The Cycles bridge computes a render fingerprint from the GLB, frame range, FPS, quality settings and Blender version. It resumes only frames with a valid OpenEXR signature from a matching job, writes each new frame to a temporary file and atomically promotes it after validation.
 - Progress events are emitted per rendered or skipped frame; the desktop app can cancel the active Blender process. A successful job writes a complete manifest only after every frame has passed validation.
+
+- ACES configuration source is pinned to the official OpenColorIO-Config-ACES v4.0.0 release asset with SHA-256 validation before caching; the application does not trust an unverified downloaded config.
