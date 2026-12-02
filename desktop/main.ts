@@ -654,14 +654,32 @@ ipcMain.handle('kinetix:test-cinema4d-runtime', async () => {
     throw new Error('Cinema 4D started but did not return the expected QA report. ' + String(result.stderr ?? '').slice(-3000));
   }
   const report = JSON.parse(line.slice('KINETIX_C4D_PROBE:'.length)) as Record<string, unknown>;
-  if (report.ok !== true || typeof report.hostVersion !== 'number' || typeof report.testPolygonCount !== 'number' || report.testPolygonCount < 1) {
-    throw new Error('Cinema 4D runtime QA returned an invalid geometry report.');
+  const materialBake = report.materialBake && typeof report.materialBake === 'object'
+    ? report.materialBake as Record<string, unknown>
+    : null;
+  if (report.ok !== true || typeof report.hostVersion !== 'number' ||
+      typeof report.testPolygonCount !== 'number' || report.testPolygonCount < 1 ||
+      !materialBake || materialBake.attempted !== true || materialBake.succeeded !== true ||
+      typeof materialBake.bytes !== 'number' || materialBake.bytes < 64) {
+    const warnings = Array.isArray(report.warnings)
+      ? report.warnings.filter((value): value is string => typeof value === 'string').slice(0, 8).join(' ')
+      : '';
+    throw new Error('Cinema 4D runtime geometry/material bake QA failed. ' + warnings);
   }
   return {
     hostVersion: report.hostVersion,
     pluginCount: typeof report.pluginCount === 'number' ? report.pluginCount : 0,
     testPolygonCount: report.testPolygonCount,
     pluginNames: Array.isArray(report.pluginNames) ? report.pluginNames.filter((value): value is string => typeof value === 'string').slice(0, 128) : [],
+    materialBake: {
+      attempted: true,
+      succeeded: true,
+      resolution: typeof materialBake.resolution === 'number' ? materialBake.resolution : 0,
+      bytes: materialBake.bytes,
+      nodeGraphSpaces: Array.isArray(materialBake.nodeGraphSpaces) ? materialBake.nodeGraphSpaces.filter((value): value is string => typeof value === 'string').slice(0, 8) : [],
+      nodeCount: typeof materialBake.nodeCount === 'number' ? materialBake.nodeCount : 0,
+    },
+    warnings: Array.isArray(report.warnings) ? report.warnings.filter((value): value is string => typeof value === 'string').slice(0, 40) : [],
   };
 });
 
