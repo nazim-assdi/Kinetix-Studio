@@ -8,7 +8,6 @@
 
 #if defined(_WIN32)
   #include <GL/gl.h>
-  #include <GL/wglext.h>
 #elif defined(__APPLE__)
   #include <OpenGL/OpenGL.h>
   #include <OpenGL/gl.h>
