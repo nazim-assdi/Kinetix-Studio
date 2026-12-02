@@ -2746,6 +2746,40 @@ test('perspective toComp/fromComp expression host round-trips 3D layer plane coo
   assert.equal(matrix.length, 16);
 });
 
+test('nested AE effect-property values and valueAtTime sample animated renderer values', () => {
+  const clip = makeClip({
+    id: 'nested-effect-animated',
+    effects: [{
+      id: 'nested-animated-fx', type: 'plugin:kinetix-optics/glow', name: 'Glow', enabled: true,
+      params: {},
+      propertyGroups: [{
+        id: 'nested-settings', name: 'Glow Settings', enabled: true,
+        properties: [{
+          id: 'nested-radius', name: 'Radius', value: 4, enabled: true,
+          keyframes: [
+            { id: 'nested-k1', time: 0, value: 10, easing: 'linear' },
+            { id: 'nested-k2', time: 2, value: 50, easing: 'linear' },
+          ],
+        }],
+        groups: [],
+      }],
+    }],
+  });
+  const result = evaluateExpression(
+    'var radius = thisLayer.effect("Glow")("Glow Settings")("Radius"); return radius.value + radius.valueAtTime(0.5);',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0, clip,
+      host: {
+        sampleNestedEffectProperty: (clipId, effectId, propertyId, time) =>
+          clipId === clip.id && effectId === 'nested-animated-fx' && propertyId === 'nested-radius'
+            ? 10 + time * 20
+            : undefined,
+      },
+    }
+  );
+  assert.equal(result, 50);
+});
+
 test('nested AE-style effect property groups can be addressed by name and index', () => {
   const clip = makeClip({
     id: 'nested-effect-properties',
