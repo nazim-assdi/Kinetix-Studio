@@ -10,13 +10,19 @@ declare global {
       listSystemFonts: () => Promise<string[]>;
       renderOpenFxFrame: (args: {
         identifier: string;
+        context?: 'filter' | 'transition';
         width: number;
         height: number;
         fps: number;
         timeSeconds: number;
         pixelAspect?: number;
-        rgba: ArrayBuffer | Uint8Array;
-      }) => Promise<{ width: number; height: number; format: 'RGBA8'; rgba: ArrayBuffer }>;
+        rgba?: ArrayBuffer | Uint8Array;
+        inputs?: Array<{
+          name: string;
+          frames: Array<{ timeSeconds: number; rgba: ArrayBuffer | Uint8Array }>;
+        }>;
+        parameters?: Record<string, number | boolean>;
+      }) => Promise<{ width: number; height: number; format: 'RGBA8'; context: 'filter' | 'transition'; rgba: ArrayBuffer }>;
       scanOpenFxPlugins: () => Promise<{
           cancelled: boolean;
           host?: string;
@@ -31,6 +37,17 @@ declare global {
             apiVersion: number;
             contexts: string[];
             pixelFormats: string[];
+            parameters: Array<{
+              name: string;
+              label: string;
+              type: string;
+              editable: boolean;
+              secret: boolean;
+              default?: number;
+              min?: number;
+              max?: number;
+              options?: string[];
+            }>;
             trustedByUser: boolean;
           }>;
           warning: string;
