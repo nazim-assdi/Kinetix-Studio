@@ -53,6 +53,8 @@ export interface ExpressionContext {
   sampleEffectProperty?: (clipId: string, effectId: string, parameter: string, time: number) => number | undefined;
   toWorld?: (clipId: string, point: number[], time: number) => number[];
   fromWorld?: (clipId: string, point: number[], time: number) => number[];
+  toWorldVec?: (clipId: string, vector: number[], time: number) => number[];
+  fromWorldVec?: (clipId: string, vector: number[], time: number) => number[];
   toComp?: (clipId: string, point: number[], time: number, worldMatrix?: number[]) => number[];
   fromComp?: (clipId: string, point: number[], time: number, worldMatrix?: number[]) => number[];
   toCompVec?: (clipId: string, vector: number[], time: number, worldMatrix?: number[]) => number[];
@@ -665,6 +667,8 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     });
     const toWorld = (point: number[]) => ctx.toWorld?.(layer.id, point, time) ?? point;
     const fromWorld = (point: number[]) => ctx.fromWorld?.(layer.id, point, time) ?? point;
+    const toWorldVec = (vector: number[]) => ctx.toWorldVec?.(layer.id, vector, time) ?? vector;
+    const fromWorldVec = (vector: number[]) => ctx.fromWorldVec?.(layer.id, vector, time) ?? vector;
     const toComp = (point: number[]) => ctx.toComp?.(layer.id, point, time) ?? point;
     const fromComp = (point: number[]) => ctx.fromComp?.(layer.id, point, time) ?? point;
     const toCompVec = (vector: number[]) => ctx.host?.toCompVec?.(layer.id, vector, time, []) ?? vector;
@@ -717,6 +721,8 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       transform,
       toWorld: markFunction(toWorld, state),
       fromWorld: markFunction(fromWorld, state),
+      toWorldVec: markFunction(toWorldVec, state),
+      fromWorldVec: markFunction(fromWorldVec, state),
       toComp: markFunction(toComp, state),
       fromComp: markFunction(fromComp, state),
       toCompVec: markFunction(toCompVec, state),

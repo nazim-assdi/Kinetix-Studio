@@ -10,7 +10,7 @@ import {
 import { clamp } from './timecode';
 import { evaluateExpression, ExpressionRuntimeHost } from './expressions';
 import { createTextDocument } from './textDocument';
-import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4, transformPoint3 } from './matrix4';
+import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4, transformPoint3, transformDirection3 } from './matrix4';
 
 export function getClipTimelineTime(clip: TimelineClip, globalTime: number): number {
   return clamp(globalTime - clip.start, 0, clip.duration);
@@ -267,6 +267,20 @@ export function evaluateClipTransform(
         });
         return [localPoint.x, localPoint.y, localPoint.z];
       };
+      const toWorldVec = (layerId: string, vector: number[], sampleTime: number) => {
+        const v = transformDirection3(resolveLayerMatrix(layerId, sampleTime), {
+          x: Number(vector[0] ?? 0), y: Number(vector[1] ?? 0), z: Number(vector[2] ?? 0),
+        });
+        return [v.x, v.y, v.z];
+      };
+      const fromWorldVec = (layerId: string, vector: number[], sampleTime: number) => {
+        const inverse = invertMatrix4(resolveLayerMatrix(layerId, sampleTime));
+        if (!inverse) return vector;
+        const v = transformDirection3(inverse, {
+          x: Number(vector[0] ?? 0), y: Number(vector[1] ?? 0), z: Number(vector[2] ?? 0),
+        });
+        return [v.x, v.y, v.z];
+      };
       const toComp = (layerId: string, point: number[], sampleTime: number) => {
         const matrix = resolveLayerMatrix(layerId, sampleTime);
         return runtimeHost?.toComp?.(layerId, point, sampleTime, matrix) ?? (() => {
@@ -294,7 +308,7 @@ export function evaluateClipTransform(
         textDocument: clip.textProps ? createTextDocument(clip.textProps) : undefined,
         host: runtimeHost,
         activeCameraId: runtimeHost?.getActiveCameraId?.(globalTime),
-        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, toWorld, fromWorld, toComp, fromComp,
+        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, toWorld, fromWorld, toComp, fromComp, toWorldVec, fromWorldVec,
       }) : interpolated;
       const link = clip.propertyLinks?.[prop];
       if (!link || link.enabled === false || !allClips?.length) return ownValue;
