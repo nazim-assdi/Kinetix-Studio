@@ -953,7 +953,21 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
  * Parses with Acorn and interprets the supported ECMAScript AST; user code never runs through eval/new Function.
  * Supports JS declarations, conditionals, loops, functions, arrays/objects, operators, and common AE layer/key APIs.
  */
-export function evaluateExpression(expr: string | undefined, ctx: ExpressionContext): number {
+function createRuntimeState(expr: string, ctx: ExpressionContext): RuntimeState {
+  const seed = Math.floor((ctx.seedOffset ?? 0) * 1000) ^ Math.floor(ctx.time * 1000);
+  return {
+    steps: 0,
+    currentTime: ctx.time,
+    currentLocalTime: ctx.localTime,
+    randomSeed: seed >>> 0,
+    context: ctx,
+    safeFunctions: new WeakSet<Function>(),
+    legacyWiggleOffset: /(?:\bvalue\s*\+\s*wiggle\s*\(|\bwiggle\s*\([^)]*\)\s*\+\s*value\b)/.test(expr),
+  };
+}
+
+/** Evaluates an expression whose result may be a number, string, array or TextDocument object. */
+export function evaluateExpressionValue(expr: string | undefined, ctx: ExpressionContext): any {
   if (!expr || !expr.trim()) return ctx.value;
   try {
     const ast = parse('function __kinetix_expression__(){\n' + expr + '\n}', {
@@ -963,27 +977,358 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
     }) as unknown as Node;
     const body = ast.body?.[0]?.body?.body as Node[] | undefined;
     if (!body) return ctx.value;
-    const seed = Math.floor((ctx.seedOffset ?? 0) * 1000) ^ Math.floor(ctx.time * 1000);
-    const state: RuntimeState = {
-      steps: 0,
-      currentTime: ctx.time,
-      currentLocalTime: ctx.localTime,
-      randomSeed: seed >>> 0,
-      context: ctx,
-      safeFunctions: new WeakSet<Function>(),
-      legacyWiggleOffset: /(?:\bvalue\s*\+\s*wiggle\s*\(|\bwiggle\s*\([^)]*\)\s*\+\s*value\b)/.test(expr),
-    };
+    const state = createRuntimeState(expr, ctx);
     const scope = createExpressionScope(ctx, state);
     const completion = evalStatement({ type: 'BlockStatement', body }, scope, state, true);
-    const result = completion.type === 'return' ? completion.value : completion.value;
-    return typeof result === 'number' && Number.isFinite(result) ? result : ctx.value;
+    return completion.value === undefined ? ctx.value : completion.value;
   } catch (error) {
     ctx.onError?.(error);
     return ctx.value;
   }
 }
 
-function isSafeExpressionAst(node: Node): boolean {
+/** Numeric transform-property adapter. Non-numeric expression results fall back to the animated value. */
+export function evaluateExpression(expr: string | undefined, ctx: ExpressionContext): number {
+  const result = evaluateExpressionValue(expr, ctx);
+  return typeof result === 'number' && Number.isFinite(result)
+    ? result
+    : typeof ctx.value === 'number' ? ctx.value : 0;
+}
+
+async function bindPatternAsync(pattern: Node, value: RuntimeValue, scope: Scope, state: RuntimeState): Promise<void> {
+  if (pattern.type === 'Identifier') { scope.define(pattern.name, value); return; }
+  if (pattern.type === 'AssignmentPattern') {
+    const next = value === undefined ? await evalExpressionAsync(pattern.right, scope, state) : value;
+    return bindPatternAsync(pattern.left, next, scope, state);
+  }
+  if (pattern.type === 'ArrayPattern') {
+    for (let index = 0; index < pattern.elements.length; index++) {
+      if (pattern.elements[index]) await bindPatternAsync(pattern.elements[index], value?.[index], scope, state);
+    }
+    return;
+  }
+  if (pattern.type === 'ObjectPattern') {
+    for (const item of pattern.properties) {
+      if (item.type === 'RestElement') continue;
+      const key = item.key?.name ?? item.key?.value;
+      await bindPatternAsync(item.value, safeGet(value, key, state), scope, state);
+    }
+    return;
+  }
+  throw new Error('Unsupported async expression binding pattern.');
+}
+
+function makeAsyncInterpretedFunction(node: Node, closure: Scope, state: RuntimeState): RuntimeFunction {
+  const fn = async (...args: RuntimeValue[]) => {
+    tick(state);
+    const scope = new Scope(closure);
+    if (node.id?.name) scope.define(node.id.name, fn);
+    for (let index = 0; index < (node.params ?? []).length; index++) {
+      await bindPatternAsync(node.params[index], args[index], scope, state);
+    }
+    if (node.type === 'ArrowFunctionExpression' && node.body.type !== 'BlockStatement') {
+      return evalExpressionAsync(node.body, scope, state);
+    }
+    const body = node.body.type === 'BlockStatement'
+      ? node.body
+      : { type: 'BlockStatement', body: [node.body] };
+    const result = await evalStatementAsync(body, scope, state);
+    return result.type === 'return' ? result.value : result.value;
+  };
+  return markFunction(fn, state);
+}
+
+/** Promise-aware version of the expression AST evaluator. It awaits only sandbox-approved callables. */
+async function evalExpressionAsync(node: Node, scope: Scope, state: RuntimeState): Promise<RuntimeValue> {
+  tick(state);
+  if (!node) return undefined;
+  switch (node.type) {
+    case 'Literal': return node.value;
+    case 'Identifier': return scope.get(node.name);
+    case 'ThisExpression': return scope.get('__this');
+    case 'ArrayExpression': {
+      const values: RuntimeValue[] = [];
+      for (const item of node.elements) {
+        if (!item) { values.push(undefined); continue; }
+        if (item.type === 'SpreadElement') values.push(...(await evalExpressionAsync(item.argument, scope, state) ?? []));
+        else values.push(await evalExpressionAsync(item, scope, state));
+      }
+      return values;
+    }
+    case 'ObjectExpression': {
+      const result: Record<string, RuntimeValue> = Object.create(null);
+      for (const property of node.properties) {
+        if (property.type === 'SpreadElement') {
+          Object.assign(result, await evalExpressionAsync(property.argument, scope, state));
+          continue;
+        }
+        const key = property.computed ? await evalExpressionAsync(property.key, scope, state) : (property.key.name ?? property.key.value);
+        if (isForbiddenProperty(String(key))) throw new Error('Forbidden object property.');
+        result[String(key)] = property.method || property.value.type === 'FunctionExpression'
+          ? makeAsyncInterpretedFunction(property.value, scope, state)
+          : await evalExpressionAsync(property.value, scope, state);
+      }
+      return result;
+    }
+    case 'UnaryExpression': {
+      const value = await evalExpressionAsync(node.argument, scope, state);
+      switch (node.operator) {
+        case '!': return !value;
+        case '+': return Number(value);
+        case '-': return -Number(value);
+        case '~': return ~Number(value);
+        case 'typeof': return typeof value;
+        case 'void': return undefined;
+        default: throw new Error('Unsupported async unary operator.');
+      }
+    }
+    case 'BinaryExpression': {
+      const left = await evalExpressionAsync(node.left, scope, state);
+      const right = await evalExpressionAsync(node.right, scope, state);
+      return applyBinary(node.operator, left, right);
+    }
+    case 'LogicalExpression': {
+      const left = await evalExpressionAsync(node.left, scope, state);
+      if (node.operator === '&&') return left && await evalExpressionAsync(node.right, scope, state);
+      if (node.operator === '||') return left || await evalExpressionAsync(node.right, scope, state);
+      if (node.operator === '??') return left ?? await evalExpressionAsync(node.right, scope, state);
+      throw new Error('Unsupported async logical operator.');
+    }
+    case 'ConditionalExpression':
+      return await evalExpressionAsync(node.test, scope, state)
+        ? evalExpressionAsync(node.consequent, scope, state)
+        : evalExpressionAsync(node.alternate, scope, state);
+    case 'MemberExpression':
+      return safeGet(await evalExpressionAsync(node.object, scope, state), node.computed
+        ? await evalExpressionAsync(node.property, scope, state)
+        : node.property.name, state);
+    case 'CallExpression': {
+      let receiver: RuntimeValue = undefined;
+      let callable: RuntimeValue;
+      let property: RuntimeValue;
+      if (node.callee.type === 'MemberExpression') {
+        receiver = await evalExpressionAsync(node.callee.object, scope, state);
+        property = node.callee.computed ? await evalExpressionAsync(node.callee.property, scope, state) : node.callee.property.name;
+        callable = safeGet(receiver, property, state);
+        const key = String(property);
+        if (typeof receiver === 'string' && ['charAt','charCodeAt','concat','endsWith','includes','indexOf','lastIndexOf','match','replace','slice','split','startsWith','substring','toLowerCase','toUpperCase','trim','trimStart','trimEnd','padStart','padEnd'].includes(key)) {
+          callable = markFunction((...args: any[]) => (String.prototype as any)[key].apply(receiver, args), state);
+        } else if (Array.isArray(receiver) && ['at','concat','every','filter','find','findIndex','flat','flatMap','forEach','includes','indexOf','join','lastIndexOf','map','reduce','reduceRight','reverse','slice','some','sort'].includes(key)) {
+          callable = markFunction((...args: any[]) => (Array.prototype as any)[key].apply(receiver, args), state);
+        } else if (typeof receiver === 'number' && ['toFixed','toPrecision','toString'].includes(key)) {
+          callable = markFunction((...args: any[]) => (Number.prototype as any)[key].apply(receiver, args), state);
+        }
+      } else {
+        callable = await evalExpressionAsync(node.callee, scope, state);
+      }
+      if (typeof callable !== 'function' || !state.safeFunctions.has(callable)) {
+        throw new Error('Calling this asynchronous JavaScript function is not allowed.');
+      }
+      const args: RuntimeValue[] = [];
+      for (const argument of node.arguments) {
+        if (argument.type === 'SpreadElement') args.push(...(await evalExpressionAsync(argument.argument, scope, state) ?? []));
+        else args.push(await evalExpressionAsync(argument, scope, state));
+      }
+      return await callable.apply(receiver, args);
+    }
+    case 'ArrowFunctionExpression':
+    case 'FunctionExpression':
+      return makeAsyncInterpretedFunction(node, scope, state);
+    case 'SequenceExpression': {
+      let value: RuntimeValue;
+      for (const item of node.expressions) value = await evalExpressionAsync(item, scope, state);
+      return value;
+    }
+    case 'AssignmentExpression': {
+      const value = await evalExpressionAsync(node.right, scope, state);
+      if (node.left.type === 'Identifier') {
+        const current = scope.get(node.left.name);
+        const next = node.operator === '=' ? value : applyBinary(node.operator.slice(0, -1), current, value);
+        scope.assign(node.left.name, next);
+        return next;
+      }
+      if (node.left.type === 'MemberExpression') {
+        const object = await evalExpressionAsync(node.left.object, scope, state);
+        const property = node.left.computed ? await evalExpressionAsync(node.left.property, scope, state) : node.left.property.name;
+        const current = safeGet(object, property, state);
+        const next = node.operator === '=' ? value : applyBinary(node.operator.slice(0, -1), current, value);
+        safeSet(object, property, next);
+        return next;
+      }
+      throw new Error('Unsupported async assignment target.');
+    }
+    case 'UpdateExpression': {
+      let oldValue: number;
+      let write: (value: number) => void;
+      if (node.argument.type === 'Identifier') {
+        oldValue = Number(scope.get(node.argument.name));
+        write = (value) => scope.assign(node.argument.name, value);
+      } else if (node.argument.type === 'MemberExpression') {
+        const object = await evalExpressionAsync(node.argument.object, scope, state);
+        const property = node.argument.computed ? await evalExpressionAsync(node.argument.property, scope, state) : node.argument.property.name;
+        oldValue = Number(safeGet(object, property, state));
+        write = (value) => safeSet(object, property, value);
+      } else throw new Error('Unsupported async update target.');
+      const next = oldValue + (node.operator === '++' ? 1 : -1);
+      write(next);
+      return node.prefix ? next : oldValue;
+    }
+    case 'TemplateLiteral': {
+      let out = '';
+      for (let index = 0; index < node.quasis.length; index++) {
+        out += node.quasis[index].value.cooked ?? '';
+        if (node.expressions[index]) out += String(await evalExpressionAsync(node.expressions[index], scope, state));
+      }
+      return out;
+    }
+    case 'ChainExpression': return evalExpressionAsync(node.expression, scope, state);
+    case 'AwaitExpression': return await evalExpressionAsync(node.argument, scope, state);
+    case 'NewExpression': throw new Error('The new operator is disabled in the sandbox.');
+    case 'TaggedTemplateExpression': throw new Error('Tagged templates are not supported.');
+    default: throw new Error('Unsupported asynchronous expression syntax: ' + node.type);
+  }
+}
+
+async function evalStatementAsync(node: Node, scope: Scope, state: RuntimeState): Promise<Completion> {
+  tick(state);
+  switch (node.type) {
+    case 'BlockStatement': {
+      const local = new Scope(scope);
+      let last: RuntimeValue;
+      for (const item of node.body) {
+        const result = await evalStatementAsync(item, local, state);
+        if (result.type !== 'normal') return result;
+        last = result.value;
+      }
+      return { type: 'normal', value: last };
+    }
+    case 'ExpressionStatement': return { type: 'normal', value: await evalExpressionAsync(node.expression, scope, state) };
+    case 'EmptyStatement': return { type: 'normal' };
+    case 'VariableDeclaration':
+      for (const declaration of node.declarations) {
+        await bindPatternAsync(declaration.id, declaration.init ? await evalExpressionAsync(declaration.init, scope, state) : undefined, scope, state);
+      }
+      return { type: 'normal' };
+    case 'ReturnStatement': return { type: 'return', value: node.argument ? await evalExpressionAsync(node.argument, scope, state) : undefined };
+    case 'IfStatement': {
+      const branch = await evalExpressionAsync(node.test, scope, state) ? node.consequent : node.alternate;
+      return branch ? evalStatementAsync(branch, scope, state) : { type: 'normal' };
+    }
+    case 'FunctionDeclaration':
+      if (node.id?.name) scope.define(node.id.name, makeAsyncInterpretedFunction(node, scope, state));
+      return { type: 'normal' };
+    case 'ForStatement': {
+      const local = new Scope(scope);
+      if (node.init) {
+        if (node.init.type === 'VariableDeclaration') await evalStatementAsync(node.init, local, state);
+        else await evalExpressionAsync(node.init, local, state);
+      }
+      let last: RuntimeValue;
+      for (let index = 0; index < 2000; index++) {
+        tick(state);
+        if (node.test && !(await evalExpressionAsync(node.test, local, state))) break;
+        const result = await evalStatementAsync(node.body, local, state);
+        if (result.type === 'return') return result;
+        if (result.type === 'break') break;
+        last = result.value;
+        if (result.type !== 'continue' && node.update) await evalExpressionAsync(node.update, local, state);
+        else if (result.type === 'continue' && node.update) await evalExpressionAsync(node.update, local, state);
+      }
+      return { type: 'normal', value: last };
+    }
+    case 'WhileStatement':
+    case 'DoWhileStatement': {
+      let last: RuntimeValue;
+      for (let index = 0; index < 2000; index++) {
+        tick(state);
+        if (node.type === 'WhileStatement' && !(await evalExpressionAsync(node.test, scope, state))) break;
+        const result = await evalStatementAsync(node.body, scope, state);
+        if (result.type === 'return') return result;
+        if (result.type === 'break') break;
+        last = result.value;
+        if (node.type === 'DoWhileStatement' && !(await evalExpressionAsync(node.test, scope, state))) break;
+      }
+      return { type: 'normal', value: last };
+    }
+    case 'ForOfStatement':
+    case 'ForInStatement': {
+      const right = await evalExpressionAsync(node.right, scope, state);
+      const items = node.type === 'ForInStatement' ? Object.keys(right ?? {}) : Array.from(right ?? []);
+      let last: RuntimeValue;
+      for (let index = 0; index < Math.min(items.length, 2000); index++) {
+        tick(state);
+        const iteration = new Scope(scope);
+        const binding = node.left.type === 'VariableDeclaration' ? node.left.declarations[0].id : node.left;
+        await bindPatternAsync(binding, items[index], iteration, state);
+        const result = await evalStatementAsync(node.body, iteration, state);
+        if (result.type === 'return') return result;
+        if (result.type === 'break') break;
+        last = result.value;
+      }
+      return { type: 'normal', value: last };
+    }
+    case 'BreakStatement': return { type: 'break' };
+    case 'ContinueStatement': return { type: 'continue' };
+    case 'ThrowStatement': throw await evalExpressionAsync(node.argument, scope, state);
+    case 'SwitchStatement': {
+      const discriminant = await evalExpressionAsync(node.discriminant, scope, state);
+      let active = false, last: RuntimeValue;
+      for (const branch of node.cases) {
+        if (!active && (branch.test === null || await evalExpressionAsync(branch.test, scope, state) === discriminant)) active = true;
+        if (active) for (const statement of branch.consequent) {
+          const result = await evalStatementAsync(statement, scope, state);
+          if (result.type === 'break') return { type: 'normal', value: last };
+          if (result.type === 'return') return result;
+          last = result.value;
+        }
+      }
+      return { type: 'normal', value: last };
+    }
+    case 'TryStatement': {
+      try {
+        const result = await evalStatementAsync(node.block, scope, state);
+        if (result.type !== 'normal') return result;
+        if (node.finalizer) return evalStatementAsync(node.finalizer, scope, state);
+        return result;
+      } catch (error) {
+        if (node.handler) {
+          const catchScope = new Scope(scope);
+          if (node.handler.param) await bindPatternAsync(node.handler.param, error, catchScope, state);
+          const result = await evalStatementAsync(node.handler.body, catchScope, state);
+          if (node.finalizer) await evalStatementAsync(node.finalizer, scope, state);
+          return result;
+        }
+        if (node.finalizer) await evalStatementAsync(node.finalizer, scope, state);
+        throw error;
+      }
+    }
+    default: throw new Error('Unsupported asynchronous JavaScript statement: ' + node.type);
+  }
+}
+
+/** Asynchronous sandboxed expression entry point for explicit offline/script jobs; frame render remains deterministic/synchronous. */
+export async function evaluateExpressionAsync(expr: string | undefined, ctx: ExpressionContext): Promise<any> {
+  if (!expr || !expr.trim()) return ctx.value;
+  try {
+    const ast = parse('async function __kinetix_async_expression__(){\n' + expr + '\n}', {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      allowReturnOutsideFunction: false,
+    }) as unknown as Node;
+    if (!isSafeExpressionAst(ast, true)) throw new Error('Unsafe asynchronous expression syntax.');
+    const body = ast.body?.[0]?.body?.body as Node[] | undefined;
+    if (!body) return ctx.value;
+    const state = createRuntimeState(expr, ctx);
+    const scope = createExpressionScope(ctx, state);
+    const completion = await evalStatementAsync({ type: 'BlockStatement', body }, scope, state);
+    return completion.value === undefined ? ctx.value : completion.value;
+  } catch (error) {
+    ctx.onError?.(error);
+    return ctx.value;
+  }
+}
+
+function isSafeExpressionAst(node: Node, allowAsync = false): boolean {
   if (!node || typeof node !== 'object') return true;
   if (node.type === 'Identifier' && isForbiddenProperty(node.name)) return false;
   if (node.type === 'MemberExpression') {
@@ -992,14 +1337,14 @@ function isSafeExpressionAst(node: Node): boolean {
       : node.property?.name;
     if (property && isForbiddenProperty(property)) return false;
   }
-  if (['NewExpression', 'AwaitExpression', 'TaggedTemplateExpression', 'ImportExpression', 'Super'].includes(node.type)) {
+  if (['NewExpression', 'TaggedTemplateExpression', 'ImportExpression', 'Super'].includes(node.type) || (!allowAsync && node.type === 'AwaitExpression')) {
     return false;
   }
   for (const [key, value] of Object.entries(node)) {
     if (key === 'start' || key === 'end' || key === 'loc') continue;
     if (Array.isArray(value)) {
-      if (value.some((child) => child && typeof child === 'object' && !isSafeExpressionAst(child))) return false;
-    } else if (value && typeof value === 'object' && !isSafeExpressionAst(value)) {
+      if (value.some((child) => child && typeof child === 'object' && !isSafeExpressionAst(child, allowAsync))) return false;
+    } else if (value && typeof value === 'object' && !isSafeExpressionAst(value, allowAsync)) {
       return false;
     }
   }
@@ -1014,7 +1359,21 @@ export function validateExpressionSyntax(expr: string): boolean {
       sourceType: 'script',
       allowReturnOutsideFunction: false,
     }) as unknown as Node;
-    return isSafeExpressionAst(ast);
+    return isSafeExpressionAst(ast, false);
+  } catch {
+    return false;
+  }
+}
+
+export function validateAsyncExpressionSyntax(expr: string): boolean {
+  if (!expr.trim()) return true;
+  try {
+    const ast = parse('async function __kinetix_async_expression__(){\n' + expr + '\n}', {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      allowReturnOutsideFunction: false,
+    }) as unknown as Node;
+    return isSafeExpressionAst(ast, true);
   } catch {
     return false;
   }
