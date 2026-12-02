@@ -28,7 +28,7 @@ jobs:
       - name: Validate Cinema 4D bridge Python syntax
         run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py
       - name: Validate Cinema 4D, OpenVDB and Blender bridge Python syntax
-        run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py integrations/openvdb/kinetix_openvdb_bridge.py integrations/blender/kinetix_cycles_render.py
+        run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py integrations/openvdb/kinetix_openvdb_bridge.py integrations/blender/kinetix_cycles_render.py integrations/blender/smoke_scene.py
       - name: Test OpenVDB bridge cache codec
         run: python integrations/openvdb/kinetix_openvdb_bridge.py --self-test
       - name: Run engine tests
@@ -37,3 +37,57 @@ jobs:
         run: npm run lint
       - name: Build production bundle
         run: npm run build
+
+  cycles-smoke:
+    name: Blender Cycles EXR sequence smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Install headless Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends blender
+          blender --version
+      - name: Create animated PBR GLB fixture
+        run: |
+          mkdir -p /tmp/kinetix-cycles-smoke
+          blender --background --factory-startup --python integrations/blender/smoke_scene.py -- /tmp/kinetix-cycles-smoke/animated-test.glb
+      - name: Render multilayer EXR sequence with Cycles CPU
+        run: |
+          blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/animated-test.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":24,"frameStart":1,"frameEnd":2}'
+      - name: Verify EXR, AOV, Light Group and display preview outputs
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('/tmp/kinetix-cycles-smoke/output')
+          manifest = json.loads((root / 'Kinetix-Cycles-Manifest.json').read_text())
+          assert manifest['complete'] is True, manifest
+          assert manifest['totalFrames'] == 2, manifest
+          assert manifest['previewComplete'] is True, manifest.get('previewWarnings')
+          assert 'use_pass_z' in manifest['passes'], manifest['passes']
+          assert 'use_pass_object_index' in manifest['passes'], manifest['passes']
+          assert 'use_pass_material_index' in manifest['passes'], manifest['passes']
+          assert manifest['sceneUnits']['lengthUnit'] == 'METERS', manifest['sceneUnits']
+          assert manifest['lightGroups']['groups'], manifest['lightGroups']
+          preview = root / 'Preview-PNG'
+          for frame in (1, 2):
+              exr = root / f'frame_{frame:06d}.exr'
+              png = preview / f'frame_{frame:06d}.png'
+              assert exr.read_bytes()[:4] == bytes((0x76, 0x2f, 0x31, 0x01)), exr
+              assert png.read_bytes()[:8] == bytes((0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)), png
+          print('Cycles EXR/AOV/Light Group/PNG smoke test passed:', manifest['renderDevice'])
+          PY
+      - name: Verify interrupted-job resume skips validated frames
+        run: |
+          blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/animated-test.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":24,"frameStart":1,"frameEnd":2}'
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          manifest = json.loads(Path('/tmp/kinetix-cycles-smoke/output/Kinetix-Cycles-Manifest.json').read_text())
+          assert manifest['complete'] is True, manifest
+          assert manifest['renderedThisRun'] == 0, manifest
+          assert manifest['skippedFrames'] == 2, manifest
+          print('Cycles resume test passed: both validated frames were reused.')
+          PY
