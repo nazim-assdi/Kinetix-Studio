@@ -373,17 +373,22 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
     pooledTextureBytes = 0;
   });
 
-  const shader = device.createShaderModule({ code: SHADER });
   const pipelines = new Map<GpuTextureFormat, any>();
-  for (const format of ['rgba8unorm', 'rgba16float'] as GpuTextureFormat[]) {
-    pipelines.set(format, await device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: shader, entryPoint: 'vertexMain' },
-      fragment: { module: shader, entryPoint: 'fragmentMain', targets: [{ format }] },
-      primitive: { topology: 'triangle-list', cullMode: 'none' },
-    }));
+  try {
+    const shader = device.createShaderModule({ code: SHADER });
+    for (const format of ['rgba8unorm', 'rgba16float'] as GpuTextureFormat[]) {
+      pipelines.set(format, await device.createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module: shader, entryPoint: 'vertexMain' },
+        fragment: { module: shader, entryPoint: 'fragmentMain', targets: [{ format }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+      }));
+    }
+  } catch (error) {
+    device.destroy();
+    throw error;
   }
-   const info = await adapter.requestAdapterInfo?.().catch(() => ({})) ?? {};
+  const info = await Promise.resolve(adapter.requestAdapterInfo?.()).catch(() => ({})) ?? {};
 
   const ensureReady = () => {
     if (destroyed) throw new Error('The WebGPU executor has been destroyed.');
