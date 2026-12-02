@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - feature/ae-parenting-rigging-system
   pull_request:
     branches:
       - main
