@@ -522,6 +522,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Ready');
   const [cyclesBusy, setCyclesBusy] = useState(false);
+  const [cyclesProgress, setCyclesProgress] = useState<{
+    renderId?: string; stage: string; percent?: number; frame?: number;
+    totalFrames?: number; completedFrames?: number; outputDirectory?: string;
+  } | null>(null);
   const [toolMode, setToolMode] = useState<'select' | 'translate' | 'rotate' | 'scale'>('select');
   const [spaceMode, setSpaceMode] = useState<'local' | 'world'>('local');
   const [showGrid, setShowGrid] = useState(true);
@@ -1718,10 +1722,28 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
 
     setCyclesBusy(true);
+    setCyclesProgress({ stage: 'starting', percent: 0 });
     setError('');
-    setStatus('Preparing a clean GLB scene for Blender Cycles...');
+    setStatus('Preparing a clean GLB scene and animation for Blender Cycles...');
     const helperVisibility: Array<{ object: THREE.Object3D; visible: boolean }> = [];
+    let unsubscribeProgress: (() => void) | null = null;
     try {
+      unsubscribeProgress = desktop.onCyclesRenderProgress?.((progress) => {
+        setCyclesProgress(progress);
+        if (progress.stage === 'frame' || progress.stage === 'resume-skip') {
+          const frame = progress.frame ?? progress.completedFrames ?? 0;
+          const total = progress.totalFrames ?? 1;
+          const percent = progress.percent ?? 0;
+          setStatus('Cycles EXR sequence · frame ' + frame + '/' + total + ' · ' + percent + '%');
+        } else if (progress.stage === 'starting') {
+          setStatus('Blender Cycles starting · preparing frame sequence...');
+        } else if (progress.stage === 'complete') {
+          setStatus('Cycles EXR sequence complete · ' + (progress.totalFrames ?? 0) + ' frames');
+        } else if (progress.stage === 'error') {
+          setStatus('Cycles render stopped · completed frames can be resumed');
+        }
+      }) ?? null;
+
       scene.userData.kinetixFieldStack = fieldStackRef.current;
       scene.traverse((object) => {
         if (object.userData.kinetixStudioHelper) {
@@ -1732,6 +1754,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
 
       const exporter = new GLTFExporter();
       const animations = buildAnimationClips(scene);
+      const durationSeconds = animations.reduce((duration, animation) => Math.max(duration, animation.duration), 0);
+      const renderFps = 24;
+      const inferredEndFrame = durationSeconds > 0
+        ? Math.max(1, Math.ceil(durationSeconds * renderFps) + 1)
+        : 1;
       const glb = await new Promise<ArrayBuffer>((resolve, reject) => {
         exporter.parse(
           scene,
@@ -1744,11 +1771,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         );
       });
 
-      setStatus('Rendering with Blender Cycles · 1920×1080 · 512 adaptive samples · OpenImageDenoise...');
+      setStatus('Rendering animation with Blender Cycles · 1920×1080 · 512 adaptive samples · multilayer EXR...');
       const result = await desktop.renderCyclesScene(glb, {
         width: 1920,
         height: 1080,
         samples: 512,
+        fps: renderFps,
+        frameStart: 1,
+        frameEnd: inferredEndFrame,
       });
       if (!result) {
         setStatus('Cycles render cancelled.');
@@ -1756,15 +1786,26 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       }
       const sizeMb = (result.size / (1024 * 1024)).toFixed(1);
       setStatus(
-        'Cycles master EXR saved · ' + result.renderDevice +
-        ' · Blender ' + result.blenderVersion +
-        ' · ' + sizeMb + ' MB · ' + result.colourPipeline
+        'Cycles EXR sequence saved · ' + result.totalFrames + ' frames · ' +
+        result.renderDevice + ' · Blender ' + result.blenderVersion +
+        ' · ' + sizeMb + ' MB · ' + result.colourPipeline +
+        ' · ' + result.sequenceDirectory
       );
+      setCyclesProgress({
+        renderId: result.renderId, stage: 'complete', percent: 100,
+        completedFrames: result.totalFrames, totalFrames: result.totalFrames,
+        outputDirectory: result.sequenceDirectory,
+      });
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Blender Cycles render failed.';
-      setError(message);
-      setStatus('Cycles render failed');
+      if (/cancelled by the user/i.test(message)) {
+        setStatus('Cycles render cancelled · completed frames can be resumed using the same sequence name.');
+      } else {
+        setError(message);
+        setStatus('Cycles render failed');
+      }
     } finally {
+      unsubscribeProgress?.();
       helperVisibility.forEach(({ object, visible }) => { object.visible = visible; });
       setCyclesBusy(false);
     }
@@ -2980,7 +3021,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           </>}
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
-          <button type="button" onClick={() => void renderSceneWithCycles()} disabled={cyclesBusy} title="Offline physically based path-traced render to 16-bit multilayer OpenEXR" className="flex items-center gap-1.5 rounded border border-[#6F8D56] bg-[#253A25] px-2.5 py-1.5 text-[11px] font-semibold text-[#E3F2D8] hover:bg-[#314B30] disabled:cursor-wait disabled:opacity-60"><Sun className="h-3.5 w-3.5" />{cyclesBusy ? "Cycles Rendering…" : "Cycles Master EXR"}</button>
+          <button type="button" onClick={() => { if (cyclesBusy && cyclesProgress?.renderId) { void window.kinetixDesktop?.cancelCyclesRender(cyclesProgress.renderId); setStatus("Cancelling Cycles render…"); } else if (!cyclesBusy) { void renderSceneWithCycles(); } }} title="Render an animated 16-bit multilayer EXR sequence with Blender Cycles; click again to cancel" className="flex items-center gap-1.5 rounded border border-[#6F8D56] bg-[#253A25] px-2.5 py-1.5 text-[11px] font-semibold text-[#E3F2D8] hover:bg-[#314B30]"><Sun className="h-3.5 w-3.5" />{cyclesBusy ? "Cancel Cycles · " + (cyclesProgress?.percent ?? 0) + "%" : "Cycles Master EXR"}</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
           <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz" className="hidden" onChange={(event) => {
@@ -3396,6 +3437,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           {sculptMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A3D] bg-[#2A2118]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9B6]">Sculpt: {sculptBrushMode} · drag on the selected mesh · BVH accelerated</div>}
           {maskMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A5D] bg-[#2A1C25]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9E1]">Mask: {maskTool} · {maskPaintMode} · red overlay = masked · drag on selected mesh</div>}
           {error && <div className="absolute bottom-3 left-3 right-3 z-20 rounded border border-[#8D4A4A] bg-[#381D22]/95 px-3 py-2 text-[11px] text-[#FFC5C5]">{error}</div>}
+          {cyclesBusy && <div className="pointer-events-none absolute bottom-12 left-3 z-20 w-[min(420px,calc(100%-24px))] rounded border border-[#496848] bg-[#142218]/95 px-3 py-2 text-[10px] text-[#DDEED7]"><div className="mb-1 flex items-center justify-between gap-3"><span>Cycles EXR sequence</span><span className="font-mono">{cyclesProgress?.percent ?? 0}% · {cyclesProgress?.completedFrames ?? 0}/{cyclesProgress?.totalFrames ?? 0} frames</span></div><div className="h-1.5 overflow-hidden rounded bg-[#324633]"><div className="h-full rounded bg-[#8FCB79] transition-[width]" style={{ width: (cyclesProgress?.percent ?? 0) + "%" }} /></div><div className="mt-1 truncate text-[#AFC7A7]">{cyclesProgress?.outputDirectory ?? "Preparing render…"}</div></div>}
           {!error && <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-[#2D3B4C] bg-[#101925]/85 px-2.5 py-1.5 text-[10px] text-[#8DA1BA]">{status} · Drag orbit · Scroll zoom · Right-drag pan</div>}
         </section>
 
