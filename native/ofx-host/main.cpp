@@ -1,4 +1,5 @@
 #include <cstdio>
+#include <cctype>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
