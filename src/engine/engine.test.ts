@@ -2634,6 +2634,31 @@ test('Text Source Text API exposes the document and character/paragraph ranges',
   assert.equal(result, 8);
 });
 
+test('TextDocument expression accessors expose character and paragraph style ranges safely', () => {
+  const clip = makeClip({
+    id: 'text-style-accessors',
+    kind: 'text',
+    textProps: {
+      text: 'Kinetix Editor', fontSize: 48, color: '#FFFFFF', fontWeight: 700,
+      letterSpacing: 0, align: 'left',
+      document: {
+        text: 'Kinetix Editor', fontFamily: 'Inter', fontSize: 48, fontWeight: 700,
+        fillColor: '#FFFFFF', strokeColor: '#000000', strokeWidth: 0, tracking: 0,
+        leading: 58, justification: 'left', baselineShift: 0, fauxBold: false,
+        fauxItalic: false, applyFill: true, applyStroke: false, boxText: false,
+        boxWidth: 0, boxHeight: 0,
+        characterStyles: [{ start: 0, end: 7, style: { fontSize: 72, fauxBold: true } }],
+        paragraphStyles: [{ start: 0, end: 14, justification: 'center', leading: 64 }],
+      },
+    },
+  });
+  const result = evaluateExpression(
+    'var sourceText = thisLayer.text.sourceText; return sourceText.getStyleAt(2).fontSize + sourceText.getParagraphStyleAt(2).leading + sourceText.toString().length;',
+    { time: 0, localTime: 0, duration: 4, value: 0, clip }
+  );
+  assert.equal(result, 150);
+});
+
 test('async expressions await media sampling and declared async functions inside the sandbox', async () => {
   const clip = makeClip({ id: 'async-expression-source', kind: 'video', src: 'clip.mp4' });
   const result = await evaluateExpressionAsync(
