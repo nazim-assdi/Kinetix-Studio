@@ -15,7 +15,7 @@ declare global {
         fps: number;
         timeSeconds: number;
         pixelAspect?: number;
-        parameters?: Record<string, number | boolean | string>;
+        parameters?: Record<string, number | boolean | string | number[]>;
         rgba: ArrayBuffer | Uint8Array;
       }) => Promise<{ width: number; height: number; format: 'RGBA8'; rgba: ArrayBuffer }>;
       scanOpenFxPlugins: () => Promise<{
