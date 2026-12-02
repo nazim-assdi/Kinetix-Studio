@@ -141,6 +141,7 @@ interface ProjectBinPanelProps {
   onAddNativeOfxEffect: (clipId: string, plugin: {
     identifier: string;
     label: string;
+    context: string;
     parameters?: Array<{
       id: string;
       label: string;
