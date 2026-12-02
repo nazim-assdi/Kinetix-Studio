@@ -108,6 +108,26 @@ add_custom_command(TARGET kinetix-test-transition POST_BUILD
   VERBATIM
 )
 
+# GPU fixture calls the real OfxImageEffectOpenGLRenderSuite and writes to the
+# host-provided output framebuffer. Its CPU path verifies the optional fallback.
+add_library(kinetix-test-gpu MODULE test-plugin/gpu.cpp)
+target_include_directories(kinetix-test-gpu PRIVATE "${OFX_HEADER_DIR}")
+target_link_libraries(kinetix-test-gpu PRIVATE OpenGL::GL)
+set_target_properties(kinetix-test-gpu PROPERTIES
+  PREFIX ""
+  SUFFIX ".ofx"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugin-bin"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugin-bin"
+  WINDOWS_EXPORT_ALL_SYMBOLS ON
+)
+set(OFX_TEST_GPU_BUNDLE_DIR "${CMAKE_BINARY_DIR}/test-plugins/kinetix-gpu-test.ofx.bundle/Contents/${OFX_TEST_ARCH}")
+add_custom_command(TARGET kinetix-test-gpu POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${OFX_TEST_GPU_BUNDLE_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:kinetix-test-gpu>" "${OFX_TEST_GPU_BUNDLE_DIR}/kinetix-gpu-test.ofx"
+  VERBATIM
+)
+
+
 
 if(WIN32)
   target_compile_definitions(kinetix-ofx-host PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
