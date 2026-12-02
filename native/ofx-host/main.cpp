@@ -469,20 +469,24 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
     for (auto* parameter : parameterDescriptor.getParamList()) {
       if (!parameter) continue;
       const std::string parameterType = parameter->getType();
-      const bool isDouble = parameterType == kOfxParamTypeDouble;
+      const bool isDouble = parameterType == kOfxParamTypeDouble ||
+                            parameterType == kOfxParamTypeDouble2D ||
+                            parameterType == kOfxParamTypeRGB ||
+                            parameterType == kOfxParamTypeRGBA;
       const bool isInteger = parameterType == kOfxParamTypeInteger ||
+                             parameterType == kOfxParamTypeInteger2D ||
                              parameterType == kOfxParamTypeBoolean ||
                              parameterType == kOfxParamTypeChoice;
       if (!isDouble && !isInteger) continue;
       const auto& properties = parameter->getProperties();
-      double defaultValue = 0.0;
+      int dimension = 1;
+      try { dimension = std::max(1, std::min(4, properties.getDimension(kOfxParamPropDefault))); }
+      catch (...) { dimension = 1; }
+      if (parameterType == kOfxParamTypeRGB) dimension = 3;
+      if (parameterType == kOfxParamTypeRGBA) dimension = 4;
+      if (parameterType == kOfxParamTypeDouble2D || parameterType == kOfxParamTypeInteger2D) dimension = 2;
       double minimum = parameterType == kOfxParamTypeBoolean ? 0.0 : -1000000.0;
       double maximum = parameterType == kOfxParamTypeBoolean ? 1.0 : 1000000.0;
-      try {
-        defaultValue = isDouble
-          ? properties.getDoubleProperty(kOfxParamPropDefault, 0)
-          : static_cast<double>(properties.getIntProperty(kOfxParamPropDefault, 0));
-      } catch (...) { /* Optional default; keep the safe zero value. */ }
       try {
         minimum = isDouble
           ? properties.getDoubleProperty(kOfxParamPropMin, 0)
@@ -493,20 +497,36 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
           ? properties.getDoubleProperty(kOfxParamPropMax, 0)
           : static_cast<double>(properties.getIntProperty(kOfxParamPropMax, 0));
       } catch (...) { /* Optional bound. */ }
-      if (!std::isfinite(defaultValue)) defaultValue = 0.0;
       if (!std::isfinite(minimum)) minimum = -1000000.0;
       if (!std::isfinite(maximum) || maximum < minimum) maximum = minimum + 1000000.0;
-      defaultValue = std::max(minimum, std::min(maximum, defaultValue));
+      std::vector<double> defaults;
+      defaults.reserve(static_cast<std::size_t>(dimension));
+      for (int component = 0; component < dimension; ++component) {
+        double value = 0.0;
+        try {
+          value = isDouble
+            ? properties.getDoubleProperty(kOfxParamPropDefault, component)
+            : static_cast<double>(properties.getIntProperty(kOfxParamPropDefault, component));
+        } catch (...) { /* Missing optional components retain zero. */ }
+        if (!std::isfinite(value)) value = 0.0;
+        defaults.push_back(value);
+      }
       if (!firstParameter) result << ',';
       firstParameter = false;
       result << "{\"id\":\"" << jsonEscape(parameter->getName())
              << "\",\"label\":\"" << jsonEscape(parameter->getLabel())
              << "\",\"type\":\"" << jsonEscape(parameterType)
-             << "\",\"defaultValue\":" << defaultValue
-             << ",\"min\":" << minimum
+             << "\",\"dimension\":" << dimension
+             << ",\"defaultValue\":" << defaults.front()
+             << ",\"defaultValues\":[";
+      for (std::size_t component = 0; component < defaults.size(); ++component) {
+        if (component) result << ',';
+        result << defaults[component];
+      }
+      result << "],\"min\":" << minimum
              << ",\"max\":" << maximum
              << ",\"step\":" << (isDouble ? 0.1 : 1.0) << "}";
-    }
+   }
     result << "],\"contexts\":[";
     bool firstContext = true;
     for (const auto& context : plugin->getContexts()) {
