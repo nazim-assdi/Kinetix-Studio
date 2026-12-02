@@ -284,6 +284,8 @@ export interface EffectItem {
   pluginEffectId?: string;
   /** Native OpenFX identifier, executed only by the separate trusted native helper process. */
   nativeOfxIdentifier?: string;
+  /** OpenFX ImageEffect context selected for this timeline effect. */
+  nativeOfxContext?: 'OfxImageEffectContextFilter' | 'OfxImageEffectContextGenerator' | 'OfxImageEffectContextTransition' | 'OfxImageEffectContextGeneral';
   /** Supported numeric parameter descriptors returned by the explicitly scanned OFX plug-in. */
   nativeOfxParameters?: NativeOfxParameterDefinition[];
   /** Current RGB/RGBA/2D numeric-vector values, kept separate from legacy scalar params. */
