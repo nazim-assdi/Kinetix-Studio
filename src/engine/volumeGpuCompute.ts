@@ -566,6 +566,8 @@ export class VolumeGpuCompute {
 export interface VolumeGpuHardwareQaResult {
   adapter: string;
   architecture: string;
+  features: string[];
+  limits: Record<string, number>;
   grid: [number, number, number];
   volume: PyroVolumeGrid;
   rgba: Uint8Array;
@@ -587,6 +589,16 @@ export async function runVolumeGpuHardwareSelfTest(): Promise<VolumeGpuHardwareQ
       : (adapter.info ?? {});
   } catch { /* Adapter info is optional and may be privacy-filtered. */ }
 
+  const rawLimits = adapter.limits ?? {};
+  const limitNames = [
+    'maxBufferSize', 'maxStorageBufferBindingSize', 'maxComputeInvocationsPerWorkgroup',
+    'maxComputeWorkgroupSizeX', 'maxComputeWorkgroupsPerDimension', 'maxTextureDimension3D',
+  ];
+  const limits = Object.fromEntries(limitNames.flatMap((key) => {
+    const value = rawLimits[key];
+    return typeof value === 'number' && Number.isFinite(value) ? [[key, value]] : [];
+  }));
+  const features = Array.from(adapter.features ?? []).map((feature: unknown) => String(feature)).sort();
   const grid = createPyroVolumeGrid([16, 24, 16], 2.4);
   const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const solver = await VolumeGpuCompute.create(grid);
@@ -612,6 +624,8 @@ export async function runVolumeGpuHardwareSelfTest(): Promise<VolumeGpuHardwareQ
     return {
       adapter: adapterLabel.slice(0, 240),
       architecture: typeof adapterInfo.architecture === 'string' ? adapterInfo.architecture.slice(0, 120) : 'Unknown',
+      features,
+      limits,
       grid: [16, 24, 16],
       volume: grid,
       rgba: rgba.slice(),
