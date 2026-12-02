@@ -621,7 +621,7 @@ export interface TimelineTrack {
   compressor?: boolean;
 }
 
-export type TimelineTransitionStyle = 'cross-dissolve' | 'dip-black' | 'dip-white' | 'wipe' | 'push' | 'zoom';
+export type TimelineTransitionStyle = 'cross-dissolve' | 'dip-black' | 'dip-white' | 'wipe' | 'push' | 'zoom' | 'ofx';
 export type TimelineTransitionDirection = 'left' | 'right' | 'up' | 'down';
 
 export interface TimelineTransition {
@@ -632,6 +632,10 @@ export interface TimelineTransition {
   direction: TimelineTransitionDirection;
   duration: number;
   intensity: number;
+  /** Native OpenFX Transition plug-in identity; used when style is 'ofx'. */
+  ofxPluginId?: string;
+  /** Scalar native OFX parameters excluding the host-driven Transition progress value. */
+  ofxParameters?: Record<string, number | boolean>;
 }
 
 export interface TimelineMarker {
