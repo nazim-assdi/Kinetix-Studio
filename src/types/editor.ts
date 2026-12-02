@@ -265,6 +265,8 @@ export interface NativeOfxParameterDefinition {
   min: number;
   max: number;
   step: number;
+  dimension?: number;
+  defaultValues?: number[];
 }
 
 export interface EffectItem {
@@ -282,8 +284,10 @@ export interface EffectItem {
   pluginEffectId?: string;
   /** Native OpenFX identifier, executed only by the separate trusted native helper process. */
   nativeOfxIdentifier?: string;
-  /** Supported scalar parameter descriptors returned by the explicitly scanned OFX plug-in. */
+  /** Supported numeric parameter descriptors returned by the explicitly scanned OFX plug-in. */
   nativeOfxParameters?: NativeOfxParameterDefinition[];
+  /** Current RGB/RGBA/2D numeric-vector values, kept separate from legacy scalar params. */
+  nativeOfxVectorParams?: Record<string, number[]>;
 }
 
 export type LayerMaskShape = 'rect' | 'rounded-rect' | 'ellipse' | 'pen' | 'brush' | 'lasso' | 'curve' | 'line';
