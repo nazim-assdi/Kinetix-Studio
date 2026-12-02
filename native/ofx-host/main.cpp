@@ -554,7 +554,7 @@ std::string handshakeJson() {
          << "\",\"openFxApiVersions\":[\"1.4\",\"1.5\"],"
          << "\"controlTransport\":\"jsonl-stdio\","
          << "\"imageTransport\":\"temporary-file\","
-         << "\"capabilities\":{\"pixelFormats\":[\"RGBA8\",\"RGBA16F\",\"RGBA32F\"],";
+         << "\"capabilities\":{\"pixelFormats\":[\"RGBA8\",\"RGBA16F\",\"RGBA32F\"],"
          << "\"contexts\":[\"filter\",\"transition\"],"
          << "\"tiles\":false,\"multiResolution\":false,\"temporalAccess\":true,"
          << "\"multithreadedRender\":false,\"gpuRender\":false}}";
