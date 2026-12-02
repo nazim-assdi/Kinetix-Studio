@@ -166,7 +166,8 @@ function drawPerspectiveLayerPlane(
   anchorY: number,
   cameraState: CameraViewState,
   planeDepth = 0,
-  perspectiveQuality: 'preview' | 'balanced' | 'master' = 'preview'
+  perspectiveQuality: 'preview' | 'balanced' | 'master' = 'preview',
+  composition?: CompositionSettings
 ) {
   // A single affine triangle cannot represent perspective-correct interpolation.
   // Higher offline tiers subdivide the plane more densely to prevent visible
@@ -247,7 +248,8 @@ function drawExtrudedShapeSides(
   height: number,
   anchorX: number,
   anchorY: number,
-  depth: number
+  depth: number,
+  composition?: CompositionSettings
 ) {
   const props = clip.shapeProps;
   if (!props || Math.abs(depth) <= 0.01) return;
@@ -3303,7 +3305,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           height,
           ax,
           ay,
-          planeDepth
+          planeDepth,
+          composition
         );
       }
 
@@ -3324,7 +3327,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         ay,
         activeCameraView,
         planeDepth,
-        perspectiveQuality
+        perspectiveQuality,
+        composition
       );
       targetCtx.restore();
     } else {
