@@ -9,6 +9,10 @@ namespace MyHost {
   protected:
     MyEffectInstance*   _effect;
     OFX::Host::Param::Descriptor& _descriptor;
+    std::string _name;
+    std::string _name;
+    std::string _name;
+    std::string _name;
   public:
     MyPushbuttonInstance(MyEffectInstance* effect, const std::string& name, OFX::Host::Param::Descriptor& descriptor);
   };
