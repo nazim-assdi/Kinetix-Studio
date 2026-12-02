@@ -28,6 +28,7 @@ export interface ExpressionRuntimeHost {
   sampleLayerProperty?: (clipId: string, property: string, time: number) => number | undefined;
   /** Renderer-backed sampling of keyed effect parameters. */
   sampleEffectProperty?: (clipId: string, effectId: string, parameter: string, time: number) => number | undefined;
+  sampleNestedEffectProperty?: (clipId: string, effectId: string, propertyId: string, time: number) => number | undefined;
   toComp?: (clipId: string, point: number[], time: number, worldMatrix: number[]) => number[];
   fromComp?: (clipId: string, point: number[], time: number, worldMatrix: number[]) => number[];
   toCompVec?: (clipId: string, vector: number[], time: number, worldMatrix: number[]) => number[];
@@ -55,6 +56,7 @@ export interface ExpressionContext {
   /** Samples another layer's property without evaluating an unsafe dependency cycle. */
   sampleLayerProperty?: (clipId: string, property: string, time: number) => number | undefined;
   sampleEffectProperty?: (clipId: string, effectId: string, parameter: string, time: number) => number | undefined;
+  sampleNestedEffectProperty?: (clipId: string, effectId: string, propertyId: string, time: number) => number | undefined;
   toWorld?: (clipId: string, point: number[], time: number) => number[];
   fromWorld?: (clipId: string, point: number[], time: number) => number[];
   toWorldVec?: (clipId: string, vector: number[], time: number) => number[];
@@ -477,7 +479,11 @@ function evalStatement(node: Node, scope: Scope, state: RuntimeState, captureLas
   }
 }
 
-function createExpressionPropertyGroup(group: import('../types/editor').EffectPropertyGroup, state: RuntimeState): RuntimeFunction & Record<string, RuntimeValue> {
+function createExpressionPropertyGroup(
+  group: import('../types/editor').EffectPropertyGroup,
+  state: RuntimeState,
+  sampleProperty?: (property: import('../types/editor').EffectProperty, time: number) => number | undefined
+): RuntimeFunction & Record<string, RuntimeValue> {
   type Child =
     | { kind: 'property'; item: import('../types/editor').EffectProperty }
     | { kind: 'group'; item: import('../types/editor').EffectPropertyGroup };
@@ -490,16 +496,30 @@ function createExpressionPropertyGroup(group: import('../types/editor').EffectPr
     : children.find((child) => child.item.name.toLowerCase() === String(reference).toLowerCase() ||
         child.item.matchName?.toLowerCase() === String(reference).toLowerCase() || child.item.id === String(reference));
   const wrapProperty = (property: import('../types/editor').EffectProperty): RuntimeValue => {
-    const value = property.value;
-    if (typeof value === 'number') {
-      const result = new Number(value);
-      Object.assign(result, { value, name: property.name, matchName: property.matchName, enabled: property.enabled ?? true });
+    const current = typeof property.value === 'number'
+      ? sampleProperty?.(property, state.currentTime) ?? property.value
+      : property.value;
+    if (typeof current === 'number') {
+      const sampleAt = (time: number) => sampleProperty?.(property, time) ?? Number(property.value);
+      const result = new Number(current);
+      Object.assign(result, {
+        value: current,
+        name: property.name,
+        matchName: property.matchName,
+        enabled: property.enabled ?? true,
+        valueAtTime: markFunction((time: number) => sampleAt(time), state),
+        velocityAtTime: markFunction((time: number) => {
+          const delta = Math.max(0.0001, 1 / 300);
+          return (sampleAt(time + delta) - sampleAt(time - delta)) / (2 * delta);
+        }, state),
+        speedAtTime: markFunction((time: number) => Math.abs((sampleAt(time + 1 / 300) - sampleAt(time - 1 / 300)) * 150), state),
+      });
       return result;
     }
-    return Object.freeze({ ...property });
+    return Object.freeze({ ...property, value: current });
   };
   const wrap = (child: Child): RuntimeValue =>
-    child.kind === 'group' ? createExpressionPropertyGroup(child.item, state) : wrapProperty(child.item);
+    child.kind === 'group' ? createExpressionPropertyGroup(child.item, state, sampleProperty) : wrapProperty(child.item);
   const callable = markFunction((reference: number | string) => {
     const child = find(reference);
     return child ? wrap(child) : undefined;
@@ -596,6 +616,9 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
   const sampleHostEffectProperty = (clipId: string, effectId: string, parameter: string, sampleTime: number) =>
     ctx.sampleEffectProperty?.(clipId, effectId, parameter, sampleTime) ??
     ctx.host?.sampleEffectProperty?.(clipId, effectId, parameter, sampleTime);
+  const sampleHostNestedEffectProperty = (clipId: string, effectId: string, propertyId: string, sampleTime: number) =>
+    ctx.sampleNestedEffectProperty?.(clipId, effectId, propertyId, sampleTime) ??
+    ctx.host?.sampleNestedEffectProperty?.(clipId, effectId, propertyId, sampleTime);
 
   const transformForClip = (layer: ExpressionClipContext, time: number) => {
     const get = (prop: string) => sampleHostLayerProperty(layer.id, prop, time)
@@ -783,7 +806,8 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
             : parameterKeys.find((key) => key.toLowerCase() === String(parameterRef).toLowerCase());
           if (!parameter) {
             const childGroup = nestedProperties.find((group) => group.name.toLowerCase() === String(parameterRef).toLowerCase() || group.matchName?.toLowerCase() === String(parameterRef).toLowerCase());
-            return childGroup ? createExpressionPropertyGroup(childGroup, state) : undefined;
+            return childGroup ? createExpressionPropertyGroup(childGroup, state, (nestedProperty, sampleTime) =>
+              sampleHostNestedEffectProperty(layer.id, found.id, nestedProperty.id, sampleTime)) : undefined;
           }
           const base = Number(found.params[parameter] ?? 0);
           const value = sampleHostEffectProperty(layer.id, found.id, parameter, time) ?? base;
