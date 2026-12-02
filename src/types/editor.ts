@@ -239,6 +239,23 @@ export interface SliderController {
   id: string; name: string; value: number; min: number; max: number;
 }
 
+export interface EffectProperty {
+  id: string;
+  name: string;
+  matchName?: string;
+  value: number | string | boolean | number[];
+  enabled?: boolean;
+  keyframes?: Keyframe[];
+  children?: EffectPropertyGroup[];
+}
+export interface EffectPropertyGroup {
+  id: string;
+  name: string;
+  matchName?: string;
+  enabled?: boolean;
+  properties: EffectProperty[];
+  groups?: EffectPropertyGroup[];
+}
 export interface EffectItem {
   id: string;
   type: EffectType;
@@ -247,6 +264,8 @@ export interface EffectItem {
   params: Record<string, number>;
   /** Per-parameter AE-style animation curves using clip-local timeline seconds. */
   keyframes?: Record<string, Keyframe[]>;
+  /** Nested AE-like Effect/PropertyGroup hierarchy; params remains the legacy flat control map. */
+  propertyGroups?: EffectPropertyGroup[];
   /** Registry identity for a compiled Kinetix effect extension. */
   pluginId?: string;
   pluginEffectId?: string;
@@ -445,6 +464,75 @@ export interface MotionTrackData {
   points: MotionTrackPoint[];
 }
 
+export interface TextCharacterStyle {
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  fillColor?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  tracking?: number;
+  baselineShift?: number;
+  fauxBold?: boolean;
+  fauxItalic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  allCaps?: boolean;
+  smallCaps?: boolean;
+}
+export interface TextStyleRange {
+  start: number;
+  end: number;
+  style: TextCharacterStyle;
+}
+export interface TextParagraphStyle {
+  start: number;
+  end: number;
+  justification?: 'left' | 'center' | 'right' | 'justify';
+  leading?: number;
+  firstLineIndent?: number;
+  leftMargin?: number;
+  rightMargin?: number;
+  spaceBefore?: number;
+  spaceAfter?: number;
+  direction?: 'ltr' | 'rtl';
+}
+export interface TextDocument {
+  text: string;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  fillColor: string;
+  strokeColor: string;
+  strokeWidth: number;
+  tracking: number;
+  leading: number;
+  justification: 'left' | 'center' | 'right' | 'justify';
+  baselineShift: number;
+  fauxBold: boolean;
+  fauxItalic: boolean;
+  applyFill: boolean;
+  applyStroke: boolean;
+  boxText: boolean;
+  boxWidth: number;
+  boxHeight: number;
+  characterStyles: TextStyleRange[];
+  paragraphStyles: TextParagraphStyle[];
+}
+export interface SourceInfo {
+  name: string;
+  width: number;
+  height: number;
+  duration: number;
+  frameRate: number;
+  pixelAspect: number;
+  displayStartTime: number;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  sourceType: 'still' | 'video' | 'audio' | 'generated' | 'shape' | 'text' | 'unknown';
+  fileName?: string;
+  colorSpace?: string;
+}
 export interface TextLayerProps {
   text: string;
   fontSize: number;
@@ -454,6 +542,10 @@ export interface TextLayerProps {
   letterSpacing: number;
   align: 'left' | 'center' | 'right';
   backgroundColor?: string;
+  /** Full Adobe-style source text document model; optional for legacy project compatibility. */
+  document?: TextDocument;
+  /** Expression returning a string or TextDocument to replace Source Text at render time. */
+  sourceTextExpression?: string;
   /** Depth of the text extrusion in local layer pixels; used when the layer's 3D switch is enabled. */
   extrusionDepth?: number;
   extrusionColor?: string;
@@ -586,6 +678,7 @@ export interface ProjectAsset {
   sourceCreator?: string;
   attribution?: string;
   attributionRequired?: boolean;
+  sourceInfo?: SourceInfo;
   synthPreset?: SynthPreset;
   defaultText?: TextLayerProps;
   defaultShape?: ShapeLayerProps;
@@ -634,6 +727,7 @@ export interface TimelineClip {
   duration: number;
   sourceIn: number;
   src?: string;
+  sourceInfo?: SourceInfo;
   is3D: boolean;
   parentId?: string | null;
   /** Static transform inserted between parent world space and local animation. */
