@@ -138,7 +138,19 @@ interface ProjectBinPanelProps {
     height: number;
     rgba: ArrayBuffer;
   }) => void | Promise<void>;
-  onAddNativeOfxEffect: (clipId: string, plugin: { identifier: string; label: string }) => void;
+  onAddNativeOfxEffect: (clipId: string, plugin: {
+    identifier: string;
+    label: string;
+    parameters?: Array<{
+      id: string;
+      label: string;
+      type: string;
+      defaultValue: number;
+      min: number;
+      max: number;
+      step: number;
+    }>;
+  }) => void;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
