@@ -152,6 +152,7 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
   double progress = 0.5;
   if (gParameterSuite->paramGetValueAtTime(transitionParam, time, &progress) != kOfxStatOK) return kOfxStatFailed;
   progress = std::max(0.0, std::min(1.0, progress));
+  std::fprintf(stderr, "[OFX fixture] Transition=%0.6f\\n", progress);
 
   OfxImageClipHandle fromClip = nullptr, toClip = nullptr, outputClip = nullptr;
   if (gEffectSuite->clipGetHandle(effect, kOfxImageEffectTransitionSourceFromClipName, &fromClip, nullptr) != kOfxStatOK ||
