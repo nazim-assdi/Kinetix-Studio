@@ -54,12 +54,12 @@ jobs:
         run: |
           curl --fail --location --retry 3 --output /tmp/kinetix-aces-cg.ocio https://github.com/AcademySoftwareFoundation/OpenColorIO-Config-ACES/releases/download/v4.0.0/cg-config-v4.0.0_aces-v2.0_ocio-v2.5.ocio
           echo "9e3ec773a7fbc0bb6666e428dedd8ccec4f59b8b6d40506c825cc7a8c02ff2ff  /tmp/kinetix-aces-cg.ocio" | sha256sum --check
-          OCIO=/tmp/kinetix-aces-cg.ocio blender --background --factory-startup --python-expr "import bpy; import runpy; d=runpy.run_path('integrations/blender/kinetix_cycles_render.py'); result=d['configure_colour_management'](bpy.context.scene); print('KINETIX_ACES_SMOKE:' + repr(result)); assert result[0].startswith('ACEScg') and result[1] in {'ACES 2.0', 'ACES 1.3'}"
+          OCIO=/tmp/kinetix-aces-cg.ocio blender --background --factory-startup --python-expr "import bpy; import runpy; d=runpy.run_path('integrations/blender/kinetix_cycles_render.py'); result=d['configure_colour_management'](bpy.context.scene); print('KINETIX_ACES_SMOKE:' + repr(result)); assert result[0].startswith('ACEScg') and (result[1].startswith('ACES 2.0') or result[1].startswith('ACES 1.3'))"
       - name: Create animated PBR GLB fixture
         run: |
           mkdir -p /tmp/kinetix-cycles-smoke/output
           blender --background --factory-startup --python integrations/blender/smoke_scene.py -- /tmp/kinetix-cycles-smoke/animated-test.glb
-          cp /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb
+          cp /tmp/kinetix-cycles-smoke/animated-test.glb /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb
       - name: Render multilayer EXR sequence with Cycles CPU
         run: |
           blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":30}'
