@@ -52,8 +52,10 @@ export interface ExpressionContext {
   sampleEffectProperty?: (clipId: string, effectId: string, parameter: string, time: number) => number | undefined;
   toWorld?: (clipId: string, point: number[], time: number) => number[];
   fromWorld?: (clipId: string, point: number[], time: number) => number[];
-  toComp?: (clipId: string, point: number[], time: number) => number[];
-  fromComp?: (clipId: string, point: number[], time: number) => number[];
+  toComp?: (clipId: string, point: number[], time: number, worldMatrix?: number[]) => number[];
+  fromComp?: (clipId: string, point: number[], time: number, worldMatrix?: number[]) => number[];
+  toCompVec?: (clipId: string, vector: number[], time: number, worldMatrix?: number[]) => number[];
+  fromCompVec?: (clipId: string, vector: number[], time: number, worldMatrix?: number[]) => number[];
   onError?: (error: unknown) => void;
 }
 

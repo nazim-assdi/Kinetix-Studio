@@ -1,5 +1,6 @@
 import { CompositionSettings, TimelineClip, TransformState } from '../types/editor';
 import { evaluateClipTransform } from './keyframes';
+import type { ExpressionRuntimeHost } from './expressions';
 import { clamp } from './timecode';
 import {
   Matrix4,
@@ -171,14 +172,15 @@ export function resolveWorldTransform(
   clip: TimelineClip,
   allClips: TimelineClip[],
   globalTime: number,
-  composition?: CompositionSettings
+  composition?: CompositionSettings,
+  runtimeHost?: ExpressionRuntimeHost
 ): WorldTransform3D {
   const chain: { clip: TimelineClip; transform: TransformState }[] = [];
   const visited = new Set<string>();
   let current: TimelineClip | undefined = clip;
   while (current && !visited.has(current.id)) {
     visited.add(current.id);
-    chain.push({ clip: current, transform: evaluateClipTransform(current, globalTime, allClips, new Set(), composition) });
+    chain.push({ clip: current, transform: evaluateClipTransform(current, globalTime, allClips, new Set(), composition, runtimeHost) });
     if (!current.parentId) break;
     current = allClips.find((candidate) => candidate.id === current!.parentId);
   }

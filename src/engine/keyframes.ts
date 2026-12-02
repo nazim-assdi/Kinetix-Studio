@@ -8,7 +8,8 @@ import {
   TransformState,
 } from '../types/editor';
 import { clamp } from './timecode';
-import { evaluateExpression } from './expressions';
+import { evaluateExpression, ExpressionRuntimeHost } from './expressions';
+import { createTextDocument } from './textDocument';
 import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4, transformPoint3 } from './matrix4';
 
 export function getClipTimelineTime(clip: TimelineClip, globalTime: number): number {
@@ -199,7 +200,8 @@ export function interpolateKeyframes(
 export function evaluateClipTransform(
   clip: TimelineClip, globalTime: number, allClips?: TimelineClip[],
   evaluationStack: Set<string> = new Set(),
-  composition?: CompositionSettings
+  composition?: CompositionSettings,
+  runtimeHost?: ExpressionRuntimeHost
 ): TransformState {
   const localTime = getClipTimelineTime(clip, globalTime);
   const exp = clip.expressions ?? {};
@@ -228,7 +230,7 @@ export function evaluateClipTransform(
         if (sourceProperty.startsWith('controller:')) {
           return sourceClip.controllerSliders?.find((item) => item.id === sourceProperty.slice(11))?.value;
         }
-        const sourceTransform = evaluateClipTransform(sourceClip, sampleTime, allClips, evaluationStack, composition);
+        const sourceTransform = evaluateClipTransform(sourceClip, sampleTime, allClips, evaluationStack, composition, runtimeHost);
         if (sourceProperty === 'scale') return sourceTransform.scale;
         return (sourceTransform as unknown as Partial<Record<AnimatableProperty, number>>)[sourceProperty as AnimatableProperty];
       };
@@ -246,7 +248,7 @@ export function evaluateClipTransform(
           const node = chain[index];
           if (node.parentOffsetMatrix?.length === 16) matrix = multiplyMatrix4(matrix, node.parentOffsetMatrix);
           else if (node.parentOffset) matrix = multiplyMatrix4(matrix, matrix4FromTransform(node.parentOffset));
-          const nodeTransform = evaluateClipTransform(node, sampleTime, allClips, evaluationStack, composition);
+          const nodeTransform = evaluateClipTransform(node, sampleTime, allClips, evaluationStack, composition, runtimeHost);
           matrix = multiplyMatrix4(matrix, matrix4FromTransform(nodeTransform));
         }
         return matrix;
@@ -266,19 +268,31 @@ export function evaluateClipTransform(
         return [localPoint.x, localPoint.y, localPoint.z];
       };
       const toComp = (layerId: string, point: number[], sampleTime: number) => {
-        const worldPoint = toWorld(layerId, point, sampleTime);
-        return [worldPoint[0] + (composition?.width ?? 1920) / 2, worldPoint[1] + (composition?.height ?? 1080) / 2, worldPoint[2]];
+        const matrix = resolveLayerMatrix(layerId, sampleTime);
+        return runtimeHost?.toComp?.(layerId, point, sampleTime, matrix) ?? (() => {
+          const worldPoint = toWorld(layerId, point, sampleTime);
+          return [worldPoint[0] + (composition?.width ?? 1920) / 2, worldPoint[1] + (composition?.height ?? 1080) / 2, worldPoint[2]];
+        })();
       };
-      const fromComp = (layerId: string, point: number[], sampleTime: number) => fromWorld(layerId, [
-        Number(point[0] ?? 0) - (composition?.width ?? 1920) / 2,
-        Number(point[1] ?? 0) - (composition?.height ?? 1080) / 2,
-        Number(point[2] ?? 0),
-      ], sampleTime);
+      const fromComp = (layerId: string, point: number[], sampleTime: number) => {
+        const matrix = resolveLayerMatrix(layerId, sampleTime);
+        return runtimeHost?.fromComp?.(layerId, point, sampleTime, matrix) ?? fromWorld(layerId, [
+          Number(point[0] ?? 0) - (composition?.width ?? 1920) / 2,
+          Number(point[1] ?? 0) - (composition?.height ?? 1080) / 2,
+          Number(point[2] ?? 0),
+        ], sampleTime);
+      };
+      const toCompVec = (layerId: string, vector: number[], sampleTime: number) =>
+        runtimeHost?.toCompVec?.(layerId, vector, sampleTime, resolveLayerMatrix(layerId, sampleTime)) ?? vector;
+      const fromCompVec = (layerId: string, vector: number[], sampleTime: number) =>
+        runtimeHost?.fromCompVec?.(layerId, vector, sampleTime, resolveLayerMatrix(layerId, sampleTime)) ?? vector;
       const ownExpression = exp[prop];
       const ownValue = ownExpression ? evaluateExpression(ownExpression, {
         time: globalTime, localTime, duration: clip.duration, value: interpolated,
         seedOffset, property: prop, clip, allClips, keyframes: clip.keyframes[prop] ?? [],
         composition: composition ? { width: composition.width, height: composition.height, duration: composition.duration, fps: composition.fps } : undefined,
+        textDocument: clip.textProps ? createTextDocument(clip.textProps) : undefined,
+        host: runtimeHost,
         sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, toWorld, fromWorld, toComp, fromComp,
       }) : interpolated;
       const link = clip.propertyLinks?.[prop];
