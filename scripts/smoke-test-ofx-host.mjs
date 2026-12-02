@@ -60,6 +60,7 @@ const fromNextPath = path.join(tempDir, 'source-from-next.rgba');
 const toPath = path.join(tempDir, 'source-to.rgba');
 const toNextPath = path.join(tempDir, 'source-to-next.rgba');
 const transitionOutputPath = path.join(tempDir, 'transition-output.rgba');
+const persistentTransitionOutputPath = path.join(tempDir, 'transition-output-persistent.rgba');
 const input = Buffer.alloc(width * height * 4);
 for (let pixel = 0; pixel < width * height; pixel++) {
   input[pixel * 4] = 10;
@@ -179,6 +180,43 @@ try {
     }
   }
 
+  console.log('[OFX smoke] re-rendering with the same persistent plug-in instance');
+  const persistentRender = await request('ci-transition-persistent', 'plugin.render', {
+    directories: [pluginDirectory],
+    identifier: transitionIdentifier,
+    context: 'transition',
+    inputs: [
+      { name: 'SourceFrom', frames: [
+        { timeSeconds: 0, inputPath: fromPath },
+        { timeSeconds: 1, inputPath: fromNextPath },
+      ] },
+      { name: 'SourceTo', frames: [
+        { timeSeconds: 0, inputPath: toPath },
+        { timeSeconds: 1, inputPath: toNextPath },
+      ] },
+    ],
+    parameters: { Transition: 0.75 },
+    outputPath: persistentTransitionOutputPath,
+    width,
+    height,
+    fps: 30,
+    timeSeconds: 0.5,
+    pixelAspect: 1,
+  });
+  if (persistentRender.rendered !== true || persistentRender.context !== 'transition') {
+    throw new Error('The persistent OpenFX session did not render the next frame: ' + JSON.stringify(persistentRender));
+  }
+  const persistentOutput = await readFile(persistentTransitionOutputPath);
+  for (let pixel = 0; pixel < width * height; pixel++) {
+    const expected = [100, 120, 140, 255];
+    for (let channel = 0; channel < 4; channel++) {
+      const actual = persistentOutput[pixel * 4 + channel];
+      if (actual !== expected[channel]) {
+        throw new Error('Persistent OFX transition pixel mismatch at pixel ' + pixel + ', channel ' + channel + ': expected ' + expected[channel] + ', got ' + actual);
+      }
+    }
+  }
+
   const exited = once(child, 'close');
   const shutdown = await request('ci-shutdown', 'host.shutdown');
   if (shutdown.shutdown !== true) throw new Error('The native OFX helper did not acknowledge shutdown.');
@@ -186,7 +224,7 @@ try {
     exited,
     new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000)),
   ]);
-  process.stdout.write('Native OpenFX smoke test passed: handshake, descriptor/parameter scan, Filter render, connected SourceFrom/SourceTo Transition render, timestamp interpolation, progress parameter and exact RGBA8 pixels.\\n');
+  process.stdout.write('Native OpenFX smoke test passed: handshake, descriptor/parameter scan, Filter render, connected SourceFrom/SourceTo Transition render, timestamp interpolation, persistent OFX instance reuse, progress updates and exact RGBA8 pixels.\\n');
 } catch (error) {
   child.kill();
   throw error;
