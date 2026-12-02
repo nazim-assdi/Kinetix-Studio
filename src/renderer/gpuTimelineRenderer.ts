@@ -442,6 +442,7 @@ export async function renderTimelineFrameGpu(options: {
   mediaCache: MediaCache;
   isPlaying?: boolean;
   renderScale?: number;
+  previewOverflow?: number;
 }): Promise<GpuTimelineFrame> {
   const {
     executor,
