@@ -68,6 +68,13 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   testCinema4DRuntime: (): Promise<{
     hostVersion: number; pluginCount: number; testPolygonCount: number; pluginNames: string[];
   } | null> => ipcRenderer.invoke('kinetix:test-cinema4d-runtime'),
+
+  renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
+    width?: number; height?: number; samples?: number;
+  }): Promise<{
+    fileName: string; size: number; renderDevice: string; blenderVersion: string;
+    colourPipeline: string; manifestPath: string;
+  } | null> => ipcRenderer.invoke('kinetix:render-cycles-scene', { glb, ...(settings ?? {}) }),
   exportOpenVdbCache: (cache: Uint8Array | ArrayBuffer): Promise<{ fileName: string; size: number } | null> =>
     ipcRenderer.invoke('kinetix:export-openvdb-cache', cache),
   importOpenVdbCache: (): Promise<{ fileName: string; cache: ArrayBuffer } | null> =>
