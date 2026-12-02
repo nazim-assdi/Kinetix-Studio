@@ -68,8 +68,11 @@ def configure_colour_management(scene):
     is_aces_config = role_match is not None and "ACEScg" in role_match
     if is_aces_config:
         preferred = (
-            "ACES 2.0 SDR-video",
+            "ACES 2.0 - SDR 100 nits (Rec.709)",
+            "ACES 2.0 - SDR 100 nits (P3 D65)",
+            "ACES 2.0 - HDR 1000 nits (P3 D65)",
             "ACES 2.0 - SDR-video",
+            "ACES 2.0 - SDR-video (Rec.709)",
             "ACES 1.0 SDR-video",
             "ACES 1.0 SDR-video (sRGB)",
             "ACES 1.3 SDR-video",
