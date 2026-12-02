@@ -31,7 +31,7 @@ jobs:
       - name: Validate Cinema 4D, OpenVDB and Blender bridge Python syntax
         run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py integrations/openvdb/kinetix_openvdb_bridge.py integrations/blender/kinetix_cycles_render.py integrations/blender/smoke_scene.py
       - name: Validate render worker, farm, LOD and interchange Python syntax
-        run: python -m py_compile integrations/blender/kinetix_render_worker.py integrations/blender/kinetix_render_farm.py integrations/blender/kinetix_generate_lods.py integrations/blender/kinetix_interchange_package.py integrations/blender/kinetix_cycles_hardware_qa.py
+        run: python -m py_compile integrations/blender/kinetix_render_worker.py integrations/blender/kinetix_render_farm.py integrations/blender/kinetix_generate_lods.py integrations/blender/kinetix_interchange_package.py integrations/blender/kinetix_cycles_hardware_qa.py integrations/blender/kinetix_cycles_timeline_render.py
       - name: Test OpenVDB and new render/interchange helpers
         run: |
           python integrations/openvdb/kinetix_openvdb_bridge.py --self-test
@@ -40,6 +40,7 @@ jobs:
           python integrations/blender/kinetix_generate_lods.py --self-test
           python integrations/blender/kinetix_interchange_package.py --self-test
           python integrations/blender/kinetix_cycles_hardware_qa.py --self-test
+          python integrations/blender/kinetix_cycles_timeline_render.py --self-test
       - name: Run engine tests
         run: npm test
       - name: Test non-destructive FFmpeg proxy generation
@@ -181,4 +182,25 @@ jobs:
               frame_file = root / f'frame_{frame:06d}.exr'
               assert frame_file.read_bytes()[:4] == bytes((0x76, 0x2f, 0x31, 0x01)), frame_file
           print('Authenticated LAN Cycles render-farm integration test passed.')
+          PY
+      - name: Render full Kinetix timeline composite through Cycles
+        run: |
+          blender --background --factory-startup --python integrations/blender/kinetix_cycles_timeline_render.py -- --input-dir /tmp/kinetix-cycles-smoke/output/Preview-PNG --output-dir /tmp/kinetix-cycles-smoke/timeline-cycles --settings '{"width":64,"height":64,"fps":30,"samples":16,"frameCount":3}'
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('/tmp/kinetix-cycles-smoke/timeline-cycles')
+          manifest = json.loads((root / 'Kinetix-Cycles-Timeline-Manifest.json').read_text())
+          assert manifest['complete'] is True, manifest
+          assert manifest['previewComplete'] is True, manifest
+          assert manifest['totalFrames'] == 3, manifest
+          assert manifest['timelineBridge'].startswith('Kinetix Canvas 2D/2.5D'), manifest
+          assert manifest['effectsExecutedIn'].startswith('Kinetix native Canvas'), manifest
+          assert manifest['effectsTranslatedToCyclesNodes'] is False, manifest
+          for frame in range(1, 4):
+              exr = root / ('frame_%06d.exr' % frame)
+              png = root / 'Preview-PNG' / ('frame_%06d.png' % frame)
+              assert exr.read_bytes()[:4] == bytes((0x76, 0x2f, 0x31, 0x01)), exr
+              assert png.read_bytes()[:8] == bytes((0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)), png
+          print('Full Kinetix timeline-to-Cycles EXR/preview integration test passed.')
           PY
