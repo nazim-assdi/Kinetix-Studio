@@ -195,6 +195,15 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
         apiVersion: number;
         contexts: string[];
         pixelFormats: string[];
+        parameters?: Array<{
+          id: string;
+          label: string;
+          type: string;
+          defaultValue: number;
+          min: number;
+          max: number;
+          step: number;
+        }>;
         trustedByUser: boolean;
       }>;
       warning: string;
