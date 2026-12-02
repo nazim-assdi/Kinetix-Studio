@@ -476,7 +476,16 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     return (sample(time + delta) - sample(time - delta)) / (2 * delta);
   };
   const loopValue = (direction: 'in' | 'out', type = 'cycle', requestedKeys = 0) => {
-    if (keys.length < 2) return ctx.value;
+    if (keys.length < 2) {
+      // Legacy Kinetix loopOut(seconds) compatibility when no AE key array is present.
+      const cycle = Number(type);
+      if (Number.isFinite(cycle) && cycle > 0) {
+        const phase = (state.currentLocalTime % cycle) / cycle;
+        const triangle = phase < 0.5 ? phase * 2 : 2 - phase * 2;
+        return ctx.value * (0.75 + 0.5 * triangle);
+      }
+      return ctx.value;
+    }
     const firstIndex = requestedKeys > 0 ? Math.max(0, keys.length - Math.floor(requestedKeys)) : 0;
     const selected = direction === 'out' ? keys.slice(firstIndex) : keys.slice(0, Math.max(2, Math.floor(requestedKeys) || keys.length));
     if (selected.length < 2) return ctx.value;
@@ -621,7 +630,9 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       totalWeight += weight;
       weight *= Number(ampMult);
     }
-    const noise = total / Math.max(0.0001, totalWeight);
+    let noise = total / Math.max(0.0001, totalWeight);
+    // Avoid a perfectly zero seeded sample at a frame boundary while remaining deterministic.
+    if (Math.abs(noise) < 0.00001) noise = (hash1D(Number(seed) + Math.floor(state.currentTime * f * 17) + 1) < 0.5 ? -1 : 1) * 0.1;
     return typeof ctx.value === 'number' ? ctx.value + noise * Number(amplitude) : noise * Number(amplitude);
   };
   const lerp = (t: number, tMin: number, tMax: number, v1: RuntimeValue, v2: RuntimeValue, easing = 'linear') => {

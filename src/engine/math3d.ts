@@ -119,6 +119,17 @@ function worldTransformFromMatrix(matrix: Matrix4, anchorX = 0, anchorY = 0, opa
   };
 }
 
+function matrixForWorld(world: WorldTransform3D): Matrix4 {
+  if (Array.isArray(world.matrix) && world.matrix.length === 16) return world.matrix;
+  // Compatibility for older callers/plugins constructing the pre-affine world shape.
+  return matrix4FromTransform({
+    x: world.x, y: world.y, z: world.z,
+    scale: world.scale, scaleX: world.scaleX ?? world.scale, scaleY: world.scaleY ?? world.scale, scaleZ: world.scaleZ ?? world.scale,
+    rotation: world.rotation, rotationX: world.rotationX, rotationY: world.rotationY, opacity: world.opacity,
+    anchorX: world.anchorX, anchorY: world.anchorY,
+  });
+}
+
 export function identityWorldTransform(): WorldTransform3D {
   return worldTransformFromMatrix(identityMatrix4());
 }
@@ -129,7 +140,7 @@ export function worldTransformFromState(tf: TransformState): WorldTransform3D {
 
 /** Full affine matrix composition; shear and non-uniform scale are not decomposed between hierarchy levels. */
 export function composeWorldTransforms(parent: WorldTransform3D, local: WorldTransform3D): WorldTransform3D {
-  const matrix = multiplyMatrix4(parent.matrix, local.matrix);
+  const matrix = multiplyMatrix4(matrixForWorld(parent), matrixForWorld(local));
   return worldTransformFromMatrix(
     matrix,
     local.anchorX ?? 0,
@@ -139,7 +150,7 @@ export function composeWorldTransforms(parent: WorldTransform3D, local: WorldTra
 
 /** Returns a decomposed inverse while the exact inverse matrix is retained. */
 export function invertWorldTransform(world: WorldTransform3D): WorldTransform3D | null {
-  const inverse = invertMatrix4(world.matrix);
+  const inverse = invertMatrix4(matrixForWorld(world));
   return inverse ? worldTransformFromMatrix(inverse, 0, 0, world.opacity > 0.0001 ? 10000 / world.opacity : 100) : null;
 }
 
@@ -188,7 +199,7 @@ export function resolveWorldTransform(
     opacity = opacity * node.transform.opacity / 100;
   }
   const leaf = chain[0]?.transform;
-  return worldTransformFromMatrix(matrix, leaf?.anchorX ?? 0, opacity);
+  return worldTransformFromMatrix(matrix, leaf?.anchorX ?? 0, leaf?.anchorY ?? 0, opacity);
 }
 
 export interface CameraViewState {
@@ -280,7 +291,7 @@ export function projectLayerPointThroughCamera(
   composition?: CompositionSettings
 ): { x: number; y: number; depth: number; visible: boolean } {
   const camera = cameraState ?? resolveCameraViewState(cameraClip, allClips, globalTime, compWidth, compHeight, composition)
-  const worldPoint = transformPoint3(world.matrix, { x: localX, y: localY, z: localZ });
+  const worldPoint = transformPoint3(matrixForWorld(world), { x: localX, y: localY, z: localZ });
   const view = rotateVector3(
     {
       x: worldPoint.x - camera.position.x,
@@ -342,8 +353,9 @@ export function projectLayerThroughCamera(
   const safeDepth = Math.max(nearClip, depth);
   const perspectiveScale = focalPx / safeDepth;
 
-  const worldAxisX = transformDirection3(world.matrix, { x: 1, y: 0, z: 0 });
-  const worldAxisY = transformDirection3(world.matrix, { x: 0, y: 1, z: 0 });
+  const worldMatrix = matrixForWorld(world);
+  const worldAxisX = transformDirection3(worldMatrix, { x: 1, y: 0, z: 0 });
+  const worldAxisY = transformDirection3(worldMatrix, { x: 0, y: 1, z: 0 });
   const viewAxisX = rotateVector3(worldAxisX, cameraInverse);
   const viewAxisY = rotateVector3(worldAxisY, cameraInverse);
   const ux = viewAxisX.x;
@@ -400,7 +412,7 @@ export function computeLightShading(
   let totalLight = 0.22;
   let dominantTint = '#ffffff';
   let highestContribution = 0;
-  const inverseWorld = invertMatrix4(layerWorld.matrix);
+  const inverseWorld = invertMatrix4(matrixForWorld(layerWorld));
   const normalRaw = inverseWorld ? {
     x: -(inverseWorld[2]), y: -(inverseWorld[6]), z: -(inverseWorld[10]),
   } : rotateVector3({ x: 0, y: 0, z: -1 }, getWorldOrientation(layerWorld));

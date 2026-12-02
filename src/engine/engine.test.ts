@@ -68,6 +68,7 @@ import {
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
 import { evaluateExpression, validateExpressionSyntax } from './expressions';
+import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4 } from './matrix4';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin, renderRegisteredPluginEffect } from './effectPlugins';
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
 import { parseSrtSubtitles } from './srt';
@@ -2436,4 +2437,85 @@ test('Pick Whip evaluates linked properties and Null master slider arithmetic', 
   const evaluated = evaluateClipTransform(target, 3, [source, target]);
   assert.equal(evaluated.rotation, 76);
   assert.equal(evaluated.x, 75);
+});
+
+test('affine Matrix4 composes independent axis scales and retains shear without lossy decomposition', () => {
+  const parentMatrix = matrix4FromTransform({
+    x: 25, y: -10, z: 40, scale: 100, scaleX: 220, scaleY: 65, scaleZ: 140,
+    rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
+  });
+  const childMatrix = matrix4FromTransform({
+    x: 0, y: 0, z: 0, scale: 100, rotation: 37, rotationX: 0, rotationY: 0, opacity: 100,
+  });
+  const combined = multiplyMatrix4(parentMatrix, childMatrix);
+  const inverse = invertMatrix4(combined);
+  assert.ok(inverse);
+  const identity = multiplyMatrix4(combined, inverse!);
+  identityMatrix4().forEach((value, index) => assert.ok(Math.abs(value - identity[index]) < 1e-8));
+  // A rotated non-uniform child basis under non-uniform parent scaling contains an off-diagonal shear term.
+  const xAxis = { x: combined[0], y: combined[1] };
+  const yAxis = { x: combined[4], y: combined[5] };
+  const normalizedDot = (xAxis.x * yAxis.x + xAxis.y * yAxis.y) /
+    (Math.hypot(xAxis.x, xAxis.y) * Math.hypot(yAxis.x, yAxis.y));
+  assert.ok(Math.abs(normalizedDot) > 0.01);
+});
+
+test('affine reparenting preserves all 16 world-matrix elements, shear and axis scale', () => {
+  const parent = makeClip({
+    id: 'affine-parent', kind: 'null',
+    transform: { x: 80, y: -40, z: 20, scale: 100, scaleX: 220, scaleY: 70, scaleZ: 140, rotation: 15, rotationX: 0, rotationY: 0, opacity: 65 },
+  });
+  const child = makeClip({
+    id: 'affine-child', start: 0, duration: 8,
+    transform: { x: 45, y: 30, z: 5, scale: 100, scaleX: 120, scaleY: 85, scaleZ: 110, rotation: 43, rotationX: 0, rotationY: 0, opacity: 75 },
+  });
+  const before = resolveWorldTransform(child, [parent, child], 2);
+  const linked = reparentClipKeepWorld([parent, child], child.id, parent.id, 2);
+  assert.ok(linked);
+  const after = resolveWorldTransform(linked!.find((clip) => clip.id === child.id)!, linked!, 2);
+  assert.equal(after.matrix.length, 16);
+  before.matrix.forEach((value, index) => assert.ok(Math.abs(value - after.matrix[index]) < 1e-6, 'matrix element ' + index));
+  assert.ok(Math.abs(after.opacity - before.opacity) < 1e-6);
+  assert.ok(Math.abs(after.scaleX - before.scaleX) < 1e-6);
+  assert.ok(Math.abs(after.scaleY - before.scaleY) < 1e-6);
+  assert.ok(Math.abs(after.shearXY - before.shearXY) < 1e-6);
+});
+
+test('AE-style expression interpreter evaluates JavaScript statements, functions and loop control', () => {
+  const result = evaluateExpression(
+    'var sum = 0; for (var i = 0; i < 5; i++) { if (i === 3) continue; sum += i; } return sum;',
+    { time: 1, localTime: 1, duration: 4, value: 0 }
+  );
+  assert.equal(result, 7);
+  assert.equal(evaluateExpression('function twice(n) { return n * 2; } return twice(21);', {
+    time: 1, localTime: 1, duration: 4, value: 0,
+  }), 42);
+});
+
+test('AE expression property API exposes thisComp layers and thisLayer transform values', () => {
+  const target = makeClip({
+    id: 'expression-target', name: 'Expression Target',
+    transform: { x: 37, y: 19, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  const result = evaluateExpression(
+    'return thisComp.layer("Expression Target").transform.position[0] + thisLayer.transform.position[1];',
+    { time: 1, localTime: 1, duration: 4, value: 0, clip: target, allClips: [target] }
+  );
+  assert.equal(result, 56);
+});
+
+test('AE-style spatial helpers round-trip a 3D point and unsafe object escape hatches are blocked', () => {
+  const result = evaluateExpression(
+    'var p = thisLayer.toWorld([10, 20, 30]); var q = thisLayer.fromWorld(p); return q[0] + q[1] + q[2];',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0,
+      clip: makeClip({ id: 'spatial-expression' }),
+      toWorld: (_id, point) => [point[0] + 100, point[1] - 40, point[2] + 5],
+      fromWorld: (_id, point) => [point[0] - 100, point[1] + 40, point[2] - 5],
+    }
+  );
+  assert.equal(result, 60);
+  assert.equal(evaluateExpression('return thisLayer.constructor.constructor("return process")();', {
+    time: 1, localTime: 1, duration: 4, value: 23, clip: makeClip(),
+  }), 23);
 });
