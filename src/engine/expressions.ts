@@ -117,7 +117,7 @@ function safeGet(target: RuntimeValue, property: RuntimeValue, state: RuntimeSta
   if (typeof target === 'string') {
     if (key === 'length') return target.length;
     const methods = ['charAt','charCodeAt','concat','endsWith','includes','indexOf','lastIndexOf','match','replace','slice','split','startsWith','substring','toLowerCase','toUpperCase','trim','trimStart','trimEnd','padStart','padEnd'];
-    if (methods.includes(key)) return target[key as keyof string];
+    if (methods.includes(key)) return (String.prototype as any)[key];
     if (/^\d+$/.test(key)) return target[Number(key)];
     return undefined;
   }

@@ -40,12 +40,14 @@ import { VoiceoverRecorder } from './VoiceoverRecorder';
 
 const KEYFRAME_LANE_HEIGHT = 18;
 const KEYFRAME_PROPERTY_ORDER: AnimatableProperty[] = [
-  'x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity',
-  'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight',
+  'x', 'y', 'z', 'scale', 'scaleX', 'scaleY', 'scaleZ', 'shearXY', 'shearXZ', 'shearYZ',
+  'rotation', 'rotationX', 'rotationY', 'opacity', 'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight',
   'maskX', 'maskY', 'maskWidth', 'maskHeight', 'maskFeather', 'maskOpacity',
 ];
 const KEYFRAME_PROPERTY_LABELS: Record<AnimatableProperty, string> = {
   x: 'Position X', y: 'Position Y', z: 'Position Z', scale: 'Scale',
+  scaleX: 'Scale X', scaleY: 'Scale Y', scaleZ: 'Scale Z',
+  shearXY: 'Shear XY', shearXZ: 'Shear XZ', shearYZ: 'Shear YZ',
   rotation: 'Rotation Z', rotationX: 'Rotation X', rotationY: 'Rotation Y',
   opacity: 'Opacity', anchorX: 'Anchor X', anchorY: 'Anchor Y',
   shapeWidth: 'Shape Width', shapeHeight: 'Shape Height',

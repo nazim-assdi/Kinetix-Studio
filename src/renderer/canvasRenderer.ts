@@ -2124,7 +2124,8 @@ function renderOrthographic3DView(
   clips: TimelineClip[],
   playheadTime: number,
   selectedClipId: string | null,
-  orbit: ViewportOrbitState = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 }
+  orbit: ViewportOrbitState = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
+  composition?: CompositionSettings
 ) {
   ctx.fillStyle = '#0D0F14';
   ctx.fillRect(0, 0, width, height);
@@ -2489,7 +2490,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       clips,
       playheadTime,
       selectedClipId,
-      viewportOrbit
+      viewportOrbit,
+      composition
     );
     return null;
   }

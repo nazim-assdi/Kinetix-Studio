@@ -961,7 +961,9 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
     is3D: true,
     lightProps: { lightType: 'spot', color: '#60A5FA', intensity: 120, coneAngle: 70, falloff: 40, castShadows: true },
   });
-  const layerWorld = { x: 0, y: 0, z: 100, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 };
+  const layerWorld = resolveWorldTransform(makeClip({
+    transform: { x: 0, y: 0, z: 100, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  }), [], 3);
   const proj = projectLayerThroughCamera(layerWorld, cam, [cam], 3, 1280, 720);
   assert.equal(proj.visible, true);
   assert.ok(proj.screenX === 640 && proj.screenY === 360);
