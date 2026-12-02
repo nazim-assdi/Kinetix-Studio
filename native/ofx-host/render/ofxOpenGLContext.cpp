@@ -323,3 +323,20 @@ void OfxOpenGLContext::destroyOutputTarget(TextureId texture, FramebufferId fram
 void OfxOpenGLContext::flush() {
   if (_ready && makeCurrent()) glFinish();
 }
+
+namespace {
+OfxOpenGLContext* gKinetixOpenGLContext = nullptr;
+}
+
+OfxOpenGLContext* getOfxOpenGLContext() {
+  return gKinetixOpenGLContext;
+}
+
+bool ensureOfxOpenGLContext() {
+  if (gKinetixOpenGLContext && gKinetixOpenGLContext->ready()) return true;
+  if (!gKinetixOpenGLContext) gKinetixOpenGLContext = new OfxOpenGLContext();
+  if (gKinetixOpenGLContext->create()) return true;
+  delete gKinetixOpenGLContext;
+  gKinetixOpenGLContext = nullptr;
+  return false;
+}
