@@ -269,30 +269,45 @@ def configure_render_passes(scene):
 
 def configure_exr_multilayer_output(scene):
     image_settings = scene.render.image_settings
-    if hasattr(image_settings, "media_type"):
-        # Blender 5.0+ exposes a media category, but some packaged builds keep
-        # the legacy image-format identifier. Discover the live enum instead
-        # of assuming a particular Blender build/version mapping.
-        media_types = enum_values(image_settings, "media_type")
-        if "MULTI_LAYER_IMAGE" in media_types:
+    has_media_type = hasattr(image_settings, "media_type")
+    if has_media_type:
+        # Blender 5.0+ has the new Multi-Layer Image category. Some distro
+        # builds still dynamically expose only the legacy format enum even
+        # after this category is selected, so assignment is capability-probed.
+        try:
             image_settings.media_type = "MULTI_LAYER_IMAGE"
+        except Exception:
+            pass
 
-    formats = enum_values(image_settings, "file_format")
-    if "OPEN_EXR" in formats:
-        image_settings.file_format = "OPEN_EXR"
-    elif "OPEN_EXR_MULTILAYER" in formats:
-        image_settings.file_format = "OPEN_EXR_MULTILAYER"
+    selected_format = None
+    if has_media_type:
+        try:
+            image_settings.file_format = "OPEN_EXR"
+            selected_format = "OPEN_EXR"
+        except Exception:
+            # Blender 5.0.1 distribution builds may keep the legacy identifier.
+            try:
+                image_settings.file_format = "OPEN_EXR_MULTILAYER"
+                selected_format = "OPEN_EXR_MULTILAYER"
+            except Exception as legacy_error:
+                raise RuntimeError(
+                    "This Blender build cannot select multilayer OpenEXR. "
+                    "Modern OPEN_EXR and legacy OPEN_EXR_MULTILAYER were both rejected."
+                ) from legacy_error
     else:
-        raise RuntimeError(
-            "This Blender build does not expose a multilayer OpenEXR output format. "
-            "Available formats: " + ", ".join(sorted(formats))
-        )
+        try:
+            image_settings.file_format = "OPEN_EXR_MULTILAYER"
+            selected_format = "OPEN_EXR_MULTILAYER"
+        except Exception as legacy_error:
+            raise RuntimeError(
+                "This Blender 4.x build cannot select OPEN_EXR_MULTILAYER."
+            ) from legacy_error
 
     image_settings.color_mode = "RGBA"
     image_settings.color_depth = "16"
     safe_set(image_settings, "exr_codec", "ZIP")
     scene.render.use_file_extension = True
-    return "OpenEXR Multi-Layer 16-bit ZIP (" + image_settings.file_format + ")"
+    return "OpenEXR Multi-Layer 16-bit ZIP (" + str(selected_format) + ")"
 
 
 def configure_denoiser(cycles):
