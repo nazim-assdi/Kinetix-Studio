@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
-import { access, mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createWriteStream } from 'node:fs';
@@ -1046,6 +1046,84 @@ ipcMain.handle('kinetix:remove-gemini-key', async () => {
 });
 
 
+
+
+async function findBlenderExecutable(): Promise<string | null> {
+  const candidates: string[] = [];
+  const configured = process.env.BLENDER_PATH?.trim();
+  if (configured) {
+    try {
+      const info = await stat(configured);
+      candidates.push(info.isDirectory()
+        ? path.join(configured, process.platform === 'win32' ? 'blender.exe' : 'blender')
+        : configured);
+    } catch {
+      candidates.push(configured);
+    }
+  }
+
+  if (process.platform === 'win32') {
+    const roots = [
+      process.env.ProgramW6432,
+      process.env.ProgramFiles,
+      process.env['ProgramFiles(x86)'],
+      'C:\\Program Files',
+      path.join(process.env.LOCALAPPDATA ?? '', 'Programs'),
+    ].filter((value): value is string => Boolean(value));
+    for (const root of [...new Set(roots)]) {
+      try {
+        const entries = await readdir(root, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isDirectory() || !/blender foundation/i.test(entry.name)) continue;
+          const installRoot = path.join(root, entry.name);
+          try {
+            const versions = await readdir(installRoot, { withFileTypes: true });
+            for (const version of versions) {
+              if (version.isDirectory() && /^blender/i.test(version.name)) {
+                candidates.push(path.join(installRoot, version.name, 'blender.exe'));
+              }
+            }
+          } catch { /* Continue scanning other install roots. */ }
+        }
+      } catch { /* Optional install root. */ }
+    }
+    try {
+      const result = await execFileAsync('where.exe', ['blender.exe'], {
+        timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024,
+      });
+      candidates.push(...String(result.stdout ?? '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean));
+    } catch { /* Blender is not on PATH. */ }
+  } else if (process.platform === 'darwin') {
+    candidates.push('/Applications/Blender.app/Contents/MacOS/Blender');
+    try {
+      const result = await execFileAsync('which', ['blender'], {
+        timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024,
+      });
+      candidates.push(...String(result.stdout ?? '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean));
+    } catch { /* Blender is not on PATH. */ }
+  } else {
+    candidates.push('/usr/bin/blender', '/usr/local/bin/blender', '/snap/bin/blender');
+    try {
+      const result = await execFileAsync('which', ['blender'], {
+        timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024,
+      });
+      candidates.push(...String(result.stdout ?? '').split(/\r?\n/).map((item) => item.trim()).filter(Boolean));
+    } catch { /* Blender is not on PATH. */ }
+  }
+
+  for (const candidate of [...new Set(candidates)]) {
+    try {
+      const info = await stat(candidate);
+      if (!info.isFile()) continue;
+      await execFileAsync(candidate, ['--version'], {
+        timeout: 10_000, windowsHide: true, maxBuffer: 512 * 1024,
+      });
+      return candidate;
+    } catch { /* Try the next candidate. */ }
+  }
+  return null;
+}
+
 function startFfmpegForSession(session: RenderSession): void {
   if (session.child) throw new Error('The FFmpeg encoder has already started.');
   const quality = RENDER_QUALITY[session.quality];
@@ -1082,6 +1160,139 @@ function startFfmpegForSession(session: RenderSession): void {
     session.stderr = `${session.stderr}\n${error.message}`.slice(-12_000);
   });
 }
+
+
+ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
+  glb: ArrayBuffer | Uint8Array;
+  width?: number;
+  height?: number;
+  samples?: number;
+}) => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  if (!request || typeof request !== 'object') throw new Error('Invalid Cycles render request.');
+
+  const glbBytes = request.glb instanceof ArrayBuffer
+    ? Buffer.from(request.glb)
+    : ArrayBuffer.isView(request.glb)
+      ? Buffer.from(request.glb.buffer, request.glb.byteOffset, request.glb.byteLength)
+      : null;
+  if (!glbBytes || glbBytes.byteLength < 20 || glbBytes.byteLength > 256 * 1024 * 1024 ||
+      glbBytes.subarray(0, 4).toString('ascii') !== 'glTF') {
+    throw new Error('Cycles rendering requires a valid embedded-asset GLB scene (maximum 256 MB).');
+  }
+
+  const width = Math.floor(Number(request.width ?? 1920));
+  const height = Math.floor(Number(request.height ?? 1080));
+  const samples = Math.floor(Number(request.samples ?? 256));
+  if (width < 64 || height < 64 || width > 8192 || height > 8192 || width * height > 33_554_432) {
+    throw new Error('Cycles render dimensions must be between 64 and 8192 pixels and below 32 megapixels.');
+  }
+  if (samples < 32 || samples > 4096) throw new Error('Cycles samples must be between 32 and 4096.');
+
+  let blenderPath = await findBlenderExecutable();
+  if (!blenderPath) {
+    const selected = await dialog.showOpenDialog(mainWindow, {
+      title: 'Locate Blender for Cycles rendering',
+      properties: ['openFile'],
+      filters: [{ name: 'Blender', extensions: [process.platform === 'win32' ? 'exe' : '*'] }],
+    });
+    if (selected.canceled || !selected.filePaths[0]) {
+      throw new Error('Blender was not found. Install Blender 4.x/5.x or select its executable to use the Cycles renderer.');
+    }
+    blenderPath = selected.filePaths[0];
+    try {
+      await execFileAsync(blenderPath, ['--version'], {
+        timeout: 10_000, windowsHide: true, maxBuffer: 512 * 1024,
+      });
+    } catch {
+      throw new Error('The selected file is not a working Blender executable.');
+    }
+  }
+
+  const scriptPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'blender', 'kinetix_cycles_render.py')
+    : path.join(app.getAppPath(), 'integrations', 'blender', 'kinetix_cycles_render.py');
+  await access(scriptPath);
+
+  const save = await dialog.showSaveDialog(mainWindow, {
+    title: 'Save Cycles Master OpenEXR',
+    defaultPath: path.join(app.getPath('videos'), 'Kinetix-Cycles-Master.exr'),
+    buttonLabel: 'Render EXR',
+    filters: [{ name: 'OpenEXR Multilayer', extensions: ['exr'] }],
+  });
+  if (save.canceled || !save.filePath) return null;
+
+  const outputPath = path.extname(save.filePath).toLowerCase() === '.exr'
+    ? save.filePath
+    : save.filePath + '.exr';
+  await mkdir(path.dirname(outputPath), { recursive: true });
+  const temporaryInput = path.join(app.getPath('temp'), 'kinetix-cycles-' + randomUUID() + '.glb');
+  await writeFile(temporaryInput, glbBytes);
+
+  try {
+    const env = { ...process.env };
+    const acesConfig = process.env.KINETIX_ACES_OCIO?.trim();
+    if (acesConfig) {
+      try {
+        const configInfo = await stat(acesConfig);
+        if (configInfo.isFile()) env.OCIO = acesConfig;
+      } catch { /* The render bridge will retain Blender's scene-linear default. */ }
+    }
+    const result = await execFileAsync(blenderPath, [
+      '--background',
+      '--factory-startup',
+      '--python', scriptPath,
+      '--',
+      temporaryInput,
+      outputPath,
+      JSON.stringify({ width, height, samples }),
+    ], {
+      timeout: 2 * 60 * 60 * 1000,
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+      cwd: path.dirname(blenderPath),
+      env,
+    });
+
+    const outputInfo = await stat(outputPath);
+    if (!outputInfo.isFile() || outputInfo.size < 128) {
+      throw new Error('Blender Cycles did not produce a valid OpenEXR output.');
+    }
+    const outputHandle = await open(outputPath, 'r');
+    const magic = Buffer.alloc(4);
+    try {
+      await outputHandle.read(magic, 0, 4, 0);
+    } finally {
+      await outputHandle.close();
+    }
+    if (!magic.equals(Buffer.from([0x76, 0x2f, 0x31, 0x01]))) {
+      throw new Error('The output file does not have a valid OpenEXR signature.');
+    }
+
+    const marker = String(result.stdout ?? '').split(/\r?\n/).find((line) => line.startsWith('KINETIX_CYCLES_RESULT:'));
+    let manifest: Record<string, unknown> = {};
+    if (marker) {
+      try { manifest = JSON.parse(marker.slice('KINETIX_CYCLES_RESULT:'.length)) as Record<string, unknown>; }
+      catch { /* The EXR signature and file size are the primary output checks. */ }
+    }
+    return {
+      fileName: path.basename(outputPath),
+      size: outputInfo.size,
+      renderDevice: String(manifest.renderDevice ?? 'Blender Cycles'),
+      blenderVersion: String(manifest.blenderVersion ?? 'Unknown'),
+      colourPipeline: String(manifest.colourPipeline ?? 'Blender scene-linear'),
+      manifestPath: outputPath + '.kinetix.json',
+    };
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (/timed out|killed|ETIMEDOUT/i.test(message)) {
+      throw new Error('Cycles render exceeded the two-hour safety limit. Reduce the scene complexity or render resolution.');
+    }
+    throw new Error('Blender Cycles render failed: ' + message.slice(-5000));
+  } finally {
+    try { await unlink(temporaryInput); } catch { /* Temporary GLB may already be gone. */ }
+  }
+});
 
 ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) => {
   if (!request || typeof request !== 'object') throw new Error('Invalid render settings.');
