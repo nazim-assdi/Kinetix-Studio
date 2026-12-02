@@ -9,6 +9,7 @@ import json
 import math
 import hashlib
 import os
+import re
 import sys
 import traceback
 
