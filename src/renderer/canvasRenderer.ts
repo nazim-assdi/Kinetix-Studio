@@ -30,7 +30,7 @@ import type { ExpressionRuntimeHost } from '../engine/expressions';
 import { layerPointToComp, compPointToLayer, layerVectorToComp, compVectorToLayer } from '../engine/expressionProjection';
 import { createTextDocument, normalizeTextDocument, getTextCharacterStyle, getTextParagraphStyle } from '../engine/textDocument';
 import { invertMatrix4, transformDirection3, transformPoint3 } from '../engine/matrix4';
-import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
+import { evaluateEffectParamValue, evaluateEffectStackAtTime } from '../engine/effectKeyframes';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
@@ -540,15 +540,82 @@ function getOrLoadVideo(
 }
 
 /**
+ * Applies the same supported layer color-grade stages used by the Canvas renderer
+ * to the temporary expression sample patch. This keeps postEffect samples aligned
+ * with the rendered layer without invoking a second full composition render.
+ */
+function applyExpressionSampleColorGrade(context: CanvasRenderingContext2D, clip: TimelineClip): void {
+  const grade = resolveActiveColorGrade(clip.colorGrade);
+  if (!grade) return;
+  const canvas = context.canvas;
+  if (grade.inputLutData) applyCubeLutToCanvas(canvas, grade.inputLutData);
+  context.save();
+  context.translate(canvas.width / 2, canvas.height / 2);
+  applyDaVinciToneOverlay(context, grade, canvas.width, canvas.height);
+  context.restore();
+  if (grade.lutData) applyCubeLutToCanvas(canvas, grade.lutData);
+  if (grade.lookLutData) applyCubeLutToCanvas(canvas, grade.lookLutData, grade.lookIntensity ?? 100);
+
+  const hslSecondary = grade.hslSecondary;
+  const rgbCurves = grade.rgbCurves;
+  const secondaryCurves = grade.lumetriCurves;
+  const curveValues = rgbCurves ? [
+    rgbCurves.master.shadows, rgbCurves.master.midtones, rgbCurves.master.highlights,
+    rgbCurves.red.shadows, rgbCurves.red.midtones, rgbCurves.red.highlights,
+    rgbCurves.green.shadows, rgbCurves.green.midtones, rgbCurves.green.highlights,
+    rgbCurves.blue.shadows, rgbCurves.blue.midtones, rgbCurves.blue.highlights,
+  ] : [];
+  const hasRgbCurves = curveValues.some((value) => Math.abs(value) > 0.01);
+  const secondaryCurveArrays: number[][] = secondaryCurves
+    ? [secondaryCurves.hueVsSat, secondaryCurves.hueVsHue, secondaryCurves.hueVsLuma, secondaryCurves.lumaVsSat, secondaryCurves.satVsSat]
+    : [];
+  const hasSecondaryCurves = secondaryCurveArrays.some((values) => values.some((value) => Math.abs(value) > 0.01));
+  const sharpenAmount = grade.sharpenAmount ?? 0;
+  const fadedFilm = grade.fadedFilm ?? 0;
+  const hasCreativeTint = Math.hypot(
+    grade.shadowTint?.r ?? 0, grade.shadowTint?.g ?? 0, grade.shadowTint?.b ?? 0,
+    grade.highlightTint?.r ?? 0, grade.highlightTint?.g ?? 0, grade.highlightTint?.b ?? 0
+  ) > 0.001;
+  const hasCreativeLook = Boolean(grade.look && grade.look !== 'None' && !grade.lookLutData && (grade.lookIntensity ?? 100) > 0);
+  if (hslSecondary?.enabled || hasRgbCurves || hasSecondaryCurves || sharpenAmount > 0.1 ||
+      fadedFilm > 0.1 || hasCreativeTint || hasCreativeLook) {
+    const image = context.getImageData(0, 0, canvas.width, canvas.height);
+    if (rgbCurves && hasRgbCurves) applyLumetriRgbCurvesToPixels(image.data, rgbCurves);
+    if (secondaryCurves && hasSecondaryCurves) applyLumetriSecondaryCurvesToPixels(image.data, secondaryCurves);
+    if (hslSecondary?.enabled) applyHslSecondaryToPixels(image.data, hslSecondary, image.width, image.height);
+    if (sharpenAmount > 0.1) applyLumetriSharpenToPixels(image.data, image.width, image.height, sharpenAmount);
+    if (fadedFilm > 0.1 || hasCreativeTint) {
+      applyLumetriCreativeToPixels(image.data, fadedFilm, grade.shadowTint, grade.highlightTint);
+    }
+    if (hasCreativeLook) applyLumetriBuiltInLookToPixels(image.data, grade.look ?? 'None', grade.lookIntensity ?? 100);
+    context.putImageData(image, 0, 0);
+  }
+}
+
+/**
  * Bridges the sandboxed AE-style expression host to real decoded media and the active camera.
  * sampleImage() returns normalized RGBA; sampleImageAsync() awaits decode/seek for offline scripts.
  */
 export function createExpressionRuntimeHost(
   cache: MediaCache,
   clips: TimelineClip[],
-  composition: CompositionSettings
+  composition: CompositionSettings,
+  tracks?: TimelineTrack[]
 ): ExpressionRuntimeHost {
   const clipById = (id: string) => clips.find((clip) => clip.id === id);
+  // Use the same visible/solo video-track rule as renderCompositionFrame.
+  const videoTracks = tracks?.filter((track) => track.kind === 'video') ?? [];
+  const hasSoloVideo = videoTracks.some((track) => track.solo);
+  const visibleTrackIds = tracks
+    ? new Set(videoTracks.filter((track) => track.visible && (!hasSoloVideo || track.solo)).map((track) => track.id))
+    : undefined;
+  const activeCameraAt = (time: number) => clips.find((clip) =>
+    clip.kind === 'camera' &&
+    (!visibleTrackIds || visibleTrackIds.has(clip.trackId)) &&
+    time >= clip.start && time <= clip.start + clip.duration
+  ) ?? null;
+  const hostSamplingStack = new Set<string>();
+  let runtimeHost: ExpressionRuntimeHost;
   const sourceInfo = (clip: TimelineClip): SourceInfo => clip.sourceInfo ?? {
     name: clip.name,
     width: 0,
@@ -561,14 +628,9 @@ export function createExpressionRuntimeHost(
     hasAudio: clip.kind === 'video' || clip.kind === 'audio',
     sourceType: clip.kind === 'video' ? 'video' : clip.kind === 'image' ? 'still' : clip.kind === 'audio' ? 'audio' : clip.kind === 'text' ? 'text' : clip.kind === 'shape' ? 'shape' : 'generated',
   };
-  const cameraAt = (time: number) => {
-    const cameraClip = clips.find((clip) =>
-      clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration
-    ) ?? null;
-    return resolveCameraViewState(
-      cameraClip, clips, time, composition.width, composition.height, composition
-    );
-  };
+  const cameraAt = (time: number) => resolveCameraViewState(
+    activeCameraAt(time), clips, time, composition.width, composition.height, composition
+  );
 
   const getImageElement = (clip: TimelineClip, time: number): HTMLImageElement | HTMLVideoElement | null => {
     if (!clip.src) return null;
@@ -646,39 +708,61 @@ export function createExpressionRuntimeHost(
     element: CanvasImageSource,
     point: number[],
     radius: number[],
-    postEffect: boolean
+    postEffect: boolean,
+    time: number
   ) => {
     const dimensions = element as HTMLImageElement & HTMLVideoElement;
     const sourceWidth = dimensions.videoWidth || dimensions.naturalWidth || sourceInfo(clip).width || 1;
     const sourceHeight = dimensions.videoHeight || dimensions.naturalHeight || sourceInfo(clip).height || 1;
+    const px = Number(point[0] ?? 0);
+    const py = Number(point[1] ?? 0);
     const rx = Math.max(0, Math.min(64, Number(radius[0] ?? 0.5)));
     const ry = Math.max(0, Math.min(64, Number(radius[1] ?? radius[0] ?? 0.5)));
-    const sourceX = Math.max(0, Math.min(sourceWidth - 1, Number(point[0] ?? 0) - rx));
-    const sourceY = Math.max(0, Math.min(sourceHeight - 1, Number(point[1] ?? 0) - ry));
-    const sourceW = Math.max(1, Math.min(sourceWidth - sourceX, rx * 2 || 1));
-    const sourceH = Math.max(1, Math.min(sourceHeight - sourceY, ry * 2 || 1));
-    const canvas = getScratchCanvas(cache, 'expression-sample-' + clip.id, Math.max(1, Math.ceil(sourceW)), Math.max(1, Math.ceil(sourceH)));
+    if (![px, py, rx, ry].every(Number.isFinite)) return [0, 0, 0, 0];
+    const effects = postEffect
+      ? evaluateEffectStackAtTime(clip.effects ?? [], getClipLocalTime(clip, time))
+      : [];
+    const blurPadding = postEffect ? Math.max(0, ...effects.filter((fx) => fx.enabled).map((fx) => {
+      if (fx.type === 'blur') return Number(fx.params.radius ?? 0);
+      if (fx.type === 'motionblur') return Number(fx.params.amount ?? 0) * 0.22;
+      if (fx.type === 'glow') return Number(fx.params.radius ?? 16);
+      if (fx.type === 'dropshadow') return Number(fx.params.blur ?? 16) + Number(fx.params.distance ?? 10);
+      return 0;
+    })) : 0;
+    const padding = Math.max(0, Math.min(80, Math.ceil(blurPadding)));
+    const sourceX = Math.max(0, Math.min(sourceWidth - 1, Math.floor(px - rx - padding)));
+    const sourceY = Math.max(0, Math.min(sourceHeight - 1, Math.floor(py - ry - padding)));
+    const sourceRight = Math.min(sourceWidth, Math.ceil(px + rx + padding));
+    const sourceBottom = Math.min(sourceHeight, Math.ceil(py + ry + padding));
+    const sourceW = Math.max(1, sourceRight - sourceX);
+    const sourceH = Math.max(1, sourceBottom - sourceY);
+    const canvas = getScratchCanvas(cache, 'expression-sample-' + clip.id, sourceW, sourceH);
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) return [0, 0, 0, 0];
     context.save();
-    context.filter = 'none';
+    context.filter = postEffect ? buildFilterString(effects, 1, clip.colorGrade) : 'none';
     if (postEffect) {
-      const filters: string[] = [];
-      for (const effect of clip.effects ?? []) {
-        if (!effect.enabled) continue;
-        const params = effect.params ?? {};
-        if (effect.type === 'blur' || effect.type === 'motionblur') filters.push('blur(' + Math.max(0, Math.min(32, params.amount ?? params.radius ?? 0)) + 'px)');
-        else if (effect.type === 'color' || effect.type === 'hue_sat') {
-          filters.push('brightness(' + Math.max(0, Math.min(3, (params.brightness ?? 100) / 100)) + ')');
-          filters.push('contrast(' + Math.max(0, Math.min(3, (params.contrast ?? 100) / 100)) + ')');
-          filters.push('saturate(' + Math.max(0, Math.min(3, (params.saturation ?? 100) / 100)) + ')');
-        } else if (effect.type === 'vignette' && params.amount) filters.push('brightness(' + Math.max(0.2, 1 - params.amount / 200) + ')');
+      const glowFx = effects.find((fx) => fx.enabled && fx.type === 'glow');
+      const shadowFx = effects.find((fx) => fx.enabled && fx.type === 'dropshadow');
+      if (glowFx) {
+        context.shadowColor = 'rgba(96, 165, 250, 0.8)';
+        context.shadowBlur = (glowFx.params.radius ?? 16) * ((glowFx.params.intensity ?? 50) / 50);
+      } else if (shadowFx) {
+        context.shadowColor = 'rgba(0, 0, 0, ' + Math.max(0, Math.min(1, (shadowFx.params.opacity ?? 70) / 100)) + ')';
+        context.shadowBlur = shadowFx.params.blur ?? 16;
+        context.shadowOffsetX = (shadowFx.params.distance ?? 10) * 0.5;
+        context.shadowOffsetY = shadowFx.params.distance ?? 10;
       }
-      context.filter = filters.join(' ') || 'none';
     }
     try {
       context.drawImage(element, sourceX, sourceY, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
-      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (postEffect) applyExpressionSampleColorGrade(context, clip);
+
+      const sampleLeft = Math.max(0, Math.floor(px - rx - sourceX));
+      const sampleTop = Math.max(0, Math.floor(py - ry - sourceY));
+      const sampleRight = Math.min(canvas.width, Math.max(sampleLeft + 1, Math.ceil(px + rx - sourceX)));
+      const sampleBottom = Math.min(canvas.height, Math.max(sampleTop + 1, Math.ceil(py + ry - sourceY)));
+      const pixels = context.getImageData(sampleLeft, sampleTop, sampleRight - sampleLeft, sampleBottom - sampleTop).data;
       let red = 0, green = 0, blue = 0, alpha = 0, count = 0;
       for (let index = 0; index < pixels.length; index += 4) {
         red += pixels[index]; green += pixels[index + 1]; blue += pixels[index + 2]; alpha += pixels[index + 3]; count++;
@@ -698,28 +782,26 @@ export function createExpressionRuntimeHost(
     if (!clip) return [0, 0, 0, 0];
     const element = getImageElement(clip, time);
     return element && !(element instanceof HTMLVideoElement && element.seeking)
-      ? sampleElement(clip, element, point, radius, postEffect)
+      ? sampleElement(clip, element, point, radius, postEffect, time)
       : [0, 0, 0, 0];
   };
 
-  return {
+  runtimeHost = {
     getSourceInfo: (clipId) => {
       const clip = clipById(clipId);
       return clip ? sourceInfo(clip) : undefined;
     },
-    getActiveCameraId: (time) => clips.find((clip) =>
-      clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration
-    )?.id,
+    getActiveCameraId: (time) => activeCameraAt(time)?.id,
     sampleImage: sample,
     sampleImageAsync: async (clipId, point, radius, postEffect, time) => {
       const clip = clipById(clipId);
       if (!clip) return [0, 0, 0, 0];
       const element = await getImageElementAsync(clip, time);
-      return element ? sampleElement(clip, element, point, radius, postEffect) : [0, 0, 0, 0];
+      return element ? sampleElement(clip, element, point, radius, postEffect, time) : [0, 0, 0, 0];
     },
     toComp: (clipId, point, time, matrix) => {
       const camera = cameraAt(time);
-      if (clips.some((clip) => clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration)) {
+      if (activeCameraAt(time)) {
         return layerPointToComp(matrix, point, camera, composition.width, composition.height);
       }
       const local = transformPoint3(matrix, { x: point[0] ?? 0, y: point[1] ?? 0, z: point[2] ?? 0 });
@@ -727,7 +809,7 @@ export function createExpressionRuntimeHost(
     },
     fromComp: (clipId, point, time, matrix) => {
       const camera = cameraAt(time);
-      if (clips.some((clip) => clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration)) {
+      if (activeCameraAt(time)) {
         return compPointToLayer(matrix, point, camera, composition.width, composition.height);
       }
       const inverse = invertMatrix4(matrix);
@@ -741,7 +823,7 @@ export function createExpressionRuntimeHost(
     },
     toCompVec: (_clipId, vector, time, matrix) => {
       const camera = cameraAt(time);
-      if (clips.some((clip) => clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration)) {
+      if (activeCameraAt(time)) {
         return layerVectorToComp(matrix, vector, camera, composition.width, composition.height);
       }
       const v = transformDirection3(matrix, { x: vector[0] ?? 0, y: vector[1] ?? 0, z: vector[2] ?? 0 });
@@ -749,7 +831,7 @@ export function createExpressionRuntimeHost(
     },
     fromCompVec: (_clipId, vector, time, matrix) => {
       const camera = cameraAt(time);
-      if (clips.some((clip) => clip.kind === 'camera' && time >= clip.start && time <= clip.start + clip.duration)) {
+      if (activeCameraAt(time)) {
         return compVectorToLayer(matrix, vector, camera, composition.width, composition.height);
       }
       const inverse = invertMatrix4(matrix);
@@ -757,7 +839,35 @@ export function createExpressionRuntimeHost(
       const v = transformDirection3(inverse, { x: vector[0] ?? 0, y: vector[1] ?? 0, z: vector[2] ?? 0 });
       return [v.x, v.y, v.z];
     },
+    sampleLayerProperty: (clipId, property, time) => {
+      const clip = clipById(clipId);
+      if (!clip) return undefined;
+      if (property.startsWith('controller:')) {
+        const slider = clip.controllerSliders?.find((item) => item.id === property.slice(11));
+        return slider && Number.isFinite(slider.value) ? slider.value : undefined;
+      }
+      const stackKey = clip.id + ':' + property;
+      const fallback = Number((clip.transform as unknown as Record<string, number | undefined>)[property] ??
+        (property === 'scaleX' || property === 'scaleY' || property === 'scaleZ' ? clip.transform.scale : undefined));
+      if (hostSamplingStack.has(stackKey)) return Number.isFinite(fallback) ? fallback : undefined;
+      hostSamplingStack.add(stackKey);
+      try {
+        const transform = evaluateClipTransform(clip, time, clips, new Set(hostSamplingStack), composition, runtimeHost);
+        const value = (transform as unknown as Record<string, unknown>)[property];
+        return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+      } finally {
+        hostSamplingStack.delete(stackKey);
+      }
+    },
+    sampleEffectProperty: (clipId, effectId, parameter, time) => {
+      const clip = clipById(clipId);
+      const effect = clip?.effects.find((candidate) => candidate.id === effectId);
+      if (!clip || !effect || typeof effect.params[parameter] !== 'number') return undefined;
+      const value = evaluateEffectParamValue(effect, parameter, getClipLocalTime(clip, time));
+      return Number.isFinite(value) ? value : undefined;
+    },
   };
+  return runtimeHost;
 }
 
 /**
