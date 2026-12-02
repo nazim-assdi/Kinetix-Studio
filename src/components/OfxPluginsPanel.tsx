@@ -35,6 +35,19 @@ function formatContext(context: string): string {
   return context.replace(/^OfxImageEffectContext/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 }
 
+function getDefaultOfxParameterValues(parameters: OfxPlugin['parameters']): Record<string, number | number[]> {
+  return Object.fromEntries((parameters ?? []).map((parameter) => {
+    const dimension = parameter.dimension ?? parameter.defaultValues?.length ?? 1;
+    return [
+      parameter.id,
+      dimension > 1
+        ? (parameter.defaultValues ?? Array.from({ length: dimension }, () => parameter.defaultValue)).slice(0, 4)
+        : parameter.defaultValue,
+    ];
+  }));
+}
+
+
 interface OfxPluginsPanelProps {
   selectedClip: TimelineClip | null;
   sourceUrl?: string;
@@ -117,7 +130,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
     setError('');
     try {
       const selectedPlugin = plugins.find((plugin) => plugin.identifier === pluginId);
-      const parameters = Object.fromEntries((selectedPlugin?.parameters ?? []).map((item) => [item.id, item.defaultValue]));
+      const parameters = getDefaultOfxParameterValues(selectedPlugin?.parameters);
       const result = await bridge({
         identifier: pluginId,
         width,
@@ -171,7 +184,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
         if (!context) throw new Error('Could not prepare the selected image for OFX rendering.');
         context.drawImage(bitmap, 0, 0);
         const frame = context.getImageData(0, 0, width, height);
-        const parameters = Object.fromEntries((plugin.parameters ?? []).map((item) => [item.id, item.defaultValue]));
+        const parameters = getDefaultOfxParameterValues(plugin.parameters);
         const result = await bridge({
           identifier: plugin.identifier,
           width,
