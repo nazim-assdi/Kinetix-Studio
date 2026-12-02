@@ -557,14 +557,15 @@ export function createExpressionRuntimeHost(
     );
   };
 
-  const getImageElement = (clip: TimelineClip): HTMLImageElement | HTMLVideoElement | null => {
+  const getImageElement = (clip: TimelineClip, time: number): HTMLImageElement | HTMLVideoElement | null => {
     if (!clip.src) return null;
     if (clip.kind === 'image') return getOrLoadImage(cache, clip.src);
     if (clip.kind === 'video') {
-      const sourceTime = clip.sourceIn + getClipLocalTime(clip, expressionSampleTime);
+      const localTime = getClipLocalTime(clip, time);
+      const sourceTime = clip.sourceIn + localTime;
       const video = getOrLoadVideo(
         cache, clip.src, sourceTime, false, undefined,
-        getClipSpeedAtLocalTime(clip, getClipLocalTime(clip, expressionSampleTime)),
+        getClipSpeedAtLocalTime(clip, localTime),
         clip.reversed
       );
       return video;
@@ -679,12 +680,10 @@ export function createExpressionRuntimeHost(
     }
   };
 
-  let expressionSampleTime = 0;
   const sample = (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => {
     const clip = clipById(clipId);
     if (!clip) return [0, 0, 0, 0];
-    expressionSampleTime = time;
-    const element = getImageElement(clip);
+    const element = getImageElement(clip, time);
     return element && !(element instanceof HTMLVideoElement && element.seeking)
       ? sampleElement(clip, element, point, radius, postEffect)
       : [0, 0, 0, 0];
@@ -2545,7 +2544,7 @@ function renderOrthographic3DView(
       ctx.font = '600 11px "JetBrains Mono", monospace';
       ctx.fillText('LIGHT', lightOrigin.x + 10, lightOrigin.y + 4);
     } else if (clip.kind !== 'audio') {
-      const shapeTransform = clip.kind === 'shape' ? evaluateClipTransform(clip, playheadTime, clips, new Set(), composition) : null;
+      const shapeTransform = clip.kind === 'shape' ? evaluateClipTransform(clip, playheadTime, clips, new Set(), composition, runtimeHost) : null;
       const baseW = clip.shapeProps
         ? (shapeTransform?.shapeWidth ?? clip.shapeProps.width)
         : clip.kind === 'text' ? Math.max(180, (clip.textProps?.text.length ?? 12) * (clip.textProps?.fontSize ?? 28) * 0.62) : 180;
@@ -2829,7 +2828,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     transitionAlpha: number = 1
   ): BoundingBox | null => {
     const evaluatedMask = evaluateClipMask(clip, playheadTime);
-    const world = resolveWorldTransform(clip, clips, playheadTime, composition);
+    const world = resolveWorldTransform(clip, clips, playheadTime, composition, expressionHost);
     let cx = width / 2 + world.x;
     let cy = height / 2 + world.y;
     const m = world.matrix;
@@ -3366,7 +3365,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
     } else if (clip.kind === 'shape' && clip.shapeProps) {
       const sp = clip.shapeProps;
-      const shapeTransform = evaluateClipTransform(clip, playheadTime, clips, new Set(), composition);
+      const shapeTransform = evaluateClipTransform(clip, playheadTime, clips, new Set(), composition, expressionHost);
       const shapeWidth = Math.max(1, shapeTransform.shapeWidth ?? sp.width);
       const shapeHeight = Math.max(1, shapeTransform.shapeHeight ?? sp.height);
       baseW = shapeWidth;
