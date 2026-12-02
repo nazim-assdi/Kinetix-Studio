@@ -445,6 +445,29 @@ void readRenderParameters(const std::string& requestLine) {
   }
 }
 
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+OfxStatus renderWithOpenGLEnabled(
+    OFX::Host::ImageEffect::Instance& instance, OfxTime time,
+    const OfxRectI& renderWindow, OfxPointD renderScale) {
+  const OFX::Host::Property::PropSpec renderProperties[] = {
+    { kOfxPropTime, OFX::Host::Property::eDouble, 1, true, "0" },
+    { kOfxImageEffectPropFieldToRender, OFX::Host::Property::eString, 1, true, kOfxImageFieldNone },
+    { kOfxImageEffectPropRenderWindow, OFX::Host::Property::eInt, 4, true, "0" },
+    { kOfxImageEffectPropRenderScale, OFX::Host::Property::eDouble, 2, true, "0" },
+    { kOfxImageEffectPropSequentialRenderStatus, OFX::Host::Property::eInt, 1, true, "1" },
+    { kOfxImageEffectPropInteractiveRenderStatus, OFX::Host::Property::eInt, 1, true, "0" },
+    { kOfxImageEffectPropRenderQualityDraft, OFX::Host::Property::eInt, 1, true, "0" },
+    { kOfxImageEffectPropOpenGLEnabled, OFX::Host::Property::eInt, 1, true, "1" },
+    OFX::Host::Property::propSpecEnd
+  };
+  OFX::Host::Property::Set inArgs(renderProperties);
+  inArgs.setDoubleProperty(kOfxPropTime, time);
+  inArgs.setIntPropertyN(kOfxImageEffectPropRenderWindow, &renderWindow.x1, 4);
+  inArgs.setDoublePropertyN(kOfxImageEffectPropRenderScale, &renderScale.x, 2);
+  return instance.mainEntry(kOfxImageEffectActionRender, instance.getHandle(), &inArgs, nullptr);
+}
+#endif
+
 std::string renderPluginFrame(const std::string& requestLine) {
   MyHost::gRenderFrameContext = MyHost::RenderFrameContext{};
   const std::string pluginIdentifier = readStringField(requestLine, "identifier");
@@ -631,7 +654,23 @@ std::string renderPluginFrame(const std::string& requestLine) {
     instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
     throw std::runtime_error("The OpenFX region-of-interest action failed with status " + std::to_string(roiStatus) + ".");
   }
-  const OfxStatus renderStatus = instance->renderAction(timeSeconds, kOfxImageFieldNone, renderWindow, renderScale, true, false, false);
+  OfxStatus renderStatus = kOfxStatFailed;
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  if (MyHost::gRenderFrameContext.useGpu) {
+    renderStatus = renderWithOpenGLEnabled(*instance, timeSeconds, renderWindow, renderScale);
+    const bool gpuFailure = renderStatus == kOfxStatGLRenderFailed ||
+      renderStatus == kOfxStatGLOutOfMemory || renderStatus == kOfxStatErrMemory;
+    if (gpuFailure && gPersistentOfxSession->gpuRenderSupport == "true") {
+      // OFX "true" means the effect can also render on the CPU. Keep the
+      // attached context for later frames, but retry this frame with GPU disabled.
+      MyHost::gRenderFrameContext.useGpu = false;
+      renderStatus = instance->renderAction(timeSeconds, kOfxImageFieldNone, renderWindow, renderScale, true, false, false);
+    }
+  } else
+#endif
+  {
+    renderStatus = instance->renderAction(timeSeconds, kOfxImageFieldNone, renderWindow, renderScale, true, false, false);
+  }
   if (renderStatus != kOfxStatOK) {
     instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
     throw std::runtime_error("The OpenFX render action failed with status " + std::to_string(renderStatus) + ".");
@@ -639,17 +678,32 @@ std::string renderPluginFrame(const std::string& requestLine) {
 
   auto* outputClip = dynamic_cast<MyHost::MyClipInstance*>(instance->getClip(kOfxImageEffectOutputClipName));
   auto* outputImage = outputClip ? outputClip->getOutputImage() : nullptr;
-  if (!outputImage || !outputImage->data()) {
+  std::vector<std::uint8_t> gpuOutput;
+  bool gpuOutputReady = false;
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  if (MyHost::gRenderFrameContext.useGpu && outputClip) {
+    gpuOutputReady = outputClip->readGpuOutput(gpuOutput);
+    if (!gpuOutputReady && gPersistentOfxSession->gpuRenderSupport == "true") {
+      // An effect may opt into OpenGL but still provide a CPU implementation.
+      MyHost::gRenderFrameContext.useGpu = false;
+      renderStatus = instance->renderAction(timeSeconds, kOfxImageFieldNone, renderWindow, renderScale, true, false, false);
+      if (renderStatus == kOfxStatOK) outputImage = outputClip->getOutputImage();
+    }
+  }
+#endif
+  const bool outputReady = gpuOutputReady || (outputImage && outputImage->data());
+  if (!outputReady) {
     instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
-    throw std::runtime_error("The OpenFX render action did not produce a valid output image.");
+    throw std::runtime_error("The OpenFX render action did not produce a valid CPU image or GPU render target.");
   }
 
   std::ofstream outputFile(outputPath, std::ios::binary | std::ios::trunc);
   if (!outputFile) {
     instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
-    throw std::runtime_error("Could not open the OFX output RGBA8 frame.");
+    throw std::runtime_error("Could not open the OFX output frame.");
   }
-  const auto* outputBytes = reinterpret_cast<const std::uint8_t*>(outputImage->data());
+  const auto* outputBytes = gpuOutputReady ? gpuOutput.data()
+    : reinterpret_cast<const std::uint8_t*>(outputImage->data());
   const std::size_t componentBytes = pixelFormat == "RGBA16F" ? 2 : pixelFormat == "RGBA32F" ? 4 : 1;
   const std::size_t rowBytes = static_cast<std::size_t>(width) * 4 * componentBytes;
   for (int y = height - 1; y >= 0; --y) {
@@ -659,7 +713,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
   outputFile.flush();
   if (!outputFile) {
     instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
-    throw std::runtime_error("The OFX output RGBA8 frame could not be written completely.");
+    throw std::runtime_error("The OFX output frame could not be written completely.");
   }
   outputFile.close();
 
