@@ -27,8 +27,8 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Validate Cinema 4D bridge Python syntax
         run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py
-      - name: Validate Cinema 4D and OpenVDB bridge Python syntax
-        run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py integrations/openvdb/kinetix_openvdb_bridge.py
+      - name: Validate Cinema 4D, OpenVDB and Blender bridge Python syntax
+        run: python -m py_compile integrations/cinema4d/kinetix_import_field_stack.py integrations/cinema4d/kinetix_field_bake_bridge.py integrations/cinema4d/c4dpy_export_scene.py integrations/openvdb/kinetix_openvdb_bridge.py integrations/blender/kinetix_cycles_render.py
       - name: Test OpenVDB bridge cache codec
         run: python integrations/openvdb/kinetix_openvdb_bridge.py --self-test
       - name: Run engine tests
