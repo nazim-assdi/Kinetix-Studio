@@ -24,6 +24,10 @@ export interface ExpressionRuntimeHost {
   getActiveCameraId?: (time: number) => string | undefined;
   sampleImage?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => number[];
   sampleImageAsync?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => Promise<number[]>;
+  /** Samples the rendered layer surface after masks, its effect stack, camera projection and supported lighting. */
+  sampleRenderedLayerImage?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => number[];
+  /** Async counterpart which can await image/video decode and seeks before rendering a sample frame. */
+  sampleRenderedLayerImageAsync?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => Promise<number[]>;
   /** Renderer-backed sampling of animated layer transform properties. */
   sampleLayerProperty?: (clipId: string, property: string, time: number) => number | undefined;
   /** Renderer-backed sampling of keyed effect parameters. */
@@ -711,8 +715,10 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     const toCompVec = (vector: number[]) => ctx.host?.toCompVec?.(layer.id, vector, time, []) ?? vector;
     const fromCompVec = (vector: number[]) => ctx.host?.fromCompVec?.(layer.id, vector, time, []) ?? vector;
     const sampleImage = (point: number[], radius = [0.5, 0.5], postEffect = true, sampleTime = time) =>
+      ctx.host?.sampleRenderedLayerImage?.(layer.id, point, radius, postEffect, sampleTime) ??
       ctx.host?.sampleImage?.(layer.id, point, radius, postEffect, sampleTime) ?? [0, 0, 0, 0];
     const sampleImageAsync = (point: number[], radius = [0.5, 0.5], postEffect = true, sampleTime = time) =>
+      ctx.host?.sampleRenderedLayerImageAsync?.(layer.id, point, radius, postEffect, sampleTime) ??
       ctx.host?.sampleImageAsync?.(layer.id, point, radius, postEffect, sampleTime) ??
       Promise.resolve(sampleImage(point, radius, postEffect, sampleTime));
     const sourceTextDocument = textDocument ? Object.freeze({
