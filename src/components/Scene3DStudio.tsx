@@ -790,7 +790,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         webgl: rendererRef.current ? {
           renderer: rendererRef.current.capabilities.isWebGL2 ? 'WebGL2' : 'WebGL',
           maxTextureSize: rendererRef.current.capabilities.maxTextureSize,
-          max3DTextureSize: rendererRef.current.capabilities.max3DTextureSize,
+          maxTextures: rendererRef.current.capabilities.maxTextures,
         } : null,
       },
       note: 'The screenshot is a visual inspection aid. Hardware/runtime pass statuses only appear after their corresponding local test buttons have completed.',
