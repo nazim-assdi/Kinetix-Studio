@@ -524,6 +524,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Ready');
   const [cyclesBusy, setCyclesBusy] = useState(false);
+  const [lodBusy, setLodBusy] = useState(false);
   const [cyclesResolution, setCyclesResolution] = useState<'1080p' | '1440p' | '2160p'>('1080p');
   const [cyclesSamples, setCyclesSamples] = useState<512 | 1024>(512);
   const [cyclesFps, setCyclesFps] = useState<24 | 30 | 60>(24);
@@ -1715,6 +1716,57 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
     }, { binary: true, onlyVisible: true, animations, trs: false });
   }, []);
 
+
+  const generateSceneLodSet = useCallback(async () => {
+    if (lodBusy) return;
+    const scene = sceneRef.current;
+    const desktop = window.kinetixDesktop;
+    if (!scene) return;
+    if (!desktop?.generateGlbLods) {
+      setError('GLB LOD generation is available in the installed Kinetix desktop build.');
+      return;
+    }
+    setLodBusy(true);
+    setError('');
+    setStatus('Exporting source GLB for non-destructive LOD generation...');
+    const helperVisibility: Array<{ object: THREE.Object3D; visible: boolean }> = [];
+    try {
+      scene.userData.kinetixFieldStack = fieldStackRef.current;
+      scene.traverse((object) => {
+        if (object.userData.kinetixStudioHelper) {
+          helperVisibility.push({ object, visible: object.visible });
+          object.visible = false;
+        }
+      });
+      const exporter = new GLTFExporter();
+      const animations = buildAnimationClips(scene);
+      const glb = await new Promise<ArrayBuffer>((resolve, reject) => {
+        exporter.parse(
+          scene,
+          (result) => result instanceof ArrayBuffer
+            ? resolve(result)
+            : reject(new Error('The LOD generator requires a binary GLB scene.')),
+          (cause) => reject(cause instanceof Error ? cause : new Error(String(cause))),
+          { binary: true, onlyVisible: true, animations, trs: false }
+        );
+      });
+      setStatus('Blender is building LOD0–LOD3 and verifying mesh hashes...');
+      const result = await desktop.generateGlbLods(glb, [0.5, 0.25, 0.125]);
+      if (!result) {
+        setStatus('LOD generation cancelled.');
+        return;
+      }
+      const details = result.levels.map((level) => 'LOD' + level.level + (typeof level.triangles === 'number' ? ' · ' + level.triangles.toLocaleString() + ' triangles' : '')).join(' · ');
+      setStatus('GLB LOD set created · ' + details + ' · ' + result.outputDirectory);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'GLB LOD generation failed.';
+      setError(message);
+      setStatus('LOD generation failed');
+    } finally {
+      helperVisibility.forEach(({ object, visible }) => { object.visible = visible; });
+      setLodBusy(false);
+    }
+  }, [lodBusy]);
 
   const renderSceneWithCycles = useCallback(async () => {
     if (cyclesBusy) return;
@@ -3040,6 +3092,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
             <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Strength <input aria-label="Sculpt brush strength" type="range" min="0.01" max="1" step="0.01" value={sculptStrength} onChange={(event) => setSculptStrength(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
           </>}
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
+          <button type="button" onClick={() => void generateSceneLodSet()} disabled={lodBusy || cyclesBusy} title="Create a separate, hash-verified GLB LOD set. The current scene is not modified." className="flex items-center gap-1.5 rounded border border-[#486B55] bg-[#17291E] px-2.5 py-1.5 text-[11px] text-[#CDE7D1] hover:bg-[#203D2C] disabled:opacity-45"><Layers className="h-3.5 w-3.5" />{lodBusy ? 'Building LODs…' : 'Generate LODs'}</button>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
           <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">EXR <select aria-label="Cycles render resolution" value={cyclesResolution} disabled={cyclesBusy} onChange={(event) => setCyclesResolution(event.target.value as '1080p' | '1440p' | '2160p')} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value="1080p">1080p</option><option value="1440p">1440p</option><option value="2160p">4K</option></select></label>
           <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">Samples <select aria-label="Cycles render samples" value={cyclesSamples} disabled={cyclesBusy} onChange={(event) => setCyclesSamples(Number(event.target.value) as 512 | 1024)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={512}>512</option><option value={1024}>1024</option></select></label>
