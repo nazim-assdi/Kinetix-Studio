@@ -2837,7 +2837,15 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition, tracks);
   const renderClipIdSet = renderClipIds ? new Set(renderClipIds) : null;
   const effectSuppressionSet = new Set(clipIdsWithoutEffects);
-  const renderedExpressionSampleFrames = new Map<string, { canvas: HTMLCanvasElement; cache: MediaCache }>();
+  type RenderedExpressionSampleFrame = {
+    canvas: HTMLCanvasElement;
+    cache: MediaCache;
+    target: TimelineClip;
+    clips: TimelineClip[];
+    renderClipIds: string[];
+    mediaClips: TimelineClip[];
+  };
+  const renderedExpressionSampleFrames = new Map<string, RenderedExpressionSampleFrame>();
   const expressionSampleStack = new Set<string>();
 
   const renderExpressionSampleFrame = (
@@ -2850,8 +2858,6 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     if (!target || target.kind === 'camera' || target.kind === 'light' || target.kind === 'audio') return null;
     const stackKey = clipId + ':' + sampleTime.toFixed(5);
     const cacheKey = (waitForMedia ? 'async:' : 'sync:') + stackKey + ':' + (postEffect ? 'post' : 'pre');
-    const cached = renderedExpressionSampleFrames.get(cacheKey);
-    if (cached) return { ...cached, target };
 
     const videoTracksForSample = tracks.filter((track) => track.kind === 'video');
     const targetTrackIndex = videoTracksForSample.findIndex((track) => track.id === target.trackId);
@@ -2910,6 +2916,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         clip.kind !== 'camera' && clip.kind !== 'light' && clip.kind !== 'adjustment' &&
         activeAtSampleTime(clip))
     );
+    const mediaClips = sceneMedia.filter((clip) =>
+      (clip.kind === 'image' || clip.kind === 'video') && activeAtSampleTime(clip)
+    );
+    const cached = renderedExpressionSampleFrames.get(cacheKey);
+    if (cached) return cached;
 
     const render = () => renderCompositionFrame({
         canvas: sampleCanvas,
@@ -2933,20 +2944,19 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         clipIdsWithoutEffects: postEffect ? [] : [target.id],
         disableTransitions: true,
       });
-    if (!waitForMedia) {
-      render();
-      renderedExpressionSampleFrames.set(cacheKey, { canvas: sampleCanvas, cache: sampleCache });
-    }
-    return {
+    const frame: RenderedExpressionSampleFrame = {
       canvas: sampleCanvas,
       cache: sampleCache,
       target,
       clips: sampleClips,
       renderClipIds: [...renderIds],
-      mediaClips: sceneMedia.filter((clip) =>
-        (clip.kind === 'image' || clip.kind === 'video') && activeAtSampleTime(clip)
-      ),
+      mediaClips,
     };
+    if (!waitForMedia) {
+      render();
+      renderedExpressionSampleFrames.set(cacheKey, frame);
+    }
+    return frame;
   };
 
   const sampleRenderedLayerPixels = (
@@ -3088,7 +3098,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             clipIdsWithoutEffects: postEffect ? [] : [clipId],
             disableTransitions: true,
           });
-          renderedExpressionSampleFrames.set(sampleKey, { canvas: frame.canvas, cache: frame.cache });
+          renderedExpressionSampleFrames.set(sampleKey, frame);
         }
         return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
       } finally {
