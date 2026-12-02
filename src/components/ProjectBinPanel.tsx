@@ -142,6 +142,7 @@ interface ProjectBinPanelProps {
     label: string;
     duration: number;
     parameters: Record<string, number | boolean>;
+    pixelFormat: 'RGBA8' | 'RGBA16F' | 'RGBA32F';
   }) => void;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
