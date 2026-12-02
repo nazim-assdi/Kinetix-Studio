@@ -3,6 +3,7 @@
 
 #include <iostream>
 #include <fstream>
+#include <cmath>
 
 // ofx
 #include "ofxCore.h"
@@ -25,72 +26,97 @@
 #include "hostDemoEffectInstance.h"
 #include "hostDemoClipInstance.h"
 #include "hostDemoParamInstance.h"
+#include "renderFrameContext.h"
 
 namespace MyHost {
+
+  static double numericValue(const std::string& name,
+                             OFX::Host::Param::Descriptor& descriptor,
+                             bool integerValue = false) {
+    const auto supplied = gRenderFrameContext.numericParameters.find(name);
+    if (supplied != gRenderFrameContext.numericParameters.end()) return supplied->second;
+    try {
+      return integerValue
+        ? static_cast<double>(descriptor.getProperties().getIntProperty(kOfxParamPropDefault))
+        : descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault);
+    } catch (...) {
+      return 0.0;
+    }
+  }
+
+  static bool booleanValue(const std::string& name,
+                           OFX::Host::Param::Descriptor& descriptor) {
+    const auto supplied = gRenderFrameContext.booleanParameters.find(name);
+    if (supplied != gRenderFrameContext.booleanParameters.end()) return supplied->second;
+    try { return descriptor.getProperties().getIntProperty(kOfxParamPropDefault) != 0; }
+    catch (...) { return false; }
+  }
 
   //
   // MyIntegerInstance
   //
 
-  MyIntegerInstance::MyIntegerInstance(MyEffectInstance* effect, 
-                                       const std::string& name, 
+  MyIntegerInstance::MyIntegerInstance(MyEffectInstance* effect,
+                                       const std::string& name,
                                        OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::IntegerInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), _name(name), OFX::Host::Param::IntegerInstance(descriptor)
   {
   }
 
-  OfxStatus MyIntegerInstance::get(int&)
+  OfxStatus MyIntegerInstance::get(int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    value = static_cast<int>(std::llround(numericValue(_name, _descriptor, true)));
+    return kOfxStatOK;
   }
 
-  OfxStatus MyIntegerInstance::get(OfxTime time, int&)
+  OfxStatus MyIntegerInstance::get(OfxTime, int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(value);
   }
 
-  OfxStatus MyIntegerInstance::set(int)
+  OfxStatus MyIntegerInstance::set(int value)
   {
-    return kOfxStatErrMissingHostFeature;
+    gRenderFrameContext.numericParameters[_name] = value;
+    return kOfxStatOK;
   }
 
-  OfxStatus MyIntegerInstance::set(OfxTime time, int) {
-    return kOfxStatErrMissingHostFeature;
+  OfxStatus MyIntegerInstance::set(OfxTime, int value)
+  {
+    return set(value);
   }
 
   //
   // MyDoubleInstance
   //
 
-  MyDoubleInstance::MyDoubleInstance(MyEffectInstance* effect, 
-                                     const std::string& name, 
+  MyDoubleInstance::MyDoubleInstance(MyEffectInstance* effect,
+                                     const std::string& name,
                                      OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::DoubleInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), _name(name), OFX::Host::Param::DoubleInstance(descriptor)
   {
   }
 
-  OfxStatus MyDoubleInstance::get(double& d)
+  OfxStatus MyDoubleInstance::get(double& value)
   {
-    // values for the Basic OFX plugin to work
-    d = 2.0;
+    value = numericValue(_name, _descriptor);
     return kOfxStatOK;
   }
 
-  OfxStatus MyDoubleInstance::get(OfxTime time, double& d)
+  OfxStatus MyDoubleInstance::get(OfxTime, double& value)
   {
-    // values for the Basic OFX plugin to work
-    d = 2.0;
+    return get(value);
+  }
+
+  OfxStatus MyDoubleInstance::set(double value)
+  {
+    if (!std::isfinite(value)) return kOfxStatErrValue;
+    gRenderFrameContext.numericParameters[_name] = value;
     return kOfxStatOK;
   }
 
-  OfxStatus MyDoubleInstance::set(double)
+  OfxStatus MyDoubleInstance::set(OfxTime, double value)
   {
-    return kOfxStatErrMissingHostFeature;
-  }
-
-  OfxStatus MyDoubleInstance::set(OfxTime time, double) 
-  {
-    return kOfxStatErrMissingHostFeature;
+    return set(value);
   }
 
   OfxStatus MyDoubleInstance::derive(OfxTime time, double&)
@@ -107,63 +133,66 @@ namespace MyHost {
   // MyBooleanInstance
   //
 
-  MyBooleanInstance::MyBooleanInstance(MyEffectInstance* effect, 
-                                       const std::string& name, 
+  MyBooleanInstance::MyBooleanInstance(MyEffectInstance* effect,
+                                       const std::string& name,
                                        OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::BooleanInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), _name(name), OFX::Host::Param::BooleanInstance(descriptor)
   {
   }
 
-  OfxStatus MyBooleanInstance::get(bool& b)
+  OfxStatus MyBooleanInstance::get(bool& value)
   {
-    b = true;
+    value = booleanValue(_name, _descriptor);
     return kOfxStatOK;
   }
 
-  OfxStatus MyBooleanInstance::get(OfxTime time, bool& b)
+  OfxStatus MyBooleanInstance::get(OfxTime, bool& value)
   {
-    b = true;
+    return get(value);
+  }
+
+  OfxStatus MyBooleanInstance::set(bool value)
+  {
+    gRenderFrameContext.booleanParameters[_name] = value;
     return kOfxStatOK;
   }
 
-  OfxStatus MyBooleanInstance::set(bool)
+  OfxStatus MyBooleanInstance::set(OfxTime, bool value)
   {
-    return kOfxStatErrMissingHostFeature;
-  }
-
-  OfxStatus MyBooleanInstance::set(OfxTime time, bool) {
-    return kOfxStatErrMissingHostFeature;
+    return set(value);
   }
 
   //
   // MyChoiceInteger
   //
 
-  MyChoiceInstance::MyChoiceInstance(MyEffectInstance* effect, 
-                                     const std::string& name, 
+  MyChoiceInstance::MyChoiceInstance(MyEffectInstance* effect,
+                                     const std::string& name,
                                      OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::ChoiceInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), _name(name), OFX::Host::Param::ChoiceInstance(descriptor)
   {
   }
 
-  OfxStatus MyChoiceInstance::get(int&)
+  OfxStatus MyChoiceInstance::get(int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    value = static_cast<int>(std::llround(numericValue(_name, _descriptor, true)));
+    return kOfxStatOK;
   }
 
-  OfxStatus MyChoiceInstance::get(OfxTime time, int&)
+  OfxStatus MyChoiceInstance::get(OfxTime, int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(value);
   }
 
-  OfxStatus MyChoiceInstance::set(int)
+  OfxStatus MyChoiceInstance::set(int value)
   {
-    return kOfxStatErrMissingHostFeature;
+    gRenderFrameContext.numericParameters[_name] = value;
+    return kOfxStatOK;
   }
 
-  OfxStatus MyChoiceInstance::set(OfxTime time, int) 
+  OfxStatus MyChoiceInstance::set(OfxTime, int value)
   {
-    return kOfxStatErrMissingHostFeature;
+    return set(value);
   }
 
   //
