@@ -1793,12 +1793,19 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
         });
       }
       const sizeMb = (result.size / (1024 * 1024)).toFixed(1);
-      setStatus(
-        'Cycles EXR sequence saved · ' + result.totalFrames + ' frames · ' +
-        result.renderDevice + ' · Blender ' + result.blenderVersion +
-        ' · ' + sizeMb + ' MB · ' + result.colourPipeline +
-        ' · ' + result.sequenceDirectory
-      );
+      if (result.previewWarning) {
+        setStatus(
+          'Cycles EXR master saved · ' + result.totalFrames + ' frames · ' +
+          result.renderDevice + ' · ' + sizeMb + ' MB. ' + result.previewWarning
+        );
+      } else {
+        setStatus(
+          'Cycles EXR master + MP4 preview saved · ' + result.totalFrames + ' frames · ' +
+          result.renderDevice + ' · Blender ' + result.blenderVersion +
+          ' · ' + sizeMb + ' MB · ' + result.colourPipeline +
+          ' · ' + result.sequenceDirectory
+        );
+      }
       setCyclesProgress({
         renderId: result.renderId, stage: 'complete', percent: 100,
         completedFrames: result.totalFrames, totalFrames: result.totalFrames,
