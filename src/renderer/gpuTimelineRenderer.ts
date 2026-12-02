@@ -169,19 +169,19 @@ function resolveAdjustmentParameters(effects: EffectItem[]): {
   contrast: number;
   saturation: number;
 } {
-  let brightness = 0;
+  let brightness = 1;
   let contrast = 1;
   let saturation = 1;
   for (const effect of effects.filter((item) => item.enabled)) {
     if (effect.type === 'color') {
-      brightness += ((effect.params.exposure ?? 100) - 100) / 100;
+      brightness *= Math.max(0, (effect.params.exposure ?? 100) / 100);
       contrast *= Math.max(0, (effect.params.contrast ?? 100) / 100);
       saturation *= Math.max(0, (effect.params.saturation ?? 100) / 100);
       if (Math.abs(effect.params.hue ?? 0) > 0.001) {
         throw new GpuTimelineUnsupportedError('Hue rotation on adjustment layers is still routed through the Canvas2D reference renderer.');
       }
     } else if (effect.type === 'exposure') {
-      brightness += Math.pow(2, Math.max(-8, Math.min(8, effect.params.stops ?? 0))) - 1;
+      brightness *= Math.pow(2, Math.max(-8, Math.min(8, effect.params.stops ?? 0)));
     } else if (effect.type === 'blackwhite') {
       saturation = 0;
     } else if (effect.type === 'hue_sat') {
@@ -196,7 +196,7 @@ function resolveAdjustmentParameters(effects: EffectItem[]): {
     }
   }
   return {
-    brightness: Math.max(-4, Math.min(8, brightness)),
+    brightness: Math.max(0, Math.min(8, brightness)),
     contrast: Math.max(0, Math.min(8, contrast)),
     saturation: Math.max(0, Math.min(8, saturation)),
   };
