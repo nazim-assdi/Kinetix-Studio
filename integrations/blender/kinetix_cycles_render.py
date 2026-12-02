@@ -231,7 +231,7 @@ def configure_cycles(scene, width, height, samples):
     scene.render.resolution_x = int(width)
     scene.render.resolution_y = int(height)
     scene.render.resolution_percentage = 100
-    scene.render.film_transparent = False
+    scene.render.film_transparent = True
     scene.render.image_settings.file_format = "OPEN_EXR_MULTILAYER"
     scene.render.image_settings.color_mode = "RGBA"
     scene.render.image_settings.color_depth = "16"
@@ -337,6 +337,59 @@ def render_single_frame(scene, device, destination):
         raise RuntimeError("Cycles did not produce a valid OpenEXR frame: " + os.path.basename(destination))
     os.replace(temporary, destination)
     return actual
+
+
+def valid_png(path):
+    if not os.path.isfile(path) or os.path.getsize(path) < 32:
+        return False
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(8) == b"\x89PNG\r\n\x1a\n"
+    except OSError:
+        return False
+
+
+def save_display_png_from_exr(exr_path, png_path, scene):
+    temporary = png_path + ".partial.png"
+    if os.path.exists(temporary):
+        os.remove(temporary)
+    image = None
+    settings = scene.render.image_settings
+    previous = {
+        "file_format": settings.file_format,
+        "color_mode": settings.color_mode,
+        "color_depth": settings.color_depth,
+        "compression": getattr(settings, "compression", None),
+        "use_file_extension": scene.render.use_file_extension,
+    }
+    try:
+        image = bpy.data.images.load(exr_path, check_existing=False)
+        settings.file_format = "PNG"
+        settings.color_mode = "RGBA"
+        settings.color_depth = "8"
+        safe_set(settings, "compression", 15)
+        scene.render.use_file_extension = False
+        image.save_render(filepath=temporary, scene=scene)
+        if not valid_png(temporary):
+            raise RuntimeError("Blender did not produce a valid display-referred PNG preview.")
+        os.replace(temporary, png_path)
+    finally:
+        settings.file_format = previous["file_format"]
+        settings.color_mode = previous["color_mode"]
+        settings.color_depth = previous["color_depth"]
+        if previous["compression"] is not None:
+            safe_set(settings, "compression", previous["compression"])
+        scene.render.use_file_extension = previous["use_file_extension"]
+        if image is not None:
+            try:
+                bpy.data.images.remove(image)
+            except Exception:
+                pass
+        if os.path.exists(temporary):
+            try:
+                os.remove(temporary)
+            except OSError:
+                pass
 
 
 def main():
@@ -461,6 +514,10 @@ def main():
             except (TypeError, ValueError):
                 continue
 
+    preview_directory = os.path.join(output_directory, "Preview-PNG")
+    os.makedirs(preview_directory, exist_ok=True)
+    preview_warnings = []
+
     manifest = {
         "format": "KinetixCyclesSequence",
         "version": 2,
@@ -509,6 +566,12 @@ def main():
             frame_path = os.path.join(output_directory, "frame_{:06d}.exr".format(frame_number))
             if frame_number in completed_frames and valid_exr(frame_path):
                 skipped_now += 1
+                preview_path = os.path.join(preview_directory, "frame_{:06d}.png".format(frame_number))
+                if not valid_png(preview_path):
+                    try:
+                        save_display_png_from_exr(frame_path, preview_path, scene)
+                    except Exception as preview_error:
+                        preview_warnings.append("Frame {} preview PNG: {}".format(frame_number, preview_error))
                 print("KINETIX_CYCLES_PROGRESS:" + json.dumps({
                     "stage": "resume-skip", "frame": frame_number,
                     "frameStart": frame_start, "frameEnd": frame_end,
@@ -532,6 +595,11 @@ def main():
 
             completed_frames.add(frame_number)
             rendered_now += 1
+            preview_path = os.path.join(preview_directory, "frame_{:06d}.png".format(frame_number))
+            try:
+                save_display_png_from_exr(frame_path, preview_path, scene)
+            except Exception as preview_error:
+                preview_warnings.append("Frame {} preview PNG: {}".format(frame_number, preview_error))
             manifest["completedFrames"] = sorted(completed_frames)
             manifest["renderDevice"] = sorted(actual_devices)[-1] if actual_devices else current_device
             manifest["skippedFrames"] = skipped_now
@@ -565,6 +633,12 @@ def main():
         valid_exr(os.path.join(output_directory, "frame_{:06d}.exr".format(frame_number)))
         for frame_number in range(frame_start, frame_end + 1)
     )
+    manifest["previewDirectory"] = os.path.basename(preview_directory)
+    manifest["previewComplete"] = all(
+        valid_png(os.path.join(preview_directory, "frame_{:06d}.png".format(frame_number)))
+        for frame_number in range(frame_start, frame_end + 1)
+    )
+    manifest["previewWarnings"] = preview_warnings[-100:]
     if not manifest["complete"]:
         raise RuntimeError("Cycles sequence ended with missing or invalid frames.")
     atomic_write_json(manifest_path, manifest)
