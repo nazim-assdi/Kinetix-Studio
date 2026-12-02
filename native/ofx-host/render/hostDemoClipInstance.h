@@ -7,6 +7,7 @@
 #define OFXHOSTDEMOCLIPLENGTH 1.0
 #include "ofxPixels.h"
 #include "renderFrameContext.h"
+#include <cstdint>
 
 namespace MyHost {
 
@@ -30,12 +31,21 @@ namespace MyHost {
     MyEffectInstance *_effect;
     std::string       _name;
     MyImage          *_outputImage; ///< only set for output clips
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    std::uint32_t _outputTexture = 0;
+    std::uint32_t _outputFramebuffer = 0;
+    std::string _outputGpuFormat;
+#endif
 
   public:
     MyClipInstance(MyEffectInstance* effect, OFX::Host::ImageEffect::ClipDescriptor* desc);
 
     virtual ~MyClipInstance();
     MyImage* getOutputImage() { return _outputImage; }
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    OFX::Host::ImageEffect::Texture* loadTexture(OfxTime time, const char* format, const OfxRectD* optionalBounds) override;
+    bool readGpuOutput(std::vector<std::uint8_t>& bottomUpPixels);
+#endif
     bool isOutputClip() const { return _name == kOfxImageEffectOutputClipName; }
 
     /// Get the Raw Unmapped Pixel Depth from the host
