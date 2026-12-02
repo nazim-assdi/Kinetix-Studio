@@ -331,7 +331,7 @@ ipcMain.handle('kinetix:scan-ofx-plugins', async () => {
       helperReady: Boolean(handshake.result),
       discoveryOnly: payload.discoveryOnly !== false,
       plugins,
-      warning: 'OFX bundles are native code. Only scan folders from vendors you trust. Filter-context RGBA8 still-image rendering is enabled and can be baked to PNG; persistent timeline effects, dynamic parameters, video playback and OFX export are not yet enabled.',
+      warning: 'OFX bundles are native code. Only scan folders from vendors you trust. The native host supports connected Filter/Transition RGBA8 renders with explicitly supplied temporal frames and scalar parameters. Full timeline attachment, float/half formats, GPU suites and vendor custom UI are not enabled.',
       diagnostics: stderr,
     };
   } finally {
@@ -344,12 +344,18 @@ ipcMain.handle('kinetix:scan-ofx-plugins', async () => {
 
 ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
   identifier: string;
+  context?: 'filter' | 'transition';
   width: number;
   height: number;
   fps: number;
   timeSeconds: number;
   pixelAspect?: number;
-  rgba: ArrayBuffer | Uint8Array;
+  rgba?: ArrayBuffer | Uint8Array;
+  inputs?: Array<{
+    name: string;
+    frames: Array<{ timeSeconds: number; rgba: ArrayBuffer | Uint8Array }>;
+  }>;
+  parameters?: Record<string, number | boolean>;
 }) => {
   if (!lastChosenOfxDirectories.length) {
     throw new Error('Choose and scan an OpenFX plug-in folder before rendering an effect.');
@@ -357,6 +363,8 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
   if (!args || typeof args.identifier !== 'string' || args.identifier.length < 3 || args.identifier.length > 128) {
     throw new Error('The selected OpenFX identifier is invalid.');
   }
+  const context = args.context ?? 'filter';
+  if (context !== 'filter' && context !== 'transition') throw new Error('Only Filter and Transition OpenFX contexts are currently supported.');
   const width = Math.trunc(args.width);
   const height = Math.trunc(args.height);
   if (!Number.isInteger(width) || !Number.isInteger(height) ||
@@ -365,29 +373,93 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
     throw new Error('OpenFX RGBA8 render dimensions are outside the supported range.');
   }
   if (!Number.isFinite(args.fps) || args.fps < 1 || args.fps > 120 ||
-      !Number.isFinite(args.timeSeconds) || args.timeSeconds < 0 ||
+      !Number.isFinite(args.timeSeconds) || args.timeSeconds < -86_400 || args.timeSeconds > 86_400 ||
       (args.pixelAspect !== undefined && (!Number.isFinite(args.pixelAspect) || args.pixelAspect < 0.25 || args.pixelAspect > 4))) {
     throw new Error('OpenFX render time, frame rate or pixel aspect ratio is invalid.');
   }
+
   const expectedBytes = width * height * 4;
-  const frameBytes = args.rgba instanceof ArrayBuffer
-    ? Buffer.from(args.rgba)
-    : ArrayBuffer.isView(args.rgba)
-      ? Buffer.from(args.rgba.buffer, args.rgba.byteOffset, args.rgba.byteLength)
-      : null;
-  if (!frameBytes || frameBytes.byteLength !== expectedBytes) {
-    throw new Error('The OpenFX input frame must contain exactly width × height × 4 RGBA8 bytes.');
+  const toFrameBuffer = (value: ArrayBuffer | Uint8Array): Buffer => {
+    const bytes = value instanceof ArrayBuffer
+      ? Buffer.from(value)
+      : ArrayBuffer.isView(value)
+        ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+        : null;
+    if (!bytes || bytes.byteLength !== expectedBytes) {
+      throw new Error('Each connected OFX input frame must contain exactly width × height × 4 RGBA8 bytes.');
+    }
+    return bytes;
+  };
+
+  const inputs = Array.isArray(args.inputs) ? args.inputs : [];
+  if (inputs.length > 16) throw new Error('A native OFX render can connect at most 16 input clips.');
+  const seenNames = new Set<string>();
+  const inputRequests: Array<{ name: string; frames: Array<{ timeSeconds: number; inputPath: string }> }> = [];
+  const temporaryPaths: string[] = [];
+  const tempRoot = app.getPath('temp');
+  const writeInput = async (value: ArrayBuffer | Uint8Array): Promise<string> => {
+    const inputPath = path.join(tempRoot, 'kinetix-ofx-input-' + randomUUID() + '.rgba');
+    await writeFile(inputPath, toFrameBuffer(value));
+    temporaryPaths.push(inputPath);
+    return inputPath;
+  };
+
+  if (inputs.length) {
+    for (const input of inputs) {
+      if (!input || typeof input.name !== 'string' || !input.name.trim() || input.name.length > 128) {
+        throw new Error('A connected OFX clip has an invalid name.');
+      }
+      if (seenNames.has(input.name)) throw new Error('Duplicate connected OFX clip: ' + input.name);
+      seenNames.add(input.name);
+      if (!Array.isArray(input.frames) || input.frames.length < 1 || input.frames.length > 128) {
+        throw new Error('Each connected OFX clip must supply between 1 and 128 discrete temporal frames.');
+      }
+      const frames: Array<{ timeSeconds: number; inputPath: string }> = [];
+      for (const frame of input.frames) {
+        if (!Number.isFinite(frame.timeSeconds) || frame.timeSeconds < -86_400 || frame.timeSeconds > 86_400) {
+          throw new Error('A temporal OFX input frame has an invalid timestamp.');
+        }
+        frames.push({ timeSeconds: frame.timeSeconds, inputPath: await writeInput(frame.rgba) });
+      }
+      frames.sort((a, b) => a.timeSeconds - b.timeSeconds);
+      for (let index = 1; index < frames.length; index += 1) {
+        if (Math.abs(frames[index].timeSeconds - frames[index - 1].timeSeconds) < 1e-6) {
+          throw new Error('A connected OFX clip contains duplicate frame timestamps.');
+        }
+      }
+      inputRequests.push({ name: input.name, frames });
+    }
+  } else if (args.rgba) {
+    inputRequests.push({
+      name: 'Source',
+      frames: [{ timeSeconds: args.timeSeconds, inputPath: await writeInput(args.rgba) }],
+    });
+  }
+
+  if (context === 'filter' && !seenNames.has('Source') && !args.rgba) {
+    throw new Error('Filter context requires a connected Source input.');
+  }
+  if (context === 'transition' &&
+      (!seenNames.has('SourceFrom') || !seenNames.has('SourceTo'))) {
+    throw new Error('Transition context requires connected SourceFrom and SourceTo inputs.');
+  }
+
+  const parameters = args.parameters ?? {};
+  if (Object.keys(parameters).length > 128) throw new Error('A native OFX render can set at most 128 parameters.');
+  for (const [name, value] of Object.entries(parameters)) {
+    if (!name || name.length > 128 ||
+        !(typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)))) {
+      throw new Error('OFX parameter values must be finite numbers or booleans with valid parameter names.');
+    }
   }
 
   const helperName = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
   const helperPath = app.isPackaged
     ? path.join(process.resourcesPath, 'ofx', helperName)
     : path.resolve(process.cwd(), 'native', 'ofx-host', 'build', 'bin', helperName);
-  await access(helperPath);
-  const tempRoot = app.getPath('temp');
-  const inputPath = path.join(tempRoot, 'kinetix-ofx-input-' + randomUUID() + '.rgba');
   const outputPath = path.join(tempRoot, 'kinetix-ofx-output-' + randomUUID() + '.rgba');
-  await writeFile(inputPath, frameBytes);
+  temporaryPaths.push(outputPath);
+  await access(helperPath);
 
   const child = spawn(helperPath, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
@@ -401,7 +473,9 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
       method: 'plugin.render',
       directories: lastChosenOfxDirectories,
       identifier: args.identifier,
-      inputPath,
+      context,
+      inputs: inputRequests,
+      parameters,
       outputPath,
       width,
       height,
@@ -414,14 +488,11 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
       throw new Error('The native OFX helper returned an output frame with an unexpected byte length. ' + stderr);
     }
     const rgba = Uint8Array.from(rendered).buffer;
-    return { width, height, format: 'RGBA8' as const, rgba };
+    return { width, height, format: 'RGBA8' as const, context, rgba };
   } finally {
     try { await sendOfxHelperRequest(child, { id: 'render-shutdown', method: 'host.shutdown' }); } catch { /* Process may have failed during render. */ }
     child.kill();
-    await Promise.all([
-      unlink(inputPath).catch(() => undefined),
-      unlink(outputPath).catch(() => undefined),
-    ]);
+    await Promise.all(temporaryPaths.map((temporaryPath) => unlink(temporaryPath).catch(() => undefined)));
   }
 });
 
