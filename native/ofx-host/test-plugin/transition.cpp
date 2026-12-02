@@ -220,6 +220,10 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
         for (int channel = 0; channel < 4; ++channel) {
           const float fromValue = fromPixel ? readComponent(fromPixel + static_cast<std::size_t>(channel) * componentBytes, pixelDepth) : 0.0f;
           const float toValue = toPixel ? readComponent(toPixel + static_cast<std::size_t>(channel) * componentBytes, pixelDepth) : 0.0f;
+          if (x == window.x1 && y == window.y1 && channel == 0) {
+            std::fprintf(stderr, "[OFX fixture pixels] depth=%s from=%0.6f to=%0.6f progress=%0.6f\\n",
+              pixelDepth, fromValue, toValue, progress);
+          }
           writeComponent(destination + static_cast<std::size_t>(channel) * componentBytes, pixelDepth,
             fromValue + (toValue - fromValue) * static_cast<float>(progress));
         }
