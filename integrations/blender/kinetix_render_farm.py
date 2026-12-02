@@ -6,7 +6,9 @@ import io
 import json
 import os
 import shutil
+import signal
 import sys
+import threading
 import tempfile
 import time
 import urllib.error
@@ -18,6 +20,38 @@ from pathlib import Path, PurePosixPath
 
 EXR_MAGIC = bytes((0x76, 0x2F, 0x31, 0x01))
 PNG_MAGIC = bytes((0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+
+ACTIVE_REMOTE_JOBS = {}
+ACTIVE_REMOTE_JOBS_LOCK = threading.RLock()
+
+
+def register_remote_job(worker, token, job_id):
+    with ACTIVE_REMOTE_JOBS_LOCK:
+        ACTIVE_REMOTE_JOBS[job_id] = (worker.rstrip("/"), token)
+
+
+def unregister_remote_job(job_id):
+    with ACTIVE_REMOTE_JOBS_LOCK:
+        ACTIVE_REMOTE_JOBS.pop(job_id, None)
+
+
+def cancel_active_remote_jobs(signum=None, _frame=None):
+    with ACTIVE_REMOTE_JOBS_LOCK:
+        active = list(ACTIVE_REMOTE_JOBS.items())
+    for job_id, (worker, token) in active:
+        try:
+            request(
+                worker + "/v1/jobs/" + job_id,
+                token,
+                method="DELETE",
+                timeout=6,
+            )
+        except Exception as error:
+            print("Could not send remote worker cancellation for {}: {}".format(job_id, error), file=sys.stderr)
+    if signum is not None:
+        raise SystemExit(128 + int(signum))
+
+
 
 
 def partition_frames(start, end, chunk_size):
@@ -106,49 +140,61 @@ def run_chunk(worker, token, scene_path, scene_hash, settings, frame_range, time
         "settings": settings,
     }
     request_json(base + "/v1/jobs", token, "POST", payload)
-    with open(scene_path, "rb") as handle:
-        raw = handle.read()
-    request(base + "/v1/jobs/" + job_id + "/scene.glb", token, "PUT", raw,
-            "model/gltf-binary", timeout=timeout)
-    request(base + "/v1/jobs/" + job_id + "/render", token, "POST", None, timeout=timeout)
+    register_remote_job(base, token, job_id)
+    try:
+        with open(scene_path, "rb") as handle:
+            raw = handle.read()
+        request(base + "/v1/jobs/" + job_id + "/scene.glb", token, "PUT", raw,
+                "model/gltf-binary", timeout=timeout)
+        request(base + "/v1/jobs/" + job_id + "/render", token, "POST", None, timeout=timeout)
 
-    started = time.monotonic()
-    while True:
-        status = request_json(base + "/v1/jobs/" + job_id, token, timeout=120)
-        state = status.get("status")
-        progress = status.get("progress") or {}
-        event = {
-            "worker": worker,
-            "frameStart": start,
-            "frameEnd": end,
-            "status": state,
-            "percent": int(progress.get("percent", 0)),
-            "completedFrames": int(progress.get("completedFrames", 0)),
+        started = time.monotonic()
+        while True:
+            status = request_json(base + "/v1/jobs/" + job_id, token, timeout=120)
+            state = status.get("status")
+            progress = status.get("progress") or {}
+            event = {
+                "worker": worker,
+                "frameStart": start,
+                "frameEnd": end,
+                "status": state,
+                "percent": int(progress.get("percent", 0)),
+                "completedFrames": int(progress.get("completedFrames", 0)),
+            }
+            print("KINETIX_CYCLES_FARM_PROGRESS:" + json.dumps(event, separators=(",", ":")), flush=True)
+            print("[{}] frames {}-{}: {} {}%".format(
+                worker, start, end, state, progress.get("percent", 0)), flush=True)
+            if state == "complete":
+                break
+            if state in ("failed", "cancelled"):
+                raise RuntimeError("Worker {} failed chunk {}-{}: {}".format(
+                    worker, start, end, status.get("error", status.get("log", state))))
+            if time.monotonic() - started > timeout:
+                raise TimeoutError("Worker {} timed out on frames {}-{}.".format(worker, start, end))
+            time.sleep(3)
+
+        artifact, content_type = request(base + "/v1/jobs/" + job_id + "/artifact.zip", token,
+                                         timeout=timeout)
+        if "application/zip" not in content_type:
+            raise ValueError("Worker returned a non-ZIP artifact.")
+        manifest = extract_chunk_archive(artifact, start, end, output_dir, job_id)
+        return {
+            "worker": worker, "jobId": job_id, "frameStart": start, "frameEnd": end,
+            "renderDevice": manifest.get("renderDevice"),
+            "blenderVersion": manifest.get("blenderVersion"),
+            "denoiser": manifest.get("denoiser"),
+            "denoisingEnabled": manifest.get("denoisingEnabled"),
+            "jobHash": manifest.get("jobHash"),
         }
-        print("KINETIX_CYCLES_FARM_PROGRESS:" + json.dumps(event, separators=(",", ":")), flush=True)
-        print("[{}] frames {}-{}: {} {}%".format(
-            worker, start, end, state, progress.get("percent", 0)), flush=True)
-        if state == "complete":
-            break
-        if state in ("failed", "cancelled"):
-            raise RuntimeError("Worker {} failed chunk {}-{}: {}".format(worker, start, end, status.get("error", status.get("log", state))))
-        if time.monotonic() - started > timeout:
-            raise TimeoutError("Worker {} timed out on frames {}-{}.".format(worker, start, end))
-        time.sleep(3)
-
-    artifact, content_type = request(base + "/v1/jobs/" + job_id + "/artifact.zip", token,
-                                     timeout=timeout)
-    if "application/zip" not in content_type:
-        raise ValueError("Worker returned a non-ZIP artifact.")
-    manifest = extract_chunk_archive(artifact, start, end, output_dir, job_id)
-    return {
-        "worker": worker, "jobId": job_id, "frameStart": start, "frameEnd": end,
-        "renderDevice": manifest.get("renderDevice"),
-        "blenderVersion": manifest.get("blenderVersion"),
-        "denoiser": manifest.get("denoiser"),
-        "denoisingEnabled": manifest.get("denoisingEnabled"),
-        "jobHash": manifest.get("jobHash"),
-    }
+    finally:
+        # A completed worker has already transferred its archive; failed/cancelled
+        # jobs are also deleted so worker disks and in-memory job registries do not grow.
+        try:
+            request(base + "/v1/jobs/" + job_id, token, method="DELETE", timeout=8)
+        except Exception as error:
+            print("Worker job cleanup will need manual retry for {}: {}".format(job_id, error), file=sys.stderr)
+        finally:
+            unregister_remote_job(job_id)
 
 
 def self_test():
@@ -211,6 +257,9 @@ def main():
 
     results = []
     failures = []
+    # If the app kills this coordinator, stop all remote worker jobs as well.
+    signal.signal(signal.SIGTERM, cancel_active_remote_jobs)
+    signal.signal(signal.SIGINT, cancel_active_remote_jobs)
     with ThreadPoolExecutor(max_workers=len(args.worker)) as pool:
         futures = []
         for worker, worker_ranges in zip(args.worker, assignments):
