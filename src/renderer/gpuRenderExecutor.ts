@@ -510,9 +510,9 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
             ownedDuringFailure.delete(expired);
             recycleTexture(expired, size.width, size.height, expiredFormat);
           }
-          // Source uploads are queued before their first consuming pass. A
-          // queue submission after that pass orders later texture reuse safely.
-          if (node.kind === 'source') device.queue.submit([]);
+          // copyExternalImageToTexture is already ordered on this queue; the
+          // following render-pass submission observes the upload without a
+          // separate empty queue submission.
         }
 
         const outputNode = graph.orderedNodes.find((node) => node.id === outputNodeId);
@@ -560,12 +560,9 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
                     const view = new DataView(mapped.buffer, mapped.byteOffset + srcRow + x * 8, 8);
                     const alpha = Math.max(0, Math.min(1, decodeHalf(view.getUint16(6, true))));
                     for (let channel = 0; channel < 3; channel++) {
-                      const premultipliedLinear = Math.max(0, decodeHalf(view.getUint16(channel * 2, true)));
-                      const straightLinear = alpha > 0.00001 ? premultipliedLinear / alpha : 0;
-                      const bounded = Math.max(0, Math.min(1, straightLinear));
-                      const encoded = bounded <= 0.0031308
-                        ? bounded * 12.92
-                        : 1.055 * Math.pow(bounded, 1 / 2.4) - 0.055;
+                      // The output/tone-map pass already writes straight-alpha sRGB,
+                      // even when its render target uses rgba16float storage.
+                      const encoded = Math.max(0, Math.min(1, decodeHalf(view.getUint16(channel * 2, true))));
                       pixels[pixel * 4 + channel] = Math.round(encoded * 255);
                     }
                     pixels[pixel * 4 + 3] = Math.round(alpha * 255);
