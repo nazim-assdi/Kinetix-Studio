@@ -126,7 +126,7 @@ function safeGet(target: RuntimeValue, property: RuntimeValue, state: RuntimeSta
     const methods = ['at','concat','every','filter','find','findIndex','flat','flatMap','forEach','includes','indexOf','join','lastIndexOf','map','reduce','reduceRight','reverse','slice','some','sort'];
     if (methods.includes(key)) return target[key as keyof unknown[]];
     if (/^\d+$/.test(key)) return target[Number(key)];
-    if (Object.prototype.hasOwnProperty.call(target, key)) return target[key];
+    if (Object.prototype.hasOwnProperty.call(target, key)) return (target as any)[key];
     return undefined;
   }
   if (typeof target === 'number') {
