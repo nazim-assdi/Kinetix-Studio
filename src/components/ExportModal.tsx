@@ -101,10 +101,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   }, []);
 
   const exportClips = useMemo(() => clips.map((clip) => {
-    const sourceAsset = assets.find((asset) => asset.id === clip.assetId);
-    // Timeline preview may use a linked proxy; all master exports restore the original source.
-    if (sourceAsset?.kind === 'video' && sourceAsset.src && clip.src !== sourceAsset.src) {
-      return { ...clip, src: sourceAsset.src };
+    const timelineAsset = assets.find((asset) => asset.id === clip.assetId);
+    const originalAsset = timelineAsset?.proxyForAssetId
+      ? assets.find((asset) => asset.id === timelineAsset.proxyForAssetId)
+      : timelineAsset;
+    // Timeline preview may use a linked proxy (including a proxy asset placed
+    // directly on the timeline); every master export resolves the original.
+    if (originalAsset?.kind === 'video' && originalAsset.src && clip.src !== originalAsset.src) {
+      return { ...clip, src: originalAsset.src };
     }
     return clip;
   }), [clips, assets]);
