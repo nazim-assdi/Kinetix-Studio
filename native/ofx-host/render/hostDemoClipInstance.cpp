@@ -29,10 +29,55 @@
 // my host
 #include "hostDemoEffectInstance.h"
 #include "hostDemoClipInstance.h"
+#include "ofxOpenGLContext.h"
 
 // We are hard coding everything in our example, in a real host you
 // need to enquire things from your host.
 namespace MyHost {
+
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  namespace {
+    std::string texturePixelFormat(const char* requested) {
+      if (!requested || !*requested || std::strcmp(requested, kOfxBitDepthNone) == 0) {
+        return gRenderFrameContext.pixelFormat;
+      }
+      if (std::strcmp(requested, kOfxBitDepthHalf) == 0) return "RGBA16F";
+      if (std::strcmp(requested, kOfxBitDepthFloat) == 0) return "RGBA32F";
+      if (std::strcmp(requested, kOfxBitDepthByte) == 0) return "RGBA8";
+      return {};
+    }
+
+    std::size_t textureComponentBytes(const std::string& format) {
+      return format == "RGBA16F" ? 2 : format == "RGBA32F" ? 4 : 1;
+    }
+
+    class MyOfxGpuTexture final : public OFX::Host::ImageEffect::Texture {
+    public:
+      MyOfxGpuTexture(MyClipInstance& clip, OfxOpenGLContext::TextureId texture,
+                      bool ownsTexture, int width, int height,
+                      const std::string& format, OfxTime time)
+        : OFX::Host::ImageEffect::Texture(
+            clip, 1.0, 1.0, static_cast<int>(texture), GL_TEXTURE_2D,
+            OfxRectI{0, 0, width, height}, OfxRectI{0, 0, width, height},
+            static_cast<int>(static_cast<std::size_t>(width) * 4 * textureComponentBytes(format)),
+            kOfxImageFieldNone, "kinetix-gpu-" + std::to_string(time)),
+          _texture(texture), _ownsTexture(ownsTexture) {
+        setStringProperty(kOfxImageEffectPropPixelDepth,
+          format == "RGBA16F" ? kOfxBitDepthHalf : format == "RGBA32F" ? kOfxBitDepthFloat : kOfxBitDepthByte);
+      }
+
+      ~MyOfxGpuTexture() override {
+        if (_ownsTexture) {
+          if (auto* context = getOfxOpenGLContext()) context->destroyInputTexture(_texture);
+        }
+      }
+
+    private:
+      OfxOpenGLContext::TextureId _texture = 0;
+      bool _ownsTexture = false;
+    };
+  }
+#endif
 
   static std::size_t bytesPerComponent() {
     if (gRenderFrameContext.pixelFormat == "RGBA16F") return 2;
@@ -159,6 +204,15 @@ namespace MyHost {
   {
     if(_outputImage)
       _outputImage->releaseReference();
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    if (_outputTexture || _outputFramebuffer) {
+      if (auto* context = getOfxOpenGLContext()) {
+        context->destroyOutputTarget(_outputTexture, _outputFramebuffer);
+      }
+      _outputTexture = 0;
+      _outputFramebuffer = 0;
+    }
+#endif
   }
    
   /// Get the Raw Unmapped Pixel Depth from the host. We are always 8 bits in our example
@@ -309,5 +363,45 @@ namespace MyHost {
       return new MyImage(*this, time, &frame.rgbaTopDown);
     }
   }
+
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  OFX::Host::ImageEffect::Texture* MyClipInstance::loadTexture(
+      OfxTime time, const char* format, const OfxRectD* /*optionalBounds*/) {
+    if (!gRenderFrameContext.useGpu) return nullptr;
+    auto* context = getOfxOpenGLContext();
+    if (!context || !context->makeCurrent()) return nullptr;
+    const std::string requestedFormat = texturePixelFormat(format);
+    if (requestedFormat.empty()) return nullptr;
+
+    if (isOutputClip()) {
+      if (!context->beginOutputTarget(gRenderFrameContext.width, gRenderFrameContext.height,
+            requestedFormat, _outputTexture, _outputFramebuffer)) {
+        return nullptr;
+      }
+      _outputGpuFormat = requestedFormat;
+      return new MyOfxGpuTexture(*this, _outputTexture, false,
+        gRenderFrameContext.width, gRenderFrameContext.height, requestedFormat, time);
+    }
+
+    TimedInputFrame frame;
+    if (!gRenderFrameContext.sampleInputFrame(_name, time, frame)) return nullptr;
+    OfxOpenGLContext::TextureId texture = 0;
+    if (!context->uploadInputTexture(gRenderFrameContext.width, gRenderFrameContext.height,
+          frame.rgbaTopDown, requestedFormat, texture)) {
+      if (texture) context->destroyInputTexture(texture);
+      return nullptr;
+    }
+    return new MyOfxGpuTexture(*this, texture, true,
+      gRenderFrameContext.width, gRenderFrameContext.height, requestedFormat, time);
+  }
+
+  bool MyClipInstance::readGpuOutput(std::vector<std::uint8_t>& bottomUpPixels) {
+    auto* context = getOfxOpenGLContext();
+    if (!context || !_outputFramebuffer || _outputGpuFormat.empty()) return false;
+    return context->readOutputTarget(_outputFramebuffer,
+      gRenderFrameContext.width, gRenderFrameContext.height,
+      _outputGpuFormat, bottomUpPixels);
+  }
+#endif
 
 } // MyHost
