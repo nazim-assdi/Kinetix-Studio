@@ -267,6 +267,41 @@ def configure_render_passes(scene):
     return sorted(set(active))
 
 
+def configure_exr_multilayer_output(scene):
+    image_settings = scene.render.image_settings
+    if hasattr(image_settings, "media_type"):
+        # Blender 5.0+: the media type must be chosen before the file format.
+        image_settings.media_type = "MULTI_LAYER_IMAGE"
+        image_settings.file_format = "OPEN_EXR"
+    else:
+        # Blender 4.x legacy enum.
+        image_settings.file_format = "OPEN_EXR_MULTILAYER"
+    image_settings.color_mode = "RGBA"
+    image_settings.color_depth = "16"
+    safe_set(image_settings, "exr_codec", "ZIP")
+    scene.render.use_file_extension = True
+    return "OpenEXR Multi-Layer 16-bit ZIP"
+
+
+def configure_denoiser(cycles):
+    available = enum_values(cycles, "denoiser")
+    if "OPENIMAGEDENOISE" in available:
+        cycles.denoiser = "OPENIMAGEDENOISE"
+        safe_set(cycles, "denoising_input_passes", "RGB_ALBEDO_NORMAL")
+        safe_set(cycles, "denoising_prefilter", "ACCURATE")
+        safe_set(cycles, "denoising_quality", "HIGH")
+        safe_set(cycles, "denoising_use_gpu", False)
+        safe_set(cycles, "use_denoising", True)
+        return "OpenImageDenoise", True
+    if "OPTIX" in available:
+        cycles.denoiser = "OPTIX"
+        safe_set(cycles, "denoising_use_gpu", True)
+        safe_set(cycles, "use_denoising", True)
+        return "OptiX", True
+    safe_set(cycles, "use_denoising", False)
+    return "Unavailable in this Blender build", False
+
+
 def configure_cycles(scene, width, height, samples):
     scene.render.engine = "CYCLES"
     cycles = scene.cycles
@@ -280,22 +315,13 @@ def configure_cycles(scene, width, height, samples):
     safe_set(cycles, "glossy_bounces", 4)
     safe_set(cycles, "transmission_bounces", 8)
     safe_set(cycles, "transparent_max_bounces", 8)
-    safe_set(cycles, "use_denoising", True)
-    safe_set(cycles, "denoiser", "OPENIMAGEDENOISE")
-    safe_set(cycles, "denoising_input_passes", "RGB_ALBEDO_NORMAL")
-    safe_set(cycles, "denoising_prefilter", "ACCURATE")
-    safe_set(cycles, "denoising_quality", "HIGH")
-    safe_set(cycles, "denoising_use_gpu", False)
+    denoiser_name, denoiser_enabled = configure_denoiser(cycles)
 
     scene.render.resolution_x = int(width)
     scene.render.resolution_y = int(height)
     scene.render.resolution_percentage = 100
     scene.render.film_transparent = True
-    scene.render.image_settings.file_format = "OPEN_EXR_MULTILAYER"
-    scene.render.image_settings.color_mode = "RGBA"
-    scene.render.image_settings.color_depth = "16"
-    safe_set(scene.render.image_settings, "exr_codec", "ZIP")
-    scene.render.use_file_extension = True
+    output_format = configure_exr_multilayer_output(scene)
     scene.render.threads_mode = "AUTO"
 
 
@@ -416,6 +442,7 @@ def save_display_png_from_exr(exr_path, png_path, scene):
     settings = scene.render.image_settings
     previous = {
         "file_format": settings.file_format,
+        "media_type": getattr(settings, "media_type", None),
         "color_mode": settings.color_mode,
         "color_depth": settings.color_depth,
         "compression": getattr(settings, "compression", None),
@@ -423,6 +450,8 @@ def save_display_png_from_exr(exr_path, png_path, scene):
     }
     try:
         image = bpy.data.images.load(exr_path, check_existing=False)
+        if hasattr(settings, "media_type"):
+            settings.media_type = "IMAGE"
         settings.file_format = "PNG"
         settings.color_mode = "RGBA"
         settings.color_depth = "8"
@@ -433,6 +462,8 @@ def save_display_png_from_exr(exr_path, png_path, scene):
             raise RuntimeError("Blender did not produce a valid display-referred PNG preview.")
         os.replace(temporary, png_path)
     finally:
+        if previous["media_type"] is not None:
+            settings.media_type = previous["media_type"]
         settings.file_format = previous["file_format"]
         settings.color_mode = previous["color_mode"]
         settings.color_depth = previous["color_depth"]
@@ -527,11 +558,7 @@ def main():
     scene.render.fps_base = 1.0
     scene.frame_start = frame_start
     scene.frame_end = frame_end
-    scene.render.image_settings.file_format = "OPEN_EXR_MULTILAYER"
-    scene.render.image_settings.color_depth = "16"
-    scene.render.image_settings.color_mode = "RGBA"
-    safe_set(scene.render.image_settings, "exr_codec", "ZIP")
-    scene.render.use_file_extension = True
+    output_format = configure_exr_multilayer_output(scene)
     scene.render.filepath = ""
 
     selected_device, device_name = choose_gpu_device(scene)
@@ -604,10 +631,11 @@ def main():
         "samples": samples,
         "adaptiveSampling": bool(getattr(scene.cycles, "use_adaptive_sampling", False)),
         "adaptiveThreshold": 0.005,
-        "denoiser": "OpenImageDenoise",
+        "denoiser": denoiser_name,
+        "denoisingEnabled": denoiser_enabled,
         "denoisingPrefilter": "Accurate",
         "outputDirectory": os.path.basename(output_directory),
-        "outputFormat": "OpenEXR Multilayer 16-bit ZIP per frame",
+        "outputFormat": output_format + " per frame",
         "colourPipeline": colour_pipeline,
         "displayTransform": display_transform,
         "camera": camera_status,
