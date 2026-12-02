@@ -270,17 +270,29 @@ def configure_render_passes(scene):
 def configure_exr_multilayer_output(scene):
     image_settings = scene.render.image_settings
     if hasattr(image_settings, "media_type"):
-        # Blender 5.0+: the media type must be chosen before the file format.
-        image_settings.media_type = "MULTI_LAYER_IMAGE"
+        # Blender 5.0+ exposes a media category, but some packaged builds keep
+        # the legacy image-format identifier. Discover the live enum instead
+        # of assuming a particular Blender build/version mapping.
+        media_types = enum_values(image_settings, "media_type")
+        if "MULTI_LAYER_IMAGE" in media_types:
+            image_settings.media_type = "MULTI_LAYER_IMAGE"
+
+    formats = enum_values(image_settings, "file_format")
+    if "OPEN_EXR" in formats:
         image_settings.file_format = "OPEN_EXR"
-    else:
-        # Blender 4.x legacy enum.
+    elif "OPEN_EXR_MULTILAYER" in formats:
         image_settings.file_format = "OPEN_EXR_MULTILAYER"
+    else:
+        raise RuntimeError(
+            "This Blender build does not expose a multilayer OpenEXR output format. "
+            "Available formats: " + ", ".join(sorted(formats))
+        )
+
     image_settings.color_mode = "RGBA"
     image_settings.color_depth = "16"
     safe_set(image_settings, "exr_codec", "ZIP")
     scene.render.use_file_extension = True
-    return "OpenEXR Multi-Layer 16-bit ZIP"
+    return "OpenEXR Multi-Layer 16-bit ZIP (" + image_settings.file_format + ")"
 
 
 def configure_denoiser(cycles):
