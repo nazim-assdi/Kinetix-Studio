@@ -129,6 +129,7 @@ interface EffectControlsPanelProps {
   onMoveEffect: (clipId: string, effectId: string, direction: 'up' | 'down') => void;
   onResetEffect: (clipId: string, effectId: string) => void;
   onResetEffectParam: (clipId: string, effectId: string, paramKey: string) => void;
+  onUpdateNativeOfxVectorParam: (clipId: string, effectId: string, paramId: string, component: number, value: number) => void;
   onApplyEffectStack: (clipId: string, effects: EffectItem[], mode: 'replace' | 'merge') => void;
   onUpdateMask: (clipId: string, mask: LayerMask) => void;
   onOpenGraphEditor: () => void;
@@ -2394,8 +2395,64 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     </div>
 
                     {fx.nativeOfxIdentifier && (
-                      <div className="text-[9px] text-[#91A2B8]">Native OpenFX · per-frame render · RGBA8 Filter context</div>
+                      <div className="text-[9px] text-[#91A2B8]">Native OpenFX · per-frame render · RGBA8 · {fx.nativeOfxParameters?.length ?? 0} discovered parameters</div>
                     )}
+                    {(fx.nativeOfxParameters ?? [])
+                      .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) > 1)
+                      .map((parameter) => {
+                        const dimension = Math.max(2, Math.min(4, parameter.dimension ?? parameter.defaultValues?.length ?? 2));
+                        const defaults = parameter.defaultValues ?? Array.from({ length: dimension }, () => parameter.defaultValue);
+                        const values = fx.nativeOfxVectorParams?.[parameter.id] ?? defaults;
+                        const componentNames = dimension === 4 ? ['R', 'G', 'B', 'A'] : dimension === 3 ? ['X', 'Y', 'Z'] : ['X', 'Y'];
+                        return (
+                          <div key={parameter.id} className="space-y-1.5 rounded border border-[#283341] bg-[#111923] p-2">
+                            <div className="text-[10px] font-semibold text-[#CDD8E8]">{parameter.label || parameter.id}</div>
+                            <div className="grid grid-cols-2 gap-2">
+                              {Array.from({ length: dimension }, (_, component) => (
+                                <label key={component} className="flex items-center gap-1.5 text-[9px] text-[#8F9DB0]">
+                                  <span className="w-3">{componentNames[component]}</span>
+                                  <input
+                                    type="number"
+                                    min={parameter.min}
+                                    max={parameter.max}
+                                    step={parameter.step}
+                                    value={Number((values[component] ?? defaults[component] ?? 0).toFixed(3))}
+                                    aria-label={fx.name + ' ' + parameter.label + ' ' + componentNames[component]}
+                                    onChange={(event) => {
+                                      const next = Number(event.target.value);
+                                      if (event.target.value !== '' && Number.isFinite(next)) {
+                                        onUpdateNativeOfxVectorParam(
+                                          selectedClip.id,
+                                          fx.id,
+                                          parameter.id,
+                                          component,
+                                          Math.max(parameter.min, Math.min(parameter.max, next))
+                                        );
+                                      }
+                                    }}
+                                    className="min-w-0 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#E0E6F0] focus:border-[#4B75B5] focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    title={'Reset ' + parameter.label + ' ' + componentNames[component]}
+                                    aria-label={'Reset ' + parameter.label + ' ' + componentNames[component]}
+                                    onClick={() => onUpdateNativeOfxVectorParam(
+                                      selectedClip.id,
+                                      fx.id,
+                                      parameter.id,
+                                      component,
+                                      defaults[component] ?? parameter.defaultValue
+                                    )}
+                                    className="rounded p-1 text-[#697486] hover:bg-[#252C37] hover:text-[#FBBF24]"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                  </button>
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
                     {Object.entries(fx.params).map(([key]) => {
                       const nativeParameter = fx.nativeOfxParameters?.find((parameter) => parameter.id === key);
                       const range = nativeParameter
