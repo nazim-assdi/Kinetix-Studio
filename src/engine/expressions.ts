@@ -24,6 +24,10 @@ export interface ExpressionRuntimeHost {
   getActiveCameraId?: (time: number) => string | undefined;
   sampleImage?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => number[];
   sampleImageAsync?: (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => Promise<number[]>;
+  /** Renderer-backed sampling of animated layer transform properties. */
+  sampleLayerProperty?: (clipId: string, property: string, time: number) => number | undefined;
+  /** Renderer-backed sampling of keyed effect parameters. */
+  sampleEffectProperty?: (clipId: string, effectId: string, parameter: string, time: number) => number | undefined;
   toComp?: (clipId: string, point: number[], time: number, worldMatrix: number[]) => number[];
   fromComp?: (clipId: string, point: number[], time: number, worldMatrix: number[]) => number[];
   toCompVec?: (clipId: string, vector: number[], time: number, worldMatrix: number[]) => number[];
@@ -586,34 +590,41 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     speedAtTime: markFunction((time: number) => Math.abs(velocityAtTime(time)), state),
   });
 
+  const sampleHostLayerProperty = (clipId: string, property: string, sampleTime: number) =>
+    ctx.sampleLayerProperty?.(clipId, property, sampleTime) ??
+    ctx.host?.sampleLayerProperty?.(clipId, property, sampleTime);
+  const sampleHostEffectProperty = (clipId: string, effectId: string, parameter: string, sampleTime: number) =>
+    ctx.sampleEffectProperty?.(clipId, effectId, parameter, sampleTime) ??
+    ctx.host?.sampleEffectProperty?.(clipId, effectId, parameter, sampleTime);
+
   const transformForClip = (layer: ExpressionClipContext, time: number) => {
-    const get = (prop: string) => ctx.sampleLayerProperty?.(layer.id, prop, time)
+    const get = (prop: string) => sampleHostLayerProperty(layer.id, prop, time)
       ?? Number((layer.transform as unknown as Record<string, number | undefined>)?.[prop] ?? (prop === 'scaleX' || prop === 'scaleY' || prop === 'scaleZ' ? layer.transform?.scale ?? 100 : 0));
     const position = [get('x'), get('y'), get('z')];
     const scale = [get('scaleX'), get('scaleY'), get('scaleZ')];
     const anchor = [get('anchorX'), get('anchorY'), 0];
     const decorateScalar = (value: number, prop: string) => Object.assign(new Number(value), {
       value,
-      valueAtTime: markFunction((t: number) => ctx.sampleLayerProperty?.(layer.id, prop, t) ?? get(prop), state),
+      valueAtTime: markFunction((t: number) => sampleHostLayerProperty(layer.id, prop, t) ?? get(prop), state),
       velocityAtTime: markFunction((t: number) => {
         const delta = frameDuration / 10;
-        return ((ctx.sampleLayerProperty?.(layer.id, prop, t + delta) ?? get(prop)) -
-          (ctx.sampleLayerProperty?.(layer.id, prop, t - delta) ?? get(prop))) / (2 * delta);
+        return ((sampleHostLayerProperty(layer.id, prop, t + delta) ?? get(prop)) -
+          (sampleHostLayerProperty(layer.id, prop, t - delta) ?? get(prop))) / (2 * delta);
       }, state),
       speedAtTime: markFunction((t: number) => {
         const delta = frameDuration / 10;
-        return Math.abs(((ctx.sampleLayerProperty?.(layer.id, prop, t + delta) ?? get(prop)) -
-          (ctx.sampleLayerProperty?.(layer.id, prop, t - delta) ?? get(prop))) / (2 * delta));
+        return Math.abs(((sampleHostLayerProperty(layer.id, prop, t + delta) ?? get(prop)) -
+          (sampleHostLayerProperty(layer.id, prop, t - delta) ?? get(prop))) / (2 * delta));
       }, state),
     });
     const decorateVector = (value: number[], properties: string[]) => Object.assign(value, {
       value,
       valueAtTime: markFunction((t: number) => properties.map((prop, index) =>
-        ctx.sampleLayerProperty?.(layer.id, prop, t) ?? value[index]), state),
+        sampleHostLayerProperty(layer.id, prop, t) ?? value[index]), state),
       velocityAtTime: markFunction((t: number) => properties.map((prop, index) => {
         const delta = frameDuration / 10;
-        return ((ctx.sampleLayerProperty?.(layer.id, prop, t + delta) ?? value[index]) -
-          (ctx.sampleLayerProperty?.(layer.id, prop, t - delta) ?? value[index])) / (2 * delta);
+        return ((sampleHostLayerProperty(layer.id, prop, t + delta) ?? value[index]) -
+          (sampleHostLayerProperty(layer.id, prop, t - delta) ?? value[index])) / (2 * delta);
       }), state),
     });
     decorateVector(position, ['x','y','z']);
@@ -775,16 +786,16 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
             return childGroup ? createExpressionPropertyGroup(childGroup, state) : undefined;
           }
           const base = Number(found.params[parameter] ?? 0);
-          const value = ctx.sampleEffectProperty?.(layer.id, found.id, parameter, time) ?? base;
+          const value = sampleHostEffectProperty(layer.id, found.id, parameter, time) ?? base;
           const wrapped = new Number(value);
           Object.assign(wrapped, {
             value,
             valueAtTime: markFunction((sampleTime: number) =>
-              ctx.sampleEffectProperty?.(layer.id, found.id, parameter, sampleTime) ?? base, state),
+              sampleHostEffectProperty(layer.id, found.id, parameter, sampleTime) ?? base, state),
             velocityAtTime: markFunction((sampleTime: number) => {
               const delta = frameDuration / 10;
-              const before = ctx.sampleEffectProperty?.(layer.id, found.id, parameter, sampleTime - delta) ?? base;
-              const after = ctx.sampleEffectProperty?.(layer.id, found.id, parameter, sampleTime + delta) ?? base;
+              const before = sampleHostEffectProperty(layer.id, found.id, parameter, sampleTime - delta) ?? base;
+              const after = sampleHostEffectProperty(layer.id, found.id, parameter, sampleTime + delta) ?? base;
               return (after - before) / (2 * delta);
             }, state),
           });
