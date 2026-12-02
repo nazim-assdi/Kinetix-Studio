@@ -323,6 +323,7 @@ def configure_cycles(scene, width, height, samples):
     scene.render.film_transparent = True
     output_format = configure_exr_multilayer_output(scene)
     scene.render.threads_mode = "AUTO"
+    return output_format, denoiser_name, denoiser_enabled
 
 
 def choose_gpu_device(scene):
@@ -519,7 +520,7 @@ def main():
     camera_status = frame_scene_if_needed(scene)
     lighting_status = add_studio_lights_if_needed(scene)
     light_group_report = configure_light_groups(scene)
-    configure_cycles(scene, width, height, samples)
+    output_format, denoiser_name, denoiser_enabled = configure_cycles(scene, width, height, samples)
     active_passes = configure_render_passes(scene)
     colour_pipeline, display_transform = configure_colour_management(scene)
 
@@ -558,7 +559,6 @@ def main():
     scene.render.fps_base = 1.0
     scene.frame_start = frame_start
     scene.frame_end = frame_end
-    output_format = configure_exr_multilayer_output(scene)
     scene.render.filepath = ""
 
     selected_device, device_name = choose_gpu_device(scene)
@@ -579,7 +579,8 @@ def main():
         "samples": samples,
         "engine": "CYCLES",
         "adaptiveThreshold": 0.005,
-        "denoiser": "OPENIMAGEDENOISE",
+        "denoiser": denoiser_name,
+        "denoisingEnabled": denoiser_enabled,
         "passes": active_passes,
         "lightGroups": light_group_report,
         "objectIdCount": object_id_count,
@@ -633,7 +634,7 @@ def main():
         "adaptiveThreshold": 0.005,
         "denoiser": denoiser_name,
         "denoisingEnabled": denoiser_enabled,
-        "denoisingPrefilter": "Accurate",
+        "denoisingPrefilter": "Accurate" if denoiser_enabled and denoiser_name == "OpenImageDenoise" else None,
         "outputDirectory": os.path.basename(output_directory),
         "outputFormat": output_format + " per frame",
         "colourPipeline": colour_pipeline,
