@@ -35,19 +35,40 @@ def unregister_remote_job(job_id):
         ACTIVE_REMOTE_JOBS.pop(job_id, None)
 
 
+def cancel_remote_job(worker, token, job_id, attempts=4):
+    url = worker.rstrip("/") + "/v1/jobs/" + job_id
+    for attempt in range(attempts):
+        try:
+            raw, _ = request(url, token, method="DELETE", timeout=6)
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+            state = payload.get("status")
+            if state == "deleted" or state == "not-found":
+                return True
+            if state == "cancelling" and attempt + 1 < attempts:
+                time.sleep(1.0)
+                continue
+            return state == "deleted"
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return True
+            if error.code == 409 and attempt + 1 < attempts:
+                time.sleep(1.0)
+                continue
+            return False
+        except Exception:
+            if attempt + 1 < attempts:
+                time.sleep(1.0)
+                continue
+            return False
+    return False
+
+
 def cancel_active_remote_jobs(signum=None, _frame=None):
     with ACTIVE_REMOTE_JOBS_LOCK:
         active = list(ACTIVE_REMOTE_JOBS.items())
     for job_id, (worker, token) in active:
-        try:
-            request(
-                worker + "/v1/jobs/" + job_id,
-                token,
-                method="DELETE",
-                timeout=6,
-            )
-        except Exception as error:
-            print("Could not send remote worker cancellation for {}: {}".format(job_id, error), file=sys.stderr)
+        if not cancel_remote_job(worker, token, job_id):
+            print("Remote worker cancellation/cleanup needs retry for {}".format(job_id), file=sys.stderr)
     if signum is not None:
         raise SystemExit(128 + int(signum))
 
@@ -190,9 +211,8 @@ def run_chunk(worker, token, scene_path, scene_hash, settings, frame_range, time
         # A completed worker has already transferred its archive; failed/cancelled
         # jobs are also deleted so worker disks and in-memory job registries do not grow.
         try:
-            request(base + "/v1/jobs/" + job_id, token, method="DELETE", timeout=8)
-        except Exception as error:
-            print("Worker job cleanup will need manual retry for {}: {}".format(job_id, error), file=sys.stderr)
+            if not cancel_remote_job(base, token, job_id):
+                print("Worker job cleanup will need retry for {}".format(job_id), file=sys.stderr)
         finally:
             unregister_remote_job(job_id)
 
