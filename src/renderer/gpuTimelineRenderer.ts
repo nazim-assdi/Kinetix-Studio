@@ -434,8 +434,8 @@ async function buildTimelinePassPlan(options: {
     kind: 'output',
     inputs: [accumulator],
     output: resource('sequence-output', backing.width, backing.height, 'rgba8unorm'),
-    label: 'ACES tone map and sRGB output',
-    parameters: { toneMap: 'aces' },
+    label: 'Linear-to-sRGB display output',
+    parameters: { toneMap: 'none' },
   });
 
   return { nodes, sources, width: backing.width, height: backing.height, layerCount };
