@@ -205,9 +205,9 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
 
   if (params.mode == 5u) {
     var rgb = a.rgb;
-    if (params.toneMap == 1u) { rgb = acesToneMap(rgb); }
     let alpha = clamp(a.a, 0.0, 1.0);
-    let straight = select(vec3<f32>(0.0), rgb / max(alpha, 0.00001), alpha > 0.00001);
+    var straight = select(vec3<f32>(0.0), a.rgb / max(alpha, 0.00001), alpha > 0.00001);
+    if (params.toneMap == 1u) { straight = acesToneMap(straight); }
     let encoded = vec3<f32>(
       linearToSrgbChannel(straight.r),
       linearToSrgbChannel(straight.g),
@@ -237,7 +237,7 @@ function modeForNode(node: GpuRenderNode): number {
   }
 }
 
-function blendModeCode(value: GpuRenderNode['parameters'] extends infer P ? P extends { blendMode?: infer B } ? B : never : never): number {
+function blendModeCode(value: 'normal' | 'multiply' | 'screen' | 'overlay' | 'add' | undefined): number {
   switch (value) {
     case 'multiply': return 1;
     case 'screen': return 2;
@@ -247,7 +247,7 @@ function blendModeCode(value: GpuRenderNode['parameters'] extends infer P ? P ex
   }
 }
 
-function transitionCode(value: GpuRenderNode['parameters'] extends infer P ? P extends { transitionStyle?: infer T } ? T : never : never): number {
+function transitionCode(value: 'cross-dissolve' | 'dip-black' | 'dip-white' | 'wipe' | 'push' | 'zoom' | undefined): number {
   switch (value) {
     case 'dip-black': return 1;
     case 'dip-white': return 2;
@@ -258,7 +258,7 @@ function transitionCode(value: GpuRenderNode['parameters'] extends infer P ? P e
   }
 }
 
-function directionCode(value: GpuRenderNode['parameters'] extends infer P ? P extends { direction?: infer D } ? D : never : never): number {
+function directionCode(value: 'left' | 'right' | 'up' | 'down' | undefined): number {
   switch (value) {
     case 'right': return 1;
     case 'up': return 2;
