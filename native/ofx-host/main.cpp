@@ -192,6 +192,10 @@ struct PersistentOfxSession {
   std::string identifier;
   std::string context;
   std::vector<std::string> directories;
+  int width = 0;
+  int height = 0;
+  double fps = 0.0;
+  double pixelAspect = 1.0;
 };
 
 std::unique_ptr<PersistentOfxSession> gPersistentOfxSession;
@@ -395,7 +399,11 @@ std::string renderPluginFrame(const std::string& requestLine) {
   const bool canReuseSession = gPersistentOfxSession &&
     gPersistentOfxSession->identifier == pluginIdentifier &&
     gPersistentOfxSession->context == ofxContext &&
-    gPersistentOfxSession->directories == directories;
+    gPersistentOfxSession->directories == directories &&
+    gPersistentOfxSession->width == width &&
+    gPersistentOfxSession->height == height &&
+    std::abs(gPersistentOfxSession->fps - fps) <= 1e-6 &&
+    std::abs(gPersistentOfxSession->pixelAspect - pixelAspect) <= 1e-6;
 
   if (!canReuseSession) {
     destroyPersistentOfxSession();
@@ -403,6 +411,10 @@ std::string renderPluginFrame(const std::string& requestLine) {
     session->identifier = pluginIdentifier;
     session->context = ofxContext;
     session->directories = directories;
+    session->width = width;
+    session->height = height;
+    session->fps = fps;
+    session->pixelAspect = pixelAspect;
     session->host = std::make_unique<KinetixOfxHost>();
 
     auto* globalCache = OFX::Host::PluginCache::getPluginCache();
@@ -534,7 +546,7 @@ std::string handshakeJson() {
 std::string scanPlugins(const std::vector<std::string>& directories) {
   KinetixOfxHost host;
   auto* globalCache = OFX::Host::PluginCache::getPluginCache();
-  globalCache->setCacheVersion("KinetixOFXHost-0.3");
+  globalCache->setCacheVersion("KinetixOFXHost-0.4");
   for (const auto& directory : directories) globalCache->addFileToPath(directory, true);
 
   OFX::Host::ImageEffect::PluginCache imageEffectCache(host);
