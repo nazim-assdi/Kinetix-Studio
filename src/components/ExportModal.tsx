@@ -4,7 +4,6 @@ import {
   CompositionSettings,
   TimelineClip,
   TimelineTrack,
-  WorkAreaRange,
 } from '../types/editor';
 import {
   awaitMediaReadyForFrame,
@@ -22,7 +21,6 @@ interface ExportModalProps {
   clips: TimelineClip[];
   mediaCache: MediaCache;
   playheadTime?: number;
-  workArea?: WorkAreaRange;
   onRenderAdded?: (asset: ProjectAsset) => void;
 }
 
@@ -31,15 +29,6 @@ const RESOLUTION_PRESETS = [
   { id: '1080p', label: '1080p Full HD (1920×1080)', width: 1920, height: 1080, bitrate: 24_000_000 },
   { id: '2k', label: '2K QHD (2560×1440)', width: 2560, height: 1440, bitrate: 38_000_000 },
   { id: '4k', label: '4K UHD (3840×2160)', width: 3840, height: 2160, bitrate: 70_000_000 },
-] as const;
-
-type ExportQualityId = 'compact' | 'balanced' | 'master' | 'fast';
-
-const QUALITY_PRESETS = [
-  { id: 'compact', label: 'Compact · smaller file', crf: 22, preset: 'slow', audioBitrate: '160k' },
-  { id: 'balanced', label: 'Balanced · recommended', crf: 20, preset: 'medium', audioBitrate: '192k' },
-  { id: 'master', label: 'Master · highest quality', crf: 16, preset: 'slow', audioBitrate: '256k' },
-  { id: 'fast', label: 'Fast export', crf: 21, preset: 'veryfast', audioBitrate: '160k' },
 ] as const;
 
 const ASPECT_PRESETS = [
@@ -60,7 +49,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   clips,
   mediaCache,
   playheadTime = 0,
-  workArea,
   onRenderAdded,
 }) => {
   const [resId, setResId] = useState<string>(() => {
@@ -72,7 +60,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   });
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
-  const [qualityId, setQualityId] = useState<ExportQualityId>('master');
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>(
     'idle'
   );
@@ -111,17 +98,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const preset =
     RESOLUTION_PRESETS.find((r) => r.id === resId) ?? RESOLUTION_PRESETS[1];
   const aspectPreset = ASPECT_PRESETS.find((item) => item.id === aspectId) ?? ASPECT_PRESETS[0];
-  const qualityPreset = QUALITY_PRESETS.find((item) => item.id === qualityId) ?? QUALITY_PRESETS[0];
   const exportRatio = aspectPreset.ratio ?? composition.width / Math.max(1, composition.height);
   const portrait = exportRatio < 1;
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  // Default exports are bounded to the actual clip span, not the sequence's
-  // nominal duration. This prevents unused timeline tail from becoming blank video.
-  const contentClips = clips.filter((clip) =>
-    Number.isFinite(clip.start) && Number.isFinite(clip.duration) && clip.duration > 0
-  );
+  // Render only content on active tracks. Work Area and composition tail are
+  // intentionally ignored; hidden video tracks and muted audio tracks cannot
+  // extend the rendered range with invisible/silent clips.
+  const trackById = new Map(tracks.map((track) => [track.id, track]));
+  const hasSoloVideo = tracks.some((track) => track.kind === 'video' && track.solo);
+  const hasSoloAudio = tracks.some((track) => track.kind === 'audio' && track.solo);
+  const contentClips = clips.filter((clip) => {
+    if (!Number.isFinite(clip.start) || !Number.isFinite(clip.duration) || clip.duration <= 0) return false;
+    const track = trackById.get(clip.trackId);
+    if (!track) return false;
+    if (track.kind === 'video') return track.visible && (!hasSoloVideo || track.solo);
+    return !track.muted && (!hasSoloAudio || track.solo);
+  });
   const hasContent = contentClips.length > 0;
   const contentStartTime = hasContent
     ? Math.max(0, contentClips.reduce((start, clip) => Math.min(start, clip.start), Number.POSITIVE_INFINITY))
@@ -129,7 +123,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const contentEndTime = hasContent
     ? contentClips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0)
     : 0;
-  // Render range is automatic and content-bounded; there is no Work Area override.
   const startSec = contentStartTime;
   const endSec = contentEndTime;
   const exportDuration = Number(Math.max(0, endSec - startSec).toFixed(3));
@@ -158,6 +151,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         isPlaying: false,
         mediaCache,
         drawGizmo: false,
+        renderScale: 1,
+        perspectiveQuality: 'master',
       });
       const url = offscreen.toDataURL('image/png');
       const a = document.createElement('a');
@@ -172,7 +167,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleStartRender = async () => {
     if (!hasContent) {
-      setErrorMsg('There are no timeline clips to render. Add a clip or layer to the timeline first.');
+      setErrorMsg('There is no visible, unmuted timeline content to render. Enable a video track or unmute an audio track first.');
       setStatus('error');
       return;
     }
@@ -192,21 +187,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     let renderId: string | null = null;
 
     try {
-      // Render the composition to a slightly larger backing store, then
-      // downsample once with high-quality filtering to the exact delivery size.
-      // This supersamples projected 3D edges without changing MP4 dimensions.
+      // Render directly at the selected delivery dimensions. Master perspective
+      // tessellation and the highest encoder preset are used without supersampling.
       const canvas = document.createElement('canvas');
       canvas.width = outW;
       canvas.height = outH;
-      const renderContext = canvas.getContext('2d');
-      if (!renderContext) throw new Error('Could not create the off-screen render canvas.');
       const outputCanvas = document.createElement('canvas');
       outputCanvas.width = outW;
       outputCanvas.height = outH;
       const outputContext = outputCanvas.getContext('2d', { willReadFrequently: true });
       if (!outputContext) throw new Error('Could not create the final output canvas.');
-      outputContext.imageSmoothingEnabled = true;
-      outputContext.imageSmoothingQuality = 'high';
 
       // Mix all timeline audio offline at a fixed 48 kHz clock. FFmpeg muxes this
       // PCM stream with H.264 video, so the final MP4 has one consistent timeline.
@@ -230,7 +220,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         fps: exportFps,
         duration: exportDuration,
         projectName: composition.name,
-        quality: qualityId,
+        quality: 'master',
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
@@ -275,12 +265,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           isPlaying: false,
           mediaCache,
           drawGizmo: false,
-          renderScale: qualityId === 'master' ? 1.15 : qualityId === 'balanced' ? 1.05 : 1,
-          perspectiveQuality: qualityId === 'master'
-            ? 'master'
-            : qualityId === 'balanced' || qualityId === 'compact'
-              ? 'balanced'
-              : 'preview',
+          renderScale: 1,
+          perspectiveQuality: 'master',
         });
 
         outputContext.setTransform(1, 0, 0, 1, 0, 0);
@@ -449,19 +435,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
 
 
-            <div>
-              <label htmlFor="export-quality-select" className="block text-[11px] text-[#9BA1AD] mb-1">Quality / File Size</label>
-              <select
-                id="export-quality-select"
-                disabled={status === 'rendering'}
-                value={qualityId}
-                onChange={(e) => setQualityId(e.target.value as ExportQualityId)}
-                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
-              >
-                {QUALITY_PRESETS.map((item) => (
-                  <option key={item.id} value={item.id}>{item.label}</option>
-                ))}
-              </select>
+            <div className="flex flex-col justify-end">
+              <span className="block text-[11px] text-[#9BA1AD] mb-1">Export Quality</span>
+              <div className="rounded border border-[#2B303A] bg-[#111215] px-2.5 py-1.5 text-xs text-[#E6E8EC]">
+                Master · H.264 CRF 16 · Slow · AAC 256k
+              </div>
             </div>
           </div>
 
@@ -475,7 +453,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="flex justify-between">
               <span>Codec / Quality</span>
               <span className="text-[#E6E8EC] font-mono-tabular">
-                H.264 CRF {qualityPreset.crf} · {qualityPreset.preset} · AAC {qualityPreset.audioBitrate}
+                H.264 CRF 16 · slow · AAC 256k
               </span>
             </div>
             <div className="flex justify-between">
