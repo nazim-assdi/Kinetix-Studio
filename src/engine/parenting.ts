@@ -43,7 +43,7 @@ export function wouldCreatePropertyLinkCycle(clips: TimelineClip[], targetClipId
     visited.add(key);
     const link = byId.get(clipId)?.propertyLinks?.[property];
     if (!link || link.enabled === false || link.sourceProperty.startsWith('controller:')) return false;
-    return visit(link.sourceClipId, link.sourceProperty);
+    return visit(link.sourceClipId, link.sourceProperty as AnimatableProperty);
   };
-  return visit(nextLink.sourceClipId, nextLink.sourceProperty);
+  return visit(nextLink.sourceClipId, nextLink.sourceProperty as AnimatableProperty);
 }
