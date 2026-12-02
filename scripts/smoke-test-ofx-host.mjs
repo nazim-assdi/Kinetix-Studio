@@ -132,7 +132,7 @@ try {
     exited,
     new Promise((_, reject) => setTimeout(() => reject(new Error('Native OFX helper did not exit after shutdown.')), 3000)),
   ]);
-  process.stdout.write('Native OpenFX render smoke test passed: handshake, SDK plug-in scan, OFX instance lifecycle, RGBA8 render and exact pixel output.\n');
+  process.stdout.write('Native OpenFX render smoke test passed: handshake, Filter-context scalar descriptor discovery, per-frame parameter forwarding, OFX instance lifecycle, RGBA8 render and exact pixel output.\n');
 } catch (error) {
   child.kill();
   throw error;
