@@ -24,7 +24,7 @@ Each frame is written as `frame_000001.exr`, `frame_000002.exr`, and so on, into
 
 For ACEScg workflow, Kinetix automatically downloads and SHA-256-verifies the official OpenColorIO-Config-ACES 4.0.0 CG config (ACES 2.0 / OCIO 2.5) into the app's user-data cache on first use, then passes it to Blender as `OCIO`. The pinned asset digest is `9e3ec773a7fbc0bb6666e428dedd8ccec4f59b8b6d40506c825cc7a8c02ff2ff`. A custom config can override it with `KINETIX_ACES_OCIO` only when its `scene_linear` role explicitly resolves to ACEScg. If the first-run download is unavailable, Blender's AgX fallback is used and clearly identified in the manifest.
 
-If the ACES config cannot be downloaded or validated, the render uses Blender's scene-linear working data and AgX display transform when available. The manifest explicitly labels this as **not ACEScg**. A display transform named ACES does not, by itself, mean the working space is ACEScg.
+If the OCIO runtime cannot load the downloaded config (for example, an older Blender build), Kinetix probes the configuration before rendering and falls back to Blender's scene-linear working data with AgX. The manifest explicitly labels this as **not ACEScg**. Blender 4.5.4+ or a current Blender 5.x/5.1+ release is recommended for the pinned ACES 2.0/OCIO 2.5 config. A display transform named ACES does not, by itself, mean the working space is ACEScg.
 
 ## Current scope and limitations
 
