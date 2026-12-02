@@ -637,6 +637,11 @@ def main():
         raise RuntimeError("Render FPS must be between 1 and 120.")
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    # GLB animation times are mapped to Blender frame numbers during import.
+    # Set the requested FPS first so 24/30/60 FPS exports preserve timing.
+    scene.render.fps = fps
+    scene.render.fps_base = 1.0
     enable_gltf_importer()
     bpy.ops.import_scene.gltf(filepath=input_path)
     scene = bpy.context.scene
