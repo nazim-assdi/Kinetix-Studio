@@ -3005,7 +3005,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
       const oldestImageKey = oldestKey.split('|')[0];
       const hasSiblingVideoPool = [...mediaCache.expressionSampleVideos.keys()].some((key) =>
-        key.startsWith(oldestImageKey + ':')
+        key.startsWith(oldestImageKey + '|')
       );
       if (!hasSiblingVideoPool) mediaCache.expressionSampleImages.delete(oldestImageKey);
     }
