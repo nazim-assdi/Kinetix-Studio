@@ -74,6 +74,107 @@ def validate_settings(raw):
     return {"width": width, "height": height, "fps": fps, "samples": samples, "frameCount": frame_count}
 
 
+def enum_values(owner, property_name):
+    try:
+        prop = owner.bl_rna.properties[property_name]
+        return {item.identifier for item in prop.enum_items}
+    except Exception:
+        return set()
+
+
+def configure_exr_output(scene):
+    image_settings = scene.render.image_settings
+    has_media_type = hasattr(image_settings, "media_type")
+    if has_media_type:
+        try:
+            image_settings.media_type = "MULTI_LAYER_IMAGE"
+        except Exception:
+            pass
+    available = enum_values(image_settings, "file_format")
+    if has_media_type and "OPEN_EXR" in available:
+        image_settings.file_format = "OPEN_EXR"
+        selected = "OPEN_EXR"
+        multilayer = True
+    elif "OPEN_EXR_MULTILAYER" in available:
+        image_settings.file_format = "OPEN_EXR_MULTILAYER"
+        selected = "OPEN_EXR_MULTILAYER"
+        multilayer = True
+    elif "OPEN_EXR" in available:
+        image_settings.file_format = "OPEN_EXR"
+        selected = "OPEN_EXR"
+        multilayer = False
+    else:
+        raise RuntimeError("This Blender build exposes no supported OpenEXR output format.")
+    image_settings.color_depth = "16"
+    image_settings.color_mode = "RGBA"
+    try:
+        image_settings.exr_codec = "ZIP"
+    except Exception:
+        pass
+    scene.render.use_file_extension = True
+    return "OPEN_EXR multi-layer" if multilayer else "OPEN_EXR single-layer", multilayer
+
+
+def choose_gpu_device(bpy, scene):
+    addon = bpy.context.preferences.addons.get("cycles")
+    if addon is None:
+        scene.cycles.device = "CPU"
+        return "CPU", "Cycles preferences are unavailable; using CPU."
+    preferences = addon.preferences
+    for backend in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL"):
+        try:
+            preferences.compute_device_type = backend
+            preferences.get_devices()
+            devices = list(preferences.devices)
+            selected = [device for device in devices if getattr(device, "type", "") == backend]
+            if not selected:
+                continue
+            for device in devices:
+                device.use = device in selected
+            scene.cycles.device = "GPU"
+            names = ", ".join(str(getattr(device, "name", backend)) for device in selected)
+            return backend, names or backend
+        except Exception:
+            continue
+    scene.cycles.device = "CPU"
+    return "CPU", "No compatible Cycles GPU backend was detected; using CPU."
+
+
+def render_with_device_fallback(bpy, scene, temporary_path, device):
+    addon = bpy.context.preferences.addons.get("cycles")
+    preferences = addon.preferences if addon is not None else None
+    attempted = []
+    if preferences is not None and device != "CPU":
+        order = [device] + [backend for backend in ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL") if backend != device]
+        for backend in order:
+            try:
+                preferences.compute_device_type = backend
+                preferences.get_devices()
+                devices = list(preferences.devices)
+                selected = [item for item in devices if getattr(item, "type", "") == backend]
+                if not selected:
+                    continue
+                for item in devices:
+                    item.use = item in selected
+                scene.cycles.device = "GPU"
+                attempted.append(backend)
+                bpy.ops.render.render(write_still=True)
+                if valid_exr(temporary_path):
+                    names = ", ".join(str(getattr(item, "name", backend)) for item in selected)
+                    return backend + " · " + (names or backend)
+            except Exception as error:
+                print("KINETIX_CYCLES_TIMELINE_GPU_FALLBACK:" + backend + ":" + str(error), flush=True)
+            try:
+                os.remove(temporary_path)
+            except OSError:
+                pass
+    scene.cycles.device = "CPU"
+    bpy.ops.render.render(write_still=True)
+    if not valid_exr(temporary_path):
+        raise RuntimeError("Cycles did not create a valid OpenEXR frame.")
+    return "CPU (GPU fallback)" if attempted else "CPU"
+
+
 def make_material(bpy, image):
     material = bpy.data.materials.new("Kinetix Timeline · Baked Canvas Frame")
     material.use_nodes = True
@@ -108,10 +209,7 @@ def make_scene(bpy, width, height, fps, samples):
     scene.render.fps = fps
     scene.render.fps_base = 1.0
     scene.render.film_transparent = True
-    scene.render.image_settings.file_format = "OPEN_EXR_MULTILAYER"
-    scene.render.image_settings.color_depth = "16"
-    scene.render.image_settings.exr_codec = "ZIP"
-    scene.render.image_settings.color_mode = "RGBA"
+    output_format, multilayer = configure_exr_output(scene)
     scene.render.filepath = "//frame_000001.exr"
     scene.cycles.samples = samples
     scene.cycles.use_adaptive_sampling = True
@@ -217,6 +315,8 @@ def render_timeline(bpy, input_dir, output_dir, settings):
                 completed.add(index)
 
     scene, plane = make_scene(bpy, width, height, fps, samples)
+    output_format, multilayer = configure_exr_output(scene)
+    selected_device, device_name = choose_gpu_device(bpy, scene)
     image = bpy.data.images.load(str(input_frames[0]), check_existing=False)
     try:
         image.colorspace_settings.name = "sRGB"
@@ -242,9 +342,12 @@ def render_timeline(bpy, input_dir, output_dir, settings):
         "frameStart": 1,
         "frameEnd": frame_count,
         "totalFrames": frame_count,
-        "denoiser": "Unavailable in this Blender build" ,
+        "outputFormat": output_format + " · 16-bit RGBA ZIP",
+        "multiLayerExr": multilayer,
+        "denoiser": "Disabled for the baked Canvas-composite pass",
         "denoisingEnabled": False,
-        "renderDevice": "CPU",
+        "renderDevice": selected_device,
+        "detectedDevice": device_name,
         "completedFrames": sorted(completed),
         "renderedThisRun": 0,
         "skippedFrames": len(completed),
@@ -269,8 +372,10 @@ def render_timeline(bpy, input_dir, output_dir, settings):
         image.filepath = str(input_path)
         image.reload()
         scene.render.filepath = str(exr_dir / (".frame_{:06d}.tmp.exr".format(index)))
-        bpy.ops.render.render(write_still=True)
         temporary = Path(scene.render.filepath)
+        render_device = render_with_device_fallback(bpy, scene, temporary, selected_device)
+        manifest["renderDevice"] = render_device
+        manifest["detectedDevice"] = device_name
         if not valid_exr(temporary):
             raise RuntimeError("Cycles did not create a valid EXR for frame " + str(index))
         destination = exr_dir / ("frame_{:06d}.exr".format(index))
@@ -293,7 +398,6 @@ def render_timeline(bpy, input_dir, output_dir, settings):
     manifest["completedFrames"] = sorted(completed)
     manifest["renderedThisRun"] = rendered_now
     manifest["skippedFrames"] = frame_count - rendered_now
-    manifest["renderDevice"] = "CPU"
     atomic_json(manifest_path, manifest)
     print("KINETIX_CYCLES_TIMELINE_RESULT:" + json.dumps(manifest, separators=(",", ":")), flush=True)
     if not manifest["complete"] or not manifest["previewComplete"]:
