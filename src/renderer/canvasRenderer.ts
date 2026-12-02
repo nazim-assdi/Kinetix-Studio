@@ -2890,7 +2890,6 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     mediaClips: TimelineClip[];
   };
   const renderedExpressionSampleFrames = new Map<string, RenderedExpressionSampleFrame>();
-  const expressionSampleStack = new Set<string>();
 
   const renderExpressionSampleFrame = (
     clipId: string,
@@ -2975,7 +2974,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     // Keep one isolated decoder pool per sampled layer/effect mode, not per frame.
     // A moving sampleTime can therefore seek these private videos without touching
     // the active preview element or repeatedly creating video decoders.
-    const sampleVideoCacheKey = clipId + ':' + (postEffect ? 'post' : 'pre') + ':' + (waitForMedia ? 'async' : 'sync');
+    const sampleVideoCacheKey = sampleImageCacheKey + '|' +
+      (waitForMedia ? 'async:' + sampleTime.toFixed(5) : 'sync');
     let privateVideos = mediaCache.expressionSampleVideos.get(sampleVideoCacheKey);
     if (!privateVideos) {
       privateVideos = new Map();
@@ -3000,7 +3000,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           // Ignore cleanup errors from disposed browser media elements.
         }
       }
-      const oldestImageKey = oldestKey.replace(/:(?:async|sync)$/, '');
+      const oldestImageKey = oldestKey.split('|')[0];
       const hasSiblingVideoPool = [...mediaCache.expressionSampleVideos.keys()].some((key) =>
         key.startsWith(oldestImageKey + ':')
       );
@@ -3145,58 +3145,44 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
   if (!expressionSamplingDisabled) {
     expressionHost.sampleRenderedLayerImage = (clipId, point, radius, postEffect, sampleTime) => {
-      const stackKey = clipId + ':' + sampleTime.toFixed(5);
-      if (expressionSampleStack.has(stackKey)) return [0, 0, 0, 0];
-      expressionSampleStack.add(stackKey);
-      try {
-        const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, false);
-        return frame
-          ? sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target)
-          : [0, 0, 0, 0];
-      } finally {
-        expressionSampleStack.delete(stackKey);
-      }
+      const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, false);
+      return frame
+        ? sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target)
+        : [0, 0, 0, 0];
     };
     expressionHost.sampleRenderedLayerImageAsync = async (clipId, point, radius, postEffect, sampleTime) => {
-      const stackKey = clipId + ':' + sampleTime.toFixed(5);
-      if (expressionSampleStack.has(stackKey)) return [0, 0, 0, 0];
-      expressionSampleStack.add(stackKey);
-      try {
-        const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, true);
-        if (!frame) return [0, 0, 0, 0];
-        const sampleKey = 'async:' + stackKey + ':' + (postEffect ? 'post' : 'pre');
-        if (!renderedExpressionSampleFrames.has(sampleKey)) {
-          await awaitMediaReadyForFrame(frame.cache, frame.mediaClips, sampleTime, composition.fps);
-          // Re-render after the private sample cache has decoded/searched the exact media frame.
-          renderCompositionFrame({
-            canvas: frame.canvas,
-            composition,
-            tracks,
-            clips: frame.clips,
-            playheadTime: sampleTime,
-            selectedClipId: null,
-            showSafeMargins: false,
-            showTransparencyGrid: true,
-            showWireframes: false,
-            cameraAngle: 'active',
-            isPlaying: false,
-            mediaCache: frame.cache,
-            onMediaLoaded,
-            drawGizmo: false,
-            activeTool: 'select',
-            renderScale: 1,
-            perspectiveQuality: 'preview',
-            expressionSamplingDisabled: true,
-            renderClipIds: frame.renderClipIds,
-            clipIdsWithoutEffects: postEffect ? [] : [clipId],
-            disableTransitions: true,
-          });
-          renderedExpressionSampleFrames.set(sampleKey, frame);
-        }
-        return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
-      } finally {
-        expressionSampleStack.delete(stackKey);
+      const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, true);
+      if (!frame) return [0, 0, 0, 0];
+      const sampleKey = 'async:' + clipId + ':' + sampleTime.toFixed(5) + ':' + (postEffect ? 'post' : 'pre');
+      if (!renderedExpressionSampleFrames.has(sampleKey)) {
+        await awaitMediaReadyForFrame(frame.cache, frame.mediaClips, sampleTime, composition.fps);
+        // Re-render after the private sample cache has decoded/searched the exact media frame.
+        renderCompositionFrame({
+          canvas: frame.canvas,
+          composition,
+          tracks,
+          clips: frame.clips,
+          playheadTime: sampleTime,
+          selectedClipId: null,
+          showSafeMargins: false,
+          showTransparencyGrid: true,
+          showWireframes: false,
+          cameraAngle: 'active',
+          isPlaying: false,
+          mediaCache: frame.cache,
+          onMediaLoaded,
+          drawGizmo: false,
+          activeTool: 'select',
+          renderScale: 1,
+          perspectiveQuality: 'preview',
+          expressionSamplingDisabled: true,
+          renderClipIds: frame.renderClipIds,
+          clipIdsWithoutEffects: postEffect ? [] : [clipId],
+          disableTransitions: true,
+        });
+        renderedExpressionSampleFrames.set(sampleKey, frame);
       }
+      return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
     };
   }
   const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
