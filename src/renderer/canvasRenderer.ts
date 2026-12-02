@@ -899,6 +899,7 @@ export async function awaitMediaReadyForFrame(
 ): Promise<void> {
   const transitionMediaIds = new Set<string>();
   for (const incoming of clips) {
+    if (disableTransitions) break;
     const transition = incoming.transitionIn;
     if (!transition) continue;
     const outgoing = findAdjacentOutgoingClip(clips, incoming, fps);
@@ -2471,6 +2472,14 @@ export interface RenderOptions {
   viewportOrbit?: ViewportOrbitState;
   /** Extra editable stage around the sequence frame, in composition pixels. Preview only. */
   previewOverflow?: number;
+  /** Internal-only recursion guard: nested sample renders use source sampling, not another full composite render. */
+  expressionSamplingDisabled?: boolean;
+  /** Internal-only clip filter; other clips remain available to expressions and parent transforms. */
+  renderClipIds?: string[];
+  /** Internal-only list of clips whose native effect/color-grade stack is bypassed for pre-effect sampling. */
+  clipIdsWithoutEffects?: string[];
+  /** Internal-only switch to render an isolated sample without replaying edit-point transitions. */
+  disableTransitions?: boolean;
 }
 
 export interface BoundingBox {
@@ -2813,6 +2822,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
     perspectiveQuality = 'preview',
+    expressionSamplingDisabled = false,
+    renderClipIds,
+    clipIdsWithoutEffects = [],
+    disableTransitions = false,
   } = options;
 
   const ctx = canvas.getContext('2d');
@@ -2822,6 +2835,263 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
   const { width, height } = composition;
   const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition, tracks);
+  const renderClipIdSet = renderClipIds ? new Set(renderClipIds) : null;
+  const effectSuppressionSet = new Set(clipIdsWithoutEffects);
+  const renderedExpressionSampleFrames = new Map<string, { canvas: HTMLCanvasElement; cache: MediaCache }>();
+  const expressionSampleStack = new Set<string>();
+
+  const renderExpressionSampleFrame = (
+    clipId: string,
+    sampleTime: number,
+    postEffect: boolean,
+    waitForMedia: boolean
+  ): { canvas: HTMLCanvasElement; cache: MediaCache; target: TimelineClip } | null => {
+    const target = clips.find((clip) => clip.id === clipId);
+    if (!target || target.kind === 'camera' || target.kind === 'light' || target.kind === 'audio') return null;
+    const stackKey = clipId + ':' + sampleTime.toFixed(5);
+    if (expressionSampleStack.has(stackKey)) return null;
+    const cacheKey = (waitForMedia ? 'async:' : 'sync:') + stackKey + ':' + (postEffect ? 'post' : 'pre');
+    const cached = renderedExpressionSampleFrames.get(cacheKey);
+    if (cached) return { ...cached, target };
+
+    const videoTracksForSample = tracks.filter((track) => track.kind === 'video');
+    const targetTrackIndex = videoTracksForSample.findIndex((track) => track.id === target.trackId);
+    if (targetTrackIndex < 0) return null;
+    const activeAtSampleTime = (clip: TimelineClip) =>
+      sampleTime >= clip.start && sampleTime <= clip.start + clip.duration;
+
+    const renderIds = new Set<string>();
+    if (target.kind === 'adjustment') {
+      // An adjustment layer has no independent pixels: sample the composite beneath it
+      // and apply this adjustment plus lower adjustments in the normal render order.
+      for (const clip of clips) {
+        const trackIndex = videoTracksForSample.findIndex((track) => track.id === clip.trackId);
+        if (trackIndex >= targetTrackIndex && trackIndex >= 0 && activeAtSampleTime(clip) &&
+            clip.kind !== 'camera' && clip.kind !== 'light' && clip.kind !== 'audio') {
+          renderIds.add(clip.id);
+        }
+      }
+    } else {
+      renderIds.add(target.id);
+      // Isolate the requested layer, but keep adjustment layers above it because
+      // they are part of the visible rendered result at that layer's stack position.
+      if (postEffect) {
+        for (const clip of clips) {
+          const trackIndex = videoTracksForSample.findIndex((track) => track.id === clip.trackId);
+          if (clip.kind === 'adjustment' && trackIndex >= 0 && trackIndex < targetTrackIndex && activeAtSampleTime(clip)) {
+            renderIds.add(clip.id);
+          }
+        }
+      }
+      // Transitions are intentionally suppressed in an isolated layer sample. The
+      // target's own source/effects are sampled, not its neighbouring edit-point clip.
+    }
+
+    // Keep all clips in the nested scene so expressions, parenting, camera and lights
+    // can resolve references; renderClipIds limits which visual layers are actually drawn.
+    const sampleCanvas = document.createElement('canvas');
+    const sampleCache = createMediaCache();
+    sampleCache.images = new Map(mediaCache.images);
+    sampleCache.videos = waitForMedia ? new Map() : new Map(mediaCache.videos);
+    sampleCache.personMatteFrames = new Map(
+      [...mediaCache.personMatteFrames.entries()].map(([id, frames]) => [id, new Map(frames)])
+    );
+    sampleCache.personMatteRevisions = new Map(mediaCache.personMatteRevisions);
+
+    const sampleTarget = target.kind === 'adjustment'
+      ? target
+      : { ...target, blendMode: 'normal' as const };
+    const sampleClips = clips.map((clip) => clip.id === target.id ? sampleTarget : clip);
+    const sceneMedia = sampleClips.filter((clip) =>
+      renderIds.has(clip.id) ||
+      (target.trackMatte && target.trackMatte !== 'none' &&
+        clip.trackId === videoTracksForSample[Math.max(0, targetTrackIndex - 1)]?.id &&
+        clip.kind !== 'camera' && clip.kind !== 'light' && clip.kind !== 'adjustment' &&
+        activeAtSampleTime(clip))
+    );
+
+    expressionSampleStack.add(stackKey);
+    try {
+      if (waitForMedia) {
+        // Async sampleImageAsync uses a private video cache and waits for exact seeks.
+        // This avoids moving the active preview's shared HTMLVideoElement.
+        void sceneMedia;
+      }
+      const render = () => renderCompositionFrame({
+        canvas: sampleCanvas,
+        composition,
+        tracks,
+        clips: sampleClips,
+        playheadTime: sampleTime,
+        selectedClipId: null,
+        showSafeMargins: false,
+        showTransparencyGrid: true,
+        showWireframes: false,
+        cameraAngle: 'active',
+        isPlaying: false,
+        mediaCache: sampleCache,
+        drawGizmo: false,
+        activeTool: 'select',
+        renderScale: 1,
+        perspectiveQuality: 'preview',
+        expressionSamplingDisabled: true,
+        renderClipIds: [...renderIds],
+        clipIdsWithoutEffects: postEffect ? [] : [target.id],
+        disableTransitions: true,
+      });
+      if (waitForMedia) {
+        // The async path primes only media that participates in this isolated render.
+        // awaitMediaReadyForFrame is intentionally called by the async host method below.
+        return { canvas: sampleCanvas, cache: sampleCache, target };
+      }
+      render();
+      renderedExpressionSampleFrames.set(cacheKey, { canvas: sampleCanvas, cache: sampleCache });
+      return { canvas: sampleCanvas, cache: sampleCache, target };
+    } finally {
+      expressionSampleStack.delete(stackKey);
+    }
+  };
+
+  const sampleRenderedLayerPixels = (
+    clipId: string,
+    point: number[],
+    radius: number[],
+    sampleTime: number,
+    frameCanvas: HTMLCanvasElement,
+    samplingTarget: TimelineClip
+  ): number[] => {
+    const px = Number(point[0] ?? 0);
+    const py = Number(point[1] ?? 0);
+    const rx = Math.max(0, Math.min(64, Number(radius[0] ?? 0.5)));
+    const ry = Math.max(0, Math.min(64, Number(radius[1] ?? radius[0] ?? 0.5)));
+    if (![px, py, rx, ry].every(Number.isFinite)) return [0, 0, 0, 0];
+
+    let centerX = width / 2 + px;
+    let centerY = height / 2 + py;
+    let regionLeft = centerX - rx;
+    let regionTop = centerY - ry;
+    let regionRight = centerX + rx;
+    let regionBottom = centerY + ry;
+    let worldMatrix: number[] | undefined;
+    const isAdjustmentSample = samplingTarget.kind === 'adjustment';
+
+    if (!isAdjustmentSample) {
+      const world = resolveWorldTransform(samplingTarget, clips, sampleTime, composition, expressionHost);
+      worldMatrix = world.matrix;
+      const center = expressionHost.toComp?.(clipId, [px, py, 0], sampleTime, worldMatrix);
+      const corners = [
+        [px - rx, py - ry, 0], [px + rx, py - ry, 0],
+        [px + rx, py + ry, 0], [px - rx, py + ry, 0],
+      ].map((local) => expressionHost.toComp?.(clipId, local, sampleTime, worldMatrix) ?? []);
+      if (!center || !Number.isFinite(center[0]) || !Number.isFinite(center[1]) ||
+          corners.some((corner) => !Number.isFinite(corner[0]) || !Number.isFinite(corner[1]))) {
+        return [0, 0, 0, 0];
+      }
+      centerX = center[0];
+      centerY = center[1];
+      regionLeft = Math.min(...corners.map((corner) => corner[0]));
+      regionTop = Math.min(...corners.map((corner) => corner[1]));
+      regionRight = Math.max(...corners.map((corner) => corner[0]));
+      regionBottom = Math.max(...corners.map((corner) => corner[1]));
+    }
+
+    const left = Math.max(0, Math.floor(regionLeft));
+    const top = Math.max(0, Math.floor(regionTop));
+    const right = Math.min(width, Math.ceil(regionRight));
+    const bottom = Math.min(height, Math.ceil(regionBottom));
+    if (right <= left || bottom <= top) return [0, 0, 0, 0];
+
+    try {
+      const context = frameCanvas.getContext('2d', { willReadFrequently: true });
+      if (!context) return [0, 0, 0, 0];
+      const image = context.getImageData(left, top, right - left, bottom - top);
+      let red = 0, green = 0, blue = 0, alpha = 0, count = 0;
+      const pixelLimit = 262144;
+      const stride = Math.max(1, Math.ceil(Math.sqrt((right - left) * (bottom - top) / pixelLimit)));
+      for (let y = top; y < bottom; y += stride) {
+        for (let x = left; x < right; x += stride) {
+          const localX = x - left;
+          const localY = y - top;
+          if (!isAdjustmentSample) {
+            const localPoint = expressionHost.fromComp?.(
+              clipId,
+              [x + 0.5, y + 0.5, 0],
+              sampleTime,
+              worldMatrix ?? []
+            );
+            if (!localPoint || !Number.isFinite(localPoint[0]) || !Number.isFinite(localPoint[1]) ||
+                Math.abs(localPoint[0] - px) > Math.max(0.5, rx) ||
+                Math.abs(localPoint[1] - py) > Math.max(0.5, ry)) continue;
+          }
+          const offset = (localY * image.width + localX) * 4;
+          red += image.data[offset];
+          green += image.data[offset + 1];
+          blue += image.data[offset + 2];
+          alpha += image.data[offset + 3];
+          count++;
+        }
+      }
+      if (count === 0) {
+        const x = Math.max(left, Math.min(right - 1, Math.round(centerX)));
+        const y = Math.max(top, Math.min(bottom - 1, Math.round(centerY)));
+        const offset = ((y - top) * image.width + (x - left)) * 4;
+        return [image.data[offset] / 255, image.data[offset + 1] / 255, image.data[offset + 2] / 255, image.data[offset + 3] / 255];
+      }
+      const divisor = count * 255;
+      return [red / divisor, green / divisor, blue / divisor, alpha / divisor];
+    } catch {
+      return [0, 0, 0, 0];
+    }
+  };
+
+  if (!expressionSamplingDisabled) {
+    expressionHost.sampleRenderedLayerImage = (clipId, point, radius, postEffect, sampleTime) => {
+      const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, false);
+      return frame
+        ? sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target)
+        : [0, 0, 0, 0];
+    };
+    expressionHost.sampleRenderedLayerImageAsync = async (clipId, point, radius, postEffect, sampleTime) => {
+      const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, true);
+      if (!frame) return [0, 0, 0, 0];
+      const sampleKey = 'async:' + clipId + ':' + sampleTime.toFixed(5) + ':' + (postEffect ? 'post' : 'pre');
+      if (!renderedExpressionSampleFrames.has(sampleKey)) {
+        const mediaClips = clips.filter((clip) =>
+          (frame.cache.images.has(clip.src ?? '') || clip.kind === 'video') &&
+          sampleTime >= clip.start && sampleTime <= clip.start + clip.duration
+        );
+        await awaitMediaReadyForFrame(frame.cache, mediaClips, sampleTime, composition.fps);
+        renderedExpressionSampleFrames.set(sampleKey, { canvas: frame.canvas, cache: frame.cache });
+        // Re-render after images/video frames have been decoded and sought.
+        renderCompositionFrame({
+          canvas: frame.canvas,
+          composition,
+          tracks,
+          clips,
+          playheadTime: sampleTime,
+          selectedClipId: null,
+          showSafeMargins: false,
+          showTransparencyGrid: true,
+          showWireframes: false,
+          cameraAngle: 'active',
+          isPlaying: false,
+          mediaCache: frame.cache,
+          drawGizmo: false,
+          activeTool: 'select',
+          renderScale: 1,
+          perspectiveQuality: 'preview',
+          expressionSamplingDisabled: true,
+          renderClipIds: [...new Set(clips.filter((clip) =>
+            clip.id === clipId ||
+            (postEffect && clip.kind === 'adjustment' && sampleTime >= clip.start && sampleTime <= clip.start + clip.duration)
+          ).map((clip) => clip.id))],
+          clipIdsWithoutEffects: postEffect ? [] : [clipId],
+          disableTransitions: true,
+        });
+      }
+      return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
+    };
+  }
   const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
   const overflow = Math.max(0, Math.min(640, Math.round(previewOverflow)));
   const stageWidth = width + overflow * 2;
@@ -3008,7 +3278,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       : { brightnessFactor: 1, tintColor: '#ffffff', tintAlpha: 0 };
 
     const rotRad = projection?.rotationRad ?? Math.atan2(world.matrix[1], world.matrix[0]);
-    const evaluatedEffects = evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
+    const evaluatedEffects = effectSuppressionSet.has(clip.id)
+      ? []
+      : evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
 
     if (clip.kind === 'null') {
       if (drawGizmo && (clip.id === selectedClipId || showWireframes)) {
@@ -3699,7 +3971,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     // One master switch controls the complete Lumetri stack. A disabled grade
     // must bypass imported LUTs and pixel-level passes as well as Basic Correction.
-    const activeColorGrade = resolveActiveColorGrade(clip.colorGrade);
+    const activeColorGrade = effectSuppressionSet.has(clip.id)
+      ? undefined
+      : resolveActiveColorGrade(clip.colorGrade);
     if (activeColorGrade?.inputLutData) {
       // Camera/input transform is applied before the creative grade controls.
       applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.inputLutData);
@@ -4092,6 +4366,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const activeClips = clips.filter(
       (c) =>
         c.trackId === track.id &&
+        (!renderClipIdSet || renderClipIdSet.has(c.id)) &&
         c.kind !== 'camera' &&
         c.kind !== 'light' &&
         c.kind !== 'audio' &&
