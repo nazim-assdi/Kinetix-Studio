@@ -146,8 +146,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   if (params.mode == 2u) {
     let p = clamp(params.mixAmount, 0.0, 1.0);
     if (params.transitionStyle == 1u) {
-      if (p < 0.5) { return a * (1.0 - p * 2.0); }
-      return b * ((p - 0.5) * 2.0);
+      if (p < 0.5) { return mix(a, vec4<f32>(0.0, 0.0, 0.0, 1.0), p * 2.0); }
+      return mix(vec4<f32>(0.0, 0.0, 0.0, 1.0), b, (p - 0.5) * 2.0);
     }
     if (params.transitionStyle == 2u) {
       if (p < 0.5) { return mix(a, vec4<f32>(1.0, 1.0, 1.0, 1.0), p * 2.0); }
@@ -191,11 +191,14 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   }
 
   if (params.mode == 3u) {
-    let contrasted = (a.rgb - vec3<f32>(0.18)) * max(0.0, params.contrast) +
+    let alpha = clamp(a.a, 0.0, 1.0);
+    let straight = select(vec3<f32>(0.0), a.rgb / max(alpha, 0.00001), alpha > 0.00001);
+    let contrasted = (straight - vec3<f32>(0.18)) * max(0.0, params.contrast) +
       vec3<f32>(0.18 + params.brightness);
     let luminance = dot(contrasted, vec3<f32>(0.2126, 0.7152, 0.0722));
     let saturated = mix(vec3<f32>(luminance), contrasted, max(0.0, params.saturation));
-    return vec4<f32>(saturated * a.a * clamp(params.opacity, 0.0, 1.0), a.a * clamp(params.opacity, 0.0, 1.0));
+    let outputAlpha = alpha * clamp(params.opacity, 0.0, 1.0);
+    return vec4<f32>(saturated * outputAlpha, outputAlpha);
   }
 
   if (params.mode == 4u) {
