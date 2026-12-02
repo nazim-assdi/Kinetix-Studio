@@ -305,8 +305,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     0,
     Math.min(selectedClip.duration, playheadTime - selectedClip.start)
   );
-  const selectedTextDocument = selectedClip.kind === 'text' && selectedClip.textProps
-    ? selectedClip.textProps.document ?? createTextDocument(selectedClip.textProps)
+  const selectedTextProps = selectedClip.textProps;
+  const selectedTextDocument = selectedClip.kind === 'text' && selectedTextProps
+    ? selectedTextProps.document ?? createTextDocument(selectedTextProps)
     : undefined;
   const currentTransform = evaluateClipTransform(selectedClip, playheadTime, allClips);
   const isVisual =
@@ -1432,7 +1433,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </div>
             )}
 
-            {selectedTextDocument && (
+            {selectedTextProps && selectedTextDocument && (
               <div className="pt-2 border-t border-[#2B303A] space-y-2">
                 <div className="text-[10px] font-semibold text-[#9BA1AD] uppercase tracking-wider">TextDocument · Editable Ranges</div>
                 <div className="grid grid-cols-2 gap-2">
