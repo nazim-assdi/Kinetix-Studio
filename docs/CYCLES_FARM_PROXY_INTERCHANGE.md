@@ -1,84 +1,125 @@
-# Cycles, render farm, proxy/LOD and interchange workflow
+# Cycles master, render farm, proxies, LOD and interchange
 
-This branch adds executable building blocks for distributed Cycles rendering and non-destructive asset preparation. It does **not** turn the existing Kinetix 2D editor timeline into a Cycles renderer. The current in-app Cycles button still exports the 3D Studio scene to an embedded GLB; Kinetix timeline clips, masks, editor effects and transitions are not yet translated into Blender/Cycles nodes.
+This branch adds an end-to-end hybrid Cycles master export for the full Kinetix 2D/2.5D timeline, editor-integrated proxy generation, a 3D Studio LOD command, a distributed Cycles worker/coordinator and a checksummed source-preservation package.
 
-## What is now executable
+The distinction between a native Cycles scene and the hybrid timeline path is important:
 
-### Authenticated LAN Cycles workers
+- 3D Studio to Cycles exports supported 3D objects, materials, lights, cameras and animation to a GLB and renders that scene directly with Cycles.
+- 2D/2.5D timeline to Cycles first renders each frame with the Kinetix Canvas compositor. This evaluates the actual visible/unmuted tracks, clip transforms and keyframes, masks, native transitions and editor-only effects. It sends the resulting RGBA frame sequence to Blender; Blender maps each frame onto an emission surface and renders a scene-linear OpenEXR master through Cycles.
 
-The worker script, integrations/blender/kinetix_render_worker.py, starts a one-job-at-a-time worker. It accepts an embedded GLB, a bounded frame range and render settings; checks the SHA-256 digest; starts the existing Blender Cycles renderer; validates every EXR signature and the manifest; and serves a ZIP of the result. All endpoints require a bearer token of at least 24 characters. The worker binds to 127.0.0.1 by default.
+The second path means the final Cycles master matches the Kinetix timeline frame output, rather than dropping effects/transitions. It does not reconstruct every Kinetix effect as a native Blender compositor node or make those effects editable inside Blender. They are baked into the Canvas frame before the Cycles pass. The audio is mixed from the same timeline range and muxed into the MP4 review copy; the EXR master is the image sequence.
 
-On a Windows worker PC, set a shared random token and start Blender:
+## Full 2D/2.5D timeline Cycles master
+
+Open Export → Frame Renderer → Cycles Hybrid Master · EXR. Choose the delivery aspect, dimensions and FPS. The renderer creates a *_frames folder beside the selected EXR name, containing:
+
+- Timeline-PNG/ — the Canvas-composited source frames sent to Blender
+- frame_000001.exr, … — Cycles-rendered OpenEXR frames
+- Preview-PNG/ — display/review copies of the timeline frames
+- Kinetix-Cycles-Timeline-Manifest.json — frame hashes, render settings, device and exact bridge/compatibility description
+- <name>_Preview.mp4 — H.264/AAC timeline review copy added to Project Bin
+
+The frame transfer is ordered and bounded; the renderer validates the PNG signature, EXR signature, frame range and completed frame count. It tries an exposed Cycles GPU backend (OptiX, CUDA, HIP, oneAPI or Metal) and falls back to CPU if the backend is absent or the render fails. The manifest reports whether Blender exposed a real multi-layer EXR output mode or only single-layer OpenEXR; the app does not label single-layer output as multilayer.
+
+For a standalone Blender test using PNG frames already exported by Kinetix:
+
+~~~powershell
+blender --background --factory-startup --python integrations/blender/kinetix_cycles_timeline_render.py -- --input-dir .\Timeline-PNG --output-dir .\Cycles-Timeline --settings '{"width":1920,"height":1080,"fps":30,"samples":128,"frameCount":300}'
+~~~
+
+This test script expects sequential frame_000001.png files whose pixels already contain the Kinetix Canvas result. It is a Cycles render of the full-timeline composite, not a conversion of the full Kinetix effect graph to Blender nodes.
+
+## Direct 3D Studio Cycles master
+
+Use the Cycles Master EXR action inside 3D Studio for GLB-compatible 3D scene animation. It renders the 3D scene, materials, lights, camera and supported animation directly in Cycles. This is a different route from the Export dialog's full 2D/2.5D timeline route.
+
+## Authenticated LAN Cycles render farm
+
+The worker script integrations/blender/kinetix_render_worker.py starts a one-job-at-a-time worker. It accepts an embedded GLB, frame bounds and render settings; checks the SHA-256 digest; invokes the existing Blender Cycles renderer; validates every EXR and manifest; and serves a ZIP artifact. All endpoints require a bearer token of at least 24 characters. By default it binds only to 127.0.0.1.
+
+On a Windows worker PC:
 
 ~~~powershell
 $env:KINETIX_WORKER_TOKEN = "replace-with-a-random-secret-at-least-24-characters"
 python integrations/blender/kinetix_render_worker.py --blender "C:\Program Files\Blender Foundation\Blender 5.0\blender.exe" --host 0.0.0.0 --port 8765
 ~~~
 
-On the coordinator PC, dispatch a scene across workers on a trusted private LAN:
+On the coordinator PC:
 
 ~~~powershell
 python integrations/blender/kinetix_render_farm.py render --scene .\Kinetix-3D-Scene.glb --output .\Cycles-Farm-Output --worker http://192.168.1.20:8765 --worker http://192.168.1.21:8765 --token $env:KINETIX_WORKER_TOKEN --frame-start 1 --frame-end 240 --chunk-size 8 --width 1920 --height 1080 --samples 512 --fps 24
 ~~~
 
-Workers process disjoint chunks and report Blender/device/denoiser metadata. The coordinator checks chunk manifests, frame bounds, ZIP member paths, PNG/EXR signatures and complete frame coverage before writing Kinetix-Cycles-Farm-Manifest.json. A failed chunk leaves validated output from successful chunks in place. The coordinator currently schedules one active job per worker; a worker needs Blender and the adjacent kinetix_cycles_render.py.
+The coordinator partitions frame ranges deterministically, assigns chunks across workers, validates worker job manifests/ZIP members/frame coverage and writes Kinetix-Cycles-Farm-Manifest.json. Successful chunks remain on disk when another chunk fails. The current worker processes one active job at a time and the farm coordinator is a CLI tool; it is not yet a dockable in-app farm dashboard. Use a VPN or HTTPS reverse proxy beyond a trusted LAN because the worker does not terminate TLS. Keep Blender versions, OCIO configs and render settings aligned across workers for predictable colour output.
 
-Use a VPN or an HTTPS reverse proxy for traffic outside a trusted private LAN; this worker does not terminate TLS. Use the same Blender version, compatible device backends and the same OCIO configuration on all workers when consistent colour output matters. The farm renders the **3D Studio GLB animation**, not the full 2D editor timeline.
+The render farm currently distributes 3D Studio GLB Cycles jobs. The full 2D timeline is rendered by the local Export dialog's Canvas-to-Cycles hybrid route; distributing that route requires remote frame-upload jobs for Canvas PNG sequences and is not claimed to be part of the GLB farm protocol yet.
 
-### Video proxies
+## Editor-integrated video proxies
 
-The bundled-FFmpeg command creates a lower-resolution H.264/AAC MP4 beside the original, preserving the source file:
+In Project Bin, use the proxy icon beside a video asset. Kinetix uses its bundled FFmpeg to create an H.264/AAC 960x540 proxy under the application's Project Renders/Proxies folder. The original source is retained. The generated proxy is linked to the original asset and existing timeline clips switch to the proxy for editing. New clips from that asset also use the linked proxy. Native master export and Cycles export resolve the original source asset before rendering, so a low-resolution proxy is not silently used as the final master.
+
+This is currently an explicit per-asset Generate Proxy action; it is not yet automatic background generation on every import. Proxy invalidation/rebuild is manual when the original is replaced. The proxy path is stored with project asset metadata; relinking a moved source file remains subject to the existing media-relink support.
+
+For CLI automation:
 
 ~~~powershell
 npm run media:proxy -- --input .\footage\clip.mov --width 960 --height 540 --crf 28
 ~~~
 
-Use --output .\proxies\clip-proxy.mp4 to choose a destination and --overwrite to replace an existing proxy. The command is non-destructive. Automatic background proxy creation, relinking and timeline playback switching still need to be wired into the editor UI.
+## 3D Studio GLB LOD generation
 
-### GLB geometry LOD sets
+Use Generate LODs beside the 3D Studio model-import controls. Kinetix exports a self-contained GLB and invokes Blender's Decimate modifier on copied mesh datablocks. The chosen output folder receives:
 
-Run the Blender LOD generator against a binary GLB:
+- LOD0.glb — original GLB copied byte-for-byte
+- LOD1.glb, LOD2.glb, LOD3.glb — simplified mesh exports
+- Kinetix-LOD-Manifest.json — source/output SHA-256 hashes, triangle counts and Blender version
+
+The source scene and original mesh datablocks are not overwritten. The output set is ready for manual downstream selection or packaging. Automatic distance-based runtime switching and automatic per-shot selection are not in the current viewport/timeline; the UI action generates and verifies LOD files rather than silently changing scene geometry.
+
+Standalone usage:
 
 ~~~powershell
 blender --background --python integrations/blender/kinetix_generate_lods.py -- --input .\Kinetix-3D-Scene.glb --output .\Scene-LODs --ratios 0.5,0.25,0.125
 ~~~
 
-LOD0.glb is copied byte-for-byte. The other GLBs use Blender's Decimate modifier on temporary mesh datablocks and include a checksummed manifest with triangle counts. These files are separate LOD assets; distance-based runtime switching and per-shot automatic LOD selection are not yet integrated.
+## Byte-preserving Cinema 4D / OFX interchange
 
-### Byte-preserving source/interchange package
-
-A .kixpack ZIP package stores original source projects and explicitly selected dependency/cache files with per-file SHA-256 hashes:
+Create a .kixpack ZIP package with every source project and external dependency/cache explicitly listed:
 
 ~~~powershell
-python integrations/blender/kinetix_interchange_package.py create --output .\scene.kixpack --asset source-project=.\shot.c4d --asset volume-cache=.\cache\smoke.vdb --asset alembic-cache=.\cache\cloth.abc --asset glb-preview=.\Kinetix-3D-Scene.glb
+python integrations/blender/kinetix_interchange_package.py create --output .\scene.kixpack --asset source-project=.\shot.c4d --asset volume-cache=.\cache\smoke.vdb --asset alembic-cache=.\cache\cloth.abc --asset texture=.\textures\smoke.png --asset glb-preview=.\Kinetix-3D-Scene.glb
 python integrations/blender/kinetix_interchange_package.py verify .\scene.kixpack
 python integrations/blender/kinetix_interchange_package.py extract .\scene.kixpack --output .\scene-restored
 ~~~
 
-This preserves the added files byte-for-byte and detects missing/modified archive members. Every referenced texture, simulation cache, plugin bundle and other external dependency must be explicitly added. It does not convert a proprietary Cinema 4D, OFX or AEX node graph into an equivalent editable Blender/Kinetix graph. It is a safe source-preservation package, not lossless cross-application translation.
+Every listed file is preserved byte-for-byte and checked by SHA-256. Missing/changed archive members and path traversal are rejected. Include dependencies explicitly; a C4D project may reference textures, caches and plugins stored elsewhere.
 
-### Target-PC Cycles GPU and denoiser QA
+Cinema 4D import currently records Standard/Redshift node-space inventories and supported shader identifiers, imports supported geometry/hierarchy/animation/camera/light approximations, and can request a bounded native C4D BakeTexture surface-appearance bake for materials. A baked image is a flattened surface appearance, not an editable reconstruction of the original node network. Arbitrary proprietary Redshift/third-party shader graphs, XPresso networks, vendor plugin parameters and caches cannot be recreated in Blender without a supported exporter/API and an explicitly implemented translator.
 
-Run this on the actual Windows PC with the Blender installation that will be used for production:
+OFX plugins are a different case: a compatible plugin can run through the native OFX host when the vendor's binary/ABI/platform is supported and the user trusts/loads it. That is execution through the plug-in's own implementation, not reverse-engineering or reconstructing its proprietary nodes in Kinetix/Cycles. Unsupported AEX, OFX binaries or proprietary nodes are preserved as source assets in .kixpack; they are not claimed to be made editable cross-application.
+
+## Target-PC GPU, denoiser and visual QA
+
+Run on the actual Windows PC using the same Blender installation that production will use:
 
 ~~~powershell
 blender --background --python integrations/blender/kinetix_cycles_hardware_qa.py -- --output .\Cycles-Hardware-QA --require-gpu
 ~~~
 
-The script runs a real Cycles CPU baseline, probes exposed OPTIX/CUDA/HIP/ONEAPI/METAL devices, renders a small GPU test where available and tests OptiX denoising when Blender exposes it. It writes Kinetix-Cycles-Hardware-QA.json. Without --require-gpu, CPU-only systems still produce a useful report. A successful smoke render confirms that the selected backend can execute; it does **not** prove final-frame visual parity, long-session stability or colour-chart accuracy. Those require inspecting actual project renders on the target monitor/GPU.
+The script renders a real Cycles CPU baseline, probes Blender-exposed OPTIX/CUDA/HIP/ONEAPI/METAL backends, attempts a small GPU render, tests OptiX denoising when exposed, and writes Kinetix-Cycles-Hardware-QA.json. A smoke render proves only that a tiny scene can render on the selected backend. It does not prove full-resolution visual parity, sustained VRAM stability, driver reliability, monitor colour accuracy or pixel-perfect match with the native Canvas renderer; those require reviewing the actual project render on the target PC and comparing reference frames.
 
-CI remains CPU-only because hosted runners do not guarantee a supported desktop GPU. OIDN/OptiX availability is detected from the Blender build at runtime and is never assumed.
+The hosted CI runner is CPU-only. CI can prove that the CPU pipeline and Blender integration work, but cannot certify the GPU installed in a user's desktop. If the Blender build exposes no compatible GPU/denoiser, the manifest reports CPU/no denoiser rather than inventing GPU support.
 
-## Remaining engineering work (not claimed complete)
+## Verified vs. platform-dependent scope
 
-| Area | Current state | Still required for full completion |
+| Area | Implemented path | What must not be over-claimed |
 |---|---|---|
-| Kinetix 2D timeline in Cycles | Existing Canvas/FFmpeg timeline renderer is separate; 3D Studio Cycles GLB route is separate | Export every visible timeline track, nested comp, clip transform, mask/matte, keyframe, blend mode, transition and effect; translate supported operations into Blender compositor/shader nodes; define an explicit bake/fallback path for unsupported effects; frame-accurate audio/video tests |
-| Editor-only effects/transitions | They render in Kinetix's existing timeline renderer, not Cycles | Per-effect Cycles node implementation and pixel-difference regression fixtures for the complete native effect catalogue |
-| Particles and volumes | Sparse Pyro/OpenVDB/MAC/APIC paths exist in Kinetix, but GLB is not a lossless carrier for all solver state | Native USD/Alembic/VDB cache interchange, particle attributes/velocity/IDs, topology/time-sampling, units and colour-space round-trip tests |
-| Cinema 4D / OFX proprietary nodes | Source files/node inventories and selected material bake support exist | Vendor-hosted export APIs, compatible shader/effect translators and a supported host ABI; opaque .c4d/plugin preservation is not node reconstruction |
-| Proxy/LOD UI | Video proxy and GLB LOD generation commands exist | Background generation, asset database links, editor relinking, cache invalidation, playback switching and distance-based runtime LOD selection |
-| Render farm UI | Authenticated worker and command-line coordinator can distribute frame chunks | In-app worker discovery/credential UI, TLS deployment, retries/monitoring, queue persistence, heterogeneous-device policy and cross-machine stress testing |
-| Target hardware | CPU CI and an on-device Cycles QA script are provided | Run the QA script on the user's GPU; inspect full-resolution test charts, denoiser output, VRAM stability and visual parity |
+| Full Kinetix 2D/2.5D to Cycles | Canvas composites every frame; Blender Cycles writes the EXR master; FFmpeg produces audio/video review output | Effects are baked before Cycles, not translated into a complete editable Cycles node graph |
+| Direct 3D Studio to Cycles | GLB 3D scene renders natively in Cycles | Only supported exported GLB geometry/material/light/camera/animation data transfers |
+| Editor video proxy | One-click Project Bin proxy generation, timeline proxy linking, original-source master export | Auto-proxy on every import and automatic proxy rebuild/invalidation remain future work |
+| GLB mesh LOD | UI button generates LOD0–LOD3 in a chosen directory and verifies the hashes | Runtime distance-based LOD switching is not wired into the 3D viewport |
+| Network render farm | Token-authenticated workers, chunk scheduling, EXR/manifest verification, retained artifacts | Current farm CLI distributes GLB Cycles jobs, not Canvas-composited full-timeline frames; no in-app dashboard/TLS termination |
+| Cinema 4D/OFX | Node inventory, bounded C4D native texture bake, compatible OFX execution, original/dependency preservation | No universal proprietary C4D/Redshift/OFX/AEX graph reconstruction or lossless node translation |
+| GPU QA | Real on-machine Cycles backend/denoiser probe and JSON report | User PC GPU, sustained workload and visual parity remain pending until the local report and output are inspected |
 
-Do not mark these remaining items complete until their implementations and tests exist.
+Do not label any hardware-specific or proprietary cross-application check complete until the actual local render/host has been run and its report inspected.
