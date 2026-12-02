@@ -5,6 +5,7 @@ for (const [name, value] of [
   ['disable-gpu-sandbox', undefined],
   ['disable-dev-shm-usage', undefined],
   ['enable-unsafe-webgpu', undefined],
+  ['enable-unsafe-swiftshader', undefined],
   ['enable-features', 'Vulkan,WebGPUDeveloperFeatures'],
   ['use-angle', 'swiftshader'],
 ]) {
