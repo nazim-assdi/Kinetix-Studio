@@ -94,11 +94,7 @@ static OfxStatus defineRgbaClip(OfxImageEffectHandle effect, const char* name) {
   OfxPropertySetHandle properties = nullptr;
   OfxStatus status = gEffectSuite->clipDefine(effect, name, &properties);
   if (status != kOfxStatOK) return status;
-  status = gPropertySuite->propSetString(properties, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
-  if (status != kOfxStatOK) return status;
-  gPropertySuite->propSetString(properties, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthByte);
-  gPropertySuite->propSetString(properties, kOfxImageEffectPropSupportedPixelDepths, 1, kOfxBitDepthHalf);
-  return gPropertySuite->propSetString(properties, kOfxImageEffectPropSupportedPixelDepths, 2, kOfxBitDepthFloat);
+  return gPropertySuite->propSetString(properties, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
 }
 
 static OfxStatus describe(OfxImageEffectHandle effect) {
