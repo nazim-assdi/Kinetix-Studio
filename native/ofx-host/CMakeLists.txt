@@ -6,7 +6,8 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-set(OFX_SUPPORTS_OPENGLRENDER OFF CACHE BOOL "" FORCE)
+set(OFX_SUPPORTS_OPENGLRENDER ON CACHE BOOL "" FORCE)
+find_package(OpenGL REQUIRED)
 set(BUILD_EXAMPLE_PLUGINS OFF CACHE BOOL "" FORCE)
 set(EXPAT_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
 set(EXPAT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -38,9 +39,13 @@ file(GLOB_RECURSE OFX_HEADER_FILES "${OFX_HEADER_DIR}/*.h")
 set(expat_INCLUDE_DIR "${expat_SOURCE_DIR}/expat/lib")
 add_subdirectory("${openfx_SOURCE_DIR}/HostSupport" "${CMAKE_BINARY_DIR}/openfx-hostsupport")
 
+# Compile the pinned OpenFX HostSupport library with its real OpenGL render suite.
+target_compile_definitions(OfxHost PUBLIC OFX_SUPPORTS_OPENGLRENDER)
+
 add_executable(kinetix-ofx-host
   main.cpp
   render/renderFrameContext.cpp
+  render/ofxOpenGLContext.cpp
   render/hostDemoClipInstance.cpp
   render/hostDemoEffectInstance.cpp
   render/hostDemoParamInstance.cpp
@@ -51,7 +56,16 @@ target_include_directories(kinetix-ofx-host PRIVATE
   "${expat_INCLUDE_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}/render"
 )
-target_link_libraries(kinetix-ofx-host PRIVATE OfxHost expat)
+target_compile_definitions(kinetix-ofx-host PRIVATE OFX_SUPPORTS_OPENGLRENDER)
+target_link_libraries(kinetix-ofx-host PRIVATE OfxHost expat OpenGL::GL)
+if(WIN32)
+  target_link_libraries(kinetix-ofx-host PRIVATE opengl32 gdi32 user32)
+elseif(APPLE)
+  target_link_libraries(kinetix-ofx-host PRIVATE "-framework OpenGL")
+else()
+  find_library(EGL_LIBRARY EGL REQUIRED)
+  target_link_libraries(kinetix-ofx-host PRIVATE ${EGL_LIBRARY} ${CMAKE_DL_LIBS})
+endif()
 
 # Official OpenFX Invert example used only for native host integration tests.
 add_library(kinetix-test-invert MODULE test-plugin/invert.cpp)
