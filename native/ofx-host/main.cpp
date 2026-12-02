@@ -510,6 +510,7 @@ std::string handshakeJson() {
 }
 
 std::string scanPlugins(const std::vector<std::string>& directories) {
+  clearPersistentOfxSession();
   KinetixOfxHost host;
   auto* globalCache = OFX::Host::PluginCache::getPluginCache();
   globalCache->setCacheVersion("KinetixOFXHost-0.1");
@@ -648,5 +649,6 @@ int main() {
       sendError(id, "OFX_HOST_UNKNOWN", "An unknown native OpenFX host error occurred.");
     }
   }
+  clearPersistentOfxSession();
   return 0;
 }
