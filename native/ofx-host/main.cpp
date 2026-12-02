@@ -411,32 +411,36 @@ std::string renderPluginFrame(const std::string& requestLine) {
 
     session->imageEffectCache = std::make_unique<OFX::Host::ImageEffect::PluginCache>(*session->host);
     session->imageEffectCache->registerInCache(*globalCache);
+    const auto cleanupUnpublishedSession = [&session]() {
+      session->instance.reset();
+      OFX::Host::PluginCache::clearPluginCache();
+      session->imageEffectCache.reset();
+      session->host.reset();
+    };
     globalCache->scanPluginFiles();
     OFX::Host::ImageEffect::ImageEffectPlugin* plugin =
       session->imageEffectCache->getPluginById(pluginIdentifier);
     if (!plugin) {
-      destroyPersistentOfxSession();
+      cleanupUnpublishedSession();
       throw std::runtime_error("The requested OpenFX plug-in was not found in the selected directories.");
     }
     if (!plugin->getContext(ofxContext)) {
-      destroyPersistentOfxSession();
+      cleanupUnpublishedSession();
       throw std::runtime_error("This OFX plug-in does not expose the requested " + contextName + " context.");
     }
 
     session->instance.reset(plugin->createInstance(ofxContext, nullptr));
     if (!session->instance) {
-      destroyPersistentOfxSession();
+      cleanupUnpublishedSession();
       throw std::runtime_error("The OpenFX plug-in instance could not be created for the requested context.");
     }
     const OfxStatus createStatus = session->instance->createInstanceAction();
     if (createStatus != kOfxStatOK && createStatus != kOfxStatReplyDefault) {
-      session->instance.reset();
-      OFX::Host::PluginCache::clearPluginCache();
+      cleanupUnpublishedSession();
       throw std::runtime_error("The OpenFX create-instance action failed with status " + std::to_string(createStatus) + ".");
     }
     if (!session->instance->getClipPreferences()) {
-      session->instance.reset();
-      OFX::Host::PluginCache::clearPluginCache();
+      cleanupUnpublishedSession();
       throw std::runtime_error("The OpenFX plug-in rejected the host's RGBA8 clip preferences.");
     }
     gPersistentOfxSession = std::move(session);
