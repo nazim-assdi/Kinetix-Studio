@@ -34,7 +34,7 @@ test('generates an MP4 video proxy and refuses to replace its source', async (t)
     '-c:a', 'aac', input,
   ]);
   const before = await readFile(input);
-  const result = await generateMediaProxy({ inputPath: input, outputPath: output, width: 96, height: 54, crf: 30 });
+  const result = await generateMediaProxy({ inputPath: input, outputPath: output, width: 96, height: 64, crf: 30 });
   assert.equal(result.outputPath, output);
   assert.ok((await stat(output)).size > 1024);
   assert.equal((await readFile(output)).subarray(4, 8).toString('ascii'), 'ftyp');
