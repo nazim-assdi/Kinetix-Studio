@@ -19,6 +19,7 @@ struct RenderFrameContext {
   double pixelAspect = 1.0;
   double renderTimeSeconds = 0.0;
   std::string context = "filter";
+  std::string pixelFormat = "RGBA8";
   std::vector<std::uint8_t> inputRgbaTopDown; // legacy Filter input
   std::map<std::string, std::vector<TimedInputFrame>> clipInputs;
   std::map<std::string, double> numericParameters;
