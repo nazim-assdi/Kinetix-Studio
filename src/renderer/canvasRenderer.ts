@@ -47,6 +47,8 @@ import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 import type { MatteFrame } from '../engine/personSegmentation';
 import { getPersonMatteFrame } from '../engine/personMatteStore';
 import { evaluateVectorMaskGraph } from '../engine/vectorMasks';
+import { createExpressionSampleRuntime, enterExpressionSample } from '../engine/expressionSampleRuntime';
+import type { ExpressionSampleRuntime } from '../engine/expressionSampleRuntime';
 
 export interface ExpressionTextCacheEntry {
   status: 'pending' | 'resolved';
@@ -76,33 +78,6 @@ export type NativeOfxRenderResult = {
 
 export type NativeOfxRenderer = (request: NativeOfxRenderRequest) => Promise<NativeOfxRenderResult>;
 
-export interface ExpressionSampleRuntime {
-  active: Set<string>;
-  depth: number;
-  totalRequests: number;
-  maxDepth: number;
-  maxRequests: number;
-}
-
-export function createExpressionSampleRuntime(maxDepth = 32, maxRequests = 512): ExpressionSampleRuntime {
-  return { active: new Set(), depth: 0, totalRequests: 0, maxDepth, maxRequests };
-}
-
-export function enterExpressionSample(runtime: ExpressionSampleRuntime, key: string): (() => void) | null {
-  if (runtime.active.has(key) || runtime.depth >= runtime.maxDepth || runtime.totalRequests >= runtime.maxRequests) {
-    return null;
-  }
-  runtime.active.add(key);
-  runtime.depth += 1;
-  runtime.totalRequests += 1;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    runtime.active.delete(key);
-    runtime.depth = Math.max(0, runtime.depth - 1);
-  };
-}
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
