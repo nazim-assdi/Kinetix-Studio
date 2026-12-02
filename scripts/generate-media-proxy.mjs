@@ -92,7 +92,8 @@ async function main(argv) {
     process.stdout.write('Usage: npm run media:proxy -- --input source.mp4 [--output proxy.mp4] [--width 960] [--height 540] [--crf 28] [--overwrite]\n');
     return;
   }
-  const inputPath = take('--input', args.shift());
+  const positionalInput = args[0] && !args[0].startsWith('--') ? args.shift() : undefined;
+  const inputPath = take('--input', positionalInput);
   const outputPath = take('--output', undefined);
   const width = Number(take('--width', '960'));
   const height = Number(take('--height', '540'));
