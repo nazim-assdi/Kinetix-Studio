@@ -24,7 +24,7 @@ struct RenderFrameContext {
   std::map<std::string, double> numericParameters;
   std::map<std::string, bool> booleanParameters;
 
-  const TimedInputFrame* findInputFrame(const std::string& clipName, double timeSeconds) const;
+  bool sampleInputFrame(const std::string& clipName, double timeSeconds, TimedInputFrame& output) const;
   bool hasConnectedInput(const std::string& clipName) const;
 };
 extern RenderFrameContext gRenderFrameContext;
