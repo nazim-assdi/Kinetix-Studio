@@ -142,6 +142,7 @@ static OfxStatus render(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs
   OfxTime time = 0.0;
   OfxRectI window{};
   gPropertySuite->propGetDouble(inArgs, kOfxPropTime, 0, &time);
+  std::fprintf(stderr, "[OFX fixture] RenderTime=%0.6f\\n", time);
   gPropertySuite->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &window.x1);
 
   OfxParamSetHandle paramSet = nullptr;
