@@ -2803,7 +2803,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   ctx.imageSmoothingQuality = 'high';
 
   const { width, height } = composition;
-  const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition);
+  const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition, tracks);
   const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
   const overflow = Math.max(0, Math.min(640, Math.round(previewOverflow)));
   const stageWidth = width + overflow * 2;
