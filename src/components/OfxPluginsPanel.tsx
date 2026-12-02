@@ -289,7 +289,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
       label: plugin.label || plugin.identifier,
       duration: Math.max(2 / 120, Math.min(4, timelineTransitionDuration)),
       parameters,
-      pixelFormat: getRenderPixelFormat(plugin),
+      pixelFormat: getRenderPixelFormat(plugin, 'transition'),
     });
     setWarning('OpenFX transition attached to the selected edit point. Adjust its duration in the Timeline transition controls.');
   };
