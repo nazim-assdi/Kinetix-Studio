@@ -44,7 +44,12 @@ namespace MyHost {
   OfxStatus MyIntegerInstance::get(int& value)
   {
     const auto found = gRenderFrameContext.parameterValues.find(_name);
-    value = static_cast<int>(std::lround(found == gRenderFrameContext.parameterValues.end() ? 0.0 : found->second));
+    double fallback = 0.0;
+    if (found == gRenderFrameContext.parameterValues.end()) {
+      try { fallback = _descriptor.getProperties().getIntProperty(kOfxParamPropDefault, 0); }
+      catch (...) { fallback = 0.0; }
+    }
+    value = static_cast<int>(std::lround(found == gRenderFrameContext.parameterValues.end() ? fallback : found->second));
     return kOfxStatOK;
   }
 
@@ -76,7 +81,11 @@ namespace MyHost {
   OfxStatus MyDoubleInstance::get(double& d)
   {
     const auto found = gRenderFrameContext.parameterValues.find(_name);
-    d = found == gRenderFrameContext.parameterValues.end() ? 2.0 : found->second;
+    if (found != gRenderFrameContext.parameterValues.end()) d = found->second;
+    else {
+      try { d = _descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 0); }
+      catch (...) { d = 0.0; }
+    }
     return kOfxStatOK;
   }
 
@@ -119,7 +128,12 @@ namespace MyHost {
   OfxStatus MyBooleanInstance::get(bool& b)
   {
     const auto found = gRenderFrameContext.parameterValues.find(_name);
-    b = found == gRenderFrameContext.parameterValues.end() ? true : found->second != 0.0;
+    double fallback = 0.0;
+    if (found == gRenderFrameContext.parameterValues.end()) {
+      try { fallback = _descriptor.getProperties().getIntProperty(kOfxParamPropDefault, 0); }
+      catch (...) { fallback = 0.0; }
+    }
+    b = (found == gRenderFrameContext.parameterValues.end() ? fallback : found->second) != 0.0;
     return kOfxStatOK;
   }
 
@@ -151,7 +165,12 @@ namespace MyHost {
   OfxStatus MyChoiceInstance::get(int& value)
   {
     const auto found = gRenderFrameContext.parameterValues.find(_name);
-    value = static_cast<int>(std::lround(found == gRenderFrameContext.parameterValues.end() ? 0.0 : found->second));
+    double fallback = 0.0;
+    if (found == gRenderFrameContext.parameterValues.end()) {
+      try { fallback = _descriptor.getProperties().getIntProperty(kOfxParamPropDefault, 0); }
+      catch (...) { fallback = 0.0; }
+    }
+    value = static_cast<int>(std::lround(found == gRenderFrameContext.parameterValues.end() ? fallback : found->second));
     return kOfxStatOK;
   }
 
