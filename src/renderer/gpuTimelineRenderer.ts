@@ -107,6 +107,23 @@ function addRasterSource(
 }
 
 
+function scaleCanvasSource(
+  source: HTMLCanvasElement,
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  if (source.width === width && source.height === height) return source;
+  const scaled = document.createElement('canvas');
+  scaled.width = width;
+  scaled.height = height;
+  const context = scaled.getContext('2d');
+  if (!context) throw new Error('Could not resize the native OpenFX transition layer for GPU composition.');
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(source, 0, 0, width, height);
+  return scaled;
+}
+
 function renderIsolatedClip(
   clip: TimelineClip,
   composition: CompositionSettings,
@@ -352,9 +369,10 @@ async function buildTimelinePassPlan(options: {
           if (!cached || cached.frameIndex !== expectedFrame) {
             throw new GpuTimelineUnsupportedError('The native OpenFX transition frame is not ready for this GPU render.');
           }
+          const scaledOfxCanvas = scaleCanvasSource(cached.canvas, backing.width, backing.height);
           transitionLayer = addRasterSource(
-            nodes, sources, 'ofx-transition-' + pair.id, cached.canvas,
-            cached.canvas.width, cached.canvas.height
+            nodes, sources, 'ofx-transition-' + pair.id, scaledOfxCanvas,
+            backing.width, backing.height
           );
         } else {
           const outgoing = addClipLayer(pair.outgoing, 'transition-from-' + pair.id);
