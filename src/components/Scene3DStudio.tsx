@@ -818,37 +818,6 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setStatus('Exported Kinetix Runtime QA JSON and current 3D viewport screenshot');
   };
 
-  const runCinema4DRuntimeQa = async () => {
-    const runner = window.kinetixDesktop?.testCinema4DRuntime;
-    if (!runner) {
-      setError('Cinema 4D runtime QA is available in the Kinetix desktop build.');
-      return;
-    }
-    if (cinema4DQaBusy) return;
-    setCinema4DQaBusy(true);
-    setError('');
-    setStatus('Launching installed Cinema 4D c4dpy runtime QA…');
-    try {
-      const report = await runner();
-      if (!report) {
-        setStatus('Cinema 4D runtime QA cancelled');
-        return;
-      }
-      setStatus(
-        'Cinema 4D QA passed · host ' + report.hostVersion +
-        ' · ' + report.pluginCount + ' plug-ins discovered in c4dpy · ' +
-        report.testPolygonCount + ' test cube polygons evaluated'
-      );
-      setError('');
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'Cinema 4D runtime QA failed.';
-      setError(message);
-      setStatus('Cinema 4D runtime QA failed');
-    } finally {
-      setCinema4DQaBusy(false);
-    }
-  };
-
   const updatePyroOption = (key: keyof VolumeGpuOptions, value: number) => {
     const next = { ...pyroOptionsRef.current, [key]: value };
     pyroOptionsRef.current = next;
