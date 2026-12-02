@@ -631,8 +631,13 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       weight *= Number(ampMult);
     }
     let noise = total / Math.max(0.0001, totalWeight);
-    // Avoid a perfectly zero seeded sample at a frame boundary while remaining deterministic.
-    if (Math.abs(noise) < 0.00001) noise = (hash1D(Number(seed) + Math.floor(state.currentTime * f * 17) + 1) < 0.5 ? -1 : 1) * 0.1;
+    // Avoid zero/invalid samples at key frame or noise lattice boundaries.
+    if (!Number.isFinite(noise)) noise = 0;
+    if (Math.abs(noise) < 0.01) {
+      const phase = (state.currentTime + 0.12345) * f + Number(seed) * 0.0013 + (ctx.seedOffset ?? 0) * 0.017;
+      const fallback = Math.sin(phase * 1.61803398875 + 0.731);
+      noise = Math.abs(fallback) < 0.01 ? 0.1732050807 : Math.sign(fallback) * 0.1;
+    }
     return typeof ctx.value === 'number' ? ctx.value + noise * Number(amplitude) : noise * Number(amplitude);
   };
   const lerp = (t: number, tMin: number, tMax: number, v1: RuntimeValue, v2: RuntimeValue, easing = 'linear') => {
