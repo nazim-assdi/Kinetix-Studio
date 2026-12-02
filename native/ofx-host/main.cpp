@@ -126,7 +126,7 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 0);
-    _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 0);
+    _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentAlpha, 1);
     // The discovery helper advertises byte RGBA/alpha only until the full
@@ -491,6 +491,17 @@ std::string renderPluginFrame(const std::string& requestLine) {
   MyHost::gRenderFrameContext.pixelAspect = pixelAspect;
   MyHost::gRenderFrameContext.inputRgbaTopDown = std::move(inputBytes);
   MyHost::gRenderFrameContext.parameterValues = readNumericParameters(requestLine);
+  MyHost::gRenderFrameContext.context = context;
+  MyHost::gRenderFrameContext.currentTime = timeSeconds;
+  MyHost::gRenderFrameContext.inputFrames = readInputFrames(
+    requestLine,
+    MyHost::gRenderFrameContext.inputRgbaTopDown,
+    width,
+    height,
+    pixelAspect,
+    timeSeconds,
+    !generator
+  );
 
   const auto directories = readDirectories(requestLine);
   auto& session = ensurePersistentOfxSession(
