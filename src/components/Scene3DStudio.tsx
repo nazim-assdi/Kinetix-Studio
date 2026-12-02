@@ -524,6 +524,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Ready');
   const [cyclesBusy, setCyclesBusy] = useState(false);
+  const [cyclesResolution, setCyclesResolution] = useState<'1080p' | '1440p' | '2160p'>('1080p');
+  const [cyclesSamples, setCyclesSamples] = useState<512 | 1024>(512);
+  const [cyclesFps, setCyclesFps] = useState<24 | 30 | 60>(24);
   const [cyclesProgress, setCyclesProgress] = useState<{
     renderId?: string; stage: string; percent?: number; frame?: number;
     totalFrames?: number; completedFrames?: number; outputDirectory?: string;
@@ -1757,7 +1760,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
       const exporter = new GLTFExporter();
       const animations = buildAnimationClips(scene);
       const durationSeconds = animations.reduce((duration, animation) => Math.max(duration, animation.duration), 0);
-      const renderFps = 24;
+      const renderFps = cyclesFps;
+      const renderWidth = cyclesResolution === '2160p' ? 3840 : cyclesResolution === '1440p' ? 2560 : 1920;
+      const renderHeight = cyclesResolution === '2160p' ? 2160 : cyclesResolution === '1440p' ? 1440 : 1080;
       const inferredEndFrame = durationSeconds > 0
         ? Math.max(1, Math.ceil(durationSeconds * renderFps) + 1)
         : 1;
@@ -1773,11 +1778,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
         );
       });
 
-      setStatus('Rendering animation with Blender Cycles · 1920×1080 · 512 adaptive samples · multilayer EXR...');
+      setStatus('Rendering animation with Blender Cycles · ' + renderWidth + '×' + renderHeight + ' · ' + cyclesSamples + ' adaptive samples · ' + renderFps + ' FPS · multilayer EXR...');
       const result = await desktop.renderCyclesScene(glb, {
-        width: 1920,
-        height: 1080,
-        samples: 512,
+        width: renderWidth,
+        height: renderHeight,
+        samples: cyclesSamples,
         fps: renderFps,
         frameStart: 1,
         frameEnd: inferredEndFrame,
@@ -1824,7 +1829,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
       helperVisibility.forEach(({ object, visible }) => { object.visible = visible; });
       setCyclesBusy(false);
     }
-  }, [cyclesBusy]);
+  }, [cyclesBusy, cyclesFps, cyclesResolution, cyclesSamples]);
 
   const stopPhysics = useCallback(() => {
     if (physicsFrameRef.current !== null) cancelAnimationFrame(physicsFrameRef.current);
@@ -3036,6 +3041,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, o
           </>}
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">EXR <select aria-label="Cycles render resolution" value={cyclesResolution} disabled={cyclesBusy} onChange={(event) => setCyclesResolution(event.target.value as '1080p' | '1440p' | '2160p')} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value="1080p">1080p</option><option value="1440p">1440p</option><option value="2160p">4K</option></select></label>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">Samples <select aria-label="Cycles render samples" value={cyclesSamples} disabled={cyclesBusy} onChange={(event) => setCyclesSamples(Number(event.target.value) as 512 | 1024)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={512}>512</option><option value={1024}>1024</option></select></label>
+          <label className="flex items-center gap-1 text-[9px] text-[#B8CEAE]">FPS <select aria-label="Cycles render frame rate" value={cyclesFps} disabled={cyclesBusy} onChange={(event) => setCyclesFps(Number(event.target.value) as 24 | 30 | 60)} className="rounded border border-[#496848] bg-[#142218] px-1.5 py-1 text-[10px] text-[#E3F2D8]"><option value={24}>24</option><option value={30}>30</option><option value={60}>60</option></select></label>
           <button type="button" onClick={() => { if (cyclesBusy && cyclesProgress?.renderId) { void window.kinetixDesktop?.cancelCyclesRender(cyclesProgress.renderId); setStatus("Cancelling Cycles render…"); } else if (!cyclesBusy) { void renderSceneWithCycles(); } }} title="Render an animated 16-bit multilayer EXR sequence with Blender Cycles; click again to cancel" className="flex items-center gap-1.5 rounded border border-[#6F8D56] bg-[#253A25] px-2.5 py-1.5 text-[11px] font-semibold text-[#E3F2D8] hover:bg-[#314B30]"><Sun className="h-3.5 w-3.5" />{cyclesBusy ? "Cancel Cycles · " + (cyclesProgress?.percent ?? 0) + "%" : "Cycles Master EXR"}</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
