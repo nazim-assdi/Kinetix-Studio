@@ -266,7 +266,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (gpuExecutor) {
         setFrameLabel('WebGPU export active · RGBA16F composition');
       } else {
-        gpuFallbackReason = 'WebGPU device unavailable';
+        gpuFallbackReason = gpuFallbackReason || 'WebGPU device unavailable';
         setFrameLabel('CPU compatibility renderer · ' + gpuFallbackReason);
       }
 
@@ -334,7 +334,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (frameIndex % 2 === 0 || frameIndex === totalFrames - 1) {
           const percent = 12 + Math.round(((frameIndex + 1) / totalFrames) * 87);
           setProgress(Math.min(99, percent));
-          setFrameLabel(`Encoding frame ${frameIndex + 1}/${totalFrames} · H.264/AAC`);
+          setFrameLabel(`${gpuExecutor ? 'GPU' : 'CPU fallback'} · encoding frame ${frameIndex + 1}/${totalFrames} · H.264/AAC`);
         }
         // Yield periodically so progress and cancel controls stay responsive without
         // throttling every offline frame to the monitor refresh rate.
