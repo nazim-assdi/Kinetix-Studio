@@ -2508,6 +2508,60 @@ test('AE expression property API exposes thisComp layers and thisLayer transform
   assert.equal(result, 56);
 });
 
+test('expression layer proxies read renderer-sampled animated transforms and effect values', () => {
+  const target = makeClip({ id: 'expression-host-target', name: 'Target' });
+  const source = makeClip({
+    id: 'expression-host-source',
+    name: 'Animated Source',
+    effects: [{
+      id: 'fx-host-sample', type: 'blur', name: 'Glow', enabled: true,
+      params: { radius: 4 },
+      keyframes: { radius: [
+        { id: 'fx-host-a', time: 0, value: 0, easing: 'linear' },
+        { id: 'fx-host-b', time: 2, value: 40, easing: 'linear' },
+      ] },
+    } as any],
+  });
+  const result = evaluateExpression(
+    'var source = thisComp.layer("Animated Source"); return source.transform.position[0] + source.effect("Glow")("radius").value + source.effect("Glow")("radius").valueAtTime(0.5);',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0,
+      clip: target, allClips: [target, source],
+      host: {
+        sampleLayerProperty: (clipId, property, sampleTime) =>
+          clipId === source.id && property === 'x' ? 28 + sampleTime : undefined,
+        sampleEffectProperty: (clipId, effectId, parameter, sampleTime) =>
+          clipId === source.id && effectId === 'fx-host-sample' && parameter === 'radius'
+            ? sampleTime * 20
+            : undefined,
+      },
+    }
+  );
+  assert.equal(result, 59);
+});
+
+test('Pick Whip expressions inherit layer, spatial and composition runtime APIs', () => {
+  const driver = makeClip({
+    id: 'pickwhip-driver', name: 'Driver',
+    transform: { x: 7, y: 3, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  const follower = makeClip({
+    id: 'pickwhip-follower',
+    propertyLinks: {
+      x: {
+        sourceClipId: driver.id,
+        sourceProperty: 'x',
+        expression: 'source + thisComp.layer("Driver").transform.position[0] + thisLayer.toComp([0, 0, 0])[0]',
+        enabled: true,
+      },
+    } as any,
+  });
+  const transform = evaluateClipTransform(follower, 1, [follower, driver], new Set(), undefined, {
+    toComp: (_clipId, _point) => [100, 0, 0],
+  });
+  assert.equal(transform.x, 114);
+});
+
 test('AE-style spatial helpers round-trip a 3D point and unsafe object escape hatches are blocked', () => {
   const result = evaluateExpression(
     'var p = thisLayer.toWorld([10, 20, 30]); var q = thisLayer.fromWorld(p); return q[0] + q[1] + q[2];',
