@@ -699,6 +699,22 @@ def main():
     with open(input_path, "rb") as source:
         for chunk in iter(lambda: source.read(4 * 1024 * 1024), b""):
             digest.update(chunk)
+    ocio_config_sha256 = None
+    ocio_config_path = os.environ.get("OCIO", "").strip()
+    if ocio_config_path and os.path.isfile(ocio_config_path):
+        ocio_digest = hashlib.sha256()
+        with open(ocio_config_path, "rb") as ocio_file:
+            for chunk in iter(lambda: ocio_file.read(1024 * 1024), b""):
+                ocio_digest.update(chunk)
+        ocio_config_sha256 = ocio_digest.hexdigest()
+
+    try:
+        view_exposure = float(scene.view_settings.exposure)
+        view_gamma = float(scene.view_settings.gamma)
+        view_look = str(scene.view_settings.look)
+    except Exception:
+        view_exposure, view_gamma, view_look = 0.0, 1.0, "default"
+
     job_payload = {
         "sourceSha256": digest.hexdigest(),
         "resolution": [width, height],
@@ -710,6 +726,13 @@ def main():
         "adaptiveThreshold": 0.005,
         "denoiser": denoiser_name,
         "denoisingEnabled": denoiser_enabled,
+        "exrFormat": output_format,
+        "deviceBackend": selected_device,
+        "deviceName": device_name,
+        "colourConfigSha256": ocio_config_sha256,
+        "viewExposure": view_exposure,
+        "viewGamma": view_gamma,
+        "viewLook": view_look,
         "passes": active_passes,
         "lightGroups": light_group_report,
         "objectIdCount": object_id_count,
