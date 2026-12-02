@@ -1990,6 +1990,8 @@ ipcMain.handle('kinetix:generate-media-proxy', async (_event, request: {
 ipcMain.handle('kinetix:generate-glb-lods', async (_event, request: {
   glb: ArrayBuffer | Uint8Array;
   ratios?: number[];
+  automatic?: boolean;
+  assetName?: string;
 }) => {
   if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
   const glbBytes = request?.glb instanceof ArrayBuffer
@@ -2019,19 +2021,28 @@ ipcMain.handle('kinetix:generate-glb-lods', async (_event, request: {
     blenderPath = selected.filePaths[0];
     await execFileAsync(blenderPath, ['--version'], { timeout: 10_000, windowsHide: true, maxBuffer: 512 * 1024 });
   }
-  const folder = await dialog.showOpenDialog(mainWindow, {
-    title: 'Choose a folder for the GLB LOD set',
-    properties: ['openDirectory', 'createDirectory'],
-  });
-  if (folder.canceled || !folder.filePaths[0]) return null;
+  const id = randomUUID();
+  let outputRoot: string;
+  if (request.automatic === true) {
+    outputRoot = path.join(app.getPath('videos'), 'Kinetix 3D LODs');
+    await mkdir(outputRoot, { recursive: true });
+  } else {
+    const folder = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a folder for the GLB LOD set',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (folder.canceled || !folder.filePaths[0]) return null;
+    outputRoot = folder.filePaths[0];
+  }
   const scriptPath = app.isPackaged
     ? path.join(process.resourcesPath, 'blender', 'kinetix_generate_lods.py')
     : path.join(app.getAppPath(), 'integrations', 'blender', 'kinetix_generate_lods.py');
   await access(scriptPath);
-  const id = randomUUID();
   const tempRoot = path.join(app.getPath('temp'), 'Kinetix-LOD-' + id);
   const inputPath = path.join(tempRoot, 'Kinetix-Scene.glb');
-  const outputDirectory = path.join(folder.filePaths[0], 'Kinetix-LOD-' + new Date().toISOString().replace(/[:.]/g, '-'));
+  const label = safeProjectFolder(String(request.assetName || 'Imported-Model'));
+  const suffix = new Date().toISOString().replace(/[:.]/g, '-') + '-' + id.slice(0, 8);
+  const outputDirectory = path.join(outputRoot, 'Kinetix-LOD-' + label + '-' + suffix);
   await mkdir(tempRoot, { recursive: true });
   await mkdir(outputDirectory, { recursive: true });
   try {
