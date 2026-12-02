@@ -1,14 +1,21 @@
 #include <algorithm>
 #include <cstring>
-#include "ofxImageEffect.h"
-#include "ofxGPURender.h"
-#include "ofxPixels.h"
 
-#if defined(__APPLE__)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <GL/gl.h>
+#elif defined(__APPLE__)
 #include <OpenGL/gl.h>
 #else
 #include <GL/gl.h>
 #endif
+
+#include "ofxImageEffect.h"
+#include "ofxGPURender.h"
+#include "ofxPixels.h"
 
 static OfxHost* gHost = nullptr;
 static OfxImageEffectSuiteV1* gEffectSuite = nullptr;
