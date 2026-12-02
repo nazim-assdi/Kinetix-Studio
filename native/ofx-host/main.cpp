@@ -762,6 +762,13 @@ std::string renderPluginFrame(const std::string& requestLine) {
   const auto progress = MyHost::gRenderFrameContext.numericParameters.find(kOfxImageEffectTransitionParamName);
   if (progress == MyHost::gRenderFrameContext.numericParameters.end()) result << "null";
   else result << progress->second;
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  result << ",\"gpuRendered\":" << (gpuOutputReady ? "true" : "false");
+  auto* activeGl = getOfxOpenGLContext();
+  result << ",\"gpuRenderer\":\"" << jsonEscape(activeGl ? activeGl->renderer() : "") << "\"";
+#else
+  result << ",\"gpuRendered\":false,\"gpuRenderer\":\"\"";
+#endif
   result << "}";
   return result.str();
 }
