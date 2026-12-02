@@ -442,8 +442,13 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
            << ",\"minor\":" << plugin->getVersionMinor()
            << ",\"patch\":0},\"api\":\"OfxImageEffectPluginAPI\",\"apiVersion\":1,"
            << "\"parameters\":[";
+    // Parameters declared by OFX image effects are commonly context-specific.
+    // The Canvas timeline invokes Filter context only, so inspect that descriptor
+    // rather than the context-independent base descriptor.
+    auto* filterDescriptor = plugin->getContext(kOfxImageEffectContextFilter);
+    const auto& parameterDescriptor = filterDescriptor ? *filterDescriptor : descriptor;
     bool firstParameter = true;
-    for (auto* parameter : descriptor.getParamList()) {
+    for (auto* parameter : parameterDescriptor.getParamList()) {
       if (!parameter) continue;
       const std::string parameterType = parameter->getType();
       const bool isDouble = parameterType == kOfxParamTypeDouble;
