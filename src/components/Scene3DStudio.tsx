@@ -2391,6 +2391,32 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
 
       scene.add(root);
       root.updateMatrixWorld(true);
+      const bakedMaterialAssignments = imported.meshes.filter((mesh) => Boolean(mesh.material?.bakedColorMapId)).length;
+      const nodeBasedMaterialCount = imported.meshes.filter((mesh) => mesh.material?.nodeBased).length;
+      const nodeGraphNodeCount = imported.meshes.reduce((sum, mesh) =>
+        sum + (mesh.material?.nodeGraphInventory ?? []).reduce((graphSum, graph) => graphSum + graph.nodeCount, 0), 0);
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: new Date().toISOString(),
+        cinema4dProjectImport: {
+          status: 'passed',
+          sourceFile: imported.sourceFile,
+          documentName: imported.documentName,
+          hostVersion: imported.hostVersion,
+          meshCount: imported.meshes.length,
+          hierarchyNodeCount: imported.sceneObjects.length,
+          vertexCount: imported.vertexCount,
+          animatedObjectCount: imported.animationTracks.length,
+          loadedPluginCount: imported.loadedPlugins.length,
+          materialBakeAssets: imported.materialBakes?.length ?? 0,
+          bakedMaterialAssignments,
+          nodeBasedMaterialCount,
+          nodeGraphNodeCount,
+          fieldBakeCount: imported.fieldBakes.length,
+          warnings: imported.warnings.slice(0, 80),
+          renderSettings: imported.renderSettings,
+        },
+      };
       selectObject(root);
       setFieldTarget('mesh');
       setShowFieldStack(true);
@@ -2404,7 +2430,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         imported.sceneObjects.length.toLocaleString() + ' hierarchy nodes · ' +
         imported.animationTracks.length.toLocaleString() + ' animated objects · ' +
         imported.loadedPlugins.length.toLocaleString() + ' host plug-ins · ' +
-        imported.fieldBakes.length.toLocaleString() + ' FieldLists' + renderNote +
+        imported.fieldBakes.length.toLocaleString() + ' FieldLists · ' +
+        (imported.materialBakes?.length ?? 0).toLocaleString() + ' baked material assets · ' +
+        bakedMaterialAssignments.toLocaleString() + ' mesh bake assignments' + renderNote +
         ' · ' + maskedVertices.toLocaleString() + ' masked vertices'
       );
     } catch (cause) {
