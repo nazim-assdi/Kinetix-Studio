@@ -192,16 +192,19 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gpuExecutorRef = useRef<WebGpuRenderExecutor | null>(null);
+  const gpuInitializationStateRef = useRef<'idle' | 'pending' | 'ready' | 'unavailable'>('idle');
   const gpuRenderTokenRef = useRef(0);
   const ofxTransitionRenderTokenRef = useRef(0);
   const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
 
   useEffect(() => {
     if (angle !== 'active' || !gpuPreviewEnabled) {
+      gpuInitializationStateRef.current = 'idle';
       gpuExecutorRef.current?.destroy();
       gpuExecutorRef.current = null;
       return;
     }
+    gpuInitializationStateRef.current = 'pending';
     let cancelled = false;
     onGpuPreviewStatus('Requesting WebGPU device…');
     void createWebGpuRenderExecutor()
@@ -211,6 +214,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
           return;
         }
         gpuExecutorRef.current = executor;
+        gpuInitializationStateRef.current = executor ? 'ready' : 'unavailable';
         onGpuPreviewStatus(executor
           ? 'WebGPU ready · multi-layer timeline compositor'
           : 'WebGPU unavailable · Canvas2D compatibility renderer');
@@ -219,6 +223,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       .catch((error) => {
         if (!cancelled) {
           gpuExecutorRef.current = null;
+          gpuInitializationStateRef.current = 'unavailable';
           onGpuPreviewStatus('WebGPU unavailable · Canvas2D fallback · ' + (error instanceof Error ? error.message : String(error)));
           onMediaLoaded();
         }
@@ -300,7 +305,9 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
 
       const executor = gpuExecutorRef.current;
       if (!executor) {
-        onGpuPreviewStatus('Preparing WebGPU device · Canvas2D fallback');
+        onGpuPreviewStatus(gpuInitializationStateRef.current === 'unavailable'
+          ? 'WebGPU unavailable · Canvas2D compatibility renderer'
+          : 'Preparing WebGPU device · Canvas2D fallback');
         renderCanvas2D();
         return;
       }
