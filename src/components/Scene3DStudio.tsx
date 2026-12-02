@@ -1744,11 +1744,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         );
       });
 
-      setStatus('Rendering with Blender Cycles · 1920×1080 · 256 adaptive samples · OpenImageDenoise...');
+      setStatus('Rendering with Blender Cycles · 1920×1080 · 512 adaptive samples · OpenImageDenoise...');
       const result = await desktop.renderCyclesScene(glb, {
         width: 1920,
         height: 1080,
-        samples: 256,
+        samples: 512,
       });
       if (!result) {
         setStatus('Cycles render cancelled.');
