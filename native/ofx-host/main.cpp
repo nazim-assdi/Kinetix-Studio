@@ -16,6 +16,7 @@
 #include <vector>
 #include <algorithm>
 #include <limits>
+#include <set>
 
 #include "ofxCore.h"
 #include "ofxImageEffect.h"
@@ -132,6 +133,8 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentAlpha, 1);
     // Only byte-depth RGBA/alpha frames are currently implemented and advertised.
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 0);
+    _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthHalf, 1);
+    _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat, 2);
     _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextTransition, 1);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipDepths, 0);
@@ -196,6 +199,7 @@ struct PersistentOfxSession {
   int height = 0;
   double fps = 0.0;
   double pixelAspect = 1.0;
+  std::string pixelFormat = "RGBA8";
 };
 
 std::unique_ptr<PersistentOfxSession> gPersistentOfxSession;
@@ -350,6 +354,11 @@ std::string renderPluginFrame(const std::string& requestLine) {
   const std::string outputPath = readStringField(requestLine, "outputPath");
   const std::string requestedContext = readStringField(requestLine, "context");
   const std::string contextName = requestedContext.empty() ? "filter" : requestedContext;
+  const std::string requestedPixelFormat = readStringField(requestLine, "pixelFormat");
+  const std::string pixelFormat = requestedPixelFormat.empty() ? "RGBA8" : requestedPixelFormat;
+  const std::string ofxBitDepth = pixelFormat == "RGBA16F" ? kOfxBitDepthHalf
+    : pixelFormat == "RGBA32F" ? kOfxBitDepthFloat
+    : pixelFormat == "RGBA8" ? kOfxBitDepthByte : "";
   const std::string ofxContext = contextName == "transition" ? kOfxImageEffectContextTransition
     : contextName == "filter" ? kOfxImageEffectContextFilter : "";
   const int width = static_cast<int>(readNumberField(requestLine, "width", 0));
@@ -358,8 +367,8 @@ std::string renderPluginFrame(const std::string& requestLine) {
   const double timeSeconds = readNumberField(requestLine, "timeSeconds", 0.0);
   const double pixelAspect = readNumberField(requestLine, "pixelAspect", 1.0);
 
-  if (pluginIdentifier.empty() || outputPath.empty() || ofxContext.empty()) {
-    throw std::runtime_error("plugin.render requires identifier, outputPath and a supported filter or transition context.");
+  if (pluginIdentifier.empty() || outputPath.empty() || ofxContext.empty() || ofxBitDepth.empty()) {
+    throw std::runtime_error("plugin.render requires identifier, outputPath, a supported context and RGBA8/RGBA16F/RGBA32F.");
   }
   if (width < 1 || height < 1 || width > 4096 || height > 4096 ||
       static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) > 16'777'216ULL) {
@@ -378,6 +387,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
   MyHost::gRenderFrameContext.pixelAspect = pixelAspect;
   MyHost::gRenderFrameContext.renderTimeSeconds = timeSeconds;
   MyHost::gRenderFrameContext.context = contextName;
+  MyHost::gRenderFrameContext.pixelFormat = pixelFormat;
   readRenderInputs(requestLine, expectedBytes, timeSeconds);
   readRenderParameters(requestLine);
 
@@ -404,6 +414,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
     gPersistentOfxSession->height == height &&
     std::abs(gPersistentOfxSession->fps - fps) <= 1e-6 &&
     std::abs(gPersistentOfxSession->pixelAspect - pixelAspect) <= 1e-6;
+    gPersistentOfxSession->pixelFormat == pixelFormat;
 
   if (!canReuseSession) {
     destroyPersistentOfxSession();
@@ -415,6 +426,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
     session->height = height;
     session->fps = fps;
     session->pixelAspect = pixelAspect;
+    session->pixelFormat = pixelFormat;
     session->host = std::make_unique<KinetixOfxHost>();
 
     auto* globalCache = OFX::Host::PluginCache::getPluginCache();
@@ -436,9 +448,14 @@ std::string renderPluginFrame(const std::string& requestLine) {
       cleanupUnpublishedSession();
       throw std::runtime_error("The requested OpenFX plug-in was not found in the selected directories.");
     }
-    if (!plugin->getContext(ofxContext)) {
+    auto* contextDescriptor = plugin->getContext(ofxContext);
+    if (!contextDescriptor) {
       cleanupUnpublishedSession();
       throw std::runtime_error("This OFX plug-in does not expose the requested " + contextName + " context.");
+    }
+    if (!contextDescriptor->isPixelDepthSupported(ofxBitDepth)) {
+      cleanupUnpublishedSession();
+      throw std::runtime_error("The selected OpenFX plug-in context does not support " + pixelFormat + ".");
     }
 
     session->instance.reset(plugin->createInstance(ofxContext, nullptr));
@@ -495,7 +512,8 @@ std::string renderPluginFrame(const std::string& requestLine) {
     throw std::runtime_error("Could not open the OFX output RGBA8 frame.");
   }
   const auto* outputBytes = reinterpret_cast<const std::uint8_t*>(outputImage->data());
-  const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
+  const std::size_t componentBytes = pixelFormat == "RGBA16F" ? 2 : pixelFormat == "RGBA32F" ? 4 : 1;
+  const std::size_t rowBytes = static_cast<std::size_t>(width) * 4 * componentBytes;
   for (int y = height - 1; y >= 0; --y) {
     outputFile.write(reinterpret_cast<const char*>(outputBytes + static_cast<std::size_t>(y) * rowBytes),
                      static_cast<std::streamsize>(rowBytes));
@@ -531,12 +549,12 @@ std::string handshakeJson() {
 #endif
   std::ostringstream result;
   result << "{\"protocolVersion\":1,\"hostName\":\"Kinetix OFX Host\","
-         << "\"hostBuild\":\"0.3.0\",\"platform\":\"" << kPlatform
+         << "\"hostBuild\":\"0.4.0\",\"platform\":\"" << kPlatform
          << "\",\"architecture\":\"" << architecture
          << "\",\"openFxApiVersions\":[\"1.4\",\"1.5\"],"
          << "\"controlTransport\":\"jsonl-stdio\","
          << "\"imageTransport\":\"temporary-file\","
-         << "\"capabilities\":{\"pixelFormats\":[\"RGBA8\"],"
+         << "\"capabilities\":{\"pixelFormats\":[\"RGBA8\",\"RGBA16F\",\"RGBA32F\"],
          << "\"contexts\":[\"filter\",\"transition\"],"
          << "\"tiles\":false,\"multiResolution\":false,\"temporalAccess\":true,"
          << "\"multithreadedRender\":false,\"gpuRender\":false}}";
@@ -575,7 +593,22 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
       firstContext = false;
       result << '"' << jsonEscape(context) << '"';
     }
-    result << "],\"pixelFormats\":[\"RGBA8\"],\"parameters\":[";
+    std::set<std::string> supportedFormats;
+    for (const auto& context : plugin->getContexts()) {
+      auto* contextDescriptor = plugin->getContext(context);
+      if (!contextDescriptor) continue;
+      if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthByte)) supportedFormats.insert("RGBA8");
+      if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthHalf)) supportedFormats.insert("RGBA16F");
+      if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthFloat)) supportedFormats.insert("RGBA32F");
+    }
+    result << "],\"pixelFormats\":[";
+    bool firstFormat = true;
+    for (const auto& format : supportedFormats) {
+      if (!firstFormat) result << ',';
+      firstFormat = false;
+      result << "\"" << format << "\"";
+    }
+    result << "],\"parameters\":[";
     std::map<std::string, const OFX::Host::Param::Descriptor*> parameterDescriptors;
     for (const auto& parameterEntry : descriptor.getParams()) {
       if (parameterEntry.second) parameterDescriptors[parameterEntry.first] = parameterEntry.second;
