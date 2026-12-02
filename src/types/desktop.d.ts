@@ -36,6 +36,13 @@ declare global {
           warning: string;
           diagnostics?: string;
         }>;
+
+      renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
+        width?: number; height?: number; samples?: number;
+      }) => Promise<{
+        fileName: string; size: number; renderDevice: string; blenderVersion: string;
+        colourPipeline: string; manifestPath: string;
+      } | null>;
       exportOpenVdbCache: (cache: Uint8Array | ArrayBuffer) => Promise<{ fileName: string; size: number } | null>;
       importOpenVdbCache: () => Promise<{ fileName: string; cache: ArrayBuffer } | null>;
       testCinema4DRuntime: () => Promise<{
