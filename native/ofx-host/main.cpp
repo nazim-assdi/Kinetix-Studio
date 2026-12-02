@@ -194,6 +194,42 @@ double readNumberField(const std::string& line, const std::string& key, double f
   try { return std::stod(match[1].str()); } catch (...) { return fallback; }
 }
 
+std::map<std::string, double> readNumericParameters(const std::string& line) {
+  std::map<std::string, double> values;
+  const auto key = line.find("\\"parameters\\"");
+  if (key == std::string::npos) return values;
+  const auto open = line.find('{', key);
+  if (open == std::string::npos) return values;
+  std::size_t close = std::string::npos;
+  int depth = 0;
+  bool inString = false;
+  bool escaped = false;
+  for (std::size_t i = open; i < line.size(); ++i) {
+    const char ch = line[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch == '\\\\') escaped = true;
+      else if (ch == '"') inString = false;
+      continue;
+    }
+    if (ch == '"') inString = true;
+    else if (ch == '{') ++depth;
+    else if (ch == '}' && --depth == 0) { close = i; break; }
+  }
+  if (close == std::string::npos) return values;
+  const std::string object = line.substr(open + 1, close - open - 1);
+  const std::regex field(R"("((?:\\\\.|[^"\\\\])*)"\\s*:\\s*(-?(?:[0-9]+\\.?[0-9]*|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
+  for (std::sregex_iterator it(object.begin(), object.end(), field), end; it != end; ++it) {
+    try {
+      const double value = std::stod((*it)[2].str());
+      if (std::isfinite(value)) values[(*it)[1].str()] = value;
+    } catch (...) {
+      // Ignore malformed optional parameter values; the plug-in receives its host default.
+    }
+  }
+  return values;
+}
+
 std::string renderPluginFrame(const std::string& requestLine) {
   const std::string pluginIdentifier = readStringField(requestLine, "identifier");
   const std::string inputPath = readStringField(requestLine, "inputPath");
@@ -232,6 +268,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
   MyHost::gRenderFrameContext.fps = fps;
   MyHost::gRenderFrameContext.pixelAspect = pixelAspect;
   MyHost::gRenderFrameContext.inputRgbaTopDown = std::move(inputBytes);
+  MyHost::gRenderFrameContext.parameterValues = readNumericParameters(requestLine);
 
   KinetixOfxHost host;
   std::cerr << "[OFX render] Host initialized\\n";
