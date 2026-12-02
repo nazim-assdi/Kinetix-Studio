@@ -47,8 +47,9 @@ jobs:
       - name: Install headless Blender
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends blender
+          sudo apt-get install -y --no-install-recommends blender python3-numpy
           blender --version
+          blender --background --factory-startup --python-expr "import sys; print('BLENDER_PYTHON_VERSION:' + sys.version); import numpy; print('BLENDER_NUMPY_VERSION:' + numpy.__version__)"
       - name: Create animated PBR GLB fixture
         run: |
           mkdir -p /tmp/kinetix-cycles-smoke
