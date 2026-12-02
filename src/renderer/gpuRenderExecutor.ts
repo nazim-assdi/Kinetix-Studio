@@ -210,12 +210,22 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   if (params.mode == 3u) {
     let alpha = clamp(a.a, 0.0, 1.0);
     let straight = select(vec3<f32>(0.0), a.rgb / max(alpha, 0.00001), alpha > 0.00001);
-    let contrasted = (straight - vec3<f32>(0.18)) * max(0.0, params.contrast) +
-      vec3<f32>(0.18 + params.brightness);
+    let srgbStraight = vec3<f32>(
+      linearToSrgbChannel(straight.r),
+      linearToSrgbChannel(straight.g),
+      linearToSrgbChannel(straight.b)
+    );
+    let brightened = srgbStraight * max(0.0, params.brightness);
+    let contrasted = (brightened - vec3<f32>(0.5)) * max(0.0, params.contrast) + vec3<f32>(0.5);
     let luminance = dot(contrasted, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let saturated = mix(vec3<f32>(luminance), contrasted, max(0.0, params.saturation));
+    let saturated = max(vec3<f32>(0.0), mix(vec3<f32>(luminance), contrasted, max(0.0, params.saturation)));
+    let adjustedLinear = vec3<f32>(
+      srgbToLinearChannel(saturated.r),
+      srgbToLinearChannel(saturated.g),
+      srgbToLinearChannel(saturated.b)
+    );
     let outputAlpha = alpha * clamp(params.opacity, 0.0, 1.0);
-    return vec4<f32>(saturated * outputAlpha, outputAlpha);
+    return vec4<f32>(adjustedLinear * outputAlpha, outputAlpha);
   }
 
   if (params.mode == 4u) {
@@ -303,7 +313,7 @@ function writeUniforms(buffer: ArrayBuffer, node: GpuRenderNode): void {
   view.setUint32(20, params.toneMap === 'aces' ? 1 : 0, true);
   view.setFloat32(24, finiteParam(params.opacity, 1), true);
   view.setFloat32(28, finiteParam(params.mixAmount, 0.5), true);
-  view.setFloat32(32, finiteParam(params.brightness, 0), true);
+  view.setFloat32(32, Math.max(0, finiteParam(params.brightness, 1)), true);
   view.setFloat32(36, finiteParam(params.contrast, 1), true);
   view.setFloat32(40, finiteParam(params.saturation, 1), true);
   view.setFloat32(44, Math.max(0.0001, finiteParam(params.scaleX, 1)), true);
