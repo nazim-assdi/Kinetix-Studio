@@ -67,7 +67,7 @@ import {
   parseIllustratorLayersFromText,
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
-import { evaluateExpression, validateExpressionSyntax } from './expressions';
+import { evaluateExpression, evaluateExpressionValue, evaluateExpressionAsync, validateExpressionSyntax, validateAsyncExpressionSyntax } from './expressions';
 import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4 } from './matrix4';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin, renderRegisteredPluginEffect } from './effectPlugins';
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
@@ -2565,4 +2565,120 @@ test('AE effect group/property API reads named effect controls and samples keyed
     }
   );
   assert.equal(value, 52);
+});
+
+
+test('Footage source object exposes source dimensions, timing and media flags to expressions', () => {
+  const image = makeClip({
+    id: 'source-image', kind: 'image',
+    sourceInfo: {
+      name: 'Reference Plate', width: 2048, height: 1024, duration: 1,
+      frameRate: 24, pixelAspect: 1, displayStartTime: 0,
+      hasVideo: true, hasAudio: false, sourceType: 'still',
+    },
+  });
+  const result = evaluateExpression(
+    'return thisLayer.source.width + thisLayer.source.height + thisLayer.source.frameRate;',
+    { time: 0, localTime: 0, duration: 1, value: 0, clip: image, allClips: [image] }
+  );
+  assert.equal(result, 3096);
+});
+
+test('sampleImage expression returns normalized pixel averages from the registered media sampler', () => {
+  const image = makeClip({ id: 'sample-image', kind: 'image', src: 'plate.png' });
+  const result = evaluateExpressionValue(
+    'return thisLayer.sampleImage([120, 45], [2, 2], false);',
+    {
+      time: 0.5, localTime: 0.5, duration: 1, value: 0, clip: image, allClips: [image],
+      host: {
+        sampleImage: (clipId, point, radius, postEffect, time) => {
+          assert.equal(clipId, image.id);
+          assert.deepEqual(point, [120, 45]);
+          assert.deepEqual(radius, [2, 2]);
+          assert.equal(postEffect, false);
+          assert.equal(time, 0.5);
+          return [0.25, 0.5, 0.75, 1];
+        },
+      },
+    }
+  );
+  assert.deepEqual(result, [0.25, 0.5, 0.75, 1]);
+});
+
+test('TextDocument expressions can create, edit and return a complete source-text document', () => {
+  const clip = makeClip({ id: 'text-document', kind: 'text' });
+  const result = evaluateExpressionValue(
+    'var doc = createTextDocument("Kinetix Studio"); doc.fontSize = 84; doc.tracking = 2; return doc;',
+    { time: 0, localTime: 0, duration: 4, value: 0, clip, textDocument: undefined }
+  );
+  assert.equal(result.text, 'Kinetix Studio');
+  assert.equal(result.fontSize, 84);
+  assert.equal(result.tracking, 2);
+  assert.ok(Array.isArray(result.characterStyles));
+  assert.ok(Array.isArray(result.paragraphStyles));
+});
+
+test('Text Source Text API exposes the document and character/paragraph ranges', () => {
+  const clip = makeClip({ id: 'text-source-api', kind: 'text' });
+  const result = evaluateExpression(
+    'return thisLayer.text.sourceText.text.length + thisLayer.text.characterRange(0, 4).length;',
+    { time: 0, localTime: 0, duration: 4, value: 0, clip }
+  );
+  assert.equal(result, clip.textProps?.text.length + 4);
+});
+
+test('async expressions await media sampling and declared async functions inside the sandbox', async () => {
+  const clip = makeClip({ id: 'async-expression-source', kind: 'video', src: 'clip.mp4' });
+  const result = await evaluateExpressionAsync(
+    'async function readPixel() { const rgba = await thisLayer.sampleImageAsync([24, 10], [1, 1], false); return rgba[0] * 200; } return await readPixel();',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0, clip,
+      host: {
+        sampleImageAsync: async () => [0.5, 0.25, 0.1, 1],
+      },
+    }
+  );
+  assert.equal(result, 100);
+  assert.equal(validateAsyncExpressionSyntax('const pixel = await sampleImageAsync([0, 0]); return pixel[0];'), true);
+  assert.equal(validateExpressionSyntax('await sampleImageAsync([0, 0])'), false);
+});
+
+test('perspective toComp/fromComp expression host round-trips 3D layer plane coordinates', () => {
+  const clip = makeClip({ id: 'perspective-expression', is3D: true });
+  const matrix = identityMatrix4();
+  const result = evaluateExpression(
+    'var compPoint = thisLayer.toComp([32, 48, 0]); var localPoint = thisLayer.fromComp(compPoint); return localPoint[0] + localPoint[1];',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0, clip,
+      host: {
+        toComp: (_id, point) => [point[0] * 2 + 640, point[1] * 2 + 360, 900],
+        fromComp: (_id, point) => [(point[0] - 640) / 2, (point[1] - 360) / 2, 0],
+      },
+    }
+  );
+  assert.equal(result, 80);
+  assert.equal(matrix.length, 16);
+});
+
+test('nested AE-style effect property groups can be addressed by name and index', () => {
+  const clip = makeClip({
+    id: 'nested-effect-properties',
+    effects: [{
+      id: 'nested-fx', type: 'plugin:kinetix-optics/glow', name: 'Glow', enabled: true,
+      params: {},
+      propertyGroups: [{
+        id: 'glow-settings', name: 'Glow Settings', matchName: 'ADBE Glow-0001', enabled: true,
+        properties: [
+          { id: 'threshold', name: 'Threshold', matchName: 'ADBE Glow-0002', value: 38, enabled: true },
+          { id: 'radius', name: 'Radius', matchName: 'ADBE Glow-0003', value: 62, enabled: true },
+        ],
+        groups: [],
+      }],
+    }],
+  });
+  const result = evaluateExpression(
+    'return thisLayer.effect("Glow")("Glow Settings")("Radius").value;',
+    { time: 0, localTime: 0, duration: 4, value: 0, clip }
+  );
+  assert.equal(result, 62);
 });
