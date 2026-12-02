@@ -509,8 +509,22 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
       result << '"' << jsonEscape(context) << '"';
     }
     result << "],\"pixelFormats\":[\"RGBA8\"],\"parameters\":[";
-    bool firstParameter = true;
+    std::map<std::string, const OFX::Host::Param::Descriptor*> parameterDescriptors;
     for (const auto& parameterEntry : descriptor.getParams()) {
+      if (parameterEntry.second) parameterDescriptors[parameterEntry.first] = parameterEntry.second;
+    }
+    // Parameter definitions made in describeInContext are stored on that
+    // context's descriptor, not on the context-independent root descriptor.
+    for (const auto& context : plugin->getContexts()) {
+      auto* contextDescriptor = plugin->getContext(context);
+      if (!contextDescriptor) continue;
+      for (const auto& parameterEntry : contextDescriptor->getParams()) {
+        if (parameterEntry.second) parameterDescriptors[parameterEntry.first] = parameterEntry.second;
+      }
+    }
+
+    bool firstParameter = true;
+    for (const auto& parameterEntry : parameterDescriptors) {
       const auto* parameter = parameterEntry.second;
       if (!parameter) continue;
       const std::string type = parameter->getType();
