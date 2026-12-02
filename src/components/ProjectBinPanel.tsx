@@ -461,7 +461,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   };
 
   const handleGenerateProxy = async (asset: ProjectAsset) => {
-    if (proxyBusyAssetId || asset.kind !== 'video' || !asset.src) return;
+    if (asset.kind !== 'video' || !asset.src) return;
     const desktop = window.kinetixDesktop;
     if (!desktop?.generateMediaProxy) {
       setProxyError('Media proxy generation is available in the installed Kinetix desktop build.');
@@ -503,6 +503,15 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     }
   };
 
+  const enqueueProxyGeneration = (asset: ProjectAsset) => {
+    autoProxyQueueRef.current = autoProxyQueueRef.current
+      .then(() => handleGenerateProxy(asset))
+      .catch((error) => {
+        setProxyError(error instanceof Error ? error.message : 'Media proxy queue failed.');
+      });
+    return autoProxyQueueRef.current;
+  };
+
   useEffect(() => {
     // Toggling the preference only affects future imports; loaded project assets are
     // never unexpectedly reprocessed when a project opens or the setting changes.
@@ -516,11 +525,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       autoProxySeenIdsRef.current.add(asset.id);
       if (!autoProxyOnImport || asset.kind !== 'video' || !asset.src ||
           !asset.src.startsWith('blob:') || asset.proxyForAssetId || asset.proxySrc) continue;
-      autoProxyQueueRef.current = autoProxyQueueRef.current
-        .then(() => handleGenerateProxy(asset))
-        .catch((error) => {
-          setProxyError(error instanceof Error ? error.message : 'Automatic proxy generation failed.');
-        });
+      void enqueueProxyGeneration(asset);
     }
   }, [assets, autoProxyOnImport]);
 
@@ -892,7 +897,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   {asset.kind === 'video' && !asset.proxyForAssetId && (
                     <button
                       type="button"
-                      onClick={() => void handleGenerateProxy(asset)}
+                      onClick={() => void enqueueProxyGeneration(asset)}
                       disabled={proxyBusyAssetId !== null}
                       title="Create a 960×540 H.264 editing proxy. The source video remains unchanged."
                       aria-label={proxyBusyAssetId === asset.id ? 'Generating media proxy' : 'Generate media proxy'}
