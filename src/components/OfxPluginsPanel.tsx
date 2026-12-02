@@ -25,10 +25,21 @@ type OfxPlugin = {
   trustedByUser: boolean;
 };
 
-function supportsFilterContext(contexts: string[]): boolean {
-  return contexts.some((context) =>
-    context === 'filter' || context === 'OfxImageEffectContextFilter' || context.toLowerCase().includes('filter')
+const SUPPORTED_NATIVE_CONTEXTS = [
+  'OfxImageEffectContextFilter',
+  'OfxImageEffectContextGenerator',
+  'OfxImageEffectContextTransition',
+  'OfxImageEffectContextGeneral',
+] as const;
+
+function getSupportedNativeContexts(contexts: string[]): string[] {
+  return SUPPORTED_NATIVE_CONTEXTS.filter((context) =>
+    contexts.some((candidate) => candidate === context || candidate.toLowerCase() === context.replace('OfxImageEffectContext', '').toLowerCase())
   );
+}
+
+function supportsFilterContext(contexts: string[]): boolean {
+  return getSupportedNativeContexts(contexts).includes('OfxImageEffectContextFilter');
 }
 
 function formatContext(context: string): string {
@@ -61,6 +72,7 @@ interface OfxPluginsPanelProps {
   onAddToTimeline: (clipId: string, plugin: {
     identifier: string;
     label: string;
+    context: string;
     parameters?: OfxPlugin['parameters'];
   }) => void;
 }
@@ -73,6 +85,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
 }) => {
   const [loading, setLoading] = useState(false);
   const [plugins, setPlugins] = useState<OfxPlugin[]>([]);
+  const [contextSelections, setContextSelections] = useState<Record<string, string>>({});
   const [warning, setWarning] = useState('');
   const [error, setError] = useState('');
   const [renderingId, setRenderingId] = useState<string | null>(null);
@@ -133,6 +146,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
       const parameters = getDefaultOfxParameterValues(selectedPlugin?.parameters);
       const result = await bridge({
         identifier: pluginId,
+        context: 'OfxImageEffectContextFilter',
         width,
         height,
         fps: 30,
@@ -187,6 +201,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
         const parameters = getDefaultOfxParameterValues(plugin.parameters);
         const result = await bridge({
           identifier: plugin.identifier,
+          context: 'OfxImageEffectContextFilter',
           width,
           height,
           fps: 30,
@@ -326,18 +341,34 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
                 {plugin.contexts.map((context) => <span key={context} className="rounded bg-[#202B3C] px-1.5 py-1 text-[#AFC8ED]">{formatContext(context)}</span>)}
                 {plugin.pixelFormats.map((format) => <span key={format} className="rounded bg-[#2B2A25] px-1.5 py-1 text-[#DDC991]">{format}</span>)}
               </div>
-              <div className="mt-3 grid grid-cols-1 gap-1.5">
+              <div className="mt-3 space-y-1.5">
+                <label className="block text-[9px] text-[#91A2B8]">
+                  OpenFX context
+                  <select
+                    value={contextSelections[plugin.identifier] ?? getSupportedNativeContexts(plugin.contexts)[0] ?? ''}
+                    onChange={(event) => setContextSelections((previous) => ({ ...previous, [plugin.identifier]: event.target.value }))}
+                    className="mt-1 w-full rounded border border-[#303947] bg-[#0E141D] px-2 py-1.5 text-[10px] text-[#E0E6F0]"
+                  >
+                    {getSupportedNativeContexts(plugin.contexts).map((context) => (
+                      <option key={context} value={context}>{formatContext(context)}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="grid grid-cols-1 gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     if (!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind)) return;
+                    const context = contextSelections[plugin.identifier] ?? getSupportedNativeContexts(plugin.contexts)[0];
+                    if (!context) return;
                     onAddToTimeline(selectedClip.id, {
                       identifier: plugin.identifier,
                       label: plugin.label || plugin.identifier,
+                      context,
                       parameters: plugin.parameters,
                     });
                   }}
-                  disabled={!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind) || !supportsFilterContext(plugin.contexts)}
+                  disabled={!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind) || getSupportedNativeContexts(plugin.contexts).length === 0}
                   className="flex w-full items-center justify-center gap-1.5 rounded border border-[#5B6486] bg-[#242B43] px-3 py-2 text-[10px] font-semibold text-[#D7DFFF] hover:bg-[#303A5D] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Add live timeline effect
@@ -359,6 +390,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
                   {renderingId === plugin.identifier ? <Loader2 className="h-3 w-3 animate-spin" /> : <ImagePlus className="h-3 w-3" />}
                   Apply to selected still
                 </button>
+                </div>
               </div>
               {selectedClip?.kind !== 'image' && (
                 <div className="mt-1 text-[9px] text-[#8392A7]">Select a still-image clip to enable image rendering.</div>
@@ -377,7 +409,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
       )}
 
       <p className="mt-auto text-[9px] leading-4 text-[#77869A]">
-        Scanned Filter-context plug-ins can be attached as editable timeline effects and evaluated per preview/export frame through the isolated native helper. The first bridge supports RGBA8 plus scalar double, integer, boolean and choice values forwarded from the effect parameter map; native GPU/temporal suites, spatial/RGB/RGBA parameter editing and vendor-specific custom UI remain unsupported. After Effects .aex binaries are not OpenFX plug-ins.
+        Scanned Filter, Generator, Transition and General plug-ins can be attached as editable timeline effects. Named temporal clip inputs are supported by the helper bridge; RGB/RGBA and 2D vector controls are exposed from standard descriptors. Native GPU suites and vendor-specific custom interact UI require a host graphics/UI context and are not falsely advertised as active. After Effects .aex binaries are not OpenFX plug-ins.
       </p>
     </div>
   );
