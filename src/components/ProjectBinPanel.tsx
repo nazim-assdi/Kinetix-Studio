@@ -229,6 +229,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [confirmRemoveAssetId, setConfirmRemoveAssetId] = useState<string | null>(null);
   const [proxyBusyAssetId, setProxyBusyAssetId] = useState<string | null>(null);
   const [proxyError, setProxyError] = useState<string | null>(null);
+  const [autoProxyOnImport, setAutoProxyOnImport] = useState(false);
+  const autoProxySeenIdsRef = useRef<Set<string>>(new Set(assets.map((asset) => asset.id)));
+  const autoProxyToggleRef = useRef(false);
+  const autoProxyQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     let cancelled = false;
@@ -499,6 +503,27 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     }
   };
 
+  useEffect(() => {
+    // Toggling the preference only affects future imports; loaded project assets are
+    // never unexpectedly reprocessed when a project opens or the setting changes.
+    if (autoProxyToggleRef.current !== autoProxyOnImport) {
+      autoProxyToggleRef.current = autoProxyOnImport;
+      assets.forEach((asset) => autoProxySeenIdsRef.current.add(asset.id));
+      return;
+    }
+    for (const asset of assets) {
+      if (autoProxySeenIdsRef.current.has(asset.id)) continue;
+      autoProxySeenIdsRef.current.add(asset.id);
+      if (!autoProxyOnImport || asset.kind !== 'video' || !asset.src ||
+          asset.proxyForAssetId || asset.proxySrc) continue;
+      autoProxyQueueRef.current = autoProxyQueueRef.current
+        .then(() => handleGenerateProxy(asset))
+        .catch((error) => {
+          setProxyError(error instanceof Error ? error.message : 'Automatic proxy generation failed.');
+        });
+    }
+  }, [assets, autoProxyOnImport]);
+
   const saveAiApiKey = async () => {
     const key = aiApiKey.trim();
     if (!key) return;
@@ -708,6 +733,16 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <Upload className="w-3.5 h-3.5 text-[#3B82F6]" />
                 <span>Import Media / PSD / AI / SVG</span>
               </button>
+              <label className="flex cursor-pointer items-center gap-2 rounded border border-[#283846] bg-[#111A22] px-2.5 py-2 text-[10px] text-[#AFC3D4]">
+                <input
+                  type="checkbox"
+                  checked={autoProxyOnImport}
+                  onChange={(event) => setAutoProxyOnImport(event.target.checked)}
+                  className="accent-[#62B79E]"
+                />
+                <span className="flex-1">Auto Proxy on Import · 540p</span>
+                <span className="text-[9px] text-[#718B9D]">{autoProxyOnImport ? 'Enabled for new videos' : 'Manual'}</span>
+              </label>
             </>
           )}
 
