@@ -1100,6 +1100,53 @@ async function ensureCyclesAcesCgConfig(): Promise<string | null> {
   }
 }
 
+async function persistCyclesSourceScene(
+  outputDirectory: string,
+  glbBytes: Buffer
+): Promise<string> {
+  const destination = path.join(outputDirectory, 'Kinetix-Scene.glb');
+  const requestedDigest = createHash('sha256').update(glbBytes).digest('hex');
+
+  try {
+    const existing = await readFile(destination);
+    const existingDigest = createHash('sha256').update(existing).digest('hex');
+    if (existingDigest === requestedDigest) return destination;
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT') throw cause;
+  }
+
+  const temporary = path.join(outputDirectory, '.Kinetix-Scene.' + randomUUID() + '.tmp');
+  const backup = path.join(outputDirectory, '.Kinetix-Scene.' + randomUUID() + '.bak');
+  await writeFile(temporary, glbBytes, { flag: 'wx' });
+  let backedUp = false;
+  try {
+    try {
+      await rename(destination, backup);
+      backedUp = true;
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT') throw cause;
+    }
+
+    try {
+      await rename(temporary, destination);
+    } catch (cause) {
+      if (backedUp) {
+        try { await rename(backup, destination); } catch { /* Keep the backup for manual recovery. */ }
+      }
+      throw cause;
+    }
+
+    if (backedUp) {
+      try { await unlink(backup); } catch { /* The new source scene is already safely in place. */ }
+    }
+    return destination;
+  } finally {
+    try { await unlink(temporary); } catch { /* Atomic rename may already have consumed it. */ }
+  }
+}
+
 async function findBlenderExecutable(): Promise<string | null> {
   const candidates: string[] = [];
   const configured = process.env.BLENDER_PATH?.trim();
@@ -1291,9 +1338,10 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
     : save.filePath;
   const outputDirectory = basePath + '_frames';
   await mkdir(outputDirectory, { recursive: true });
-  const temporaryInput = path.join(app.getPath('temp'), 'kinetix-cycles-' + randomUUID() + '.glb');
+  // Archive the original self-contained GLB beside the EXR frames. Reuse it
+  // when the hash matches; replace atomically when the scene has changed.
+  const sourceScenePath = await persistCyclesSourceScene(outputDirectory, glbBytes);
   const renderId = randomUUID();
-  await writeFile(temporaryInput, glbBytes);
 
   try {
     const env = { ...process.env };
@@ -1335,7 +1383,7 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
       '--factory-startup',
       '--python', scriptPath,
       '--',
-      temporaryInput,
+      sourceScenePath,
       outputDirectory,
       JSON.stringify({
         width, height, samples, fps,
@@ -1533,7 +1581,6 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
     throw new Error('Blender Cycles render failed: ' + message.slice(-5000));
   } finally {
     cyclesRenderProcesses.delete(renderId);
-    try { await unlink(temporaryInput); } catch { /* Temporary GLB may already be gone. */ }
   }
 });
 
