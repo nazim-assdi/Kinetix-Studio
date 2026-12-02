@@ -3634,7 +3634,6 @@ export default function App() {
         clips={clips}
         mediaCache={mediaCache}
         playheadTime={playheadTime}
-        workArea={workArea}
         onRenderAdded={(asset) => {
           setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
           setLeftTab('bin');
