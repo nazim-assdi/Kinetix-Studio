@@ -446,6 +446,13 @@ void readRenderParameters(const std::string& requestLine) {
 }
 
 #ifdef OFX_SUPPORTS_OPENGLRENDER
+struct ScopedOpenGLContextRelease {
+  OfxOpenGLContext* context = nullptr;
+  ~ScopedOpenGLContextRelease() {
+    if (context) context->releaseCurrent();
+  }
+};
+
 OfxStatus renderWithOpenGLEnabled(
     OFX::Host::ImageEffect::Instance& instance, OfxTime time,
     const OfxRectI& renderWindow, OfxPointD renderScale) {
@@ -638,6 +645,11 @@ std::string renderPluginFrame(const std::string& requestLine) {
     }
   }
 #endif
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  ScopedOpenGLContextRelease glContextRelease{
+    MyHost::gRenderFrameContext.useGpu ? getOfxOpenGLContext() : nullptr
+  };
+#endif
 
   OfxPointD renderScale{1.0, 1.0};
   OfxRectI renderWindow{0, 0, width, height};
@@ -743,17 +755,24 @@ std::string handshakeJson() {
 #else
   const char* architecture = "unknown";
 #endif
+  const bool gpuReady = ensureOfxOpenGLContext();
+  auto* gl = gpuReady ? getOfxOpenGLContext() : nullptr;
   std::ostringstream result;
   result << "{\"protocolVersion\":1,\"hostName\":\"Kinetix OFX Host\","
-         << "\"hostBuild\":\"0.4.0\",\"platform\":\"" << kPlatform
+         << "\"hostBuild\":\"0.5.0\",\"platform\":\"" << kPlatform
          << "\",\"architecture\":\"" << architecture
          << "\",\"openFxApiVersions\":[\"1.4\",\"1.5\"],"
          << "\"controlTransport\":\"jsonl-stdio\","
          << "\"imageTransport\":\"temporary-file\","
+         << "\"gpuBackend\":\"OpenGL\","
+         << "\"gpuVendor\":\"" << jsonEscape(gl ? gl->vendor() : "") << "\","
+         << "\"gpuRenderer\":\"" << jsonEscape(gl ? gl->renderer() : "") << "\","
+         << "\"gpuVersion\":\"" << jsonEscape(gl ? gl->version() : "") << "\","
          << "\"capabilities\":{\"pixelFormats\":[\"RGBA8\",\"RGBA16F\",\"RGBA32F\"],"
          << "\"contexts\":[\"filter\",\"transition\"],"
          << "\"tiles\":false,\"multiResolution\":false,\"temporalAccess\":true,"
-         << "\"multithreadedRender\":false,\"gpuRender\":false}}";
+         << "\"multithreadedRender\":false,\"gpuRender\":" << (gpuReady && gl && gl->supportsFramebuffer() ? "true" : "false")
+         << ",\"gpuHardwareAcceleration\":" << (gpuReady && gl && gl->hardwareAccelerated() ? "true" : "false") << "}}";
   return result.str();
 }
 
