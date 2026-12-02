@@ -467,7 +467,6 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
 
   const outputPath = path.join(tempRoot, 'kinetix-ofx-output-' + randomUUID() + '.rgba');
   temporaryPaths.push(outputPath);
-  await access(helperPath);
 
   const child = spawn(helperPath, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';
