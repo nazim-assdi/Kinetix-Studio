@@ -823,7 +823,8 @@ def _probe_runtime():
                 payload = base64.b64decode(encoded, validate=True)
             except Exception as error:
                 raise RuntimeError("Cinema 4D bake returned an invalid base64 PNG: " + str(error))
-            if len(payload) < 64 or not payload.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):
+            png_signature = bytes((137, 80, 78, 71, 13, 10, 26, 10))
+            if len(payload) < 64 or not payload.startswith(png_signature):
                 raise RuntimeError("Cinema 4D bake output is not a valid PNG image.")
             bake_report.update({
                 "succeeded": True,
