@@ -84,14 +84,15 @@ def enum_values(owner, property_name):
 
 def configure_exr_output(scene):
     image_settings = scene.render.image_settings
-    has_media_type = hasattr(image_settings, "media_type")
-    if has_media_type:
+    multi_layer_category = False
+    if hasattr(image_settings, "media_type"):
         try:
             image_settings.media_type = "MULTI_LAYER_IMAGE"
+            multi_layer_category = image_settings.media_type == "MULTI_LAYER_IMAGE"
         except Exception:
-            pass
+            multi_layer_category = False
     available = enum_values(image_settings, "file_format")
-    if has_media_type and "OPEN_EXR" in available:
+    if multi_layer_category and "OPEN_EXR" in available:
         image_settings.file_format = "OPEN_EXR"
         selected = "OPEN_EXR"
         multilayer = True
