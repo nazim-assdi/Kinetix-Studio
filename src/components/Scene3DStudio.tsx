@@ -797,9 +797,23 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     };
     downloadBlob(new Blob([JSON.stringify(baseReport, null, 2)], { type: 'application/json;charset=utf-8' }), 'Kinetix-Runtime-QA-Report.json');
     if (canvas) {
-      canvas.toBlob((blob) => {
-        if (blob) downloadBlob(blob, 'Kinetix-Runtime-QA-Viewport.png');
-      }, 'image/png');
+      try {
+        const scene = sceneRef.current;
+        const camera = cameraRef.current;
+        const renderer = rendererRef.current;
+        if (scene && camera && renderer) renderer.render(scene, camera);
+        // Read synchronously while the just-rendered WebGL drawing buffer is still available.
+        const dataUrl = canvas.toDataURL('image/png');
+        const encoded = dataUrl.split(',')[1];
+        if (!encoded) throw new Error('The WebGL canvas returned an empty screenshot.');
+        const binary = window.atob(encoded);
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+        downloadBlob(new Blob([bytes], { type: 'image/png' }), 'Kinetix-Runtime-QA-Viewport.png');
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : 'Viewport screenshot could not be captured.';
+        setError('QA JSON was exported, but viewport PNG capture failed: ' + message);
+      }
     }
     setStatus('Exported Kinetix Runtime QA JSON and current 3D viewport screenshot');
   };
