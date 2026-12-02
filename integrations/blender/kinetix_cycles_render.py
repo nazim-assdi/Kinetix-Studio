@@ -44,9 +44,16 @@ def enum_values(owner, property_name):
         return set()
 
 
+def try_set_enum(owner, property_name, candidate):
+    try:
+        setattr(owner, property_name, candidate)
+        return getattr(owner, property_name) == candidate
+    except Exception:
+        return False
+
+
 def configure_colour_management(scene):
     view_settings = scene.view_settings
-    available = enum_values(view_settings, "view_transform")
     ocio_path = os.environ.get("OCIO", "").strip()
     ocio_text = ""
     if ocio_path and os.path.isfile(ocio_path):
@@ -56,50 +63,33 @@ def configure_colour_management(scene):
         except OSError:
             ocio_text = ""
 
-    # Only label the working space ACEScg when the OCIO config explicitly
-    # assigns its scene_linear role to ACEScg. Merely listing a colour space
-    # named ACEScg is not enough to prove the working-space role.
+    # The working-space role, not the presence of a named colourspace, proves
+    # ACEScg. The Blender 5.x view_transform enum is "ACES 2.0", while older
+    # OCIO view-name strings are not valid enum identifiers in that API.
     role_match = None
     for line in ocio_text.splitlines():
         stripped = line.strip()
         if stripped.startswith("scene_linear:"):
-            role_match = stripped.split(":", 1)[1].strip().strip("\"'")
+            role_match = stripped.split(":", 1)[1].strip().strip("\\\"'")
             break
     is_aces_config = role_match is not None and "ACEScg" in role_match
+
     if is_aces_config:
-        preferred = (
-            "ACES 2.0 - SDR 100 nits (Rec.709)",
-            "ACES 2.0 - SDR 100 nits (P3 D65)",
-            "ACES 2.0 - HDR 1000 nits (P3 D65)",
-            "ACES 2.0 - SDR-video",
-            "ACES 2.0 - SDR-video (Rec.709)",
-            "ACES 1.0 SDR-video",
-            "ACES 1.0 SDR-video (sRGB)",
-            "ACES 1.3 SDR-video",
-            "ACES sRGB",
-        )
-        selected = next((name for name in preferred if name in available), None)
-        if selected is None:
-            display_candidates = sorted(
-                name for name in available
-                if "ACES" in name.upper() and
-                any(token in name.upper() for token in ("SDR", "SRGB", "REC.709"))
-            )
-            selected = display_candidates[0] if display_candidates else None
-        if selected:
-            view_settings.view_transform = selected
-            return "ACEScg scene-linear (external OCIO config)", selected
+        for transform in ("ACES 2.0", "ACES 1.3"):
+            if try_set_enum(view_settings, "view_transform", transform):
+                return "ACEScg scene-linear (verified external OCIO config)", transform
 
-    if "AgX" in available:
-        view_settings.view_transform = "AgX"
+    if try_set_enum(view_settings, "view_transform", "AgX"):
         return "Blender scene-linear (AgX display transform; not ACEScg)", "AgX"
+    if try_set_enum(view_settings, "view_transform", "Standard"):
+        return "Blender scene-linear (Standard display transform; not ACEScg)", "Standard"
 
-    if available:
-        selected = sorted(available)[0]
-        view_settings.view_transform = selected
-        return "Blender scene-linear (default OCIO display transform; not ACEScg)", selected
-
-    return "Blender default colour management (not ACEScg)", "default"
+    # Do not guess an enum value. Retain Blender's already valid default.
+    try:
+        current = str(view_settings.view_transform)
+    except Exception:
+        current = "default"
+    return "Blender scene-linear (installed OCIO default; not ACEScg)", current
 
 
 def frame_scene_if_needed(scene):
