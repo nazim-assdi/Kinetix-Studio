@@ -426,7 +426,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }));
   };
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
-  const [gpuPreviewEnabled, setGpuPreviewEnabled] = useState(false);
+  const [gpuPreviewEnabled, setGpuPreviewEnabled] = useState(true);
   const [gpuPreviewStatus, setGpuPreviewStatus] = useState('');
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
   const previewOverflow = Math.round(Math.min(240, Math.max(80, composition.width * 0.1)));
