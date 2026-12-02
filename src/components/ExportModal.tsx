@@ -73,9 +73,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [qualityId, setQualityId] = useState<ExportQualityId>('master');
-  const [rangeMode, setRangeMode] = useState<'content' | 'workArea'>(
-    workArea?.enabled ? 'workArea' : 'content'
-  );
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>(
     'idle'
   );
@@ -132,10 +129,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const contentEndTime = hasContent
     ? contentClips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0)
     : 0;
-  const useWorkArea = rangeMode === 'workArea' && workArea?.enabled === true &&
-    Number.isFinite(workArea.inTime) && Number.isFinite(workArea.outTime) && workArea.outTime > workArea.inTime;
-  const startSec = useWorkArea ? Math.max(0, workArea.inTime) : contentStartTime;
-  const endSec = useWorkArea ? Math.max(startSec + 0.001, workArea.outTime) : contentEndTime;
+  // Render range is automatic and content-bounded; there is no Work Area override.
+  const startSec = contentStartTime;
+  const endSec = contentEndTime;
   const exportDuration = Number(Math.max(0, endSec - startSec).toFixed(3));
 
   const handleSnapshotPng = async () => {
@@ -452,30 +448,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </select>
             </div>
 
-            <div>
-              <label
-                htmlFor="export-range-select"
-                className="block text-[11px] text-[#9BA1AD] mb-1"
-              >
-                Render Range
-              </label>
-              <select
-                id="export-range-select"
-                disabled={status === 'rendering'}
-                value={rangeMode}
-                onChange={(e) => setRangeMode(e.target.value as 'content' | 'workArea')}
-                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
-              >
-                <option value="content" disabled={!hasContent}>
-                  Used Content ({contentStartTime.toFixed(1)}s – {contentEndTime.toFixed(1)}s)
-                </option>
-                {workArea?.enabled && (
-                  <option value="workArea">
-                    Work Area ({workArea.inTime.toFixed(1)}s – {workArea.outTime.toFixed(1)}s)
-                  </option>
-                )}
-              </select>
-            </div>
 
             <div>
               <label htmlFor="export-quality-select" className="block text-[11px] text-[#9BA1AD] mb-1">Quality / File Size</label>
