@@ -25,6 +25,8 @@ import {
   WorkAreaRange,
   WorkspacePreset,
   TextLayerProps,
+  PropertyLink,
+  SliderController,
 } from './types/editor';
 import {
   INITIAL_ASSETS,
@@ -71,6 +73,7 @@ import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectPar
 import { createMediaCache } from './renderer/canvasRenderer';
 import { loadNamedProject, loadProjectFromIndexedDb, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
 import { orderFusionEffectIds } from './engine/fusionGraph';
+import { reparentClipKeepWorld, wouldCreatePropertyLinkCycle } from './engine/parenting';
 import { createTimelineTransition, resolveTransitionPairForClip } from './engine/transitions';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { audioEngine } from './audio/audioEngine';
@@ -680,6 +683,18 @@ export default function App() {
         duration: asset.duration,
         sourceIn: 0,
         src: asset.kind === 'video' ? (asset.proxySrc ?? asset.src) : asset.src,
+        sourceInfo: asset.sourceInfo ?? {
+          name: asset.name,
+          width: asset.width ?? 0,
+          height: asset.height ?? 0,
+          duration: asset.duration,
+          frameRate: 30,
+          pixelAspect: 1,
+          displayStartTime: 0,
+          hasVideo: asset.kind === 'video' || asset.kind === 'image',
+          hasAudio: asset.kind === 'video' || asset.kind === 'audio',
+          sourceType: asset.kind === 'video' ? 'video' : asset.kind === 'image' ? 'still' : asset.kind === 'audio' ? 'audio' : asset.kind === 'text' ? 'text' : asset.kind === 'shape' ? 'shape' : 'generated',
+        },
         is3D: asset.kind === 'camera' || asset.kind === 'light',
         blendMode: 'normal',
         transform: {
@@ -1367,7 +1382,7 @@ export default function App() {
     (clipId: string) => {
       const target = clips.find((c) => c.id === clipId);
       if (!target) return;
-      const evalT = evaluateClipTransform(target, playheadRef.current);
+      const evalT = evaluateClipTransform(target, playheadRef.current, clips, new Set(), composition);
       const frozen = freezeFrameClip(target, playheadRef.current, evalT);
       commitHistory(tracks, [...clips, frozen]);
       setSelectedClipId(frozen.id);
@@ -1389,7 +1404,7 @@ export default function App() {
     (clipId: string, anchorX: number, anchorY: number) => {
       updateClipById(clipId, (clip) => {
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-        const current = evaluateClipTransform(clip, localTime);
+        const current = evaluateClipTransform(clip, playheadRef.current, clips, new Set(), composition);
         const deltaAnchorX = anchorX - (current.anchorX ?? 0);
         const deltaAnchorY = anchorY - (current.anchorY ?? 0);
         const radians = (current.rotation * Math.PI) / 180;
@@ -1567,11 +1582,41 @@ export default function App() {
         if (near) {
           return removeKeyframeAtTime(clip, prop, near.id);
         }
-        const currentVal = evaluateAnimatableValue(clip, prop, playheadTime);
+        const currentVal = evaluateAnimatableValue(clip, prop, playheadTime, clips);
         return upsertKeyframe(clip, prop, localTime, Number(currentVal.toFixed(1)));
       },
       true
     );
+  };
+
+  const handleUpdateNativeOfxVectorParam = (
+    clipId: string,
+    effectId: string,
+    paramId: string,
+    component: number,
+    value: number
+  ) => {
+    updateClipById(clipId, (clip) => ({
+      ...clip,
+      effects: clip.effects.map((effect) => {
+        if (effect.id !== effectId || !effect.nativeOfxIdentifier) return effect;
+        const descriptor = effect.nativeOfxParameters?.find((parameter) => parameter.id === paramId);
+        if (!descriptor) return effect;
+        const dimension = Math.max(2, Math.min(4, descriptor.dimension ?? descriptor.defaultValues?.length ?? 2));
+        if (!Number.isInteger(component) || component < 0 || component >= dimension || !Number.isFinite(value)) return effect;
+        const defaults = descriptor.defaultValues ?? Array.from({ length: dimension }, () => descriptor.defaultValue);
+        const current = effect.nativeOfxVectorParams?.[paramId] ?? defaults;
+        const next = [...current];
+        next[component] = Math.max(descriptor.min, Math.min(descriptor.max, value));
+        return {
+          ...effect,
+          nativeOfxVectorParams: {
+            ...(effect.nativeOfxVectorParams ?? {}),
+            [paramId]: next,
+          },
+        };
+      }),
+    }));
   };
 
   const handleUpdateEffectParam = (clipId: string, effectId: string, paramKey: string, value: number) => {
@@ -1625,9 +1670,22 @@ export default function App() {
       effects: clip.effects.map((effect) => {
         if (effect.id !== effectId) return effect;
         const definition = EFFECT_LIBRARY.find((entry) => entry.type === effect.type);
-        return definition
-          ? { ...effect, params: { ...definition.defaultParams }, keyframes: undefined, enabled: true }
-          : effect;
+        if (definition) return { ...effect, params: { ...definition.defaultParams }, keyframes: undefined, enabled: true };
+        if (effect.nativeOfxIdentifier) {
+          const nativeParameters = effect.nativeOfxParameters ?? [];
+          return {
+            ...effect,
+            params: Object.fromEntries(nativeParameters
+              .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) <= 1)
+              .map((parameter) => [parameter.id, parameter.defaultValue])),
+            nativeOfxVectorParams: Object.fromEntries(nativeParameters
+              .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) > 1)
+              .map((parameter) => [parameter.id, (parameter.defaultValues ?? []).slice(0, 4)])),
+            keyframes: undefined,
+            enabled: true,
+          };
+        }
+        return effect;
       }),
     }), true);
   };
@@ -1638,12 +1696,14 @@ export default function App() {
       effects: clip.effects.map((effect) => {
         if (effect.id !== effectId) return effect;
         const definition = EFFECT_LIBRARY.find((entry) => entry.type === effect.type);
-        if (!definition || !(paramKey in definition.defaultParams)) return effect;
+        const nativeParameter = effect.nativeOfxParameters?.find((parameter) => parameter.id === paramKey);
+        const defaultValue = definition?.defaultParams[paramKey] ?? nativeParameter?.defaultValue;
+        if (defaultValue === undefined) return effect;
         const keyframes = { ...(effect.keyframes ?? {}) };
         delete keyframes[paramKey];
         return {
           ...effect,
-          params: { ...effect.params, [paramKey]: definition.defaultParams[paramKey] },
+          params: { ...effect.params, [paramKey]: defaultValue },
           keyframes: Object.keys(keyframes).length ? keyframes : undefined,
         };
       }),
@@ -1840,7 +1900,7 @@ export default function App() {
       clipId,
       (clip) => {
         let list = [...(clip.keyframes[prop] ?? [])].sort((a, b) => a.time - b.time);
-        const currentValue = evaluateAnimatableValue(clip, prop, playheadRef.current);
+        const currentValue = evaluateAnimatableValue(clip, prop, playheadRef.current, clips);
         if (list.length < 2) {
           const idBase = `kf_graph_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
           if (list.length === 0) {
@@ -3355,6 +3415,42 @@ export default function App() {
               onRunAiInpaint={handleRunAiInpaint}
               onApplyPersonMatte={(clipId, personMatte) => updateClipById(clipId, (clip) => ({ ...clip, personMatte }), true)}
               onApplyNativeOfxRender={handleApplyNativeOfxRender}
+              onAddNativeOfxEffect={(clipId, plugin) => {
+                const parameters = plugin.parameters ?? [];
+                const scalarParams = Object.fromEntries(parameters
+                  .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) <= 1)
+                  .map((parameter) => [parameter.id, parameter.defaultValue]));
+                const vectorParams = Object.fromEntries(parameters
+                  .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) > 1)
+                  .map((parameter) => [
+                    parameter.id,
+                    (parameter.defaultValues ?? Array.from(
+                      { length: parameter.dimension ?? 2 },
+                      () => parameter.defaultValue
+                    )).slice(0, 4),
+                  ]));
+                updateClipById(
+                  clipId,
+                  (clip) => ({
+                    ...clip,
+                    effects: [
+                      ...clip.effects,
+                      {
+                        id: 'fx_native_ofx_' + crypto.randomUUID(),
+                        type: 'native-ofx' as const,
+                        name: plugin.label || plugin.identifier,
+                        enabled: true,
+                        params: scalarParams,
+                        nativeOfxIdentifier: plugin.identifier,
+                        nativeOfxContext: plugin.context as EffectItem['nativeOfxContext'],
+                        nativeOfxParameters: parameters,
+                        nativeOfxVectorParams: vectorParams,
+                      },
+                    ],
+                  }),
+                  true
+                );
+              }}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
@@ -3384,8 +3480,29 @@ export default function App() {
               onToggle3D={(clipId) =>
                 updateClipById(clipId, (c) => ({ ...c, is3D: !c.is3D }), true)
               }
-              onSetParent={(clipId, parentId) =>
-                updateClipById(clipId, (c) => ({ ...c, parentId }), true)
+              onSetParent={(clipId, parentId) => {
+                const nextClips = reparentClipKeepWorld(clips, clipId, parentId, playheadRef.current);
+                if (!nextClips) {
+                  setSaveBadgeText('Parent link rejected · hierarchy cycle or missing layer');
+                  return;
+                }
+                commitHistory(tracks, nextClips);
+                setSaveBadgeText(parentId ? 'Parent linked · world transform preserved' : 'Parent removed · world transform preserved');
+              }}
+              onUpdatePropertyLink={(clipId, prop, link: PropertyLink | null) => {
+                if (link && wouldCreatePropertyLinkCycle(clips, clipId, prop, link)) {
+                  setSaveBadgeText('Pick Whip link rejected · dependency cycle');
+                  return;
+                }
+                updateClipById(clipId, (clip) => {
+                  const propertyLinks = { ...(clip.propertyLinks ?? {}) };
+                  if (link) propertyLinks[prop] = link;
+                  else delete propertyLinks[prop];
+                  return { ...clip, propertyLinks };
+                }, true);
+              }}
+              onUpdateControllerSliders={(clipId, controllerSliders: SliderController[]) =>
+                updateClipById(clipId, (clip) => ({ ...clip, controllerSliders }), true)
               }
               onResetTransform={handleResetTransform}
               onUpdateBlendMode={(clipId, blendMode: BlendMode) =>
@@ -3475,6 +3592,7 @@ export default function App() {
                 )
               }
               onUpdateEffectParam={handleUpdateEffectParam}
+              onUpdateNativeOfxVectorParam={handleUpdateNativeOfxVectorParam}
               onToggleEffectParamKeyframing={handleToggleEffectParamKeyframing}
               onToggleEffectParamKeyframeAtPlayhead={handleToggleEffectParamKeyframeAtPlayhead}
               onRemoveEffect={(clipId, effectId) =>

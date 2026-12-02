@@ -1,5 +1,6 @@
 import {
   AnimatableProperty,
+  CompositionSettings,
   EasingType,
   Keyframe,
   LayerMask,
@@ -8,6 +9,9 @@ import {
 } from '../types/editor';
 import { clamp } from './timecode';
 import { evaluateExpression } from './expressions';
+import type { ExpressionRuntimeHost } from './expressions';
+import { createTextDocument } from './textDocument';
+import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4, transformPoint3, transformDirection3 } from './matrix4';
 
 export function getClipTimelineTime(clip: TimelineClip, globalTime: number): number {
   return clamp(globalTime - clip.start, 0, clip.duration);
@@ -195,31 +199,165 @@ export function interpolateKeyframes(
 }
 
 export function evaluateClipTransform(
-  clip: TimelineClip,
-  globalTime: number
+  clip: TimelineClip, globalTime: number, allClips?: TimelineClip[],
+  evaluationStack: Set<string> = new Set(),
+  composition?: CompositionSettings,
+  runtimeHost?: ExpressionRuntimeHost
 ): TransformState {
   const localTime = getClipTimelineTime(clip, globalTime);
   const exp = clip.expressions ?? {};
-
-  const evalProp = (
-    prop: AnimatableProperty,
-    baseVal: number,
-    seedOffset: number
-  ) => {
-    const interpolated = interpolateKeyframes(
-      clip.keyframes[prop],
-      localTime,
-      baseVal
-    );
-    const expr = exp[prop];
-    if (!expr) return interpolated;
-    return evaluateExpression(expr, {
-      time: globalTime,
-      localTime,
-      duration: clip.duration,
-      value: interpolated,
-      seedOffset,
-    });
+  const evalProp = (prop: AnimatableProperty, baseVal: number, seedOffset: number): number => {
+    const propertyKey = `${clip.id}:${prop}`;
+    const interpolated = interpolateKeyframes(clip.keyframes[prop], localTime, baseVal);
+    // Expression recursion reads the pre-expression value on re-entry, preventing dependency loops.
+    if (evaluationStack.has(propertyKey)) return interpolated;
+    evaluationStack.add(propertyKey);
+    try {
+      const sampleValueAtTime = (sampleTime: number) =>
+        interpolateKeyframes(clip.keyframes[prop], getClipTimelineTime(clip, sampleTime), baseVal);
+      const sampleEffectProperty = (sourceClipId: string, effectId: string, parameter: string, sampleTime: number) => {
+        const sourceClip = allClips?.find((candidate) => candidate.id === sourceClipId);
+        const effect = sourceClip?.effects.find((candidate) => candidate.id === effectId);
+        if (!sourceClip || !effect) return undefined;
+        return interpolateKeyframes(
+          effect.keyframes?.[parameter],
+          getClipTimelineTime(sourceClip, sampleTime),
+          effect.params[parameter] ?? 0
+        );
+      };
+      const sampleNestedEffectProperty = (sourceClipId: string, effectId: string, propertyId: string, sampleTime: number) => {
+        const sourceClip = allClips?.find((candidate) => candidate.id === sourceClipId);
+        const effect = sourceClip?.effects.find((candidate) => candidate.id === effectId);
+        if (!sourceClip || !effect) return undefined;
+        const findProperty = (groups: import('../types/editor').EffectPropertyGroup[]): import('../types/editor').EffectProperty | undefined => {
+          for (const group of groups) {
+            const found = group.properties?.find((property) => property.id === propertyId);
+            if (found) return found;
+            const nested = findProperty(group.groups ?? []);
+            if (nested) return nested;
+          }
+          return undefined;
+        };
+        const property = findProperty(effect.propertyGroups ?? []);
+        if (!property || typeof property.value !== 'number') return undefined;
+        return interpolateKeyframes(
+          property.keyframes,
+          getClipTimelineTime(sourceClip, sampleTime),
+          property.value
+        );
+      };
+      const sampleLayerProperty = (sourceClipId: string, sourceProperty: string, sampleTime: number) => {
+        const sourceClip = allClips?.find((candidate) => candidate.id === sourceClipId);
+        if (!sourceClip) return undefined;
+        if (sourceProperty.startsWith('controller:')) {
+          return sourceClip.controllerSliders?.find((item) => item.id === sourceProperty.slice(11))?.value;
+        }
+        const sourceTransform = evaluateClipTransform(sourceClip, sampleTime, allClips, evaluationStack, composition, runtimeHost);
+        if (sourceProperty === 'scale') return sourceTransform.scale;
+        return (sourceTransform as unknown as Partial<Record<AnimatableProperty, number>>)[sourceProperty as AnimatableProperty];
+      };
+      const resolveLayerMatrix = (layerId: string, sampleTime: number) => {
+        const chain: TimelineClip[] = [];
+        const visited = new Set<string>();
+        let layer = allClips?.find((candidate) => candidate.id === layerId);
+        while (layer && !visited.has(layer.id)) {
+          visited.add(layer.id);
+          chain.push(layer);
+          layer = layer.parentId ? allClips?.find((candidate) => candidate.id === layer!.parentId) : undefined;
+        }
+        let matrix = identityMatrix4();
+        for (let index = chain.length - 1; index >= 0; index--) {
+          const node = chain[index];
+          if (node.parentOffsetMatrix?.length === 16) matrix = multiplyMatrix4(matrix, node.parentOffsetMatrix);
+          else if (node.parentOffset) matrix = multiplyMatrix4(matrix, matrix4FromTransform(node.parentOffset));
+          const nodeTransform = evaluateClipTransform(node, sampleTime, allClips, evaluationStack, composition, runtimeHost);
+          matrix = multiplyMatrix4(matrix, matrix4FromTransform(nodeTransform));
+        }
+        return matrix;
+      };
+      const toWorld = (layerId: string, point: number[], sampleTime: number) => {
+        const worldPoint = transformPoint3(resolveLayerMatrix(layerId, sampleTime), {
+          x: Number(point[0] ?? 0), y: Number(point[1] ?? 0), z: Number(point[2] ?? 0),
+        });
+        return [worldPoint.x, worldPoint.y, worldPoint.z];
+      };
+      const fromWorld = (layerId: string, point: number[], sampleTime: number) => {
+        const inverse = invertMatrix4(resolveLayerMatrix(layerId, sampleTime));
+        if (!inverse) return point;
+        const localPoint = transformPoint3(inverse, {
+          x: Number(point[0] ?? 0), y: Number(point[1] ?? 0), z: Number(point[2] ?? 0),
+        });
+        return [localPoint.x, localPoint.y, localPoint.z];
+      };
+      const toWorldVec = (layerId: string, vector: number[], sampleTime: number) => {
+        const v = transformDirection3(resolveLayerMatrix(layerId, sampleTime), {
+          x: Number(vector[0] ?? 0), y: Number(vector[1] ?? 0), z: Number(vector[2] ?? 0),
+        });
+        return [v.x, v.y, v.z];
+      };
+      const fromWorldVec = (layerId: string, vector: number[], sampleTime: number) => {
+        const inverse = invertMatrix4(resolveLayerMatrix(layerId, sampleTime));
+        if (!inverse) return vector;
+        const v = transformDirection3(inverse, {
+          x: Number(vector[0] ?? 0), y: Number(vector[1] ?? 0), z: Number(vector[2] ?? 0),
+        });
+        return [v.x, v.y, v.z];
+      };
+      const toComp = (layerId: string, point: number[], sampleTime: number) => {
+        const matrix = resolveLayerMatrix(layerId, sampleTime);
+        return runtimeHost?.toComp?.(layerId, point, sampleTime, matrix) ?? (() => {
+          const worldPoint = toWorld(layerId, point, sampleTime);
+          return [worldPoint[0] + (composition?.width ?? 1920) / 2, worldPoint[1] + (composition?.height ?? 1080) / 2, worldPoint[2]];
+        })();
+      };
+      const fromComp = (layerId: string, point: number[], sampleTime: number) => {
+        const matrix = resolveLayerMatrix(layerId, sampleTime);
+        return runtimeHost?.fromComp?.(layerId, point, sampleTime, matrix) ?? fromWorld(layerId, [
+          Number(point[0] ?? 0) - (composition?.width ?? 1920) / 2,
+          Number(point[1] ?? 0) - (composition?.height ?? 1080) / 2,
+          Number(point[2] ?? 0),
+        ], sampleTime);
+      };
+          const toCompVec = (layerId: string, vector: number[], sampleTime: number) =>
+        runtimeHost?.toCompVec?.(layerId, vector, sampleTime, resolveLayerMatrix(layerId, sampleTime)) ?? vector;
+      const fromCompVec = (layerId: string, vector: number[], sampleTime: number) =>
+        runtimeHost?.fromCompVec?.(layerId, vector, sampleTime, resolveLayerMatrix(layerId, sampleTime)) ?? vector;
+      const ownExpression = exp[prop];
+      const ownValue = ownExpression ? evaluateExpression(ownExpression, {
+        time: globalTime, localTime, duration: clip.duration, value: interpolated,
+        seedOffset, property: prop, clip, allClips, keyframes: clip.keyframes[prop] ?? [],
+        composition: composition ? { name: composition.name, width: composition.width, height: composition.height, duration: composition.duration, fps: composition.fps } : undefined,
+        textDocument: clip.textProps ? createTextDocument(clip.textProps) : undefined,
+        host: runtimeHost,
+        activeCameraId: runtimeHost?.getActiveCameraId?.(globalTime),
+        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, sampleNestedEffectProperty, toWorld, fromWorld, toComp, fromComp, toWorldVec, fromWorldVec,
+      }) : interpolated;
+      const link = clip.propertyLinks?.[prop];
+      if (!link || link.enabled === false || !allClips?.length) return ownValue;
+      const sourceClip = allClips.find((candidate) => candidate.id === link.sourceClipId);
+      if (!sourceClip) return ownValue;
+      let sourceValue: number | undefined;
+      if (link.sourceProperty.startsWith('controller:')) {
+        sourceValue = sourceClip.controllerSliders?.find((item) => item.id === link.sourceProperty.slice(11))?.value;
+      } else {
+        const sourceTransform = evaluateClipTransform(sourceClip, globalTime, allClips, evaluationStack, composition, runtimeHost);
+        sourceValue = (sourceTransform as unknown as Partial<Record<AnimatableProperty, number>>)[link.sourceProperty as AnimatableProperty];
+      }
+      if (typeof sourceValue !== 'number' || !Number.isFinite(sourceValue)) return ownValue;
+      return evaluateExpression(link.expression ?? 'source', {
+        time: globalTime, localTime, duration: clip.duration, value: ownValue,
+        source: sourceValue, seedOffset, property: prop, clip, allClips,
+        keyframes: clip.keyframes[prop] ?? [],
+        composition: composition ? { name: composition.name, width: composition.width, height: composition.height, duration: composition.duration, fps: composition.fps } : undefined,
+        textDocument: clip.textProps ? createTextDocument(clip.textProps) : undefined,
+        host: runtimeHost,
+        activeCameraId: runtimeHost?.getActiveCameraId?.(globalTime),
+        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, sampleNestedEffectProperty,
+        toWorld, fromWorld, toComp, fromComp, toWorldVec, fromWorldVec,
+      });
+    } finally {
+      evaluationStack.delete(propertyKey);
+    }
   };
 
   return {
@@ -229,6 +367,18 @@ export function evaluateClipTransform(
     anchorX: evalProp('anchorX', clip.transform.anchorX ?? 0, 4.1),
     anchorY: evalProp('anchorY', clip.transform.anchorY ?? 0, 5.2),
     scale: evalProp('scale', clip.transform.scale, 6.4),
+    scaleX: (clip.transform.scaleX !== undefined || clip.keyframes.scaleX?.length || exp.scaleX)
+      ? evalProp('scaleX', clip.transform.scaleX ?? clip.transform.scale, 6.41)
+      : evalProp('scale', clip.transform.scale, 6.4),
+    scaleY: (clip.transform.scaleY !== undefined || clip.keyframes.scaleY?.length || exp.scaleY)
+      ? evalProp('scaleY', clip.transform.scaleY ?? clip.transform.scale, 6.42)
+      : evalProp('scale', clip.transform.scale, 6.4),
+    scaleZ: (clip.transform.scaleZ !== undefined || clip.keyframes.scaleZ?.length || exp.scaleZ)
+      ? evalProp('scaleZ', clip.transform.scaleZ ?? clip.transform.scale, 6.43)
+      : evalProp('scale', clip.transform.scale, 6.4),
+    shearXY: evalProp('shearXY', clip.transform.shearXY ?? 0, 6.51),
+    shearXZ: evalProp('shearXZ', clip.transform.shearXZ ?? 0, 6.52),
+    shearYZ: evalProp('shearYZ', clip.transform.shearYZ ?? 0, 6.53),
     rotation: evalProp('rotation', clip.transform.rotation, 7.8),
     rotationX: evalProp('rotationX', clip.transform.rotationX ?? 0, 8.5),
     rotationY: evalProp('rotationY', clip.transform.rotationY ?? 0, 9.9),
@@ -269,6 +419,10 @@ export function getAnimatableBaseValue(clip: TimelineClip, prop: AnimatablePrope
   if (prop === 'shapeWidth') return clip.shapeProps?.width ?? 0;
   if (prop === 'shapeHeight') return clip.shapeProps?.height ?? 0;
   if (prop === 'volume') return clip.volume;
+  if (prop === 'scaleX') return clip.transform.scaleX ?? clip.transform.scale;
+  if (prop === 'scaleY') return clip.transform.scaleY ?? clip.transform.scale;
+  if (prop === 'scaleZ') return clip.transform.scaleZ ?? clip.transform.scale;
+  if (prop === 'shearXY' || prop === 'shearXZ' || prop === 'shearYZ') return clip.transform[prop] ?? 0;
   const maskField = MASK_ANIMATABLE_FIELDS[prop];
   if (maskField) {
     const value = clip.mask?.[maskField];
@@ -297,9 +451,7 @@ export function evaluateClipMask(
 
 /** Reads any animatable numeric property, including mask properties, at sequence time. */
 export function evaluateAnimatableValue(
-  clip: TimelineClip,
-  prop: AnimatableProperty,
-  globalTime: number
+  clip: TimelineClip, prop: AnimatableProperty, globalTime: number, allClips?: TimelineClip[], composition?: CompositionSettings
 ): number {
   const mask = evaluateClipMask(clip, globalTime);
   switch (prop) {
@@ -310,7 +462,7 @@ export function evaluateAnimatableValue(
     case 'maskFeather': return mask?.feather ?? getAnimatableBaseValue(clip, prop);
     case 'maskOpacity': return mask?.opacity ?? getAnimatableBaseValue(clip, prop);
     default: {
-      const transform = evaluateClipTransform(clip, globalTime);
+      const transform = evaluateClipTransform(clip, globalTime, allClips, new Set(), composition);
       return (transform as unknown as Partial<Record<AnimatableProperty, number>>)[prop]
         ?? getAnimatableBaseValue(clip, prop);
     }

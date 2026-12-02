@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - feature/ae-parenting-rigging-system
   pull_request:
     branches:
       - main
@@ -71,7 +72,7 @@ jobs:
         run: |
           mkdir -p /tmp/kinetix-cycles-smoke/output
           blender --background --factory-startup --python integrations/blender/smoke_scene.py -- /tmp/kinetix-cycles-smoke/animated-test.glb
-          cp /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb
+          cp /tmp/kinetix-cycles-smoke/animated-test.glb /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb
       - name: Render multilayer EXR sequence with Cycles CPU
         run: |
           blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/output/Kinetix-Scene.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":30}'

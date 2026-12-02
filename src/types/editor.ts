@@ -32,6 +32,12 @@ export type AnimatableProperty =
   | 'y'
   | 'z'
   | 'scale'
+  | 'scaleX'
+  | 'scaleY'
+  | 'scaleZ'
+  | 'shearXY'
+  | 'shearXZ'
+  | 'shearYZ'
   | 'rotation'
   | 'rotationX'
   | 'rotationY'
@@ -149,6 +155,7 @@ export type EffectType =
   | 'bevelalpha'
   | 'channelshift'
   | 'mattechoker'
+  | 'native-ofx'
   | `plugin:${string}`;
 
 export type TextAnimatorPreset =
@@ -196,6 +203,14 @@ export interface TransformState {
   anchorY?: number;
   /** Percentage where 100 = 100% (1.0x) */
   scale: number;
+  /** Per-axis percentage scales. Missing values inherit the legacy uniform scale. */
+  scaleX?: number;
+  scaleY?: number;
+  scaleZ?: number;
+  /** Normalized affine shear coefficients (dimensionless). */
+  shearXY?: number;
+  shearXZ?: number;
+  shearYZ?: number;
   /** Z-axis rotation in degrees */
   rotation: number;
   /** 3D X-axis pitch rotation in degrees */
@@ -215,6 +230,45 @@ export type KeyframeMap = Partial<Record<AnimatableProperty, Keyframe[]>>;
 
 export type ExpressionMap = Partial<Record<AnimatableProperty, string>>;
 
+export interface PropertyLink {
+  sourceClipId: string;
+  sourceProperty: AnimatableProperty | `controller:${string}`;
+  expression?: string;
+  enabled?: boolean;
+}
+export interface SliderController {
+  id: string; name: string; value: number; min: number; max: number;
+}
+
+export interface EffectProperty {
+  id: string;
+  name: string;
+  matchName?: string;
+  value: number | string | boolean | number[];
+  enabled?: boolean;
+  keyframes?: Keyframe[];
+  children?: EffectPropertyGroup[];
+}
+export interface EffectPropertyGroup {
+  id: string;
+  name: string;
+  matchName?: string;
+  enabled?: boolean;
+  properties: EffectProperty[];
+  groups?: EffectPropertyGroup[];
+}
+export interface NativeOfxParameterDefinition {
+  id: string;
+  label: string;
+  type: string;
+  defaultValue: number;
+  min: number;
+  max: number;
+  step: number;
+  dimension?: number;
+  defaultValues?: number[];
+}
+
 export interface EffectItem {
   id: string;
   type: EffectType;
@@ -223,9 +277,19 @@ export interface EffectItem {
   params: Record<string, number>;
   /** Per-parameter AE-style animation curves using clip-local timeline seconds. */
   keyframes?: Record<string, Keyframe[]>;
+  /** Nested AE-like Effect/PropertyGroup hierarchy; params remains the legacy flat control map. */
+  propertyGroups?: EffectPropertyGroup[];
   /** Registry identity for a compiled Kinetix effect extension. */
   pluginId?: string;
   pluginEffectId?: string;
+  /** Native OpenFX identifier, executed only by the separate trusted native helper process. */
+  nativeOfxIdentifier?: string;
+  /** OpenFX ImageEffect context selected for this timeline effect. */
+  nativeOfxContext?: 'OfxImageEffectContextFilter' | 'OfxImageEffectContextGenerator' | 'OfxImageEffectContextTransition' | 'OfxImageEffectContextGeneral';
+  /** Supported numeric parameter descriptors returned by the explicitly scanned OFX plug-in. */
+  nativeOfxParameters?: NativeOfxParameterDefinition[];
+  /** Current RGB/RGBA/2D numeric-vector values, kept separate from legacy scalar params. */
+  nativeOfxVectorParams?: Record<string, number[]>;
 }
 
 export type LayerMaskShape = 'rect' | 'rounded-rect' | 'ellipse' | 'pen' | 'brush' | 'lasso' | 'curve' | 'line';
@@ -421,6 +485,76 @@ export interface MotionTrackData {
   points: MotionTrackPoint[];
 }
 
+export interface TextCharacterStyle {
+  fontFamily?: string;
+  fontSize?: number;
+  fontWeight?: number;
+  fillColor?: string;
+  strokeColor?: string;
+  strokeWidth?: number;
+  tracking?: number;
+  baselineShift?: number;
+  fauxBold?: boolean;
+  fauxItalic?: boolean;
+  underline?: boolean;
+  strikethrough?: boolean;
+  allCaps?: boolean;
+  smallCaps?: boolean;
+}
+export interface TextStyleRange {
+  start: number;
+  end: number;
+  style: TextCharacterStyle;
+}
+export interface TextParagraphStyle {
+  start: number;
+  end: number;
+  justification?: 'left' | 'center' | 'right' | 'justify';
+  leading?: number;
+  firstLineIndent?: number;
+  leftMargin?: number;
+  rightMargin?: number;
+  spaceBefore?: number;
+  spaceAfter?: number;
+  direction?: 'ltr' | 'rtl';
+}
+export interface TextDocument {
+  text: string;
+  fontFamily: string;
+  fontSize: number;
+  fontWeight: number;
+  fillColor: string;
+  strokeColor: string;
+  strokeWidth: number;
+  tracking: number;
+  leading: number;
+  justification: 'left' | 'center' | 'right' | 'justify';
+  baselineShift: number;
+  fauxBold: boolean;
+  fauxItalic: boolean;
+  smallCaps?: boolean;
+  applyFill: boolean;
+  applyStroke: boolean;
+  boxText: boolean;
+  boxWidth: number;
+  boxHeight: number;
+  characterStyles: TextStyleRange[];
+  paragraphStyles: TextParagraphStyle[];
+}
+export interface SourceInfo {
+  name: string;
+  width: number;
+  height: number;
+  duration: number;
+  frameRate: number;
+  pixelAspect: number;
+  displayStartTime: number;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  sourceType: 'still' | 'video' | 'audio' | 'generated' | 'shape' | 'text' | 'unknown';
+  fileName?: string;
+  colorSpace?: string;
+}
 export interface TextLayerProps {
   text: string;
   fontSize: number;
@@ -430,6 +564,10 @@ export interface TextLayerProps {
   letterSpacing: number;
   align: 'left' | 'center' | 'right';
   backgroundColor?: string;
+  /** Full Adobe-style source text document model; optional for legacy project compatibility. */
+  document?: TextDocument;
+  /** Expression returning a string or TextDocument to replace Source Text at render time. */
+  sourceTextExpression?: string;
   /** Depth of the text extrusion in local layer pixels; used when the layer's 3D switch is enabled. */
   extrusionDepth?: number;
   extrusionColor?: string;
@@ -562,6 +700,7 @@ export interface ProjectAsset {
   sourceCreator?: string;
   attribution?: string;
   attributionRequired?: boolean;
+  sourceInfo?: SourceInfo;
   synthPreset?: SynthPreset;
   defaultText?: TextLayerProps;
   defaultShape?: ShapeLayerProps;
@@ -610,8 +749,17 @@ export interface TimelineClip {
   duration: number;
   sourceIn: number;
   src?: string;
+  sourceInfo?: SourceInfo;
   is3D: boolean;
   parentId?: string | null;
+  /** Static transform inserted between parent world space and local animation. */
+  parentOffset?: TransformState;
+  /** Exact column-major affine offset matrix for lossless reparenting (includes shear). */
+  parentOffsetMatrix?: number[];
+  /** Scalar opacity correction used to preserve appearance across reparenting. */
+  parentOffsetOpacity?: number;
+  propertyLinks?: Partial<Record<AnimatableProperty, PropertyLink>>;
+  controllerSliders?: SliderController[];
   blendMode: BlendMode;
   trackMatte?: TrackMatteMode;
   speed?: number; // 0.25 .. 4.0 (default 1)

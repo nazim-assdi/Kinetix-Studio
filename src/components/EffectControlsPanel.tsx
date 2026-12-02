@@ -17,6 +17,7 @@ import {
   Zap,
   Snowflake,
   FunctionSquare,
+  Unlink,
   ArrowUp,
   ArrowDown,
 } from 'lucide-react';
@@ -30,11 +31,15 @@ import {
   TimelineClip,
   TrackMatteMode,
   SpeedRampPoint,
+  PropertyLink,
+  SliderController,
 } from '../types/editor';
 import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
 import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
+import { createTextDocument } from '../engine/textDocument';
+import { wouldCreateParentCycle } from '../engine/parenting';
 import { TEXT_ANIMATORS } from '../data/textAnimators';
 import { ColorPalettePicker } from './ColorPalettePicker';
 
@@ -56,6 +61,8 @@ interface EffectControlsPanelProps {
   onToggleKeyframeAtPlayhead: (clipId: string, prop: AnimatableProperty) => void;
   onToggle3D: (clipId: string) => void;
   onSetParent: (clipId: string, parentId: string | null) => void;
+  onUpdatePropertyLink: (clipId: string, prop: AnimatableProperty, link: PropertyLink | null) => void;
+  onUpdateControllerSliders: (clipId: string, sliders: SliderController[]) => void;
   onResetTransform: (clipId: string) => void;
   onUpdateBlendMode: (clipId: string, mode: BlendMode) => void;
   onUpdateTrackMatte: (clipId: string, mode: TrackMatteMode) => void;
@@ -122,6 +129,7 @@ interface EffectControlsPanelProps {
   onMoveEffect: (clipId: string, effectId: string, direction: 'up' | 'down') => void;
   onResetEffect: (clipId: string, effectId: string) => void;
   onResetEffectParam: (clipId: string, effectId: string, paramKey: string) => void;
+  onUpdateNativeOfxVectorParam: (clipId: string, effectId: string, paramId: string, component: number, value: number) => void;
   onApplyEffectStack: (clipId: string, effects: EffectItem[], mode: 'replace' | 'merge') => void;
   onUpdateMask: (clipId: string, mask: LayerMask) => void;
   onOpenGraphEditor: () => void;
@@ -146,7 +154,13 @@ const BASE_ROWS: {
   { prop: 'z', label: 'Position Z (Depth)', step: 1, unit: 'px', only3D: true },
   { prop: 'anchorX', label: 'Anchor Point X', step: 1, unit: 'px' },
   { prop: 'anchorY', label: 'Anchor Point Y', step: 1, unit: 'px' },
-  { prop: 'scale', label: 'Scale', step: 1, unit: '%' },
+  { prop: 'scale', label: 'Uniform Scale', step: 1, unit: '%' },
+  { prop: 'scaleX', label: 'Scale X', step: 1, unit: '%' },
+  { prop: 'scaleY', label: 'Scale Y', step: 1, unit: '%' },
+  { prop: 'scaleZ', label: 'Scale Z', step: 1, unit: '%', only3D: true },
+  { prop: 'shearXY', label: 'Shear XY', step: 0.01, unit: '', },
+  { prop: 'shearXZ', label: 'Shear XZ', step: 0.01, unit: '', only3D: true },
+  { prop: 'shearYZ', label: 'Shear YZ', step: 0.01, unit: '', only3D: true },
   { prop: 'rotationX', label: 'X Rotation', step: 1, unit: '°', only3D: true },
   { prop: 'rotationY', label: 'Y Rotation', step: 1, unit: '°', only3D: true },
   { prop: 'rotation', label: 'Z Rotation', step: 1, unit: '°' },
@@ -211,6 +225,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onToggleKeyframeAtPlayhead,
   onToggle3D,
   onSetParent,
+  onUpdatePropertyLink,
+  onUpdateControllerSliders,
   onResetTransform,
   onUpdateBlendMode,
   onUpdateTrackMatte,
@@ -290,7 +306,11 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     0,
     Math.min(selectedClip.duration, playheadTime - selectedClip.start)
   );
-  const currentTransform = evaluateClipTransform(selectedClip, playheadTime);
+  const selectedTextProps = selectedClip.textProps;
+  const selectedTextDocument = selectedClip.kind === 'text' && selectedTextProps
+    ? selectedTextProps.document ?? createTextDocument(selectedTextProps)
+    : undefined;
+  const currentTransform = evaluateClipTransform(selectedClip, playheadTime, allClips);
   const isVisual =
     selectedClip.kind !== 'audio' &&
     selectedClip.kind !== 'camera' &&
@@ -300,7 +320,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     (r) => (!r.only3D || selectedClip.is3D || selectedClip.kind === 'camera' || selectedClip.kind === 'light') && (!r.onlyShape || selectedClip.kind === 'shape')
   );
   const parentCandidates = allClips.filter(
-    (c) => c.id !== selectedClip.id && c.kind !== 'audio'
+    (c) => c.id !== selectedClip.id && c.kind !== 'audio' &&
+      !wouldCreateParentCycle(allClips, selectedClip.id, c.id)
   );
   const speedRampPoints = selectedClip.speedRamp ?? [];
   const effectSearchText = effectSearch.trim().toLowerCase();
@@ -460,6 +481,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 const hasKfHere = kfs.some((k) => Math.abs(k.time - localTime) <= 0.05);
                 const val = Number((((currentTransform as unknown as Record<string, number>)[row.prop]) ?? 0).toFixed(1));
                 const expr = selectedClip.expressions?.[row.prop];
+                const propertyLink = selectedClip.propertyLinks?.[row.prop];
+                const propertyLinkValue = propertyLink
+                  ? `${propertyLink.sourceClipId}::${propertyLink.sourceProperty}`
+                  : '';
 
                 return (
                   <div key={row.prop} className="space-y-1">
@@ -535,6 +560,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     {(() => {
                       const bounds: Record<AnimatableProperty, [number, number]> = {
                         x: [-4000, 4000], y: [-4000, 4000], z: [-10000, 10000], scale: [0, 1000],
+                        scaleX: [-1000, 1000], scaleY: [-1000, 1000], scaleZ: [-1000, 1000],
+                        shearXY: [-10, 10], shearXZ: [-10, 10], shearYZ: [-10, 10],
                         rotation: [-720, 720], rotationX: [-720, 720], rotationY: [-720, 720], opacity: [0, 100],
                         anchorX: [-4000, 4000], anchorY: [-4000, 4000], shapeWidth: [1, 8192], shapeHeight: [1, 8192], volume: [0, 200],
                         maskX: [-200, 200], maskY: [-200, 200], maskWidth: [1, 400], maskHeight: [1, 400], maskFeather: [0, 120], maskOpacity: [0, 100],
@@ -599,6 +626,50 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </select>
                       </div>
                     )}
+
+                    <div className="flex items-center gap-1 pt-1">
+                      <span className="text-[9px] uppercase tracking-wide text-[#718096] w-12 shrink-0">Pick Whip</span>
+                      <select
+                        aria-label={`${row.label} Pick Whip Source`}
+                        value={propertyLinkValue}
+                        onChange={(event) => {
+                          const selected = event.target.value;
+                          if (!selected) { onUpdatePropertyLink(selectedClip.id, row.prop, null); return; }
+                          const separator = selected.indexOf('::');
+                          if (separator < 0) return;
+                          const sourceClipId = selected.slice(0, separator);
+                          const sourceProperty = selected.slice(separator + 2) as PropertyLink['sourceProperty'];
+                          onUpdatePropertyLink(selectedClip.id, row.prop, {
+                            sourceClipId, sourceProperty, expression: propertyLink?.expression ?? 'source', enabled: true,
+                          });
+                        }}
+                        className="min-w-0 flex-1 bg-[#111215] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] text-[#C8CDD6]"
+                      >
+                        <option value="">Unlinked</option>
+                        {allClips.filter((source) => source.kind !== 'audio' && source.id !== selectedClip.id).map((source) => (
+                          <optgroup key={source.id} label={source.name}>
+                            {(['x','y','z','scale','rotation','rotationX','rotationY','opacity','anchorX','anchorY'] as AnimatableProperty[]).map((sourceProp) => (
+                              <option key={sourceProp} value={`${source.id}::${sourceProp}`}>{sourceProp}</option>
+                            ))}
+                            {(source.controllerSliders ?? []).map((controller) => (
+                              <option key={controller.id} value={`${source.id}::controller:${controller.id}`}>{controller.name} · Slider</option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                      {propertyLink && (
+                        <>
+                          <input aria-label={`${row.label} Pick Whip Math Expression`}
+                            title='Use "source" for the linked value and "value" for this property'
+                            value={propertyLink.expression ?? 'source'}
+                            onChange={(event) => onUpdatePropertyLink(selectedClip.id, row.prop, { ...propertyLink, expression: event.target.value })}
+                            className="w-24 min-w-0 bg-[#0E1013] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] font-mono text-[#9FE3D2]" />
+                          <button type="button" aria-label={`Unlink ${row.label}`} title="Remove Pick Whip link"
+                            onClick={() => onUpdatePropertyLink(selectedClip.id, row.prop, null)}
+                            className="p-1 rounded text-[#F87171] hover:bg-[#3A2024]"><Unlink className="w-3 h-3" /></button>
+                        </>
+                      )}
+                    </div>
                   </div>
                 );
               })}
@@ -632,6 +703,49 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   ))}
                 </select>
               </div>
+
+              {selectedClip.kind === 'null' && (
+                <div className="rounded border border-[#3B3326] bg-[#191710] p-2 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-[#F2C36B]">Null Master Sliders</span>
+                    <button type="button" onClick={() => onUpdateControllerSliders(selectedClip.id, [
+                      ...(selectedClip.controllerSliders ?? []),
+                      { id: `slider_${Date.now()}`, name: `Slider ${(selectedClip.controllerSliders?.length ?? 0) + 1}`, value: 50, min: 0, max: 100 },
+                    ])} className="flex items-center gap-1 rounded bg-[#3B2D16] px-2 py-1 text-[10px] text-[#FFE2A5] hover:bg-[#57401D]">
+                      <Plus className="h-3 w-3" /> Add Slider
+                    </button>
+                  </div>
+                  {(selectedClip.controllerSliders ?? []).map((controller) => (
+                    <div key={controller.id} className="rounded bg-[#111215] border border-[#302A20] p-2 space-y-1.5">
+                      <div className="flex items-center gap-1">
+                        <input aria-label="Slider Controller Name" value={controller.name} maxLength={50}
+                          onChange={(event) => onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, name: event.target.value } : item))}
+                          className="min-w-0 flex-1 bg-transparent text-[10px] text-[#E6E8EC] outline-none" />
+                        <button type="button" aria-label="Delete Slider Controller" onClick={() => onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).filter((item) => item.id !== controller.id))}
+                          className="p-1 text-[#F87171] hover:bg-[#3A2024] rounded"><Trash2 className="h-3 w-3" /></button>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <input aria-label="Slider Minimum" type="number" value={controller.min} onChange={(event) => {
+                          const min = Number(event.target.value);
+                          if (Number.isFinite(min)) onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, min, max: Math.max(min, item.max), value: Math.max(min, item.value) } : item));
+                        }} className="w-14 bg-[#0B0D10] border border-[#30343D] rounded px-1 py-1 text-[9px] text-[#9BA1AD]" />
+                        <input aria-label="Master Slider Value" type="range" min={controller.min} max={Math.max(controller.min, controller.max)} value={Math.max(controller.min, Math.min(controller.max, controller.value))}
+                          onChange={(event) => onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, value: Number(event.target.value) } : item))}
+                          className="min-w-0 flex-1 studio-slider" />
+                        <input aria-label="Slider Value" type="number" value={controller.value} onChange={(event) => {
+                          const value = Number(event.target.value);
+                          if (Number.isFinite(value)) onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, value: Math.min(item.max, Math.max(item.min, value)) } : item));
+                        }} className="w-14 bg-[#0B0D10] border border-[#30343D] rounded px-1 py-1 text-[9px] text-[#E6E8EC]" />
+                        <input aria-label="Slider Maximum" type="number" value={controller.max} onChange={(event) => {
+                          const max = Number(event.target.value);
+                          if (Number.isFinite(max)) onUpdateControllerSliders(selectedClip.id, (selectedClip.controllerSliders ?? []).map((item) => item.id === controller.id ? { ...item, max: Math.max(item.min, max), value: Math.min(Math.max(item.min, max), item.value) } : item));
+                        }} className="w-14 bg-[#0B0D10] border border-[#30343D] rounded px-1 py-1 text-[9px] text-[#9BA1AD]" />
+                      </div>
+                    </div>
+                  ))}
+                  {(selectedClip.controllerSliders ?? []).length === 0 && <p className="text-[9px] text-[#7E8594]">Add a slider, then Pick Whip another layer property to this Null controller.</p>}
+                </div>
+              )}
 
               {isVisual && selectedClip.kind !== 'null' && (
                 <>
@@ -1154,7 +1268,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
         )}
 
         {/* Text Layer Properties — direct typography controls, no preset palette. */}
-        {selectedClip.kind === 'text' && selectedClip.textProps && (
+        {selectedClip.kind === 'text' && selectedTextProps && (
           <div className="p-3 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#E6E8EC]">Text & Typography</span>
@@ -1170,15 +1284,64 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <input
               type="text"
               aria-label="Text Content"
-              value={selectedClip.textProps.text}
+              value={selectedTextProps.text}
               onChange={(e) => onUpdateTextProps(selectedClip.id, { text: e.target.value })}
               className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#3B82F6]"
             />
+            <div className="rounded border border-[#344154] bg-[#121923] p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[#AFC9EA]">Source Text Expression</span>
+                <span className="text-[9px] text-[#7F91A8]">JS · per frame</span>
+              </div>
+              <textarea
+                aria-label="Source Text Expression"
+                spellCheck={false}
+                value={selectedTextProps.sourceTextExpression ?? ''}
+                onChange={(e) => onUpdateTextProps(selectedClip.id, { sourceTextExpression: e.target.value || undefined })}
+                placeholder={'value.text + " · " + time.toFixed(2)'}
+                rows={3}
+                className="w-full resize-y bg-[#090D13] border border-[#2B3747] rounded px-2 py-1.5 text-[10px] leading-relaxed font-mono text-[#D7E5F5] focus:outline-none focus:border-[#60A5FA]"
+              />
+              <p className="text-[9px] leading-relaxed text-[#8899AE]">Returns a string or TextDocument. Supports thisLayer, thisComp, effect properties, sampleImage() and async/await for Source Text sampling. Async results redraw when ready.</p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex items-center gap-1.5 text-[10px] text-[#A9B5C5]">
+                  <input type="checkbox" checked={Boolean(selectedTextProps.document?.boxText)}
+                    onChange={(e) => onUpdateTextProps(selectedClip.id, { document: { ...(selectedTextProps.document ?? {
+                      text: selectedTextProps.text, fontFamily: selectedTextProps.fontFamily ?? 'Plus Jakarta Sans',
+                      fontSize: selectedTextProps.fontSize, fontWeight: selectedTextProps.fontWeight,
+                      fillColor: selectedTextProps.color, strokeColor: selectedTextProps.strokeColor ?? '#000000',
+                      strokeWidth: selectedTextProps.strokeWidth ?? 0, tracking: selectedTextProps.letterSpacing,
+                      leading: selectedTextProps.fontSize * 1.2, justification: selectedTextProps.align,
+                      baselineShift: 0, fauxBold: false, fauxItalic: false, applyFill: true, applyStroke: (selectedTextProps.strokeWidth ?? 0) > 0,
+                      boxText: false, boxWidth: 0, boxHeight: 0, characterStyles: [], paragraphStyles: [],
+                    }), boxText: e.target.checked } })}
+                  />
+                  Box Text
+                </label>
+                <label className="text-[10px] text-[#A9B5C5]">Leading
+                  <input type="number" min={1} max={1000} value={selectedTextProps.document?.leading ?? selectedTextProps.fontSize * 1.2}
+                    onChange={(e) => {
+                      const leading = Number(e.target.value);
+                      if (Number.isFinite(leading) && leading > 0) onUpdateTextProps(selectedClip.id, { document: { ...(selectedTextProps.document ?? {
+                        text: selectedTextProps.text, fontFamily: selectedTextProps.fontFamily ?? 'Plus Jakarta Sans',
+                        fontSize: selectedTextProps.fontSize, fontWeight: selectedTextProps.fontWeight,
+                        fillColor: selectedTextProps.color, strokeColor: selectedTextProps.strokeColor ?? '#000000',
+                        strokeWidth: selectedTextProps.strokeWidth ?? 0, tracking: selectedTextProps.letterSpacing,
+                        leading: selectedTextProps.fontSize * 1.2, justification: selectedTextProps.align,
+                        baselineShift: 0, fauxBold: false, fauxItalic: false, applyFill: true, applyStroke: (selectedTextProps.strokeWidth ?? 0) > 0,
+                        boxText: false, boxWidth: 0, boxHeight: 0, characterStyles: [], paragraphStyles: [],
+                      }), leading } });
+                    }}
+                    className="mt-1 w-full bg-[#090D13] border border-[#2B3747] rounded px-2 py-1 text-[10px] text-white"
+                  />
+                </label>
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Font Family
                 <select
                   aria-label="Text Font Family"
-                  value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}
+                  value={selectedTextProps.fontFamily ?? 'Plus Jakarta Sans'}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { fontFamily: e.target.value })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
                 >
@@ -1197,7 +1360,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <label className="text-[10px] text-[#9BA1AD]">Alignment
                 <select
                   aria-label="Text Alignment"
-                  value={selectedClip.textProps.align}
+                  value={selectedTextProps.align}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { align: e.target.value as 'left' | 'center' | 'right' })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
                 >
@@ -1207,39 +1370,39 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-[10px] text-[#9BA1AD]">
-                Font Size · {selectedClip.textProps.fontSize}px
-                <input type="range" aria-label="Font Size" min={8} max={300} value={selectedClip.textProps.fontSize}
+                Font Size · {selectedTextProps.fontSize}px
+                <input type="range" aria-label="Font Size" min={8} max={300} value={selectedTextProps.fontSize}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { fontSize: Number(e.target.value) })} className="mt-1 w-full studio-slider" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
-                Font Weight · {selectedClip.textProps.fontWeight}
-                <input type="range" aria-label="Font Weight" min={100} max={900} step={100} value={selectedClip.textProps.fontWeight}
+                Font Weight · {selectedTextProps.fontWeight}
+                <input type="range" aria-label="Font Weight" min={100} max={900} step={100} value={selectedTextProps.fontWeight}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { fontWeight: Number(e.target.value) })} className="mt-1 w-full studio-slider" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
-                Tracking · {selectedClip.textProps.letterSpacing}px
-                <input type="range" aria-label="Letter Spacing" min={-8} max={60} value={selectedClip.textProps.letterSpacing}
+                Tracking · {selectedTextProps.letterSpacing}px
+                <input type="range" aria-label="Letter Spacing" min={-8} max={60} value={selectedTextProps.letterSpacing}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { letterSpacing: Number(e.target.value) })} className="mt-1 w-full studio-slider" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
-                Outline · {selectedClip.textProps.strokeWidth ?? 0}px
-                <input type="range" aria-label="Text Outline Width" min={0} max={16} step={0.5} value={selectedClip.textProps.strokeWidth ?? 0}
+                Outline · {selectedTextProps.strokeWidth ?? 0}px
+                <input type="range" aria-label="Text Outline Width" min={0} max={16} step={0.5} value={selectedTextProps.strokeWidth ?? 0}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { strokeWidth: Number(e.target.value) })} className="mt-1 w-full studio-slider" />
               </label>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Fill
-                <input type="color" aria-label="Text Color" value={selectedClip.textProps.color}
+                <input type="color" aria-label="Text Color" value={selectedTextProps.color}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { color: e.target.value })}
                   className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
               </label>
               <label className="text-[10px] text-[#9BA1AD]">Outline
-                <input type="color" aria-label="Text Outline Color" value={selectedClip.textProps.strokeColor ?? '#0F172A'}
+                <input type="color" aria-label="Text Outline Color" value={selectedTextProps.strokeColor ?? '#0F172A'}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { strokeColor: e.target.value })}
                   className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
               </label>
               <label className="text-[10px] text-[#9BA1AD]">Background
-                <input type="color" aria-label="Text Background Color" value={selectedClip.textProps.backgroundColor ?? '#111827'}
+                <input type="color" aria-label="Text Background Color" value={selectedTextProps.backgroundColor ?? '#111827'}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { backgroundColor: e.target.value })}
                   className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
               </label>
@@ -1255,19 +1418,80 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <div className="rounded border border-[#8B5CF6]/40 bg-[#171422] p-2.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-semibold text-[#C4B5FD]">3D Text Extrusion</span>
-                  <span className="text-[10px] font-mono-tabular text-[#DDD6FE]">{selectedClip.textProps.extrusionDepth ?? 24}px</span>
+                  <span className="text-[10px] font-mono-tabular text-[#DDD6FE]">{selectedTextProps.extrusionDepth ?? 24}px</span>
                 </div>
                 <input type="range" aria-label="3D Text Extrusion Depth" min={0} max={2000} step={1}
-                  value={selectedClip.textProps.extrusionDepth ?? 24}
+                  value={selectedTextProps.extrusionDepth ?? 24}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { extrusionDepth: Number(e.target.value) })}
                   className="w-full studio-slider" />
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-[10px] text-[#9BA1AD]">Side Material</label>
-                  <input type="color" aria-label="3D Text Extrusion Color" value={selectedClip.textProps.extrusionColor ?? '#334155'}
+                  <input type="color" aria-label="3D Text Extrusion Color" value={selectedTextProps.extrusionColor ?? '#334155'}
                     onChange={(e) => onUpdateTextProps(selectedClip.id, { extrusionColor: e.target.value })}
                     className="w-10 h-7 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
                 </div>
                 <span className="text-[9px] text-[#8B95A7]">Text is rasterized into the existing 3D camera plane; extrusion depth and material are editable per text layer.</span>
+              </div>
+            )}
+
+            {selectedTextProps && selectedTextDocument && (
+              <div className="pt-2 border-t border-[#2B303A] space-y-2">
+                <div className="text-[10px] font-semibold text-[#9BA1AD] uppercase tracking-wider">TextDocument · Editable Ranges</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[10px] text-[#9BA1AD]">Baseline Shift
+                    <input type="number" value={selectedTextDocument.baselineShift}
+                      onChange={(event) => {
+                        const baselineShift = Number(event.target.value);
+                        if (Number.isFinite(baselineShift)) onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, baselineShift } });
+                      }}
+                      className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-white" />
+                  </label>
+                  <label className="text-[10px] text-[#9BA1AD]">Box Width
+                    <input type="number" min={0} value={selectedTextDocument.boxWidth}
+                      onChange={(event) => {
+                        const boxWidth = Math.max(0, Number(event.target.value));
+                        if (Number.isFinite(boxWidth)) onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, boxWidth } });
+                      }}
+                      className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-white" />
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex items-center gap-1.5 text-[10px] text-[#A9B5C5]">
+                    <input type="checkbox" checked={selectedTextDocument.fauxBold}
+                      onChange={(event) => onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, fauxBold: event.target.checked } })} />
+                    Faux Bold
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[10px] text-[#A9B5C5]">
+                    <input type="checkbox" checked={selectedTextDocument.fauxItalic}
+                      onChange={(event) => onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, fauxItalic: event.target.checked } })} />
+                    Faux Italic
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[10px] text-[#A9B5C5]">
+                    <input type="checkbox" checked={Boolean(selectedTextDocument.smallCaps)}
+                      onChange={(event) => onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, smallCaps: event.target.checked } })} />
+                    Small Caps
+                  </label>
+                </div>
+                <label className="block text-[9px] text-[#8899AE]">Character Style Ranges · JSON</label>
+                <textarea key={selectedClip.id + '-character-ranges-' + JSON.stringify(selectedTextDocument.characterStyles)} rows={3} spellCheck={false}
+                  defaultValue={JSON.stringify(selectedTextDocument.characterStyles, null, 2)}
+                  onBlur={(event) => {
+                    try {
+                      const characterStyles = JSON.parse(event.currentTarget.value);
+                      if (Array.isArray(characterStyles)) onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, characterStyles } });
+                    } catch { /* Invalid JSON stays local and is not written into the project. */ }
+                  }}
+                  className="w-full resize-y bg-[#090D13] border border-[#2B3747] rounded px-2 py-1.5 text-[9px] leading-relaxed font-mono text-[#D7E5F5] focus:outline-none focus:border-[#60A5FA]" />
+                <label className="block text-[9px] text-[#8899AE]">Paragraph Style Ranges · JSON</label>
+                <textarea key={selectedClip.id + '-paragraph-ranges-' + JSON.stringify(selectedTextDocument.paragraphStyles)} rows={3} spellCheck={false}
+                  defaultValue={JSON.stringify(selectedTextDocument.paragraphStyles, null, 2)}
+                  onBlur={(event) => {
+                    try {
+                      const paragraphStyles = JSON.parse(event.currentTarget.value);
+                      if (Array.isArray(paragraphStyles)) onUpdateTextProps(selectedClip.id, { document: { ...selectedTextDocument, paragraphStyles } });
+                    } catch { /* Invalid JSON stays local and is not written into the project. */ }
+                  }}
+                  className="w-full resize-y bg-[#090D13] border border-[#2B3747] rounded px-2 py-1.5 text-[9px] leading-relaxed font-mono text-[#D7E5F5] focus:outline-none focus:border-[#60A5FA]" />
               </div>
             )}
 
@@ -1277,7 +1501,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#C8CDD6]">Animator</label>
                 <select
                   aria-label="Text Animator Preset"
-                  value={selectedClip.textProps.animator ?? 'none'}
+                  value={selectedTextProps.animator ?? 'none'}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { animator: e.target.value as TextAnimatorPreset })}
                   className="w-48 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
                 >
@@ -2170,8 +2394,70 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       </div>
                     </div>
 
+                    {fx.nativeOfxIdentifier && (
+                      <div className="text-[9px] text-[#91A2B8]">Native OpenFX · per-frame render · RGBA8 · {fx.nativeOfxParameters?.length ?? 0} discovered parameters</div>
+                    )}
+                    {(fx.nativeOfxParameters ?? [])
+                      .filter((parameter) => (parameter.dimension ?? parameter.defaultValues?.length ?? 1) > 1)
+                      .map((parameter) => {
+                        const dimension = Math.max(2, Math.min(4, parameter.dimension ?? parameter.defaultValues?.length ?? 2));
+                        const defaults = parameter.defaultValues ?? Array.from({ length: dimension }, () => parameter.defaultValue);
+                        const values = fx.nativeOfxVectorParams?.[parameter.id] ?? defaults;
+                        const componentNames = dimension === 4 ? ['R', 'G', 'B', 'A'] : dimension === 3 ? ['X', 'Y', 'Z'] : ['X', 'Y'];
+                        return (
+                          <div key={parameter.id} className="space-y-1.5 rounded border border-[#283341] bg-[#111923] p-2">
+                            <div className="text-[10px] font-semibold text-[#CDD8E8]">{parameter.label || parameter.id}</div>
+                            <div className="grid grid-cols-2 gap-2">
+                              {Array.from({ length: dimension }, (_, component) => (
+                                <label key={component} className="flex items-center gap-1.5 text-[9px] text-[#8F9DB0]">
+                                  <span className="w-3">{componentNames[component]}</span>
+                                  <input
+                                    type="number"
+                                    min={parameter.min}
+                                    max={parameter.max}
+                                    step={parameter.step}
+                                    value={Number((values[component] ?? defaults[component] ?? 0).toFixed(3))}
+                                    aria-label={fx.name + ' ' + parameter.label + ' ' + componentNames[component]}
+                                    onChange={(event) => {
+                                      const next = Number(event.target.value);
+                                      if (event.target.value !== '' && Number.isFinite(next)) {
+                                        onUpdateNativeOfxVectorParam(
+                                          selectedClip.id,
+                                          fx.id,
+                                          parameter.id,
+                                          component,
+                                          Math.max(parameter.min, Math.min(parameter.max, next))
+                                        );
+                                      }
+                                    }}
+                                    className="min-w-0 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#E0E6F0] focus:border-[#4B75B5] focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    title={'Reset ' + parameter.label + ' ' + componentNames[component]}
+                                    aria-label={'Reset ' + parameter.label + ' ' + componentNames[component]}
+                                    onClick={() => onUpdateNativeOfxVectorParam(
+                                      selectedClip.id,
+                                      fx.id,
+                                      parameter.id,
+                                      component,
+                                      defaults[component] ?? parameter.defaultValue
+                                    )}
+                                    className="rounded p-1 text-[#697486] hover:bg-[#252C37] hover:text-[#FBBF24]"
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                  </button>
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
                     {Object.entries(fx.params).map(([key]) => {
-                      const range = getParamRange(fx.type, key);
+                      const nativeParameter = fx.nativeOfxParameters?.find((parameter) => parameter.id === key);
+                      const range = nativeParameter
+                        ? { min: nativeParameter.min, max: nativeParameter.max, step: nativeParameter.step }
+                        : getParamRange(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
                       const keyframes = fx.keyframes?.[key] ?? [];
                       const keyframingActive = keyframes.length > 0;
@@ -2195,7 +2481,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                 className={hasKeyframeHere ? 'text-[#F59E0B]' : 'text-[#687181] hover:text-white'}>
                                 <Diamond className={`w-3 h-3 ${hasKeyframeHere ? 'fill-current' : ''}`} />
                               </button>
-                              <span className="text-[#9BA1AD] capitalize truncate">{key}</span>
+                              <span className="text-[#9BA1AD] capitalize truncate">{nativeParameter?.label || key}</span>
                               {keyframingActive && <span className="text-[9px] text-[#8B5CF6]">{keyframes.length} KF</span>}
                             </div>
                             <div className="flex items-center gap-1">

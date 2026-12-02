@@ -13,10 +13,12 @@
     - basic property usage
     - basic image access and rendering
  */
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 #include <new>
 #include "ofxImageEffect.h"
+#include "ofxParam.h"
 #include "ofxMemory.h"
 #include "ofxMultiThread.h"
 #include "ofxPixels.h"
@@ -25,6 +27,7 @@
 OfxHost               *gHost;
 OfxImageEffectSuiteV1 *gEffectHost = 0;
 OfxPropertySuiteV1    *gPropHost = 0;
+OfxParameterSuiteV1   *gParamHost = 0;
 
 // look up a pixel in the image, does bounds checking to see if it is in the image rectangle
 inline OfxRGBAColourB *
@@ -52,6 +55,16 @@ static OfxStatus render(OfxImageEffectHandle  instance,
   
   gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &time);
   gPropHost->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &renderWindow.x1);
+
+  // Read the animated scalar from the OFX instance at the current render time.
+  OfxParamSetHandle paramSet;
+  OfxParamHandle gainParam;
+  double gain = 1.0;
+  if (gEffectHost->getParamSet(instance, &paramSet) == kOfxStatOK &&
+      gParamHost->paramGetHandle(paramSet, "gain", &gainParam, NULL) == kOfxStatOK) {
+    gParamHost->paramGetValueAtTime(gainParam, time, &gain);
+  }
+  gain = std::max(0.0, std::min(4.0, gain));
 
   // fetch output clip
   OfxImageClipHandle outputClip;
@@ -107,9 +120,9 @@ static OfxStatus render(OfxImageEffectHandle  instance,
         OfxRGBAColourB *srcPix = pixelAddress(src, srcRect, x, y, srcRowBytes);
 
         if(srcPix) {
-          dstPix->r = 255 - srcPix->r;
-          dstPix->g = 255 - srcPix->g;
-          dstPix->b = 255 - srcPix->b;
+          dstPix->r = static_cast<unsigned char>(std::min(255.0, (255 - srcPix->r) * gain));
+          dstPix->g = static_cast<unsigned char>(std::min(255.0, (255 - srcPix->g) * gain));
+          dstPix->b = static_cast<unsigned char>(std::min(255.0, (255 - srcPix->b) * gain));
           dstPix->a = 255 - srcPix->a;
         }
         else {
@@ -158,6 +171,18 @@ describeInContext( OfxImageEffectHandle  effect,  OfxPropertySetHandle /*inArgs*
   // set the component types we can handle on our main input
   gPropHost->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
 
+  // A real animatable scalar used by the native-host integration test.
+  OfxParamSetHandle paramSet;
+  OfxPropertySetHandle gainProperties;
+  if (gEffectHost->getParamSet(effect, &paramSet) != kOfxStatOK ||
+      gParamHost->paramDefine(paramSet, kOfxParamTypeDouble, "gain", &gainProperties) != kOfxStatOK) {
+    return kOfxStatFailed;
+  }
+  gPropHost->propSetString(gainProperties, kOfxPropLabel, 0, "Gain");
+  gPropHost->propSetDouble(gainProperties, kOfxParamPropDefault, 0, 1.0);
+  gPropHost->propSetDouble(gainProperties, kOfxParamPropMin, 0, 0.0);
+  gPropHost->propSetDouble(gainProperties, kOfxParamPropMax, 0, 4.0);
+
   return kOfxStatOK;
 }
 
@@ -196,7 +221,8 @@ onLoad(void)
     
     gEffectHost     = (OfxImageEffectSuiteV1 *) gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
     gPropHost       = (OfxPropertySuiteV1 *)    gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
-    if(!gEffectHost || !gPropHost)
+    gParamHost      = (OfxParameterSuiteV1 *)   gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+    if(!gEffectHost || !gPropHost || !gParamHost)
         return kOfxStatErrMissingHostFeature;
     return kOfxStatOK;
 }

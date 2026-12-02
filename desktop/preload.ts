@@ -172,13 +172,23 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     ipcRenderer.invoke('kinetix:import-openvdb-cache'),
   renderOpenFxFrame: (args: {
     identifier: string;
+    context?: string;
     width: number;
     height: number;
     fps: number;
     timeSeconds: number;
     pixelAspect?: number;
-    rgba: ArrayBuffer | Uint8Array;
-  }): Promise<{ width: number; height: number; format: 'RGBA8'; rgba: ArrayBuffer }> =>
+    parameters?: Record<string, number | boolean | string | number[]>;
+    rgba?: ArrayBuffer | Uint8Array;
+    inputFrames?: Array<{
+      clipName: string;
+      timeSeconds: number;
+      width: number;
+      height: number;
+      pixelAspect?: number;
+      rgba: ArrayBuffer | Uint8Array;
+    }>;
+  }): Promise<{ width: number; height: number; format: 'RGBA8'; rgba: ArrayBuffer; instanceReused?: boolean; context?: string }> =>
     ipcRenderer.invoke('kinetix:render-ofx-frame', args),
   scanOpenFxPlugins: (): Promise<{
       cancelled: boolean;
@@ -194,6 +204,28 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
         apiVersion: number;
         contexts: string[];
         pixelFormats: string[];
+        parameters?: Array<{
+          id: string;
+          label: string;
+          type: string;
+          defaultValue: number;
+          defaultValues?: number[];
+          dimension?: number;
+          min: number;
+          max: number;
+          step: number;
+        }>;
+        parametersByContext?: Record<string, Array<{
+          id: string;
+          label: string;
+          type: string;
+          defaultValue: number;
+          defaultValues?: number[];
+          dimension?: number;
+          min: number;
+          max: number;
+          step: number;
+        }>>;
         trustedByUser: boolean;
       }>;
       warning: string;

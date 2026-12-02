@@ -4,6 +4,7 @@ import {
   CompositionSettings,
   EffectItem,
   LayerMask,
+  SourceInfo,
   PathPoint,
   TimelineClip,
   TimelineTrack,
@@ -23,8 +24,13 @@ import {
   resolveWorldTransform,
   rotateVector3,
 } from '../engine/math3d';
-import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime } from '../engine/keyframes';
-import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
+import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime, interpolateKeyframes } from '../engine/keyframes';
+import { evaluateExpressionValue, evaluateExpressionAsync } from '../engine/expressions';
+import type { ExpressionRuntimeHost } from '../engine/expressions';
+import { layerPointToComp, compPointToLayer, layerVectorToComp, compVectorToLayer } from '../engine/expressionProjection';
+import { createTextDocument, normalizeTextDocument, getTextCharacterStyle, getTextParagraphStyle } from '../engine/textDocument';
+import { invertMatrix4, transformDirection3, transformPoint3 } from '../engine/matrix4';
+import { evaluateEffectParamValue, evaluateEffectStackAtTime } from '../engine/effectKeyframes';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
@@ -41,11 +47,83 @@ import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 import type { MatteFrame } from '../engine/personSegmentation';
 import { getPersonMatteFrame } from '../engine/personMatteStore';
 import { evaluateVectorMaskGraph } from '../engine/vectorMasks';
+import { createExpressionSampleRuntime, enterExpressionSample } from '../engine/expressionSampleRuntime';
+import type { ExpressionSampleRuntime } from '../engine/expressionSampleRuntime';
+
+export interface ExpressionTextCacheEntry {
+  status: 'pending' | 'resolved';
+  value?: unknown;
+  promise?: Promise<void>;
+  expression: string;
+  frame: number;
+}
+
+export type NativeOfxParameterValue = number | boolean | string | number[];
+
+export type NativeOfxRenderInputFrame = {
+  clipName: string;
+  timeSeconds: number;
+  width: number;
+  height: number;
+  pixelAspect?: number;
+  rgba: ArrayBuffer | Uint8Array;
+};
+
+export type NativeOfxRenderRequest = {
+  identifier: string;
+  context?: string;
+  inputFrames?: NativeOfxRenderInputFrame[];
+  width: number;
+  height: number;
+  fps: number;
+  timeSeconds: number;
+  pixelAspect?: number;
+  parameters?: Record<string, NativeOfxParameterValue>;
+  rgba: ArrayBuffer | Uint8Array;
+};
+
+export type NativeOfxRenderResult = {
+  width: number;
+  height: number;
+  format: 'RGBA8';
+  rgba: ArrayBuffer;
+};
+
+export type NativeOfxRenderer = (request: NativeOfxRenderRequest) => Promise<NativeOfxRenderResult>;
+
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
+  /** Async Source Text expression results keyed by clip/expression/frame. */
+  expressionText: Map<string, ExpressionTextCacheEntry>;
+  /** Private video elements used by renderer-backed sampleImage calls; never seek the active preview videos. */
+  expressionSampleVideos: Map<string, Map<string, HTMLVideoElement>>;
+  /** Decoded image elements used by renderer-backed sampleImage calls, including hidden source layers. */
+  expressionSampleImages: Map<string, Map<string, HTMLImageElement>>;
+  /** Serializes async sample seeks per target/mode so concurrent expressions cannot race one decoder. */
+  expressionSampleQueues: Map<string, Promise<void>>;
+  /** Shared recursion/cycle budget for nested renderer-backed sampleImage calls. */
+  expressionSampleRuntime?: ExpressionSampleRuntime;
+  /** Native OpenFX frame renderer supplied by the Electron preload bridge. */
+  nativeOfxRenderer?: NativeOfxRenderer;
+  /** Completed native OFX RGBA8 outputs, keyed by effect/time/input pixels/parameters. */
+  nativeOfxFrames: Map<string, { width: number; height: number; pixels: Uint8ClampedArray }>;
+  /** In-flight native OFX per-frame helper requests. */
+  nativeOfxPending: Map<string, Promise<void>>;
+  /** Failed frame keys are remembered so broken vendor effects do not create repaint loops. */
+  nativeOfxFailed: Set<string>;
+  /** Composition rate passed into the native OFX frame context. */
+  nativeOfxFps?: number;
+  /** Last renderer callback used to repaint after a native OFX frame completes. */
+  nativeOfxOnReady?: () => void;
+  /** Scene identity for invalidating private expression-sampling media after edits. */
+  expressionSampleScene?: {
+    composition: CompositionSettings;
+    clips: TimelineClip[];
+    tracks: TimelineTrack[];
+  };
   /** Small in-memory window around the playhead; full sequences remain in IndexedDB. */
   personMatteFrames: Map<string, Map<number, MatteFrame>>;
   /** Sequence revision associated with each clip's cached matte-frame window. */
@@ -57,6 +135,13 @@ export function createMediaCache(): MediaCache {
     images: new Map(),
     videos: new Map(),
     scratch: new Map(),
+    expressionText: new Map(),
+    expressionSampleVideos: new Map(),
+    expressionSampleImages: new Map(),
+    expressionSampleQueues: new Map(),
+    nativeOfxFrames: new Map(),
+    nativeOfxPending: new Map(),
+    nativeOfxFailed: new Set(),
     personMatteFrames: new Map(),
     personMatteRevisions: new Map(),
   };
@@ -166,7 +251,8 @@ function drawPerspectiveLayerPlane(
   anchorY: number,
   cameraState: CameraViewState,
   planeDepth = 0,
-  perspectiveQuality: 'preview' | 'balanced' | 'master' = 'preview'
+  perspectiveQuality: 'preview' | 'balanced' | 'master' = 'preview',
+  composition?: CompositionSettings
 ) {
   // A single affine triangle cannot represent perspective-correct interpolation.
   // Higher offline tiers subdivide the plane more densely to prevent visible
@@ -199,7 +285,8 @@ function drawPerspectiveLayerPlane(
           sx - width / 2,
           sy - height / 2,
           planeDepth,
-          cameraState
+          cameraState,
+          composition
         );
       const p00 = project(sx0, sy0);
       const p10 = project(sx1, sy0);
@@ -246,11 +333,13 @@ function drawExtrudedShapeSides(
   height: number,
   anchorX: number,
   anchorY: number,
-  depth: number
+  depth: number,
+  composition?: CompositionSettings,
+  runtimeHost?: ExpressionRuntimeHost
 ) {
   const props = clip.shapeProps;
   if (!props || Math.abs(depth) <= 0.01) return;
-  const shapeTransform = evaluateClipTransform(clip, playheadTime);
+  const shapeTransform = evaluateClipTransform(clip, playheadTime, clips, new Set(), composition, runtimeHost);
   const shapeWidth = Math.max(1, shapeTransform.shapeWidth ?? props.width);
   const shapeHeight = Math.max(1, shapeTransform.shapeHeight ?? props.height);
   const halfW = shapeWidth / 2;
@@ -291,7 +380,8 @@ function drawExtrudedShapeSides(
       point.x - anchorX,
       point.y - anchorY,
       z,
-      cameraState
+      cameraState,
+      composition
     );
 
   ctx.save();
@@ -518,6 +608,355 @@ function getOrLoadVideo(
 }
 
 /**
+ * Applies the same supported layer color-grade stages used by the Canvas renderer
+ * to the temporary expression sample patch. This keeps postEffect samples aligned
+ * with the rendered layer without invoking a second full composition render.
+ */
+function applyExpressionSampleColorGrade(context: CanvasRenderingContext2D, clip: TimelineClip): void {
+  const grade = resolveActiveColorGrade(clip.colorGrade);
+  if (!grade) return;
+  const canvas = context.canvas;
+  if (grade.inputLutData) applyCubeLutToCanvas(canvas, grade.inputLutData);
+  context.save();
+  context.translate(canvas.width / 2, canvas.height / 2);
+  applyDaVinciToneOverlay(context, grade, canvas.width, canvas.height);
+  context.restore();
+  if (grade.lutData) applyCubeLutToCanvas(canvas, grade.lutData);
+  if (grade.lookLutData) applyCubeLutToCanvas(canvas, grade.lookLutData, grade.lookIntensity ?? 100);
+
+  const hslSecondary = grade.hslSecondary;
+  const rgbCurves = grade.rgbCurves;
+  const secondaryCurves = grade.lumetriCurves;
+  const curveValues = rgbCurves ? [
+    rgbCurves.master.shadows, rgbCurves.master.midtones, rgbCurves.master.highlights,
+    rgbCurves.red.shadows, rgbCurves.red.midtones, rgbCurves.red.highlights,
+    rgbCurves.green.shadows, rgbCurves.green.midtones, rgbCurves.green.highlights,
+    rgbCurves.blue.shadows, rgbCurves.blue.midtones, rgbCurves.blue.highlights,
+  ] : [];
+  const hasRgbCurves = curveValues.some((value) => Math.abs(value) > 0.01);
+  const secondaryCurveArrays: number[][] = secondaryCurves
+    ? [secondaryCurves.hueVsSat, secondaryCurves.hueVsHue, secondaryCurves.hueVsLuma, secondaryCurves.lumaVsSat, secondaryCurves.satVsSat]
+    : [];
+  const hasSecondaryCurves = secondaryCurveArrays.some((values) => values.some((value) => Math.abs(value) > 0.01));
+  const sharpenAmount = grade.sharpenAmount ?? 0;
+  const fadedFilm = grade.fadedFilm ?? 0;
+  const hasCreativeTint = Math.hypot(
+    grade.shadowTint?.r ?? 0, grade.shadowTint?.g ?? 0, grade.shadowTint?.b ?? 0,
+    grade.highlightTint?.r ?? 0, grade.highlightTint?.g ?? 0, grade.highlightTint?.b ?? 0
+  ) > 0.001;
+  const hasCreativeLook = Boolean(grade.look && grade.look !== 'None' && !grade.lookLutData && (grade.lookIntensity ?? 100) > 0);
+  if (hslSecondary?.enabled || hasRgbCurves || hasSecondaryCurves || sharpenAmount > 0.1 ||
+      fadedFilm > 0.1 || hasCreativeTint || hasCreativeLook) {
+    const image = context.getImageData(0, 0, canvas.width, canvas.height);
+    if (rgbCurves && hasRgbCurves) applyLumetriRgbCurvesToPixels(image.data, rgbCurves);
+    if (secondaryCurves && hasSecondaryCurves) applyLumetriSecondaryCurvesToPixels(image.data, secondaryCurves);
+    if (hslSecondary?.enabled) applyHslSecondaryToPixels(image.data, hslSecondary, image.width, image.height);
+    if (sharpenAmount > 0.1) applyLumetriSharpenToPixels(image.data, image.width, image.height, sharpenAmount);
+    if (fadedFilm > 0.1 || hasCreativeTint) {
+      applyLumetriCreativeToPixels(image.data, fadedFilm, grade.shadowTint, grade.highlightTint);
+    }
+    if (hasCreativeLook) applyLumetriBuiltInLookToPixels(image.data, grade.look ?? 'None', grade.lookIntensity ?? 100);
+    context.putImageData(image, 0, 0);
+  }
+}
+
+/**
+ * Bridges the sandboxed AE-style expression host to real decoded media and the active camera.
+ * sampleImage() returns normalized RGBA; sampleImageAsync() awaits decode/seek for offline scripts.
+ */
+export function createExpressionRuntimeHost(
+  cache: MediaCache,
+  clips: TimelineClip[],
+  composition: CompositionSettings,
+  tracks?: TimelineTrack[]
+): ExpressionRuntimeHost {
+  const clipById = (id: string) => clips.find((clip) => clip.id === id);
+  // Use the same visible/solo video-track rule as renderCompositionFrame.
+  const videoTracks = tracks?.filter((track) => track.kind === 'video') ?? [];
+  const hasSoloVideo = videoTracks.some((track) => track.solo);
+  const visibleTrackIds = tracks
+    ? new Set(videoTracks.filter((track) => track.visible && (!hasSoloVideo || track.solo)).map((track) => track.id))
+    : undefined;
+  const activeCameraAt = (time: number) => clips.find((clip) =>
+    clip.kind === 'camera' &&
+    (!visibleTrackIds || visibleTrackIds.has(clip.trackId)) &&
+    time >= clip.start && time <= clip.start + clip.duration
+  ) ?? null;
+  const hostSamplingStack = new Set<string>();
+  let runtimeHost: ExpressionRuntimeHost;
+  const sourceInfo = (clip: TimelineClip): SourceInfo => clip.sourceInfo ?? {
+    name: clip.name,
+    width: 0,
+    height: 0,
+    duration: clip.duration,
+    frameRate: composition.fps,
+    pixelAspect: 1,
+    displayStartTime: 0,
+    hasVideo: clip.kind === 'video' || clip.kind === 'image',
+    hasAudio: clip.kind === 'video' || clip.kind === 'audio',
+    sourceType: clip.kind === 'video' ? 'video' : clip.kind === 'image' ? 'still' : clip.kind === 'audio' ? 'audio' : clip.kind === 'text' ? 'text' : clip.kind === 'shape' ? 'shape' : 'generated',
+  };
+  const cameraAt = (time: number) => resolveCameraViewState(
+    activeCameraAt(time), clips, time, composition.width, composition.height, composition
+  );
+
+  const getImageElement = (clip: TimelineClip, time: number): HTMLImageElement | HTMLVideoElement | null => {
+    if (!clip.src) return null;
+    if (clip.kind === 'image') return getOrLoadImage(cache, clip.src);
+    if (clip.kind === 'video') {
+      const localTime = getClipLocalTime(clip, time);
+      const sourceTime = clip.sourceIn + localTime;
+      const video = getOrLoadVideo(
+        cache, clip.src, sourceTime, false, undefined,
+        getClipSpeedAtLocalTime(clip, localTime),
+        clip.reversed
+      );
+      return video;
+    }
+    return null;
+  };
+
+  // The async decoder is separate from the preview path so normal frame rendering never blocks.
+  const getImageElementAsync = async (clip: TimelineClip, time: number) => {
+    if (!clip.src) return null;
+    if (clip.kind === 'image') {
+      let image = cache.images.get(clip.src);
+      if (!image) {
+        image = new Image();
+        image.crossOrigin = 'anonymous';
+        image.src = clip.src;
+        cache.images.set(clip.src, image);
+      }
+      if (!image.complete) {
+        await new Promise<void>((resolve) => {
+          const done = () => resolve();
+          image.addEventListener('load', done, { once: true });
+          image.addEventListener('error', done, { once: true });
+          setTimeout(done, 5000);
+        });
+      }
+      return image.complete && image.naturalWidth > 0 ? image : null;
+    }
+    if (clip.kind !== 'video') return null;
+    let video = cache.videos.get(clip.src);
+    if (!video) {
+      video = document.createElement('video');
+      video.src = clip.src;
+      video.muted = true;
+      video.playsInline = true;
+      video.crossOrigin = 'anonymous';
+      video.preload = 'auto';
+      cache.videos.set(clip.src, video);
+    }
+    if (video.readyState < 2) {
+      await new Promise<void>((resolve) => {
+        const done = () => resolve();
+        video.addEventListener('loadeddata', done, { once: true });
+        video.addEventListener('error', done, { once: true });
+        setTimeout(done, 7000);
+      });
+    }
+    if (video.readyState < 2) return null;
+    if (!video.paused) video.pause();
+    const local = getClipLocalTime(clip, time);
+    const target = Math.max(0, Math.min(video.duration || local, clip.sourceIn + local));
+    if (Math.abs(video.currentTime - target) > 0.02) {
+      await new Promise<void>((resolve) => {
+        const done = () => resolve();
+        video.addEventListener('seeked', done, { once: true });
+        video.currentTime = target;
+        setTimeout(done, 3000);
+      });
+    }
+    return video.readyState >= 2 && !video.seeking ? video : null;
+  };
+
+  const sampleElement = (
+    clip: TimelineClip,
+    element: CanvasImageSource,
+    point: number[],
+    radius: number[],
+    postEffect: boolean,
+    time: number
+  ) => {
+    const dimensions = element as HTMLImageElement & HTMLVideoElement;
+    const sourceWidth = dimensions.videoWidth || dimensions.naturalWidth || sourceInfo(clip).width || 1;
+    const sourceHeight = dimensions.videoHeight || dimensions.naturalHeight || sourceInfo(clip).height || 1;
+    const px = Number(point[0] ?? 0);
+    const py = Number(point[1] ?? 0);
+    const rx = Math.max(0, Math.min(64, Number(radius[0] ?? 0.5)));
+    const ry = Math.max(0, Math.min(64, Number(radius[1] ?? radius[0] ?? 0.5)));
+    if (![px, py, rx, ry].every(Number.isFinite)) return [0, 0, 0, 0];
+    const effects = postEffect
+      ? evaluateEffectStackAtTime(clip.effects ?? [], getClipTimelineTime(clip, time))
+      : [];
+    const blurPadding = postEffect ? Math.max(0, ...effects.filter((fx) => fx.enabled).map((fx) => {
+      if (fx.type === 'blur') return Number(fx.params.radius ?? 0);
+      if (fx.type === 'motionblur') return Number(fx.params.amount ?? 0) * 0.22;
+      if (fx.type === 'glow') return Number(fx.params.radius ?? 16);
+      if (fx.type === 'dropshadow') return Number(fx.params.blur ?? 16) + Number(fx.params.distance ?? 10);
+      return 0;
+    })) : 0;
+    const padding = Math.max(0, Math.min(80, Math.ceil(blurPadding)));
+    const sourceX = Math.max(0, Math.min(sourceWidth - 1, Math.floor(px - rx - padding)));
+    const sourceY = Math.max(0, Math.min(sourceHeight - 1, Math.floor(py - ry - padding)));
+    const sourceRight = Math.min(sourceWidth, Math.ceil(px + rx + padding));
+    const sourceBottom = Math.min(sourceHeight, Math.ceil(py + ry + padding));
+    const sourceW = Math.max(1, sourceRight - sourceX);
+    const sourceH = Math.max(1, sourceBottom - sourceY);
+    const canvas = getScratchCanvas(cache, 'expression-sample-' + clip.id, sourceW, sourceH);
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) return [0, 0, 0, 0];
+    context.save();
+    context.filter = postEffect ? buildFilterString(effects, 1, clip.colorGrade) : 'none';
+    if (postEffect) {
+      const glowFx = effects.find((fx) => fx.enabled && fx.type === 'glow');
+      const shadowFx = effects.find((fx) => fx.enabled && fx.type === 'dropshadow');
+      if (glowFx) {
+        context.shadowColor = 'rgba(96, 165, 250, 0.8)';
+        context.shadowBlur = (glowFx.params.radius ?? 16) * ((glowFx.params.intensity ?? 50) / 50);
+      } else if (shadowFx) {
+        context.shadowColor = 'rgba(0, 0, 0, ' + Math.max(0, Math.min(1, (shadowFx.params.opacity ?? 70) / 100)) + ')';
+        context.shadowBlur = shadowFx.params.blur ?? 16;
+        context.shadowOffsetX = (shadowFx.params.distance ?? 10) * 0.5;
+        context.shadowOffsetY = shadowFx.params.distance ?? 10;
+      }
+    }
+    try {
+      context.drawImage(element, sourceX, sourceY, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
+      if (postEffect) applyExpressionSampleColorGrade(context, clip);
+
+      const sampleLeft = Math.max(0, Math.min(canvas.width - 1, Math.floor(px - rx - sourceX)));
+      const sampleTop = Math.max(0, Math.min(canvas.height - 1, Math.floor(py - ry - sourceY)));
+      const sampleRight = Math.min(canvas.width, Math.max(sampleLeft + 1, Math.ceil(px + rx - sourceX)));
+      const sampleBottom = Math.min(canvas.height, Math.max(sampleTop + 1, Math.ceil(py + ry - sourceY)));
+      const pixels = context.getImageData(sampleLeft, sampleTop, sampleRight - sampleLeft, sampleBottom - sampleTop).data;
+      let red = 0, green = 0, blue = 0, alpha = 0, count = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        red += pixels[index]; green += pixels[index + 1]; blue += pixels[index + 2]; alpha += pixels[index + 3]; count++;
+      }
+      const divisor = Math.max(1, count * 255);
+      return [red / divisor, green / divisor, blue / divisor, alpha / divisor];
+    } catch {
+      // Tainted/unsupported cross-origin media safely returns transparent black.
+      return [0, 0, 0, 0];
+    } finally {
+      context.restore();
+    }
+  };
+
+  const sample = (clipId: string, point: number[], radius: number[], postEffect: boolean, time: number) => {
+    const clip = clipById(clipId);
+    if (!clip) return [0, 0, 0, 0];
+    const element = getImageElement(clip, time);
+    return element && !(element instanceof HTMLVideoElement && element.seeking)
+      ? sampleElement(clip, element, point, radius, postEffect, time)
+      : [0, 0, 0, 0];
+  };
+
+  runtimeHost = {
+    getSourceInfo: (clipId) => {
+      const clip = clipById(clipId);
+      return clip ? sourceInfo(clip) : undefined;
+    },
+    getActiveCameraId: (time) => activeCameraAt(time)?.id,
+    sampleImage: sample,
+    sampleImageAsync: async (clipId, point, radius, postEffect, time) => {
+      const clip = clipById(clipId);
+      if (!clip) return [0, 0, 0, 0];
+      const element = await getImageElementAsync(clip, time);
+      return element ? sampleElement(clip, element, point, radius, postEffect, time) : [0, 0, 0, 0];
+    },
+    toComp: (clipId, point, time, matrix) => {
+      const camera = cameraAt(time);
+      if (clipById(clipId)?.is3D) {
+        return layerPointToComp(matrix, point, camera, composition.width, composition.height);
+      }
+      const local = transformPoint3(matrix, { x: point[0] ?? 0, y: point[1] ?? 0, z: point[2] ?? 0 });
+      return [local.x + composition.width / 2, local.y + composition.height / 2, local.z];
+    },
+    fromComp: (clipId, point, time, matrix) => {
+      const camera = cameraAt(time);
+      if (clipById(clipId)?.is3D) {
+        return compPointToLayer(matrix, point, camera, composition.width, composition.height);
+      }
+      const inverse = invertMatrix4(matrix);
+      if (!inverse) return [Number.NaN, Number.NaN, Number.NaN];
+      const local = transformPoint3(inverse, {
+        x: Number(point[0] ?? composition.width / 2) - composition.width / 2,
+        y: Number(point[1] ?? composition.height / 2) - composition.height / 2,
+        z: Number(point[2] ?? 0),
+      });
+      return [local.x, local.y, local.z];
+    },
+    toCompVec: (clipId, vector, time, matrix) => {
+      const camera = cameraAt(time);
+      if (clipById(clipId)?.is3D) {
+        return layerVectorToComp(matrix, vector, camera, composition.width, composition.height);
+      }
+      const v = transformDirection3(matrix, { x: vector[0] ?? 0, y: vector[1] ?? 0, z: vector[2] ?? 0 });
+      return [v.x, v.y, v.z];
+    },
+    fromCompVec: (clipId, vector, time, matrix) => {
+      const camera = cameraAt(time);
+      if (clipById(clipId)?.is3D) {
+        return compVectorToLayer(matrix, vector, camera, composition.width, composition.height);
+      }
+      const inverse = invertMatrix4(matrix);
+      if (!inverse) return [Number.NaN, Number.NaN, Number.NaN];
+      const v = transformDirection3(inverse, { x: vector[0] ?? 0, y: vector[1] ?? 0, z: vector[2] ?? 0 });
+      return [v.x, v.y, v.z];
+    },
+    sampleLayerProperty: (clipId, property, time) => {
+      const clip = clipById(clipId);
+      if (!clip) return undefined;
+      if (property.startsWith('controller:')) {
+        const slider = clip.controllerSliders?.find((item) => item.id === property.slice(11));
+        return slider && Number.isFinite(slider.value) ? slider.value : undefined;
+      }
+      const stackKey = clip.id + ':' + property;
+      const fallback = Number((clip.transform as unknown as Record<string, number | undefined>)[property] ??
+        (property === 'scaleX' || property === 'scaleY' || property === 'scaleZ' ? clip.transform.scale : undefined));
+      if (hostSamplingStack.has(stackKey)) return Number.isFinite(fallback) ? fallback : undefined;
+      hostSamplingStack.add(stackKey);
+      try {
+        const transform = evaluateClipTransform(clip, time, clips, new Set(hostSamplingStack), composition, runtimeHost);
+        const value = (transform as unknown as Record<string, unknown>)[property];
+        return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+      } finally {
+        hostSamplingStack.delete(stackKey);
+      }
+    },
+    sampleEffectProperty: (clipId, effectId, parameter, time) => {
+      const clip = clipById(clipId);
+      const effect = clip?.effects.find((candidate) => candidate.id === effectId);
+      if (!clip || !effect || typeof effect.params[parameter] !== 'number') return undefined;
+      const value = evaluateEffectParamValue(effect, parameter, getClipTimelineTime(clip, time));
+      return Number.isFinite(value) ? value : undefined;
+    },
+    sampleNestedEffectProperty: (clipId, effectId, propertyId, time) => {
+      const clip = clipById(clipId);
+      const effect = clip?.effects.find((candidate) => candidate.id === effectId);
+      if (!clip || !effect) return undefined;
+      const findProperty = (groups: import('../types/editor').EffectPropertyGroup[]): import('../types/editor').EffectProperty | undefined => {
+        for (const group of groups) {
+          const found = group.properties?.find((property) => property.id === propertyId);
+          if (found) return found;
+          const nested = findProperty(group.groups ?? []);
+          if (nested) return nested;
+        }
+        return undefined;
+      };
+      const property = findProperty(effect.propertyGroups ?? []);
+      if (!property || typeof property.value !== 'number') return undefined;
+      const value = interpolateKeyframes(property.keyframes, getClipTimelineTime(clip, time), property.value);
+      return Number.isFinite(value) ? value : undefined;
+    },
+  };
+  return runtimeHost;
+}
+
+/**
  * Awaits active image decode and video frame seeks before offline rendering/snapshot.
  */
 export async function awaitMediaReadyForFrame(
@@ -528,6 +967,7 @@ export async function awaitMediaReadyForFrame(
 ): Promise<void> {
   const transitionMediaIds = new Set<string>();
   for (const incoming of clips) {
+    if (disableTransitions) break;
     const transition = incoming.transitionIn;
     if (!transition) continue;
     const outgoing = findAdjacentOutgoingClip(clips, incoming, fps);
@@ -1458,7 +1898,7 @@ function renderAdvancedWarpEffect(
   return true;
 }
 
-function applyAdvancedPostEffect(
+function applyNativeOpenFxPostEffect(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
@@ -1466,6 +1906,113 @@ function applyAdvancedPostEffect(
   time: number,
   mediaCache: MediaCache
 ): boolean {
+  const identifier = fx.nativeOfxIdentifier;
+  if (!identifier) return false;
+  const renderer = mediaCache.nativeOfxRenderer;
+  if (!renderer || width < 1 || height < 1 || width > 4096 || height > 4096) return true;
+
+  let source: ImageData;
+  try {
+    source = ctx.getImageData(0, 0, width, height);
+  } catch {
+    // Cross-origin/tainted frames are not passed to native code.
+    return true;
+  }
+
+  // Fingerprint the actual upstream pixels as well as effect/time/parameter state.
+  // This makes cache entries safe when the source frame, an earlier effect, or a
+  // keyframed OFX parameter changes while the clip ID remains stable.
+  let hash = 2166136261;
+  for (let index = 0; index < source.data.length; index++) {
+    hash ^= source.data[index];
+    hash = Math.imul(hash, 16777619);
+  }
+  const parameters: Record<string, NativeOfxParameterValue> = {};
+  for (const [key, raw] of Object.entries(fx.params ?? {})) {
+    if (/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(key) && Number.isFinite(raw)) {
+      parameters[key] = raw;
+    }
+  }
+  for (const [key, raw] of Object.entries(fx.nativeOfxVectorParams ?? {})) {
+    if (/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(key) &&
+        Array.isArray(raw) && raw.length >= 2 && raw.length <= 4 &&
+        raw.every((component) => Number.isFinite(component))) {
+      parameters[key] = raw.slice();
+    }
+  }
+  const parameterKey = JSON.stringify(Object.keys(parameters).sort().map((key) => [key, parameters[key]]));
+  const cacheKey = [
+    fx.id, identifier, fx.nativeOfxContext ?? 'OfxImageEffectContextFilter', time.toFixed(5), width + 'x' + height,
+    (hash >>> 0).toString(16), parameterKey,
+  ].join('|');
+
+  const cached = mediaCache.nativeOfxFrames.get(cacheKey);
+  if (cached && cached.width === width && cached.height === height) {
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(cached.pixels), width, height), 0, 0);
+    mediaCache.nativeOfxFrames.delete(cacheKey);
+    mediaCache.nativeOfxFrames.set(cacheKey, cached);
+    return true;
+  }
+
+  if (mediaCache.nativeOfxFailed.has(cacheKey)) return true;
+  if (!mediaCache.nativeOfxPending.has(cacheKey)) {
+    const input = source.data.slice().buffer;
+    const request = renderer({
+      identifier,
+      context: fx.nativeOfxContext ?? 'OfxImageEffectContextFilter',
+      width,
+      height,
+      fps: mediaCache.nativeOfxFps ?? 30,
+      timeSeconds: Math.max(0, time),
+      pixelAspect: 1,
+      parameters,
+      rgba: input,
+    }).then((result) => {
+      if (result.width !== width || result.height !== height ||
+          result.format !== 'RGBA8' || result.rgba.byteLength !== width * height * 4) {
+        throw new Error('The native OFX helper returned an invalid RGBA8 timeline frame.');
+      }
+      const pixels = new Uint8ClampedArray(result.rgba.slice(0));
+      mediaCache.nativeOfxFrames.set(cacheKey, { width, height, pixels });
+      while (mediaCache.nativeOfxFrames.size > 48) {
+        const oldest = mediaCache.nativeOfxFrames.keys().next().value;
+        if (!oldest) break;
+        mediaCache.nativeOfxFrames.delete(oldest);
+      }
+    }).catch((error) => {
+      // Keep the current frame unmodified when a plug-in rejects this frame.
+      // The same frame is not retried continuously; a time/parameter/input change
+      // generates a new cache key and allows a fresh render attempt.
+      mediaCache.nativeOfxFailed.add(cacheKey);
+      while (mediaCache.nativeOfxFailed.size > 96) {
+        const oldest = mediaCache.nativeOfxFailed.values().next().value;
+        if (!oldest) break;
+        mediaCache.nativeOfxFailed.delete(oldest);
+      }
+      console.warn('[Kinetix OFX]', fx.name, error instanceof Error ? error.message : String(error));
+    }).finally(() => {
+      mediaCache.nativeOfxPending.delete(cacheKey);
+      mediaCache.nativeOfxOnReady?.();
+    });
+    mediaCache.nativeOfxPending.set(cacheKey, request);
+  }
+  // While native rendering is in flight, preserve the last fully rendered input.
+  // The preview/export wrapper re-renders as soon as the native frame is ready.
+  return true;
+}
+
+function applyAdvancedPostEffect(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fx: EffectItem,
+  time: number,
+  mediaCache: MediaCache,
+  nativeTime = time
+): boolean {
+  if (fx.nativeOfxIdentifier) {
+    return applyNativeOpenFxPostEffect(ctx, width, height, fx, nativeTime, mediaCache);
+  }
   const type = fx.type as AdvancedEffectType;
   if (fx.pluginId && fx.pluginEffectId) {
     const input = getScratchCanvas(mediaCache, 'plugin-input-' + fx.id, width, height);
@@ -1633,11 +2180,12 @@ function applyPostOverlays(
   height: number,
   effects: EffectItem[],
   time: number,
-  mediaCache: MediaCache
+  mediaCache: MediaCache,
+  nativeTime = time
 ) {
   for (const fx of effects) {
     if (!fx.enabled) continue;
-    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache)) continue;
+    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache, nativeTime)) continue;
 
     if (fx.type === 'invert') {
       applyPixelPostEffect(ctx, mediaCache, width, height, 'invert', fx.params);
@@ -2100,6 +2648,20 @@ export interface RenderOptions {
   viewportOrbit?: ViewportOrbitState;
   /** Extra editable stage around the sequence frame, in composition pixels. Preview only. */
   previewOverflow?: number;
+  /** Internal-only recursion guard: nested sample renders use source sampling, not another full composite render. */
+  expressionSamplingDisabled?: boolean;
+  /** Internal-only clip filter; other clips remain available to expressions and parent transforms. */
+  renderClipIds?: string[];
+  /** Internal-only list of clips whose native effect/color-grade stack is bypassed for pre-effect sampling. */
+  clipIdsWithoutEffects?: string[];
+  /** Internal-only switch to render an isolated sample without replaying edit-point transitions. */
+  disableTransitions?: boolean;
+  /** Native OpenFX bridge, available in desktop builds after the user scans a trusted plug-in folder. */
+  nativeOfxRenderer?: NativeOfxRenderer;
+  /** Internal shared cycle/budget object for recursive sampleImage rendering. */
+  expressionSampleRuntime?: ExpressionSampleRuntime;
+  /** Immutable caller ancestry; separate per request to allow independent parallel sample calls. */
+  expressionSamplePath?: string[];
 }
 
 export interface BoundingBox {
@@ -2120,7 +2682,9 @@ function renderOrthographic3DView(
   clips: TimelineClip[],
   playheadTime: number,
   selectedClipId: string | null,
-  orbit: ViewportOrbitState = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 }
+  orbit: ViewportOrbitState = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
+  composition?: CompositionSettings,
+  runtimeHost?: ExpressionRuntimeHost
 ) {
   ctx.fillStyle = '#0D0F14';
   ctx.fillRect(0, 0, width, height);
@@ -2214,7 +2778,7 @@ function renderOrthographic3DView(
   }
 
   for (const clip of activeClips) {
-    const world = resolveWorldTransform(clip, clips, playheadTime);
+    const world = resolveWorldTransform(clip, clips, playheadTime, composition, runtimeHost);
     const isSelected = clip.id === selectedClipId;
     const orientation = world.orientation ?? quaternionFromEuler(world.rotationX, world.rotationY, world.rotation);
     const origin = { x: world.x, y: world.y, z: world.z };
@@ -2312,7 +2876,7 @@ function renderOrthographic3DView(
       ctx.font = '600 11px "JetBrains Mono", monospace';
       ctx.fillText('LIGHT', lightOrigin.x + 10, lightOrigin.y + 4);
     } else if (clip.kind !== 'audio') {
-      const shapeTransform = clip.kind === 'shape' ? evaluateClipTransform(clip, playheadTime) : null;
+      const shapeTransform = clip.kind === 'shape' ? evaluateClipTransform(clip, playheadTime, clips, new Set(), composition, runtimeHost) : null;
       const baseW = clip.shapeProps
         ? (shapeTransform?.shapeWidth ?? clip.shapeProps.width)
         : clip.kind === 'text' ? Math.max(180, (clip.textProps?.text.length ?? 12) * (clip.textProps?.fontSize ?? 28) * 0.62) : 180;
@@ -2440,7 +3004,52 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
     perspectiveQuality = 'preview',
+    expressionSamplingDisabled = false,
+    renderClipIds,
+    clipIdsWithoutEffects = [],
+    disableTransitions = false,
+    nativeOfxRenderer,
+    expressionSampleRuntime: inheritedSampleRuntime,
+    expressionSamplePath: inheritedSamplePath = [],
   } = options;
+
+  // Top-level frames own the lifecycle of private sample-video caches. Nested sample
+  // renders share that private cache, but never share or seek active preview videos.
+  const sampleRuntime = inheritedSampleRuntime ?? createExpressionSampleRuntime();
+  if (nativeOfxRenderer) mediaCache.nativeOfxRenderer = nativeOfxRenderer;
+  mediaCache.nativeOfxFps = composition.fps;
+  if (onMediaLoaded) mediaCache.nativeOfxOnReady = onMediaLoaded;
+  if (!expressionSamplingDisabled && !inheritedSampleRuntime) {
+    mediaCache.expressionSampleRuntime = sampleRuntime;
+    const previousScene = mediaCache.expressionSampleScene;
+    const sceneMatches = previousScene &&
+      previousScene.composition === composition &&
+      previousScene.clips.length === clips.length &&
+      previousScene.clips.every((clip, index) => clip === clips[index]) &&
+      previousScene.tracks.length === tracks.length &&
+      previousScene.tracks.every((track, index) => track === tracks[index]);
+    if (!sceneMatches) {
+      for (const videoMap of mediaCache.expressionSampleVideos.values()) {
+        for (const video of videoMap.values()) {
+          try {
+            video.pause();
+            video.removeAttribute('src');
+            video.load();
+          } catch {
+            // A detached or already-disposed sample decoder is safe to discard.
+          }
+        }
+      }
+      mediaCache.expressionSampleVideos.clear();
+      mediaCache.expressionSampleImages.clear();
+      mediaCache.expressionSampleQueues.clear();
+      mediaCache.expressionSampleScene = {
+        composition,
+        clips: [...clips],
+        tracks: [...tracks],
+      };
+    }
+  }
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
@@ -2448,6 +3057,366 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   ctx.imageSmoothingQuality = 'high';
 
   const { width, height } = composition;
+  const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition, tracks);
+  const renderClipIdSet = renderClipIds ? new Set(renderClipIds) : null;
+  const effectSuppressionSet = new Set(clipIdsWithoutEffects);
+  type RenderedExpressionSampleFrame = {
+    canvas: HTMLCanvasElement;
+    cache: MediaCache;
+    target: TimelineClip;
+    clips: TimelineClip[];
+    renderClipIds: string[];
+    mediaClips: TimelineClip[];
+  };
+  const renderedExpressionSampleFrames = new Map<string, RenderedExpressionSampleFrame>();
+
+  const renderExpressionSampleFrame = (
+    clipId: string,
+    sampleTime: number,
+    postEffect: boolean,
+    waitForMedia: boolean
+  ): RenderedExpressionSampleFrame | null => {
+    const target = clips.find((clip) => clip.id === clipId);
+    if (!target || target.kind === 'camera' || target.kind === 'light' || target.kind === 'audio') return null;
+    const stackKey = clipId + ':' + sampleTime.toFixed(5);
+    const cacheKey = (waitForMedia ? 'async:' : 'sync:') + stackKey + ':' + (postEffect ? 'post' : 'pre');
+
+    const videoTracksForSample = tracks.filter((track) => track.kind === 'video');
+    const targetTrackIndex = videoTracksForSample.findIndex((track) => track.id === target.trackId);
+    if (targetTrackIndex < 0) return null;
+    const activeAtSampleTime = (clip: TimelineClip) =>
+      sampleTime >= clip.start && sampleTime <= clip.start + clip.duration;
+
+    const renderIds = new Set<string>();
+    if (target.kind === 'adjustment') {
+      // An adjustment layer has no independent pixels: sample the composite beneath it
+      // and apply this adjustment plus lower adjustments in the normal render order.
+      for (const clip of clips) {
+        const trackIndex = videoTracksForSample.findIndex((track) => track.id === clip.trackId);
+        if (trackIndex >= targetTrackIndex && trackIndex >= 0 && activeAtSampleTime(clip) &&
+            clip.kind !== 'camera' && clip.kind !== 'light' && clip.kind !== 'audio') {
+          renderIds.add(clip.id);
+        }
+      }
+    } else {
+      renderIds.add(target.id);
+      // Isolate the requested layer, but keep adjustment layers above it because
+      // they are part of the visible rendered result at that layer's stack position.
+      if (postEffect) {
+        for (const clip of clips) {
+          const trackIndex = videoTracksForSample.findIndex((track) => track.id === clip.trackId);
+          if (clip.kind === 'adjustment' && trackIndex >= 0 && trackIndex < targetTrackIndex && activeAtSampleTime(clip)) {
+            renderIds.add(clip.id);
+          }
+        }
+      }
+      // Transitions are intentionally suppressed in an isolated layer sample. The
+      // target's own source/effects are sampled, not its neighbouring edit-point clip.
+    }
+
+    // Keep all clips in the nested scene so expressions, parenting, camera and lights
+    // can resolve references; renderClipIds limits which visual layers are actually drawn.
+    const sampleTarget = target.kind === 'adjustment'
+      ? target
+      : { ...target, blendMode: 'normal' as const };
+    const sampleClips = clips.map((clip) => clip.id === target.id ? sampleTarget : clip);
+    const matteTrack = target.trackMatte && target.trackMatte !== 'none'
+      ? videoTracksForSample[Math.max(0, targetTrackIndex - 1)]
+      : undefined;
+    const sceneMedia = sampleClips.filter((clip) =>
+      renderIds.has(clip.id) ||
+      (matteTrack && clip.trackId === matteTrack.id &&
+        clip.kind !== 'camera' && clip.kind !== 'light' && clip.kind !== 'adjustment' &&
+        activeAtSampleTime(clip))
+    );
+    const mediaClips = sceneMedia.filter((clip) =>
+      (clip.kind === 'image' || clip.kind === 'video') && activeAtSampleTime(clip)
+    );
+    const cached = renderedExpressionSampleFrames.get(cacheKey);
+    if (cached) return cached;
+
+    const sampleCanvas = document.createElement('canvas');
+    const sampleCache = createMediaCache();
+    // Keep decoded source images per sampled layer/effect mode so first-time hidden
+    // source loads survive the repaint triggered by onMediaLoaded.
+    const sampleImageCacheKey = clipId + ':' + (postEffect ? 'post' : 'pre');
+    let privateImages = mediaCache.expressionSampleImages.get(sampleImageCacheKey);
+    if (!privateImages) {
+      privateImages = new Map(mediaCache.images);
+      mediaCache.expressionSampleImages.set(sampleImageCacheKey, privateImages);
+    } else {
+      mediaCache.expressionSampleImages.delete(sampleImageCacheKey);
+      mediaCache.expressionSampleImages.set(sampleImageCacheKey, privateImages);
+    }
+    sampleCache.images = privateImages;
+
+    // Keep one isolated decoder pool per sampled layer/effect mode, not per frame.
+    // A moving sampleTime can therefore seek these private videos without touching
+    // the active preview element or repeatedly creating video decoders.
+    const sampleVideoCacheKey = sampleImageCacheKey + '|' + (waitForMedia ? 'async' : 'sync');
+    let privateVideos = mediaCache.expressionSampleVideos.get(sampleVideoCacheKey);
+    if (!privateVideos) {
+      privateVideos = new Map();
+      mediaCache.expressionSampleVideos.set(sampleVideoCacheKey, privateVideos);
+    } else {
+      // Refresh insertion order for bounded LRU cleanup.
+      mediaCache.expressionSampleVideos.delete(sampleVideoCacheKey);
+      mediaCache.expressionSampleVideos.set(sampleVideoCacheKey, privateVideos);
+    }
+    sampleCache.videos = privateVideos;
+    while (mediaCache.expressionSampleVideos.size > 24) {
+      const oldestKey = mediaCache.expressionSampleVideos.keys().next().value;
+      if (!oldestKey) break;
+      const oldestVideos = mediaCache.expressionSampleVideos.get(oldestKey);
+      mediaCache.expressionSampleVideos.delete(oldestKey);
+      for (const video of oldestVideos?.values() ?? []) {
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch {
+          // Ignore cleanup errors from disposed browser media elements.
+        }
+      }
+      const oldestImageKey = oldestKey.split('|')[0];
+      const hasSiblingVideoPool = [...mediaCache.expressionSampleVideos.keys()].some((key) =>
+        key.startsWith(oldestImageKey + '|')
+      );
+      if (!hasSiblingVideoPool) mediaCache.expressionSampleImages.delete(oldestImageKey);
+    }
+    sampleCache.personMatteFrames = new Map(
+      [...mediaCache.personMatteFrames.entries()].map(([id, frames]) => [id, new Map(frames)])
+    );
+    sampleCache.personMatteRevisions = new Map(mediaCache.personMatteRevisions);
+
+    // Nested sample renders use their own frame buffers/media elements, but share
+    // the expression recursion budget and native OFX caches with the parent render.
+    sampleCache.expressionSampleRuntime = sampleRuntime;
+    sampleCache.expressionSampleImages = mediaCache.expressionSampleImages;
+    sampleCache.expressionSampleVideos = mediaCache.expressionSampleVideos;
+    sampleCache.expressionSampleQueues = mediaCache.expressionSampleQueues;
+    sampleCache.nativeOfxRenderer = mediaCache.nativeOfxRenderer;
+    sampleCache.nativeOfxFrames = mediaCache.nativeOfxFrames;
+    sampleCache.nativeOfxPending = mediaCache.nativeOfxPending;
+    sampleCache.nativeOfxFailed = mediaCache.nativeOfxFailed;
+    sampleCache.nativeOfxFps = mediaCache.nativeOfxFps;
+    sampleCache.nativeOfxOnReady = mediaCache.nativeOfxOnReady;
+
+    const renderOptions = () => ({
+      canvas: sampleCanvas,
+      composition,
+      tracks,
+      clips: sampleClips,
+      playheadTime: sampleTime,
+      selectedClipId: null,
+      showSafeMargins: false,
+      showTransparencyGrid: true,
+      showWireframes: false,
+      cameraAngle: 'active' as const,
+      isPlaying: false,
+      mediaCache: sampleCache,
+      onMediaLoaded,
+      drawGizmo: false,
+      activeTool: 'select' as const,
+      renderScale: 1,
+      perspectiveQuality: 'preview' as const,
+      nativeOfxRenderer: mediaCache.nativeOfxRenderer,
+      expressionSampleRuntime: sampleRuntime,
+      expressionSamplePath: [...inheritedSamplePath, clipId],
+      expressionSamplingDisabled: false,
+      renderClipIds: [...renderIds],
+      clipIdsWithoutEffects: postEffect ? [] : [target.id],
+      disableTransitions: true,
+    });
+    const render = () => renderCompositionFrame(renderOptions());
+    const frame: RenderedExpressionSampleFrame = {
+      canvas: sampleCanvas,
+      cache: sampleCache,
+      target,
+      clips: sampleClips,
+      renderClipIds: [...renderIds],
+      mediaClips,
+    };
+    if (!waitForMedia) {
+      render();
+      renderedExpressionSampleFrames.set(cacheKey, frame);
+    }
+    return frame;
+  };
+
+  const sampleRenderedLayerPixels = (
+    clipId: string,
+    point: number[],
+    radius: number[],
+    sampleTime: number,
+    frameCanvas: HTMLCanvasElement,
+    samplingTarget: TimelineClip
+  ): number[] => {
+    const px = Number(point[0] ?? 0);
+    const py = Number(point[1] ?? 0);
+    const rx = Math.max(0, Math.min(64, Number(radius[0] ?? 0.5)));
+    const ry = Math.max(0, Math.min(64, Number(radius[1] ?? radius[0] ?? 0.5)));
+    if (![px, py, rx, ry].every(Number.isFinite)) return [0, 0, 0, 0];
+
+    let centerX = width / 2 + px;
+    let centerY = height / 2 + py;
+    const sampleRadiusX = Math.max(0.5, rx);
+    const sampleRadiusY = Math.max(0.5, ry);
+    let regionLeft = centerX - sampleRadiusX;
+    let regionTop = centerY - sampleRadiusY;
+    let regionRight = centerX + sampleRadiusX;
+    let regionBottom = centerY + sampleRadiusY;
+    let worldMatrix: number[] | undefined;
+    const isAdjustmentSample = samplingTarget.kind === 'adjustment';
+
+    if (!isAdjustmentSample) {
+      const world = resolveWorldTransform(samplingTarget, clips, sampleTime, composition, expressionHost);
+      worldMatrix = world.matrix;
+      const center = expressionHost.toComp?.(clipId, [px, py, 0], sampleTime, worldMatrix);
+      const corners = [
+        [px - sampleRadiusX, py - sampleRadiusY, 0], [px + sampleRadiusX, py - sampleRadiusY, 0],
+        [px + sampleRadiusX, py + sampleRadiusY, 0], [px - sampleRadiusX, py + sampleRadiusY, 0],
+      ].map((local) => expressionHost.toComp?.(clipId, local, sampleTime, worldMatrix) ?? []);
+      if (!center || !Number.isFinite(center[0]) || !Number.isFinite(center[1]) ||
+          corners.some((corner) => !Number.isFinite(corner[0]) || !Number.isFinite(corner[1]))) {
+        return [0, 0, 0, 0];
+      }
+      centerX = center[0];
+      centerY = center[1];
+      regionLeft = Math.min(...corners.map((corner) => corner[0]));
+      regionTop = Math.min(...corners.map((corner) => corner[1]));
+      regionRight = Math.max(...corners.map((corner) => corner[0]));
+      regionBottom = Math.max(...corners.map((corner) => corner[1]));
+    }
+
+    const left = Math.max(0, Math.floor(regionLeft));
+    const top = Math.max(0, Math.floor(regionTop));
+    const right = Math.min(width, Math.ceil(regionRight));
+    const bottom = Math.min(height, Math.ceil(regionBottom));
+    if (right <= left || bottom <= top) return [0, 0, 0, 0];
+
+    try {
+      const context = frameCanvas.getContext('2d', { willReadFrequently: true });
+      if (!context) return [0, 0, 0, 0];
+      const image = context.getImageData(left, top, right - left, bottom - top);
+      let red = 0, green = 0, blue = 0, alpha = 0, count = 0;
+      const pixelLimit = 262144;
+      const stride = Math.max(1, Math.ceil(Math.sqrt((right - left) * (bottom - top) / pixelLimit)));
+      for (let y = top; y < bottom; y += stride) {
+        for (let x = left; x < right; x += stride) {
+          const localX = x - left;
+          const localY = y - top;
+          if (!isAdjustmentSample) {
+            const localPoint = expressionHost.fromComp?.(
+              clipId,
+              [x + 0.5, y + 0.5, 0],
+              sampleTime,
+              worldMatrix ?? []
+            );
+            if (!localPoint || !Number.isFinite(localPoint[0]) || !Number.isFinite(localPoint[1]) ||
+                Math.abs(localPoint[0] - px) > Math.max(0.5, rx) ||
+                Math.abs(localPoint[1] - py) > Math.max(0.5, ry)) continue;
+          }
+          const offset = (localY * image.width + localX) * 4;
+          red += image.data[offset];
+          green += image.data[offset + 1];
+          blue += image.data[offset + 2];
+          alpha += image.data[offset + 3];
+          count++;
+        }
+      }
+      if (count === 0) {
+        const x = Math.max(left, Math.min(right - 1, Math.round(centerX)));
+        const y = Math.max(top, Math.min(bottom - 1, Math.round(centerY)));
+        const offset = ((y - top) * image.width + (x - left)) * 4;
+        return [image.data[offset] / 255, image.data[offset + 1] / 255, image.data[offset + 2] / 255, image.data[offset + 3] / 255];
+      }
+      const divisor = count * 255;
+      return [red / divisor, green / divisor, blue / divisor, alpha / divisor];
+    } catch {
+      return [0, 0, 0, 0];
+    }
+  };
+
+  if (!expressionSamplingDisabled) {
+    expressionHost.sampleRenderedLayerImage = (clipId, point, radius, postEffect, sampleTime) => {
+      // A layer may be sampled by other layers, but the same target layer may not
+      // recursively sample itself. A bounded depth/request budget still permits
+      // useful chains such as A -> B -> C while rejecting A -> B -> A.
+      const release = enterExpressionSample(sampleRuntime, clipId, inheritedSamplePath);
+      if (!release) return [0, 0, 0, 0];
+      try {
+        const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, false);
+        return frame
+          ? sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target)
+          : [0, 0, 0, 0];
+      } finally {
+        release();
+      }
+    };
+    expressionHost.sampleRenderedLayerImageAsync = async (clipId, point, radius, postEffect, sampleTime) => {
+      const release = enterExpressionSample(sampleRuntime, clipId, inheritedSamplePath);
+      if (!release) return [0, 0, 0, 0];
+      const queueKey = clipId + ':' + (postEffect ? 'post' : 'pre');
+      const previous = mediaCache.expressionSampleQueues.get(queueKey) ?? Promise.resolve();
+      const sample = async () => {
+        const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, true);
+        if (!frame) return [0, 0, 0, 0];
+        const sampleKey = 'async:' + clipId + ':' + sampleTime.toFixed(5) + ':' + (postEffect ? 'post' : 'pre');
+        if (!renderedExpressionSampleFrames.has(sampleKey)) {
+          await awaitMediaReadyForFrame(frame.cache, frame.mediaClips, sampleTime, composition.fps);
+          // Render may schedule native OFX requests; async sampling waits for them,
+          // then repeats the render until all native stages have reached a stable frame.
+          for (let pass = 0; pass < 128; pass++) {
+            renderCompositionFrame({
+              canvas: frame.canvas,
+              composition,
+              tracks,
+              clips: frame.clips,
+              playheadTime: sampleTime,
+              selectedClipId: null,
+              showSafeMargins: false,
+              showTransparencyGrid: true,
+              showWireframes: false,
+              cameraAngle: 'active',
+              isPlaying: false,
+              mediaCache: frame.cache,
+              onMediaLoaded,
+              drawGizmo: false,
+              activeTool: 'select',
+              renderScale: 1,
+              perspectiveQuality: 'preview',
+              nativeOfxRenderer: frame.cache.nativeOfxRenderer,
+              expressionSampleRuntime: sampleRuntime,
+              expressionSamplePath: [...inheritedSamplePath, clipId],
+              expressionSamplingDisabled: false,
+              renderClipIds: frame.renderClipIds,
+              clipIdsWithoutEffects: postEffect ? [] : [clipId],
+              disableTransitions: true,
+            });
+            const pendingNative = [...frame.cache.nativeOfxPending.values()];
+            if (pendingNative.length === 0) break;
+            await Promise.all(pendingNative);
+          }
+          renderedExpressionSampleFrames.set(sampleKey, frame);
+        }
+        return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
+      };
+      // One private decoder pool per target/mode is serialized; recursion is guarded
+      // before entering the queue, so a same-layer cycle cannot deadlock this queue.
+      const task = previous.then(sample, sample);
+      const queueTail = task.then(() => undefined, () => undefined);
+      mediaCache.expressionSampleQueues.set(queueKey, queueTail);
+      try {
+        return await task;
+      } finally {
+        if (mediaCache.expressionSampleQueues.get(queueKey) === queueTail) {
+          mediaCache.expressionSampleQueues.delete(queueKey);
+        }
+        release();
+      }
+    };
+  }
   const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
   const overflow = Math.max(0, Math.min(640, Math.round(previewOverflow)));
   const stageWidth = width + overflow * 2;
@@ -2485,7 +3454,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       clips,
       playheadTime,
       selectedClipId,
-      viewportOrbit
+      viewportOrbit,
+      composition,
+      expressionHost
     );
     return null;
   }
@@ -2553,7 +3524,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     transitionClipIds.add(pair.incoming.id);
   });
 
-  const activeCameraView = resolveCameraViewState(activeCamera, clips, playheadTime, width, height);
+  const activeCameraView = resolveCameraViewState(activeCamera, clips, playheadTime, width, height, composition);
 
   let selectedBox: BoundingBox | null = null;
 
@@ -2593,12 +3564,20 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     transitionAlpha: number = 1
   ): BoundingBox | null => {
     const evaluatedMask = evaluateClipMask(clip, playheadTime);
-    const world = resolveWorldTransform(clip, clips, playheadTime);
+    const world = resolveWorldTransform(clip, clips, playheadTime, composition, expressionHost);
     let cx = width / 2 + world.x;
     let cy = height / 2 + world.y;
-    let effScaleX = world.scale / 100;
-    let effScaleY = world.scale / 100;
+    const m = world.matrix;
+    const basisX = { x: m[0], y: m[1] };
+    const basisY = { x: m[4], y: m[5] };
+    let effScaleX = Math.hypot(basisX.x, basisX.y);
+    const determinant2D = basisX.x * basisY.y - basisX.y * basisY.x;
+    let effScaleY = effScaleX > 0.000001 ? determinant2D / effScaleX : Math.hypot(basisY.x, basisY.y);
     let skewX = 0;
+    if (Math.abs(effScaleY) > 0.000001 && effScaleX > 0.000001) {
+      const rotation = Math.atan2(basisX.y, basisX.x);
+      skewX = (Math.cos(rotation) * basisY.x + Math.sin(rotation) * basisY.y) / effScaleY;
+    }
     let projection: ReturnType<typeof projectLayerThroughCamera> | null = null;
 
     if (clip.is3D) {
@@ -2608,7 +3587,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         clips,
         playheadTime,
         width,
-        height
+        height,
+        composition
       );
       if (!projection.visible) return null;
       cx = projection.screenX;
@@ -2619,11 +3599,13 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     }
 
     const shading = clip.is3D
-      ? computeLightShading(world, activeLights, clips, playheadTime)
+      ? computeLightShading(world, activeLights, clips, playheadTime, composition)
       : { brightnessFactor: 1, tintColor: '#ffffff', tintAlpha: 0 };
 
-    const rotRad = projection?.rotationRad ?? (world.rotation * Math.PI) / 180;
-    const evaluatedEffects = evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
+    const rotRad = projection?.rotationRad ?? Math.atan2(world.matrix[1], world.matrix[0]);
+    const evaluatedEffects = effectSuppressionSet.has(clip.id)
+      ? []
+      : evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
 
     if (clip.kind === 'null') {
       if (drawGizmo && (clip.id === selectedClipId || showWireframes)) {
@@ -2702,11 +3684,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       renderCtx.translate(width / 2, height / 2);
     } else {
       renderCtx.translate(cx, cy);
-      renderCtx.rotate(rotRad);
-      if (skewX !== 0) {
-        renderCtx.transform(1, 0, skewX, 1, 0, 0);
-      }
-      renderCtx.scale(effScaleX, effScaleY);
+      // Apply the exact 2D affine basis extracted from the full world Matrix4.
+      renderCtx.transform(world.matrix[0], world.matrix[1], world.matrix[4], world.matrix[5], 0, 0);
     }
     if (ax !== 0 || ay !== 0) {
       renderCtx.translate(-ax, -ay);
@@ -2836,7 +3815,73 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
     } else if (clip.kind === 'text' && clip.textProps) {
-      const tp = clip.textProps;
+      const originalTextProps = clip.textProps;
+      const baseTextDocument = createTextDocument(originalTextProps, width, height);
+      let evaluatedTextSource: unknown = baseTextDocument;
+      const sourceExpression = originalTextProps.sourceTextExpression?.trim();
+      if (sourceExpression) {
+        const expressionContext = {
+          time: playheadTime,
+          localTime: localPlayT,
+          duration: clip.duration,
+          value: baseTextDocument,
+          clip,
+          allClips: clips,
+          textDocument: baseTextDocument,
+          composition: { width, height, duration: composition.duration, fps: composition.fps },
+          host: expressionHost,
+        };
+        const isAsyncSourceText = /\bawait\b|\basync\s+function\b/.test(sourceExpression);
+        if (isAsyncSourceText) {
+          const frame = Math.round(playheadTime * Math.max(1, composition.fps));
+          const cacheKey = clip.id + '::' + frame + '::' + sourceExpression;
+          let cached = mediaCache.expressionText.get(cacheKey);
+          if (!cached) {
+            cached = { status: 'pending', expression: sourceExpression, frame };
+            const entry = cached;
+            entry.promise = evaluateExpressionAsync(sourceExpression, expressionContext)
+              .then((value) => {
+                if (mediaCache.expressionText.get(cacheKey) === entry) {
+                  entry.status = 'resolved';
+                  entry.value = value;
+                  delete entry.promise;
+                  while (mediaCache.expressionText.size > 256) {
+                    const oldestKey = mediaCache.expressionText.keys().next().value;
+                    if (!oldestKey) break;
+                    // A stale in-flight result is harmless: its completion handler checks map identity.
+                    mediaCache.expressionText.delete(oldestKey);
+                  }
+                  onMediaLoaded?.();
+                }
+              })
+              .catch(() => {
+                if (mediaCache.expressionText.get(cacheKey) === entry) {
+                  entry.status = 'resolved';
+                  entry.value = baseTextDocument;
+                  delete entry.promise;
+                  onMediaLoaded?.();
+                }
+              });
+            mediaCache.expressionText.set(cacheKey, entry);
+          }
+          if (cached.status === 'resolved') evaluatedTextSource = cached.value ?? baseTextDocument;
+        } else {
+          evaluatedTextSource = evaluateExpressionValue(sourceExpression, expressionContext);
+        }
+      }
+      const textDocument = normalizeTextDocument(evaluatedTextSource, originalTextProps);
+      const tp = {
+        ...originalTextProps,
+        text: textDocument.text,
+        fontFamily: textDocument.fontFamily,
+        fontSize: textDocument.fontSize,
+        fontWeight: textDocument.fontWeight,
+        letterSpacing: textDocument.tracking,
+        align: textDocument.justification === 'justify' ? 'left' as const : textDocument.justification,
+        color: textDocument.fillColor,
+        strokeColor: textDocument.strokeColor,
+        strokeWidth: textDocument.applyStroke ? textDocument.strokeWidth : 0,
+      };
       const localT = localPlayT;
       const anim = tp.animator ?? 'none';
       let renderText = tp.text;
@@ -2939,15 +3984,39 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
 
-      renderCtx.font = `${tp.fontWeight} ${tp.fontSize}px "${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
-      renderCtx.textAlign = tp.align;
+      renderCtx.font = `${textDocument.fontWeight} ${textDocument.fontSize}px "${textDocument.fontFamily}", sans-serif`;
+      renderCtx.font = `${textDocument.fontWeight} ${textDocument.fontSize}px "${textDocument.fontFamily}", sans-serif`;
+      renderCtx.textAlign = 'left';
       renderCtx.textBaseline = 'middle';
-      if ('letterSpacing' in renderCtx) {
-        (renderCtx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${tp.letterSpacing + animTracking}px`;
+      const maxTextWidth = textDocument.boxText && textDocument.boxWidth > 0
+        ? textDocument.boxWidth
+        : Infinity;
+      const textLines: { text: string; start: number }[] = [];
+      let sourcePosition = 0;
+      const rawLines = renderText.split(/\r?\n/);
+      for (const rawLine of rawLines) {
+        let currentLine = '';
+        let lineStart = sourcePosition;
+        for (let charIndex = 0; charIndex < rawLine.length; charIndex++) {
+          const character = rawLine[charIndex];
+          const candidate = currentLine + character;
+          const candidateWidth = renderCtx.measureText(candidate).width +
+            Math.max(0, candidate.length - 1) * textDocument.tracking;
+          if (currentLine.length > 0 && candidateWidth > maxTextWidth) {
+            textLines.push({ text: currentLine, start: lineStart });
+            currentLine = character;
+            lineStart = sourcePosition + charIndex;
+          } else {
+            currentLine = candidate;
+          }
+        }
+        textLines.push({ text: currentLine, start: lineStart });
+        sourcePosition += rawLine.length + 1;
       }
-      const metrics = renderCtx.measureText(tp.text);
-      baseW = Math.max(120, metrics.width + 40);
-      baseH = Math.max(48, tp.fontSize * 1.45);
+      const measuredWidth = Math.max(0, ...textLines.map((line) => renderCtx.measureText(line.text).width));
+      const documentWidth = textDocument.boxText && textDocument.boxWidth > 0 ? textDocument.boxWidth : measuredWidth;
+      baseW = Math.max(120, documentWidth + 40);
+      baseH = Math.max(48, textLines.length * Math.max(1, textDocument.leading || textDocument.fontSize * 1.2) + 20);
 
       renderCtx.save();
       renderCtx.translate(0, animOffsetY);
@@ -2956,33 +4025,88 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (animBlur > 0) renderCtx.filter = `blur(${animBlur.toFixed(1)}px)`;
       if (tp.backgroundColor) {
         renderCtx.fillStyle = tp.backgroundColor;
-        const rx =
-          tp.align === 'left' ? -16 : tp.align === 'right' ? -baseW + 16 : -baseW / 2;
+        const rx = tp.align === 'left' ? -16 : tp.align === 'right' ? -baseW + 16 : -baseW / 2;
         renderCtx.beginPath();
         renderCtx.roundRect(rx, -baseH / 2, baseW, baseH, 6);
         renderCtx.fill();
       }
-      // 3D text uses a controllable stacked extrusion on its local plane.
-      // The resulting text texture is then projected by the scene camera with the other 3D layers.
+
+      // Character and paragraph ranges are rendered independently, so the TextDocument remains editable.
+      const lineHeight = Math.max(1, textDocument.leading || textDocument.fontSize * 1.2);
+      const totalTextHeight = textLines.length * lineHeight;
+      for (let lineIndex = 0; lineIndex < textLines.length; lineIndex++) {
+        const lineLayout = textLines[lineIndex];
+        const line = lineLayout.text;
+        const paragraphStyle = getTextParagraphStyle(textDocument, lineLayout.start);
+        const justify = paragraphStyle?.justification ?? textDocument.justification;
+        const leftMargin = paragraphStyle?.leftMargin ?? 0;
+        const rightMargin = paragraphStyle?.rightMargin ?? 0;
+        const usableWidth = Math.max(1, (textDocument.boxText ? textDocument.boxWidth : baseW) - leftMargin - rightMargin);
+        const firstIndent = paragraphStyle?.firstLineIndent ?? 0;
+        let lineWidth = 0;
+        for (let charIndex = 0; charIndex < line.length; charIndex++) {
+          const style = getTextCharacterStyle(textDocument, lineLayout.start + charIndex);
+          const fontSize = style.fontSize ?? textDocument.fontSize;
+          const fontWeight = style.fontWeight ?? textDocument.fontWeight;
+          const fontFamily = style.fontFamily ?? textDocument.fontFamily;
+          renderCtx.font = `${style.fauxItalic ?? textDocument.fauxItalic ? 'italic ' : ''}${style.fauxBold ?? textDocument.fauxBold ? '700' : fontWeight} ${fontSize}px "${fontFamily}", sans-serif`;
+          lineWidth += renderCtx.measureText(line[charIndex]).width + (style.tracking ?? textDocument.tracking) + animTracking;
+        }
+        lineWidth = Math.max(0, lineWidth - textDocument.tracking - animTracking);
+        let penX = justify === 'center'
+          ? -lineWidth / 2
+          : justify === 'right'
+            ? usableWidth / 2 - lineWidth - rightMargin + firstIndent
+            : -usableWidth / 2 + leftMargin + firstIndent;
+        const baselineY = -totalTextHeight / 2 + lineIndex * lineHeight + lineHeight / 2 + (paragraphStyle?.spaceBefore ?? 0);
+        for (let charIndex = 0; charIndex < line.length; charIndex++) {
+          const absoluteIndex = lineLayout.start + charIndex;
+          const style = getTextCharacterStyle(textDocument, absoluteIndex);
+          const sourceChar = line[charIndex];
+          const isSmallCaps = Boolean(style.smallCaps ?? textDocument.smallCaps) &&
+            sourceChar.toLocaleLowerCase() === sourceChar && sourceChar.toLocaleUpperCase() !== sourceChar;
+          const char = style.allCaps || isSmallCaps ? sourceChar.toUpperCase() : sourceChar;
+          const fontSize = (style.fontSize ?? textDocument.fontSize) * (isSmallCaps ? 0.8 : 1);
+          const fontWeight = style.fontWeight ?? textDocument.fontWeight;
+          const fontFamily = style.fontFamily ?? textDocument.fontFamily;
+          const tracking = (style.tracking ?? textDocument.tracking) + animTracking;
+          renderCtx.font = `${style.fauxItalic ?? textDocument.fauxItalic ? 'italic ' : ''}${style.fauxBold ?? textDocument.fauxBold ? '700' : fontWeight} ${fontSize}px "${fontFamily}", sans-serif`;
+          const glyphWidth = renderCtx.measureText(char).width;
+          const baselineShift = style.baselineShift ?? textDocument.baselineShift;
+          if (textDocument.applyStroke && (style.strokeWidth ?? textDocument.strokeWidth) > 0) {
+            renderCtx.lineJoin = 'round';
+            renderCtx.lineWidth = style.strokeWidth ?? textDocument.strokeWidth;
+            renderCtx.strokeStyle = style.strokeColor ?? textDocument.strokeColor;
+            renderCtx.strokeText(char, penX, baselineY - baselineShift);
+          }
+          if (textDocument.applyFill) {
+            renderCtx.fillStyle = style.fillColor ?? textDocument.fillColor;
+            renderCtx.fillText(char, penX, baselineY - baselineShift);
+            if (style.fauxBold ?? textDocument.fauxBold) renderCtx.fillText(char, penX + 0.45, baselineY - baselineShift);
+          }
+          if (style.underline || style.strikethrough) {
+            renderCtx.strokeStyle = style.fillColor ?? textDocument.fillColor;
+            renderCtx.lineWidth = Math.max(1, fontSize / 18);
+            renderCtx.beginPath();
+            const lineY = style.underline ? baselineY + fontSize * 0.12 : baselineY - fontSize * 0.3;
+            renderCtx.moveTo(penX, lineY - baselineShift);
+            renderCtx.lineTo(penX + glyphWidth, lineY - baselineShift);
+            renderCtx.stroke();
+          }
+          penX += glyphWidth + tracking;
+        }
+      }
+
+      // 3D text extrusion retains the legacy single-colour side pass.
       const extrusionDepth = clip.is3D ? Math.max(0, Math.min(2000, tp.extrusionDepth ?? 24)) : 0;
       if (extrusionDepth > 0) {
         const steps = Math.min(96, Math.max(1, Math.ceil(extrusionDepth / 8)));
-        const sideColor = tp.extrusionColor ?? '#334155';
-        renderCtx.fillStyle = sideColor;
+        renderCtx.fillStyle = tp.extrusionColor ?? '#334155';
         for (let step = steps; step >= 1; step--) {
           const amount = extrusionDepth * (step / steps);
           renderCtx.fillText(renderText, amount * 0.34, amount * 0.58);
         }
       }
-      const outlineWidth = Math.max(0, Math.min(24, tp.strokeWidth ?? 0));
-      if (outlineWidth > 0) {
-        renderCtx.lineJoin = 'round';
-        renderCtx.lineWidth = outlineWidth;
-        renderCtx.strokeStyle = tp.strokeColor ?? '#0F172A';
-        renderCtx.strokeText(renderText, 0, 0);
-      }
-      renderCtx.fillStyle = tp.color;
-      renderCtx.fillText(renderText, 0, 0);
       renderCtx.restore();
     } else if (clip.kind === 'particles' && clip.particleProps) {
       const pp = clip.particleProps;
@@ -3124,7 +4248,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
     } else if (clip.kind === 'shape' && clip.shapeProps) {
       const sp = clip.shapeProps;
-      const shapeTransform = evaluateClipTransform(clip, playheadTime);
+      const shapeTransform = evaluateClipTransform(clip, playheadTime, clips, new Set(), composition, expressionHost);
       const shapeWidth = Math.max(1, shapeTransform.shapeWidth ?? sp.width);
       const shapeHeight = Math.max(1, shapeTransform.shapeHeight ?? sp.height);
       baseW = shapeWidth;
@@ -3172,7 +4296,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     // One master switch controls the complete Lumetri stack. A disabled grade
     // must bypass imported LUTs and pixel-level passes as well as Basic Correction.
-    const activeColorGrade = resolveActiveColorGrade(clip.colorGrade);
+    const activeColorGrade = effectSuppressionSet.has(clip.id)
+      ? undefined
+      : resolveActiveColorGrade(clip.colorGrade);
     if (activeColorGrade?.inputLutData) {
       // Camera/input transform is applied before the creative grade controls.
       applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.inputLutData);
@@ -3236,7 +4362,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     if (evaluatedEffects.some((effect) => effect.enabled)) {
       // The renderer owns both legacy post effects and the extensible native plug-in stack.
-      applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache);
+      applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache, localPlayT);
     }
 
     if (evaluatedMask?.enabled && maskTransform) {
@@ -3295,7 +4421,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           height,
           ax,
           ay,
-          planeDepth
+          planeDepth,
+          composition,
+          expressionHost
         );
       }
 
@@ -3316,7 +4444,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         ay,
         activeCameraView,
         planeDepth,
-        perspectiveQuality
+        perspectiveQuality,
+        composition
       );
       targetCtx.restore();
     } else {
@@ -3479,7 +4608,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           axis.x,
           axis.y,
           axis.z,
-          activeCameraView
+          activeCameraView,
+          composition
         );
         if (!tip.visible) continue;
         const tx = tip.x + anchorOffsetX;
@@ -3561,6 +4691,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const activeClips = clips.filter(
       (c) =>
         c.trackId === track.id &&
+        (!renderClipIdSet || renderClipIdSet.has(c.id)) &&
         c.kind !== 'camera' &&
         c.kind !== 'light' &&
         c.kind !== 'audio' &&
@@ -3571,8 +4702,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     // Sort 3D clips back-to-front within track if multiple 3D layers share track
     activeClips.sort((a, b) => {
       if (!a.is3D && !b.is3D) return 0;
-      const wa = resolveWorldTransform(a, clips, playheadTime);
-      const wb = resolveWorldTransform(b, clips, playheadTime);
+      const wa = resolveWorldTransform(a, clips, playheadTime, composition, expressionHost);
+      const wb = resolveWorldTransform(b, clips, playheadTime, composition, expressionHost);
       return wb.z - wa.z;
     });
 
@@ -3684,7 +4815,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             ctx.drawImage(temp, 0, 0);
           }
         }
-        applyPostOverlays(ctx, width, height, adjustmentEffects, playheadTime, mediaCache);
+        applyPostOverlays(ctx, width, height, adjustmentEffects, playheadTime, mediaCache, getClipLocalTime(clip, playheadTime));
         continue;
       }
 
@@ -3816,7 +4947,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   const selectedBoxClip = finalSelectedBox
     ? clips.find((clip) => clip.id === finalSelectedBox.clipId)
     : null;
-  const selectedBoxOpacity = selectedBoxClip ? resolveWorldTransform(selectedBoxClip, clips, playheadTime).opacity : 100;
+  const selectedBoxOpacity = selectedBoxClip ? resolveWorldTransform(selectedBoxClip, clips, playheadTime, composition, expressionHost).opacity : 100;
   if (drawGizmo && finalSelectedBox && selectedBoxOpacity > 0.01) {
     ctx.save();
     ctx.translate(finalSelectedBox.cx, finalSelectedBox.cy);
@@ -3861,4 +4992,27 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   }
 
   return finalSelectedBox;
+}
+
+
+/**
+ * Deterministic/offline variant of the Canvas renderer. Native OpenFX filters are
+ * asynchronous because vendor code runs in the isolated desktop helper process.
+ * Render once, await all native stages (including nested sampleImage renders), and
+ * replay until every supported filter has a cached output for this exact frame.
+ */
+export async function renderCompositionFrameAsync(options: RenderOptions): Promise<BoundingBox | null> {
+  let selectedBox: BoundingBox | null = null;
+  const maxPasses = 128;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    selectedBox = renderCompositionFrame(options);
+    const pending = [...options.mediaCache.nativeOfxPending.values()];
+    if (pending.length === 0) return selectedBox;
+    await Promise.all(pending);
+  }
+  const remaining = options.mediaCache.nativeOfxPending.size;
+  if (remaining > 0) {
+    throw new Error('Native OpenFX render graph did not settle after 128 passes. Check for a plug-in that changes its own input indefinitely.');
+  }
+  return selectedBox;
 }

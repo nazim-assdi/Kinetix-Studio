@@ -51,6 +51,7 @@ import {
   resolveWorldTransform,
 } from '../engine/math3d';
 import {
+  createExpressionRuntimeHost,
   MediaCache,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
@@ -287,6 +288,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       renderScale,
       viewportOrbit,
       previewOverflow: angle === 'active' ? previewOverflow : 0,
+      nativeOfxRenderer: window.kinetixDesktop?.renderOpenFxFrame,
     });
 
     gpuRenderTokenRef.current += 1;
@@ -642,6 +644,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     canvas: HTMLCanvasElement,
     angle: ViewportCameraAngle = 'active'
   ) => {
+    const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition, tracks);
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     if (angle === 'orbit') {
       const selected = e.altKey ? clips.find((clip) =>
@@ -652,7 +655,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const selectedTrack = selected ? tracks.find((track) => track.id === selected.trackId) : null;
       if (selected && selected.kind !== 'audio' && !selectedTrack?.locked) {
         const promoteTo3D = !selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light';
-        const transform = evaluateClipTransform(selected, playheadTime);
+        const transform = evaluateClipTransform(selected, playheadTime, clips, new Set(), composition, expressionHost);
         dragRef.current = e.shiftKey ? {
           mode: 'rotate-ortho-object',
           clipId: selected.id,
@@ -694,7 +697,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const selectedTrack = selected ? tracks.find((track) => track.id === selected.trackId) : null;
       if (!selected || selected.kind === 'audio' || selectedTrack?.locked) return;
       const promoteTo3D = !selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light';
-      const transform = evaluateClipTransform(selected, playheadTime);
+      const transform = evaluateClipTransform(selected, playheadTime, clips);
       dragRef.current = e.altKey ? {
         mode: 'rotate-ortho-object',
         clipId: selected.id,
@@ -755,7 +758,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       clips,
       playheadTime,
       composition.width,
-      composition.height
+      composition.height,
+      composition
     );
 
     let hitInfo: {
@@ -779,15 +783,22 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         playheadTime >= c.start && playheadTime <= c.start + c.duration
       ).sort((a, b) => Number(b.id === selectedClipId) - Number(a.id === selectedClipId));
       for (const c of candidates) {
-        const world = resolveWorldTransform(c, clips, playheadTime);
+        const world = resolveWorldTransform(c, clips, playheadTime, composition, expressionHost);
         let cx = composition.width / 2 + world.x;
         let cy = composition.height / 2 + world.y;
-        let effScaleX = world.scale / 100;
-        let effScaleY = world.scale / 100;
+        const m = world.matrix;
+        const basisX = { x: m[0], y: m[1] };
+        const basisY = { x: m[4], y: m[5] };
+        let effScaleX = Math.hypot(basisX.x, basisX.y);
+        const determinant2D = basisX.x * basisY.y - basisX.y * basisY.x;
+        let effScaleY = effScaleX > 0.000001 ? determinant2D / effScaleX : Math.hypot(basisY.x, basisY.y);
         let skewX = 0;
-        let rotationRad = (world.rotation * Math.PI) / 180;
+        let rotationRad = Math.atan2(basisX.y, basisX.x);
+        if (Math.abs(effScaleY) > 0.000001 && effScaleX > 0.000001) {
+          skewX = (Math.cos(rotationRad) * basisY.x + Math.sin(rotationRad) * basisY.y) / effScaleY;
+        }
         if (c.is3D) {
-          const projection = projectLayerThroughCamera(world, activeCamera, clips, playheadTime, composition.width, composition.height);
+          const projection = projectLayerThroughCamera(world, activeCamera, clips, playheadTime, composition.width, composition.height, composition);
           if (!projection.visible) continue;
           cx = projection.screenX;
           cy = projection.screenY;
@@ -806,7 +817,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           baseW = c.solidProps.width;
           baseH = c.solidProps.height;
         } else if (c.kind === 'shape' && c.shapeProps) {
-          const shapeTransform = evaluateClipTransform(c, playheadTime);
+          const shapeTransform = evaluateClipTransform(c, playheadTime, clips, new Set(), composition, expressionHost);
           baseW = Math.max(1, shapeTransform.shapeWidth ?? c.shapeProps.width);
           baseH = Math.max(1, shapeTransform.shapeHeight ?? c.shapeProps.height);
         } else if (c.kind === 'text' && c.textProps) {
@@ -830,8 +841,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         const halfH = Math.abs(baseH * effScaleY) / 2;
         const dx = compX - screenCx;
         const dy = compY - screenCy;
-        const localX = dx * Math.cos(-rotationRad) - dy * Math.sin(-rotationRad);
-        const localY = dx * Math.sin(-rotationRad) + dy * Math.cos(-rotationRad);
+        const rotatedX = dx * Math.cos(rotationRad) + dy * Math.sin(rotationRad);
+        const localY = -dx * Math.sin(rotationRad) + dy * Math.cos(rotationRad);
+        // Keep the hit-test coordinates in post-scale pixels while removing the X shear.
+        const localX = rotatedX - skewX * localY;
         const hitPadding = 16 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
         const rotatePadding = 14 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
         const rotationHandleHit =
@@ -892,7 +905,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               point.x,
               point.y,
               frontDepth,
-              activeCameraView
+              activeCameraView,
+              composition
             )
           );
           isInside = maskControlHit || (
@@ -916,7 +930,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
     const { clip: hitClip, localX, localY, halfW, halfH, scaleX: layerScaleX, scaleY: layerScaleY, rotationRad, centerX, centerY, baseWidth, baseHeight } = hitInfo;
     onSelectClip(hitClip.id);
-    const transform = evaluateClipTransform(hitClip, playheadTime);
+    const transform = evaluateClipTransform(hitClip, playheadTime, clips, new Set(), composition, expressionHost);
 
     // Select, Mask and Pin tools can all grab an enabled mask directly in the preview.
     // Mask handles take priority over the pivot so a mask never becomes unreachable.
@@ -1072,7 +1086,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       });
       if (handle) {
         if (hitClip.kind === 'shape' && hitClip.shapeProps) {
-          const shapeTransform = evaluateClipTransform(hitClip, playheadTime);
+          const shapeTransform = evaluateClipTransform(hitClip, playheadTime, clips, new Set(), composition);
           dragRef.current = {
             mode: 'resize-shape',
             clipId: hitClip.id,

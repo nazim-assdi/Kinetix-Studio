@@ -43,6 +43,7 @@ import {
   duplicateClip,
   freezeFrameClip,
 } from './timelineOps';
+import { reparentClipKeepWorld, wouldCreateParentCycle, wouldCreatePropertyLinkCycle } from './parenting';
 import {
   resolveWorldTransform,
   projectLayerThroughCamera,
@@ -66,7 +67,9 @@ import {
   parseIllustratorLayersFromText,
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
-import { evaluateExpression, validateExpressionSyntax } from './expressions';
+import { evaluateExpression, evaluateExpressionValue, evaluateExpressionAsync, validateExpressionSyntax, validateAsyncExpressionSyntax } from './expressions';
+import { createExpressionSampleRuntime, enterExpressionSample } from './expressionSampleRuntime';
+import { identityMatrix4, invertMatrix4, matrix4FromTransform, multiplyMatrix4 } from './matrix4';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin, renderRegisteredPluginEffect } from './effectPlugins';
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
 import { parseSrtSubtitles } from './srt';
@@ -959,7 +962,9 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
     is3D: true,
     lightProps: { lightType: 'spot', color: '#60A5FA', intensity: 120, coneAngle: 70, falloff: 40, castShadows: true },
   });
-  const layerWorld = { x: 0, y: 0, z: 100, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 };
+  const layerWorld = resolveWorldTransform(makeClip({
+    transform: { x: 0, y: 0, z: 100, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  }), [], 3);
   const proj = projectLayerThroughCamera(layerWorld, cam, [cam], 3, 1280, 720);
   assert.equal(proj.visible, true);
   assert.ok(proj.screenX === 640 && proj.screenY === 360);
@@ -1233,9 +1238,11 @@ test('motion tracking never fabricates points without decoded video frames; meas
 });
 
 test('AE expression engine evaluates wiggle, loopOut, math, and rejects unsafe syntax', () => {
-  const ctx = { time: 1.5, localTime: 1.5, duration: 4, value: 100 };
+  const expressionErrors: string[] = [];
+  const ctx = { time: 1.5, localTime: 1.5, duration: 4, value: 100, onError: (error: unknown) => expressionErrors.push(String(error)) };
   const wig = evaluateExpression('value + wiggle(3, 25)', ctx);
-  assert.ok(Number.isFinite(wig) && wig >= 75 && wig <= 125 && wig !== 100);
+  assert.deepEqual(expressionErrors, [], 'wiggle expression should not enter the safe fallback path');
+  assert.ok(Number.isFinite(wig) && wig >= 75 && wig <= 125 && wig !== 100, `wiggle result=${wig}; errors=${expressionErrors.join('; ')}`);
 
   const looped = evaluateExpression('loopOut(2) * 10', { ...ctx, localTime: 3.0 });
   assert.equal(looped, 1250);
@@ -2388,4 +2395,495 @@ test('Sparse Eulerian CPU mask blending matches the dense reference for partial 
     pressureIterations: 4, vorticity: 0, sourceRate: 0, maskInfluence: 1,
   });
   assert.ok(Math.abs(result.getVoxel('density', 8, 8, 8) - denseReference.density[index]) < 1e-5);
+});
+
+test('parent hierarchy rejects self-parenting and ancestor cycles', () => {
+  const root = makeClip({ id: 'rig-root', kind: 'null' });
+  const middle = makeClip({ id: 'rig-middle', parentId: root.id });
+  const leaf = makeClip({ id: 'rig-leaf', parentId: middle.id });
+  const clips = [root, middle, leaf];
+  assert.equal(wouldCreateParentCycle(clips, root.id, root.id), true);
+  assert.equal(wouldCreateParentCycle(clips, root.id, leaf.id), true);
+  assert.equal(wouldCreateParentCycle(clips, leaf.id, root.id), false);
+});
+
+test('reparent and unparent keep world transform stable and preserve parent following', () => {
+  const parent = makeClip({ id: 'rig-parent', kind: 'null', is3D: true, transform: { x: 180, y: -65, z: 22, scale: 135, rotation: 28, rotationX: 11, rotationY: -17, opacity: 80 } });
+  const child = makeClip({ id: 'rig-child', is3D: true, start: 0, duration: 10, transform: { x: 42, y: 31, z: 18, scale: 112, rotation: 16, rotationX: -8, rotationY: 13, opacity: 75 } });
+  const clips = [parent, child];
+  const before = resolveWorldTransform(child, clips, 3.25);
+  const linked = reparentClipKeepWorld(clips, child.id, parent.id, 3.25);
+  assert.ok(linked);
+  const after = resolveWorldTransform(linked!.find((item) => item.id === child.id)!, linked!, 3.25);
+  for (const key of ['x','y','z','scale','rotation','rotationX','rotationY','opacity'] as const) assert.ok(Math.abs(before[key] - after[key]) < 0.001, `world ${key}`);
+  const moved = linked!.map((item) => item.id === parent.id ? { ...item, transform: { ...item.transform, x: item.transform.x + 20 } } : item);
+  const movedWorld = resolveWorldTransform(moved.find((item) => item.id === child.id)!, moved, 3.25);
+  assert.notEqual(movedWorld.x, after.x);
+  const unparented = reparentClipKeepWorld(moved, child.id, null, 3.25);
+  assert.ok(unparented);
+  const unparentedWorld = resolveWorldTransform(unparented!.find((item) => item.id === child.id)!, unparented!, 3.25);
+  for (const key of ['x','y','z','scale','rotation','rotationX','rotationY','opacity'] as const) assert.ok(Math.abs(movedWorld[key] - unparentedWorld[key]) < 0.001, `unparent ${key}`);
+});
+
+test('Pick Whip rejects circular property dependencies', () => {
+  const source = makeClip({ id: 'whip-source', propertyLinks: { rotation: { sourceClipId: 'whip-target', sourceProperty: 'opacity' } } });
+  const target = makeClip({ id: 'whip-target' });
+  const clips = [source, target];
+  assert.equal(wouldCreatePropertyLinkCycle(clips, target.id, 'opacity', { sourceClipId: source.id, sourceProperty: 'rotation', expression: 'source' }), true);
+  assert.equal(wouldCreatePropertyLinkCycle(clips, target.id, 'x', { sourceClipId: source.id, sourceProperty: 'rotation', expression: 'source' }), false);
+});
+
+test('Pick Whip evaluates linked properties and Null master slider arithmetic', () => {
+  const source = makeClip({ id: 'whip-source', transform: { x: 0, y: 0, z: 0, scale: 100, rotation: 36, rotationX: 0, rotationY: 0, opacity: 100 }, controllerSliders: [{ id: 'master-1', name: 'Master Amount', value: 25, min: 0, max: 100 }] });
+  const target = makeClip({ id: 'whip-target', transform: { x: 8, y: 0, z: 0, scale: 100, rotation: 4, rotationX: 0, rotationY: 0, opacity: 100 }, propertyLinks: {
+    rotation: { sourceClipId: source.id, sourceProperty: 'rotation', expression: 'source * 2 + value' },
+    x: { sourceClipId: source.id, sourceProperty: 'controller:master-1', expression: 'source * 3' },
+  } });
+  const evaluated = evaluateClipTransform(target, 3, [source, target]);
+  assert.equal(evaluated.rotation, 76);
+  assert.equal(evaluated.x, 75);
+});
+
+test('affine Matrix4 composes independent axis scales and retains shear without lossy decomposition', () => {
+  const parentMatrix = matrix4FromTransform({
+    x: 25, y: -10, z: 40, scale: 100, scaleX: 220, scaleY: 65, scaleZ: 140,
+    rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
+  });
+  const childMatrix = matrix4FromTransform({
+    x: 0, y: 0, z: 0, scale: 100, rotation: 37, rotationX: 0, rotationY: 0, opacity: 100,
+  });
+  const combined = multiplyMatrix4(parentMatrix, childMatrix);
+  const inverse = invertMatrix4(combined);
+  assert.ok(inverse);
+  const identity = multiplyMatrix4(combined, inverse!);
+  identityMatrix4().forEach((value, index) => assert.ok(Math.abs(value - identity[index]) < 1e-8));
+  // A rotated non-uniform child basis under non-uniform parent scaling contains an off-diagonal shear term.
+  const xAxis = { x: combined[0], y: combined[1] };
+  const yAxis = { x: combined[4], y: combined[5] };
+  const normalizedDot = (xAxis.x * yAxis.x + xAxis.y * yAxis.y) /
+    (Math.hypot(xAxis.x, xAxis.y) * Math.hypot(yAxis.x, yAxis.y));
+  assert.ok(Math.abs(normalizedDot) > 0.01);
+});
+
+test('affine reparenting preserves all 16 world-matrix elements, shear and axis scale', () => {
+  const parent = makeClip({
+    id: 'affine-parent', kind: 'null',
+    transform: { x: 80, y: -40, z: 20, scale: 100, scaleX: 220, scaleY: 70, scaleZ: 140, rotation: 15, rotationX: 0, rotationY: 0, opacity: 65 },
+  });
+  const child = makeClip({
+    id: 'affine-child', start: 0, duration: 8,
+    transform: { x: 45, y: 30, z: 5, scale: 100, scaleX: 120, scaleY: 85, scaleZ: 110, rotation: 43, rotationX: 0, rotationY: 0, opacity: 75 },
+  });
+  const before = resolveWorldTransform(child, [parent, child], 2);
+  const linked = reparentClipKeepWorld([parent, child], child.id, parent.id, 2);
+  assert.ok(linked);
+  const after = resolveWorldTransform(linked!.find((clip) => clip.id === child.id)!, linked!, 2);
+  assert.equal(after.matrix.length, 16);
+  before.matrix.forEach((value, index) => assert.ok(Math.abs(value - after.matrix[index]) < 1e-6, 'matrix element ' + index));
+  assert.ok(Math.abs(after.opacity - before.opacity) < 1e-6);
+  assert.ok(Math.abs(after.scaleX - before.scaleX) < 1e-6);
+  assert.ok(Math.abs(after.scaleY - before.scaleY) < 1e-6);
+  assert.ok(Math.abs(after.shearXY - before.shearXY) < 1e-6);
+});
+
+test('AE-style expression interpreter evaluates JavaScript statements, functions and loop control', () => {
+  const result = evaluateExpression(
+    'var sum = 0; for (var i = 0; i < 5; i++) { if (i === 3) continue; sum += i; } return sum;',
+    { time: 1, localTime: 1, duration: 4, value: 0 }
+  );
+  assert.equal(result, 7);
+  assert.equal(evaluateExpression('function twice(n) { return n * 2; } return twice(21);', {
+    time: 1, localTime: 1, duration: 4, value: 0,
+  }), 42);
+});
+
+test('AE expression property API exposes thisComp layers and thisLayer transform values', () => {
+  const target = makeClip({
+    id: 'expression-target', name: 'Expression Target',
+    transform: { x: 37, y: 19, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  const result = evaluateExpression(
+    'return thisComp.layer("Expression Target").transform.position[0] + thisLayer.transform.position[1];',
+    { time: 1, localTime: 1, duration: 4, value: 0, clip: target, allClips: [target] }
+  );
+  assert.equal(result, 56);
+});
+
+test('expression layer proxies read renderer-sampled animated transforms and effect values', () => {
+  const target = makeClip({ id: 'expression-host-target', name: 'Target' });
+  const source = makeClip({
+    id: 'expression-host-source',
+    name: 'Animated Source',
+    effects: [{
+      id: 'fx-host-sample', type: 'blur', name: 'Glow', enabled: true,
+      params: { radius: 4 },
+      keyframes: { radius: [
+        { id: 'fx-host-a', time: 0, value: 0, easing: 'linear' },
+        { id: 'fx-host-b', time: 2, value: 40, easing: 'linear' },
+      ] },
+    } as any],
+  });
+  const result = evaluateExpression(
+    'var source = thisComp.layer("Animated Source"); return source.transform.position[0] + source.effect("Glow")("radius").value + source.effect("Glow")("radius").valueAtTime(0.5);',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0,
+      clip: target, allClips: [target, source],
+      host: {
+        sampleLayerProperty: (clipId, property, sampleTime) =>
+          clipId === source.id && property === 'x' ? 28 + sampleTime : undefined,
+        sampleEffectProperty: (clipId, effectId, parameter, sampleTime) =>
+          clipId === source.id && effectId === 'fx-host-sample' && parameter === 'radius'
+            ? sampleTime * 20
+            : undefined,
+      },
+    }
+  );
+  assert.equal(result, 59);
+});
+
+test('Pick Whip expressions inherit layer, spatial and composition runtime APIs', () => {
+  const driver = makeClip({
+    id: 'pickwhip-driver', name: 'Driver',
+    transform: { x: 7, y: 3, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  const follower = makeClip({
+    id: 'pickwhip-follower',
+    propertyLinks: {
+      x: {
+        sourceClipId: driver.id,
+        sourceProperty: 'x',
+        expression: 'source + thisComp.layer("Driver").transform.position[0] + thisLayer.toComp([0, 0, 0])[0]',
+        enabled: true,
+      },
+    } as any,
+  });
+  const transform = evaluateClipTransform(follower, 1, [follower, driver], new Set(), undefined, {
+    toComp: (_clipId, _point) => [100, 0, 0],
+  });
+  assert.equal(transform.x, 114);
+});
+
+test('AE-style spatial helpers round-trip a 3D point and unsafe object escape hatches are blocked', () => {
+  const result = evaluateExpression(
+    'var p = thisLayer.toWorld([10, 20, 30]); var q = thisLayer.fromWorld(p); return q[0] + q[1] + q[2];',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0,
+      clip: makeClip({ id: 'spatial-expression' }),
+      toWorld: (_id, point) => [point[0] + 100, point[1] - 40, point[2] + 5],
+      fromWorld: (_id, point) => [point[0] - 100, point[1] + 40, point[2] - 5],
+    }
+  );
+  assert.equal(result, 60);
+  assert.equal(evaluateExpression('return thisLayer.constructor.constructor("return process")();', {
+    time: 1, localTime: 1, duration: 4, value: 23, clip: makeClip(),
+  }), 23);
+});
+
+test('local shear XY/XZ/YZ values survive affine matrix round-trip and compose in hierarchy', () => {
+  const clip = makeClip({
+    id: 'shear-layer',
+    is3D: true,
+    transform: {
+      x: 0, y: 0, z: 0, scale: 100, scaleX: 180, scaleY: 85, scaleZ: 120,
+      shearXY: 0.35, shearXZ: -0.12, shearYZ: 0.22,
+      rotation: 11, rotationX: 7, rotationY: -13, opacity: 100,
+    },
+  });
+  const world = resolveWorldTransform(clip, [clip], 1);
+  assert.ok(Math.abs(world.shearXY - 0.35) < 1e-6);
+  assert.ok(Math.abs(world.shearXZ + 0.12) < 1e-6);
+  assert.ok(Math.abs(world.shearYZ - 0.22) < 1e-6);
+  const reparented = reparentClipKeepWorld([clip], clip.id, null, 1);
+  assert.ok(reparented);
+});
+
+test('AE effect group/property API reads named effect controls and samples keyed parameters', () => {
+  const clip = makeClip({
+    id: 'expression-effects',
+    effects: [{
+      id: 'fx-1', type: 'plugin:kinetix-optics/glow', name: 'Glow', enabled: true,
+      params: { intensity: 45, threshold: 60 },
+      keyframes: {
+        intensity: [
+          { id: 'fx-k1', time: 0, value: 20, easing: 'linear' },
+          { id: 'fx-k2', time: 2, value: 80, easing: 'linear' },
+        ],
+      },
+    } as any],
+  });
+  const value = evaluateExpression(
+    'return thisLayer.effect("Glow")("intensity").value + thisLayer.effect("Glow").numProperties;',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0, clip, allClips: [clip],
+      sampleEffectProperty: (_clipId, _effectId, parameter, time) =>
+        parameter === 'intensity' ? 20 + time * 30 : 60,
+    }
+  );
+  assert.equal(value, 52);
+});
+
+
+test('Footage source object exposes source dimensions, timing and media flags to expressions', () => {
+  const image = makeClip({
+    id: 'source-image', kind: 'image',
+    sourceInfo: {
+      name: 'Reference Plate', width: 2048, height: 1024, duration: 1,
+      frameRate: 24, pixelAspect: 1, displayStartTime: 0,
+      hasVideo: true, hasAudio: false, sourceType: 'still',
+    },
+  });
+  const result = evaluateExpression(
+    'return thisLayer.source.width + thisLayer.source.height + thisLayer.source.frameRate;',
+    { time: 0, localTime: 0, duration: 1, value: 0, clip: image, allClips: [image] }
+  );
+  assert.equal(result, 3096);
+});
+
+test('renderer-backed expression sample runtime permits nested layer chains and concurrent peers', () => {
+  const runtime = createExpressionSampleRuntime(4, 8);
+  const pathA = ['Layer A'];
+  const releaseB = enterExpressionSample(runtime, 'Layer B', pathA);
+  const releaseC = enterExpressionSample(runtime, 'Layer C', [...pathA, 'Layer B']);
+  assert.ok(releaseB && releaseC);
+  // Independent render branches may sample the same target concurrently.
+  const peerOne = enterExpressionSample(runtime, 'Shared Source', []);
+  const peerTwo = enterExpressionSample(runtime, 'Shared Source', []);
+  assert.ok(peerOne && peerTwo);
+  assert.equal(runtime.maxObservedDepth, 3);
+  releaseC();
+  releaseB();
+  peerOne();
+  peerTwo();
+});
+
+test('renderer-backed expression sample runtime detects self and ancestor cycles', () => {
+  const runtime = createExpressionSampleRuntime(8, 64);
+  const path = ['Layer A', 'Layer B', 'Layer C'];
+  assert.equal(enterExpressionSample(runtime, 'Layer A', path), null, 'A -> B -> C -> A must be blocked');
+  assert.equal(enterExpressionSample(runtime, 'Layer C', path), null, 'self sampling must be blocked');
+  assert.ok(enterExpressionSample(runtime, 'Layer D', path), 'a new layer may extend the chain');
+});
+
+test('renderer-backed expression sample runtime enforces depth and total-request budgets', () => {
+  const runtime = createExpressionSampleRuntime(2, 3);
+  assert.ok(enterExpressionSample(runtime, 'Layer A', []));
+  assert.ok(enterExpressionSample(runtime, 'Layer B', ['Layer A']));
+  assert.equal(enterExpressionSample(runtime, 'Layer C', ['Layer A', 'Layer B']), null,
+    'maximum recursion depth must be bounded');
+  assert.ok(enterExpressionSample(runtime, 'Independent 1', []));
+  assert.equal(enterExpressionSample(runtime, 'Independent 2', []), null,
+    'total requests must be bounded per composition render');
+});
+
+test('sampleImage expression returns normalized pixel averages from the registered media sampler', () => {
+  const image = makeClip({ id: 'sample-image', kind: 'image', src: 'plate.png' });
+  const result = evaluateExpressionValue(
+    'return thisLayer.sampleImage([120, 45], [2, 2], false);',
+    {
+      time: 0.5, localTime: 0.5, duration: 1, value: 0, clip: image, allClips: [image],
+      host: {
+        sampleImage: (clipId, point, radius, postEffect, time) => {
+          assert.equal(clipId, image.id);
+          assert.deepEqual(point, [120, 45]);
+          assert.deepEqual(radius, [2, 2]);
+          assert.equal(postEffect, false);
+          assert.equal(time, 0.5);
+          return [0.25, 0.5, 0.75, 1];
+        },
+      },
+    }
+  );
+  assert.deepEqual(result, [0.25, 0.5, 0.75, 1]);
+});
+
+test('sampleImage delegates to the full renderer-backed layer sampler before source fallback', () => {
+  const caller = makeClip({ id: 'sample-render-caller', name: 'Caller' });
+  const target = makeClip({ id: 'sample-render-target', name: 'Rendered Target', kind: 'shape' });
+  const result = evaluateExpression(
+    'return thisComp.layer("Rendered Target").sampleImage([18, 26], [3, 4], true, 1.25);',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0,
+      clip: caller, allClips: [caller, target],
+      host: {
+        sampleRenderedLayerImage: (clipId, point, radius, postEffect, sampleTime) => {
+          assert.equal(clipId, target.id);
+          assert.deepEqual(point, [18, 26]);
+          assert.deepEqual(radius, [3, 4]);
+          assert.equal(postEffect, true);
+          assert.equal(sampleTime, 1.25);
+          return [0.1, 0.2, 0.3, 0.4];
+        },
+        sampleImage: () => { throw new Error('Source-only fallback must not run when the rendered sampler exists.'); },
+      },
+    }
+  );
+  assert.deepEqual(result, [0.1, 0.2, 0.3, 0.4]);
+});
+
+test('sampleImageAsync awaits the full renderer-backed sample frame', async () => {
+  const caller = makeClip({ id: 'async-sample-caller', name: 'Async Caller' });
+  const target = makeClip({ id: 'async-sample-target', name: 'Async Target', kind: 'text' });
+  const result = await evaluateExpressionAsync(
+    'return await thisComp.layer("Async Target").sampleImageAsync([8, 12], [1, 2], true, 2);',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0,
+      clip: caller, allClips: [caller, target],
+      host: {
+        sampleRenderedLayerImageAsync: async (clipId, point, radius, postEffect, sampleTime) => {
+          assert.equal(clipId, target.id);
+          assert.deepEqual(point, [8, 12]);
+          assert.deepEqual(radius, [1, 2]);
+          assert.equal(postEffect, true);
+          assert.equal(sampleTime, 2);
+          return [0.4, 0.3, 0.2, 1];
+        },
+        sampleImageAsync: async () => { throw new Error('Source-only async fallback must not run.'); },
+      },
+    }
+  );
+  assert.deepEqual(result, [0.4, 0.3, 0.2, 1]);
+});
+
+test('TextDocument expressions can create, edit and return a complete source-text document', () => {
+  const clip = makeClip({ id: 'text-document', kind: 'text' });
+  const result = evaluateExpressionValue(
+    'var doc = createTextDocument("Kinetix Studio"); doc.fontSize = 84; doc.tracking = 2; return doc;',
+    { time: 0, localTime: 0, duration: 4, value: 0, clip, textDocument: undefined }
+  );
+  assert.equal(result.text, 'Kinetix Studio');
+  assert.equal(result.fontSize, 84);
+  assert.equal(result.tracking, 2);
+  assert.ok(Array.isArray(result.characterStyles));
+  assert.ok(Array.isArray(result.paragraphStyles));
+});
+
+test('Text Source Text API exposes the document and character/paragraph ranges', () => {
+  const clip = makeClip({
+    id: 'text-source-api',
+    kind: 'text',
+    textProps: {
+      text: 'TEXT', fontSize: 48, color: '#FFFFFF', fontWeight: 700,
+      letterSpacing: 0, align: 'left',
+    },
+  });
+  const result = evaluateExpression(
+    'return thisLayer.text.sourceText.text.length + thisLayer.text.characterRange(0, 4).length;',
+    { time: 0, localTime: 0, duration: 4, value: 0, clip }
+  );
+  assert.equal(result, 8);
+});
+
+test('TextDocument expression accessors expose character and paragraph style ranges safely', () => {
+  const clip = makeClip({
+    id: 'text-style-accessors',
+    kind: 'text',
+    textProps: {
+      text: 'Kinetix Editor', fontSize: 48, color: '#FFFFFF', fontWeight: 700,
+      letterSpacing: 0, align: 'left',
+      document: {
+        text: 'Kinetix Editor', fontFamily: 'Inter', fontSize: 48, fontWeight: 700,
+        fillColor: '#FFFFFF', strokeColor: '#000000', strokeWidth: 0, tracking: 0,
+        leading: 58, justification: 'left', baselineShift: 0, fauxBold: false,
+        fauxItalic: false, applyFill: true, applyStroke: false, boxText: false,
+        boxWidth: 0, boxHeight: 0,
+        characterStyles: [{ start: 0, end: 7, style: { fontSize: 72, fauxBold: true } }],
+        paragraphStyles: [{ start: 0, end: 14, justification: 'center', leading: 64 }],
+      },
+    },
+  });
+  const result = evaluateExpression(
+    'var sourceText = thisLayer.text.sourceText; return sourceText.getStyleAt(2).fontSize + sourceText.getParagraphStyleAt(2).leading + sourceText.toString().length;',
+    { time: 0, localTime: 0, duration: 4, value: 0, clip }
+  );
+  assert.equal(result, 150);
+});
+
+test('async expressions await media sampling and declared async functions inside the sandbox', async () => {
+  const clip = makeClip({ id: 'async-expression-source', kind: 'video', src: 'clip.mp4' });
+  const result = await evaluateExpressionAsync(
+    'async function readPixel() { const rgba = await thisLayer.sampleImageAsync([24, 10], [1, 1], false); return rgba[0] * 200; } return await readPixel();',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0, clip,
+      host: {
+        sampleImageAsync: async () => [0.5, 0.25, 0.1, 1],
+      },
+    }
+  );
+  assert.equal(result, 100);
+  assert.equal(validateAsyncExpressionSyntax('const pixel = await sampleImageAsync([0, 0]); return pixel[0];'), true);
+  assert.equal(validateExpressionSyntax('await sampleImageAsync([0, 0])'), false);
+});
+
+test('perspective toComp/fromComp expression host round-trips 3D layer plane coordinates', () => {
+  const clip = makeClip({ id: 'perspective-expression', is3D: true });
+  const matrix = identityMatrix4();
+  const result = evaluateExpression(
+    'var compPoint = thisLayer.toComp([32, 48, 0]); var localPoint = thisLayer.fromComp(compPoint); return localPoint[0] + localPoint[1];',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0, clip,
+      host: {
+        toComp: (_id, point) => [point[0] * 2 + 640, point[1] * 2 + 360, 900],
+        fromComp: (_id, point) => [(point[0] - 640) / 2, (point[1] - 360) / 2, 0],
+      },
+    }
+  );
+  assert.equal(result, 80);
+  assert.equal(matrix.length, 16);
+});
+
+test('nested AE effect-property values and valueAtTime sample animated renderer values', () => {
+  const clip = makeClip({
+    id: 'nested-effect-animated',
+    effects: [{
+      id: 'nested-animated-fx', type: 'plugin:kinetix-optics/glow', name: 'Glow', enabled: true,
+      params: {},
+      propertyGroups: [{
+        id: 'nested-settings', name: 'Glow Settings', enabled: true,
+        properties: [{
+          id: 'nested-radius', name: 'Radius', value: 4, enabled: true,
+          keyframes: [
+            { id: 'nested-k1', time: 0, value: 10, easing: 'linear' },
+            { id: 'nested-k2', time: 2, value: 50, easing: 'linear' },
+          ],
+        }],
+        groups: [],
+      }],
+    }],
+  });
+  const result = evaluateExpression(
+    'var radius = thisLayer.effect("Glow")("Glow Settings")("Radius"); return radius.value + radius.valueAtTime(0.5);',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0, clip,
+      host: {
+        sampleNestedEffectProperty: (clipId, effectId, propertyId, time) =>
+          clipId === clip.id && effectId === 'nested-animated-fx' && propertyId === 'nested-radius'
+            ? 10 + time * 20
+            : undefined,
+      },
+    }
+  );
+  assert.equal(result, 50);
+});
+
+test('nested AE-style effect property groups can be addressed by name and index', () => {
+  const clip = makeClip({
+    id: 'nested-effect-properties',
+    effects: [{
+      id: 'nested-fx', type: 'plugin:kinetix-optics/glow', name: 'Glow', enabled: true,
+      params: {},
+      propertyGroups: [{
+        id: 'glow-settings', name: 'Glow Settings', matchName: 'ADBE Glow-0001', enabled: true,
+        properties: [
+          { id: 'threshold', name: 'Threshold', matchName: 'ADBE Glow-0002', value: 38, enabled: true },
+          { id: 'radius', name: 'Radius', matchName: 'ADBE Glow-0003', value: 62, enabled: true },
+        ],
+        groups: [],
+      }],
+    }],
+  });
+  const result = evaluateExpression(
+    'return thisLayer.effect("Glow")("Glow Settings")("Radius").value;',
+    { time: 0, localTime: 0, duration: 4, value: 0, clip }
+  );
+  assert.equal(result, 62);
 });

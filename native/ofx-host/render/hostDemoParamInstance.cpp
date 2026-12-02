@@ -25,6 +25,8 @@
 #include "hostDemoEffectInstance.h"
 #include "hostDemoClipInstance.h"
 #include "hostDemoParamInstance.h"
+#include "renderFrameContext.h"
+#include <cmath>
 
 namespace MyHost {
 
@@ -35,18 +37,25 @@ namespace MyHost {
   MyIntegerInstance::MyIntegerInstance(MyEffectInstance* effect, 
                                        const std::string& name, 
                                        OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::IntegerInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::IntegerInstance(descriptor), _name(name)
   {
   }
 
-  OfxStatus MyIntegerInstance::get(int&)
+  OfxStatus MyIntegerInstance::get(int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    double fallback = 0.0;
+    if (found == gRenderFrameContext.parameterValues.end()) {
+      try { fallback = _descriptor.getProperties().getIntProperty(kOfxParamPropDefault, 0); }
+      catch (...) { fallback = 0.0; }
+    }
+    value = static_cast<int>(std::lround(found == gRenderFrameContext.parameterValues.end() ? fallback : found->second));
+    return kOfxStatOK;
   }
 
-  OfxStatus MyIntegerInstance::get(OfxTime time, int&)
+  OfxStatus MyIntegerInstance::get(OfxTime, int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(value);
   }
 
   OfxStatus MyIntegerInstance::set(int)
@@ -65,22 +74,24 @@ namespace MyHost {
   MyDoubleInstance::MyDoubleInstance(MyEffectInstance* effect, 
                                      const std::string& name, 
                                      OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::DoubleInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::DoubleInstance(descriptor), _name(name)
   {
   }
 
   OfxStatus MyDoubleInstance::get(double& d)
   {
-    // values for the Basic OFX plugin to work
-    d = 2.0;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    if (found != gRenderFrameContext.parameterValues.end()) d = found->second;
+    else {
+      try { d = _descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 0); }
+      catch (...) { d = 0.0; }
+    }
     return kOfxStatOK;
   }
 
-  OfxStatus MyDoubleInstance::get(OfxTime time, double& d)
+  OfxStatus MyDoubleInstance::get(OfxTime, double& d)
   {
-    // values for the Basic OFX plugin to work
-    d = 2.0;
-    return kOfxStatOK;
+    return get(d);
   }
 
   OfxStatus MyDoubleInstance::set(double)
@@ -110,20 +121,25 @@ namespace MyHost {
   MyBooleanInstance::MyBooleanInstance(MyEffectInstance* effect, 
                                        const std::string& name, 
                                        OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::BooleanInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::BooleanInstance(descriptor), _name(name)
   {
   }
 
   OfxStatus MyBooleanInstance::get(bool& b)
   {
-    b = true;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    double fallback = 0.0;
+    if (found == gRenderFrameContext.parameterValues.end()) {
+      try { fallback = _descriptor.getProperties().getIntProperty(kOfxParamPropDefault, 0); }
+      catch (...) { fallback = 0.0; }
+    }
+    b = (found == gRenderFrameContext.parameterValues.end() ? fallback : found->second) != 0.0;
     return kOfxStatOK;
   }
 
-  OfxStatus MyBooleanInstance::get(OfxTime time, bool& b)
+  OfxStatus MyBooleanInstance::get(OfxTime, bool& b)
   {
-    b = true;
-    return kOfxStatOK;
+    return get(b);
   }
 
   OfxStatus MyBooleanInstance::set(bool)
@@ -142,18 +158,25 @@ namespace MyHost {
   MyChoiceInstance::MyChoiceInstance(MyEffectInstance* effect, 
                                      const std::string& name, 
                                      OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::ChoiceInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::ChoiceInstance(descriptor), _name(name)
   {
   }
 
-  OfxStatus MyChoiceInstance::get(int&)
+  OfxStatus MyChoiceInstance::get(int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    double fallback = 0.0;
+    if (found == gRenderFrameContext.parameterValues.end()) {
+      try { fallback = _descriptor.getProperties().getIntProperty(kOfxParamPropDefault, 0); }
+      catch (...) { fallback = 0.0; }
+    }
+    value = static_cast<int>(std::lround(found == gRenderFrameContext.parameterValues.end() ? fallback : found->second));
+    return kOfxStatOK;
   }
 
-  OfxStatus MyChoiceInstance::get(OfxTime time, int&)
+  OfxStatus MyChoiceInstance::get(OfxTime, int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(value);
   }
 
   OfxStatus MyChoiceInstance::set(int)
@@ -173,18 +196,47 @@ namespace MyHost {
   MyRGBAInstance::MyRGBAInstance(MyEffectInstance* effect, 
                                  const std::string& name, 
                                  OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::RGBAInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::RGBAInstance(descriptor), _name(name)
   {
   }
 
-  OfxStatus MyRGBAInstance::get(double&,double&,double&,double&)
+  OfxStatus MyRGBAInstance::get(double& r,double& g,double& b,double& a)
   {
-    return kOfxStatErrMissingHostFeature;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    double v0 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 0) {
+      v0 = static_cast<double>(found->second[0]);
+    } else {
+      try { v0 = static_cast<double>(_descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 0)); }
+      catch (...) { v0 = 0; }
+    }    double v1 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 1) {
+      v1 = static_cast<double>(found->second[1]);
+    } else {
+      try { v1 = static_cast<double>(_descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 1)); }
+      catch (...) { v1 = 0; }
+    }    double v2 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 2) {
+      v2 = static_cast<double>(found->second[2]);
+    } else {
+      try { v2 = static_cast<double>(_descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 2)); }
+      catch (...) { v2 = 0; }
+    }    double v3 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 3) {
+      v3 = static_cast<double>(found->second[3]);
+    } else {
+      try { v3 = static_cast<double>(_descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 3)); }
+      catch (...) { v3 = 0; }
+    }    r = v0;
+    g = v1;
+    b = v2;
+    a = v3;
+    return kOfxStatOK;
   }
 
-  OfxStatus MyRGBAInstance::get(OfxTime time, double&,double&,double&,double&)
+  OfxStatus MyRGBAInstance::get(OfxTime, double& r,double& g,double& b,double& a)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(r,g,b,a);
   }
 
   OfxStatus MyRGBAInstance::set(double,double,double,double)
@@ -204,18 +256,40 @@ namespace MyHost {
   MyRGBInstance::MyRGBInstance(MyEffectInstance* effect, 
                                const std::string& name, 
                                OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::RGBInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::RGBInstance(descriptor), _name(name)
   {
   }
 
-  OfxStatus MyRGBInstance::get(double&,double&,double&)
+  OfxStatus MyRGBInstance::get(double& r,double& g,double& b)
   {
-    return kOfxStatErrMissingHostFeature;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    double v0 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 0) {
+      v0 = static_cast<double>(found->second[0]);
+    } else {
+      try { v0 = static_cast<double>(_descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 0)); }
+      catch (...) { v0 = 0; }
+    }    double v1 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 1) {
+      v1 = static_cast<double>(found->second[1]);
+    } else {
+      try { v1 = static_cast<double>(_descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 1)); }
+      catch (...) { v1 = 0; }
+    }    double v2 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 2) {
+      v2 = static_cast<double>(found->second[2]);
+    } else {
+      try { v2 = static_cast<double>(_descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 2)); }
+      catch (...) { v2 = 0; }
+    }    r = v0;
+    g = v1;
+    b = v2;
+    return kOfxStatOK;
   }
 
-  OfxStatus MyRGBInstance::get(OfxTime time, double&,double&,double&)
+  OfxStatus MyRGBInstance::get(OfxTime, double& r,double& g,double& b)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(r,g,b);
   }
 
   OfxStatus MyRGBInstance::set(double,double,double)
@@ -235,18 +309,33 @@ namespace MyHost {
   MyDouble2DInstance::MyDouble2DInstance(MyEffectInstance* effect, 
                                          const std::string& name, 
                                          OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::Double2DInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::Double2DInstance(descriptor), _name(name)
   {
   }
 
-  OfxStatus MyDouble2DInstance::get(double&,double&)
+  OfxStatus MyDouble2DInstance::get(double& x,double& y)
   {
-    return kOfxStatErrMissingHostFeature;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    double v0 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 0) {
+      v0 = static_cast<double>(found->second[0]);
+    } else {
+      try { v0 = static_cast<double>(_descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 0)); }
+      catch (...) { v0 = 0; }
+    }    double v1 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 1) {
+      v1 = static_cast<double>(found->second[1]);
+    } else {
+      try { v1 = static_cast<double>(_descriptor.getProperties().getDoubleProperty(kOfxParamPropDefault, 1)); }
+      catch (...) { v1 = 0; }
+    }    x = v0;
+    y = v1;
+    return kOfxStatOK;
   }
 
-  OfxStatus MyDouble2DInstance::get(OfxTime time,double&,double&)
+  OfxStatus MyDouble2DInstance::get(OfxTime, double& x,double& y)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(x,y);
   }
 
   OfxStatus MyDouble2DInstance::set(double,double)
@@ -266,18 +355,33 @@ namespace MyHost {
   MyInteger2DInstance::MyInteger2DInstance(MyEffectInstance* effect, 
                                            const std::string& name, 
                                            OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::Integer2DInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::Integer2DInstance(descriptor), _name(name)
   {
   }
 
-  OfxStatus MyInteger2DInstance::get(int&,int&)
+  OfxStatus MyInteger2DInstance::get(int& x,int& y)
   {
-    return kOfxStatErrMissingHostFeature;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    int v0 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 0) {
+      v0 = static_cast<int>(std::lround(found->second[0]));
+    } else {
+      try { v0 = static_cast<int>(_descriptor.getProperties().getIntProperty(kOfxParamPropDefault, 0)); }
+      catch (...) { v0 = 0; }
+    }    int v1 = 0;
+    if (found != gRenderFrameContext.parameterValues.end() && found->second.size() > 1) {
+      v1 = static_cast<int>(std::lround(found->second[1]));
+    } else {
+      try { v1 = static_cast<int>(_descriptor.getProperties().getIntProperty(kOfxParamPropDefault, 1)); }
+      catch (...) { v1 = 0; }
+    }    x = v0;
+    y = v1;
+    return kOfxStatOK;
   }
 
-  OfxStatus MyInteger2DInstance::get(OfxTime time,int&,int&)
+  OfxStatus MyInteger2DInstance::get(OfxTime, int& x,int& y)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(x,y);
   }
 
   OfxStatus MyInteger2DInstance::set(int,int)

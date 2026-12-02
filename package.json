@@ -23,6 +23,7 @@
     "test:media-proxy": "node --test scripts/generate-media-proxy.test.mjs"
   },
   "dependencies": {
+    "acorn": "^8.19.0",
     "@google/genai": "^3.6.1",
     "@mediapipe/tasks-vision": "1.2.3",
     "@tailwindcss/vite": "^4.3.3",

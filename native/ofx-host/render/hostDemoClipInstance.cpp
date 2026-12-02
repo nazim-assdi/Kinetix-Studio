@@ -34,39 +34,41 @@
 // need to enquire things from your host.
 namespace MyHost {
 
-  static OfxRectI currentPixelBounds() {
-    return {0, 0, gRenderFrameContext.width, gRenderFrameContext.height};
+  static OfxRectI currentPixelBounds(int width, int height) {
+    return {0, 0, width, height};
   }
 
   MyImage::MyImage(MyClipInstance &clip, OfxTime time, int view)
     : OFX::Host::ImageEffect::Image(clip), _data(nullptr)
   {
-    std::cerr << "[OFX render] Building " << (clip.isOutputClip() ? "output" : "input") << " image\\n";
-    const int width = gRenderFrameContext.width;
-    const int height = gRenderFrameContext.height;
-    if (width < 1 || height < 1) throw std::runtime_error("Invalid OFX render dimensions.");
+    const NativeOfxInputFrame* sourceFrame = clip.isOutputClip() ? nullptr : clip.findInputFrame(time);
+    const int width = clip.isOutputClip() ? gRenderFrameContext.width : (sourceFrame ? sourceFrame->width : 0);
+    const int height = clip.isOutputClip() ? gRenderFrameContext.height : (sourceFrame ? sourceFrame->height : 0);
+    if (width < 1 || height < 1) {
+      throw std::runtime_error("Requested OFX source clip has no connected frame at the requested time.");
+    }
     _data = new OfxRGBAColourB[static_cast<std::size_t>(width) * static_cast<std::size_t>(height)];
     std::memset(_data, 0, static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * sizeof(OfxRGBAColourB));
-    if (!clip.isOutputClip()) {
+    if (!clip.isOutputClip() && sourceFrame) {
       const std::size_t expected = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
-      if (gRenderFrameContext.inputRgbaTopDown.size() != expected) {
+      if (sourceFrame->rgbaTopDown.size() != expected) {
         delete[] _data;
         _data = nullptr;
-        throw std::runtime_error("The input RGBA8 frame size does not match the requested dimensions.");
+        throw std::runtime_error("The named OFX input frame size does not match its dimensions.");
       }
       auto* bytes = reinterpret_cast<std::uint8_t*>(_data);
       const std::size_t rowBytes = static_cast<std::size_t>(width) * 4;
       for (int y = 0; y < height; ++y) {
         const auto sourceOffset = static_cast<std::size_t>(height - 1 - y) * rowBytes;
         const auto destinationOffset = static_cast<std::size_t>(y) * rowBytes;
-        std::memcpy(bytes + destinationOffset, gRenderFrameContext.inputRgbaTopDown.data() + sourceOffset, rowBytes);
+        std::memcpy(bytes + destinationOffset, sourceFrame->rgbaTopDown.data() + sourceOffset, rowBytes);
       }
     }
 
     setDoubleProperty(kOfxImageEffectPropRenderScale, 1.0, 0);
     setDoubleProperty(kOfxImageEffectPropRenderScale, 1.0, 1);
     setPointerProperty(kOfxImagePropData, _data);
-    const OfxRectI bounds = currentPixelBounds();
+    const OfxRectI bounds = currentPixelBounds(width, height);
     setIntProperty(kOfxImagePropBounds, bounds.x1, 0);
     setIntProperty(kOfxImagePropBounds, bounds.y1, 1);
     setIntProperty(kOfxImagePropBounds, bounds.x2, 2);
@@ -103,6 +105,15 @@ namespace MyHost {
   {
     if(_outputImage)
       _outputImage->releaseReference();
+  }
+
+  void MyClipInstance::prepareForFrame()
+  {
+    if (!_outputImage || !_outputImage->data()) return;
+    const std::size_t bytes =
+      static_cast<std::size_t>(gRenderFrameContext.width) *
+      static_cast<std::size_t>(gRenderFrameContext.height) * 4;
+    std::memset(_outputImage->data(), 0, bytes);
   }
    
   /// Get the Raw Unmapped Pixel Depth from the host. We are always 8 bits in our example
@@ -151,9 +162,18 @@ namespace MyHost {
   //  The frame range over which a clip has images.
   void MyClipInstance::getFrameRange(double &startFrame, double &endFrame) const
   {
-    // pretend we have a second's worth of PAL SD
-    startFrame = 0;
-    endFrame = 1.0;
+    const auto found = gRenderFrameContext.inputFrames.find(_name);
+    if (found == gRenderFrameContext.inputFrames.end() || found->second.empty()) {
+      startFrame = 0.0;
+      endFrame = 0.0;
+      return;
+    }
+    startFrame = found->second.front().timeSeconds;
+    endFrame = found->second.front().timeSeconds;
+    for (const auto& frame : found->second) {
+      startFrame = std::min(startFrame, frame.timeSeconds);
+      endFrame = std::max(endFrame, frame.timeSeconds);
+    }
   }
 
   /// Field Order - Which spatial field occurs temporally first in a frame.
@@ -173,7 +193,25 @@ namespace MyHost {
   //  Says whether the clip is actually connected at the moment.
   bool MyClipInstance::getConnected() const
   {
-    return true;
+    if (_name == kOfxImageEffectOutputClipName) return true;
+    const auto found = gRenderFrameContext.inputFrames.find(_name);
+    return found != gRenderFrameContext.inputFrames.end() && !found->second.empty();
+  }
+
+  const NativeOfxInputFrame* MyClipInstance::findInputFrame(OfxTime time) const
+  {
+    const auto found = gRenderFrameContext.inputFrames.find(_name);
+    if (found == gRenderFrameContext.inputFrames.end() || found->second.empty()) return nullptr;
+    const NativeOfxInputFrame* best = &found->second.front();
+    double bestDistance = std::abs(best->timeSeconds - time);
+    for (const auto& frame : found->second) {
+      const double distance = std::abs(frame.timeSeconds - time);
+      if (distance < bestDistance) {
+        best = &frame;
+        bestDistance = distance;
+      }
+    }
+    return best;
   }
   
   // Unmapped Frame Rate -
@@ -209,11 +247,14 @@ namespace MyHost {
   /// override this to return the rod on the clip canonical coords!
   OfxRectD MyClipInstance::getRegionOfDefinition(OfxTime time) const
   {
-    /// our clip is pretending to be progressive PAL SD, so return 0<=x<768, 0<=y<576 
+    const NativeOfxInputFrame* frame = isOutputClip() ? nullptr : findInputFrame(time);
+    const int width = isOutputClip() ? gRenderFrameContext.width : (frame ? frame->width : gRenderFrameContext.width);
+    const int height = isOutputClip() ? gRenderFrameContext.height : (frame ? frame->height : gRenderFrameContext.height);
+    const double pixelAspect = frame ? frame->pixelAspect : gRenderFrameContext.pixelAspect;
     OfxRectD v;
     v.x1 = v.y1 = 0;
-    v.x2 = gRenderFrameContext.width * gRenderFrameContext.pixelAspect;
-    v.y2 = gRenderFrameContext.height;
+    v.x2 = width * pixelAspect;
+    v.y2 = height;
     return v;
   }
   
@@ -225,32 +266,13 @@ namespace MyHost {
   /// If bounds is not null, fetch the indicated section of the canonical image plane.
   OFX::Host::ImageEffect::Image* MyClipInstance::getImage(OfxTime time, const OfxRectD *optionalBounds)
   {
-    std::cerr << "[OFX render] Clip image requested: " << _name << "\\n";
-    if(_name == "Output") {
-      if(!_outputImage) {
-        // make a new ref counted image
-        _outputImage = new MyImage(*this, 0);
-      }
-     
-      // add another reference to the member image for this fetch
-      // as we have a ref count of 1 due to construction, this will
-      // cause the output image never to delete by the plugin
-      // when it releases the image
+    if(_name == kOfxImageEffectOutputClipName) {
+      if(!_outputImage) _outputImage = new MyImage(*this, time);
       _outputImage->addReference();
-
-      // return it
       return _outputImage;
     }
-    else {
-      // Fetch on demand for the input clip.
-      // It does get deleted after the plugin is done with it as we
-      // have not incremented the auto ref
-      // 
-      // You should do somewhat more sophisticated image management
-      // than this.
-      MyImage *image = new MyImage(*this, time);
-      return image;
-    }
+    if (!getConnected()) return nullptr;
+    return new MyImage(*this, time);
   }
 
 } // MyHost

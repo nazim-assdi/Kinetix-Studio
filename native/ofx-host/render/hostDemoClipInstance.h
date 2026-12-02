@@ -36,7 +36,10 @@ namespace MyHost {
 
     virtual ~MyClipInstance();
     MyImage* getOutputImage() { return _outputImage; }
+    void prepareForFrame();
     bool isOutputClip() const { return _name == kOfxImageEffectOutputClipName; }
+    const std::string& getClipName() const { return _name; }
+    const NativeOfxInputFrame* findInputFrame(OfxTime time) const;
 
     /// Get the Raw Unmapped Pixel Depth from the host
     ///
