@@ -39,7 +39,7 @@ This document separates working editor workflows, verified native subsystems and
 - `src/renderer/gpuRenderExecutor.ts` requests a high-performance WebGPU device and runs RGBA8 source-upload, linear RGBA16F conversion, transition, composite/blend, supported adjustment and tone-map/output passes.
 - `src/renderer/gpuTimelineRenderer.ts` builds the frame graph from visible/solo video tracks, clip ordering, track mattes, edit-point transitions and supported adjustment layers.
 - The existing clip renderer rasterizes each media/geometry/effect layer into an isolated transparent surface so existing text, vector, video, mask/person-matte, 3D projection and legacy per-clip effects retain their behaviour. Those source layers are uploaded to the GPU; the timeline compositor and supported frame passes run in WebGPU.
-- GPU passes support normal source-over, multiply, screen, overlay and add blend modes; cross-dissolve, dip-black, dip-white, wipe, push and zoom transitions; simple brightness/exposure, contrast, saturation and black-and-white adjustment layers; and ACES tone mapping.
+- GPU passes support normal source-over, multiply, screen, overlay and add blend modes; cross-dissolve, dip-black, dip-white, wipe, push and zoom transitions; one supported brightness/exposure/contrast/saturation or black-and-white adjustment effect per layer (stacked or advanced effects use CPU fallback); and linear-to-sRGB output encoding; ACES is not forced on SDR source material.
 - Program Monitor uses GPU-first rendering by default in the Active Camera view, including playback. The GPU device is reused and stale asynchronous frames are discarded. Selection/guide overlays and unsupported passes use the Canvas2D compatibility renderer.
 - PNG snapshot and offline MP4 frame generation call the same GPU timeline renderer. One WebGPU executor is reused over the export frames and released on success, failure or cancellation. MP4 frames are read back as RGBA8 and passed to the existing native FFmpeg H.264/AAC encoder; timeline audio mix/mux remains unchanged.
 - If WebGPU is not available or device creation, a graph pass or readback fails, Program Monitor and export switch to the Canvas2D reference renderer. An unsupported adjustment effect switches the current export to CPU fallback instead of silently omitting the effect.
@@ -56,7 +56,7 @@ This document separates working editor workflows, verified native subsystems and
 | Professional AI Rotobrush | Person matte preview, per-frame brush refinement and export hydration work; temporal optical-flow refinement and professional edge quality remain. |
 | Text behind moving person | Not implemented as a dedicated foreground/text/background compositing workflow. |
 | Generative video object removal | Not implemented; current inpainting is still-image only. |
-| Full GPU 3D timeline renderer | Not implemented. Only a constrained single-still Program Monitor route uses the WebGPU executor; general timeline rendering remains Canvas2D. |
+| Full GPU 3D timeline renderer | Shared WebGPU timeline compositor, supported transitions/adjustments and preview/PNG/MP4 frame assembly are implemented. Per-clip layer rasterization, browser decoding, masks, 3D projection and most legacy effects remain on the Canvas2D reference path. |
 
 ## Verification
 
