@@ -3654,7 +3654,16 @@ export default function App() {
         onOpenProject={handleOpenLibraryProject}
       />
 
-      <Scene3DStudio isOpen={threeDStudioOpen} onClose={() => setThreeDStudioOpen(false)} />
+      <Scene3DStudio
+        isOpen={threeDStudioOpen}
+        onClose={() => setThreeDStudioOpen(false)}
+        onCyclesPreviewAdded={(asset) => {
+          setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
+          setLeftTab('bin');
+          setSaveBadgeText('Cycles preview added to Project Bin');
+          window.setTimeout(() => setSaveBadgeText(null), 3000);
+        }}
+      />
 
       <ShortcutsModal
         isOpen={shortcutsOpen}
