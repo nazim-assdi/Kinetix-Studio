@@ -51,6 +51,7 @@ import {
   resolveWorldTransform,
 } from '../engine/math3d';
 import {
+  createExpressionRuntimeHost,
   MediaCache,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
@@ -642,6 +643,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     canvas: HTMLCanvasElement,
     angle: ViewportCameraAngle = 'active'
   ) => {
+    const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition);
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     if (angle === 'orbit') {
       const selected = e.altKey ? clips.find((clip) =>
@@ -652,7 +654,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const selectedTrack = selected ? tracks.find((track) => track.id === selected.trackId) : null;
       if (selected && selected.kind !== 'audio' && !selectedTrack?.locked) {
         const promoteTo3D = !selected.is3D && selected.kind !== 'camera' && selected.kind !== 'light';
-        const transform = evaluateClipTransform(selected, playheadTime, clips);
+        const transform = evaluateClipTransform(selected, playheadTime, clips, new Set(), composition, expressionHost);
         dragRef.current = e.shiftKey ? {
           mode: 'rotate-ortho-object',
           clipId: selected.id,
@@ -780,7 +782,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         playheadTime >= c.start && playheadTime <= c.start + c.duration
       ).sort((a, b) => Number(b.id === selectedClipId) - Number(a.id === selectedClipId));
       for (const c of candidates) {
-        const world = resolveWorldTransform(c, clips, playheadTime, composition);
+        const world = resolveWorldTransform(c, clips, playheadTime, composition, expressionHost);
         let cx = composition.width / 2 + world.x;
         let cy = composition.height / 2 + world.y;
         const m = world.matrix;
@@ -814,7 +816,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           baseW = c.solidProps.width;
           baseH = c.solidProps.height;
         } else if (c.kind === 'shape' && c.shapeProps) {
-          const shapeTransform = evaluateClipTransform(c, playheadTime, clips, new Set(), composition);
+          const shapeTransform = evaluateClipTransform(c, playheadTime, clips, new Set(), composition, expressionHost);
           baseW = Math.max(1, shapeTransform.shapeWidth ?? c.shapeProps.width);
           baseH = Math.max(1, shapeTransform.shapeHeight ?? c.shapeProps.height);
         } else if (c.kind === 'text' && c.textProps) {
@@ -927,7 +929,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
     const { clip: hitClip, localX, localY, halfW, halfH, scaleX: layerScaleX, scaleY: layerScaleY, rotationRad, centerX, centerY, baseWidth, baseHeight } = hitInfo;
     onSelectClip(hitClip.id);
-    const transform = evaluateClipTransform(hitClip, playheadTime, clips, new Set(), composition);
+    const transform = evaluateClipTransform(hitClip, playheadTime, clips, new Set(), composition, expressionHost);
 
     // Select, Mask and Pin tools can all grab an enabled mask directly in the preview.
     // Mask handles take priority over the pivot so a mask never becomes unreachable.

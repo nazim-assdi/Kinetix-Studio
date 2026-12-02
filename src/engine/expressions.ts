@@ -45,7 +45,7 @@ export interface ExpressionContext {
   markers?: { time: number; comment?: string; chapter?: string }[];
   allClips?: ExpressionClipContext[];
   keyframes?: ExpressionKeyframe[];
-  composition?: { width: number; height: number; duration: number; fps: number };
+  composition?: { name?: string; width: number; height: number; duration: number; fps: number };
   /** Samples the current property's pre-expression animated value. */
   sampleValueAtTime?: (time: number) => number;
   /** Samples another layer's property without evaluating an unsafe dependency cycle. */
@@ -651,6 +651,9 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     };
     const footage = Object.freeze({
       name: sourceInfo.name || layer.name,
+      frameDuration: 1 / Math.max(1, sourceInfo.frameRate || ctx.composition?.fps || 30),
+      frameCount: Math.max(0, Math.round(sourceInfo.duration * Math.max(1, sourceInfo.frameRate || ctx.composition?.fps || 30))),
+      time: state.currentTime,
       fileName: sourceInfo.fileName ?? sourceInfo.name ?? layer.name,
       width: sourceInfo.width,
       height: sourceInfo.height,
@@ -784,6 +787,7 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     ? ctx.allClips?.find((candidate) => candidate.id === ctx.activeCameraId)
     : ctx.allClips?.find((candidate) => candidate.kind === 'camera' && state.currentTime >= candidate.start && state.currentTime <= candidate.start + candidate.duration);
   const thisComp = Object.freeze({
+    name: ctx.composition?.name ?? 'Kinetix Comp',
     width: ctx.composition?.width ?? 1920,
     height: ctx.composition?.height ?? 1080,
     duration: ctx.composition?.duration ?? ctx.duration,
@@ -851,6 +855,15 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
   Object.freeze(safeMath);
 
   const builtins: Record<string, RuntimeValue> = {
+    comp: markFunction((name?: string) =>
+      !name || name === (ctx.composition?.name ?? 'Kinetix Comp') ? thisComp : undefined, state),
+    footage: markFunction((clipRef?: string | number) => {
+      const layer = clipRef === undefined ? clip : typeof clipRef === 'number'
+        ? (ctx.allClips ?? [])[Math.max(0, Math.floor(clipRef) - 1)]
+        : (ctx.allClips ?? []).find((item) => item.id === clipRef || item.name === clipRef);
+      if (!layer) return undefined;
+      return ctx.host?.getSourceInfo?.(layer.id) ?? layer.sourceInfo;
+    }, state),
     time: state.currentTime,
     localTime: state.currentLocalTime,
     duration: ctx.duration,

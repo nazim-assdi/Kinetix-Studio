@@ -305,7 +305,7 @@ export function evaluateClipTransform(
       const ownValue = ownExpression ? evaluateExpression(ownExpression, {
         time: globalTime, localTime, duration: clip.duration, value: interpolated,
         seedOffset, property: prop, clip, allClips, keyframes: clip.keyframes[prop] ?? [],
-        composition: composition ? { width: composition.width, height: composition.height, duration: composition.duration, fps: composition.fps } : undefined,
+        composition: composition ? { name: composition.name, width: composition.width, height: composition.height, duration: composition.duration, fps: composition.fps } : undefined,
         textDocument: clip.textProps ? createTextDocument(clip.textProps) : undefined,
         host: runtimeHost,
         activeCameraId: runtimeHost?.getActiveCameraId?.(globalTime),
