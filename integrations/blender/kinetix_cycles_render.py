@@ -691,7 +691,7 @@ def main():
     scene.render.filepath = ""
 
     selected_device, device_name = choose_gpu_device(scene)
-    current_device = "GPU" if selected_device != "CPU" else "CPU"
+    current_device = selected_device
 
     # Fingerprint the source scene and all quality-critical render parameters.
     # Completed frames are reusable only when this identity matches exactly.
@@ -824,6 +824,8 @@ def main():
                 actual_device = render_single_frame(scene, current_device, frame_path)
                 if actual_device.startswith("CPU"):
                     current_device = "CPU"
+                else:
+                    current_device = actual_device.split(" · ", 1)[0]
                 actual_devices.add(actual_device)
             except Exception as render_error:
                 manifest["failedFrame"] = frame_number
