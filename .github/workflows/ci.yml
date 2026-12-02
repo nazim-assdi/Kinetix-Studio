@@ -148,6 +148,7 @@ jobs:
       - name: Run authenticated Cycles worker and render-farm end-to-end test
         run: |
           TOKEN="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export KINETIX_WORKER_TOKEN="$TOKEN"
           python integrations/blender/kinetix_render_worker.py --blender "$(command -v blender)" --host 127.0.0.1 --port 8765 --token "$TOKEN" --workspace /tmp/kinetix-cycles-smoke/worker > /tmp/kinetix-cycles-smoke/worker.log 2>&1 &
           WORKER_PID=$!
           trap 'kill "$WORKER_PID" 2>/dev/null || true' EXIT
