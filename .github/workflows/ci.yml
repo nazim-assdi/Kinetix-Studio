@@ -61,7 +61,7 @@ jobs:
           blender --background --factory-startup --python integrations/blender/smoke_scene.py -- /tmp/kinetix-cycles-smoke/animated-test.glb
       - name: Render multilayer EXR sequence with Cycles CPU
         run: |
-          blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/animated-test.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":24,"frameStart":1,"frameEnd":2}'
+          blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/animated-test.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":30}'
       - name: Verify EXR, AOV, Light Group and display preview outputs
         run: |
           python - <<'PY'
@@ -70,7 +70,9 @@ jobs:
           root = Path('/tmp/kinetix-cycles-smoke/output')
           manifest = json.loads((root / 'Kinetix-Cycles-Manifest.json').read_text())
           assert manifest['complete'] is True, manifest
-          assert manifest['totalFrames'] == 2, manifest
+          assert manifest['fps'] == 30, manifest
+          assert manifest['frameEnd'] >= manifest['frameStart'] + 1, manifest
+          assert manifest['totalFrames'] == manifest['frameEnd'] - manifest['frameStart'] + 1, manifest
           assert manifest['previewComplete'] is True, manifest.get('previewWarnings')
           assert 'use_pass_z' in manifest['passes'], manifest['passes']
           assert 'use_pass_object_index' in manifest['passes'], manifest['passes']
@@ -82,9 +84,9 @@ jobs:
           assert manifest['lightGroups']['assignedLights'], manifest['lightGroups']
           assert isinstance(manifest['denoisingEnabled'], bool), manifest
           assert manifest['denoiser'], manifest
-          assert manifest['renderedThisRun'] == 2, manifest
+          assert manifest['renderedThisRun'] == manifest['totalFrames'], manifest
           preview = root / 'Preview-PNG'
-          for frame in (1, 2):
+          for frame in range(manifest['frameStart'], manifest['frameEnd'] + 1):
               exr = root / f'frame_{frame:06d}.exr'
               png = preview / f'frame_{frame:06d}.png'
               assert exr.read_bytes()[:4] == bytes((0x76, 0x2f, 0x31, 0x01)), exr
@@ -93,13 +95,13 @@ jobs:
           PY
       - name: Verify interrupted-job resume skips validated frames
         run: |
-          blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/animated-test.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":24,"frameStart":1,"frameEnd":2}'
+          blender --background --factory-startup --python integrations/blender/kinetix_cycles_render.py -- /tmp/kinetix-cycles-smoke/animated-test.glb /tmp/kinetix-cycles-smoke/output '{"width":64,"height":64,"samples":32,"fps":30}'
           python - <<'PY'
           import json
           from pathlib import Path
           manifest = json.loads(Path('/tmp/kinetix-cycles-smoke/output/Kinetix-Cycles-Manifest.json').read_text())
           assert manifest['complete'] is True, manifest
           assert manifest['renderedThisRun'] == 0, manifest
-          assert manifest['skippedFrames'] == 2, manifest
+          assert manifest['skippedFrames'] == manifest['totalFrames'], manifest
           print('Cycles resume test passed: both validated frames were reused.')
           PY
