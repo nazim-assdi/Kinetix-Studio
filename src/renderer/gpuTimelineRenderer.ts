@@ -257,13 +257,18 @@ function buildConsumedMatteIds(
     );
     if (!targetClips.length || index === 0) continue;
     const matteTrack = order[index - 1];
-    clips
-      .filter((clip) =>
+    for (const target of targetClips) {
+      // Match the Canvas2D reference renderer: each target resolves the first
+      // active matte clip on the immediately adjacent track above it.
+      const matteClip = clips.find((clip) =>
         clip.trackId === matteTrack.id &&
         clip.kind !== 'camera' && clip.kind !== 'light' && clip.kind !== 'adjustment' &&
         playheadTime >= clip.start && playheadTime <= clip.start + clip.duration
-      )
-      .forEach((clip) => consumed.add(clip.id));
+      );
+      if (matteClip && target.trackMatte && target.trackMatte !== 'none') {
+        consumed.add(matteClip.id);
+      }
+    }
   }
   return consumed;
 }
