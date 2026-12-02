@@ -178,34 +178,92 @@ def add_studio_lights_if_needed(scene):
     return "Imported key light with generated fill/rim lighting"
 
 
+def assign_object_and_material_ids(scene):
+    objects = sorted(
+        (obj for obj in scene.objects if obj.type not in {"CAMERA", "LIGHT"}),
+        key=lambda obj: (obj.name_full, obj.type),
+    )
+    for index, obj in enumerate(objects, 1):
+        safe_set(obj, "pass_index", min(index, 32767))
+
+    materials = sorted(
+        (material for material in bpy.data.materials if material.users > 0),
+        key=lambda material: material.name_full,
+    )
+    for index, material in enumerate(materials, 1):
+        safe_set(material, "pass_index", min(index, 32767))
+    return len(objects), len(materials)
+
+
+def configure_light_groups(scene):
+    created = set()
+    assigned = []
+    try:
+        for view_layer in scene.view_layers:
+            collection = getattr(view_layer, "lightgroups", None)
+            if collection is None or not hasattr(collection, "add"):
+                continue
+            existing = {item.name for item in collection}
+            for obj in sorted((item for item in scene.objects if item.type == "LIGHT"), key=lambda item: item.name):
+                group_name = "LG_" + obj.name.replace(" ", "_")[:48]
+                if group_name not in existing:
+                    collection.add(name=group_name)
+                    existing.add(group_name)
+                safe_set(obj, "lightgroup", group_name)
+                created.add(group_name)
+                assigned.append({"light": obj.name, "lightGroup": group_name})
+            if scene.world is not None:
+                world_group = "LG_World"
+                if world_group not in existing:
+                    collection.add(name=world_group)
+                    existing.add(world_group)
+                safe_set(scene.world, "lightgroup", world_group)
+                created.add(world_group)
+            update_passes = getattr(view_layer, "update_render_passes", None)
+            if callable(update_passes):
+                try:
+                    update_passes()
+                except Exception:
+                    pass
+    except Exception as error:
+        return {"groups": sorted(created), "assignedLights": assigned, "warning": str(error)}
+    return {"groups": sorted(created), "assignedLights": assigned, "warning": None}
+
+
 def configure_render_passes(scene):
     active = []
+    flags = (
+        "use_pass_z",
+        "use_pass_position",
+        "use_pass_uv",
+        "use_pass_normal",
+        "use_pass_diffuse_color",
+        "use_pass_diffuse_direct",
+        "use_pass_diffuse_indirect",
+        "use_pass_glossy_color",
+        "use_pass_glossy_direct",
+        "use_pass_glossy_indirect",
+        "use_pass_transmission_color",
+        "use_pass_transmission_direct",
+        "use_pass_transmission_indirect",
+        "use_pass_emit",
+        "use_pass_environment",
+        "use_pass_shadow",
+        "use_pass_ambient_occlusion",
+        "use_pass_mist",
+        "use_pass_vector",
+        "use_pass_object_index",
+        "use_pass_material_index",
+        "use_pass_cryptomatte_object",
+        "use_pass_cryptomatte_material",
+        "use_pass_cryptomatte_asset",
+    )
     for view_layer in scene.view_layers:
-        flags = (
-            "use_pass_z",
-            "use_pass_normal",
-            "use_pass_diffuse_color",
-            "use_pass_diffuse_direct",
-            "use_pass_diffuse_indirect",
-            "use_pass_glossy_color",
-            "use_pass_glossy_direct",
-            "use_pass_glossy_indirect",
-            "use_pass_transmission_color",
-            "use_pass_transmission_direct",
-            "use_pass_transmission_indirect",
-            "use_pass_emit",
-            "use_pass_environment",
-            "use_pass_shadow",
-            "use_pass_ambient_occlusion",
-            "use_pass_vector",
-            "use_pass_cryptomatte_object",
-            "use_pass_cryptomatte_material",
-            "use_pass_cryptomatte_asset",
-        )
         for flag in flags:
             if safe_set(view_layer, flag, True):
                 active.append(flag)
         safe_set(view_layer, "pass_cryptomatte_depth", 6)
+        safe_set(view_layer, "pass_alpha_threshold", 0.0)
     return sorted(set(active))
 
 
@@ -226,6 +284,7 @@ def configure_cycles(scene, width, height, samples):
     safe_set(cycles, "denoiser", "OPENIMAGEDENOISE")
     safe_set(cycles, "denoising_input_passes", "RGB_ALBEDO_NORMAL")
     safe_set(cycles, "denoising_prefilter", "ACCURATE")
+    safe_set(cycles, "denoising_quality", "HIGH")
     safe_set(cycles, "denoising_use_gpu", False)
 
     scene.render.resolution_x = int(width)
@@ -420,8 +479,15 @@ def main():
     enable_gltf_importer()
     bpy.ops.import_scene.gltf(filepath=input_path)
     scene = bpy.context.scene
+    # glTF 2.0 scene coordinates are meters. Keep all imported and generated
+    # geometry in one explicit metric unit system without rescaling transforms.
+    scene.unit_settings.system = "METRIC"
+    scene.unit_settings.length_unit = "METERS"
+    scene.unit_settings.scale_length = 1.0
+    object_id_count, material_id_count = assign_object_and_material_ids(scene)
     camera_status = frame_scene_if_needed(scene)
     lighting_status = add_studio_lights_if_needed(scene)
+    light_group_report = configure_light_groups(scene)
     configure_cycles(scene, width, height, samples)
     active_passes = configure_render_passes(scene)
     colour_pipeline, display_transform = configure_colour_management(scene)
@@ -488,6 +554,10 @@ def main():
         "adaptiveThreshold": 0.005,
         "denoiser": "OPENIMAGEDENOISE",
         "passes": active_passes,
+        "lightGroups": light_group_report,
+        "objectIdCount": object_id_count,
+        "materialIdCount": material_id_count,
+        "sceneUnits": {"system": "METRIC", "lengthUnit": "METERS", "metersPerUnit": 1.0},
         "colourPipeline": colour_pipeline,
         "displayTransform": display_transform,
         "blenderVersion": bpy.app.version_string,
