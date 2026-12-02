@@ -630,7 +630,8 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
         };
         const group = markFunction((parameterRef: number | string) => parameterValue(parameterRef), state) as RuntimeFunction & Record<string, RuntimeValue>;
         Object.assign(group, {
-          name: found.name,
+          // Function.name is a non-writable JavaScript intrinsic; keep the AE effect label separate.
+          effectName: found.name,
           id: found.id,
           enabled: found.enabled,
           numProperties: parameterKeys.length,
