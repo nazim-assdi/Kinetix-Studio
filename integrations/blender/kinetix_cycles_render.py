@@ -209,9 +209,9 @@ def configure_light_groups(scene):
                 if group_name not in existing:
                     collection.add(name=group_name)
                     existing.add(group_name)
-                safe_set(obj, "lightgroup", group_name)
-                created.add(group_name)
-                assigned.append({"light": obj.name, "lightGroup": group_name})
+                if obj.data is not None and safe_set(obj.data, "lightgroup", group_name):
+                    created.add(group_name)
+                    assigned.append({"light": obj.name, "lightGroup": group_name})
             if scene.world is not None:
                 world_group = "LG_World"
                 if world_group not in existing:
