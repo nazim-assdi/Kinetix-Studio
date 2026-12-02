@@ -13,6 +13,8 @@ import {
 import type { GpuRenderSource, WebGpuRenderExecutor } from './gpuRenderExecutor';
 import type { GpuRenderNode, GpuTextureFormat } from './gpuRenderGraph';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
+import { getClipTimelineTime } from '../engine/keyframes';
+import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
 import { resolveWorldTransform } from '../engine/math3d';
 
 export interface GpuTimelineFrame {
@@ -392,6 +394,7 @@ async function buildTimelinePassPlan(options: {
             label: transition.name,
             parameters: {
               mixAmount: pair.progress,
+              intensity: transition.intensity,
               transitionStyle: transition.style === 'dip-black' ? 'dip-black'
                 : transition.style === 'dip-white' ? 'dip-white'
                   : transition.style === 'wipe' ? 'wipe'
@@ -411,7 +414,8 @@ async function buildTimelinePassPlan(options: {
       }
 
       if (clip.kind === 'adjustment') {
-        const parameters = resolveAdjustmentParameters(clip.effects);
+        const evaluatedEffects = evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
+        const parameters = resolveAdjustmentParameters(evaluatedEffects);
         if (!clip.effects.some((effect) => effect.enabled)) continue;
         const output = 'adjustment-' + clip.id + ':' + (++passIndex);
         nodes.push({
