@@ -1058,7 +1058,7 @@ async function ensureCyclesAcesCgConfig(): Promise<string | null> {
     try {
       const content = await readFile(filePath, 'utf8');
       if (!content.includes('ACEScg')) return false;
-      return /^\\s*scene_linear\\s*:\\s*.*ACEScg.*$/m.test(content);
+      return /^\s*scene_linear\s*:\s*.*ACEScg.*$/m.test(content);
     } catch {
       return false;
     }
@@ -1080,7 +1080,7 @@ async function ensureCyclesAcesCgConfig(): Promise<string | null> {
     const digest = createHash('sha256').update(bytes).digest('hex');
     if (digest !== expectedSha256) throw new Error('Official ACES OCIO config failed SHA-256 verification.');
     const content = bytes.toString('utf8');
-    if (!/^\\s*scene_linear\\s*:\\s*.*ACEScg.*$/m.test(content)) {
+    if (!/^\s*scene_linear\s*:\s*.*ACEScg.*$/m.test(content)) {
       throw new Error('The downloaded OCIO config does not declare ACEScg as its scene_linear role.');
     }
 
