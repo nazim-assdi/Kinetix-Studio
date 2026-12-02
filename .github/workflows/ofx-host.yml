@@ -17,11 +17,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Install EGL and OpenGL development libraries (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libegl1-mesa-dev libgl1-mesa-dev
+
+      - name: Configure native OpenFX helper (macOS)
+        if: runner.os == 'macOS'
+        run: cmake -S native/ofx-host -B native/ofx-host/build -DCMAKE_BUILD_TYPE=Release
 
       - name: Configure native OpenFX helper (Windows)
         if: runner.os == 'Windows'
