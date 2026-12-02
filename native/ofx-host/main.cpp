@@ -578,11 +578,43 @@ std::string renderPluginFrame(const std::string& requestLine) {
       cleanupUnpublishedSession();
       throw std::runtime_error("The OpenFX plug-in rejected the host's selected pixel-depth clip preferences.");
     }
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+    session->gpuRenderSupport = session->instance->getProps().getStringProperty(kOfxImageEffectPropOpenGLRenderSupported);
+    if (session->gpuRenderSupport == "true" || session->gpuRenderSupport == "needed") {
+      auto* gl = getOfxOpenGLContext();
+      if (gl && gl->ready() && gl->supportsFramebuffer() && gl->makeCurrent()) {
+        const OfxStatus attachStatus = session->instance->contextAttachedAction();
+        if (attachStatus == kOfxStatOK || attachStatus == kOfxStatReplyDefault) {
+          session->glContextAttached = true;
+        }
+        gl->releaseCurrent();
+      }
+      if (session->gpuRenderSupport == "needed" && !session->glContextAttached) {
+        cleanupUnpublishedSession();
+        throw std::runtime_error("This OpenFX plug-in requires OpenGL rendering, but the host could not attach a working WGL/EGL/CGL context.");
+      }
+    }
+#endif
     gPersistentOfxSession = std::move(session);
   }
 
   auto* instance = gPersistentOfxSession->instance.get();
   if (!instance) throw std::runtime_error("The persistent OpenFX instance is not available.");
+#ifdef OFX_SUPPORTS_OPENGLRENDER
+  gPersistentOfxSession->gpuRenderSupport = instance->getProps().getStringProperty(kOfxImageEffectPropOpenGLRenderSupported);
+  MyHost::gRenderFrameContext.useGpu =
+    gPersistentOfxSession->glContextAttached &&
+    (gPersistentOfxSession->gpuRenderSupport == "true" || gPersistentOfxSession->gpuRenderSupport == "needed");
+  if (MyHost::gRenderFrameContext.useGpu) {
+    auto* gl = getOfxOpenGLContext();
+    if (!gl || !gl->makeCurrent()) {
+      MyHost::gRenderFrameContext.useGpu = false;
+      if (gPersistentOfxSession->gpuRenderSupport == "needed") {
+        throw std::runtime_error("The required OpenGL context could not be made current on the render thread.");
+      }
+    }
+  }
+#endif
 
   OfxPointD renderScale{1.0, 1.0};
   OfxRectI renderWindow{0, 0, width, height};
