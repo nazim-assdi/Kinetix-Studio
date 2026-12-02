@@ -3654,6 +3654,7 @@ export default function App() {
         composition={composition}
         tracks={tracks}
         clips={clips}
+        assets={assets}
         mediaCache={mediaCache}
         playheadTime={playheadTime}
         onRenderAdded={(asset) => {
