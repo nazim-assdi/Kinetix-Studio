@@ -303,7 +303,11 @@ namespace MyHost {
     }
     else {
       TimedInputFrame frame;
-      if (!gRenderFrameContext.sampleInputFrame(_name, time, frame)) return nullptr;
+      const bool sampled = gRenderFrameContext.sampleInputFrame(_name, time, frame);
+      std::cerr << "[OFX temporal fetch] clip=" << _name << " requested=" << time
+                << " selected=" << (sampled ? frame.timeSeconds : -999.0)
+                << " first=" << (sampled && !frame.rgbaTopDown.empty() ? static_cast<int>(frame.rgbaTopDown[0]) : -1) << "\\n";
+      if (!sampled) return nullptr;
       // Frame bytes are copied into the host image before this temporary sample is released.
       return new MyImage(*this, time, &frame.rgbaTopDown);
     }
