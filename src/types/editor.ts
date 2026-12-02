@@ -634,6 +634,7 @@ export interface TimelineTransition {
   intensity: number;
   /** Native OpenFX Transition plug-in identity; used when style is 'ofx'. */
   ofxPluginId?: string;
+  ofxPixelFormat?: 'RGBA8' | 'RGBA16F' | 'RGBA32F';
   /** Scalar native OFX parameters excluding the host-driven Transition progress value. */
   ofxParameters?: Record<string, number | boolean>;
 }
