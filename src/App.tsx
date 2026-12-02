@@ -3370,6 +3370,24 @@ export default function App() {
               onRunAiInpaint={handleRunAiInpaint}
               onApplyPersonMatte={(clipId, personMatte) => updateClipById(clipId, (clip) => ({ ...clip, personMatte }), true)}
               onApplyNativeOfxRender={handleApplyNativeOfxRender}
+              onAddNativeOfxEffect={(clipId, plugin) => updateClipById(
+                clipId,
+                (clip) => ({
+                  ...clip,
+                  effects: [
+                    ...clip.effects,
+                    {
+                      id: 'fx_native_ofx_' + crypto.randomUUID(),
+                      type: 'native-ofx' as const,
+                      name: plugin.label || plugin.identifier,
+                      enabled: true,
+                      params: {},
+                      nativeOfxIdentifier: plugin.identifier,
+                    },
+                  ],
+                }),
+                true
+              )}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
