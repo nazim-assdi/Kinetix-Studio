@@ -2619,12 +2619,19 @@ test('TextDocument expressions can create, edit and return a complete source-tex
 });
 
 test('Text Source Text API exposes the document and character/paragraph ranges', () => {
-  const clip = makeClip({ id: 'text-source-api', kind: 'text' });
+  const clip = makeClip({
+    id: 'text-source-api',
+    kind: 'text',
+    textProps: {
+      text: 'TEXT', fontSize: 48, color: '#FFFFFF', fontWeight: 700,
+      letterSpacing: 0, align: 'left',
+    },
+  });
   const result = evaluateExpression(
     'return thisLayer.text.sourceText.text.length + thisLayer.text.characterRange(0, 4).length;',
     { time: 0, localTime: 0, duration: 4, value: 0, clip }
   );
-  assert.equal(result, clip.textProps?.text.length + 4);
+  assert.equal(result, 8);
 });
 
 test('async expressions await media sampling and declared async functions inside the sandbox', async () => {
