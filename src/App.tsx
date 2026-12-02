@@ -2274,6 +2274,70 @@ export default function App() {
     });
   };
 
+  const handleAttachNativeOfxTransition = (
+    clipId: string,
+    payload: {
+      identifier: string;
+      label: string;
+      duration: number;
+      parameters: Record<string, number | boolean>;
+    }
+  ) => {
+    const anchor = clips.find((clip) => clip.id === clipId);
+    if (!anchor || (anchor.kind !== 'video' && anchor.kind !== 'image')) {
+      setSaveBadgeText('Select an image/video clip at an edit point');
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+      return;
+    }
+    const track = tracks.find((item) => item.id === anchor.trackId);
+    if (!track || track.kind !== 'video' || track.locked) {
+      setSaveBadgeText('Unlock the selected video track to attach a transition');
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+      return;
+    }
+    const pair = resolveTransitionPairForClip(clips, anchor, composition.fps);
+    if (!pair) {
+      setSaveBadgeText('Place two visual clips edge-to-edge on the same track');
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+      return;
+    }
+    if (pair.outgoing.kind !== 'video' && pair.outgoing.kind !== 'image') return;
+    if (pair.incoming.kind !== 'video' && pair.incoming.kind !== 'image') return;
+    const minimumDuration = 2 / Math.max(1, composition.fps);
+    const duration = Math.min(
+      Math.max(minimumDuration, Number.isFinite(payload.duration) ? payload.duration : 0.75),
+      pair.outgoing.duration,
+      pair.incoming.duration
+    );
+    if (duration < minimumDuration - 0.0001) {
+      setSaveBadgeText('The neighbouring clips are too short for this transition');
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+      return;
+    }
+    const transition = {
+      id: 'ofx-transition-' + crypto.randomUUID(),
+      presetId: 'ofx:' + payload.identifier,
+      name: payload.label || payload.identifier,
+      style: 'ofx' as const,
+      direction: 'left' as const,
+      duration,
+      intensity: 1,
+      ofxPluginId: payload.identifier,
+      ofxParameters: Object.fromEntries(
+        Object.entries(payload.parameters ?? {}).filter(([, value]) =>
+          typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
+        )
+      ),
+    };
+    const nextClips = clips.map((clip) =>
+      clip.id === pair.incoming.id ? { ...clip, transitionIn: transition } : clip
+    );
+    commitHistory(tracks, nextClips);
+    setSelectedClipId(pair.incoming.id);
+    setSaveBadgeText('Native OpenFX transition attached to timeline cut');
+    window.setTimeout(() => setSaveBadgeText(null), 2200);
+  };
+
   // Apply a rendered native OpenFX Filter result to the selected still.
   // The source asset is intentionally retained in Project Bin as a backup.
   const handleApplyNativeOfxRender = async (
@@ -3277,6 +3341,7 @@ export default function App() {
               onRunAiInpaint={handleRunAiInpaint}
               onApplyPersonMatte={(clipId, personMatte) => updateClipById(clipId, (clip) => ({ ...clip, personMatte }), true)}
               onApplyNativeOfxRender={handleApplyNativeOfxRender}
+              onAttachNativeOfxTransition={handleAttachNativeOfxTransition}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
