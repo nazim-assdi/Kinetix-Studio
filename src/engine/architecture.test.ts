@@ -124,9 +124,9 @@ test('GPU timeline graph supports separate clip uploads, RGBA16F transitions and
   assert.ok(order.indexOf('clip-a-linearize') < order.indexOf('clip-b'));
 });
 
-test('renderer backend selection prefers GPU and retains Canvas2D fallback', () => {
+test('renderer backend selection only selects implemented GPU and CPU executors', () => {
   assert.equal(selectGpuBackend({ webgpu: true, webgl2: true }), 'webgpu');
-  assert.equal(selectGpuBackend({ webgpu: false, webgl2: true }), 'webgl2');
+  assert.equal(selectGpuBackend({ webgpu: false, webgl2: true }), 'canvas2d');
   assert.equal(selectGpuBackend({ webgpu: false, webgl2: false }), 'canvas2d');
 });
 
