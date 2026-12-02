@@ -215,6 +215,16 @@ export type KeyframeMap = Partial<Record<AnimatableProperty, Keyframe[]>>;
 
 export type ExpressionMap = Partial<Record<AnimatableProperty, string>>;
 
+export interface PropertyLink {
+  sourceClipId: string;
+  sourceProperty: AnimatableProperty | `controller:${string}`;
+  expression?: string;
+  enabled?: boolean;
+}
+export interface SliderController {
+  id: string; name: string; value: number; min: number; max: number;
+}
+
 export interface EffectItem {
   id: string;
   type: EffectType;
@@ -612,6 +622,10 @@ export interface TimelineClip {
   src?: string;
   is3D: boolean;
   parentId?: string | null;
+  /** Static transform inserted between parent world space and local animation. */
+  parentOffset?: TransformState;
+  propertyLinks?: Partial<Record<AnimatableProperty, PropertyLink>>;
+  controllerSliders?: SliderController[];
   blendMode: BlendMode;
   trackMatte?: TrackMatteMode;
   speed?: number; // 0.25 .. 4.0 (default 1)

@@ -195,31 +195,37 @@ export function interpolateKeyframes(
 }
 
 export function evaluateClipTransform(
-  clip: TimelineClip,
-  globalTime: number
+  clip: TimelineClip, globalTime: number, allClips?: TimelineClip[],
+  evaluationStack: Set<string> = new Set()
 ): TransformState {
   const localTime = getClipTimelineTime(clip, globalTime);
   const exp = clip.expressions ?? {};
-
-  const evalProp = (
-    prop: AnimatableProperty,
-    baseVal: number,
-    seedOffset: number
-  ) => {
-    const interpolated = interpolateKeyframes(
-      clip.keyframes[prop],
-      localTime,
-      baseVal
-    );
-    const expr = exp[prop];
-    if (!expr) return interpolated;
-    return evaluateExpression(expr, {
-      time: globalTime,
-      localTime,
-      duration: clip.duration,
-      value: interpolated,
-      seedOffset,
-    });
+  const evalProp = (prop: AnimatableProperty, baseVal: number, seedOffset: number) => {
+    const interpolated = interpolateKeyframes(clip.keyframes[prop], localTime, baseVal);
+    const ownExpression = exp[prop];
+    const ownValue = ownExpression ? evaluateExpression(ownExpression, {
+      time: globalTime, localTime, duration: clip.duration, value: interpolated, seedOffset,
+    }) : interpolated;
+    const link = clip.propertyLinks?.[prop];
+    if (!link || link.enabled === false || !allClips?.length) return ownValue;
+    const key = `${clip.id}:${prop}`;
+    if (evaluationStack.has(key)) return ownValue;
+    const sourceClip = allClips.find((candidate) => candidate.id === link.sourceClipId);
+    if (!sourceClip) return ownValue;
+    evaluationStack.add(key);
+    try {
+      let sourceValue: number | undefined;
+      if (link.sourceProperty.startsWith('controller:')) {
+        sourceValue = sourceClip.controllerSliders?.find((item) => item.id === link.sourceProperty.slice(11))?.value;
+      } else {
+        const sourceTransform = evaluateClipTransform(sourceClip, globalTime, allClips, evaluationStack);
+        sourceValue = (sourceTransform as unknown as Partial<Record<AnimatableProperty, number>>)[link.sourceProperty];
+      }
+      if (typeof sourceValue !== 'number' || !Number.isFinite(sourceValue)) return ownValue;
+      return evaluateExpression(link.expression ?? 'source', {
+        time: globalTime, localTime, duration: clip.duration, value: ownValue, source: sourceValue, seedOffset,
+      });
+    } finally { evaluationStack.delete(key); }
   };
 
   return {
@@ -297,9 +303,7 @@ export function evaluateClipMask(
 
 /** Reads any animatable numeric property, including mask properties, at sequence time. */
 export function evaluateAnimatableValue(
-  clip: TimelineClip,
-  prop: AnimatableProperty,
-  globalTime: number
+  clip: TimelineClip, prop: AnimatableProperty, globalTime: number, allClips?: TimelineClip[]
 ): number {
   const mask = evaluateClipMask(clip, globalTime);
   switch (prop) {
@@ -310,7 +314,7 @@ export function evaluateAnimatableValue(
     case 'maskFeather': return mask?.feather ?? getAnimatableBaseValue(clip, prop);
     case 'maskOpacity': return mask?.opacity ?? getAnimatableBaseValue(clip, prop);
     default: {
-      const transform = evaluateClipTransform(clip, globalTime);
+      const transform = evaluateClipTransform(clip, globalTime, allClips);
       return (transform as unknown as Partial<Record<AnimatableProperty, number>>)[prop]
         ?? getAnimatableBaseValue(clip, prop);
     }

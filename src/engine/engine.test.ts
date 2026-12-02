@@ -43,6 +43,7 @@ import {
   duplicateClip,
   freezeFrameClip,
 } from './timelineOps';
+import { reparentClipKeepWorld, wouldCreateParentCycle, wouldCreatePropertyLinkCycle } from './parenting';
 import {
   resolveWorldTransform,
   projectLayerThroughCamera,
@@ -2388,4 +2389,51 @@ test('Sparse Eulerian CPU mask blending matches the dense reference for partial 
     pressureIterations: 4, vorticity: 0, sourceRate: 0, maskInfluence: 1,
   });
   assert.ok(Math.abs(result.getVoxel('density', 8, 8, 8) - denseReference.density[index]) < 1e-5);
+});
+
+test('parent hierarchy rejects self-parenting and ancestor cycles', () => {
+  const root = makeClip({ id: 'rig-root', kind: 'null' });
+  const middle = makeClip({ id: 'rig-middle', parentId: root.id });
+  const leaf = makeClip({ id: 'rig-leaf', parentId: middle.id });
+  const clips = [root, middle, leaf];
+  assert.equal(wouldCreateParentCycle(clips, root.id, root.id), true);
+  assert.equal(wouldCreateParentCycle(clips, root.id, leaf.id), true);
+  assert.equal(wouldCreateParentCycle(clips, leaf.id, root.id), false);
+});
+
+test('reparent and unparent keep world transform stable and preserve parent following', () => {
+  const parent = makeClip({ id: 'rig-parent', kind: 'null', is3D: true, transform: { x: 180, y: -65, z: 22, scale: 135, rotation: 28, rotationX: 11, rotationY: -17, opacity: 80 } });
+  const child = makeClip({ id: 'rig-child', is3D: true, start: 0, duration: 10, transform: { x: 42, y: 31, z: 18, scale: 112, rotation: 16, rotationX: -8, rotationY: 13, opacity: 75 } });
+  const clips = [parent, child];
+  const before = resolveWorldTransform(child, clips, 3.25);
+  const linked = reparentClipKeepWorld(clips, child.id, parent.id, 3.25);
+  assert.ok(linked);
+  const after = resolveWorldTransform(linked!.find((item) => item.id === child.id)!, linked!, 3.25);
+  for (const key of ['x','y','z','scale','rotation','rotationX','rotationY','opacity'] as const) assert.ok(Math.abs(before[key] - after[key]) < 0.001, `world ${key}`);
+  const moved = linked!.map((item) => item.id === parent.id ? { ...item, transform: { ...item.transform, x: item.transform.x + 20 } } : item);
+  const movedWorld = resolveWorldTransform(moved.find((item) => item.id === child.id)!, moved, 3.25);
+  assert.notEqual(movedWorld.x, after.x);
+  const unparented = reparentClipKeepWorld(moved, child.id, null, 3.25);
+  assert.ok(unparented);
+  const unparentedWorld = resolveWorldTransform(unparented!.find((item) => item.id === child.id)!, unparented!, 3.25);
+  for (const key of ['x','y','z','scale','rotation','rotationX','rotationY','opacity'] as const) assert.ok(Math.abs(movedWorld[key] - unparentedWorld[key]) < 0.001, `unparent ${key}`);
+});
+
+test('Pick Whip rejects circular property dependencies', () => {
+  const source = makeClip({ id: 'whip-source', propertyLinks: { rotation: { sourceClipId: 'whip-target', sourceProperty: 'opacity' } } });
+  const target = makeClip({ id: 'whip-target' });
+  const clips = [source, target];
+  assert.equal(wouldCreatePropertyLinkCycle(clips, target.id, 'opacity', { sourceClipId: source.id, sourceProperty: 'rotation', expression: 'source' }), true);
+  assert.equal(wouldCreatePropertyLinkCycle(clips, target.id, 'x', { sourceClipId: source.id, sourceProperty: 'rotation', expression: 'source' }), false);
+});
+
+test('Pick Whip evaluates linked properties and Null master slider arithmetic', () => {
+  const source = makeClip({ id: 'whip-source', transform: { x: 0, y: 0, z: 0, scale: 100, rotation: 36, rotationX: 0, rotationY: 0, opacity: 100 }, controllerSliders: [{ id: 'master-1', name: 'Master Amount', value: 25, min: 0, max: 100 }] });
+  const target = makeClip({ id: 'whip-target', transform: { x: 8, y: 0, z: 0, scale: 100, rotation: 4, rotationX: 0, rotationY: 0, opacity: 100 }, propertyLinks: {
+    rotation: { sourceClipId: source.id, sourceProperty: 'rotation', expression: 'source * 2 + value' },
+    x: { sourceClipId: source.id, sourceProperty: 'controller:master-1', expression: 'source * 3' },
+  } });
+  const evaluated = evaluateClipTransform(target, 3, [source, target]);
+  assert.equal(evaluated.rotation, 76);
+  assert.equal(evaluated.x, 75);
 });

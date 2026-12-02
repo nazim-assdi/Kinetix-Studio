@@ -22,6 +22,7 @@ export interface ExpressionContext {
   localTime: number;
   duration: number;
   value: number;
+  source?: number;
   seedOffset?: number;
 }
 
@@ -74,6 +75,7 @@ export function evaluateExpression(
       'localTime',
       'duration',
       'value',
+      'source',
       'wiggle',
       'loopOut',
       'sin',
@@ -92,6 +94,7 @@ export function evaluateExpression(
       ctx.localTime,
       ctx.duration,
       ctx.value,
+      ctx.source ?? ctx.value,
       wiggle,
       loopOut,
       sin,

@@ -68,7 +68,7 @@ function normalizeQuaternion(q: Quaternion): Quaternion {
   return { x: q.x / length, y: q.y / length, z: q.z / length, w: q.w / length };
 }
 
-function quaternionToEuler(qInput: Quaternion): {
+export function quaternionToEuler(qInput: Quaternion): {
   rotationX: number;
   rotationY: number;
   rotation: number;
@@ -86,69 +86,66 @@ function quaternionToEuler(qInput: Quaternion): {
   };
 }
 
+
+export function identityWorldTransform(): WorldTransform3D {
+  return { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100, anchorX: 0, anchorY: 0, orientation: IDENTITY_QUATERNION };
+}
+export function worldTransformFromState(tf: TransformState): WorldTransform3D {
+  const orientation = normalizeQuaternion(quaternionFromEuler(tf.rotationX ?? 0, tf.rotationY ?? 0, tf.rotation ?? 0));
+  return { x: tf.x, y: tf.y, z: tf.z ?? 0, anchorX: tf.anchorX ?? 0, anchorY: tf.anchorY ?? 0,
+    scale: tf.scale, rotation: tf.rotation, rotationX: tf.rotationX ?? 0, rotationY: tf.rotationY ?? 0, opacity: tf.opacity, orientation };
+}
+export function composeWorldTransforms(parent: WorldTransform3D, local: WorldTransform3D): WorldTransform3D {
+  const parentOrientation = getWorldOrientation(parent);
+  const orientation = normalizeQuaternion(quaternionMultiply(parentOrientation, getWorldOrientation(local)));
+  const offset = rotateVector3({ x: local.x * parent.scale / 100, y: local.y * parent.scale / 100, z: local.z * parent.scale / 100 }, parentOrientation);
+  const euler = quaternionToEuler(orientation);
+  return { x: parent.x + offset.x, y: parent.y + offset.y, z: parent.z + offset.z,
+    anchorX: local.anchorX ?? 0, anchorY: local.anchorY ?? 0, scale: parent.scale * local.scale / 100,
+    rotation: euler.rotation, rotationX: euler.rotationX, rotationY: euler.rotationY,
+    opacity: parent.opacity * local.opacity / 100, orientation };
+}
+export function invertWorldTransform(world: WorldTransform3D): WorldTransform3D {
+  const q = getWorldOrientation(world);
+  const inverseOrientation = normalizeQuaternion({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
+  const safeScale = Math.abs(world.scale) < 0.0001 ? 0.0001 : world.scale;
+  const pos = rotateVector3({ x: -world.x, y: -world.y, z: -world.z }, inverseOrientation);
+  const euler = quaternionToEuler(inverseOrientation);
+  return { x: pos.x * 100 / safeScale, y: pos.y * 100 / safeScale, z: pos.z * 100 / safeScale,
+    anchorX: 0, anchorY: 0, scale: 10000 / safeScale, rotation: euler.rotation,
+    rotationX: euler.rotationX, rotationY: euler.rotationY,
+    opacity: world.opacity > 0.0001 ? 10000 / world.opacity : 100, orientation: inverseOrientation };
+}
+export function worldTransformToState(world: WorldTransform3D): TransformState {
+  return { x: world.x, y: world.y, z: world.z, anchorX: world.anchorX ?? 0, anchorY: world.anchorY ?? 0,
+    scale: world.scale, rotation: world.rotation, rotationX: world.rotationX, rotationY: world.rotationY, opacity: world.opacity };
+}
 /**
- * Resolves the complete 3D parent hierarchy.
- * Local translation is transformed by the parent's world quaternion and scale;
- * local orientation is composed with the parent's quaternion (Z * Y * X Euler order).
+ * Resolves the complete 3D parent hierarchy. Stored parentOffset is composed
+ * after the parent and before the child local animated transform.
  */
 export function resolveWorldTransform(
   clip: TimelineClip,
   allClips: TimelineClip[],
   globalTime: number
 ): WorldTransform3D {
-  const chain: TransformState[] = [];
+  const chain: { clip: TimelineClip; transform: TransformState }[] = [];
   const visited = new Set<string>();
   let current: TimelineClip | undefined = clip;
-
   while (current && !visited.has(current.id)) {
     visited.add(current.id);
-    chain.push(evaluateClipTransform(current, globalTime));
+    chain.push({ clip: current, transform: evaluateClipTransform(current, globalTime, allClips) });
     if (!current.parentId) break;
     current = allClips.find((candidate) => candidate.id === current!.parentId);
   }
-
-  let position: Vector3 = { x: 0, y: 0, z: 0 };
-  let scale = 100;
-  let opacity = 100;
-  let orientation = IDENTITY_QUATERNION;
-
+  let world = identityWorldTransform();
   for (let index = chain.length - 1; index >= 0; index--) {
-    const tf = chain[index];
-    const localOffset = rotateVector3(
-      {
-        x: tf.x * (scale / 100),
-        y: tf.y * (scale / 100),
-        z: tf.z * (scale / 100),
-      },
-      orientation
-    );
-    position = {
-      x: position.x + localOffset.x,
-      y: position.y + localOffset.y,
-      z: position.z + localOffset.z,
-    };
-    orientation = normalizeQuaternion(
-      quaternionMultiply(
-        orientation,
-        quaternionFromEuler(tf.rotationX, tf.rotationY, tf.rotation)
-      )
-    );
-    scale = (scale * tf.scale) / 100;
-    opacity = (opacity * tf.opacity) / 100;
+    const node = chain[index];
+    if (node.clip.parentOffset) world = composeWorldTransforms(world, worldTransformFromState(node.clip.parentOffset));
+    world = composeWorldTransforms(world, worldTransformFromState(node.transform));
   }
-
-  const euler = quaternionToEuler(orientation);
-  return {
-    ...position,
-    anchorX: chain[0]?.anchorX ?? 0,
-    anchorY: chain[0]?.anchorY ?? 0,
-    scale,
-    rotation: euler.rotation,
-    rotationX: euler.rotationX,
-    rotationY: euler.rotationY,
-    opacity,
-    orientation,
-  };
+  const leaf = chain[0]?.transform;
+  return { ...world, anchorX: leaf?.anchorX ?? 0, anchorY: leaf?.anchorY ?? 0 };
 }
 
 export interface CameraViewState {
