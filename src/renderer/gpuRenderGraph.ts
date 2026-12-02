@@ -15,7 +15,8 @@ export type GpuRenderNodeKind =
   | 'blend'
   | 'transition'
   | 'composite'
-  | 'output';
+  | 'output'
+  | 'tone-map';
 
 export type GpuTextureFormat = 'rgba8unorm' | 'rgba16float';
 
@@ -44,6 +45,11 @@ export interface GpuRenderNode {
     scaleY?: number;
     offsetX?: number;
     offsetY?: number;
+    decodeSrgb?: boolean;
+    blendMode?: 'normal' | 'multiply' | 'screen' | 'overlay' | 'add';
+    transitionStyle?: 'cross-dissolve' | 'dip-black' | 'dip-white' | 'wipe' | 'push' | 'zoom';
+    direction?: 'left' | 'right' | 'up' | 'down';
+    toneMap?: 'none' | 'aces';
   };
 }
 
