@@ -14,7 +14,7 @@ import urllib.request
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 EXR_MAGIC = bytes((0x76, 0x2F, 0x31, 0x01))
 PNG_MAGIC = bytes((0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
@@ -54,8 +54,14 @@ def request_json(url, token, method="GET", payload=None, timeout=120):
 def extract_chunk_archive(data, expected_start, expected_end, output_dir, job_id):
     with zipfile.ZipFile(io.BytesIO(data), "r") as archive:
         names = archive.namelist()
-        if any(name.startswith("/") or ".." in Path(name).parts for name in names):
-            raise ValueError("Worker artifact contains an unsafe path.")
+        if len(names) != len(set(names)):
+            raise ValueError("Worker artifact contains duplicate ZIP paths.")
+        for name in names:
+            member = PurePosixPath(name)
+            if "\\" in name or member.is_absolute() or any(part in ("", ".", "..") for part in member.parts):
+                raise ValueError("Worker artifact contains an unsafe path: " + name)
+        if archive.testzip() is not None:
+            raise ValueError("Worker artifact ZIP failed its CRC integrity check.")
         manifest_name = "Kinetix-Cycles-Manifest.json"
         if manifest_name not in names:
             raise ValueError("Worker artifact is missing its Cycles manifest.")
@@ -104,7 +110,7 @@ def run_chunk(worker, token, scene_path, scene_hash, settings, frame_range, time
         raw = handle.read()
     request(base + "/v1/jobs/" + job_id + "/scene.glb", token, "PUT", raw,
             "model/gltf-binary", timeout=timeout)
-    request_json(base + "/v1/jobs/" + job_id + "/render", token, "POST", {}, timeout=timeout)
+    request(base + "/v1/jobs/" + job_id + "/render", token, "POST", None, timeout=timeout)
 
     started = time.monotonic()
     while True:
