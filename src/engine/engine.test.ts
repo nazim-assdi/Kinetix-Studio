@@ -71,7 +71,8 @@ import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffect
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
 import { parseSrtSubtitles } from './srt';
 import { muxWebMVideo } from './webmMuxer';
-import { TimelineClip } from '../types/editor';
+import { TimelineClip, TimelineTrack } from '../types/editor';
+import { resolveActiveTimelineContentRange } from './timelineRenderRange';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
@@ -128,6 +129,97 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
     ...overrides,
   };
 }
+
+function makeTrack(overrides: Partial<TimelineTrack> = {}): TimelineTrack {
+  return {
+    id: 'track_v1',
+    name: 'V1',
+    kind: 'video',
+    muted: false,
+    solo: false,
+    locked: false,
+    visible: true,
+    height: 64,
+    ...overrides,
+  };
+}
+
+test('timeline MP4 range stops at active visible video and audible unmuted audio content', () => {
+  const clips = [
+    makeClip({ id: 'visible-video', trackId: 'video-visible', start: 2, duration: 4 }),
+    makeClip({ id: 'hidden-video', trackId: 'video-hidden', start: 30, duration: 50 }),
+    makeClip({ id: 'active-audio', trackId: 'audio-active', kind: 'audio', src: 'audio.wav', start: 9, duration: 3 }),
+    makeClip({ id: 'muted-audio', trackId: 'audio-muted', kind: 'audio', src: 'muted.wav', start: 80, duration: 20 }),
+    makeClip({ id: 'stale-clip', trackId: 'missing-track', start: 100, duration: 10 }),
+  ];
+  const tracks = [
+    makeTrack({ id: 'video-visible' }),
+    makeTrack({ id: 'video-hidden', visible: false }),
+    makeTrack({ id: 'audio-active', kind: 'audio' }),
+    makeTrack({ id: 'audio-muted', kind: 'audio', muted: true }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, tracks);
+
+  assert.deepEqual(range.clips.map((clip) => clip.id), ['visible-video', 'active-audio']);
+  assert.equal(range.hasContent, true);
+  assert.equal(range.startSec, 2);
+  assert.equal(range.endSec, 12);
+  assert.equal(range.duration, 10);
+});
+
+test('timeline render range respects solo tracks and excludes other tracks from extending the output', () => {
+  const clips = [
+    makeClip({ id: 'solo-video', trackId: 'video-solo', kind: 'video', src: 'solo.mp4', start: 1, duration: 4 }),
+    makeClip({ id: 'other-video', trackId: 'video-other', kind: 'video', src: 'other.mp4', start: 10, duration: 20 }),
+    makeClip({ id: 'other-audio', trackId: 'audio-other', kind: 'audio', src: 'other.wav', start: 40, duration: 30 }),
+  ];
+  const tracks = [
+    makeTrack({ id: 'video-solo', solo: true }),
+    makeTrack({ id: 'video-other' }),
+    makeTrack({ id: 'audio-other', kind: 'audio' }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, tracks);
+
+  assert.deepEqual(range.clips.map((clip) => clip.id), ['solo-video']);
+  assert.equal(range.startSec, 1);
+  assert.equal(range.endSec, 5);
+});
+
+test('hidden video may still extend the range only when its embedded source audio is audible', () => {
+  const clips = [
+    makeClip({ id: 'hidden-but-audible', trackId: 'video-hidden-audio', kind: 'video', src: 'camera.mp4', start: 6, duration: 8 }),
+    makeClip({ id: 'hidden-silent-shape', trackId: 'video-hidden-audio', kind: 'shape', src: undefined, start: 40, duration: 30 }),
+  ];
+  const tracks = [
+    makeTrack({ id: 'video-hidden-audio', visible: false }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, tracks);
+
+  assert.deepEqual(range.clips.map((clip) => clip.id), ['hidden-but-audible']);
+  assert.equal(range.startSec, 6);
+  assert.equal(range.endSec, 14);
+});
+
+test('timeline render range is empty when all content is hidden, muted or invalid', () => {
+  const clips = [
+    makeClip({ id: 'hidden', trackId: 'hidden', start: 0, duration: 10 }),
+    makeClip({ id: 'muted', trackId: 'muted', kind: 'audio', src: 'muted.wav', start: 20, duration: 10 }),
+    makeClip({ id: 'zero-length', trackId: 'visible', start: 30, duration: 0 }),
+  ];
+  const tracks = [
+    makeTrack({ id: 'hidden', visible: false }),
+    makeTrack({ id: 'muted', kind: 'audio', muted: true }),
+    makeTrack({ id: 'visible' }),
+  ];
+  const range = resolveActiveTimelineContentRange(clips, tracks);
+
+  assert.equal(range.hasContent, false);
+  assert.deepEqual(range.clips, []);
+  assert.equal(range.startSec, 0);
+  assert.equal(range.endSec, 0);
+  assert.equal(range.duration, 0);
+});
+
 
 
 test('Gemini word annotations become measured readable subtitle cues', () => {
