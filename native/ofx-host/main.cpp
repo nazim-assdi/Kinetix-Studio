@@ -594,12 +594,14 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
       result << '"' << jsonEscape(context) << '"';
     }
     std::set<std::string> supportedFormats;
+    std::map<std::string, std::set<std::string>> formatsByContext;
     for (const auto& context : plugin->getContexts()) {
       auto* contextDescriptor = plugin->getContext(context);
       if (!contextDescriptor) continue;
-      if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthByte)) supportedFormats.insert("RGBA8");
-      if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthHalf)) supportedFormats.insert("RGBA16F");
-      if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthFloat)) supportedFormats.insert("RGBA32F");
+      auto& formats = formatsByContext[context];
+      if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthByte)) { formats.insert("RGBA8"); supportedFormats.insert("RGBA8"); }
+      if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthHalf)) { formats.insert("RGBA16F"); supportedFormats.insert("RGBA16F"); }
+      if (contextDescriptor->isPixelDepthSupported(kOfxBitDepthFloat)) { formats.insert("RGBA32F"); supportedFormats.insert("RGBA32F"); }
     }
     result << "],\"pixelFormats\":[";
     bool firstFormat = true;
@@ -608,7 +610,21 @@ std::string scanPlugins(const std::vector<std::string>& directories) {
       firstFormat = false;
       result << "\"" << format << "\"";
     }
-    result << "],\"parameters\":[";
+    result << "],\"pixelFormatsByContext\":{";
+    bool firstContextFormat = true;
+    for (const auto& contextEntry : formatsByContext) {
+      if (!firstContextFormat) result << ',';
+      firstContextFormat = false;
+      result << "\"" << jsonEscape(contextEntry.first) << "\":[";
+      bool firstContextDepth = true;
+      for (const auto& format : contextEntry.second) {
+        if (!firstContextDepth) result << ',';
+        firstContextDepth = false;
+        result << "\"" << format << "\"";
+      }
+      result << ']';
+    }
+    result << "},\"parameters\":[";
     std::map<std::string, const OFX::Host::Param::Descriptor*> parameterDescriptors;
     for (const auto& parameterEntry : descriptor.getParams()) {
       if (parameterEntry.second) parameterDescriptors[parameterEntry.first] = parameterEntry.second;
