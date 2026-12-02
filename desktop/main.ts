@@ -881,6 +881,13 @@ app.on('before-quit', () => {
   quitting = true;
   localServer?.close();
   localServer = null;
+  const helper = persistentOfxRenderChild;
+  persistentOfxRenderChild = null;
+  persistentOfxRenderHelperPath = '';
+  if (helper) {
+    void sendOfxHelperRequest(helper, { id: randomUUID(), method: 'host.shutdown' }, 2_000)
+      .finally(() => helper.kill());
+  }
 });
 
 app.on('window-all-closed', () => {
