@@ -34,8 +34,13 @@ export function reparentClipKeepWorld(clips: TimelineClip[], clipId: string, par
   // Singular matrices have no unique inverse; reject instead of introducing a snap.
   if (!parentInverse || !localInverse) return null;
   const parentOffsetMatrix = multiplyMatrix4(multiplyMatrix4(parentInverse, worldBefore.matrix), localInverse);
+  const newParentOpacity = parentWorld?.opacity ?? 100;
+  const localOpacity = localTransform.opacity;
+  const parentOffsetOpacity = localOpacity <= 0.0001 || newParentOpacity <= 0.0001
+    ? (worldBefore.opacity <= 0.0001 ? 0 : 100)
+    : Math.max(0, Math.min(10000, worldBefore.opacity * 10000 / (newParentOpacity * localOpacity)));
   return clips.map((clip) => clip.id === clipId
-    ? { ...clip, parentId, parentOffset: undefined, parentOffsetMatrix }
+    ? { ...clip, parentId, parentOffset: undefined, parentOffsetMatrix, parentOffsetOpacity }
     : clip
   );
 }

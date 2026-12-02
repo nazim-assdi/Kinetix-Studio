@@ -633,6 +633,8 @@ export interface TimelineClip {
   parentOffset?: TransformState;
   /** Exact column-major affine offset matrix for lossless reparenting (includes shear). */
   parentOffsetMatrix?: number[];
+  /** Scalar opacity correction used to preserve appearance across reparenting. */
+  parentOffsetOpacity?: number;
   propertyLinks?: Partial<Record<AnimatableProperty, PropertyLink>>;
   controllerSliders?: SliderController[];
   blendMode: BlendMode;

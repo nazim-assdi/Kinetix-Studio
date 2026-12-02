@@ -178,6 +178,10 @@ export function resolveWorldTransform(
       matrix = multiplyMatrix4(matrix, node.clip.parentOffsetMatrix);
     } else if (node.clip.parentOffset) {
       matrix = multiplyMatrix4(matrix, matrix4FromTransform(node.clip.parentOffset));
+      opacity = opacity * node.clip.parentOffset.opacity / 100;
+    }
+    if (node.clip.parentOffsetOpacity !== undefined) {
+      opacity = opacity * node.clip.parentOffsetOpacity / 100;
     }
     matrix = multiplyMatrix4(matrix, matrix4FromTransform(node.transform));
     opacity = opacity * node.transform.opacity / 100;
