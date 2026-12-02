@@ -52,11 +52,11 @@ python integrations/blender/kinetix_render_farm.py render --scene .\Kinetix-3D-S
 
 The coordinator partitions frame ranges deterministically, assigns chunks across workers, validates worker job manifests/ZIP members/frame coverage and writes Kinetix-Cycles-Farm-Manifest.json. Successful chunks remain on disk when another chunk fails. The current worker processes one active job at a time and the farm coordinator is a CLI tool; it is not yet a dockable in-app farm dashboard. Use a VPN or HTTPS reverse proxy beyond a trusted LAN because the worker does not terminate TLS. Keep Blender versions, OCIO configs and render settings aligned across workers for predictable colour output.
 
-The render farm currently distributes 3D Studio GLB Cycles jobs. The full 2D timeline is rendered by the local Export dialog's Canvas-to-Cycles hybrid route; distributing that route requires remote frame-upload jobs for Canvas PNG sequences and is not claimed to be part of the GLB farm protocol yet.
+The 3D Studio toolbar now includes Network Farm. Enter one worker origin per line and the shared bearer token; Kinetix starts the coordinator in the desktop process, streams per-worker chunk progress, verifies the final manifest plus every EXR/PNG signature, encodes a review MP4 and adds that preview to Project Bin. The token is passed to the Blender child process through its environment rather than the process command line, and it is not stored in project preferences. Cancelling the coordinator sends authenticated DELETE requests to active worker jobs; completed/failed worker job directories are cleaned after archive transfer. The render farm currently distributes 3D Studio GLB Cycles jobs. The full 2D timeline is rendered by the local Export dialog's Canvas-to-Cycles hybrid route; distributing that route requires remote frame-upload jobs for Canvas PNG sequences and is not part of the GLB farm protocol.
 
 ## Editor-integrated video proxies
 
-In Project Bin, use the proxy icon beside a video asset. Kinetix uses its bundled FFmpeg to create an H.264/AAC 960x540 proxy under the application's Project Renders/Proxies folder. The original source is retained. The generated proxy is linked to the original asset and existing timeline clips switch to the proxy for editing. New clips from that asset also use the linked proxy. Native master export and Cycles export resolve the original source asset before rendering, so a low-resolution proxy is not silently used as the final master.
+In Project Bin, use the proxy icon beside a video asset. Kinetix uses its bundled FFmpeg to create an H.264/AAC 960x540 proxy under the application's Project Renders/Proxies folder. The original source is retained. The generated proxy is linked to the original asset and existing timeline clips switch to the proxy for editing. New clips from that asset also use the linked proxy. Native master export and Cycles export resolve the original source asset before rendering, so a low-resolution proxy is not silently used as the final master. The Project Bin also has an Auto Proxy on Import checkbox. When enabled, newly imported local video files are placed into a serial proxy-generation queue; it does not reprocess assets already present when the preference is toggled or remote stock-video URLs.
 
 This is currently an explicit per-asset Generate Proxy action; it is not yet automatic background generation on every import. Proxy invalidation/rebuild is manual when the original is replaced. The proxy path is stored with project asset metadata; relinking a moved source file remains subject to the existing media-relink support.
 
@@ -68,7 +68,7 @@ npm run media:proxy -- --input .\footage\clip.mov --width 960 --height 540 --crf
 
 ## 3D Studio GLB LOD generation
 
-Use Generate LODs beside the 3D Studio model-import controls. Kinetix exports a self-contained GLB and invokes Blender's Decimate modifier on copied mesh datablocks. The chosen output folder receives:
+Use Generate LODs beside the 3D Studio model-import controls to generate an LOD set for the current scene. The Auto LOD checkbox runs a serial background LOD queue after each newly imported model and saves the result under Videos/Kinetix 3D LODs/<model-name>-<run-id>; it exports only the imported model root, leaving the visible scene untouched. Both paths invoke Blender's Decimate modifier on copied mesh datablocks. The chosen output folder receives:
 
 - LOD0.glb — original GLB copied byte-for-byte
 - LOD1.glb, LOD2.glb, LOD3.glb — simplified mesh exports
@@ -116,9 +116,9 @@ The hosted CI runner is CPU-only. CI can prove that the CPU pipeline and Blender
 |---|---|---|
 | Full Kinetix 2D/2.5D to Cycles | Canvas composites every frame; Blender Cycles writes the EXR master; FFmpeg produces audio/video review output | Effects are baked before Cycles, not translated into a complete editable Cycles node graph |
 | Direct 3D Studio to Cycles | GLB 3D scene renders natively in Cycles | Only supported exported GLB geometry/material/light/camera/animation data transfers |
-| Editor video proxy | One-click Project Bin proxy generation, timeline proxy linking, original-source master export | Auto-proxy on every import and automatic proxy rebuild/invalidation remain future work |
-| GLB mesh LOD | UI button generates LOD0–LOD3 in a chosen directory and verifies the hashes | Runtime distance-based LOD switching is not wired into the 3D viewport |
-| Network render farm | Token-authenticated workers, chunk scheduling, EXR/manifest verification, retained artifacts | Current farm CLI distributes GLB Cycles jobs, not Canvas-composited full-timeline frames; no in-app dashboard/TLS termination |
+| Editor video proxy | One-click Project Bin proxy generation plus opt-in Auto Proxy on Import for new local video files; existing/new timeline clips use proxy while master export resolves original | Automatic stale-proxy rebuild after source replacement remains manual |
+| GLB mesh LOD | UI button and opt-in Auto LOD on Import generate LOD0–LOD3 with source/output hash and triangle verification | Runtime distance-based LOD switching is not wired into the 3D viewport |
+| Network render farm | In-app Network Farm launcher/progress for authenticated workers; chunk scheduling, EXR/manifest verification, worker cancellation and cleanup | Current farm distributes GLB Cycles jobs, not Canvas-composited full-timeline frames; workers need a trusted LAN/VPN or external TLS termination |
 | Cinema 4D/OFX | Node inventory, bounded C4D native texture bake, compatible OFX execution, original/dependency preservation | No universal proprietary C4D/Redshift/OFX/AEX graph reconstruction or lossless node translation |
 | GPU QA | Real on-machine Cycles backend/denoiser probe and JSON report | User PC GPU, sustained workload and visual parity remain pending until the local report and output are inspected |
 
