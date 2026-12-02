@@ -131,7 +131,7 @@ class KinetixOfxHost final : public OFX::Host::ImageEffect::Host {
     _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentAlpha, 1);
-    // Only byte-depth RGBA/alpha frames are currently implemented and advertised.
+    // The host converts RGBA8 sources into the selected byte, half or float plug-in depth.
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthByte, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthHalf, 1);
     _properties.setStringProperty(kOfxImageEffectPropSupportedPixelDepths, kOfxBitDepthFloat, 2);
@@ -413,7 +413,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
     gPersistentOfxSession->width == width &&
     gPersistentOfxSession->height == height &&
     std::abs(gPersistentOfxSession->fps - fps) <= 1e-6 &&
-    std::abs(gPersistentOfxSession->pixelAspect - pixelAspect) <= 1e-6;
+    std::abs(gPersistentOfxSession->pixelAspect - pixelAspect) <= 1e-6 &&
     gPersistentOfxSession->pixelFormat == pixelFormat;
 
   if (!canReuseSession) {
@@ -470,7 +470,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
     }
     if (!session->instance->getClipPreferences()) {
       cleanupUnpublishedSession();
-      throw std::runtime_error("The OpenFX plug-in rejected the host's RGBA8 clip preferences.");
+      throw std::runtime_error("The OpenFX plug-in rejected the host's selected pixel-depth clip preferences.");
     }
     gPersistentOfxSession = std::move(session);
   }
@@ -503,7 +503,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
   auto* outputImage = outputClip ? outputClip->getOutputImage() : nullptr;
   if (!outputImage || !outputImage->data()) {
     instance->endRenderAction(timeSeconds, frameEnd, 1.0 / fps, false, renderScale, true, false);
-    throw std::runtime_error("The OpenFX render action did not produce a valid RGBA8 output image.");
+    throw std::runtime_error("The OpenFX render action did not produce a valid output image.");
   }
 
   std::ofstream outputFile(outputPath, std::ios::binary | std::ios::trunc);
@@ -534,7 +534,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
   std::ostringstream result;
   result << "{\"rendered\":true,\"identifier\":\"" << jsonEscape(pluginIdentifier)
          << "\",\"width\":" << width << ",\"height\":" << height
-         << ",\"format\":\"RGBA8\",\"context\":\"" << contextName
+         << "\\",\\\"format\\\":\\\"" << pixelFormat << "\\\",\\\"context\\\":\\\"" << contextName
          << "\",\"timeSeconds\":" << timeSeconds << "}";
   return result.str();
 }
