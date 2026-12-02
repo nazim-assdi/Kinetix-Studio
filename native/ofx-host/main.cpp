@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <cstdarg>
 #include <cstdlib>
