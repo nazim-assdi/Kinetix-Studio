@@ -150,7 +150,7 @@ function drawTexturedTriangle(
   ctx.restore();
 }
 
-/** Perspective-correctly maps a layer texture onto a subdivided 3D plane. */
+/** Approximates a projective layer plane by subdividing it into affine texture triangles. */
 function drawPerspectiveLayerPlane(
   ctx: CanvasRenderingContext2D,
   texture: HTMLCanvasElement,
