@@ -25,6 +25,8 @@
 #include "hostDemoEffectInstance.h"
 #include "hostDemoClipInstance.h"
 #include "hostDemoParamInstance.h"
+#include "renderFrameContext.h"
+#include <cmath>
 
 namespace MyHost {
 
@@ -35,18 +37,20 @@ namespace MyHost {
   MyIntegerInstance::MyIntegerInstance(MyEffectInstance* effect, 
                                        const std::string& name, 
                                        OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::IntegerInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::IntegerInstance(descriptor), _name(name)
   {
   }
 
-  OfxStatus MyIntegerInstance::get(int&)
+  OfxStatus MyIntegerInstance::get(int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    value = static_cast<int>(std::lround(found == gRenderFrameContext.parameterValues.end() ? 0.0 : found->second));
+    return kOfxStatOK;
   }
 
-  OfxStatus MyIntegerInstance::get(OfxTime time, int&)
+  OfxStatus MyIntegerInstance::get(OfxTime, int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(value);
   }
 
   OfxStatus MyIntegerInstance::set(int)
@@ -65,22 +69,20 @@ namespace MyHost {
   MyDoubleInstance::MyDoubleInstance(MyEffectInstance* effect, 
                                      const std::string& name, 
                                      OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::DoubleInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::DoubleInstance(descriptor), _name(name)
   {
   }
 
   OfxStatus MyDoubleInstance::get(double& d)
   {
-    // values for the Basic OFX plugin to work
-    d = 2.0;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    d = found == gRenderFrameContext.parameterValues.end() ? 2.0 : found->second;
     return kOfxStatOK;
   }
 
-  OfxStatus MyDoubleInstance::get(OfxTime time, double& d)
+  OfxStatus MyDoubleInstance::get(OfxTime, double& d)
   {
-    // values for the Basic OFX plugin to work
-    d = 2.0;
-    return kOfxStatOK;
+    return get(d);
   }
 
   OfxStatus MyDoubleInstance::set(double)
@@ -110,20 +112,20 @@ namespace MyHost {
   MyBooleanInstance::MyBooleanInstance(MyEffectInstance* effect, 
                                        const std::string& name, 
                                        OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::BooleanInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::BooleanInstance(descriptor), _name(name)
   {
   }
 
   OfxStatus MyBooleanInstance::get(bool& b)
   {
-    b = true;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    b = found == gRenderFrameContext.parameterValues.end() ? true : found->second != 0.0;
     return kOfxStatOK;
   }
 
-  OfxStatus MyBooleanInstance::get(OfxTime time, bool& b)
+  OfxStatus MyBooleanInstance::get(OfxTime, bool& b)
   {
-    b = true;
-    return kOfxStatOK;
+    return get(b);
   }
 
   OfxStatus MyBooleanInstance::set(bool)
@@ -142,18 +144,20 @@ namespace MyHost {
   MyChoiceInstance::MyChoiceInstance(MyEffectInstance* effect, 
                                      const std::string& name, 
                                      OFX::Host::Param::Descriptor& descriptor)
-    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::ChoiceInstance(descriptor)
+    : _effect(effect), _descriptor(descriptor), OFX::Host::Param::ChoiceInstance(descriptor), _name(name)
   {
   }
 
-  OfxStatus MyChoiceInstance::get(int&)
+  OfxStatus MyChoiceInstance::get(int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    const auto found = gRenderFrameContext.parameterValues.find(_name);
+    value = static_cast<int>(std::lround(found == gRenderFrameContext.parameterValues.end() ? 0.0 : found->second));
+    return kOfxStatOK;
   }
 
-  OfxStatus MyChoiceInstance::get(OfxTime time, int&)
+  OfxStatus MyChoiceInstance::get(OfxTime, int& value)
   {
-    return kOfxStatErrMissingHostFeature;
+    return get(value);
   }
 
   OfxStatus MyChoiceInstance::set(int)
