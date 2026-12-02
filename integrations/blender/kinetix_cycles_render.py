@@ -69,10 +69,20 @@ def configure_colour_management(scene):
     if is_aces_config:
         preferred = (
             "ACES 2.0 SDR-video",
+            "ACES 2.0 - SDR-video",
             "ACES 1.0 SDR-video",
             "ACES 1.0 SDR-video (sRGB)",
+            "ACES 1.3 SDR-video",
+            "ACES sRGB",
         )
         selected = next((name for name in preferred if name in available), None)
+        if selected is None:
+            display_candidates = sorted(
+                name for name in available
+                if "ACES" in name.upper() and
+                any(token in name.upper() for token in ("SDR", "SRGB", "REC.709"))
+            )
+            selected = display_candidates[0] if display_candidates else None
         if selected:
             view_settings.view_transform = selected
             return "ACEScg scene-linear (external OCIO config)", selected
