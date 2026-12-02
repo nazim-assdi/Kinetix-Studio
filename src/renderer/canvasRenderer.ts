@@ -701,30 +701,40 @@ async function getTransitionMediaFrame(
   if (video.readyState < 2 || !Number.isFinite(video.duration)) {
     throw new Error('The video source for this OpenFX transition is not ready for frame-accurate seeking.');
   }
-  if (!video.paused) video.pause();
-  const target = resolveTransitionSourceTime(clip, timelineTime, fps, video.duration);
-  if (Math.abs(video.currentTime - target) > 0.0005) {
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const finish = (error?: Error) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timeout);
-        video!.removeEventListener('seeked', onSeeked);
-        video!.removeEventListener('error', onError);
-        if (error) reject(error);
-        else resolve();
-      };
-      const onSeeked = () => finish();
-      const onError = () => finish(new Error('The video decoder failed while seeking an OpenFX transition frame.'));
-      const timeout = window.setTimeout(() => finish(new Error('Timed out seeking a video frame for the OpenFX transition.')), 2500);
-      video!.addEventListener('seeked', onSeeked, { once: true });
-      video!.addEventListener('error', onError, { once: true });
-      video!.currentTime = target;
-    });
+  const wasPlaying = !video.paused;
+  const previousPlaybackRate = video.playbackRate;
+  if (wasPlaying) video.pause();
+  try {
+    const target = resolveTransitionSourceTime(clip, timelineTime, fps, video.duration);
+    if (Math.abs(video.currentTime - target) > 0.0005) {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (error?: Error) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeout);
+          video!.removeEventListener('seeked', onSeeked);
+          video!.removeEventListener('error', onError);
+          if (error) reject(error);
+          else resolve();
+        };
+        const onSeeked = () => finish();
+        const onError = () => finish(new Error('The video decoder failed while seeking an OpenFX transition frame.'));
+        const timeout = window.setTimeout(() => finish(new Error('Timed out seeking a video frame for the OpenFX transition.')), 2500);
+        video!.addEventListener('seeked', onSeeked, { once: true });
+        video!.addEventListener('error', onError, { once: true });
+        video!.currentTime = target;
+      });
+    }
+    if (video.readyState < 2) throw new Error('The video decoder did not produce the requested OpenFX transition frame.');
+    return video;
+  } finally {
+    // Restore preview playback after the exact source frame has been copied to its canvas.
+    if (wasPlaying) {
+      video.playbackRate = previousPlaybackRate;
+      void video.play().catch(() => {});
+    }
   }
-  if (video.readyState < 2) throw new Error('The video decoder did not produce the requested OpenFX transition frame.');
-  return video;
 }
 
 /**
