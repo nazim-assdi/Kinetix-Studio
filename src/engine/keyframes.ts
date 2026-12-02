@@ -225,6 +225,27 @@ export function evaluateClipTransform(
           effect.params[parameter] ?? 0
         );
       };
+      const sampleNestedEffectProperty = (sourceClipId: string, effectId: string, propertyId: string, sampleTime: number) => {
+        const sourceClip = allClips?.find((candidate) => candidate.id === sourceClipId);
+        const effect = sourceClip?.effects.find((candidate) => candidate.id === effectId);
+        if (!sourceClip || !effect) return undefined;
+        const findProperty = (groups: import('../types/editor').EffectPropertyGroup[]): import('../types/editor').EffectProperty | undefined => {
+          for (const group of groups) {
+            const found = group.properties?.find((property) => property.id === propertyId);
+            if (found) return found;
+            const nested = findProperty(group.groups ?? []);
+            if (nested) return nested;
+          }
+          return undefined;
+        };
+        const property = findProperty(effect.propertyGroups ?? []);
+        if (!property || typeof property.value !== 'number') return undefined;
+        return interpolateKeyframes(
+          property.keyframes,
+          getClipTimelineTime(sourceClip, sampleTime),
+          property.value
+        );
+      };
       const sampleLayerProperty = (sourceClipId: string, sourceProperty: string, sampleTime: number) => {
         const sourceClip = allClips?.find((candidate) => candidate.id === sourceClipId);
         if (!sourceClip) return undefined;
@@ -309,7 +330,7 @@ export function evaluateClipTransform(
         textDocument: clip.textProps ? createTextDocument(clip.textProps) : undefined,
         host: runtimeHost,
         activeCameraId: runtimeHost?.getActiveCameraId?.(globalTime),
-        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, toWorld, fromWorld, toComp, fromComp, toWorldVec, fromWorldVec,
+        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, sampleNestedEffectProperty, toWorld, fromWorld, toComp, fromComp, toWorldVec, fromWorldVec,
       }) : interpolated;
       const link = clip.propertyLinks?.[prop];
       if (!link || link.enabled === false || !allClips?.length) return ownValue;
@@ -331,7 +352,7 @@ export function evaluateClipTransform(
         textDocument: clip.textProps ? createTextDocument(clip.textProps) : undefined,
         host: runtimeHost,
         activeCameraId: runtimeHost?.getActiveCameraId?.(globalTime),
-        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty,
+        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, sampleNestedEffectProperty,
         toWorld, fromWorld, toComp, fromComp, toWorldVec, fromWorldVec,
       });
     } finally {
