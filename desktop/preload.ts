@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
         apiVersion: number;
         contexts: string[];
         pixelFormats: string[];
+        pixelFormatsByContext?: Record<string, string[]>;
         parameters: Array<{
           name: string;
           label: string;
