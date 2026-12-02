@@ -157,12 +157,12 @@ static OfxStatus onLoad() {
 
 static OfxStatus pluginMain(const char* action, const void* handle, OfxPropertySetHandle inArgs, OfxPropertySetHandle) {
   if (std::strcmp(action, kOfxActionLoad) == 0) return onLoad();
-  if (std::strcmp(action, kOfxActionDescribe) == 0) return describe(const_cast<OfxImageEffectHandle>(static_cast<OfxImageEffectHandle>(handle)));
+  if (std::strcmp(action, kOfxActionDescribe) == 0) return describe(reinterpret_cast<OfxImageEffectHandle>(const_cast<void*>(handle)));
   if (std::strcmp(action, kOfxImageEffectActionDescribeInContext) == 0) {
-    return describeInContext(const_cast<OfxImageEffectHandle>(static_cast<OfxImageEffectHandle>(handle)), inArgs);
+    return describeInContext(reinterpret_cast<OfxImageEffectHandle>(const_cast<void*>(handle)), inArgs);
   }
   if (std::strcmp(action, kOfxImageEffectActionRender) == 0) {
-    return render(const_cast<OfxImageEffectHandle>(static_cast<OfxImageEffectHandle>(handle)), inArgs);
+    return render(reinterpret_cast<OfxImageEffectHandle>(const_cast<void*>(handle)), inArgs);
   }
   return kOfxStatReplyDefault;
 }
