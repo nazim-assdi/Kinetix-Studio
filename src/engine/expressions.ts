@@ -1,3 +1,4 @@
+import type { TimelineClip } from '../types/editor';
 import { parse } from 'acorn';
 
 type RuntimeFunction = (...args: any[]) => any;
@@ -11,20 +12,11 @@ export interface ExpressionKeyframe {
   easing?: string;
 }
 
-export interface ExpressionClipContext {
-  id: string;
-  name: string;
-  kind?: string;
-  start: number;
-  duration: number;
-  parentId?: string | null;
-  transform?: Record<string, number | undefined>;
-  keyframes?: Record<string, ExpressionKeyframe[] | undefined>;
-  controllerSliders?: { id: string; name: string; value: number; min: number; max: number }[];
-  textProps?: { text?: string; fontSize?: number };
-  solidProps?: { width?: number; height?: number };
-  shapeProps?: { width?: number; height?: number };
-}
+export type ExpressionClipContext = Pick<
+  TimelineClip,
+  'id' | 'name' | 'kind' | 'start' | 'duration' | 'parentId' | 'transform' |
+  'controllerSliders' | 'textProps' | 'solidProps' | 'shapeProps'
+>;
 
 export interface ExpressionContext {
   time: number;
@@ -525,7 +517,7 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
 
   const transformForClip = (layer: ExpressionClipContext, time: number) => {
     const get = (prop: string) => ctx.sampleLayerProperty?.(layer.id, prop, time)
-      ?? Number(layer.transform?.[prop] ?? (prop === 'scaleX' || prop === 'scaleY' || prop === 'scaleZ' ? layer.transform?.scale ?? 100 : 0));
+      ?? Number((layer.transform as unknown as Record<string, number | undefined>)?.[prop] ?? (prop === 'scaleX' || prop === 'scaleY' || prop === 'scaleZ' ? layer.transform?.scale ?? 100 : 0));
     const position = [get('x'), get('y'), get('z')];
     const scale = [get('scaleX'), get('scaleY'), get('scaleZ')];
     const anchor = [get('anchorX'), get('anchorY'), 0];
@@ -564,8 +556,10 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       opacity: decorateScalar(get('opacity'), 'opacity'),
     });
   };
-  const layerProxy = (layer: ExpressionClipContext | undefined, time: number): RuntimeValue => {
-    if (!layer) return undefined;
+  const layerProxy = (layer: ExpressionClipContext | undefined, time: number, visited = new Set<string>()): RuntimeValue => {
+    if (!layer || visited.has(layer.id)) return undefined;
+    const nextVisited = new Set(visited);
+    nextVisited.add(layer.id);
     const transform = transformForClip(layer, time);
     const parent = layer.parentId ? ctx.allClips?.find((candidate) => candidate.id === layer.parentId) : undefined;
     const width = layer.shapeProps?.width ?? layer.solidProps?.width ?? Math.max(120, (layer.textProps?.text?.length ?? 8) * (layer.textProps?.fontSize ?? 48) * 0.65);
@@ -583,7 +577,7 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       startTime: layer.start,
       duration: layer.duration,
       hasParent: Boolean(parent),
-      parent: parent ? layerProxy(parent, time) : null,
+      parent: parent ? layerProxy(parent, time, nextVisited) : null,
       transform,
       toWorld: markFunction(toWorld, state),
       fromWorld: markFunction(fromWorld, state),
@@ -609,11 +603,12 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       return layerProxy(layer, ctx.time);
     }, state),
   });
-  Object.assign(thisComp, {});
   const random = (minimum = 0, maximum = 1) => {
     state.randomSeed = (state.randomSeed * 1664525 + 1013904223) >>> 0;
     const unit = state.randomSeed / 0x100000000;
-    if (Array.isArray(minimum)) return minimum.map((value: number) => value + (maximum as any)[0] * unit);
+    if (Array.isArray(minimum) && Array.isArray(maximum)) {
+      return minimum.map((value: number, index: number) => value + ((maximum[index] ?? value) - value) * unit);
+    }
     return Number(minimum) + (Number(maximum) - Number(minimum)) * unit;
   };
   const wiggle = (frequency = 2, amplitude = 10, octaves = 1, ampMult = 0.5, seed = state.randomSeed) => {
