@@ -57,6 +57,10 @@ function formatContext(context: string): string {
   return context.replace(/^OfxImageEffectContext/, '').replace(/([a-z])([A-Z])/g, '$1 $2');
 }
 
+function parametersForContext(plugin: OfxPlugin | undefined, context: string): OfxPlugin['parameters'] {
+  return plugin?.parametersByContext?.[context] ?? plugin?.parameters;
+}
+
 function getDefaultOfxParameterValues(parameters: OfxPlugin['parameters']): Record<string, number | number[]> {
   return Object.fromEntries((parameters ?? []).map((parameter) => {
     const dimension = parameter.dimension ?? parameter.defaultValues?.length ?? 1;
@@ -154,7 +158,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
     setError('');
     try {
       const selectedPlugin = plugins.find((plugin) => plugin.identifier === pluginId);
-      const parameters = getDefaultOfxParameterValues(selectedPlugin?.parameters);
+      const parameters = getDefaultOfxParameterValues(parametersForContext(selectedPlugin, 'OfxImageEffectContextFilter'));
       const result = await bridge({
         identifier: pluginId,
         context: 'OfxImageEffectContextFilter',
@@ -209,7 +213,8 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
         if (!context) throw new Error('Could not prepare the selected image for OFX rendering.');
         context.drawImage(bitmap, 0, 0);
         const frame = context.getImageData(0, 0, width, height);
-        const parameters = getDefaultOfxParameterValues(plugin.parameters);
+        const selectedContext = contextSelections[plugin.identifier] ?? getSupportedNativeContexts(plugin.contexts)[0] ?? 'OfxImageEffectContextFilter';
+        const parameters = getDefaultOfxParameterValues(parametersForContext(plugin, selectedContext));
         const result = await bridge({
           identifier: plugin.identifier,
           context: 'OfxImageEffectContextFilter',
@@ -346,7 +351,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
             <div key={plugin.identifier} className="rounded-lg border border-[#303947] bg-[#151A22] p-3">
               <div className="text-[11px] font-semibold text-white">{plugin.label || plugin.identifier}</div>
               <div className="mt-1 break-all font-mono text-[9px] text-[#7F91A9]">{plugin.identifier}</div>
-              <div className="mt-1 text-[9px] text-[#91A2B8]">{plugin.parameters?.length ?? 0} animatable scalar controls discovered</div>
+              <div className="mt-1 text-[9px] text-[#91A2B8]">{parametersForContext(plugin, contextSelections[plugin.identifier] ?? getSupportedNativeContexts(plugin.contexts)[0] ?? 'OfxImageEffectContextFilter')?.length ?? 0} standard controls discovered</div>
               <div className="mt-2 flex flex-wrap gap-1.5 text-[9px]">
                 <span className="rounded bg-[#273142] px-1.5 py-1 text-[#C6D2E5]">v{plugin.version.major}.{plugin.version.minor}.{plugin.version.patch}</span>
                 {plugin.contexts.map((context) => <span key={context} className="rounded bg-[#202B3C] px-1.5 py-1 text-[#AFC8ED]">{formatContext(context)}</span>)}
@@ -376,7 +381,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
                       identifier: plugin.identifier,
                       label: plugin.label || plugin.identifier,
                       context,
-                      parameters: plugin.parameters,
+                      parameters: parametersForContext(plugin, context),
                     });
                   }}
                   disabled={!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind) || getSupportedNativeContexts(plugin.contexts).length === 0}
