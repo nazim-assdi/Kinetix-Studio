@@ -26,7 +26,7 @@ def sha256_file(path):
 def safe_archive_path(value):
     value = str(value).replace("\\", "/")
     path = PurePosixPath(value)
-    if not value or path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+    if not value or path == PurePosixPath(".") or path.is_absolute() or ":" in path.parts[0] or any(part in ("", ".", "..") for part in path.parts):
         raise ValueError("Unsafe package path: " + repr(value))
     return path.as_posix()
 
@@ -59,6 +59,8 @@ def create_package(output, assets):
             "preservation": "opaque-byte-preserving",
         })
     output = Path(output).expanduser().resolve()
+    if any(output == source for _role, source in assets):
+        raise ValueError("Package output must not overwrite any source asset.")
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_name(output.name + ".tmp")
     manifest = {
