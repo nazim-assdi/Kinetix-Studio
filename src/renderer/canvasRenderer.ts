@@ -124,6 +124,10 @@ export interface MediaCache {
   nativeOfxFrames: Map<string, { width: number; height: number; pixels: Uint8ClampedArray }>;
   /** In-flight native OFX per-frame helper requests. */
   nativeOfxPending: Map<string, Promise<void>>;
+  /** Failed frame keys are remembered so broken vendor effects do not create repaint loops. */
+  nativeOfxFailed: Set<string>;
+  /** Composition rate passed into the native OFX frame context. */
+  nativeOfxFps?: number;
   /** Last renderer callback used to repaint after a native OFX frame completes. */
   nativeOfxOnReady?: () => void;
   /** Scene identity for invalidating private expression-sampling media after edits. */
@@ -149,6 +153,7 @@ export function createMediaCache(): MediaCache {
     expressionSampleQueues: new Map(),
     nativeOfxFrames: new Map(),
     nativeOfxPending: new Map(),
+    nativeOfxFailed: new Set(),
     personMatteFrames: new Map(),
     personMatteRevisions: new Map(),
   };
@@ -1954,6 +1959,7 @@ function applyNativeOpenFxPostEffect(
     return true;
   }
 
+  if (mediaCache.nativeOfxFailed.has(cacheKey)) return true;
   if (!mediaCache.nativeOfxPending.has(cacheKey)) {
     const input = source.data.slice().buffer;
     const request = renderer({
@@ -1981,6 +1987,12 @@ function applyNativeOpenFxPostEffect(
       // Keep the current frame unmodified when a plug-in rejects this frame.
       // The same frame is not retried continuously; a time/parameter/input change
       // generates a new cache key and allows a fresh render attempt.
+      mediaCache.nativeOfxFailed.add(cacheKey);
+      while (mediaCache.nativeOfxFailed.size > 96) {
+        const oldest = mediaCache.nativeOfxFailed.values().next().value;
+        if (!oldest) break;
+        mediaCache.nativeOfxFailed.delete(oldest);
+      }
       console.warn('[Kinetix OFX]', fx.name, error instanceof Error ? error.message : String(error));
     }).finally(() => {
       mediaCache.nativeOfxPending.delete(cacheKey);
@@ -3176,29 +3188,45 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     );
     sampleCache.personMatteRevisions = new Map(mediaCache.personMatteRevisions);
 
-    const render = () => renderCompositionFrame({
-        canvas: sampleCanvas,
-        composition,
-        tracks,
-        clips: sampleClips,
-        playheadTime: sampleTime,
-        selectedClipId: null,
-        showSafeMargins: false,
-        showTransparencyGrid: true,
-        showWireframes: false,
-        cameraAngle: 'active',
-        isPlaying: false,
-        mediaCache: sampleCache,
-        onMediaLoaded,
-        drawGizmo: false,
-        activeTool: 'select',
-        renderScale: 1,
-        perspectiveQuality: 'preview',
-        expressionSamplingDisabled: true,
-        renderClipIds: [...renderIds],
-        clipIdsWithoutEffects: postEffect ? [] : [target.id],
-        disableTransitions: true,
-      });
+    // Nested sample renders use their own frame buffers/media elements, but share
+    // the expression recursion budget and native OFX caches with the parent render.
+    sampleCache.expressionSampleRuntime = sampleRuntime;
+    sampleCache.expressionSampleImages = mediaCache.expressionSampleImages;
+    sampleCache.expressionSampleVideos = mediaCache.expressionSampleVideos;
+    sampleCache.expressionSampleQueues = mediaCache.expressionSampleQueues;
+    sampleCache.nativeOfxRenderer = mediaCache.nativeOfxRenderer;
+    sampleCache.nativeOfxFrames = mediaCache.nativeOfxFrames;
+    sampleCache.nativeOfxPending = mediaCache.nativeOfxPending;
+    sampleCache.nativeOfxFailed = mediaCache.nativeOfxFailed;
+    sampleCache.nativeOfxFps = mediaCache.nativeOfxFps;
+    sampleCache.nativeOfxOnReady = mediaCache.nativeOfxOnReady;
+
+    const renderOptions = () => ({
+      canvas: sampleCanvas,
+      composition,
+      tracks,
+      clips: sampleClips,
+      playheadTime: sampleTime,
+      selectedClipId: null,
+      showSafeMargins: false,
+      showTransparencyGrid: true,
+      showWireframes: false,
+      cameraAngle: 'active' as const,
+      isPlaying: false,
+      mediaCache: sampleCache,
+      onMediaLoaded,
+      drawGizmo: false,
+      activeTool: 'select' as const,
+      renderScale: 1,
+      perspectiveQuality: 'preview' as const,
+      nativeOfxRenderer: mediaCache.nativeOfxRenderer,
+      expressionSampleRuntime: sampleRuntime,
+      expressionSamplingDisabled: false,
+      renderClipIds: [...renderIds],
+      clipIdsWithoutEffects: postEffect ? [] : [target.id],
+      disableTransitions: true,
+    });
+    const render = () => renderCompositionFrame(renderOptions());
     const frame: RenderedExpressionSampleFrame = {
       canvas: sampleCanvas,
       cache: sampleCache,
@@ -3310,12 +3338,23 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
   if (!expressionSamplingDisabled) {
     expressionHost.sampleRenderedLayerImage = (clipId, point, radius, postEffect, sampleTime) => {
-      const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, false);
-      return frame
-        ? sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target)
-        : [0, 0, 0, 0];
+      // A layer may be sampled by other layers, but the same target layer may not
+      // recursively sample itself. A bounded depth/request budget still permits
+      // useful chains such as A -> B -> C while rejecting A -> B -> A.
+      const release = enterExpressionSample(sampleRuntime, clipId);
+      if (!release) return [0, 0, 0, 0];
+      try {
+        const frame = renderExpressionSampleFrame(clipId, sampleTime, postEffect, false);
+        return frame
+          ? sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target)
+          : [0, 0, 0, 0];
+      } finally {
+        release();
+      }
     };
     expressionHost.sampleRenderedLayerImageAsync = async (clipId, point, radius, postEffect, sampleTime) => {
+      const release = enterExpressionSample(sampleRuntime, clipId);
+      if (!release) return [0, 0, 0, 0];
       const queueKey = clipId + ':' + (postEffect ? 'post' : 'pre');
       const previous = mediaCache.expressionSampleQueues.get(queueKey) ?? Promise.resolve();
       const sample = async () => {
@@ -3324,36 +3363,44 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         const sampleKey = 'async:' + clipId + ':' + sampleTime.toFixed(5) + ':' + (postEffect ? 'post' : 'pre');
         if (!renderedExpressionSampleFrames.has(sampleKey)) {
           await awaitMediaReadyForFrame(frame.cache, frame.mediaClips, sampleTime, composition.fps);
-          // Re-render after the private sample cache has decoded/searched the exact media frame.
-          renderCompositionFrame({
-            canvas: frame.canvas,
-            composition,
-            tracks,
-            clips: frame.clips,
-            playheadTime: sampleTime,
-            selectedClipId: null,
-            showSafeMargins: false,
-            showTransparencyGrid: true,
-            showWireframes: false,
-            cameraAngle: 'active',
-            isPlaying: false,
-            mediaCache: frame.cache,
-            onMediaLoaded,
-            drawGizmo: false,
-            activeTool: 'select',
-            renderScale: 1,
-            perspectiveQuality: 'preview',
-            expressionSamplingDisabled: true,
-            renderClipIds: frame.renderClipIds,
-            clipIdsWithoutEffects: postEffect ? [] : [clipId],
-            disableTransitions: true,
-          });
+          // Render may schedule native OFX requests; async sampling waits for them,
+          // then repeats the render until all native stages have reached a stable frame.
+          for (let pass = 0; pass < 16; pass++) {
+            renderCompositionFrame({
+              canvas: frame.canvas,
+              composition,
+              tracks,
+              clips: frame.clips,
+              playheadTime: sampleTime,
+              selectedClipId: null,
+              showSafeMargins: false,
+              showTransparencyGrid: true,
+              showWireframes: false,
+              cameraAngle: 'active',
+              isPlaying: false,
+              mediaCache: frame.cache,
+              onMediaLoaded,
+              drawGizmo: false,
+              activeTool: 'select',
+              renderScale: 1,
+              perspectiveQuality: 'preview',
+              nativeOfxRenderer: frame.cache.nativeOfxRenderer,
+              expressionSampleRuntime: sampleRuntime,
+              expressionSamplingDisabled: false,
+              renderClipIds: frame.renderClipIds,
+              clipIdsWithoutEffects: postEffect ? [] : [clipId],
+              disableTransitions: true,
+            });
+            const pendingNative = [...frame.cache.nativeOfxPending.values()];
+            if (pendingNative.length === 0) break;
+            await Promise.all(pendingNative);
+          }
           renderedExpressionSampleFrames.set(sampleKey, frame);
         }
         return sampleRenderedLayerPixels(clipId, point, radius, sampleTime, frame.canvas, frame.target);
       };
-      // The sample-video pool is private to this layer; serialize seeks so two async
-      // expressions at different sample times cannot read the same decoder mid-seek.
+      // One private decoder pool per target/mode is serialized; recursion is guarded
+      // before entering the queue, so a same-layer cycle cannot deadlock this queue.
       const task = previous.then(sample, sample);
       const queueTail = task.then(() => undefined, () => undefined);
       mediaCache.expressionSampleQueues.set(queueKey, queueTail);
@@ -3363,6 +3410,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         if (mediaCache.expressionSampleQueues.get(queueKey) === queueTail) {
           mediaCache.expressionSampleQueues.delete(queueKey);
         }
+        release();
       }
     };
   }
