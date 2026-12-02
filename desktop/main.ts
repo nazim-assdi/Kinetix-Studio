@@ -17,6 +17,7 @@ let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
 let lastChosenOfxDirectories: string[] = [];
+const cyclesRenderProcesses = new Map<string, ReturnType<typeof spawn>>();
 
 const RENDER_QUALITY = {
   compact: { preset: 'slow', crf: 22, audioBitrate: '160k' },
@@ -1167,6 +1168,9 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
   width?: number;
   height?: number;
   samples?: number;
+  fps?: number;
+  frameStart?: number;
+  frameEnd?: number;
 }) => {
   if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
   if (!request || typeof request !== 'object') throw new Error('Invalid Cycles render request.');
@@ -1183,11 +1187,20 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
 
   const width = Math.floor(Number(request.width ?? 1920));
   const height = Math.floor(Number(request.height ?? 1080));
-  const samples = Math.floor(Number(request.samples ?? 256));
+  const samples = Math.floor(Number(request.samples ?? 512));
+  const fps = Math.floor(Number(request.fps ?? 24));
+  const frameStart = request.frameStart === undefined ? undefined : Math.floor(Number(request.frameStart));
+  const frameEnd = request.frameEnd === undefined ? undefined : Math.floor(Number(request.frameEnd));
   if (width < 64 || height < 64 || width > 8192 || height > 8192 || width * height > 33_554_432) {
     throw new Error('Cycles render dimensions must be between 64 and 8192 pixels and below 32 megapixels.');
   }
   if (samples < 32 || samples > 4096) throw new Error('Cycles samples must be between 32 and 4096.');
+  if (fps < 1 || fps > 120) throw new Error('Cycles frame rate must be between 1 and 120 FPS.');
+  if ((frameStart !== undefined && frameStart < 1) ||
+      (frameEnd !== undefined && frameEnd < (frameStart ?? 1)) ||
+      (frameStart !== undefined && frameEnd !== undefined && frameEnd - frameStart > 200_000)) {
+    throw new Error('Cycles animation frame range is invalid or exceeds 200,000 frames.');
+  }
 
   let blenderPath = await findBlenderExecutable();
   if (!blenderPath) {
@@ -1215,18 +1228,20 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
   await access(scriptPath);
 
   const save = await dialog.showSaveDialog(mainWindow, {
-    title: 'Save Cycles Master OpenEXR',
+    title: 'Choose Cycles Master EXR sequence name',
     defaultPath: path.join(app.getPath('videos'), 'Kinetix-Cycles-Master.exr'),
-    buttonLabel: 'Render EXR',
-    filters: [{ name: 'OpenEXR Multilayer', extensions: ['exr'] }],
+    buttonLabel: 'Render EXR Sequence',
+    filters: [{ name: 'OpenEXR Multilayer Sequence', extensions: ['exr'] }],
   });
   if (save.canceled || !save.filePath) return null;
 
-  const outputPath = path.extname(save.filePath).toLowerCase() === '.exr'
-    ? save.filePath
-    : save.filePath + '.exr';
-  await mkdir(path.dirname(outputPath), { recursive: true });
+  const basePath = path.extname(save.filePath).toLowerCase() === '.exr'
+    ? save.filePath.slice(0, -4)
+    : save.filePath;
+  const outputDirectory = basePath + '_frames';
+  await mkdir(outputDirectory, { recursive: true });
   const temporaryInput = path.join(app.getPath('temp'), 'kinetix-cycles-' + randomUUID() + '.glb');
+  const renderId = randomUUID();
   await writeFile(temporaryInput, glbBytes);
 
   try {
@@ -1236,63 +1251,164 @@ ipcMain.handle('kinetix:render-cycles-scene', async (_event, request: {
       try {
         const configInfo = await stat(acesConfig);
         if (configInfo.isFile()) env.OCIO = acesConfig;
-      } catch { /* The render bridge will retain Blender's scene-linear default. */ }
+      } catch { /* The Blender bridge uses its verified scene-linear fallback. */ }
     }
-    const result = await execFileAsync(blenderPath, [
+
+    const args = [
       '--background',
       '--factory-startup',
       '--python', scriptPath,
       '--',
       temporaryInput,
-      outputPath,
-      JSON.stringify({ width, height, samples }),
-    ], {
-      timeout: 2 * 60 * 60 * 1000,
-      maxBuffer: 16 * 1024 * 1024,
+      outputDirectory,
+      JSON.stringify({
+        width, height, samples, fps,
+        ...(frameStart === undefined ? {} : { frameStart }),
+        ...(frameEnd === undefined ? {} : { frameEnd }),
+      }),
+    ];
+    const child = spawn(blenderPath, args, {
       windowsHide: true,
       cwd: path.dirname(blenderPath),
       env,
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
+    cyclesRenderProcesses.set(renderId, child);
 
-    const outputInfo = await stat(outputPath);
-    if (!outputInfo.isFile() || outputInfo.size < 128) {
-      throw new Error('Blender Cycles did not produce a valid OpenEXR output.');
-    }
-    const outputHandle = await open(outputPath, 'r');
-    const magic = Buffer.alloc(4);
+    let stdout = '';
+    let stderr = '';
+    let lineBuffer = '';
+    const maxLogLength = 2 * 1024 * 1024;
+    const sendProgress = (value: Record<string, unknown>) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('kinetix:cycles-render-progress', { renderId, ...value });
+      }
+    };
+
+    sendProgress({ stage: 'starting', message: 'Blender Cycles is starting…', outputDirectory });
     try {
-      await outputHandle.read(magic, 0, 4, 0);
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          child.kill();
+          reject(new Error('Cycles render exceeded the two-hour safety limit.'));
+        }, 2 * 60 * 60 * 1000);
+        const settle = (error?: Error) => {
+          clearTimeout(timeout);
+          cyclesRenderProcesses.delete(renderId);
+          if (error) reject(error);
+          else resolve();
+        };
+        child.once('error', (error) => settle(error));
+        child.stdout?.on('data', (chunk: Buffer | string) => {
+          const text = String(chunk);
+          stdout = (stdout + text).slice(-maxLogLength);
+          lineBuffer += text;
+          const lines = lineBuffer.split(/\r?\n/);
+          lineBuffer = lines.pop() ?? '';
+          for (const line of lines) {
+            if (!line.startsWith('KINETIX_CYCLES_PROGRESS:')) continue;
+            try {
+              const progress = JSON.parse(line.slice('KINETIX_CYCLES_PROGRESS:'.length)) as Record<string, unknown>;
+              sendProgress({ ...progress, outputDirectory });
+            } catch { /* Ignore a malformed progress line; final manifest remains authoritative. */ }
+          }
+        });
+        child.stderr?.on('data', (chunk: Buffer | string) => {
+          stderr = (stderr + String(chunk)).slice(-12_000);
+        });
+        child.once('close', (code, signal) => {
+          if (code === 0) settle();
+          else {
+            const cancelled = !cyclesRenderProcesses.has(renderId);
+            const detail = stderr.slice(-5000) || stdout.slice(-5000);
+            settle(new Error(cancelled
+              ? 'Cycles render cancelled by the user.'
+              : 'Blender Cycles exited with code ' + String(code) + ' (' + String(signal) + '). ' + detail));
+          }
+        });
+      });
     } finally {
-      await outputHandle.close();
-    }
-    if (!magic.equals(Buffer.from([0x76, 0x2f, 0x31, 0x01]))) {
-      throw new Error('The output file does not have a valid OpenEXR signature.');
+      cyclesRenderProcesses.delete(renderId);
     }
 
-    const marker = String(result.stdout ?? '').split(/\r?\n/).find((line) => line.startsWith('KINETIX_CYCLES_RESULT:'));
-    let manifest: Record<string, unknown> = {};
-    if (marker) {
-      try { manifest = JSON.parse(marker.slice('KINETIX_CYCLES_RESULT:'.length)) as Record<string, unknown>; }
-      catch { /* The EXR signature and file size are the primary output checks. */ }
+    const manifestPath = path.join(outputDirectory, 'Kinetix-Cycles-Manifest.json');
+    let manifest: Record<string, unknown>;
+    try {
+      manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown>;
+    } catch {
+      throw new Error('Blender finished without a readable Cycles render manifest.');
     }
+    if (manifest.complete !== true || !Array.isArray(manifest.completedFrames) ||
+        manifest.completedFrames.length < 1) {
+      throw new Error('Cycles sequence is incomplete. Validated frames remain on disk and can be resumed by rendering to the same sequence name.');
+    }
+
+    const frameStartValue = Number(manifest.frameStart);
+    const frameEndValue = Number(manifest.frameEnd);
+    const firstFrame = path.join(outputDirectory, 'frame_' + String(frameStartValue).padStart(6, '0') + '.exr');
+    const lastFrame = path.join(outputDirectory, 'frame_' + String(frameEndValue).padStart(6, '0') + '.exr');
+    for (const framePath of [firstFrame, lastFrame]) {
+      const info = await stat(framePath);
+      if (info.size < 128) throw new Error('A Cycles EXR frame is unexpectedly small: ' + path.basename(framePath));
+      const handle = await open(framePath, 'r');
+      const magic = Buffer.alloc(4);
+      try { await handle.read(magic, 0, 4, 0); } finally { await handle.close(); }
+      if (!magic.equals(Buffer.from([0x76, 0x2f, 0x31, 0x01]))) {
+        throw new Error('Invalid OpenEXR signature: ' + path.basename(framePath));
+      }
+    }
+
+    const frameBytes = await readdir(outputDirectory);
+    let totalBytes = 0;
+    for (const name of frameBytes.filter((item) => /^frame_\d{6}\.exr$/i.test(item))) {
+      try { totalBytes += (await stat(path.join(outputDirectory, name))).size; } catch { /* A frame may be removed during inspection. */ }
+    }
+
+    sendProgress({
+      stage: 'complete',
+      percent: 100,
+      completedFrames: manifest.completedFrames.length,
+      totalFrames: Number(manifest.totalFrames),
+      outputDirectory,
+      message: 'Cycles EXR sequence complete',
+    });
     return {
-      fileName: path.basename(outputPath),
-      size: outputInfo.size,
+      renderId,
+      fileName: path.basename(basePath),
+      sequenceDirectory: outputDirectory,
+      size: totalBytes,
       renderDevice: String(manifest.renderDevice ?? 'Blender Cycles'),
       blenderVersion: String(manifest.blenderVersion ?? 'Unknown'),
       colourPipeline: String(manifest.colourPipeline ?? 'Blender scene-linear'),
-      manifestPath: outputPath + '.kinetix.json',
+      manifestPath,
+      frameStart: frameStartValue,
+      frameEnd: frameEndValue,
+      totalFrames: Number(manifest.totalFrames),
+      renderedFrames: Number(manifest.renderedThisRun ?? 0),
+      skippedFrames: Number(manifest.skippedFrames ?? 0),
     };
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
+    sendProgress({ stage: 'error', message, outputDirectory });
     if (/timed out|killed|ETIMEDOUT/i.test(message)) {
-      throw new Error('Cycles render exceeded the two-hour safety limit. Reduce the scene complexity or render resolution.');
+      throw new Error('Cycles render exceeded the two-hour safety limit. Completed frames remain on disk; rerun with the same sequence name to resume.');
     }
     throw new Error('Blender Cycles render failed: ' + message.slice(-5000));
   } finally {
+    cyclesRenderProcesses.delete(renderId);
     try { await unlink(temporaryInput); } catch { /* Temporary GLB may already be gone. */ }
   }
 });
+
+ipcMain.handle('kinetix:cancel-cycles-render', async (_event, renderId: string) => {
+  if (typeof renderId !== 'string' || !renderId) return false;
+  const processHandle = cyclesRenderProcesses.get(renderId);
+  if (!processHandle) return false;
+  processHandle.kill();
+  cyclesRenderProcesses.delete(renderId);
+  return true;
+});
+
 
 ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) => {
   if (!request || typeof request !== 'object') throw new Error('Invalid render settings.');
