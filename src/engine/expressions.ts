@@ -763,7 +763,7 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
       randomSeed: seed >>> 0,
       context: ctx,
       safeFunctions: new WeakSet<Function>(),
-      legacyWiggleOffset: /(?:\\bvalue\\s*\\+\\s*wiggle\\s*\\(|\\bwiggle\\s*\\([^)]*\\)\\s*\\+\\s*value\\b)/.test(expr),
+      legacyWiggleOffset: /(?:\bvalue\s*\+\s*wiggle\s*\(|\bwiggle\s*\([^)]*\)\s*\+\s*value\b)/.test(expr),
     };
     const scope = createExpressionScope(ctx, state);
     const completion = evalStatement({ type: 'BlockStatement', body }, scope, state, true);
