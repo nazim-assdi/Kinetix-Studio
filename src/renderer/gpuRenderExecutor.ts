@@ -52,10 +52,28 @@ struct Params {
   intensity: f32,
 };
 
-@group(0) @binding(0) var linearSampler: sampler;
-@group(0) @binding(1) var sourceA: texture_2d<f32>;
-@group(0) @binding(2) var sourceB: texture_2d<f32>;
-@group(0) @binding(3) var<uniform> params: Params;
+@group(0) @binding(0) var sourceA: texture_2d<f32>;
+@group(0) @binding(1) var sourceB: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> params: Params;
+
+// Manual bilinear filtering works for rgba16float even on adapters that do not
+// expose the optional float16-filterable feature.
+fn sampleLinear(source: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+  let dimensions = vec2<i32>(textureDimensions(source, 0));
+  let coordinate = uv * vec2<f32>(dimensions) - vec2<f32>(0.5);
+  let base = vec2<i32>(floor(coordinate));
+  let fraction = fract(coordinate);
+  let maximum = dimensions - vec2<i32>(1);
+  let topLeft = textureLoad(source, clamp(base, vec2<i32>(0), maximum), 0);
+  let topRight = textureLoad(source, clamp(base + vec2<i32>(1, 0), vec2<i32>(0), maximum), 0);
+  let bottomLeft = textureLoad(source, clamp(base + vec2<i32>(0, 1), vec2<i32>(0), maximum), 0);
+  let bottomRight = textureLoad(source, clamp(base + vec2<i32>(1, 1), vec2<i32>(0), maximum), 0);
+  return mix(
+    mix(topLeft, topRight, fraction.x),
+    mix(bottomLeft, bottomRight, fraction.x),
+    fraction.y
+  );
+}
 
 struct VertexOutput {
   @builtin(position) position: vec4<f32>,
@@ -151,8 +169,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
     vec2<f32>(max(0.0001, params.scaleX), max(0.0001, params.scaleY)) +
     vec2<f32>(0.5 + params.offsetX, 0.5 + params.offsetY);
   let aUv = clamp(transformedUv, vec2<f32>(0.0), vec2<f32>(1.0));
-  var a = decodePremultipliedSrgb(textureSample(sourceA, linearSampler, aUv));
-  let b = decodePremultipliedSrgb(textureSample(sourceB, linearSampler, input.uv));
+  var a = decodePremultipliedSrgb(sampleLinear(sourceA, aUv));
+  let b = decodePremultipliedSrgb(sampleLinear(sourceB, input.uv));
 
   if (params.mode == 1u) {
     return composite(a, b);
@@ -192,8 +210,8 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
       }
       let fromInside = all(fromUv >= vec2<f32>(0.0)) && all(fromUv <= vec2<f32>(1.0));
       let toInside = all(toUv >= vec2<f32>(0.0)) && all(toUv <= vec2<f32>(1.0));
-      let fromColor = select(vec4<f32>(0.0), textureSample(sourceA, linearSampler, clamp(fromUv, vec2<f32>(0.0), vec2<f32>(1.0))), fromInside);
-      let toColor = select(vec4<f32>(0.0), textureSample(sourceB, linearSampler, clamp(toUv, vec2<f32>(0.0), vec2<f32>(1.0))), toInside);
+      let fromColor = select(vec4<f32>(0.0), sampleLinear(sourceA, clamp(fromUv, vec2<f32>(0.0), vec2<f32>(1.0))), fromInside);
+      let toColor = select(vec4<f32>(0.0), sampleLinear(sourceB, clamp(toUv, vec2<f32>(0.0), vec2<f32>(1.0))), toInside);
       return sourceOver(fromColor, toColor, 1.0);
     }
     if (params.transitionStyle == 5u) {
@@ -201,7 +219,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
       let zoom = startScale + (1.0 - startScale) * p;
       let zoomUv = (input.uv - vec2<f32>(0.5)) / zoom + vec2<f32>(0.5);
       let inside = all(zoomUv >= vec2<f32>(0.0)) && all(zoomUv <= vec2<f32>(1.0));
-      let incoming = textureSample(sourceB, linearSampler, clamp(zoomUv, vec2<f32>(0.0), vec2<f32>(1.0)));
+      let incoming = sampleLinear(sourceB, clamp(zoomUv, vec2<f32>(0.0), vec2<f32>(1.0)));
       return select(a, sourceOver(a, incoming, p), inside);
     }
     return sourceOver(a, b, p);
@@ -365,13 +383,7 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
       primitive: { topology: 'triangle-list', cullMode: 'none' },
     }));
   }
-  const sampler = device.createSampler({
-    magFilter: 'linear',
-    minFilter: 'linear',
-    addressModeU: 'clamp-to-edge',
-    addressModeV: 'clamp-to-edge',
-  });
-  const info = await adapter.requestAdapterInfo?.().catch(() => ({})) ?? {};
+   const info = await adapter.requestAdapterInfo?.().catch(() => ({})) ?? {};
 
   const ensureReady = () => {
     if (destroyed) throw new Error('The WebGPU executor has been destroyed.');
@@ -458,10 +470,9 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
             const bindGroup = device.createBindGroup({
               layout: pipeline.getBindGroupLayout(0),
               entries: [
-                { binding: 0, resource: sampler },
-                { binding: 1, resource: first.createView() },
-                { binding: 2, resource: second.createView() },
-                { binding: 3, resource: { buffer: uniformBuffer } },
+                { binding: 0, resource: first.createView() },
+                { binding: 1, resource: second.createView() },
+                { binding: 2, resource: { buffer: uniformBuffer } },
               ],
             });
             const encoder = device.createCommandEncoder();
