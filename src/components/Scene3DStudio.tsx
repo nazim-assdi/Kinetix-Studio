@@ -509,7 +509,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const particleVisualsRef = useRef<ParticleSystemVisual[]>([]);
   const volumeVisualsRef = useRef<VolumeSystemVisual[]>([]);
   const cinema4DAnimationsRef = useRef<Array<{ root: THREE.Group; mixer: THREE.AnimationMixer }>>([]);
-  const webGpuQaVisualRef = useRef<{ group: THREE.Group; raymarch: VolumeRaymarchVisual } | null>(null);
+  const webGpuQaVisualRef = useRef<Array<{ group: THREE.Group; raymarch: VolumeRaymarchVisual }>>([]);
+  const runtimeQaReportRef = useRef<Record<string, unknown>>({
+    schema: 'kinetix-runtime-qa', version: 1, createdAt: new Date().toISOString(),
+  });
   const simulationRunningRef = useRef(false);
   const fieldStackRef = useRef<FieldStack>(createDefaultFieldStack());
   const simulationMaskInfluenceRef = useRef(0.85);
@@ -577,42 +580,228 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (webGpuQaBusy) return;
     setWebGpuQaBusy(true);
     setError('');
-    setStatus('Running real WebGPU compute, pressure projection and readback verification…');
+    setStatus('Testing hardware WebGPU, sparse CPU Pyro, MAC/APIC and live viewport rendering…');
+    const startedAt = performance.now();
+    let gpuReport: Awaited<ReturnType<typeof runVolumeGpuHardwareSelfTest>> | null = null;
+    let gpuError = '';
     try {
-      const report = await runVolumeGpuHardwareSelfTest();
+      try {
+        gpuReport = await runVolumeGpuHardwareSelfTest();
+      } catch (cause) {
+        gpuError = cause instanceof Error ? cause.message : String(cause);
+      }
       const scene = sceneRef.current;
       if (!scene) throw new Error('The 3D viewport is not active; open Scene 3D Studio and retry.');
-      if (webGpuQaVisualRef.current) {
-        scene.remove(webGpuQaVisualRef.current.group);
-        disposeVolumeRaymarchVisual(webGpuQaVisualRef.current.raymarch);
-        webGpuQaVisualRef.current = null;
+      for (const preview of webGpuQaVisualRef.current) {
+        scene.remove(preview.group);
+        disposeVolumeRaymarchVisual(preview.raymarch);
       }
-      const raymarch = createVolumeRaymarchVisual(report.volume, 2.4);
-      raymarch.data.set(report.rgba);
-      raymarch.texture.needsUpdate = true;
-      setVolumeRaymarchShading(raymarch, pyroShadingRef.current);
-      const group = new THREE.Group();
-      markObject(group, 'group', 'WebGPU Visual QA Preview');
-      group.userData.kinetixDiagnostic = 'Actual WebGPU compute → readback → 3D volume raymarch display';
-      group.add(raymarch.mesh);
-      group.position.set(0, 0.6, 0);
-      scene.add(group);
-      webGpuQaVisualRef.current = { group, raymarch };
+      webGpuQaVisualRef.current = [];
+
+      const previews: Array<{ group: THREE.Group; raymarch: VolumeRaymarchVisual }> = [];
+      const addPreview = (name: string, diagnostic: string, raymarch: VolumeRaymarchVisual, x: number) => {
+        setVolumeRaymarchShading(raymarch, pyroShadingRef.current);
+        const group = new THREE.Group();
+        markObject(group, 'group', name);
+        group.userData.kinetixDiagnostic = diagnostic;
+        group.add(raymarch.mesh);
+        group.position.set(x, 0.55, 0);
+        group.scale.setScalar(0.58);
+        scene.add(group);
+        previews.push({ group, raymarch });
+      };
+
+      if (gpuReport) {
+        const raymarch = createVolumeRaymarchVisual(gpuReport.volume, 2.4);
+        raymarch.data.set(gpuReport.rgba);
+        raymarch.texture.needsUpdate = true;
+        addPreview('QA · WebGPU Compute', 'Actual WebGPU dispatch → CPU readback → WebGL volume viewport', raymarch, -1.9);
+      }
+
+      // Run the exact sparse CPU solver and upload its brick atlas to the live raymarch shader.
+      const sparseSeed = gpuReport?.volume ?? createPyroVolumeGrid([16, 24, 16], 2.4);
+      const sparse = SparsePyroVolumeGrid.fromDense(sparseSeed, { brickSize: 8, activationThreshold: 1e-5 });
+      const sparseStarted = performance.now();
+      for (let frame = 0; frame < 3; frame++) {
+        stepSparsePyroVolumeSimulation(sparse, 1 / 60, {
+          ...pyroOptionsRef.current,
+          pressureIterations: 6,
+          maskInfluence: simulationMaskInfluenceRef.current,
+        });
+      }
+      const sparseElapsedMs = Math.max(0, performance.now() - sparseStarted);
+      const sparseStats = sparse.getStats();
+      if (sparseStats.brickCount < 1 || sparseStats.activeVoxels < 1) {
+        throw new Error('Sparse CPU Pyro QA did not activate any voxels or allocate a brick.');
+      }
+      const sparseVisual = createSparseVolumeRaymarchVisual(sparse, 2.4);
+      addPreview('QA · Sparse CPU Pyro', 'Three live sparse-brick CPU solver steps rendered through the sparse atlas/page table', sparseVisual, 0);
+
+      // Run the actual CPU staggered MAC/APIC solver and render its deposited scalar channels.
+      const apicGrid = createPyroVolumeGrid([16, 24, 16], 2.4);
+      const apicState = createFlipParticleState(apicGrid, 512, flipRatioRef.current);
+      const apicStarted = performance.now();
+      for (let frame = 0; frame < 3; frame++) {
+        stepMacApicParticleSimulation(apicState, apicGrid, 1 / 60, {
+          ...pyroOptionsRef.current,
+          pressureIterations: 8,
+          maskInfluence: simulationMaskInfluenceRef.current,
+        });
+      }
+      const apicElapsedMs = Math.max(0, performance.now() - apicStarted);
+      const apicFinite = Array.from(apicState.positions).every(Number.isFinite) &&
+        Array.from(apicState.velocities).every(Number.isFinite) &&
+        Array.from(apicState.affine ?? []).every(Number.isFinite) &&
+        Array.from(apicState.macVelocityX ?? []).every(Number.isFinite) &&
+        Array.from(apicState.macVelocityY ?? []).every(Number.isFinite) &&
+        Array.from(apicState.macVelocityZ ?? []).every(Number.isFinite) &&
+        Array.from(apicGrid.density).every(Number.isFinite) &&
+        apicGrid.density.some((value) => value > 0);
+      if (!apicFinite) throw new Error('MAC/APIC CPU QA returned an invalid or empty simulation state.');
+      const apicVisual = createVolumeRaymarchVisual(apicGrid, 2.4);
+      addPreview('QA · MAC/APIC FLIP', 'Three CPU staggered-face MAC/APIC particle transfer, pressure projection and raymarch preview', apicVisual, 1.9);
+
+      webGpuQaVisualRef.current = previews;
       refreshScene();
+      const reportObject = {
+        schema: 'kinetix-runtime-qa', version: 1,
+        generatedAt: new Date().toISOString(),
+        target: {
+          userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+          platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
+          hardwareConcurrency: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency ?? null : null,
+          devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : null,
+          viewport: rendererRef.current ? {
+            width: rendererRef.current.domElement.width,
+            height: rendererRef.current.domElement.height,
+          } : null,
+        },
+        graphics: gpuReport ? {
+          status: 'passed', adapter: gpuReport.adapter, architecture: gpuReport.architecture,
+          grid: gpuReport.grid, activeVoxels: gpuReport.activeVoxels,
+          outputBytes: gpuReport.outputBytes, elapsedMs: gpuReport.elapsedMs,
+        } : { status: 'failed-or-unavailable', error: gpuError },
+        sparseCpuPyro: {
+          status: 'passed', frames: 3, elapsedMs: sparseElapsedMs,
+          brickSize: sparse.brickSize, brickCount: sparseStats.brickCount,
+          activeVoxels: sparseStats.activeVoxels, allocatedBytes: sparseStats.allocatedBytes,
+          denseEquivalentBytes: sparseStats.denseBytes, occupancy: sparseStats.occupancy,
+          raymarch: '3D texture atlas + page table',
+        },
+        macApicCpu: {
+          status: 'passed', frames: 3, elapsedMs: apicElapsedMs,
+          particleCount: apicState.count, faceVelocityBytes:
+            (apicState.macVelocityX?.byteLength ?? 0) +
+            (apicState.macVelocityY?.byteLength ?? 0) +
+            (apicState.macVelocityZ?.byteLength ?? 0),
+          affineTransfer: Boolean(apicState.affine?.length),
+          pressureIterations: 8, finiteState: apicFinite,
+        },
+        viewport: { status: 'preview-created', previews: previews.map((item) => item.group.name), screenshot: 'Export with the QA Report button after visually inspecting these previews.' },
+        elapsedMs: Math.max(0, performance.now() - startedAt),
+      };
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: reportObject.generatedAt,
+        target: reportObject.target,
+        volumeQa: reportObject,
+      };
+      setError(gpuReport ? '' : 'WebGPU hardware test did not pass: ' + gpuError + ' Sparse CPU and MAC/APIC previews were still generated.');
       setStatus(
-        'WebGPU compute passed · ' + report.adapter +
-        ' · ' + report.grid.join('×') + ' voxels · ' +
-        report.activeVoxels + ' active cells · ' +
-        report.outputBytes.toLocaleString() + ' readback bytes · ' +
-        report.elapsedMs.toFixed(1) + ' ms. Preview is displayed in the viewport for visual inspection.'
+        (gpuReport ? 'WebGPU hardware passed · ' + gpuReport.adapter : 'WebGPU unavailable · CPU paths tested') +
+        ' · Sparse CPU passed (' + sparseStats.brickCount + ' bricks, ' + sparseStats.activeVoxels + ' voxels)' +
+        ' · MAC/APIC passed (' + apicState.count.toLocaleString() + ' particles)' +
+        ' · three previews are shown side-by-side. Inspect the viewport, then export the QA Report.'
       );
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'WebGPU visual QA failed.';
+      const message = cause instanceof Error ? cause.message : 'Hardware/render QA failed.';
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: new Date().toISOString(),
+        volumeQa: { status: 'failed', error: message },
+      };
       setError(message);
-      setStatus('WebGPU visual QA failed');
+      setStatus('Hardware / render QA failed');
     } finally {
       setWebGpuQaBusy(false);
     }
+  };
+
+  const runCinema4DRuntimeQa = async () => {
+    const runner = window.kinetixDesktop?.testCinema4DRuntime;
+    if (!runner) {
+      setError('Cinema 4D runtime QA is available in the Kinetix desktop build.');
+      return;
+    }
+    if (cinema4DQaBusy) return;
+    setCinema4DQaBusy(true);
+    setError('');
+    setStatus('Launching installed Cinema 4D c4dpy: evaluating a cube, generating UVW and running native material BakeTexture…');
+    try {
+      const report = await runner();
+      if (!report) {
+        setStatus('Cinema 4D runtime QA cancelled');
+        return;
+      }
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: new Date().toISOString(),
+        cinema4dRuntime: {
+          status: 'passed', hostVersion: report.hostVersion,
+          pluginCount: report.pluginCount, pluginNames: report.pluginNames,
+          testPolygonCount: report.testPolygonCount,
+          materialBake: report.materialBake,
+          warnings: report.warnings,
+        },
+      };
+      setStatus(
+        'Cinema 4D QA passed · host ' + report.hostVersion +
+        ' · ' + report.pluginCount + ' plug-ins discovered · ' +
+        report.testPolygonCount + ' test polygons · native material bake ' +
+        report.materialBake.resolution + '×' + report.materialBake.resolution +
+        ' (' + report.materialBake.bytes.toLocaleString() + ' bytes)'
+      );
+      setError(report.warnings.length ? report.warnings.slice(0, 3).join(' · ') : '');
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Cinema 4D runtime/material bake QA failed.';
+      runtimeQaReportRef.current = {
+        ...runtimeQaReportRef.current,
+        generatedAt: new Date().toISOString(),
+        cinema4dRuntime: { status: 'failed', error: message },
+      };
+      setError(message);
+      setStatus('Cinema 4D runtime / material bake QA failed');
+    } finally {
+      setCinema4DQaBusy(false);
+    }
+  };
+
+  const exportRuntimeQaReport = () => {
+    const canvas = rendererRef.current?.domElement;
+    const baseReport = {
+      ...runtimeQaReportRef.current,
+      exportedAt: new Date().toISOString(),
+      target: {
+        ...((runtimeQaReportRef.current.target as Record<string, unknown> | undefined) ?? {}),
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',
+        platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
+        hardwareConcurrency: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency ?? null : null,
+        devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : null,
+        webgl: rendererRef.current ? {
+          renderer: rendererRef.current.capabilities.isWebGL2 ? 'WebGL2' : 'WebGL',
+          maxTextureSize: rendererRef.current.capabilities.maxTextureSize,
+          max3DTextureSize: rendererRef.current.capabilities.max3DTextureSize,
+        } : null,
+      },
+      note: 'The screenshot is a visual inspection aid. Hardware/runtime pass statuses only appear after their corresponding local test buttons have completed.',
+    };
+    downloadBlob(new Blob([JSON.stringify(baseReport, null, 2)], { type: 'application/json;charset=utf-8' }), 'Kinetix-Runtime-QA-Report.json');
+    if (canvas) {
+      canvas.toBlob((blob) => {
+        if (blob) downloadBlob(blob, 'Kinetix-Runtime-QA-Viewport.png');
+      }, 'image/png');
+    }
+    setStatus('Exported Kinetix Runtime QA JSON and current 3D viewport screenshot');
   };
 
   const runCinema4DRuntimeQa = async () => {
@@ -1056,11 +1245,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       volumeVisualsRef.current = [];
       cinema4DAnimationsRef.current.forEach(({ root, mixer }) => { mixer.stopAllAction(); mixer.uncacheRoot(root); });
       cinema4DAnimationsRef.current = [];
-      if (webGpuQaVisualRef.current) {
-        sceneRef.current?.remove(webGpuQaVisualRef.current.group);
-        disposeVolumeRaymarchVisual(webGpuQaVisualRef.current.raymarch);
-        webGpuQaVisualRef.current = null;
+      for (const preview of webGpuQaVisualRef.current) {
+        sceneRef.current?.remove(preview.group);
+        disposeVolumeRaymarchVisual(preview.raymarch);
       }
+      webGpuQaVisualRef.current = [];
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
       selectionHelperRef.current?.dispose();
@@ -2782,7 +2971,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               <option value="attribute">Vertex / Particle / Volume Attribute</option>
             </select>
             <button type="button" onClick={() => void importCinema4DScene()} disabled={cinema4DImportBusy} className="rounded border border-[#806A3F] bg-[#342B19] px-2.5 py-1.5 text-[10px] text-[#F3DEAE] hover:bg-[#483A21] disabled:opacity-50">{cinema4DImportBusy ? 'Opening .c4d…' : 'Open .c4d Scene'}</button>
-            <button type="button" onClick={() => void runCinema4DRuntimeQa()} disabled={cinema4DQaBusy} className="rounded border border-[#805A44] bg-[#33251E] px-2.5 py-1.5 text-[10px] text-[#F4D8C3] hover:bg-[#493226] disabled:opacity-50">{cinema4DQaBusy ? 'Testing C4D…' : 'Test C4D Runtime'}</button>
+            <button type="button" onClick={() => void runCinema4DRuntimeQa()} disabled={cinema4DQaBusy} className="rounded border border-[#805A44] bg-[#33251E] px-2.5 py-1.5 text-[10px] text-[#F4D8C3] hover:bg-[#493226] disabled:opacity-50">{cinema4DQaBusy ? 'Testing C4D…' : 'Test C4D + Bake'}</button>
             <button type="button" onClick={applyFieldStackNow} className="rounded border border-[#547EA8] bg-[#1D4165] px-2.5 py-1.5 text-[10px] font-semibold text-[#E4F1FF] hover:bg-[#295781]">Apply Stack</button>
             <button type="button" onClick={() => fieldStackInputRef.current?.click()} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Import Preset</button>
             <button type="button" onClick={exportFieldStackPreset} className="rounded border border-[#40536D] bg-[#172437] px-2.5 py-1.5 text-[10px] text-[#DCE8F7] hover:bg-[#233B59]">Export Preset</button>
@@ -2822,6 +3011,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
 
             <button type="button" onClick={createVolumeSystem} className="rounded border border-[#6B648C] bg-[#29243E] px-2.5 py-1.5 text-[10px] text-[#E6E0FF] hover:bg-[#373052]">Add Volume Grid</button>
             <button type="button" onClick={() => void runWebGpuHardwareQa()} disabled={webGpuQaBusy} className="rounded border border-[#397080] bg-[#142B34] px-2.5 py-1.5 text-[10px] text-[#C9EDF3] hover:bg-[#1B3F4B] disabled:opacity-50">{webGpuQaBusy ? 'Testing GPU…' : 'GPU Visual QA'}</button>
+            <button type="button" onClick={exportRuntimeQaReport} className="rounded border border-[#49745D] bg-[#172F25] px-2.5 py-1.5 text-[10px] text-[#D9F4E5] hover:bg-[#214534]">Export QA Report + PNG</button>
             <button type="button" onClick={toggleSimulation} className={'rounded border px-2.5 py-1.5 text-[10px] font-semibold ' + (simulationRunning ? 'border-[#9B6755] bg-[#3B2922] text-[#FFE1D0]' : 'border-[#557A65] bg-[#1A3327] text-[#D6F0E0]')}>
               {simulationRunning ? 'Pause Simulation' : 'Run Simulation'}
             </button>
