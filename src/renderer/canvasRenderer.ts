@@ -720,7 +720,7 @@ export function createExpressionRuntimeHost(
     const ry = Math.max(0, Math.min(64, Number(radius[1] ?? radius[0] ?? 0.5)));
     if (![px, py, rx, ry].every(Number.isFinite)) return [0, 0, 0, 0];
     const effects = postEffect
-      ? evaluateEffectStackAtTime(clip.effects ?? [], getClipLocalTime(clip, time))
+      ? evaluateEffectStackAtTime(clip.effects ?? [], getClipTimelineTime(clip, time))
       : [];
     const blurPadding = postEffect ? Math.max(0, ...effects.filter((fx) => fx.enabled).map((fx) => {
       if (fx.type === 'blur') return Number(fx.params.radius ?? 0);
@@ -758,8 +758,8 @@ export function createExpressionRuntimeHost(
       context.drawImage(element, sourceX, sourceY, sourceW, sourceH, 0, 0, canvas.width, canvas.height);
       if (postEffect) applyExpressionSampleColorGrade(context, clip);
 
-      const sampleLeft = Math.max(0, Math.floor(px - rx - sourceX));
-      const sampleTop = Math.max(0, Math.floor(py - ry - sourceY));
+      const sampleLeft = Math.max(0, Math.min(canvas.width - 1, Math.floor(px - rx - sourceX)));
+      const sampleTop = Math.max(0, Math.min(canvas.height - 1, Math.floor(py - ry - sourceY)));
       const sampleRight = Math.min(canvas.width, Math.max(sampleLeft + 1, Math.ceil(px + rx - sourceX)));
       const sampleBottom = Math.min(canvas.height, Math.max(sampleTop + 1, Math.ceil(py + ry - sourceY)));
       const pixels = context.getImageData(sampleLeft, sampleTop, sampleRight - sampleLeft, sampleBottom - sampleTop).data;
@@ -863,7 +863,7 @@ export function createExpressionRuntimeHost(
       const clip = clipById(clipId);
       const effect = clip?.effects.find((candidate) => candidate.id === effectId);
       if (!clip || !effect || typeof effect.params[parameter] !== 'number') return undefined;
-      const value = evaluateEffectParamValue(effect, parameter, getClipLocalTime(clip, time));
+      const value = evaluateEffectParamValue(effect, parameter, getClipTimelineTime(clip, time));
       return Number.isFinite(value) ? value : undefined;
     },
   };
