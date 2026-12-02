@@ -109,7 +109,7 @@ fn blendRgb(backdrop: vec3<f32>, source: vec3<f32>) -> vec3<f32> {
       backdrop > vec3<f32>(0.5)
     );
   }
-  if (params.blendMode == 4u) { return min(vec3<f32>(1.0), backdrop + source); }
+  if (params.blendMode == 4u) { return backdrop + source; }
   return source;
 }
 
@@ -205,7 +205,7 @@ fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
 
   if (params.mode == 4u) {
     let maskValue = clamp(b.r, 0.0, 1.0);
-    return a * vec4<f32>(1.0, 1.0, 1.0, maskValue);
+    return vec4<f32>(a.rgb * maskValue, a.a * maskValue);
   }
 
   if (params.mode == 5u) {
