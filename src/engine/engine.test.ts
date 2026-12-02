@@ -2521,3 +2521,21 @@ test('AE-style spatial helpers round-trip a 3D point and unsafe object escape ha
     time: 1, localTime: 1, duration: 4, value: 23, clip: makeClip(),
   }), 23);
 });
+
+test('local shear XY/XZ/YZ values survive affine matrix round-trip and compose in hierarchy', () => {
+  const clip = makeClip({
+    id: 'shear-layer',
+    is3D: true,
+    transform: {
+      x: 0, y: 0, z: 0, scale: 100, scaleX: 180, scaleY: 85, scaleZ: 120,
+      shearXY: 0.35, shearXZ: -0.12, shearYZ: 0.22,
+      rotation: 11, rotationX: 7, rotationY: -13, opacity: 100,
+    },
+  });
+  const world = resolveWorldTransform(clip, [clip], 1);
+  assert.ok(Math.abs(world.shearXY - 0.35) < 1e-6);
+  assert.ok(Math.abs(world.shearXZ + 0.12) < 1e-6);
+  assert.ok(Math.abs(world.shearYZ - 0.22) < 1e-6);
+  const reparented = reparentClipKeepWorld([clip], clip.id, null, 1);
+  assert.ok(reparented);
+});

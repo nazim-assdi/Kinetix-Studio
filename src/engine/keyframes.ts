@@ -309,6 +309,9 @@ export function evaluateClipTransform(
     scaleZ: (clip.transform.scaleZ !== undefined || clip.keyframes.scaleZ?.length || exp.scaleZ)
       ? evalProp('scaleZ', clip.transform.scaleZ ?? clip.transform.scale, 6.43)
       : evalProp('scale', clip.transform.scale, 6.4),
+    shearXY: evalProp('shearXY', clip.transform.shearXY ?? 0, 6.51),
+    shearXZ: evalProp('shearXZ', clip.transform.shearXZ ?? 0, 6.52),
+    shearYZ: evalProp('shearYZ', clip.transform.shearYZ ?? 0, 6.53),
     rotation: evalProp('rotation', clip.transform.rotation, 7.8),
     rotationX: evalProp('rotationX', clip.transform.rotationX ?? 0, 8.5),
     rotationY: evalProp('rotationY', clip.transform.rotationY ?? 0, 9.9),
@@ -352,6 +355,7 @@ export function getAnimatableBaseValue(clip: TimelineClip, prop: AnimatablePrope
   if (prop === 'scaleX') return clip.transform.scaleX ?? clip.transform.scale;
   if (prop === 'scaleY') return clip.transform.scaleY ?? clip.transform.scale;
   if (prop === 'scaleZ') return clip.transform.scaleZ ?? clip.transform.scale;
+  if (prop === 'shearXY' || prop === 'shearXZ' || prop === 'shearYZ') return clip.transform[prop] ?? 0;
   const maskField = MASK_ANIMATABLE_FIELDS[prop];
   if (maskField) {
     const value = clip.mask?.[maskField];

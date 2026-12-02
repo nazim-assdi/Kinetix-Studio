@@ -46,20 +46,21 @@ export function matrix4FromTransform(tf: TransformState): Matrix4 {
   const scaleX = (tf.scaleX ?? tf.scale) / 100;
   const scaleY = (tf.scaleY ?? tf.scale) / 100;
   const scaleZ = (tf.scaleZ ?? tf.scale) / 100;
+  const shearXY = tf.shearXY ?? 0;
+  const shearXZ = tf.shearXZ ?? 0;
+  const shearYZ = tf.shearYZ ?? 0;
+  // Build R * H * S so each shear value remains in the local layer basis.
+  const r0 = [cz * cy, sz * cy, -sy];
+  const r1 = [cz * sy * sx - sz * cx, sz * sy * sx + cz * cx, cy * sx];
+  const r2 = [cz * sy * cx + sz * sx, sz * sy * cx - cz * sx, cy * cx];
+  const c0 = r0.map((value) => value * scaleX);
+  const c1 = r0.map((value, index) => (value * shearXY + r1[index]) * scaleY);
+  const c2 = r0.map((value, index) => (value * shearXZ + r1[index] * shearYZ + r2[index]) * scaleZ);
 
   return [
-    cz * cy * scaleX,
-    sz * cy * scaleX,
-    -sy * scaleX,
-    0,
-    (cz * sy * sx - sz * cx) * scaleY,
-    (sz * sy * sx + cz * cx) * scaleY,
-    cy * sx * scaleY,
-    0,
-    (cz * sy * cx + sz * sx) * scaleZ,
-    (sz * sy * cx - cz * sx) * scaleZ,
-    cy * cx * scaleZ,
-    0,
+    c0[0], c0[1], c0[2], 0,
+    c1[0], c1[1], c1[2], 0,
+    c2[0], c2[1], c2[2], 0,
     tf.x,
     tf.y,
     tf.z ?? 0,

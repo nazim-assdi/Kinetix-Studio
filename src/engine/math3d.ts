@@ -158,6 +158,7 @@ export function worldTransformToState(world: WorldTransform3D): TransformState {
   return {
     x: world.x, y: world.y, z: world.z, anchorX: world.anchorX ?? 0, anchorY: world.anchorY ?? 0,
     scale: world.scale, scaleX: world.scaleX, scaleY: world.scaleY, scaleZ: world.scaleZ,
+    shearXY: world.shearXY, shearXZ: world.shearXZ, shearYZ: world.shearYZ,
     rotation: world.rotation, rotationX: world.rotationX, rotationY: world.rotationY, opacity: world.opacity,
   };
 }

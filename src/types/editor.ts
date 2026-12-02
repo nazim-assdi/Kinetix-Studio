@@ -35,6 +35,9 @@ export type AnimatableProperty =
   | 'scaleX'
   | 'scaleY'
   | 'scaleZ'
+  | 'shearXY'
+  | 'shearXZ'
+  | 'shearYZ'
   | 'rotation'
   | 'rotationX'
   | 'rotationY'
@@ -203,6 +206,10 @@ export interface TransformState {
   scaleX?: number;
   scaleY?: number;
   scaleZ?: number;
+  /** Normalized affine shear coefficients (dimensionless). */
+  shearXY?: number;
+  shearXZ?: number;
+  shearYZ?: number;
   /** Z-axis rotation in degrees */
   rotation: number;
   /** 3D X-axis pitch rotation in degrees */
