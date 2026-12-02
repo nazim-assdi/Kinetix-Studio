@@ -467,7 +467,7 @@ OfxStatus renderWithOpenGLEnabled(
   OFX::Host::ImageEffect::Texture* outputTexture = outputClip->loadTexture(time, format, nullptr);
   if (!outputTexture) return kOfxStatGLRenderFailed;
   const int textureIndex = outputTexture->getIntProperty(kOfxImageEffectPropOpenGLTextureIndex);
-  const int textureTarget = outputTexture->getProps().getIntProperty(kOfxImageEffectPropOpenGLTextureTarget);
+  const int textureTarget = outputTexture->getIntProperty(kOfxImageEffectPropOpenGLTextureTarget);
   const OFX::Host::Property::PropSpec renderProperties[] = {
     { kOfxPropTime, OFX::Host::Property::eDouble, 1, true, "0" },
     { kOfxImageEffectPropFieldToRender, OFX::Host::Property::eString, 1, true, kOfxImageFieldNone },
