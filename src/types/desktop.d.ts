@@ -41,7 +41,18 @@ declare global {
               max: number;
               step: number;
             }>;
-            trustedByUser: boolean;
+            parametersByContext?: Record<string, Array<{
+          id: string;
+          label: string;
+          type: string;
+          defaultValue: number;
+          defaultValues?: number[];
+          dimension?: number;
+          min: number;
+          max: number;
+          step: number;
+        }>>;
+        trustedByUser: boolean;
           }>;
           warning: string;
           diagnostics?: string;
