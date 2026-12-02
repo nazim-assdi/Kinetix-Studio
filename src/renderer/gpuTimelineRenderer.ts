@@ -106,20 +106,6 @@ function addRasterSource(
   return linearId;
 }
 
-function createSolidBackground(
-  width: number,
-  height: number,
-  color: string
-): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Could not create the GPU composition background surface.');
-  context.fillStyle = color || '#090A0D';
-  context.fillRect(0, 0, width, height);
-  return canvas;
-}
 
 function renderIsolatedClip(
   clip: TimelineClip,
@@ -154,6 +140,7 @@ function renderIsolatedClip(
     renderOnlyClipIds: [clip.id],
     ignoreTransitions: true,
     ignoreClipBlendModes: true,
+    showSequenceBoundary: false,
   });
   return canvas;
 }
