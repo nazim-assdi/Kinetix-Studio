@@ -443,7 +443,7 @@ def render_with_device_fallback(scene, device):
     attempted = []
     backend_order = ("OPTIX", "CUDA", "HIP", "ONEAPI", "METAL")
 
-    if preferences is not None:
+    if preferences is not None and device != "CPU":
         candidates = ([device] if device in backend_order else []) + [
             backend for backend in backend_order if backend != device
         ]
