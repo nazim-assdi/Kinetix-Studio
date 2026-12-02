@@ -534,7 +534,7 @@ std::string renderPluginFrame(const std::string& requestLine) {
   std::ostringstream result;
   result << "{\"rendered\":true,\"identifier\":\"" << jsonEscape(pluginIdentifier)
          << "\",\"width\":" << width << ",\"height\":" << height
-         << "\",\"format\":\"" << pixelFormat << "\",\"context\":\"" << contextName
+         << ",\"format\":\"" << pixelFormat << "\",\"context\":\"" << contextName
          << "\",\"timeSeconds\":" << timeSeconds << "}";
   return result.str();
 }
