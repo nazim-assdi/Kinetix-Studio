@@ -539,15 +539,11 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
   const outputPath = path.join(tempRoot, 'kinetix-ofx-output-' + randomUUID() + '.rgba');
   temporaryPaths.push(outputPath);
 
-  const child = spawn(helperPath, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-  let stderr = '';
-  child.stderr?.on('data', (chunk: Buffer | string) => {
-    stderr = (stderr + String(chunk)).slice(-8_000);
-  });
+  const releaseRenderLock = await acquirePersistentOfxRenderLock();
   try {
-    await sendOfxHelperRequest(child, { id: 'render-handshake', method: 'host.handshake' });
+    const child = await getPersistentOfxRenderHelper(helperPath);
     await sendOfxHelperRequest(child, {
-      id: 'render-frame',
+      id: randomUUID(),
       method: 'plugin.render',
       directories: lastChosenOfxDirectories,
       identifier: args.identifier,
@@ -560,16 +556,15 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
       fps: args.fps,
       timeSeconds: args.timeSeconds,
       pixelAspect: args.pixelAspect ?? 1,
-    });
+    }, 60_000);
     const rendered = await readFile(outputPath);
     if (rendered.byteLength !== expectedBytes) {
-      throw new Error('The native OFX helper returned an output frame with an unexpected byte length. ' + stderr);
+      throw new Error('The persistent native OFX helper returned an output frame with an unexpected byte length. ' + persistentOfxRenderStderr);
     }
     const rgba = Uint8Array.from(rendered).buffer;
     return { width, height, format: 'RGBA8' as const, context, rgba };
   } finally {
-    try { await sendOfxHelperRequest(child, { id: 'render-shutdown', method: 'host.shutdown' }); } catch { /* Process may have failed during render. */ }
-    child.kill();
+    releaseRenderLock();
     await Promise.all(temporaryPaths.map((temporaryPath) => unlink(temporaryPath).catch(() => undefined)));
   }
 });
