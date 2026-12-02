@@ -338,9 +338,13 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         );
       }).catch((error) => {
         if (token !== gpuRenderTokenRef.current) return;
-        onGpuPreviewStatus(
-          'GPU timeline fallback · ' + (error instanceof Error ? error.message : String(error))
-        );
+        const message = error instanceof Error ? error.message : String(error);
+        if (/device.*(lost|unavailable|destroyed)|GPU device/i.test(message)) {
+          executor.destroy();
+          if (gpuExecutorRef.current === executor) gpuExecutorRef.current = null;
+          gpuInitializationStateRef.current = 'unavailable';
+        }
+        onGpuPreviewStatus('GPU timeline fallback · ' + message);
         renderCanvas2D();
       });
       return;
