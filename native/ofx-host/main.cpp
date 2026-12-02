@@ -262,7 +262,7 @@ void readRenderInputs(const std::string& requestLine, std::size_t expectedBytes,
     MyHost::TimedInputFrame frame;
     frame.timeSeconds = renderTimeSeconds;
     frame.rgbaTopDown = readRgbaInput(legacyPath, expectedBytes);
-    gRenderFrameContext.clipInputs["Source"].push_back(std::move(frame));
+    MyHost::gRenderFrameContext.clipInputs["Source"].push_back(std::move(frame));
   }
 
   const auto inputObjects = splitJsonObjects(extractJsonContainer(requestLine, "inputs", '[', ']'));
@@ -270,14 +270,14 @@ void readRenderInputs(const std::string& requestLine, std::size_t expectedBytes,
   for (const auto& inputObject : inputObjects) {
     const auto clipName = readStringField(inputObject, "name");
     if (clipName.empty() || clipName.size() > 128) throw std::runtime_error("An OFX connected input has an invalid clip name.");
-    if (gRenderFrameContext.clipInputs.count(clipName)) {
+    if (MyHost::gRenderFrameContext.clipInputs.count(clipName)) {
       throw std::runtime_error("The OFX render request contains a duplicate connected clip: " + clipName);
     }
     const auto frameObjects = splitJsonObjects(extractJsonContainer(inputObject, "frames", '[', ']'));
     if (frameObjects.empty() || frameObjects.size() > 128) {
       throw std::runtime_error("Each OFX connected input must include between 1 and 128 temporal frames.");
     }
-    auto& frames = gRenderFrameContext.clipInputs[clipName];
+    auto& frames = MyHost::gRenderFrameContext.clipInputs[clipName];
     for (const auto& frameObject : frameObjects) {
       const double time = readNumberField(frameObject, "timeSeconds", std::numeric_limits<double>::quiet_NaN());
       if (!std::isfinite(time) || time < -86400.0 || time > 86400.0) {
@@ -297,7 +297,7 @@ void readRenderInputs(const std::string& requestLine, std::size_t expectedBytes,
       }
     }
   }
-  if (gRenderFrameContext.clipInputs.size() > 16) throw std::runtime_error("The OFX render request exceeds the 16 connected-input limit.");
+  if (MyHost::gRenderFrameContext.clipInputs.size() > 16) throw std::runtime_error("The OFX render request exceeds the 16 connected-input limit.");
 }
 
 void readRenderParameters(const std::string& requestLine) {
@@ -308,18 +308,18 @@ void readRenderParameters(const std::string& requestLine) {
     const std::string raw = (*it)[2].str();
     if (name.empty() || name.size() > 128) continue;
     if (raw == "true" || raw == "false") {
-      gRenderFrameContext.booleanParameters[name] = raw == "true";
+      MyHost::gRenderFrameContext.booleanParameters[name] = raw == "true";
     } else {
       try {
         const double value = std::stod(raw);
-        if (std::isfinite(value)) gRenderFrameContext.numericParameters[name] = value;
+        if (std::isfinite(value)) MyHost::gRenderFrameContext.numericParameters[name] = value;
       } catch (...) {}
     }
   }
 }
 
 std::string renderPluginFrame(const std::string& requestLine) {
-  gRenderFrameContext = MyHost::RenderFrameContext{};
+  MyHost::gRenderFrameContext = MyHost::RenderFrameContext{};
   const std::string pluginIdentifier = readStringField(requestLine, "identifier");
   const std::string outputPath = readStringField(requestLine, "outputPath");
   const std::string requestedContext = readStringField(requestLine, "context");
@@ -346,26 +346,26 @@ std::string renderPluginFrame(const std::string& requestLine) {
   }
 
   const std::size_t expectedBytes = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4;
-  gRenderFrameContext.width = width;
-  gRenderFrameContext.height = height;
-  gRenderFrameContext.fps = fps;
-  gRenderFrameContext.pixelAspect = pixelAspect;
-  gRenderFrameContext.renderTimeSeconds = timeSeconds;
-  gRenderFrameContext.context = contextName;
+  MyHost::gRenderFrameContext.width = width;
+  MyHost::gRenderFrameContext.height = height;
+  MyHost::gRenderFrameContext.fps = fps;
+  MyHost::gRenderFrameContext.pixelAspect = pixelAspect;
+  MyHost::gRenderFrameContext.renderTimeSeconds = timeSeconds;
+  MyHost::gRenderFrameContext.context = contextName;
   readRenderInputs(requestLine, expectedBytes, timeSeconds);
   readRenderParameters(requestLine);
 
-  if (contextName == "filter" && !gRenderFrameContext.hasConnectedInput(kOfxImageEffectSimpleSourceClipName)) {
+  if (contextName == "filter" && !MyHost::gRenderFrameContext.hasConnectedInput(kOfxImageEffectSimpleSourceClipName)) {
     throw std::runtime_error("Filter-context rendering requires a connected Source input frame.");
   }
   if (contextName == "transition") {
-    if (!gRenderFrameContext.hasConnectedInput(kOfxImageEffectTransitionSourceFromClipName) ||
-        !gRenderFrameContext.hasConnectedInput(kOfxImageEffectTransitionSourceToClipName)) {
+    if (!MyHost::gRenderFrameContext.hasConnectedInput(kOfxImageEffectTransitionSourceFromClipName) ||
+        !MyHost::gRenderFrameContext.hasConnectedInput(kOfxImageEffectTransitionSourceToClipName)) {
       throw std::runtime_error("Transition-context rendering requires connected SourceFrom and SourceTo inputs.");
     }
-    if (gRenderFrameContext.numericParameters.find(kOfxImageEffectTransitionParamName) ==
-        gRenderFrameContext.numericParameters.end()) {
-      gRenderFrameContext.numericParameters[kOfxImageEffectTransitionParamName] = 0.5;
+    if (MyHost::gRenderFrameContext.numericParameters.find(kOfxImageEffectTransitionParamName) ==
+        MyHost::gRenderFrameContext.numericParameters.end()) {
+      MyHost::gRenderFrameContext.numericParameters[kOfxImageEffectTransitionParamName] = 0.5;
     }
   }
 
