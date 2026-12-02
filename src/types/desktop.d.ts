@@ -37,6 +37,32 @@ declare global {
           diagnostics?: string;
         }>;
 
+      generateMediaProxy: (request: {
+        bytes: ArrayBuffer | Uint8Array; fileName: string; duration: number;
+        width?: number; height?: number; crf?: number;
+      }) => Promise<{
+        id: string; name: string; src: string; width: number; height: number; duration: number;
+        size: number; sourceName: string; proxyPath: string;
+      }>;
+      generateGlbLods: (glb: ArrayBuffer | Uint8Array, ratios?: number[]) => Promise<{
+        outputDirectory: string; manifestPath: string; sourceSha256: string; blenderVersion: string;
+        levels: Array<{ level: number; file: string; ratio: number; triangles?: number; sourceTriangles?: number; sha256: string; bytes: number }>;
+      } | null>;
+      startCyclesTimelineRender: (request: {
+        width: number; height: number; fps: number; duration: number; frameCount: number; samples?: number; projectName: string;
+      }) => Promise<{ sessionId: string; totalFrames: number; sequenceDirectory: string } | null>;
+      writeCyclesTimelineFrame: (sessionId: string, frameIndex: number, png: ArrayBuffer | Uint8Array) =>
+        Promise<{ frameIndex: number; completedFrames: number; percent: number }>;
+      writeCyclesTimelineAudio: (sessionId: string, bytes: ArrayBuffer | Uint8Array) => Promise<{ bytesWritten: number }>;
+      finishCyclesTimelineRender: (sessionId: string) => Promise<{
+        id: string; name: string; src: string; width: number; height: number; fps: number; duration: number;
+        size: number; sequenceDirectory: string; manifestPath: string; manifestSize: number;
+        renderDevice: string; blenderVersion: string; renderedFrames: number;
+      }>;
+      cancelCyclesTimelineRender: (sessionId: string) => Promise<boolean>;
+      onCyclesTimelineProgress: (handler: (progress: {
+        sessionId: string; stage: string; frame?: number; totalFrames?: number; completedFrames?: number; percent?: number;
+      }) => void) => (() => void);
       renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
         width?: number; height?: number; samples?: number; fps?: number;
         frameStart?: number; frameEnd?: number;
