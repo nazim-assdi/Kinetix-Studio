@@ -42,8 +42,8 @@ export interface ExpressionContext {
 }
 
 export const EXPRESSION_TEMPLATES: { label: string; expr: string }[] = [
-  { label: 'Organic Wiggle', expr: 'value + wiggle(3, 18)' },
-  { label: 'Camera Handheld', expr: 'value + wiggle(1.8, 12)' },
+  { label: 'Organic Wiggle', expr: 'wiggle(3, 18)' },
+  { label: 'Camera Handheld', expr: 'wiggle(1.8, 12)' },
   { label: 'Sine Pulse Wave', expr: 'value + Math.sin(time * 4) * 20' },
   { label: 'Linear Spin', expr: 'value + time * 45' },
   { label: 'Loop Ping-Pong', expr: 'loopOut("pingpong")' },
@@ -98,6 +98,8 @@ interface RuntimeState {
   randomSeed: number;
   readonly context: ExpressionContext;
   readonly safeFunctions: WeakSet<Function>;
+  /** Legacy saved Kinetix expressions wrote value + wiggle(); avoid double-adding value. */
+  readonly legacyWiggleOffset: boolean;
 }
 function tick(state: RuntimeState, count = 1): void {
   state.steps += count;
@@ -639,7 +641,10 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       const fallback = Math.sin(phase * 1.61803398875 + 0.731);
       noise = Math.abs(fallback) < 0.01 ? 0.1732050807 : Math.sign(fallback) * 0.1;
     }
-    return typeof ctx.value === 'number' ? ctx.value + noise * Number(amplitude) : noise * Number(amplitude);
+    if (typeof ctx.value !== 'number') return noise * Number(amplitude);
+    return state.legacyWiggleOffset
+      ? noise * Number(amplitude)
+      : ctx.value + noise * Number(amplitude);
   };
   const lerp = (t: number, tMin: number, tMax: number, v1: RuntimeValue, v2: RuntimeValue, easing = 'linear') => {
     const span = tMax - tMin;
@@ -758,6 +763,7 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
       randomSeed: seed >>> 0,
       context: ctx,
       safeFunctions: new WeakSet<Function>(),
+      legacyWiggleOffset: /(?:\\bvalue\\s*\\+\\s*wiggle\\s*\\(|\\bwiggle\\s*\\([^)]*\\)\\s*\\+\\s*value\\b)/.test(expr),
     };
     const scope = createExpressionScope(ctx, state);
     const completion = evalStatement({ type: 'BlockStatement', body }, scope, state, true);
