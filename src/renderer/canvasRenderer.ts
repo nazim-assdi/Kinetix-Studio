@@ -2397,6 +2397,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
   } = options;
+  const renderOnlyIds = renderOnlyClipIds ? new Set(renderOnlyClipIds) : null;
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
@@ -3524,12 +3525,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const activeClips = clips.filter(
       (c) =>
         c.trackId === track.id &&
-        (!renderOnlyClipIds || renderOnlyClipIds.includes(c.id)) &&
+        (!renderOnlyIds || renderOnlyIds.has(c.id)) &&
         c.kind !== 'camera' &&
         c.kind !== 'light' &&
         c.kind !== 'audio' &&
         !consumedMatteIds.has(c.id) &&
-        ((playheadTime >= c.start && playheadTime <= c.start + c.duration) || transitionClipIds.has(c.id))
+        ((playheadTime >= c.start && playheadTime <= c.start + c.duration) || transitionClipIds.has(c.id) || Boolean(renderOnlyIds?.has(c.id)))
     );
 
     // Sort 3D clips back-to-front within track if multiple 3D layers share track
