@@ -378,6 +378,12 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
     throw new Error('OpenFX render time, frame rate or pixel aspect ratio is invalid.');
   }
 
+  const helperName = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
+  const helperPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'ofx', helperName)
+    : path.resolve(process.cwd(), 'native', 'ofx-host', 'build', 'bin', helperName);
+  await access(helperPath);
+
   const expectedBytes = width * height * 4;
   const toFrameBuffer = (value: ArrayBuffer | Uint8Array): Buffer => {
     const bytes = value instanceof ArrayBuffer
@@ -429,14 +435,20 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
       }
       inputRequests.push({ name: input.name, frames });
     }
-  } else if (args.rgba) {
+  }
+
+  if (args.rgba && !seenNames.has('Source')) {
+    if (context === 'transition') {
+      throw new Error('Transition context uses SourceFrom and SourceTo; do not also pass the legacy rgba Source frame.');
+    }
     inputRequests.push({
       name: 'Source',
       frames: [{ timeSeconds: args.timeSeconds, inputPath: await writeInput(args.rgba) }],
     });
+    seenNames.add('Source');
   }
 
-  if (context === 'filter' && !seenNames.has('Source') && !args.rgba) {
+  if (context === 'filter' && !seenNames.has('Source')) {
     throw new Error('Filter context requires a connected Source input.');
   }
   if (context === 'transition' &&
@@ -453,10 +465,6 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
     }
   }
 
-  const helperName = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
-  const helperPath = app.isPackaged
-    ? path.join(process.resourcesPath, 'ofx', helperName)
-    : path.resolve(process.cwd(), 'native', 'ofx-host', 'build', 'bin', helperName);
   const outputPath = path.join(tempRoot, 'kinetix-ofx-output-' + randomUUID() + '.rgba');
   temporaryPaths.push(outputPath);
   await access(helperPath);
