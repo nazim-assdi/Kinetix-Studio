@@ -73,8 +73,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [qualityId, setQualityId] = useState<ExportQualityId>('master');
-  const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>(
-    workArea?.enabled ? 'workArea' : 'full'
+  const [rangeMode, setRangeMode] = useState<'content' | 'workArea'>(
+    workArea?.enabled ? 'workArea' : 'content'
   );
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>(
     'idle'
@@ -120,12 +120,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  const timelineEndTime = clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
-  const startSec = rangeMode === 'workArea' && workArea ? Math.max(0, workArea.inTime) : 0;
-  const endSec = rangeMode === 'workArea' && workArea
-    ? Math.max(startSec + 0.2, Math.min(timelineEndTime, workArea.outTime))
-    : timelineEndTime;
-  const exportDuration = Number((endSec - startSec).toFixed(2));
+  // Default exports are bounded to the actual clip span, not the sequence's
+  // nominal duration. This prevents unused timeline tail from becoming blank video.
+  const contentClips = clips.filter((clip) =>
+    Number.isFinite(clip.start) && Number.isFinite(clip.duration) && clip.duration > 0
+  );
+  const hasContent = contentClips.length > 0;
+  const contentStartTime = hasContent
+    ? Math.max(0, contentClips.reduce((start, clip) => Math.min(start, clip.start), Number.POSITIVE_INFINITY))
+    : 0;
+  const contentEndTime = hasContent
+    ? contentClips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0)
+    : 0;
+  const useWorkArea = rangeMode === 'workArea' && workArea?.enabled === true &&
+    Number.isFinite(workArea.inTime) && Number.isFinite(workArea.outTime) && workArea.outTime > workArea.inTime;
+  const startSec = useWorkArea ? Math.max(0, workArea.inTime) : contentStartTime;
+  const endSec = useWorkArea ? Math.max(startSec + 0.001, workArea.outTime) : contentEndTime;
+  const exportDuration = Number(Math.max(0, endSec - startSec).toFixed(3));
 
   const handleSnapshotPng = async () => {
     try {
@@ -164,6 +175,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleStartRender = async () => {
+    if (!hasContent) {
+      setErrorMsg('There are no timeline clips to render. Add a clip or layer to the timeline first.');
+      setStatus('error');
+      return;
+    }
     const desktop = window.kinetixDesktop;
     if (!desktop?.startNativeRender || !desktop.writeRenderChunk || !desktop.endRenderStream || !desktop.finishNativeRender) {
       setErrorMsg('The native FFmpeg codec engine is available in the Windows desktop build. Open Kinetix Editor from its installer to render.');
@@ -447,11 +463,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 id="export-range-select"
                 disabled={status === 'rendering'}
                 value={rangeMode}
-                onChange={(e) => setRangeMode(e.target.value as 'full' | 'workArea')}
+                onChange={(e) => setRangeMode(e.target.value as 'content' | 'workArea')}
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
               >
-                <option value="full">Entire Timeline (0.0s – {timelineEndTime.toFixed(1)}s)</option>
-                {workArea && (
+                <option value="content" disabled={!hasContent}>
+                  Used Content ({contentStartTime.toFixed(1)}s – {contentEndTime.toFixed(1)}s)
+                </option>
+                {workArea?.enabled && (
                   <option value="workArea">
                     Work Area ({workArea.inTime.toFixed(1)}s – {workArea.outTime.toFixed(1)}s)
                   </option>
@@ -559,7 +577,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={status === 'rendering'}
+              disabled={status === 'rendering' || !hasContent}
               onClick={handleStartRender}
               className="px-4 py-1.5 rounded bg-[#3B82F6] hover:bg-[#2563EB] disabled:opacity-50 text-xs font-semibold text-white"
             >
