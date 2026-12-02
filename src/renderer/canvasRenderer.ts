@@ -649,12 +649,17 @@ function resolveTransitionSourceTime(
   return Math.max(0, Math.min(maximum, clip.sourceIn + sourceLocalTime));
 }
 
+interface PreparedTransitionMediaFrame {
+  source: CanvasImageSource;
+  restore: () => void;
+}
+
 async function getTransitionMediaFrame(
   cache: MediaCache,
   clip: TimelineClip,
   timelineTime: number,
   fps: number
-): Promise<CanvasImageSource> {
+): Promise<PreparedTransitionMediaFrame> {
   if (!clip.src) throw new Error('The OpenFX transition source clip has no media source.');
   if (clip.kind === 'image') {
     let image = cache.images.get(clip.src);
@@ -676,7 +681,7 @@ async function getTransitionMediaFrame(
     if (!image.complete || image.naturalWidth < 1 || image.naturalHeight < 1) {
       throw new Error('The image source for an OpenFX transition is not decoded.');
     }
-    return image;
+    return { source: image, restore: () => undefined };
   }
 
   let video = cache.videos.get(clip.src);
@@ -704,6 +709,11 @@ async function getTransitionMediaFrame(
   const wasPlaying = !video.paused;
   const previousPlaybackRate = video.playbackRate;
   if (wasPlaying) video.pause();
+  const restore = () => {
+    if (!wasPlaying) return;
+    video!.playbackRate = previousPlaybackRate;
+    void video!.play().catch(() => {});
+  };
   try {
     const target = resolveTransitionSourceTime(clip, timelineTime, fps, video.duration);
     if (Math.abs(video.currentTime - target) > 0.0005) {
@@ -727,13 +737,10 @@ async function getTransitionMediaFrame(
       });
     }
     if (video.readyState < 2) throw new Error('The video decoder did not produce the requested OpenFX transition frame.');
-    return video;
-  } finally {
-    // Restore preview playback after the exact source frame has been copied to its canvas.
-    if (wasPlaying) {
-      video.playbackRate = previousPlaybackRate;
-      void video.play().catch(() => {});
-    }
+    return { source: video, restore };
+  } catch (error) {
+    restore();
+    throw error;
   }
 }
 
