@@ -117,6 +117,15 @@ def run_chunk(worker, token, scene_path, scene_hash, settings, frame_range, time
         status = request_json(base + "/v1/jobs/" + job_id, token, timeout=120)
         state = status.get("status")
         progress = status.get("progress") or {}
+        event = {
+            "worker": worker,
+            "frameStart": start,
+            "frameEnd": end,
+            "status": state,
+            "percent": int(progress.get("percent", 0)),
+            "completedFrames": int(progress.get("completedFrames", 0)),
+        }
+        print("KINETIX_CYCLES_FARM_PROGRESS:" + json.dumps(event, separators=(",", ":")), flush=True)
         print("[{}] frames {}-{}: {} {}%".format(
             worker, start, end, state, progress.get("percent", 0)), flush=True)
         if state == "complete":
@@ -174,7 +183,8 @@ def main():
     render.add_argument("--samples", type=int, default=512)
     render.add_argument("--fps", type=int, default=24)
     render.add_argument("--timeout", type=int, default=14400)
-    args = parser.parse_args()
+    blender_args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
+    args = parser.parse_args(blender_args)
     if args.self_test:
         self_test()
         return
