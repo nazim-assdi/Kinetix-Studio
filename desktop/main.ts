@@ -856,11 +856,11 @@ function sendOfxHelperRequest(
         reject(new Error('The native OFX helper response exceeded the 2 MB limit.'));
         return;
       }
-      let newline = buffer.indexOf('\\n');
+      let newline = buffer.indexOf('\n');
       while (newline >= 0) {
         const line = buffer.slice(0, newline).trim();
         buffer = buffer.slice(newline + 1);
-        newline = buffer.indexOf('\\n');
+        newline = buffer.indexOf('\n');
         if (!line) continue;
         let reply: OfxHelperReply;
         try { reply = JSON.parse(line) as OfxHelperReply; }
@@ -885,7 +885,7 @@ function sendOfxHelperRequest(
     child.once('error', onError);
     child.once('close', onClose);
     try {
-      child.stdin.write(JSON.stringify(request) + '\\n');
+      child.stdin.write(JSON.stringify(request) + '\n');
     } catch (error) {
       cleanup();
       reject(error instanceof Error ? error : new Error(String(error)));
