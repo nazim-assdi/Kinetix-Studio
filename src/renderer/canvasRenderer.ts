@@ -3332,7 +3332,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
     };
     expressionHost.sampleRenderedLayerImageAsync = async (clipId, point, radius, postEffect, sampleTime) => {
-      const release = enterExpressionSample(sampleRuntime, clipId);
+      const release = enterExpressionSample(sampleRuntime, clipId, inheritedSamplePath);
       if (!release) return [0, 0, 0, 0];
       const queueKey = clipId + ':' + (postEffect ? 'post' : 'pre');
       const previous = mediaCache.expressionSampleQueues.get(queueKey) ?? Promise.resolve();
