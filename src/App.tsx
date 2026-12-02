@@ -3549,8 +3549,7 @@ export default function App() {
           tool={tool}
           snapEnabled={snapEnabled}
           markers={markers}
-          workArea={workArea}
-          onAddMarker={handleAddMarker}
+            onAddMarker={handleAddMarker}
           onRemoveMarker={(id) =>
             setMarkers((prev) => prev.filter((m) => m.id !== id))
           }
