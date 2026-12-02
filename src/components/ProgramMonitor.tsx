@@ -643,7 +643,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     canvas: HTMLCanvasElement,
     angle: ViewportCameraAngle = 'active'
   ) => {
-    const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition);
+    const expressionHost = createExpressionRuntimeHost(mediaCache, clips, composition, tracks);
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     if (angle === 'orbit') {
       const selected = e.altKey ? clips.find((clip) =>
