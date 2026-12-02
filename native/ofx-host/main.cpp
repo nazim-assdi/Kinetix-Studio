@@ -260,7 +260,7 @@ double readTopLevelNumberField(const std::string& source, const std::string& key
     const char ch = source[index];
     if (inString) {
       if (escaped) escaped = false;
-      else if (ch == '\\\\') escaped = true;
+      else if (ch == '\\') escaped = true;
       else if (ch == '"') inString = false;
       continue;
     }
@@ -277,7 +277,7 @@ double readTopLevelNumberField(const std::string& source, const std::string& key
       if (keyEscape) {
         name.push_back(keyChar);
         keyEscape = false;
-      } else if (keyChar == '\\\\') {
+      } else if (keyChar == '\\') {
         keyEscape = true;
       } else if (keyChar == '"') {
         break;
