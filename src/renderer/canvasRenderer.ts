@@ -64,6 +64,8 @@ export interface MediaCache {
   expressionText: Map<string, ExpressionTextCacheEntry>;
   /** Private video elements used by renderer-backed sampleImage calls; never seek the active preview videos. */
   expressionSampleVideos: Map<string, Map<string, HTMLVideoElement>>;
+  /** Decoded image elements used by renderer-backed sampleImage calls, including hidden source layers. */
+  expressionSampleImages: Map<string, Map<string, HTMLImageElement>>;
   /** Scene identity for invalidating private expression-sampling media after edits. */
   expressionSampleScene?: {
     composition: CompositionSettings;
@@ -83,6 +85,7 @@ export function createMediaCache(): MediaCache {
     scratch: new Map(),
     expressionText: new Map(),
     expressionSampleVideos: new Map(),
+    expressionSampleImages: new Map(),
     personMatteFrames: new Map(),
     personMatteRevisions: new Map(),
   };
@@ -2860,6 +2863,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
       mediaCache.expressionSampleVideos.clear();
+      mediaCache.expressionSampleImages.clear();
       mediaCache.expressionSampleScene = {
         composition,
         clips: [...clips],
@@ -2955,7 +2959,19 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     const sampleCanvas = document.createElement('canvas');
     const sampleCache = createMediaCache();
-    sampleCache.images = new Map(mediaCache.images);
+    // Keep decoded source images per sampled layer/effect mode so first-time hidden
+    // source loads survive the repaint triggered by onMediaLoaded.
+    const sampleImageCacheKey = clipId + ':' + (postEffect ? 'post' : 'pre');
+    let privateImages = mediaCache.expressionSampleImages.get(sampleImageCacheKey);
+    if (!privateImages) {
+      privateImages = new Map(mediaCache.images);
+      mediaCache.expressionSampleImages.set(sampleImageCacheKey, privateImages);
+    } else {
+      mediaCache.expressionSampleImages.delete(sampleImageCacheKey);
+      mediaCache.expressionSampleImages.set(sampleImageCacheKey, privateImages);
+    }
+    sampleCache.images = privateImages;
+
     // Keep one isolated decoder pool per sampled layer/effect mode, not per frame.
     // A moving sampleTime can therefore seek these private videos without touching
     // the active preview element or repeatedly creating video decoders.
@@ -2984,6 +3000,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           // Ignore cleanup errors from disposed browser media elements.
         }
       }
+      const oldestImageKey = oldestKey.replace(/:(?:async|sync)$/, '');
+      const hasSiblingVideoPool = [...mediaCache.expressionSampleVideos.keys()].some((key) =>
+        key.startsWith(oldestImageKey + ':')
+      );
+      if (!hasSiblingVideoPool) mediaCache.expressionSampleImages.delete(oldestImageKey);
     }
     sampleCache.personMatteFrames = new Map(
       [...mediaCache.personMatteFrames.entries()].map(([id, frames]) => [id, new Map(frames)])
