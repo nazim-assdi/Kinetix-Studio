@@ -990,7 +990,7 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
   fps: number;
   timeSeconds: number;
   pixelAspect?: number;
-  parameters?: Record<string, number | boolean | string>;
+  parameters?: Record<string, number | boolean | string | number[]>;
   rgba: ArrayBuffer | Uint8Array;
 }) => {
   if (!lastChosenOfxDirectories.length) {
@@ -1020,12 +1020,16 @@ ipcMain.handle('kinetix:render-ofx-frame', async (_event, args: {
   if (!frameBytes || frameBytes.byteLength !== expectedBytes) {
     throw new Error('The OpenFX input frame must contain exactly width × height × 4 RGBA8 bytes.');
   }
-  const parameters: Record<string, number | boolean | string> = {};
+  const parameters: Record<string, number | boolean | string | number[]> = {};
   for (const [key, value] of Object.entries(args.parameters ?? {}).slice(0, 256)) {
     if (!/^[A-Za-z_][A-Za-z0-9_.:-]{0,127}$/.test(key)) continue;
     if (typeof value === 'number' && Number.isFinite(value)) parameters[key] = value;
     else if (typeof value === 'boolean') parameters[key] = value;
     else if (typeof value === 'string' && value.length <= 256) parameters[key] = value;
+    else if (Array.isArray(value) && value.length >= 2 && value.length <= 4 &&
+             value.every((component) => typeof component === 'number' && Number.isFinite(component))) {
+      parameters[key] = value.slice();
+    }
   }
 
   return enqueueNativeOfxRender(async () => {
