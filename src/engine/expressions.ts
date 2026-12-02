@@ -42,6 +42,10 @@ export interface ExpressionContext {
   sampleValueAtTime?: (time: number) => number;
   /** Samples another layer's property without evaluating an unsafe dependency cycle. */
   sampleLayerProperty?: (clipId: string, property: string, time: number) => number | undefined;
+  toWorld?: (clipId: string, point: number[], time: number) => number[];
+  fromWorld?: (clipId: string, point: number[], time: number) => number[];
+  toComp?: (clipId: string, point: number[], time: number) => number[];
+  fromComp?: (clipId: string, point: number[], time: number) => number[];
 }
 
 export const EXPRESSION_TEMPLATES: { label: string; expr: string }[] = [
@@ -525,7 +529,7 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     const position = [get('x'), get('y'), get('z')];
     const scale = [get('scaleX'), get('scaleY'), get('scaleZ')];
     const anchor = [get('anchorX'), get('anchorY'), 0];
-    const decorate = (value: RuntimeValue, prop: string) => Object.assign(value, {
+    const decorateScalar = (value: number, prop: string) => Object.assign(new Number(value), {
       value,
       valueAtTime: markFunction((t: number) => ctx.sampleLayerProperty?.(layer.id, prop, t) ?? get(prop), state),
       velocityAtTime: markFunction((t: number) => {
@@ -533,15 +537,31 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
         return ((ctx.sampleLayerProperty?.(layer.id, prop, t + delta) ?? get(prop)) -
           (ctx.sampleLayerProperty?.(layer.id, prop, t - delta) ?? get(prop))) / (2 * delta);
       }, state),
+      speedAtTime: markFunction((t: number) => {
+        const delta = frameDuration / 10;
+        return Math.abs(((ctx.sampleLayerProperty?.(layer.id, prop, t + delta) ?? get(prop)) -
+          (ctx.sampleLayerProperty?.(layer.id, prop, t - delta) ?? get(prop))) / (2 * delta));
+      }, state),
     });
-    decorate(position, 'x');
-    decorate(scale, 'scale');
+    const decorateVector = (value: number[], properties: string[]) => Object.assign(value, {
+      value,
+      valueAtTime: markFunction((t: number) => properties.map((prop, index) =>
+        ctx.sampleLayerProperty?.(layer.id, prop, t) ?? value[index]), state),
+      velocityAtTime: markFunction((t: number) => properties.map((prop, index) => {
+        const delta = frameDuration / 10;
+        return ((ctx.sampleLayerProperty?.(layer.id, prop, t + delta) ?? value[index]) -
+          (ctx.sampleLayerProperty?.(layer.id, prop, t - delta) ?? value[index])) / (2 * delta);
+      }), state),
+    });
+    decorateVector(position, ['x','y','z']);
+    decorateVector(scale, ['scaleX','scaleY','scaleZ']);
+    decorateVector(anchor, ['anchorX','anchorY','anchorY']);
     return Object.freeze({
       position, scale, anchorPoint: anchor,
-      rotation: decorate(get('rotation'), 'rotation'),
-      xRotation: decorate(get('rotationX'), 'rotationX'),
-      yRotation: decorate(get('rotationY'), 'rotationY'),
-      opacity: decorate(get('opacity'), 'opacity'),
+      rotation: decorateScalar(get('rotation'), 'rotation'),
+      xRotation: decorateScalar(get('rotationX'), 'rotationX'),
+      yRotation: decorateScalar(get('rotationY'), 'rotationY'),
+      opacity: decorateScalar(get('opacity'), 'opacity'),
     });
   };
   const layerProxy = (layer: ExpressionClipContext | undefined, time: number): RuntimeValue => {
@@ -550,6 +570,10 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     const parent = layer.parentId ? ctx.allClips?.find((candidate) => candidate.id === layer.parentId) : undefined;
     const width = layer.shapeProps?.width ?? layer.solidProps?.width ?? Math.max(120, (layer.textProps?.text?.length ?? 8) * (layer.textProps?.fontSize ?? 48) * 0.65);
     const height = layer.shapeProps?.height ?? layer.solidProps?.height ?? Math.max(48, (layer.textProps?.fontSize ?? 48) * 1.45);
+    const toWorld = (point: number[]) => ctx.toWorld?.(layer.id, point, time) ?? point;
+    const fromWorld = (point: number[]) => ctx.fromWorld?.(layer.id, point, time) ?? point;
+    const toComp = (point: number[]) => ctx.toComp?.(layer.id, point, time) ?? point;
+    const fromComp = (point: number[]) => ctx.fromComp?.(layer.id, point, time) ?? point;
     return Object.freeze({
       name: layer.name,
       id: layer.id,
@@ -561,6 +585,10 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       hasParent: Boolean(parent),
       parent: parent ? layerProxy(parent, time) : null,
       transform,
+      toWorld: markFunction(toWorld, state),
+      fromWorld: markFunction(fromWorld, state),
+      toComp: markFunction(toComp, state),
+      fromComp: markFunction(fromComp, state),
       sourceRectAtTime: markFunction(() => Object.freeze({ top: -height / 2, left: -width / 2, width, height, right: width / 2, bottom: height / 2 }), state),
       effect: markFunction(() => Object.freeze({ value: 0 }), state),
     });
