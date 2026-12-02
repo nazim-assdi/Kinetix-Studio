@@ -220,7 +220,6 @@ def make_scene(bpy, width, height, fps, samples):
     scene.render.fps = fps
     scene.render.fps_base = 1.0
     scene.render.film_transparent = True
-    output_format, multilayer = configure_exr_output(scene)
     scene.render.filepath = "//frame_000001.exr"
     scene.cycles.samples = samples
     scene.cycles.use_adaptive_sampling = True
@@ -295,6 +294,10 @@ def render_timeline(bpy, input_dir, output_dir, settings):
     if missing:
         raise RuntimeError("Missing or invalid Canvas-rendered timeline PNG frame(s): " + ", ".join(missing[:12]))
 
+    scene, plane = make_scene(bpy, width, height, fps, samples)
+    output_format, multilayer = configure_exr_output(scene)
+    selected_device, device_name = choose_gpu_device(bpy, scene)
+
     exr_dir = output_dir
     preview_dir = output_dir / "Preview-PNG"
     preview_dir.mkdir(parents=True, exist_ok=True)
@@ -334,9 +337,6 @@ def render_timeline(bpy, input_dir, output_dir, settings):
                 if isinstance(previous_devices, dict) and str(index) in previous_devices:
                     frame_render_devices[str(index)] = str(previous_devices[str(index)])
 
-    scene, plane = make_scene(bpy, width, height, fps, samples)
-    output_format, multilayer = configure_exr_output(scene)
-    selected_device, device_name = choose_gpu_device(bpy, scene)
     image = bpy.data.images.load(str(input_frames[0]), check_existing=False)
     try:
         image.colorspace_settings.name = "sRGB"
