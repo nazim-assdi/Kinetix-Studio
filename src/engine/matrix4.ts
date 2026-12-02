@@ -35,7 +35,7 @@ export function identityMatrix4(): Matrix4 {
   return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 }
 
-/** Column-major affine matrix: T × Rz × Ry × Rx × S. */
+/** Column-major affine matrix: T × Rz × Ry × Rx × H × S. */
 export function matrix4FromTransform(tf: TransformState): Matrix4 {
   const x = (tf.rotationX ?? 0) * DEG;
   const y = (tf.rotationY ?? 0) * DEG;

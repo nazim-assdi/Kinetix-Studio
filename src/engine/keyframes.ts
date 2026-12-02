@@ -212,6 +212,16 @@ export function evaluateClipTransform(
     try {
       const sampleValueAtTime = (sampleTime: number) =>
         interpolateKeyframes(clip.keyframes[prop], getClipTimelineTime(clip, sampleTime), baseVal);
+      const sampleEffectProperty = (sourceClipId: string, effectId: string, parameter: string, sampleTime: number) => {
+        const sourceClip = allClips?.find((candidate) => candidate.id === sourceClipId);
+        const effect = sourceClip?.effects.find((candidate) => candidate.id === effectId);
+        if (!sourceClip || !effect) return undefined;
+        return interpolateKeyframes(
+          effect.keyframes?.[parameter],
+          getClipTimelineTime(sourceClip, sampleTime),
+          effect.params[parameter] ?? 0
+        );
+      };
       const sampleLayerProperty = (sourceClipId: string, sourceProperty: string, sampleTime: number) => {
         const sourceClip = allClips?.find((candidate) => candidate.id === sourceClipId);
         if (!sourceClip) return undefined;
@@ -269,7 +279,7 @@ export function evaluateClipTransform(
         time: globalTime, localTime, duration: clip.duration, value: interpolated,
         seedOffset, property: prop, clip, allClips, keyframes: clip.keyframes[prop] ?? [],
         composition: composition ? { width: composition.width, height: composition.height, duration: composition.duration, fps: composition.fps } : undefined,
-        sampleValueAtTime, sampleLayerProperty, toWorld, fromWorld, toComp, fromComp,
+        sampleValueAtTime, sampleLayerProperty, sampleEffectProperty, toWorld, fromWorld, toComp, fromComp,
       }) : interpolated;
       const link = clip.propertyLinks?.[prop];
       if (!link || link.enabled === false || !allClips?.length) return ownValue;

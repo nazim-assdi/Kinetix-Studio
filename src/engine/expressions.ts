@@ -15,7 +15,7 @@ export interface ExpressionKeyframe {
 export type ExpressionClipContext = Pick<
   TimelineClip,
   'id' | 'name' | 'kind' | 'start' | 'duration' | 'parentId' | 'transform' |
-  'controllerSliders' | 'textProps' | 'solidProps' | 'shapeProps'
+  'controllerSliders' | 'textProps' | 'solidProps' | 'shapeProps' | 'effects'
 >;
 
 export interface ExpressionContext {
@@ -34,6 +34,7 @@ export interface ExpressionContext {
   sampleValueAtTime?: (time: number) => number;
   /** Samples another layer's property without evaluating an unsafe dependency cycle. */
   sampleLayerProperty?: (clipId: string, property: string, time: number) => number | undefined;
+  sampleEffectProperty?: (clipId: string, effectId: string, parameter: string, time: number) => number | undefined;
   toWorld?: (clipId: string, point: number[], time: number) => number[];
   fromWorld?: (clipId: string, point: number[], time: number) => number[];
   toComp?: (clipId: string, point: number[], time: number) => number[];
@@ -133,6 +134,7 @@ function safeGet(target: RuntimeValue, property: RuntimeValue, state: RuntimeSta
     return undefined;
   }
   if (typeof target === 'function') {
+    if (Object.prototype.hasOwnProperty.call(target, key)) return (target as any)[key];
     if (key === 'name' || key === 'length') return (target as any)[key];
     return undefined;
   }
@@ -596,7 +598,46 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
       toComp: markFunction(toComp, state),
       fromComp: markFunction(fromComp, state),
       sourceRectAtTime: markFunction(() => Object.freeze({ top: -height / 2, left: -width / 2, width, height, right: width / 2, bottom: height / 2 }), state),
-      effect: markFunction(() => Object.freeze({ value: 0 }), state),
+      effect: markFunction((effectRef: number | string) => {
+        const effects = layer.effects ?? [];
+        const found = typeof effectRef === 'number'
+          ? effects[Math.max(0, Math.floor(effectRef) - 1)]
+          : effects.find((item) => item.name.toLowerCase() === String(effectRef).toLowerCase() ||
+              item.type.toLowerCase() === String(effectRef).toLowerCase() ||
+              item.id === String(effectRef));
+        if (!found) return undefined;
+        const parameterKeys = Object.keys(found.params ?? {});
+        const parameterValue = (parameterRef: number | string) => {
+          const parameter = typeof parameterRef === 'number'
+            ? parameterKeys[Math.max(0, Math.floor(parameterRef) - 1)]
+            : parameterKeys.find((key) => key.toLowerCase() === String(parameterRef).toLowerCase());
+          if (!parameter) return undefined;
+          const base = Number(found.params[parameter] ?? 0);
+          const value = ctx.sampleEffectProperty?.(layer.id, found.id, parameter, time) ?? base;
+          const wrapped = new Number(value);
+          Object.assign(wrapped, {
+            value,
+            valueAtTime: markFunction((sampleTime: number) =>
+              ctx.sampleEffectProperty?.(layer.id, found.id, parameter, sampleTime) ?? base, state),
+            velocityAtTime: markFunction((sampleTime: number) => {
+              const delta = frameDuration / 10;
+              const before = ctx.sampleEffectProperty?.(layer.id, found.id, parameter, sampleTime - delta) ?? base;
+              const after = ctx.sampleEffectProperty?.(layer.id, found.id, parameter, sampleTime + delta) ?? base;
+              return (after - before) / (2 * delta);
+            }, state),
+          });
+          return wrapped;
+        };
+        const group = markFunction((parameterRef: number | string) => parameterValue(parameterRef), state) as RuntimeFunction & Record<string, RuntimeValue>;
+        Object.assign(group, {
+          name: found.name,
+          id: found.id,
+          enabled: found.enabled,
+          numProperties: parameterKeys.length,
+          param: markFunction((index: number) => parameterValue(index), state),
+        });
+        return group;
+      }, state),
     });
   };
   const thisLayer = layerProxy(clip, ctx.time);

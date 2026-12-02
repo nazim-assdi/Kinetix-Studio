@@ -2539,3 +2539,28 @@ test('local shear XY/XZ/YZ values survive affine matrix round-trip and compose i
   const reparented = reparentClipKeepWorld([clip], clip.id, null, 1);
   assert.ok(reparented);
 });
+
+test('AE effect group/property API reads named effect controls and samples keyed parameters', () => {
+  const clip = makeClip({
+    id: 'expression-effects',
+    effects: [{
+      id: 'fx-1', type: 'plugin:kinetix-optics/glow', name: 'Glow', enabled: true,
+      params: { intensity: 45, threshold: 60 },
+      keyframes: {
+        intensity: [
+          { id: 'fx-k1', time: 0, value: 20, easing: 'linear' },
+          { id: 'fx-k2', time: 2, value: 80, easing: 'linear' },
+        ],
+      },
+    } as any],
+  });
+  const value = evaluateExpression(
+    'return thisLayer.effect("Glow")("intensity").value + thisLayer.effect("Glow").numProperties;',
+    {
+      time: 1, localTime: 1, duration: 4, value: 0, clip, allClips: [clip],
+      sampleEffectProperty: (_clipId, _effectId, parameter, time) =>
+        parameter === 'intensity' ? 20 + time * 30 : 60,
+    }
+  );
+  assert.equal(value, 52);
+});
