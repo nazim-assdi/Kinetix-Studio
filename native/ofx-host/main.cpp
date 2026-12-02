@@ -195,8 +195,8 @@ double readNumberField(const std::string& line, const std::string& key, double f
   try { return std::stod(match[1].str()); } catch (...) { return fallback; }
 }
 
-std::map<std::string, double> readNumericParameters(const std::string& line) {
-  std::map<std::string, double> values;
+std::map<std::string, std::vector<double>> readNumericParameters(const std::string& line) {
+  std::map<std::string, std::vector<double>> values;
   const auto key = line.find("\"parameters\"");
   if (key == std::string::npos) return values;
   const auto open = line.find('{', key);
@@ -219,14 +219,32 @@ std::map<std::string, double> readNumericParameters(const std::string& line) {
   }
   if (close == std::string::npos) return values;
   const std::string object = line.substr(open + 1, close - open - 1);
-  const std::regex field(R"("((?:\\.|[^"\\])*)"\s*:\s*(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
+  const std::regex field(R"("((?:\\.|[^"\\])*)"\s*:\s*(\[[^\]]*\]|true|false|-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
+  const std::regex number(R"(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)");
   for (std::sregex_iterator it(object.begin(), object.end(), field), end; it != end; ++it) {
-    try {
-      const double value = std::stod((*it)[2].str());
-      if (std::isfinite(value)) values[(*it)[1].str()] = value;
-    } catch (...) {
-      // Ignore malformed optional parameter values; the plug-in receives its host default.
+    const std::string raw = (*it)[2].str();
+    std::vector<double> components;
+    if (raw == "true") components.push_back(1.0);
+    else if (raw == "false") components.push_back(0.0);
+    else if (!raw.empty() && raw.front() == '[') {
+      for (std::sregex_iterator numberIt(raw.begin(), raw.end(), number), numberEnd;
+           numberIt != numberEnd && components.size() < 4; ++numberIt) {
+        try {
+          const double value = std::stod((*numberIt)[0].str());
+          if (std::isfinite(value)) components.push_back(value);
+        } catch (...) {
+          // Ignore an invalid component and retain the descriptor default.
+        }
+      }
+    } else {
+      try {
+        const double value = std::stod(raw);
+        if (std::isfinite(value)) components.push_back(value);
+      } catch (...) {
+        // Only numeric/boolean parameter values are forwarded by this host.
+      }
     }
+    if (!components.empty()) values[(*it)[1].str()] = std::move(components);
   }
   return values;
 }
