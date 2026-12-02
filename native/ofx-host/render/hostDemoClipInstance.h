@@ -17,11 +17,11 @@ namespace MyHost {
   class MyImage : public OFX::Host::ImageEffect::Image 
   {
   protected :
-    OfxRGBAColourB   *_data; // where we are keeping our image data
+    std::vector<std::uint8_t> _storage;
   public :
     explicit MyImage(MyClipInstance &clip, OfxTime t, const std::vector<std::uint8_t>* rgbaTopDown = nullptr, int view = 0);
     OfxRGBAColourB* pixel(int x, int y) const;
-    OfxRGBAColourB* data() const { return _data; }
+    void* data() { return _storage.empty() ? nullptr : _storage.data(); }
     ~MyImage();
   };
 
