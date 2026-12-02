@@ -69,6 +69,41 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     hostVersion: number; pluginCount: number; testPolygonCount: number; pluginNames: string[];
   } | null> => ipcRenderer.invoke('kinetix:test-cinema4d-runtime'),
 
+  generateMediaProxy: (request: {
+    bytes: ArrayBuffer | Uint8Array; fileName: string; duration: number;
+    width?: number; height?: number; crf?: number;
+  }): Promise<{ id: string; name: string; src: string; width: number; height: number; duration: number; size: number; sourceName: string; proxyPath: string }> =>
+    ipcRenderer.invoke('kinetix:generate-media-proxy', request),
+  generateGlbLods: (glb: ArrayBuffer | Uint8Array, ratios?: number[]): Promise<{
+    outputDirectory: string; manifestPath: string; sourceSha256: string; blenderVersion: string;
+    levels: Array<{ level: number; file: string; ratio: number; triangles?: number; sourceTriangles?: number; sha256: string; bytes: number }>;
+  } | null> => ipcRenderer.invoke('kinetix:generate-glb-lods', { glb, ratios }),
+  startCyclesTimelineRender: (request: {
+    width: number; height: number; fps: number; duration: number; frameCount: number; samples?: number; projectName: string;
+  }): Promise<{ sessionId: string; totalFrames: number; sequenceDirectory: string } | null> =>
+    ipcRenderer.invoke('kinetix:start-cycles-timeline-render', request),
+  writeCyclesTimelineFrame: (sessionId: string, frameIndex: number, png: ArrayBuffer | Uint8Array): Promise<{
+    frameIndex: number; completedFrames: number; percent: number;
+  }> => ipcRenderer.invoke('kinetix:write-cycles-timeline-frame', sessionId, frameIndex, png),
+  writeCyclesTimelineAudio: (sessionId: string, bytes: ArrayBuffer | Uint8Array): Promise<{ bytesWritten: number }> =>
+    ipcRenderer.invoke('kinetix:write-cycles-timeline-audio', sessionId, bytes),
+  finishCyclesTimelineRender: (sessionId: string): Promise<{
+    id: string; name: string; src: string; width: number; height: number; fps: number; duration: number;
+    size: number; sequenceDirectory: string; manifestPath: string; manifestSize: number;
+    renderDevice: string; blenderVersion: string; renderedFrames: number;
+  }> => ipcRenderer.invoke('kinetix:finish-cycles-timeline-render', sessionId),
+  cancelCyclesTimelineRender: (sessionId: string): Promise<boolean> =>
+    ipcRenderer.invoke('kinetix:cancel-cycles-timeline-render', sessionId),
+  onCyclesTimelineProgress: (handler: (progress: {
+    sessionId: string; stage: string; frame?: number; totalFrames?: number; completedFrames?: number; percent?: number;
+  }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, progress: {
+      sessionId: string; stage: string; frame?: number; totalFrames?: number; completedFrames?: number; percent?: number;
+    }) => handler(progress);
+    ipcRenderer.on('kinetix:cycles-timeline-progress', listener);
+    return () => ipcRenderer.removeListener('kinetix:cycles-timeline-progress', listener);
+  },
+
   renderCyclesScene: (glb: ArrayBuffer | Uint8Array, settings?: {
     width?: number; height?: number; samples?: number; fps?: number;
     frameStart?: number; frameEnd?: number;
