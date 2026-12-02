@@ -25,6 +25,7 @@ type OfxPlugin = {
   apiVersion: number;
   contexts: string[];
   pixelFormats: string[];
+  pixelFormatsByContext?: Record<string, string[]>;
   parameters: OfxPluginParameter[];
   trustedByUser: boolean;
 };
@@ -84,11 +85,20 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const transitionFileInputRef = useRef<HTMLInputElement>(null);
 
-  const getRenderPixelFormat = (plugin: OfxPlugin): OfxPixelFormat => {
-    const formats = (plugin.pixelFormats ?? []).filter((format): format is OfxPixelFormat =>
+  const getSupportedPixelFormats = (plugin: OfxPlugin, context: 'filter' | 'transition'): OfxPixelFormat[] => {
+    const contextKey = context === 'filter'
+      ? 'OfxImageEffectContextFilter'
+      : 'OfxImageEffectContextTransition';
+    const reported = plugin.pixelFormatsByContext?.[contextKey] ?? plugin.pixelFormats;
+    return (reported ?? []).filter((format): format is OfxPixelFormat =>
       format === 'RGBA8' || format === 'RGBA16F' || format === 'RGBA32F'
     );
-    const selected = selectedPixelFormats[plugin.identifier];
+  };
+
+  const getRenderPixelFormat = (plugin: OfxPlugin, context: 'filter' | 'transition'): OfxPixelFormat => {
+    const formats = getSupportedPixelFormats(plugin, context);
+    const selectionKey = plugin.identifier + ':' + context;
+    const selected = selectedPixelFormats[selectionKey];
     if (selected && formats.includes(selected)) return selected;
     if (formats.includes('RGBA16F')) return 'RGBA16F';
     if (formats.includes('RGBA32F')) return 'RGBA32F';
@@ -180,7 +190,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
         pixelFormat: getRenderPixelFormat(plugins.find((plugin) => plugin.identifier === pluginId) ?? {
           identifier: pluginId, label: pluginId, vendor: '', version: { major: 0, minor: 0, patch: 0 },
           api: '', apiVersion: 1, contexts: [], pixelFormats: ['RGBA8'], parameters: [], trustedByUser: false,
-        }),
+        }, 'filter'),
         parameters: getRenderParameters(plugins.find((plugin) => plugin.identifier === pluginId) ?? {
           identifier: pluginId, label: pluginId, vendor: '', version: { major: 0, minor: 0, patch: 0 },
           api: '', apiVersion: 1, contexts: [], pixelFormats: [], parameters: [], trustedByUser: false,
@@ -238,7 +248,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
           fps: 30,
           timeSeconds: 0,
           pixelAspect: 1,
-          pixelFormat: getRenderPixelFormat(plugin),
+          pixelFormat: getRenderPixelFormat(plugin, 'filter'),
           rgba: frame.data.slice().buffer,
           parameters: getRenderParameters(plugin),
         });
@@ -346,7 +356,7 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
         fps: 30,
         timeSeconds: 0,
         pixelAspect: 1,
-        pixelFormat: getRenderPixelFormat(plugin),
+        pixelFormat: getRenderPixelFormat(plugin, 'transition'),
         inputs: [
           { name: 'SourceFrom', frames: [{ timeSeconds: 0, rgba: sourceFrom }] },
           { name: 'SourceTo', frames: [{ timeSeconds: 0, rgba: sourceTo }] },
@@ -499,23 +509,29 @@ export const OfxPluginsPanel: React.FC<OfxPluginsPanelProps> = ({
                 <span className="rounded bg-[#273142] px-1.5 py-1 text-[#C6D2E5]">v{plugin.version.major}.{plugin.version.minor}.{plugin.version.patch}</span>
                 {plugin.contexts.map((context) => <span key={context} className="rounded bg-[#202B3C] px-1.5 py-1 text-[#AFC8ED]">{formatContext(context)}</span>)}
                 {plugin.pixelFormats.map((format) => <span key={format} className="rounded bg-[#2B2A25] px-1.5 py-1 text-[#DDC991]">{format}</span>)}
-                {plugin.pixelFormats.length > 1 && (
-                  <label className="ml-auto flex items-center gap-1 text-[9px] text-[#B8C7DB]">
-                    Render depth
-                    <select
-                      value={getRenderPixelFormat(plugin)}
-                      onChange={(event) => setSelectedPixelFormats((current) => ({
-                        ...current,
-                        [plugin.identifier]: event.target.value as OfxPixelFormat,
-                      }))}
-                      className="rounded border border-[#3B4A5D] bg-[#1B2431] px-1.5 py-1 text-[9px] text-white"
-                    >
-                      {plugin.pixelFormats.filter((format): format is OfxPixelFormat =>
-                        format === 'RGBA8' || format === 'RGBA16F' || format === 'RGBA32F'
-                      ).map((format) => <option key={format} value={format}>{format}</option>)}
-                    </select>
-                  </label>
-                )}
+                {(['filter', 'transition'] as const).map((context) => {
+                  const formats = getSupportedPixelFormats(plugin, context);
+                  const supportsContext = context === 'filter'
+                    ? supportsFilterContext(plugin.contexts)
+                    : supportsTransitionContext(plugin.contexts);
+                  if (!supportsContext || formats.length < 2) return null;
+                  const selectionKey = plugin.identifier + ':' + context;
+                  return (
+                    <label key={context} className="ml-auto flex items-center gap-1 text-[9px] text-[#B8C7DB]">
+                      {context === 'filter' ? 'Filter depth' : 'Transition depth'}
+                      <select
+                        value={getRenderPixelFormat(plugin, context)}
+                        onChange={(event) => setSelectedPixelFormats((current) => ({
+                          ...current,
+                          [selectionKey]: event.target.value as OfxPixelFormat,
+                        }))}
+                        className="rounded border border-[#3B4A5D] bg-[#1B2431] px-1.5 py-1 text-[9px] text-white"
+                      >
+                        {formats.map((format) => <option key={format} value={format}>{format}</option>)}
+                      </select>
+                    </label>
+                  );
+                })}
               </div>
               {plugin.parameters?.some((parameter) => parameter.editable && !parameter.secret) && (
                 <div className="mt-3 space-y-2 rounded border border-[#2D3A4B] bg-[#111923] p-2">
