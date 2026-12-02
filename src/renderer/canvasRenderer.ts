@@ -3521,6 +3521,21 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const drawEditPointTransition = (pair: (typeof activeTransitions)[number]) => {
       const { outgoing, incoming, transition, progress } = pair;
       const p = Math.max(0, Math.min(1, progress));
+      if (transition.style === 'ofx') {
+        const frameIndex = Math.round(playheadTime * Math.max(1, composition.fps));
+        const rendered = mediaCache.ofxTransitionFrames.get(transition.id);
+        if (rendered?.frameIndex === frameIndex) {
+          ctx.save();
+          ctx.globalAlpha = 1;
+          ctx.drawImage(rendered.canvas, 0, 0, width, height);
+          ctx.restore();
+        } else {
+          // Keep the preview deterministic while an async native render is being prepared.
+          drawTransitionParticipant(outgoing, 1);
+          drawTransitionParticipant(incoming, p);
+        }
+        return;
+      }
       const direction = transition.direction;
       const strength = Math.max(0.5, Math.min(1.8, transition.intensity));
       if (transition.style === 'dip-black' || transition.style === 'dip-white') {
