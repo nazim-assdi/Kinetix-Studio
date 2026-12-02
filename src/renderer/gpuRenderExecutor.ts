@@ -1,4 +1,4 @@
-import { compileGpuRenderGraph, type CompiledGpuRenderGraph, type GpuRenderNode } from './gpuRenderGraph';
+import { compileGpuRenderGraph, type CompiledGpuRenderGraph, type GpuRenderNode, type GpuTextureFormat } from './gpuRenderGraph';
 
 type GpuDeviceLike = any;
 type GpuTextureLike = any;
@@ -29,83 +29,241 @@ export interface WebGpuRenderExecutor {
   destroy(): void;
 }
 
-const SHADER = [
-  'struct Params {',
-  '  mode: u32,',
-  '  opacity: f32,',
-  '  mixAmount: f32,',
-  '  brightness: f32,',
-  '  contrast: f32,',
-  '  saturation: f32,',
-  '  scaleX: f32,',
-  '  scaleY: f32,',
-  '  offsetX: f32,',
-  '  offsetY: f32,',
-  '};',
-  '@group(0) @binding(0) var linearSampler: sampler;',
-  '@group(0) @binding(1) var sourceA: texture_2d<f32>;',
-  '@group(0) @binding(2) var sourceB: texture_2d<f32>;',
-  '@group(0) @binding(3) var<uniform> params: Params;',
-  'struct VertexOutput {',
-  '  @builtin(position) position: vec4<f32>,',
-  '  @location(0) uv: vec2<f32>,',
-  '};',
-  '@vertex',
-  'fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {',
-  '  var positions = array<vec2<f32>, 3>(',
-  '    vec2<f32>(-1.0, -1.0),',
-  '    vec2<f32>( 3.0, -1.0),',
-  '    vec2<f32>(-1.0,  3.0)',
-  '  );',
-  '  var output: VertexOutput;',
-  '  let position = positions[vertexIndex];',
-  '  output.position = vec4<f32>(position, 0.0, 1.0);',
-  '  output.uv = vec2<f32>((position.x + 1.0) * 0.5, 1.0 - (position.y + 1.0) * 0.5);',
-  '  return output;',
-  '}',
-  '@fragment',
-  'fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {',
-  '  let uv = (input.uv - vec2<f32>(0.5, 0.5)) *',
-  '           vec2<f32>(params.scaleX, params.scaleY) +',
-  '           vec2<f32>(0.5 + params.offsetX, 0.5 + params.offsetY);',
-  '  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {',
-  '    return vec4<f32>(0.0);',
-  '  }',
-  '  let a = textureSample(sourceA, linearSampler, uv);',
-  '  let b = textureSample(sourceB, linearSampler, uv);',
-  '  if (params.mode == 1u) {',
-  '    let top = b * params.opacity;',
-  '    return top + a * (1.0 - top.a);',
-  '  }',
-  '  if (params.mode == 2u) {',
-  '    return mix(a, b, clamp(params.mixAmount, 0.0, 1.0));',
-  '  }',
-  '  if (params.mode == 3u) {',
-  '    let contrasted = (a.rgb - vec3<f32>(0.5)) * max(0.0, params.contrast) + vec3<f32>(0.5 + params.brightness);',
-  '    let luminance = dot(contrasted, vec3<f32>(0.2126, 0.7152, 0.0722));',
-  '    let saturated = mix(vec3<f32>(luminance), contrasted, max(0.0, params.saturation));',
-  '    return vec4<f32>(clamp(saturated, vec3<f32>(0.0), vec3<f32>(1.0)), a.a * params.opacity);',
-  '  }',
-  '  if (params.mode == 4u) {',
-  '    return a * vec4<f32>(1.0, 1.0, 1.0, b.r);',
-  '  }',
-  '  return a * params.opacity;',
-  '}',
-].join('\n');
+const SHADER = `
+struct Params {
+  mode: u32,
+  blendMode: u32,
+  transitionStyle: u32,
+  direction: u32,
+  decodeSrgb: u32,
+  toneMap: u32,
+  opacity: f32,
+  mixAmount: f32,
+  brightness: f32,
+  contrast: f32,
+  saturation: f32,
+  scaleX: f32,
+  scaleY: f32,
+  offsetX: f32,
+  offsetY: f32,
+  feather: f32,
+};
+
+@group(0) @binding(0) var linearSampler: sampler;
+@group(0) @binding(1) var sourceA: texture_2d<f32>;
+@group(0) @binding(2) var sourceB: texture_2d<f32>;
+@group(0) @binding(3) var<uniform> params: Params;
+
+struct VertexOutput {
+  @builtin(position) position: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vertexMain(@builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
+  var positions = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>( 3.0, -1.0),
+    vec2<f32>(-1.0,  3.0)
+  );
+  var output: VertexOutput;
+  let position = positions[vertexIndex];
+  output.position = vec4<f32>(position, 0.0, 1.0);
+  output.uv = vec2<f32>((position.x + 1.0) * 0.5, 1.0 - (position.y + 1.0) * 0.5);
+  return output;
+}
+
+fn srgbToLinearChannel(value: f32) -> f32 {
+  if (value <= 0.04045) { return value / 12.92; }
+  return pow((value + 0.055) / 1.055, 2.4);
+}
+
+fn linearToSrgbChannel(value: f32) -> f32 {
+  let v = max(0.0, value);
+  if (v <= 0.0031308) { return v * 12.92; }
+  return 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+}
+
+fn decodePremultipliedSrgb(sample: vec4<f32>) -> vec4<f32> {
+  if (params.decodeSrgb == 0u || sample.a <= 0.00001) { return sample; }
+  let straight = sample.rgb / sample.a;
+  return vec4<f32>(
+    vec3<f32>(
+      srgbToLinearChannel(straight.r),
+      srgbToLinearChannel(straight.g),
+      srgbToLinearChannel(straight.b)
+    ) * sample.a,
+    sample.a
+  );
+}
+
+fn blendRgb(backdrop: vec3<f32>, source: vec3<f32>) -> vec3<f32> {
+  if (params.blendMode == 1u) { return backdrop * source; }
+  if (params.blendMode == 2u) { return backdrop + source - backdrop * source; }
+  if (params.blendMode == 3u) {
+    return select(
+      2.0 * backdrop * source,
+      vec3<f32>(1.0) - 2.0 * (vec3<f32>(1.0) - backdrop) * (vec3<f32>(1.0) - source),
+      backdrop > vec3<f32>(0.5)
+    );
+  }
+  if (params.blendMode == 4u) { return min(vec3<f32>(1.0), backdrop + source); }
+  return source;
+}
+
+fn composite(backdropPremult: vec4<f32>, sourcePremult: vec4<f32>) -> vec4<f32> {
+  let src = sourcePremult * clamp(params.opacity, 0.0, 1.0);
+  let dst = backdropPremult;
+  let srcAlpha = clamp(src.a, 0.0, 1.0);
+  let dstAlpha = clamp(dst.a, 0.0, 1.0);
+  let srcStraight = select(vec3<f32>(0.0), src.rgb / max(srcAlpha, 0.00001), srcAlpha > 0.00001);
+  let dstStraight = select(vec3<f32>(0.0), dst.rgb / max(dstAlpha, 0.00001), dstAlpha > 0.00001);
+  let blended = blendRgb(dstStraight, srcStraight);
+  let rgb = src.rgb * (1.0 - dstAlpha) + dst.rgb * (1.0 - srcAlpha) +
+    blended * (srcAlpha * dstAlpha);
+  return vec4<f32>(rgb, srcAlpha + dstAlpha * (1.0 - srcAlpha));
+}
+
+fn acesToneMap(value: vec3<f32>) -> vec3<f32> {
+  let x = max(vec3<f32>(0.0), value);
+  return clamp((x * (2.51 * x + vec3<f32>(0.03))) /
+    (x * (2.43 * x + vec3<f32>(0.59)) + vec3<f32>(0.14)), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
+  let transformedUv = (input.uv - vec2<f32>(0.5, 0.5)) *
+    vec2<f32>(max(0.0001, params.scaleX), max(0.0001, params.scaleY)) +
+    vec2<f32>(0.5 + params.offsetX, 0.5 + params.offsetY);
+  let aUv = clamp(transformedUv, vec2<f32>(0.0), vec2<f32>(1.0));
+  var a = decodePremultipliedSrgb(textureSample(sourceA, linearSampler, aUv));
+  let b = decodePremultipliedSrgb(textureSample(sourceB, linearSampler, input.uv));
+
+  if (params.mode == 1u) {
+    return composite(a, b);
+  }
+
+  if (params.mode == 2u) {
+    let p = clamp(params.mixAmount, 0.0, 1.0);
+    if (params.transitionStyle == 1u) {
+      if (p < 0.5) { return a * (1.0 - p * 2.0); }
+      return b * ((p - 0.5) * 2.0);
+    }
+    if (params.transitionStyle == 2u) {
+      if (p < 0.5) { return mix(a, vec4<f32>(1.0, 1.0, 1.0, 1.0), p * 2.0); }
+      return mix(vec4<f32>(1.0, 1.0, 1.0, 1.0), b, (p - 0.5) * 2.0);
+    }
+    if (params.transitionStyle == 3u) {
+      let axis = select(input.uv.x, input.uv.y, params.direction >= 2u);
+      let reverse = (params.direction == 1u || params.direction == 2u);
+      let reveal = select(axis <= p, axis >= (1.0 - p), reverse);
+      return select(a, b, reveal);
+    }
+    if (params.transitionStyle == 4u) {
+      var fromUv = input.uv;
+      var toUv = input.uv;
+      if (params.direction == 0u) {
+        fromUv.x = input.uv.x + p;
+        toUv.x = input.uv.x - (1.0 - p);
+      } else if (params.direction == 1u) {
+        fromUv.x = input.uv.x - p;
+        toUv.x = input.uv.x + (1.0 - p);
+      } else if (params.direction == 2u) {
+        fromUv.y = input.uv.y + p;
+        toUv.y = input.uv.y - (1.0 - p);
+      } else {
+        fromUv.y = input.uv.y - p;
+        toUv.y = input.uv.y + (1.0 - p);
+      }
+      let fromInside = all(fromUv >= vec2<f32>(0.0)) && all(fromUv <= vec2<f32>(1.0));
+      let toInside = all(toUv >= vec2<f32>(0.0)) && all(toUv <= vec2<f32>(1.0));
+      let fromColor = select(vec4<f32>(0.0), textureSample(sourceA, linearSampler, clamp(fromUv, vec2<f32>(0.0), vec2<f32>(1.0))), fromInside);
+      let toColor = select(vec4<f32>(0.0), textureSample(sourceB, linearSampler, clamp(toUv, vec2<f32>(0.0), vec2<f32>(1.0))), toInside);
+      return mix(fromColor, toColor, select(0.0, 1.0, toInside));
+    }
+    if (params.transitionStyle == 5u) {
+      let zoom = 0.90 + 0.10 * p;
+      let zoomUv = (input.uv - vec2<f32>(0.5)) / zoom + vec2<f32>(0.5);
+      let incoming = textureSample(sourceB, linearSampler, clamp(zoomUv, vec2<f32>(0.0), vec2<f32>(1.0)));
+      return mix(a, incoming, p);
+    }
+    return mix(a, b, p);
+  }
+
+  if (params.mode == 3u) {
+    let contrasted = (a.rgb - vec3<f32>(0.18)) * max(0.0, params.contrast) +
+      vec3<f32>(0.18 + params.brightness);
+    let luminance = dot(contrasted, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let saturated = mix(vec3<f32>(luminance), contrasted, max(0.0, params.saturation));
+    return vec4<f32>(saturated * a.a * clamp(params.opacity, 0.0, 1.0), a.a * clamp(params.opacity, 0.0, 1.0));
+  }
+
+  if (params.mode == 4u) {
+    let maskValue = clamp(b.r, 0.0, 1.0);
+    return a * vec4<f32>(1.0, 1.0, 1.0, maskValue);
+  }
+
+  if (params.mode == 5u) {
+    var rgb = a.rgb;
+    if (params.toneMap == 1u) { rgb = acesToneMap(rgb); }
+    let alpha = clamp(a.a, 0.0, 1.0);
+    let straight = select(vec3<f32>(0.0), rgb / max(alpha, 0.00001), alpha > 0.00001);
+    let encoded = vec3<f32>(
+      linearToSrgbChannel(straight.r),
+      linearToSrgbChannel(straight.g),
+      linearToSrgbChannel(straight.b)
+    );
+    return vec4<f32>(encoded * alpha, alpha);
+  }
+
+  return a;
+}
+`;
 
 function modeForNode(node: GpuRenderNode): number {
   switch (node.kind) {
-    case 'blend':
-    case 'composite': return 1;
+    case 'composite':
+    case 'blend': return 1;
     case 'transition': return 2;
     case 'effect': return 3;
     case 'mask': return 4;
+    case 'output':
+    case 'tone-map': return 5;
     case 'source':
-    case 'transform':
-    case 'output': return 0;
+    case 'transform': return 0;
     case 'camera':
     case 'light':
-      throw new Error('The initial WebGPU executor does not yet implement 3D camera or light passes.');
+      throw new Error('3D camera and light stages are rasterized by the existing scene renderer before GPU composition.');
+  }
+}
+
+function blendModeCode(value: GpuRenderNode['parameters'] extends infer P ? P extends { blendMode?: infer B } ? B : never : never): number {
+  switch (value) {
+    case 'multiply': return 1;
+    case 'screen': return 2;
+    case 'overlay': return 3;
+    case 'add': return 4;
+    default: return 0;
+  }
+}
+
+function transitionCode(value: GpuRenderNode['parameters'] extends infer P ? P extends { transitionStyle?: infer T } ? T : never : never): number {
+  switch (value) {
+    case 'dip-black': return 1;
+    case 'dip-white': return 2;
+    case 'wipe': return 3;
+    case 'push': return 4;
+    case 'zoom': return 5;
+    default: return 0;
+  }
+}
+
+function directionCode(value: GpuRenderNode['parameters'] extends infer P ? P extends { direction?: infer D } ? D : never : never): number {
+  switch (value) {
+    case 'right': return 1;
+    case 'up': return 2;
+    case 'down': return 3;
+    default: return 0;
   }
 }
 
@@ -117,25 +275,34 @@ function writeUniforms(buffer: ArrayBuffer, node: GpuRenderNode): void {
   const view = new DataView(buffer);
   const params = node.parameters ?? {};
   view.setUint32(0, modeForNode(node), true);
-  view.setFloat32(4, finiteParam(params.opacity, 1), true);
-  view.setFloat32(8, finiteParam(params.mixAmount, 0.5), true);
-  view.setFloat32(12, finiteParam(params.brightness, 0), true);
-  view.setFloat32(16, finiteParam(params.contrast, 1), true);
-  view.setFloat32(20, finiteParam(params.saturation, 1), true);
-  view.setFloat32(24, Math.max(0.0001, finiteParam(params.scaleX, 1)), true);
-  view.setFloat32(28, Math.max(0.0001, finiteParam(params.scaleY, 1)), true);
-  view.setFloat32(32, finiteParam(params.offsetX, 0), true);
-  view.setFloat32(36, finiteParam(params.offsetY, 0), true);
+  view.setUint32(4, blendModeCode(params.blendMode), true);
+  view.setUint32(8, transitionCode(params.transitionStyle), true);
+  view.setUint32(12, directionCode(params.direction), true);
+  view.setUint32(16, params.decodeSrgb ? 1 : 0, true);
+  view.setUint32(20, params.toneMap === 'aces' ? 1 : 0, true);
+  view.setFloat32(24, finiteParam(params.opacity, 1), true);
+  view.setFloat32(28, finiteParam(params.mixAmount, 0.5), true);
+  view.setFloat32(32, finiteParam(params.brightness, 0), true);
+  view.setFloat32(36, finiteParam(params.contrast, 1), true);
+  view.setFloat32(40, finiteParam(params.saturation, 1), true);
+  view.setFloat32(44, Math.max(0.0001, finiteParam(params.scaleX, 1)), true);
+  view.setFloat32(48, Math.max(0.0001, finiteParam(params.scaleY, 1)), true);
+  view.setFloat32(52, finiteParam(params.offsetX, 0), true);
+  view.setFloat32(56, finiteParam(params.offsetY, 0), true);
+  view.setFloat32(60, finiteParam(params.feather, 0), true);
 }
 
-async function createStagingCanvas(source: CanvasImageSource, width: number, height: number): Promise<HTMLCanvasElement> {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Could not create a staging canvas for GPU upload.');
-  context.drawImage(source, 0, 0, width, height);
-  return canvas;
+function alignTo(value: number, alignment: number): number {
+  return Math.ceil(value / alignment) * alignment;
+}
+
+function decodeHalf(value: number): number {
+  const sign = value & 0x8000 ? -1 : 1;
+  const exponent = (value >> 10) & 0x1f;
+  const mantissa = value & 0x03ff;
+  if (exponent === 0) return sign * Math.pow(2, -14) * (mantissa / 1024);
+  if (exponent === 0x1f) return mantissa ? Number.NaN : sign * Infinity;
+  return sign * Math.pow(2, exponent - 15) * (1 + mantissa / 1024);
 }
 
 export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor | null> {
@@ -146,17 +313,23 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
   const device: GpuDeviceLike = await adapter.requestDevice();
   let destroyed = false;
   let lostReason: string | null = null;
+  const texturePool = new Map<string, GpuTextureLike[]>();
   void device.lost.then((info: { message?: string }) => {
     lostReason = info?.message ?? 'The WebGPU device was lost.';
+    for (const list of texturePool.values()) list.forEach((texture) => texture.destroy());
+    texturePool.clear();
   });
 
   const shader = device.createShaderModule({ code: SHADER });
-  const pipeline = await device.createRenderPipelineAsync({
-    layout: 'auto',
-    vertex: { module: shader, entryPoint: 'vertexMain' },
-    fragment: { module: shader, entryPoint: 'fragmentMain', targets: [{ format: 'rgba8unorm' }] },
-    primitive: { topology: 'triangle-list', cullMode: 'none' },
-  });
+  const pipelines = new Map<GpuTextureFormat, any>();
+  for (const format of ['rgba8unorm', 'rgba16float'] as GpuTextureFormat[]) {
+    pipelines.set(format, await device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: shader, entryPoint: 'vertexMain' },
+      fragment: { module: shader, entryPoint: 'fragmentMain', targets: [{ format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+    }));
+  }
   const sampler = device.createSampler({
     magFilter: 'linear',
     minFilter: 'linear',
@@ -169,6 +342,25 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
     if (destroyed) throw new Error('The WebGPU executor has been destroyed.');
     if (lostReason) throw new Error('The WebGPU device is unavailable: ' + lostReason);
   };
+  const textureKey = (width: number, height: number, format: GpuTextureFormat) => width + 'x' + height + ':' + format;
+  const acquireTexture = (width: number, height: number, format: GpuTextureFormat): GpuTextureLike => {
+    const key = textureKey(width, height, format);
+    const pooled = texturePool.get(key);
+    const existing = pooled?.pop();
+    if (existing) return existing;
+    return device.createTexture({
+      size: { width, height, depthOrArrayLayers: 1 },
+      format,
+      usage: TEXTURE_BINDING | COPY_DST | COPY_SRC | RENDER_ATTACHMENT,
+    });
+  };
+  const recycleTexture = (texture: GpuTextureLike, width: number, height: number, format: GpuTextureFormat) => {
+    if (destroyed || lostReason) { texture.destroy(); return; }
+    const key = textureKey(width, height, format);
+    const list = texturePool.get(key) ?? [];
+    if (list.length >= 8) texture.destroy();
+    else { list.push(texture); texturePool.set(key, list); }
+  };
 
   return {
     adapterInfo: info as Record<string, unknown>,
@@ -177,120 +369,166 @@ export async function createWebGpuRenderExecutor(): Promise<WebGpuRenderExecutor
       ensureReady();
       const graph = compileGpuRenderGraph(nodes, outputNodeId);
       const textures = new Map<string, GpuTextureLike>();
-      const ownedTextures: GpuTextureLike[] = [];
+      const textureFormats = new Map<string, GpuTextureFormat>();
+      const textureSizes = new Map<string, { width: number; height: number }>();
+      const lifetimes = new Map(graph.resourceLifetimes.map((item) => [item.resourceId, item.lastUse]));
+      const ownedDuringFailure = new Set<GpuTextureLike>();
+      let outputResourceId = '';
+      let outputTexture: GpuTextureLike | null = null;
       try {
-        for (const node of graph.orderedNodes) {
+        for (let index = 0; index < graph.orderedNodes.length; index++) {
           ensureReady();
-          if (node.output.format !== 'rgba8unorm') throw new Error('The initial WebGPU executor supports rgba8unorm resources only.');
-          const texture = device.createTexture({
-            size: { width: node.output.width, height: node.output.height, depthOrArrayLayers: 1 },
-            format: 'rgba8unorm',
-            usage: TEXTURE_BINDING | COPY_DST | COPY_SRC | RENDER_ATTACHMENT,
-          });
+          const node = graph.orderedNodes[index];
+          const { width, height, format } = node.output;
+          const texture = acquireTexture(width, height, format);
           textures.set(node.output.id, texture);
-          ownedTextures.push(texture);
+          textureFormats.set(node.output.id, format);
+          textureSizes.set(node.output.id, { width, height });
+          ownedDuringFailure.add(texture);
 
           if (node.kind === 'source') {
+            if (format !== 'rgba8unorm') throw new Error('External Canvas/video uploads must use rgba8unorm source textures.');
             const source = sources.get(node.output.id);
             if (!source) throw new Error('No source image was supplied for GPU resource: ' + node.output.id);
-            const staging = await createStagingCanvas(source, node.output.width, node.output.height);
             device.queue.copyExternalImageToTexture(
-              { source: staging },
+              { source },
               { texture },
-              { width: node.output.width, height: node.output.height }
+              { width, height }
             );
-            continue;
+          } else {
+            if (node.inputs.length < 1 || node.inputs.length > 2) {
+              throw new Error('GPU pass ' + node.id + ' requires one or two input textures.');
+            }
+            const first = textures.get(node.inputs[0]);
+            const second = node.inputs[1] ? textures.get(node.inputs[1]) : first;
+            if (!first || !second) throw new Error('GPU pass inputs are unavailable for ' + node.id);
+            const pipeline = pipelines.get(format);
+            if (!pipeline) throw new Error('No WebGPU render pipeline exists for ' + format + '.');
+            const uniformData = new ArrayBuffer(64);
+            writeUniforms(uniformData, node);
+            const uniformBuffer = device.createBuffer({ size: uniformData.byteLength, usage: 0x40 | 0x08 });
+            device.queue.writeBuffer(uniformBuffer, 0, uniformData);
+            const bindGroup = device.createBindGroup({
+              layout: pipeline.getBindGroupLayout(0),
+              entries: [
+                { binding: 0, resource: sampler },
+                { binding: 1, resource: first.createView() },
+                { binding: 2, resource: second.createView() },
+                { binding: 3, resource: { buffer: uniformBuffer } },
+              ],
+            });
+            const encoder = device.createCommandEncoder();
+            const pass = encoder.beginRenderPass({
+              colorAttachments: [{
+                view: texture.createView(),
+                clearValue: { r: 0, g: 0, b: 0, a: 0 },
+                loadOp: 'clear',
+                storeOp: 'store',
+              }],
+            });
+            pass.setPipeline(pipeline);
+            pass.setBindGroup(0, bindGroup);
+            pass.draw(3, 1, 0, 0);
+            pass.end();
+            device.queue.submit([encoder.finish()]);
+            uniformBuffer.destroy();
           }
 
-          if (node.inputs.length < 1 || node.inputs.length > 2) {
-            throw new Error('GPU pass ' + node.id + ' requires one or two input textures.');
+          if (node.id === outputNodeId) {
+            outputResourceId = node.output.id;
+            outputTexture = texture;
           }
-          const first = textures.get(node.inputs[0]);
-          const second = node.inputs[1] ? textures.get(node.inputs[1]) : first;
-          if (!first || !second) throw new Error('GPU pass inputs are unavailable for ' + node.id);
 
-          const uniformData = new ArrayBuffer(48);
-          writeUniforms(uniformData, node);
-          const uniformBuffer = device.createBuffer({ size: uniformData.byteLength, usage: 0x40 | 0x08 });
-          device.queue.writeBuffer(uniformBuffer, 0, uniformData);
-          const bindGroup = device.createBindGroup({
-            layout: pipeline.getBindGroupLayout(0),
-            entries: [
-              { binding: 0, resource: sampler },
-              { binding: 1, resource: first.createView() },
-              { binding: 2, resource: second.createView() },
-              { binding: 3, resource: { buffer: uniformBuffer } },
-            ],
-          });
-          const encoder = device.createCommandEncoder();
-          const pass = encoder.beginRenderPass({
-            colorAttachments: [{
-              view: texture.createView(),
-              clearValue: { r: 0, g: 0, b: 0, a: 0 },
-              loadOp: 'clear',
-              storeOp: 'store',
-            }],
-          });
-          pass.setPipeline(pipeline);
-          pass.setBindGroup(0, bindGroup);
-          pass.draw(3, 1, 0, 0);
-          pass.end();
-          device.queue.submit([encoder.finish()]);
-          uniformBuffer.destroy();
+          // Reuse a resource only after its final consumer has been submitted.
+          for (const [resourceId, lastUse] of lifetimes) {
+            if (lastUse !== index || resourceId === outputResourceId) continue;
+            const expired = textures.get(resourceId);
+            if (!expired) continue;
+            const size = textureSizes.get(resourceId)!;
+            const expiredFormat = textureFormats.get(resourceId)!;
+            textures.delete(resourceId);
+            textureSizes.delete(resourceId);
+            textureFormats.delete(resourceId);
+            ownedDuringFailure.delete(expired);
+            recycleTexture(expired, size.width, size.height, expiredFormat);
+          }
+          // Source uploads are queued before their first consuming pass. A
+          // queue submission after that pass orders later texture reuse safely.
+          if (node.kind === 'source') device.queue.submit([]);
         }
 
         const outputNode = graph.orderedNodes.find((node) => node.id === outputNodeId);
-        if (!outputNode) throw new Error('The compiled GPU graph has no final output pass.');
-        const outputTexture = textures.get(outputNode.output.id);
-        if (!outputTexture) throw new Error('The GPU graph did not produce an output texture.');
-
-        const readback = async (): Promise<ImageData> => {
-          ensureReady();
-          const width = graph.width;
-          const height = graph.height;
-          const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
-          const readBuffer = device.createBuffer({
-            size: bytesPerRow * height,
-            usage: BUFFER_MAP_READ | BUFFER_COPY_DST,
-          });
-          const encoder = device.createCommandEncoder();
-          encoder.copyTextureToBuffer(
-            { texture: outputTexture },
-            { buffer: readBuffer, bytesPerRow, rowsPerImage: height },
-            { width, height, depthOrArrayLayers: 1 }
-          );
-          device.queue.submit([encoder.finish()]);
-          await readBuffer.mapAsync(1);
-          const mapped = new Uint8Array(readBuffer.getMappedRange());
-          const pixels = new Uint8ClampedArray(width * height * 4);
-          for (let y = 0; y < height; y++) {
-            pixels.set(mapped.subarray(y * bytesPerRow, y * bytesPerRow + width * 4), y * width * 4);
-          }
-          readBuffer.unmap();
-          readBuffer.destroy();
-          return new ImageData(pixels, width, height);
-        };
-
+        if (!outputNode || !outputTexture) throw new Error('The compiled GPU graph has no final output texture.');
+        ownedDuringFailure.delete(outputTexture);
         let resultDestroyed = false;
         return {
           graph,
           outputTexture,
           textures,
-          readback,
+          async readback(): Promise<ImageData> {
+            ensureReady();
+            const width = graph.width;
+            const height = graph.height;
+            const bytesPerPixel = outputNode.output.format === 'rgba16float' ? 8 : 4;
+            const bytesPerRow = alignTo(width * bytesPerPixel, 256);
+            const readBuffer = device.createBuffer({
+              size: bytesPerRow * height,
+              usage: BUFFER_MAP_READ | BUFFER_COPY_DST,
+            });
+            const encoder = device.createCommandEncoder();
+            encoder.copyTextureToBuffer(
+              { texture: outputTexture },
+              { buffer: readBuffer, bytesPerRow, rowsPerImage: height },
+              { width, height, depthOrArrayLayers: 1 }
+            );
+            device.queue.submit([encoder.finish()]);
+            await readBuffer.mapAsync(1);
+            const mapped = new Uint8Array(readBuffer.getMappedRange());
+            const pixels = new Uint8ClampedArray(width * height * 4);
+            for (let y = 0; y < height; y++) {
+              const srcRow = y * bytesPerRow;
+              for (let x = 0; x < width; x++) {
+                const pixel = y * width + x;
+                if (bytesPerPixel === 4) {
+                  const offset = srcRow + x * 4;
+                  pixels[pixel * 4] = mapped[offset];
+                  pixels[pixel * 4 + 1] = mapped[offset + 1];
+                  pixels[pixel * 4 + 2] = mapped[offset + 2];
+                  pixels[pixel * 4 + 3] = mapped[offset + 3];
+                } else {
+                  const view = new DataView(mapped.buffer, mapped.byteOffset + srcRow + x * 8, 8);
+                  const alpha = Math.max(0, Math.min(1, decodeHalf(view.getUint16(6, true))));
+                  for (let channel = 0; channel < 3; channel++) {
+                    const linear = Math.max(0, decodeHalf(view.getUint16(channel * 2, true)));
+                    const encoded = Math.max(0, Math.min(1, Math.pow(linear, 1 / 2.2)));
+                    pixels[pixel * 4 + channel] = Math.round(encoded * 255);
+                  }
+                  pixels[pixel * 4 + 3] = Math.round(alpha * 255);
+                }
+              }
+            }
+            readBuffer.unmap();
+            readBuffer.destroy();
+            return new ImageData(pixels, width, height);
+          },
           destroy() {
             if (resultDestroyed) return;
             resultDestroyed = true;
-            for (const resource of ownedTextures) resource.destroy();
+            const size = { width: outputNode.output.width, height: outputNode.output.height };
+            recycleTexture(outputTexture!, size.width, size.height, outputNode.output.format);
           },
         };
       } catch (error) {
-        for (const texture of ownedTextures) texture.destroy();
+        for (const texture of ownedDuringFailure) texture.destroy();
+        textures.clear();
         throw error;
       }
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      for (const list of texturePool.values()) list.forEach((texture) => texture.destroy());
+      texturePool.clear();
       device.destroy();
     },
   };
