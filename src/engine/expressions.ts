@@ -681,16 +681,39 @@ function createExpressionScope(ctx: ExpressionContext, state: RuntimeState): Sco
     const sampleImageAsync = (point: number[], radius = [0.5, 0.5], postEffect = true, sampleTime = time) =>
       ctx.host?.sampleImageAsync?.(layer.id, point, radius, postEffect, sampleTime) ??
       Promise.resolve(sampleImage(point, radius, postEffect, sampleTime));
-    const textApi = textDocument ? Object.freeze({
-      sourceText: textDocument,
+    const sourceTextDocument = textDocument ? Object.freeze({
+      ...textDocument,
+      /** AE-compatible character style lookup; indices are zero-based UTF-16 offsets. */
+      getStyleAt: markFunction((index: number) => {
+        const safeIndex = Math.max(0, Math.min(textDocument.text.length - 1, Math.floor(Number(index) || 0)));
+        const range = textDocument.characterStyles.find((item) => safeIndex >= item.start && safeIndex < item.end);
+        return Object.freeze({ ...(range?.style ?? {}) });
+      }, state),
+      /** AE-compatible paragraph style lookup; indices are zero-based UTF-16 offsets. */
+      getParagraphStyleAt: markFunction((index: number) => {
+        const safeIndex = Math.max(0, Math.min(textDocument.text.length - 1, Math.floor(Number(index) || 0)));
+        const range = textDocument.paragraphStyles.find((item) => safeIndex >= item.start && safeIndex < item.end);
+        return range ? Object.freeze({ ...range }) : undefined;
+      }, state),
+      toString: markFunction(() => textDocument.text, state),
+      valueOf: markFunction(() => textDocument.text, state),
+    }) : undefined;
+    const textApi = textDocument && sourceTextDocument ? Object.freeze({
+      sourceText: sourceTextDocument,
+      /** Read-only TextDocument fields are mirrored on the text group for convenient expressions. */
+      document: sourceTextDocument,
       animator: Object.freeze({ selector: Object.freeze({ amount: 100 }) }),
       characterRange: markFunction((start: number, length = 1) => {
-        const style = textDocument.characterStyles.find((range) => start >= range.start && start < range.end)?.style ?? {};
-        return Object.freeze({ start, length, ...style, text: textDocument.text.slice(start, start + length) });
+        const from = Math.max(0, Math.min(textDocument.text.length, Math.floor(Number(start) || 0)));
+        const count = Math.max(0, Math.min(textDocument.text.length - from, Math.floor(Number(length) || 0)));
+        const style = textDocument.characterStyles.find((range) => from >= range.start && from < range.end)?.style ?? {};
+        return Object.freeze({ start: from, length: count, ...style, text: textDocument.text.slice(from, from + count) });
       }, state),
       paragraphRange: markFunction((start: number, length = 1) => {
-        const style = textDocument.paragraphStyles.find((range) => start >= range.start && start < range.end);
-        return Object.freeze({ start, length, ...(style ?? {}) });
+        const from = Math.max(0, Math.min(textDocument.text.length, Math.floor(Number(start) || 0)));
+        const count = Math.max(0, Math.min(textDocument.text.length - from, Math.floor(Number(length) || 0)));
+        const style = textDocument.paragraphStyles.find((range) => from >= range.start && from < range.end);
+        return Object.freeze({ start: from, length: count, ...(style ?? {}) });
       }, state),
     }) : undefined;
     const markerApi = Object.freeze({
