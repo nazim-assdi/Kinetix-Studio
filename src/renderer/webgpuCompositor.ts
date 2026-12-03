@@ -161,7 +161,9 @@ export class WebGpuCompositor {
       const device = (await adapter.requestDevice()) as unknown as GpuCompositorDevice;
       const format = gpu.getPreferredCanvasFormat();
       const module = device.createShaderModule({ code: COMPOSITOR_SHADER });
-      const blendStates: Record<string, {\n        color: { srcFactor: string; dstFactor: string; operation: string };\n        alpha: { srcFactor: string; dstFactor: string; operation: string };\n      }> = {
+      type BlendFactor = 'src-alpha' | 'one-minus-src-alpha' | 'dst' | 'one' | 'one-minus-src';
+      type BlendComponent = { srcFactor: BlendFactor; dstFactor: BlendFactor; operation: 'add' };
+      const blendStates: Record<string, { color: BlendComponent; alpha: BlendComponent }> = {
         normal: {
           color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
           alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
