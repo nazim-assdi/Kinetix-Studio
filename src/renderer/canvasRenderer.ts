@@ -2280,6 +2280,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
     } else if (clip.kind === 'text' && clip.textProps) {
       const tp = clip.textProps;
+      const importedFont = mediaCache.fonts.get(tp.fontFamily ?? 'Plus Jakarta Sans');
       const localT = localPlayT;
       const anim = tp.animator ?? 'none';
       let renderText = tp.text;
@@ -2382,50 +2383,110 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
 
-      renderCtx.font = `${tp.fontWeight} ${tp.fontSize}px "${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
-      renderCtx.textAlign = tp.align;
-      renderCtx.textBaseline = 'middle';
-      if ('letterSpacing' in renderCtx) {
-        (renderCtx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${tp.letterSpacing + animTracking}px`;
-      }
-      const metrics = renderCtx.measureText(tp.text);
-      baseW = Math.max(120, metrics.width + 40);
-      baseH = Math.max(48, tp.fontSize * 1.45);
+      const gpuTextEligible = gpuClipPass && importedFont && anim === 'none' && !advancedAnimator &&
+        renderText === tp.text && animOffsetY === 0 && animScale === 1 && animRotation === 0 &&
+        animBlur === 0 && animTracking === 0;
+      if (gpuTextEligible && importedFont) {
+        const geometry = buildGpuTextGeometry(
+          importedFont, tp.text, tp.fontSize, tp.align, tp.letterSpacing,
+          Math.max(0, Math.min(24, tp.strokeWidth ?? 0)),
+        );
+        baseW = Math.max(120, geometry.advanceWidth + 40);
+        baseH = Math.max(48, tp.fontSize * 1.45);
+        const textDepth = clip.is3D ? Math.max(0, Math.min(120, tp.extrusionDepth ?? 24)) : 0;
+        const frontDepth = -textDepth;
 
-      renderCtx.save();
-      renderCtx.translate(0, animOffsetY);
-      if (animRotation !== 0) renderCtx.rotate(animRotation);
-      if (animScale !== 1) renderCtx.scale(animScale, animScale);
-      if (animBlur > 0) renderCtx.filter = `blur(${animBlur.toFixed(1)}px)`;
-      if (tp.backgroundColor) {
-        renderCtx.fillStyle = tp.backgroundColor;
-        const rx =
-          tp.align === 'left' ? -16 : tp.align === 'right' ? -baseW + 16 : -baseW / 2;
-        renderCtx.beginPath();
-        renderCtx.roundRect(rx, -baseH / 2, baseW, baseH, 6);
-        renderCtx.fill();
-      }
-      // 3D text uses a controllable stacked extrusion on its local plane.
-      // The resulting text texture is then projected by the scene camera with the other 3D layers.
-      const extrusionDepth = clip.is3D ? Math.max(0, Math.min(120, tp.extrusionDepth ?? 24)) : 0;
-      if (extrusionDepth > 0) {
-        const steps = Math.min(48, Math.max(1, Math.ceil(extrusionDepth)));
-        const sideColor = tp.extrusionColor ?? '#334155';
-        renderCtx.fillStyle = sideColor;
-        for (let step = steps; step >= 1; step--) {
-          const amount = extrusionDepth * (step / steps);
-          renderCtx.fillText(renderText, amount * 0.34, amount * 0.58);
+        if (tp.backgroundColor) {
+          const rx = tp.align === 'left' ? -16 : tp.align === 'right' ? -baseW + 16 : -baseW / 2;
+          const backgroundCenterX = rx + baseW / 2;
+          const backgroundOutline = buildGpuShapeOutline('rounded-rect', baseW, baseH, 6)
+            .map((point) => ({ x: point.x + backgroundCenterX, y: point.y }));
+          gpuVectorBackgroundVertices = buildGpuVectorVertices(
+            triangulateGpuPolygon(backgroundOutline), renderCtx, clip, world,
+            activeCamera, clips, playheadTime, width, height, ax, ay, activeCameraView, frontDepth,
+          );
+          if (gpuVectorBackgroundVertices.length > 0) gpuVectorBackgroundColor = tp.backgroundColor;
         }
+
+        gpuVectorFillVertices = buildGpuVectorVertices(
+          geometry.fillTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
+          width, height, ax, ay, activeCameraView, frontDepth,
+        );
+        if (gpuVectorFillVertices.length > 0) gpuVectorFillColor = tp.color;
+
+        if (geometry.strokeTriangles.length > 0) {
+          gpuVectorStrokeVertices = buildGpuVectorVertices(
+            geometry.strokeTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
+            width, height, ax, ay, activeCameraView, frontDepth,
+          );
+          if (gpuVectorStrokeVertices.length > 0) gpuVectorStrokeColor = tp.strokeColor ?? '#0F172A';
+        }
+
+        if (textDepth > 0) {
+          const sideMeshes = geometry.contours.map((contour) =>
+            buildGpuExtrusionVertices(
+              contour, -textDepth, clip, world, activeCamera, clips, playheadTime,
+              width, height, ax, ay, activeCameraView,
+            )
+          ).filter((mesh) => mesh.length > 0);
+          if (sideMeshes.length > 0) {
+            const totalLength = sideMeshes.reduce((sum, mesh) => sum + mesh.length, 0);
+            gpuVectorSideVertices = new Float32Array(totalLength);
+            let offset = 0;
+            for (const mesh of sideMeshes) {
+              gpuVectorSideVertices.set(mesh, offset);
+              offset += mesh.length;
+            }
+            gpuVectorSideColor = tp.extrusionColor ?? '#334155';
+          }
+        }
+      } else {
+        renderCtx.font = `${tp.fontWeight} ${tp.fontSize}px "${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
+        renderCtx.textAlign = tp.align;
+        renderCtx.textBaseline = 'middle';
+        if ('letterSpacing' in renderCtx) {
+          (renderCtx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${tp.letterSpacing + animTracking}px`;
+        }
+        const metrics = renderCtx.measureText(tp.text);
+        baseW = Math.max(120, metrics.width + 40);
+        baseH = Math.max(48, tp.fontSize * 1.45);
+  
+        renderCtx.save();
+        renderCtx.translate(0, animOffsetY);
+        if (animRotation !== 0) renderCtx.rotate(animRotation);
+        if (animScale !== 1) renderCtx.scale(animScale, animScale);
+        if (animBlur > 0) renderCtx.filter = `blur(${animBlur.toFixed(1)}px)`;
+        if (tp.backgroundColor) {
+          renderCtx.fillStyle = tp.backgroundColor;
+          const rx =
+            tp.align === 'left' ? -16 : tp.align === 'right' ? -baseW + 16 : -baseW / 2;
+          renderCtx.beginPath();
+          renderCtx.roundRect(rx, -baseH / 2, baseW, baseH, 6);
+          renderCtx.fill();
+        }
+        // 3D text uses a controllable stacked extrusion on its local plane.
+        // The resulting text texture is then projected by the scene camera with the other 3D layers.
+        const extrusionDepth = clip.is3D ? Math.max(0, Math.min(120, tp.extrusionDepth ?? 24)) : 0;
+        if (extrusionDepth > 0) {
+          const steps = Math.min(48, Math.max(1, Math.ceil(extrusionDepth)));
+          const sideColor = tp.extrusionColor ?? '#334155';
+          renderCtx.fillStyle = sideColor;
+          for (let step = steps; step >= 1; step--) {
+            const amount = extrusionDepth * (step / steps);
+            renderCtx.fillText(renderText, amount * 0.34, amount * 0.58);
+          }
+        }
+        const outlineWidth = Math.max(0, Math.min(24, tp.strokeWidth ?? 0));
+        if (outlineWidth > 0) {
+          renderCtx.lineJoin = 'round';
+          renderCtx.lineWidth = outlineWidth;
+          renderCtx.strokeStyle = tp.strokeColor ?? '#0F172A';
+          renderCtx.strokeText(renderText, 0, 0);
+        }
+        renderCtx.fillStyle = tp.color;
+        renderCtx.fillText(renderText, 0, 0);
+  
       }
-      const outlineWidth = Math.max(0, Math.min(24, tp.strokeWidth ?? 0));
-      if (outlineWidth > 0) {
-        renderCtx.lineJoin = 'round';
-        renderCtx.lineWidth = outlineWidth;
-        renderCtx.strokeStyle = tp.strokeColor ?? '#0F172A';
-        renderCtx.strokeText(renderText, 0, 0);
-      }
-      renderCtx.fillStyle = tp.color;
-      renderCtx.fillText(renderText, 0, 0);
       renderCtx.restore();
     } else if (clip.kind === 'particles' && clip.particleProps) {
       const pp = clip.particleProps;
@@ -2592,6 +2653,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           gpuVectorFillVertices = buildGpuVectorVertices(
             fillTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
             width, height, ax, ay, activeCameraView,
+            clip.is3D ? -Math.max(0, Math.min(2000, sp.depth ?? 0)) : 0,
           );
           if (gpuVectorFillVertices.length > 0) gpuVectorFillColor = sp.fillColor;
         }
@@ -2600,6 +2662,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           gpuVectorStrokeVertices = buildGpuVectorVertices(
             strokeTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
             width, height, ax, ay, activeCameraView,
+            clip.is3D ? -Math.max(0, Math.min(2000, sp.depth ?? 0)) : 0,
           );
           if (gpuVectorStrokeVertices.length > 0) gpuVectorStrokeColor = sp.strokeColor;
         }
@@ -2742,7 +2805,21 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         : undefined;
       const gpuOpacity = Math.max(0, Math.min(1, world.opacity / 100));
       const gpuGrade = gpuClipPass ? buildGpuLayerGrade(evaluatedEffects, shading.brightnessFactor, clip.colorGrade, playheadTime) : undefined;
-      const hasGpuVector = Boolean(gpuClipPass && (gpuVectorFillVertices?.length || gpuVectorStrokeVertices?.length));
+      const hasGpuVector = Boolean(gpuClipPass && (
+        gpuVectorFillVertices?.length || gpuVectorStrokeVertices?.length ||
+        gpuVectorBackgroundVertices?.length || gpuVectorSideVertices?.length
+      ));
+      if (gpuClipPass && gpuVectorBackgroundVertices?.length && gpuVectorBackgroundColor) {
+        gpuLayers.push({
+          id: `${clip.id}:vector-background`,
+          source: getGpuSolidColorTexture(mediaCache, `${clip.id}:background`, gpuVectorBackgroundColor),
+          matte: gpuMatteCanvas,
+          opacity: gpuOpacity,
+          blendMode: clip.blendMode,
+          grade: gpuGrade,
+          vertices: gpuVectorBackgroundVertices,
+        });
+      }
       if (hasGpuVector && gpuVectorSideVertices?.length && gpuVectorSideColor) {
         gpuLayers.push({
           id: `${clip.id}:vector-sides`,
