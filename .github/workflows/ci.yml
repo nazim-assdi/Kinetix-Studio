@@ -52,5 +52,6 @@ jobs:
           if ($output -notmatch '"described":true') { throw "OFX Describe action failed: $output" }
           if ($output -notmatch '"contextsDescribed":1') { throw "OFX DescribeInContext action failed: $output" }
           if ($output -notmatch '"instancesCreated":1') { throw "OFX CreateInstance parameter/clip suite test failed: $output" }
-          if ($output -notmatch '"status":"instance-created-no-render-image-bridge"') { throw "OFX instance lifecycle did not complete: $output" }
+          if ($output -notmatch '"renderSmokePassed":true') { throw "OFX clipGetImage/Render output pixel test failed: $output" }
+          if ($output -notmatch '"status":"render-smoke-passed"') { throw "OFX render lifecycle did not complete: $output" }
           Write-Output $output
