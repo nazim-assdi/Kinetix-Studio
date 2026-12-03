@@ -116,6 +116,59 @@ function createPluginItem(pluginId: string, effectId: string): EffectItem {
   return item;
 }
 
+test('3D Channel processors use selected source channels and depth-range controls', () => {
+  const channelInput = makeCanvas(2, 1);
+  const channelContext = channelInput.getContext('2d') as unknown as CanvasRenderingContext2D;
+  channelContext.fillStyle = 'rgb(10, 20, 30)';
+  channelContext.fillRect(0, 0, 1, 1);
+  channelContext.fillStyle = 'rgb(40, 50, 60)';
+  channelContext.fillRect(1, 0, 1, 1);
+  const extract = createPluginItem('kinetix-ae-3d-channel', '3d-channel-extract');
+  extract.params.channel = 2;
+  const extracted = renderPlugin(extract, channelInput, 0);
+  const extractedPixels = extracted.getContext('2d').getImageData(0, 0, 2, 1).data;
+  assert.equal(extractedPixels[0], 30, 'Blue-channel extraction should map blue into grayscale.');
+  assert.equal(extractedPixels[4], 60, 'Blue-channel extraction should preserve per-pixel variation.');
+
+  const depthInput = makeCanvas(4, 1);
+  const depthContext = depthInput.getContext('2d') as unknown as CanvasRenderingContext2D;
+  [0, 100, 180, 255].forEach((value, index) => {
+    depthContext.fillStyle = 'rgb(' + value + ',' + value + ',' + value + ')';
+    depthContext.fillRect(index, 0, 1, 1);
+  });
+  const matte = createPluginItem('kinetix-ae-3d-channel', 'depth-matte');
+  Object.assign(matte.params, { channel: 0, near: 25, far: 75, feather: 0, invert: 0 });
+  const matteOutput = renderPlugin(matte, depthInput, 0);
+  const mattePixels = matteOutput.getContext('2d').getImageData(0, 0, 4, 1).data;
+  assert.ok(mattePixels[3] < 8 && mattePixels[15] < 8, 'Pixels outside the depth band should be transparent.');
+  assert.ok(mattePixels[7] > 240 && mattePixels[11] > 240, 'Pixels inside the depth band should be opaque.');
+
+  const focusInput = makeCanvas(64, 32);
+  const focusContext = focusInput.getContext('2d') as unknown as CanvasRenderingContext2D;
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 64; x++) {
+      const depth = x < 32 ? 128 : 255;
+      const detail = (x + y) % 2 === 0 ? 0 : 255;
+      focusContext.fillStyle = 'rgb(' + depth + ',' + detail + ',0)';
+      focusContext.fillRect(x, y, 1, 1);
+    }
+  }
+  const dof = createPluginItem('kinetix-ae-3d-channel', 'depth-of-field');
+  Object.assign(dof.params, { channel: 1, focus: 50, range: 8, blur: 5, bokeh: 0, invert: 0 });
+  const defocused = renderPlugin(dof, focusInput, 0);
+
+  const greenDeviation = (canvas: CanvasLike, xStart: number, xEnd: number): number => {
+    const pixels = canvas.getContext('2d').getImageData(0, 0, 64, 32).data;
+    const values: number[] = [];
+    for (let y = 5; y < 27; y++) for (let x = xStart; x < xEnd; x++) values.push(pixels[(y * 64 + x) * 4 + 1]);
+    const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+    return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length);
+  };
+  const focusedDetail = greenDeviation(defocused, 4, 28);
+  const defocusedDetail = greenDeviation(defocused, 36, 60);
+  assert.ok(focusedDetail > defocusedDetail * 1.8, 'Focus Depth/Range must keep the focus band sharper than out-of-focus pixels.');
+});
+
 test('visual QA sources are real decoded footage and a 2:1 equirectangular frame', async () => {
   const ordinary = await loadSource('ordinary-footage.png');
   const ordinaryHd = await loadSource('ordinary-footage-1080p.png');
