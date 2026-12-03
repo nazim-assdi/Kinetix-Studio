@@ -581,6 +581,8 @@ function getOrLoadVideo(
             return;
           }
           cache.videoPlaybackSessions.set(src, created);
+          const fallbackVideo = cache.videos.get(src);
+          if (fallbackVideo && !fallbackVideo.paused) fallbackVideo.pause();
           onReady?.();
         }).catch(() => {
           cache.videoPlaybackFailures.add(src);
@@ -589,15 +591,19 @@ function getOrLoadVideo(
       }
     } else {
       const decodedFrame = session.requestFrame(localMediaTime, isPlaying, playbackRate);
+      const fallbackVideo = cache.videos.get(src);
+      if (fallbackVideo && !fallbackVideo.paused) fallbackVideo.pause();
       if (decodedFrame) {
-        const fallbackVideo = cache.videos.get(src);
-        if (fallbackVideo && !fallbackVideo.paused) fallbackVideo.pause();
         return decodedFrame;
       }
       if (session.error) {
         session.close();
         cache.videoPlaybackSessions.delete(src);
         cache.videoPlaybackFailures.add(src);
+      } else {
+        // The active WebCodecs session owns playback; wait for its next decoded
+        // output instead of running HTMLVideoElement in parallel.
+        return null;
       }
     }
   }
