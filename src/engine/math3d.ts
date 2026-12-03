@@ -195,6 +195,120 @@ export function resolveWorldTransform(
   };
 }
 
+/**
+ * Reparents a clip without making it jump on the current frame.
+ * The current world pose is converted to the new parent's local coordinate space.
+ * Existing transform keyframes are converted against the parent's pose at link time,
+ * so subsequent parent animation is inherited instead of being cancelled out.
+ */
+export function reparentClipPreservingWorldTransform(
+  clip: TimelineClip,
+  newParentId: string | null,
+  allClips: TimelineClip[],
+  globalTime: number
+): TimelineClip {
+  const safeParentId = newParentId || null;
+  if (safeParentId === clip.id) throw new Error('A clip cannot parent itself.');
+  if (safeParentId === (clip.parentId ?? null)) return clip;
+
+  const parentClip = safeParentId
+    ? allClips.find((candidate) => candidate.id === safeParentId)
+    : undefined;
+  if (safeParentId && !parentClip) throw new Error('The selected parent layer no longer exists.');
+
+  // Reject descendant links and pre-existing cycles before evaluating transforms.
+  const visited = new Set<string>();
+  let cursor = parentClip;
+  while (cursor) {
+    if (cursor.id === clip.id) throw new Error('Parenting would create a circular layer hierarchy.');
+    if (visited.has(cursor.id)) throw new Error('The selected parent already belongs to a circular hierarchy.');
+    visited.add(cursor.id);
+    cursor = cursor.parentId
+      ? allClips.find((candidate) => candidate.id === cursor!.parentId)
+      : undefined;
+  }
+
+  const identityWorld: WorldTransform3D = {
+    x: 0, y: 0, z: 0, anchorX: 0, anchorY: 0,
+    scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
+    orientation: IDENTITY_QUATERNION,
+  };
+  const parentWorld = parentClip
+    ? resolveWorldTransform(parentClip, allClips, globalTime)
+    : identityWorld;
+  const childWorld = resolveWorldTransform(clip, allClips, globalTime);
+  const parentOrientation = parentWorld.orientation ?? quaternionFromEuler(
+    parentWorld.rotationX, parentWorld.rotationY, parentWorld.rotation
+  );
+  const inverseParent: Quaternion = {
+    x: -parentOrientation.x,
+    y: -parentOrientation.y,
+    z: -parentOrientation.z,
+    w: parentOrientation.w,
+  };
+  const safeParentScale = Math.abs(parentWorld.scale) > 0.0001 ? parentWorld.scale : 100;
+  const safeParentOpacity = parentWorld.opacity > 0.0001 ? parentWorld.opacity : 100;
+
+  const worldToLocal = (world: WorldTransform3D): TransformState => {
+    const relativePosition = rotateVector3({
+      x: world.x - parentWorld.x,
+      y: world.y - parentWorld.y,
+      z: world.z - parentWorld.z,
+    }, inverseParent);
+    const localOrientation = normalizeQuaternion(quaternionMultiply(
+      inverseParent,
+      world.orientation ?? quaternionFromEuler(world.rotationX, world.rotationY, world.rotation)
+    ));
+    const localEuler = quaternionToEuler(localOrientation);
+    return {
+      ...clip.transform,
+      x: relativePosition.x * 100 / safeParentScale,
+      y: relativePosition.y * 100 / safeParentScale,
+      z: relativePosition.z * 100 / safeParentScale,
+      scale: world.scale * 100 / safeParentScale,
+      rotation: localEuler.rotation,
+      rotationX: localEuler.rotationX,
+      rotationY: localEuler.rotationY,
+      opacity: Math.max(0, Math.min(100, world.opacity * 100 / safeParentOpacity)),
+    };
+  };
+
+  const transform = worldToLocal(childWorld);
+  const keyframes = { ...clip.keyframes };
+  const animatedProperties = ['x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity'] as const;
+  for (const property of animatedProperties) {
+    const frames = clip.keyframes[property];
+    if (!frames?.length) continue;
+    keyframes[property] = frames.map((frame) => {
+      const frameWorldTime = clip.start + frame.time;
+      const frameWorld = resolveWorldTransform(clip, allClips, frameWorldTime);
+      const localAtFrame = worldToLocal(frameWorld);
+      return { ...frame, value: localAtFrame[property] };
+    });
+  }
+
+  return {
+    ...clip,
+    parentId: safeParentId,
+    transform,
+    keyframes,
+  };
+}
+
+/** Applies an alpha track matte in-place without changing target RGB values. */
+export function applyAlphaMatteToPixels(
+  targetRgba: Uint8ClampedArray,
+  matteRgba: Uint8ClampedArray,
+  inverted = false
+): void {
+  const length = Math.min(targetRgba.length, matteRgba.length);
+  for (let index = 0; index < length; index += 4) {
+    const matteAlpha = matteRgba[index + 3] / 255;
+    const coverage = inverted ? 1 - matteAlpha : matteAlpha;
+    targetRgba[index + 3] = Math.round(targetRgba[index + 3] * coverage);
+  }
+}
+
 export interface CameraViewState {
   position: Vector3;
   inverseOrientation: Quaternion;
