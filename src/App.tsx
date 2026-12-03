@@ -1060,13 +1060,13 @@ export default function App() {
         return;
       }
 
-      if (/\\.(ttf|otf|woff)$/i.test(lower) || /font\/(ttf|otf|woff)/i.test(file.type)) {
+      if (/\.(ttf|otf|woff)$/i.test(lower) || /font\/(ttf|otf|woff)/i.test(file.type)) {
         const objectUrl = URL.createObjectURL(file);
         void file.arrayBuffer().then((buffer) => {
           const font = parseOpenTypeFont(buffer);
           const family = font.names.fontFamily?.en ||
             font.getEnglishName('fontFamily') ||
-            file.name.replace(/\\.(ttf|otf|woff)$/i, '');
+            file.name.replace(/\.(ttf|otf|woff)$/i, '');
           const face = new FontFace(family, `url(${objectUrl})`);
           return face.load().then((loadedFace) => {
             document.fonts.add(loadedFace);
@@ -1100,7 +1100,7 @@ export default function App() {
       } else if (mime.startsWith('video/')) {
         // Keep the imported file itself so MP4Box can feed keyframe-aligned
         // samples to WebCodecs for accurate paused timeline scrubbing.
-        if (/\\.(mp4|m4v|mov)$/i.test(file.name) || mime.toLowerCase().includes('mp4')) {
+        if (/\.(mp4|m4v|mov)$/i.test(file.name) || mime.toLowerCase().includes('mp4')) {
           mediaCache.videoFiles.set(url, file);
         }
         const vid = document.createElement('video');
