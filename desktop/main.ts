@@ -67,11 +67,11 @@ function ensureNativeOfxService(): NonNullable<typeof nativeOfxService> {
     if (nativeOfxStdout.length > 8 * 1024 * 1024) {
       nativeOfxStdout = nativeOfxStdout.slice(-2 * 1024 * 1024);
     }
-    let newline = nativeOfxStdout.indexOf('\\n');
+    let newline = nativeOfxStdout.indexOf('\n');
     while (newline >= 0) {
       const line = nativeOfxStdout.slice(0, newline).trim();
       nativeOfxStdout = nativeOfxStdout.slice(newline + 1);
-      newline = nativeOfxStdout.indexOf('\\n');
+      newline = nativeOfxStdout.indexOf('\n');
       if (!line) continue;
       let reply: NativeOfxServiceReply;
       try { reply = JSON.parse(line) as NativeOfxServiceReply; }
@@ -120,7 +120,7 @@ function sendNativeOfxRequest(
     }, timeoutMs);
     nativeOfxPending.set(id, { resolve, reject, timeout });
     try {
-      child.stdin.write(JSON.stringify({ ...request, id }) + '\\n');
+      child.stdin.write(JSON.stringify({ ...request, id }) + '\n');
     } catch (error) {
       nativeOfxPending.delete(id);
       clearTimeout(timeout);
