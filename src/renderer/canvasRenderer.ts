@@ -48,6 +48,8 @@ export interface MediaCache {
   videoPlaybackFailures: Set<string>;
   fonts: Map<string, Font>;
   scratch: Map<string, HTMLCanvasElement>;
+  nativeOfxFrames: Map<string, { frame: VideoFrame; timeSeconds: number; renderPath: string }>;
+  nativeOfxRequests: Map<string, { timeSeconds: number; pending: boolean }>;
 }
 
 export function createMediaCache(): MediaCache {
@@ -63,6 +65,8 @@ export function createMediaCache(): MediaCache {
     videoPlaybackFailures: new Set(),
     fonts: new Map(),
     scratch: new Map(),
+    nativeOfxFrames: new Map(),
+    nativeOfxRequests: new Map(),
   };
 }
 
@@ -1640,6 +1644,11 @@ export interface RenderOptions {
   gpuLayers?: GpuFrameLayer[];
   /** Render only editor overlays to canvas while clip pixels are routed to gpuLayers. */
   gpuLayerOnly?: boolean;
+  onNativeOfxRenderRequested?: (request: {
+    clipId: string; effectId: string; identifier: string; pluginPath: string;
+    width: number; height: number; fps: number; timeSeconds: number;
+    rgba: ArrayBuffer; parameters: Record<string, number>;
+  }) => void;
 }
 
 export interface BoundingBox {
@@ -1980,6 +1989,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     gpuLayers,
     gpuLayerOnly = false,
+    onNativeOfxRenderRequested,
   } = options;
 
   const ctx = canvas.getContext('2d');
@@ -2194,7 +2204,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderCtx.filter = 'none';
     renderCtx.shadowBlur = 0;
     const gpuClipPass = Boolean(gpuLayers && gpuLayerOnly);
-    const gpuEffectTypes = ['blur', 'motionblur', 'color', 'hue_sat', 'chromakey', 'chromatic', 'wavewarp', 'glitch', 'filmgrain', 'vignette', 'tint', 'pixelate', 'posterize', 'sharpen', 'halation', 'glow', 'dropshadow', 'lensflare'];
+    const gpuEffectTypes = ['blur', 'motionblur', 'color', 'hue_sat', 'chromakey', 'chromatic', 'wavewarp', 'glitch', 'filmgrain', 'vignette', 'tint', 'pixelate', 'posterize', 'sharpen', 'halation', 'glow', 'dropshadow', 'lensflare', 'native-ofx'];
     const cpuFilterEffects = gpuClipPass
       ? evaluatedEffects.filter((effect) => !effect.enabled || !gpuEffectTypes.includes(effect.type))
       : evaluatedEffects;
@@ -2257,6 +2267,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     let baseW = width;
     let baseH = height;
     let gpuDirectVideoFrame: DecodedVideoFrameSource | undefined;
+    let gpuNativeOfxFrame: VideoFrame | undefined;
     let gpuDirectVideoVertices: Float32Array | undefined;
     let gpuVectorFillVertices: Float32Array | undefined;
     let gpuVectorStrokeVertices: Float32Array | undefined;
@@ -2930,7 +2941,62 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     renderCtx.restore();
 
-    const gpuPostFxTypes = ['vignette', 'tint', 'chromatic', 'glitch', 'wavewarp', 'filmgrain', 'halation', 'pixelate', 'posterize', 'sharpen', 'lensflare'];
+    const nativeFx = evaluatedEffects.find((effect) =>
+      effect.enabled && effect.type === 'native-ofx' &&
+      Boolean(effect.nativeOfxIdentifier && effect.nativeOfxPluginPath)
+    );
+    if (nativeFx && !clip.is3D && onNativeOfxRenderRequested) {
+      const localFxTime = getClipLocalTime(clip, playheadTime);
+      const requestKey = clip.id + ':' + nativeFx.id;
+      const cachedFrame = mediaCache.nativeOfxFrames.get(requestKey);
+      const frameTolerance = Math.max(0.0005, 0.5 / Math.max(1, composition.fps));
+      if (cachedFrame && Math.abs(cachedFrame.timeSeconds - localFxTime) <= frameTolerance) {
+        gpuNativeOfxFrame = cachedFrame.frame;
+        if (!gpuClipPass) {
+          renderCtx.save();
+          renderCtx.setTransform(1, 0, 0, 1, 0, 0);
+          renderCtx.globalAlpha = 1;
+          renderCtx.globalCompositeOperation = 'copy';
+          renderCtx.drawImage(cachedFrame.frame, 0, 0, width, height);
+          renderCtx.restore();
+        }
+      } else {
+        const requestState = mediaCache.nativeOfxRequests.get(requestKey);
+        if (!requestState?.pending && (!requestState || Math.abs(requestState.timeSeconds - localFxTime) > frameTolerance)) {
+          mediaCache.nativeOfxRequests.set(requestKey, { timeSeconds: localFxTime, pending: true });
+          try {
+            const inputContext = layerTexture.getContext('2d', { willReadFrequently: true });
+            const pixels = inputContext?.getImageData(0, 0, width, height);
+            if (pixels) {
+              const rgba = new Uint8Array(pixels.data.byteLength);
+              rgba.set(pixels.data);
+              onNativeOfxRenderRequested({
+                clipId: clip.id,
+                effectId: nativeFx.id,
+                identifier: nativeFx.nativeOfxIdentifier!,
+                pluginPath: nativeFx.nativeOfxPluginPath!,
+                width,
+                height,
+                fps: composition.fps,
+                timeSeconds: localFxTime,
+                rgba: rgba.buffer,
+                parameters: Object.fromEntries(
+                  Object.entries(nativeFx.params).filter((entry): entry is [string, number] =>
+                    typeof entry[1] === 'number' && Number.isFinite(entry[1])
+                  )
+                ),
+              });
+            } else {
+              mediaCache.nativeOfxRequests.set(requestKey, { timeSeconds: localFxTime, pending: false });
+            }
+          } catch {
+            mediaCache.nativeOfxRequests.set(requestKey, { timeSeconds: localFxTime, pending: false });
+          }
+        }
+      }
+    }
+
+    const gpuPostFxTypes = ['vignette', 'tint', 'chromatic', 'glitch', 'wavewarp', 'filmgrain', 'halation', 'pixelate', 'posterize', 'sharpen', 'lensflare', 'native-ofx'];
     const cpuPostEffects = gpuClipPass
       ? evaluatedEffects.filter((effect) => !effect.enabled || !gpuPostFxTypes.includes(effect.type))
       : evaluatedEffects;
@@ -3032,10 +3098,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (!hasGpuVector) {
         gpuLayers.push({
           id: clip.id,
-          source: gpuDirectVideoFrame ?? gpuSourceCanvas,
-          sourceType: gpuDirectVideoFrame ? 'external-video-frame' : undefined,
+          source: gpuNativeOfxFrame ?? gpuDirectVideoFrame ?? gpuSourceCanvas,
+          sourceType: gpuNativeOfxFrame || gpuDirectVideoFrame ? 'external-video-frame' : undefined,
           matte: gpuMatteCanvas,
-          opacity: gpuDirectVideoFrame || clip.is3D ? gpuOpacity : 1,
+          opacity: gpuNativeOfxFrame ? 1 : gpuDirectVideoFrame || clip.is3D ? gpuOpacity : 1,
           blendMode: clip.blendMode,
           grade: gpuGrade,
           vertices,
