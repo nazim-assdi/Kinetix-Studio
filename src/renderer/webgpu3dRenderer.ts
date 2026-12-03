@@ -136,7 +136,7 @@ export class WebGpu3dRasterizer {
     try {
       const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter || this.disposed) return false;
-      const device = await adapter.requestDevice();
+      const device = (await adapter.requestDevice()) as unknown as Gpu3dDevice;
       const format = gpu.getPreferredCanvasFormat();
       const shadowModule = device.createShaderModule({ code: SHADOW_SHADER });
       const litModule = device.createShaderModule({ code: LIT_SHADER });
@@ -272,7 +272,7 @@ export class WebGpu3dRasterizer {
         storeOp: 'store',
       }],
       depthStencilAttachment: {
-        view: this.depthTexture.createView(),
+        view: depthTexture.createView(),
         depthClearValue: 1,
         depthLoadOp: 'clear',
         depthStoreOp: 'store',
