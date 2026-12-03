@@ -1031,6 +1031,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         cameraRef.current.aspect = width / height;
         cameraRef.current.updateProjectionMatrix();
         rendererRef.current.setSize(width, height, false);
+        const pathTrace = pathTracerRef.current;
+        if (pathTrace) {
+          pathTrace.renderer.setSize(width, height, false);
+          pathTrace.tracer.setSize(width, height);
+        }
       };
       const observer = new ResizeObserver(resize);
       observer.observe(mountRef.current);
@@ -1129,7 +1134,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           pathTracerRef.current.tracer.renderSample();
           if (now - lastUiRef.current > 800) {
             lastUiRef.current = now;
-            setPathTraceSamples((count) => count + 1);
+            const activePathTrace = pathTracerRef.current;
+            if (activePathTrace) {
+              void activePathTrace.tracer.getSampleCountsAsync().then((counts: { avg: number }) => {
+                if (pathTracerRef.current === activePathTrace) setPathTraceSamples(Math.round(counts.avg));
+              }).catch(() => { /* Ignore optional GPU readback failures. */ });
+            }
           }
           requestAnimationFrame(tick);
           return;

@@ -1633,14 +1633,17 @@ test('soft-body spring mesh remains finite and responds to force integration', (
   rig.dispose();
 });
 
-test('SPH fluid computes finite density and pressure while particles move', () => {
-  const { solver, rig } = createFluidRig(64);
+test('SPH fluid computes finite density and pressure while particles move and reconstructs a liquid surface', () => {
+  const { root, solver, rig } = createFluidRig(64);
   const before = solver.positions.slice();
   for (let i = 0; i < 90; i++) rig.step(1 / 60);
   assert.ok(solver.finite(), 'SPH fluid state remains finite');
   assert.ok(Array.from(solver.densities).every((value) => Number.isFinite(value) && value >= 0));
   assert.ok(Array.from(solver.pressures).every(Number.isFinite));
   assert.notDeepEqual(Array.from(solver.positions), Array.from(before), 'fluid particles should move');
+  const surface = root.children[0] as THREE.Mesh;
+  assert.ok(surface.geometry.drawRange.count > 0, 'Marching Cubes should emit liquid surface triangles');
+  assert.ok(Array.from(surface.geometry.getAttribute('position').array).slice(0, surface.geometry.drawRange.count).every(Number.isFinite));
   rig.dispose();
 });
 
