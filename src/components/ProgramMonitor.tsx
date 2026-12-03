@@ -207,13 +207,8 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       isActiveClip(clip) && Boolean(clip.trackMatte) && clip.trackMatte !== 'none'
     );
     const hasAdjustmentLayer = clips.some((clip) => clip.kind === 'adjustment' && isActiveClip(clip));
-    const hasExtruded3DLayer = clips.some((clip) =>
-      isActiveClip(clip) && clip.is3D &&
-      ((clip.kind === 'shape' && (clip.shapeProps?.depth ?? 0) > 0) ||
-        (clip.kind === 'text' && (clip.textProps?.extrusionDepth ?? 0) > 0))
-    );
     const useGpuLayerGraph = gpuReady && angle === 'active' &&
-      !hasTransition && !hasTrackMatte && !hasAdjustmentLayer && !hasExtruded3DLayer;
+      !hasTransition && !hasTrackMatte && !hasAdjustmentLayer;
 
     if (useGpuLayerGraph) {
       const gpuLayers: GpuFrameLayer[] = [];
