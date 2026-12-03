@@ -12,6 +12,10 @@ export interface VolumeEmitterSettings {
   buoyancy: number;
   dissipation: number;
   vorticity: number;
+  particleCount: number;
+  gravity: number;
+  drag: number;
+  restitution: number;
 }
 
 export interface VolumeFluidRig {
@@ -451,10 +455,27 @@ export class PhysicsParticleEmitter {
 
   step(deltaSeconds: number, settings: VolumeEmitterSettings): void {
     if (settings.mode !== this.mode) this.setMode(settings.mode);
+    const requestedCount = THREE.MathUtils.clamp(Math.round(settings.particleCount), 0, this.capacity);
+    if (requestedCount !== this.activeCount) {
+      this.activeCount = requestedCount;
+      this.age.fill(-1);
+      this.lifeRatio.fill(-1);
+      this.spawnCursor = 0;
+      this.spawnAccumulator = 0;
+      if (settings.mode === 'explosion') {
+        for (let i = 0; i < this.activeCount; i++) this.spawn(i);
+        this.spawnCursor = this.activeCount;
+      } else {
+        const initialCount = Math.min(this.activeCount, settings.mode === 'fire' ? 88 : 32);
+        for (let i = 0; i < initialCount; i++) this.spawn(i);
+        this.spawnCursor = initialCount;
+      }
+    }
     const dt = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
     if (dt <= 0) return;
-    const gravity = settings.mode === 'explosion' ? 9.81 : settings.mode === 'fire' ? -settings.buoyancy : -settings.buoyancy * 0.22;
-    const drag = Math.exp(-dt * (settings.mode === 'smoke' ? 0.72 : 0.34));
+    const gravityScale = settings.mode === 'explosion' ? 1 : settings.mode === 'fire' ? 0.04 : 0.12;
+    const thermalLift = settings.mode === 'fire' ? settings.buoyancy * 1.3 : settings.mode === 'smoke' ? settings.buoyancy * 0.28 : 0;
+    const drag = Math.exp(-dt * THREE.MathUtils.clamp(settings.drag, 0, 5));
     const turbulence = THREE.MathUtils.clamp(settings.turbulence, 0, 2);
     for (let i = 0; i < this.activeCount; i++) {
       if (this.age[i] < 0) continue;
@@ -473,18 +494,13 @@ export class PhysicsParticleEmitter {
       const windZ = Math.cos(phase * 1.07) * turbulence * 0.62;
       this.velocityX[i] = (this.velocityX[i] + windX * dt) * drag;
       this.velocityZ[i] = (this.velocityZ[i] + windZ * dt) * drag;
-      this.velocityY[i] = (this.velocityY[i] - gravity * dt) * drag;
-      if (settings.mode === 'fire') {
-        this.velocityY[i] += settings.buoyancy * dt * 1.3;
-      } else if (settings.mode === 'smoke') {
-        this.velocityY[i] += settings.buoyancy * dt * 0.28;
-      }
+      this.velocityY[i] = (this.velocityY[i] + (thermalLift - settings.gravity * gravityScale) * dt) * drag;
       this.positions[p] += this.velocityX[i] * dt;
       this.positions[p + 1] += this.velocityY[i] * dt;
       this.positions[p + 2] += this.velocityZ[i] * dt;
       if (settings.mode === 'explosion' && this.positions[p + 1] < 0.025) {
         this.positions[p + 1] = 0.025;
-        if (this.velocityY[i] < 0) this.velocityY[i] = -this.velocityY[i] * 0.32;
+        if (this.velocityY[i] < 0) this.velocityY[i] = -this.velocityY[i] * THREE.MathUtils.clamp(settings.restitution, 0, 0.95);
         this.velocityX[i] *= 0.72;
         this.velocityZ[i] *= 0.72;
       }
