@@ -16,8 +16,9 @@ static std::string ToUtf8(const wchar_t* value) {
   if (!value) return {};
   const int size = WideCharToMultiByte(CP_UTF8, 0, value, -1, nullptr, 0, nullptr, nullptr);
   if (size <= 1) return {};
-  std::string output(static_cast<size_t>(size - 1), '\0');
+  std::string output(static_cast<size_t>(size), '\0');
   WideCharToMultiByte(CP_UTF8, 0, value, -1, output.data(), size, nullptr, nullptr);
+  output.resize(static_cast<size_t>(size - 1));
   return output;
 }
 
