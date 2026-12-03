@@ -65,13 +65,15 @@ static int Probe() {
 
   ComPtr<IDXGIDevice> dxgiDevice;
   ComPtr<IDXGIAdapter> adapter;
-  DXGI_ADAPTER_DESC desc{};
+  ComPtr<IDXGIAdapter1> adapter1;
+  DXGI_ADAPTER_DESC1 desc{};
   std::string adapterName = "Microsoft WARP";
   unsigned int vendorId = 0;
   bool softwareAdapter = driver == D3D_DRIVER_TYPE_WARP;
   if (SUCCEEDED(device.As(&dxgiDevice)) &&
       SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) &&
-      SUCCEEDED(adapter->GetDesc(&desc))) {
+      SUCCEEDED(adapter.As(&adapter1)) &&
+      SUCCEEDED(adapter1->GetDesc1(&desc))) {
     adapterName = ToUtf8(desc.Description);
     vendorId = desc.VendorId;
     softwareAdapter = softwareAdapter || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
@@ -82,7 +84,8 @@ static int Probe() {
     << "\"adapter\":\"" << adapterName << "\","
     << "\"vendorId\":" << vendorId << ","
     << "\"featureLevel\":\"" << FeatureLevelName(feature) << "\","
-    << "\"driver\":\"" << (driver == D3D_DRIVER_TYPE_HARDWARE ? "hardware" : "warp") << "\","
+    << "\"driver\":\"" << (softwareAdapter ? "software" : "hardware") << "\","
+    << "\"hardwareAcceleration\":" << (softwareAdapter ? "false" : "true") << ","
     << "\"sharedTextureBridge\":true,"
     << "\"openGlInterop\":\"WGL_NV_DX_interop runtime check required\""
     << "}\n";
