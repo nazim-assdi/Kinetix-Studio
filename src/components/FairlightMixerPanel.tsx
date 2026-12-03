@@ -1,7 +1,7 @@
 import React from 'react';
 import { Volume2, VolumeX, Sliders } from 'lucide-react';
-import { TimelineClip, TimelineTrack } from '../types/editor';
-import { computeTrackVuLevels } from '../audio/audioEngine';
+import { AudioFxId, TimelineClip, TimelineTrack } from '../types/editor';
+import { audioEngine, computeTrackVuLevels } from '../audio/audioEngine';
 
 interface FairlightMixerPanelProps {
   tracks: TimelineTrack[];
@@ -12,7 +12,7 @@ interface FairlightMixerPanelProps {
     patch: Partial<
       Pick<
         TimelineTrack,
-        'volumeDb' | 'pan' | 'eqLow' | 'eqMid' | 'eqHigh' | 'compressor'
+        'volumeDb' | 'pan' | 'eqLow' | 'eqMid' | 'eqHigh' | 'compressor' | 'audioFx'
       >
     >
   ) => void;
@@ -58,6 +58,8 @@ export const FairlightMixerPanel: React.FC<FairlightMixerPanelProps> = ({
             const eqLow = track.eqLow ?? 0;
             const eqMid = track.eqMid ?? 0;
             const eqHigh = track.eqHigh ?? 0;
+            const audioFx = track.audioFx ?? {};
+            const updateFx = (field: AudioFxId, value: number) => onUpdateTrackAudio(track.id, { audioFx: { ...audioFx, [field]: value } });
             const vu = computeTrackVuLevels(track, clips, playheadTime, hasSolo);
 
             return (
@@ -199,7 +201,7 @@ export const FairlightMixerPanel: React.FC<FairlightMixerPanelProps> = ({
                 <div className="grid grid-cols-3 gap-1.5 pt-1 border-t border-[#22262F]">
                   <div>
                     <div className="flex justify-between text-[9px] text-[#8D95A5] mb-0.5">
-                      <span>Low</span>
+                      <span>Bass</span>
                       <span className="font-mono-tabular">{eqLow}dB</span>
                     </div>
                     <input
@@ -237,7 +239,7 @@ export const FairlightMixerPanel: React.FC<FairlightMixerPanelProps> = ({
                   </div>
                   <div>
                     <div className="flex justify-between text-[9px] text-[#8D95A5] mb-0.5">
-                      <span>High</span>
+                      <span>Treble</span>
                       <span className="font-mono-tabular">{eqHigh}dB</span>
                     </div>
                     <input
@@ -254,6 +256,33 @@ export const FairlightMixerPanel: React.FC<FairlightMixerPanelProps> = ({
                       className="w-full studio-slider"
                     />
                   </div>
+                </div>
+                <div className="border-t border-[#22262F] pt-2 space-y-2" data-testid={`audio-fx-${track.id}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#8EBDCB]">Audio Effects</span>
+                    <button type="button" onClick={() => onUpdateTrackAudio(track.id, { audioFx: {} })} className="text-[9px] text-[#7E9BA7] hover:text-white">Reset FX</button>
+                  </div>
+                  {([
+                    ['highPass', 'High Pass', 30, 12000, 10, 30],
+                    ['lowPass', 'Low Pass', 500, 20000, 100, 20000],
+                    ['delay', 'Delay Mix', 0, 100, 1, 0],
+                    ['flange', 'Flange / Chorus', 0, 100, 1, 0],
+                    ['modulator', 'Modulator', 0, 100, 1, 0],
+                    ['parametricEq', 'Parametric EQ Gain', -18, 18, 0.5, 0],
+                    ['eqFrequency', 'Parametric EQ Frequency', 80, 12000, 10, 1000],
+                    ['reverb', 'Reverb Mix', 0, 100, 1, 0],
+                  ] as const).map(([field, label, min, max, step, fallback]) => (
+                    <label key={field} className="block text-[9px] text-[#9BA1AD]">
+                      <span className="flex justify-between"><span>{label}</span><span className="font-mono-tabular text-[#76C5BA]">{Math.round(audioFx[field] ?? fallback)}{field === 'highPass' || field === 'lowPass' ? ' Hz' : field === 'parametricEq' ? ' dB' : '%'}</span></span>
+                      <input type="range" min={min} max={max} step={step} value={audioFx[field] ?? fallback} onChange={(event) => updateFx(field, Number(event.target.value))} className="mt-1 w-full studio-slider" />
+                    </label>
+                  ))}
+                  <div className="flex items-center gap-2">
+                    <span className="text-[9px] text-[#9BA1AD]">Tone Preview</span>
+                    <input aria-label={`${track.name} Tone Frequency`} type="number" min={40} max={12000} step={10} value={audioFx.tone ?? 440} onChange={(event) => onUpdateTrackAudio(track.id, { audioFx: { ...audioFx, tone: Number(event.target.value) } })} className="w-20 rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-[10px] text-[#D7E2F0]" />
+                    <button type="button" onClick={() => audioEngine.previewTone(audioFx.tone ?? 440)} className="rounded bg-[#203B42] px-2 py-1 text-[9px] text-[#BDEBE2] hover:bg-[#28515A]">Play Tone</button>
+                  </div>
+                  <p className="text-[8px] leading-3 text-[#728A92]">Delay, modulation, filtering, parametric EQ and reverb run in the Web Audio track chain. Bass / Treble and Stereo Mixer use the controls above.</p>
                 </div>
               </div>
             );

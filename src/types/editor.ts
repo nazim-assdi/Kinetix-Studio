@@ -607,6 +607,8 @@ export interface TimelineClip {
   colorLabel: string;
 }
 
+export type AudioFxId = 'bass' | 'treble' | 'delay' | 'flange' | 'highPass' | 'lowPass' | 'modulator' | 'parametricEq' | 'eqFrequency' | 'reverb' | 'tone';
+
 export interface TimelineTrack {
   id: string;
   name: string;
@@ -623,6 +625,8 @@ export interface TimelineTrack {
   eqMid?: number; // -12 .. +12 dB
   eqHigh?: number; // -12 .. +12 dB
   compressor?: boolean;
+  /** Live Web Audio track FX controls. Values are normalized percentages except cutoff frequencies. */
+  audioFx?: Partial<Record<AudioFxId, number>>;
 }
 
 export type TimelineTransitionStyle = 'cross-dissolve' | 'dip-black' | 'dip-white' | 'wipe' | 'push' | 'zoom';
@@ -685,7 +689,8 @@ export interface EffectDefinition {
     | '3D Channel'
     | 'Text'
     | 'Time'
-    | 'Transition';
+    | 'Transition'
+    | 'Audio';
   description: string;
   defaultParams: Record<string, number>;
   pluginId?: string;

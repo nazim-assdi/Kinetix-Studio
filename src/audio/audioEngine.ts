@@ -36,6 +36,25 @@ class StudioAudioEngine {
       noiseAnalyser: AnalyserNode;
       noiseGate: GainNode;
       compressor: DynamicsCompressorNode;
+      highPass: BiquadFilterNode;
+      lowPass: BiquadFilterNode;
+      fxInput: GainNode;
+      fxDry: GainNode;
+      fxSum: GainNode;
+      delayNode: DelayNode;
+      delayWet: GainNode;
+      delayFeedback: GainNode;
+      flangeDelay: DelayNode;
+      flangeWet: GainNode;
+      flangeLfo: OscillatorNode;
+      flangeDepth: GainNode;
+      modulatorGain: GainNode;
+      modulatorWet: GainNode;
+      modulatorLfo: OscillatorNode;
+      modulatorDepth: GainNode;
+      convolver: ConvolverNode;
+      reverbWet: GainNode;
+      oscillators: OscillatorNode[];
       pan: StereoPannerNode;
       gain: GainNode;
     }
@@ -59,8 +78,12 @@ class StudioAudioEngine {
     if (chain) {
       const nodes: AudioNode[] = [
         chain.source, chain.rumbleCut, chain.noiseAnalyser, chain.noiseGate,
-        chain.low, chain.mid, chain.high, chain.compressor, chain.pan, chain.gain,
+        chain.low, chain.mid, chain.high, chain.compressor, chain.highPass, chain.lowPass,
+        chain.fxInput, chain.fxDry, chain.fxSum, chain.delayNode, chain.delayWet, chain.delayFeedback,
+        chain.flangeDelay, chain.flangeWet, chain.flangeDepth, chain.modulatorGain, chain.modulatorWet,
+        chain.modulatorDepth, chain.convolver, chain.reverbWet, ...chain.oscillators, chain.pan, chain.gain,
       ];
+      chain.oscillators.forEach((oscillator) => { try { oscillator.stop(); } catch { /* Already stopped. */ } });
       nodes.forEach((node) => {
         try { node.disconnect(); } catch { /* Already disconnected. */ }
       });
@@ -94,6 +117,24 @@ class StudioAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.playSfxPreset(ctx, preset, 0.22);
+  }
+
+  /** One-shot reference tone generator for the Fairlight Tone tool. */
+  public previewTone(frequency = 440): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const oscillator = ctx.createOscillator();
+    const gain = ctx.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(Math.max(40, Math.min(12000, frequency)), now);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+    oscillator.connect(gain);
+    gain.connect(ctx.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.92);
   }
 
   public startPlayback(
@@ -178,7 +219,24 @@ class StudioAudioEngine {
             const compressor = ctx.createDynamicsCompressor();
             compressor.threshold.value = -18;
             compressor.ratio.value = 1;
-
+            const highPass = ctx.createBiquadFilter(); highPass.type = 'highpass'; highPass.frequency.value = 30;
+            const lowPass = ctx.createBiquadFilter(); lowPass.type = 'lowpass'; lowPass.frequency.value = 20000;
+            const fxInput = ctx.createGain();
+            const fxDry = ctx.createGain(); fxDry.gain.value = 1;
+            const fxSum = ctx.createGain();
+            const delayNode = ctx.createDelay(1.5), delayWet = ctx.createGain(), delayFeedback = ctx.createGain();
+            delayWet.gain.value = 0; delayFeedback.gain.value = 0;
+            const flangeDelay = ctx.createDelay(0.05), flangeWet = ctx.createGain(), flangeLfo = ctx.createOscillator(), flangeDepth = ctx.createGain();
+            flangeDelay.delayTime.value = 0.004; flangeWet.gain.value = 0; flangeLfo.frequency.value = 0.35; flangeDepth.gain.value = 0.0015;
+            const modulatorGain = ctx.createGain(), modulatorWet = ctx.createGain(), modulatorLfo = ctx.createOscillator(), modulatorDepth = ctx.createGain();
+            modulatorGain.gain.value = 0.5; modulatorWet.gain.value = 0; modulatorLfo.frequency.value = 42; modulatorDepth.gain.value = 0;
+            const convolver = ctx.createConvolver(), reverbWet = ctx.createGain();
+            const impulseLength = Math.floor(ctx.sampleRate * 1.35), impulse = ctx.createBuffer(2, impulseLength, ctx.sampleRate);
+            for (let channel = 0; channel < 2; channel++) {
+              const impulseData = impulse.getChannelData(channel);
+              for (let i = 0; i < impulseLength; i++) impulseData[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / impulseLength, 2.8);
+            }
+            convolver.buffer = impulse; reverbWet.gain.value = 0;
             const pan = ctx.createStereoPanner();
             const gain = ctx.createGain();
 
@@ -188,22 +246,24 @@ class StudioAudioEngine {
             noiseGate.connect(low);
             low.connect(mid);
             mid.connect(high);
-            high.connect(compressor);
-            compressor.connect(pan);
-            pan.connect(gain);
-            gain.connect(ctx.destination);
+            high.connect(highPass);
+            highPass.connect(lowPass);
+            lowPass.connect(compressor);
+            compressor.connect(fxInput);
+            fxInput.connect(fxDry); fxDry.connect(fxSum);
+            fxInput.connect(delayNode); delayNode.connect(delayWet); delayWet.connect(fxSum); delayNode.connect(delayFeedback); delayFeedback.connect(delayNode);
+            fxInput.connect(flangeDelay); flangeDelay.connect(flangeWet); flangeWet.connect(fxSum); flangeLfo.connect(flangeDepth); flangeDepth.connect(flangeDelay.delayTime);
+            fxInput.connect(modulatorGain); modulatorGain.connect(modulatorWet); modulatorWet.connect(fxSum); modulatorLfo.connect(modulatorDepth); modulatorDepth.connect(modulatorGain.gain);
+            fxInput.connect(convolver); convolver.connect(reverbWet); reverbWet.connect(fxSum);
+            fxSum.connect(pan); pan.connect(gain); gain.connect(ctx.destination);
+            flangeLfo.start(); modulatorLfo.start();
 
             this.mediaSources.set(clip.id, {
-              source,
-              low,
-              mid,
-              high,
-              rumbleCut,
-              noiseAnalyser,
-              noiseGate,
-              compressor,
-              pan,
-              gain,
+              source, low, mid, high, rumbleCut, noiseAnalyser, noiseGate, compressor,
+              highPass, lowPass, fxInput, fxDry, fxSum, delayNode, delayWet, delayFeedback,
+              flangeDelay, flangeWet, flangeLfo, flangeDepth, modulatorGain, modulatorWet,
+              modulatorLfo, modulatorDepth, convolver, reverbWet, oscillators: [flangeLfo, modulatorLfo],
+              pan, gain,
             });
           } catch {
             // Ignore CORS/element reuse fallback
@@ -212,9 +272,27 @@ class StudioAudioEngine {
 
         const chain = this.mediaSources.get(clip.id);
         if (chain && track) {
-          chain.low.gain.value = track.eqLow ?? 0;
-          chain.mid.gain.value = track.eqMid ?? 0;
-          chain.high.gain.value = track.eqHigh ?? 0;
+          const fx = track.audioFx ?? {};
+          chain.low.gain.value = fx.bass ?? track.eqLow ?? 0;
+          chain.mid.gain.value = fx.parametricEq ?? track.eqMid ?? 0;
+          chain.mid.frequency.value = Math.max(80, Math.min(12000, fx.eqFrequency ?? 1000));
+          chain.mid.Q.value = 1.15;
+          chain.high.gain.value = fx.treble ?? track.eqHigh ?? 0;
+          chain.highPass.frequency.value = Math.max(20, Math.min(12000, fx.highPass ?? 30));
+          chain.lowPass.frequency.value = Math.max(500, Math.min(20000, fx.lowPass ?? 20000));
+          const delay = Math.max(0, Math.min(100, fx.delay ?? 0)) / 100;
+          chain.delayNode.delayTime.value = 0.035 + delay * 0.42;
+          chain.delayWet.gain.value = delay * 0.58;
+          chain.delayFeedback.gain.value = delay * 0.42;
+          const flange = Math.max(0, Math.min(100, fx.flange ?? 0)) / 100;
+          chain.flangeWet.gain.value = flange * 0.42;
+          chain.flangeLfo.frequency.value = 0.12 + flange * 4.8;
+          chain.flangeDepth.gain.value = flange * 0.0035;
+          const mod = Math.max(0, Math.min(100, fx.modulator ?? 0)) / 100;
+          chain.modulatorWet.gain.value = mod * 0.5;
+          chain.modulatorLfo.frequency.value = 18 + mod * 360;
+          chain.modulatorDepth.gain.value = mod * 0.42;
+          chain.reverbWet.gain.value = Math.max(0, Math.min(100, fx.reverb ?? 0)) / 100 * 0.62;
           const reduction = Math.max(0, Math.min(100, clip.noiseReduction ?? 0));
           chain.rumbleCut.frequency.value = reduction > 0 ? 80 + reduction * 1.25 : 30;
           if (reduction <= 0) {

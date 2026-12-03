@@ -2710,7 +2710,7 @@ export default function App() {
     patch: Partial<
       Pick<
         TimelineTrack,
-        'volumeDb' | 'pan' | 'eqLow' | 'eqMid' | 'eqHigh' | 'compressor'
+        'volumeDb' | 'pan' | 'eqLow' | 'eqMid' | 'eqHigh' | 'compressor' | 'audioFx'
       >
     >
   ) => {

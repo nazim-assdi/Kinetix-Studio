@@ -11,6 +11,14 @@ import { getAnimatableBaseValue, interpolateKeyframes } from './keyframes';
 import { getRegisteredPluginEffectDefinitions } from './effectPlugins';
 import './advancedEffectSuites';
 import './aeCategoryCoverageSuites';
+import './aeMissingCategorySuites';
+
+/** Display order follows the 14 requested After Effects-style categories. */
+export const EFFECT_CATEGORY_ORDER = [
+  '3D Channel', 'Blur & Sharpen', 'Color Correction', 'Distort', 'Generate',
+  'Perspective', 'Simulation', 'Stylize', 'Keying', 'Matte', 'Noise & Grain',
+  'Time', 'Transition', 'Audio', 'Channel', 'Text', 'Utility', 'Immersive Video',
+] as const;
 
 export const EFFECT_LIBRARY: EffectDefinition[] = [
   {

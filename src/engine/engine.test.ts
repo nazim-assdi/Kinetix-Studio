@@ -37,6 +37,7 @@ import {
   createEffectInstance,
   dedupeEffectStack,
   EFFECT_LIBRARY,
+  EFFECT_CATEGORY_ORDER,
   rippleDeleteClip,
   duplicateClip,
   freezeFrameClip,
@@ -1604,6 +1605,43 @@ test('image-based spotlight gobo mask modulates the 2.5D light contribution', ()
   assert.equal(sampleGoboImageMask([255], 1, 1, -0.01, 0.5), 0);
 });
 
+
+
+test('AE-style effect library adds missing effects in all requested visual categories', () => {
+  const expected = [
+    '3D Channel Extract', 'Depth Matte', 'ExtractoR', 'ID Matte / IDentifier', 'Depth of Field',
+    'Bilateral Blur', 'Camera Lens Blur', 'Camera Shake Blur', 'Compound Blur', 'Smart Blur',
+    'Brightness & Contrast', 'Auto Color', 'Auto Contrast', 'Auto Levels', 'Change to Color',
+    'Color Balance', 'Color Stabilizer', 'Colorama', 'Color Link', 'Equalize', 'Photo Filter', 'Shadow / Highlight',
+    'Bezier Warp', 'Corner Pin', 'Displacement Map', 'Liquify', 'Magnify', 'Mesh Warp', 'Polar Coordinates',
+    'Advanced Lightning', 'Beam', 'Cell Pattern', 'Circle / Ellipse', 'Eyedropper Fill', 'Fill', 'Paint Bucket', 'Radio Waves', 'Scribble', 'Stroke', 'Vegas / Write-on',
+    '3D Glasses', 'Bevel Edges', 'CC Cylinder', 'CC Sphere', 'CC Spotlight', 'Radial Shadow',
+    'CC Ball Action', 'CC Bubbles', 'CC Drizzle', 'CC Rainfall', 'CC Snow', 'CC Particle Systems II', 'CC Particle World',
+    'CC Particle Spray', 'Card Dance', 'Foam', 'Particle Playground', 'Scatter', 'Shatter', 'Wave World',
+    'Brush Strokes', 'Cartoon', 'Color Emboss', 'Motion Tile', 'Neon Glow', 'Oil Paint', 'Roughen Edges', 'Strobe Light', 'Texturize',
+    'Color Key', 'Color Difference Key', 'Difference Matte', 'Extract', 'Inner / Outer Key', 'Keylight (1.2)', 'Luma Key',
+    'Simple Choker', 'Refine Edge Matte', 'Refine Hard Matte', 'Refine Soft Matte',
+    'Add Grain', 'Dust & Scratches', 'Fume Noise', 'Match Grain', 'Noise Alpha', 'Noise HLS',
+    'Echo', 'Posterize Time', 'Time Difference', 'Timewarp', 'CC Wide Time',
+    'Block Dissolve', 'Card Wipe', 'Center Wipe', 'Linear Wipe', 'Radial Wipe', 'Venetian Blinds',
+  ];
+  const available = new Set(EFFECT_LIBRARY.map((effect) => effect.name));
+  for (const name of expected) assert.ok(available.has(name), name + ' should exist in the effect catalog');
+  for (const name of expected) {
+    const definition = EFFECT_LIBRARY.find((effect) => effect.name === name)!;
+    const instance = createEffectInstance(definition.type);
+    assert.equal(instance.enabled, true, name + ' should create an enabled effect instance');
+    assert.ok(Object.values(instance.params).every(Number.isFinite), name + ' should have finite defaults');
+  }
+});
+
+test('effect category dropdown follows the requested After Effects category sequence', () => {
+  assert.deepEqual(
+    EFFECT_CATEGORY_ORDER.slice(0, 14),
+    ['3D Channel', 'Blur & Sharpen', 'Color Correction', 'Distort', 'Generate', 'Perspective', 'Simulation',
+      'Stylize', 'Keying', 'Matte', 'Noise & Grain', 'Time', 'Transition', 'Audio']
+  );
+});
 
 test('cloth simulation pins its top edge and deforms under gravity and wind', () => {
   const { root, rig } = createClothRig(2.4, 2.2, 12, 10);

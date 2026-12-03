@@ -37,7 +37,7 @@ import {
 } from '../types/editor';
 import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
-import { EFFECT_LIBRARY } from '../engine/timelineOps';
+import { EFFECT_LIBRARY, EFFECT_CATEGORY_ORDER } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
 import { TEXT_ANIMATORS } from '../data/textAnimators';
 import { ColorPalettePicker } from './ColorPalettePicker';
@@ -434,12 +434,18 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       ),
     }))
     .filter((group) => group.items.length > 0);
-  const availableEffects = EFFECT_LIBRARY.filter((effect) => {
-    if (selectedClip.effects.some((applied) => applied.type === effect.type)) return false;
-    if (!effectSearchText) return true;
-    const haystack = [effect.name, effect.category, effect.description, effect.type].join(' ').toLowerCase();
-    return haystack.includes(effectSearchText);
-  });
+  const availableEffects = EFFECT_LIBRARY
+    .filter((effect) => {
+      if (selectedClip.effects.some((applied) => applied.type === effect.type)) return false;
+      if (!effectSearchText) return true;
+      const haystack = [effect.name, effect.category, effect.description, effect.type].join(' ').toLowerCase();
+      return haystack.includes(effectSearchText);
+    })
+    .sort((a, b) => {
+      const ai = (EFFECT_CATEGORY_ORDER as readonly string[]).indexOf(a.category);
+      const bi = (EFFECT_CATEGORY_ORDER as readonly string[]).indexOf(b.category);
+      return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
+    });
   const updateSpeedRampPoint = (pointId: string, patch: Partial<SpeedRampPoint>) => {
     onUpdateSpeedRamp(
       selectedClip.id,
