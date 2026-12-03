@@ -759,10 +759,10 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
   assert.equal(shade.tintColor, '#60A5FA');
 });
 
-test('EFFECT_LIBRARY exposes 57 native effects and 99 bundled plug-in effects', () => {
-  assert.equal(EFFECT_LIBRARY.length, 156);
+test('EFFECT_LIBRARY exposes 57 native effects and 196 bundled plug-in effects', () => {
+  assert.equal(EFFECT_LIBRARY.length, 253);
   assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 57);
-  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 99);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 196);
   const categoryEffects = EFFECT_LIBRARY.filter((effect) =>
     ['kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion'].includes(effect.pluginId ?? '')
   );
@@ -795,7 +795,7 @@ test('EFFECT_LIBRARY exposes 57 native effects and 99 bundled plug-in effects', 
 test('Kinetix plug-in SDK registers bundled suites and exposes animatable effect definitions', () => {
   assert.equal(KINETIX_EFFECT_SDK_VERSION, '1.0.0');
   const plugins = listRegisteredEffectPlugins();
-  assert.equal(plugins.length, 15);
+  assert.equal(plugins.length, 28);
   for (const id of ['kinetix-optics', 'kinetix-analogue', 'kinetix-design', 'kinetix-optics-pro', 'kinetix-camera-fx', 'kinetix-film-lab', 'kinetix-glitch-lab', 'kinetix-particle-studio', 'kinetix-matte-color', 'kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion']) {
     assert.ok(plugins.some((plugin) => plugin.id === id), 'Missing bundled suite: ' + id);
   }
