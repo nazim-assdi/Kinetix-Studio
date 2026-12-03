@@ -102,6 +102,7 @@ export class StableFluidVolumeSimulation {
       this.density0, this.temperature0, this.fuel0, this.scratchA,
       this.curlX, this.curlY, this.curlZ, this.curlMagnitude,
     ]) field.fill(0);
+    this.oxygen.fill(1);
     this.elapsed = 0;
     this.explosionImpulseApplied = false;
   }
