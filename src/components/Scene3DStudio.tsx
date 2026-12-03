@@ -1552,6 +1552,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       bias: number;
       normalBias: number;
       radius: number;
+      intensity: number;
       mapSize: { width: number; height: number; set(width: number, height: number): void };
       map?: { dispose(): void } | null;
     };
@@ -1966,6 +1967,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                       <option value={4096}>4096 × 4096 · Ultra</option>
                     </select>
                   </label>
+                  {numberField('Shadow Opacity / Darkness (%)', selectedThreeLight.shadow.intensity * 100, (value) => {
+                    if (selectedThreeLight.shadow) selectedThreeLight.shadow.intensity = Math.max(0, Math.min(100, value)) / 100;
+                    refreshScene();
+                  }, 1)}
                   {numberField('Shadow Bias', selectedThreeLight.shadow.bias, (value) => {
                     if (selectedThreeLight.shadow) selectedThreeLight.shadow.bias = value;
                     refreshScene();
