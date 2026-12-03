@@ -25,6 +25,7 @@ declare global {
           instancesCreated: number;
           renderSmokePassed: boolean;
           status: string;
+          parameters: Array<{ name: string; label: string; type: 'double' | 'integer' | 'boolean' | 'choice'; defaultValue: number; minimum: number; maximum: number; displayMinimum: number; displayMaximum: number; increment: number; options: string[] }>;
         }>;
         note?: string;
       }>;
