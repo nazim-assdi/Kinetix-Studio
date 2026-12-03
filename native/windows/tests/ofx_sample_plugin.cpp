@@ -66,6 +66,28 @@ OfxStatus MainEntry(
     gProperty->propSetString(amountProperties, kOfxPropLabel, 0, "Amount");
     gProperty->propSetDouble(amountProperties, kOfxParamPropDefault, 0, 0.5);
 
+    // Exercise typed parameter values and keyframe storage exposed by the host.
+    OfxParamHandle amount = nullptr;
+    if (gParameter->paramGetHandle(paramSet, "amount", &amount, nullptr) != kOfxStatOK) {
+      return kOfxStatFailed;
+    }
+    if (gParameter->paramSetValue(amount, 0.5) != kOfxStatOK) return kOfxStatFailed;
+    double currentValue = 0.0;
+    if (gParameter->paramGetValue(amount, &currentValue) != kOfxStatOK || currentValue != 0.5) {
+      return kOfxStatFailed;
+    }
+    if (gParameter->paramSetValueAtTime(amount, 1.0, 0.75) != kOfxStatOK) return kOfxStatFailed;
+    double animatedValue = 0.0;
+    if (gParameter->paramGetValueAtTime(amount, 1.0, &animatedValue) != kOfxStatOK || animatedValue != 0.75) {
+      return kOfxStatFailed;
+    }
+    unsigned int keyCount = 0;
+    if (gParameter->paramGetNumKeys(amount, &keyCount) != kOfxStatOK || keyCount != 1) return kOfxStatFailed;
+    int keyIndex = -1;
+    if (gParameter->paramGetKeyIndex(amount, 1.0, 0, &keyIndex) != kOfxStatOK || keyIndex != 0) {
+      return kOfxStatFailed;
+    }
+
     OfxPropertySetHandle inputProperties = nullptr;
     if (gImageEffect->clipDefine(
           const_cast<OfxImageEffectHandle>(static_cast<const OfxImageEffectStruct*>(handle)),
@@ -75,6 +97,12 @@ OfxStatus MainEntry(
     }
     gProperty->propSetString(inputProperties, kOfxPropLabel, 0, "Source");
     gProperty->propSetInt(inputProperties, kOfxImageClipPropOptional, 0, 1);
+    OfxImageClipHandle source = nullptr;
+    if (gImageEffect->clipGetHandle(
+          const_cast<OfxImageEffectHandle>(static_cast<const OfxImageEffectStruct*>(handle)),
+          "Source", &source, nullptr) != kOfxStatOK) {
+      return kOfxStatFailed;
+    }
     return kOfxStatOK;
   }
 
