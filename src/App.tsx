@@ -1073,6 +1073,11 @@ export default function App() {
           ...prev,
         ]);
       } else if (mime.startsWith('video/')) {
+        // Keep the imported file itself so MP4Box can feed keyframe-aligned
+        // samples to WebCodecs for accurate paused timeline scrubbing.
+        if (/\\.(mp4|m4v|mov)$/i.test(file.name) || mime.toLowerCase().includes('mp4')) {
+          mediaCache.videoFiles.set(url, file);
+        }
         const vid = document.createElement('video');
         vid.preload = 'metadata';
         vid.src = url;
