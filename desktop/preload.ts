@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     plugins: Array<{
       path: string;
       identifier: string;
+      filterContextSupported: boolean;
       api: string;
       version: string;
       loaded: boolean;
