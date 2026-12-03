@@ -599,6 +599,7 @@ OfxStatus ParamCopy(OfxParamHandle toHandle, OfxParamHandle fromHandle, OfxTime 
   }
   return kOfxStatOK;
 }
+OfxStatus ParamEditBegin(OfxParamSetHandle, const char*) { return kOfxStatOK; }
 OfxStatus ParamEditEnd(OfxParamSetHandle) { return kOfxStatOK; }
 
 OfxParameterSuiteV1 gParameterSuite = {
