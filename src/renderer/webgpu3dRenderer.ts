@@ -235,6 +235,8 @@ export class WebGpu3dRasterizer {
     const height = canvas.height;
     if (width < 1 || height < 1 || scene.viewProjection.length !== 16 || scene.lightViewProjection.length !== 16) return false;
     this.ensureDepth(width, height);
+    const depthTexture = this.depthTexture;
+    if (!depthTexture) return false;
     const uniforms = new Float32Array(44);
     uniforms.set(scene.viewProjection, 0);
     uniforms.set(scene.lightViewProjection, 16);
