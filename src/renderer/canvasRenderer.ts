@@ -2649,149 +2649,511 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const localT = localPlayT;
       const anim = tp.animator ?? 'none';
       let renderText = tp.text;
-      let animOffsetY = 0;
-      let animScale = 1;
-      let animRotation = 0;
-      let animBlur = 0;
-      let animTracking = 0;
-
+      let animOffsetX = 0, animOffsetY = 0;
+      let animScale = 1, animScaleX = 1, animScaleY = 1, animRotation = 0;
+      let animBlur = 0, animTracking = 0;
+      let animShadowColor = '';
+      let animShadowBlur = 0;
+      let animExtrusionDepth = 0;
+      let animExtrusionColor = '';
+      let animGradientPreset = 0;
+      let animRevealMode = 0;
+      let characterMode = 0;
+      let characterProgress = 1;
+      let digitalOverlay = 0;
+      let retroOverlay = 0;
+      let socialStyle = 0;
+      let markerProgress = 0;
+      let cursorVisible = false;
+      const advancedAnimator = getTextAnimatorDefinition(tp.animator);
+      const namedAnimator = advancedAnimator?.id.startsWith('textfx-') ? advancedAnimator : undefined;
+      const animatorDuration = Math.max(0.12, tp.animatorDuration ?? advancedAnimator?.duration ?? 0.65);
+      const animatorStrength = Math.max(0, Math.min(2, (tp.animatorIntensity ?? 100) / 100));
+      const progress = Math.max(0, Math.min(1, localT / animatorDuration));
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const smoothProgress = (value: number) => {
+        const t = Math.max(0, Math.min(1, value));
+        return t * t * (3 - 2 * t);
+      };
+      const glyphs = '01#@%&XZ<>[]{}$%';
       if (anim === 'typewriter') {
         const revealDur = Math.min(2.2, Math.max(0.4, clip.duration * 0.45));
-        const chars = Math.max(
-          1,
-          Math.floor(Math.min(1, localT / revealDur) * tp.text.length)
-        );
+        const chars = Math.max(1, Math.floor(Math.min(1, localT / revealDur) * tp.text.length));
         renderText = tp.text.slice(0, chars);
       } else if (anim === 'slide-up') {
-        const prog = Math.min(1, localT / 0.55);
-        const ease = 1 - Math.pow(1 - prog, 3);
-        animOffsetY = (1 - ease) * 34;
-        renderCtx.globalAlpha *= ease;
+        const p = Math.min(1, localT / 0.55);
+        animOffsetY = (1 - (1 - Math.pow(1 - p, 3))) * 34;
+        renderCtx.globalAlpha *= 1 - Math.pow(1 - p, 3);
       } else if (anim === 'word-pop') {
-        const prog = Math.min(1, localT / 0.45);
-        animScale = 0.78 + 0.22 * (1 - Math.pow(1 - prog, 3));
+        const p = Math.min(1, localT / 0.45);
+        animScale = 0.78 + 0.22 * (1 - Math.pow(1 - p, 3));
       } else if (anim === 'glitch-decode' && localT < 0.9) {
-        const glyphs = '#@%&*01XZ';
         const settled = Math.floor((localT / 0.9) * tp.text.length);
-        renderText = tp.text
-          .split('')
-          .map((ch, idx) =>
-            idx <= settled || ch === ' '
-              ? ch
-              : glyphs[Math.floor((localT * 40 + idx * 7) % glyphs.length)]
-          )
-          .join('');
+        renderText = tp.text.split('').map((ch, idx) =>
+          idx <= settled || ch === ' ' ? ch : glyphs[Math.floor((localT * 40 + idx * 7) % glyphs.length)]
+        ).join('');
       }
 
-      const advancedAnimator = getTextAnimatorDefinition(tp.animator);
-      if (advancedAnimator) {
-        const progress = Math.min(1, Math.max(0, localT / advancedAnimator.duration));
-        const eased = 1 - Math.pow(1 - progress, 3);
+      if (advancedAnimator && !namedAnimator) {
         const amount = advancedAnimator.intensity;
         switch (advancedAnimator.family) {
-          case 'fade-rise':
-            animOffsetY = (1 - eased) * 56 * amount;
-            renderCtx.globalAlpha *= eased;
-            break;
-          case 'fade-drop':
-            animOffsetY = -(1 - eased) * 56 * amount;
-            renderCtx.globalAlpha *= eased;
-            break;
-          case 'scale-pop':
-            animScale = 0.28 + eased * 0.72;
-            renderCtx.globalAlpha *= eased;
-            break;
-          case 'rotate-reveal':
-            animRotation = (1 - eased) * 0.35 * amount;
-            animScale = 0.85 + eased * 0.15;
-            renderCtx.globalAlpha *= eased;
-            break;
-          case 'tracking-reveal':
-            animTracking = (1 - eased) * 24 * amount;
-            renderCtx.globalAlpha *= eased;
-            break;
-          case 'soft-blur':
-            animBlur = (1 - eased) * 18 * amount;
-            renderCtx.globalAlpha *= eased;
-            break;
-          case 'wave-in':
-            animOffsetY = (1 - eased) * 38 * amount + Math.sin(localT * 12 + advancedAnimator.variant) * (1 - eased) * 13;
-            renderCtx.globalAlpha *= eased;
-            break;
+          case 'fade-rise': animOffsetY = (1 - eased) * 56 * amount; renderCtx.globalAlpha *= eased; break;
+          case 'fade-drop': animOffsetY = -(1 - eased) * 56 * amount; renderCtx.globalAlpha *= eased; break;
+          case 'scale-pop': animScale = 0.28 + eased * 0.72; renderCtx.globalAlpha *= eased; break;
+          case 'rotate-reveal': animRotation = (1 - eased) * 0.35 * amount; animScale = 0.85 + eased * 0.15; renderCtx.globalAlpha *= eased; break;
+          case 'tracking-reveal': animTracking = (1 - eased) * 24 * amount; renderCtx.globalAlpha *= eased; break;
+          case 'soft-blur': animBlur = (1 - eased) * 18 * amount; renderCtx.globalAlpha *= eased; break;
+          case 'wave-in': animOffsetY = (1 - eased) * 38 * amount + Math.sin(localT * 12 + advancedAnimator.variant) * (1 - eased) * 13; renderCtx.globalAlpha *= eased; break;
           case 'bounce-in': {
             const bounce = 1 + Math.sin(progress * Math.PI * 3) * (1 - progress) * 0.16 * amount;
-            animScale = Math.max(0.1, eased * bounce);
-            animOffsetY = (1 - eased) * 46 * amount;
-            renderCtx.globalAlpha *= eased;
-            break;
+            animScale = Math.max(0.1, eased * bounce); animOffsetY = (1 - eased) * 46 * amount; renderCtx.globalAlpha *= eased; break;
           }
-          case 'typewriter': {
-            const chars = Math.max(0, Math.floor(progress * tp.text.length));
-            renderText = tp.text.slice(0, chars);
-            break;
-          }
-          case 'glitch': {
+          case 'typewriter': renderText = tp.text.slice(0, Math.max(0, Math.floor(progress * tp.text.length))); break;
+          case 'glitch':
             if (progress < 1) {
-              const glyphs = '01#@%&XZ';
               const settled = Math.floor(progress * tp.text.length);
-              renderText = tp.text
-                .split('')
-                .map((character, index) =>
-                  index < settled || character === ' '
-                    ? character
-                    : glyphs[(index * 7 + Math.floor(localT * 36) + advancedAnimator.variant) % glyphs.length]
-                )
-                .join('');
+              renderText = tp.text.split('').map((ch, idx) => idx < settled || ch === ' ' ? ch : glyphs[(idx * 7 + Math.floor(localT * 36) + advancedAnimator.variant) % glyphs.length]).join('');
             }
+            break;
+        }
+      }
+
+      if (namedAnimator) {
+        const v = namedAnimator.variant;
+        characterProgress = Math.max(0, Math.min(1, progress));
+        switch (namedAnimator.family) {
+          case 'entrance': {
+            const exitStart = Math.max(animatorDuration, clip.duration - animatorDuration * 0.75);
+            const exitProgress = smoothProgress((localT - exitStart) / Math.max(0.001, clip.duration - exitStart));
+            switch (v) {
+              case 1: renderCtx.globalAlpha *= eased * (1 - exitProgress); break;
+              case 2: animOffsetX = -(1 - eased) * width * 0.42 * animatorStrength; renderCtx.globalAlpha *= eased; break;
+              case 3: animOffsetX = (1 - eased) * width * 0.42 * animatorStrength; renderCtx.globalAlpha *= eased; break;
+              case 4: animOffsetY = (1 - eased) * height * 0.35 * animatorStrength; renderCtx.globalAlpha *= eased; break;
+              case 5: animOffsetY = -(1 - eased) * height * 0.35 * animatorStrength; renderCtx.globalAlpha *= eased; break;
+              case 6: animScale = Math.max(0.001, eased) * animatorStrength; renderCtx.globalAlpha *= eased; break;
+              case 7: animScale = Math.max(0.05, eased * (1 + Math.sin(progress * Math.PI * 3) * (1 - progress) * 0.24 * animatorStrength)); renderCtx.globalAlpha *= eased; break;
+              case 8: animScale = Math.max(0.05, eased + Math.sin(progress * Math.PI * 5) * (1 - progress) * 0.18 * animatorStrength); animRotation = (1 - eased) * 0.12; renderCtx.globalAlpha *= eased; break;
+              case 9: animScale = 0.45 + 0.55 * eased; renderCtx.globalAlpha *= eased; break;
+              case 10: animScale = 1.7 - 0.7 * eased; renderCtx.globalAlpha *= eased; break;
+              case 11: animBlur = (1 - eased) * 22 * animatorStrength; renderCtx.globalAlpha *= eased; break;
+              case 12: animRevealMode = 1; break;
+              case 13: animRevealMode = 2; break;
+              case 14: animRevealMode = 3; break;
+              case 15: animRevealMode = 4; break;
+              case 16: animScaleX = 0.02 + 0.98 * eased; renderCtx.globalAlpha *= eased; break;
+              case 17: animScaleY = 0.02 + 0.98 * eased; renderCtx.globalAlpha *= eased; break;
+              case 18: animScale = Math.max(0.02, eased); animRotation = (1 - eased) * Math.PI * 1.6; renderCtx.globalAlpha *= eased; break;
+              case 19: animRotation = (1 - eased) * Math.PI * 0.9; animOffsetX = -(1 - eased) * 80; renderCtx.globalAlpha *= eased; break;
+              case 20: animOffsetX = -(1 - eased) * 160 * animatorStrength; animBlur = (1 - eased) * 10; renderCtx.globalAlpha *= eased; break;
+              case 21: animOffsetY = -(1 - eased) * 130 * animatorStrength; animScale = 0.8 + 0.2 * eased + Math.sin(progress * Math.PI * 2) * (1 - progress) * 0.12; renderCtx.globalAlpha *= eased; break;
+              case 22: animScale = Math.max(0.03, eased + Math.sin(progress * Math.PI * 4) * (1 - progress) * 0.22 * animatorStrength); renderCtx.globalAlpha *= eased; break;
+              case 23: animScaleX = 0.35 + 0.65 * eased + Math.sin(progress * Math.PI) * (1 - progress) * 0.35; animScaleY = 1.35 - 0.35 * eased - Math.sin(progress * Math.PI) * (1 - progress) * 0.25; renderCtx.globalAlpha *= eased; break;
+              case 24: animBlur = (1 - eased) * 26; renderCtx.globalAlpha *= eased; break;
+              case 25: renderCtx.globalAlpha *= 1 - exitProgress; animBlur = exitProgress * 8; animOffsetY = exitProgress * -18; digitalOverlay = 1; break;
+            }
+            break;
+          }
+          case 'character': {
+            characterMode = v;
+            if (v === 1 || v === 2) {
+              renderText = tp.text.slice(0, Math.floor(characterProgress * tp.text.length));
+              cursorVisible = v === 2 && Math.floor(localT * 3) % 2 === 0;
+              characterMode = 0;
+            } else if (v === 3 || v === 4 || v === 14) {
+              const settled = Math.floor(characterProgress * tp.text.length);
+              renderText = tp.text.split('').map((ch, index) =>
+                index < settled || ch === ' ' ? ch : glyphs[(index * 7 + Math.floor(localT * (v === 3 ? 22 : 47))) % glyphs.length]
+              ).join('');
+              characterMode = 0;
+            } else if (v === 19) {
+              const cycle = (localT % Math.max(0.5, animatorDuration * 2)) / Math.max(0.5, animatorDuration * 2);
+              const amount = cycle < 0.62 ? cycle / 0.62 : 1 - (cycle - 0.62) / 0.38;
+              renderText = tp.text.slice(0, Math.max(0, Math.floor(amount * tp.text.length)));
+              characterMode = 0;
+            } else if (v === 21 || v === 22) {
+              animRevealMode = 1;
+              animShadowColor = v === 21 ? '#D6B98C' : '#D9A7CF';
+              animShadowBlur = v === 21 ? 2 : 5;
+              characterMode = 0;
+            } else if (v === 23) {
+              animShadowColor = '#D2C5A0'; animShadowBlur = 7;
+              characterMode = 1;
+            } else if (v === 24) {
+              markerProgress = characterProgress; characterMode = 0;
+            }
+            break;
+          }
+          case 'glitch-digital': {
+            digitalOverlay = v;
+            if (v === 3 || v === 17) {
+              const flicker = 0.72 + 0.28 * Math.abs(Math.sin(localT * (v === 3 ? 17 : 29)));
+              renderCtx.globalAlpha *= flicker;
+              animShadowColor = v === 3 ? '#16F2B5' : '#00F0D0'; animShadowBlur = 20 * animatorStrength;
+            } else if (v === 11) {
+              renderCtx.globalAlpha *= Math.floor(localT * 9) % 5 === 0 ? 0.12 : 1;
+            } else if (v === 24) {
+              animOffsetX = Math.sin(localT * 64) * 3 * animatorStrength;
+              animOffsetY = Math.cos(localT * 51) * 2 * animatorStrength;
+            } else if (v === 25) {
+              animScale = 0.25 + 0.75 * eased; animBlur = (1 - eased) * 12; renderCtx.globalAlpha *= eased;
+            }
+            break;
+          }
+          case 'dimensional': {
+            animGradientPreset = v;
+            animExtrusionDepth = v === 1 ? 32 : v === 10 ? 18 : 12;
+            animExtrusionColor = v === 13 ? '#8B5A13' : v === 12 ? '#64748B' : v === 76 ? '#263548' : '#172554';
+            if (v === 3 || v === 6) { animScaleX = 0.05 + 0.95 * eased; animRotation = (1 - eased) * Math.PI * 0.8; renderCtx.globalAlpha *= eased; }
+            if (v === 7) { animOffsetZ: { /* perspective fly-through is handled by the 3D camera plane when enabled */ } animScale = 1.5 - 0.5 * eased; renderCtx.globalAlpha *= eased; }
+            if (v === 8) animBlur = (1 - eased) * 9;
+            if (v === 14) { animShadowColor = '#BDEBFF'; animShadowBlur = 12; }
+            if (v === 11 || v === 12) { animShadowColor = '#35E8FF'; animShadowBlur = 14; }
+            if (v === 90) { animRotation = Math.sin(localT * 9) * 0.06; }
+            if (v === 17 || v === 20 || v === 21 || v === 22) characterMode = 7;
+            if (v === 18 || v === 93) { animScale = 1.45 - 0.45 * eased; renderCtx.globalAlpha *= eased; }
+            if (v === 19 || v === 94) { animRotation = Math.sin(localT * 2.3) * 0.08; }
+            if (v === 25) { animShadowColor = '#91F5FF'; animShadowBlur = 18; }
+            break;
+          }
+          case 'glow-light': {
+            const palette = ['#FFFFFF','#7DD3FC','#FF4FD8','#32F6FF','#FDE68A','#E0F2FE','#F8FAFC','#A7F3D0'];
+            animShadowColor = v === 4 ? '#FF4FD8' : v === 17 ? '#A3FF12' : v === 25 ? '#FFB86B' : palette[(v - 1) % palette.length];
+            animShadowBlur = (v === 5 ? 30 : 12 + (v % 7) * 3) * animatorStrength;
+            if (v === 6 || v === 7 || v === 21) { animOffsetX = Math.sin(localT * 3) * 8; }
+            if (v === 11 || v === 20) renderCtx.globalAlpha *= 0.72 + 0.28 * Math.abs(Math.sin(localT * 13));
+            if (v === 13) { animShadowBlur *= 1.8; renderCtx.globalAlpha *= eased; }
+            if (v === 22 || v === 23 || v === 24) animGradientPreset = 200 + v;
+            digitalOverlay = v === 8 || v === 14 || v === 18 ? 6 : 0;
+            break;
+          }
+          case 'organic': {
+            if (v === 1 || v === 5 || v === 7 || v === 14 || v === 15 || v === 20 || v === 21) characterMode = 7;
+            if (v === 2 || v === 19) { animShadowColor = '#F97316'; animShadowBlur = 16; animGradientPreset = 300 + v; }
+            if (v === 3) { animShadowColor = '#FF6A00'; animShadowBlur = 23; }
+            if (v === 4 || v === 11) animBlur = 2 + Math.abs(Math.sin(localT * 3)) * 3;
+            if (v === 6 || v === 13) { animScaleX = 1 + Math.sin(localT * 2.7) * 0.06; animScaleY = 1 + Math.cos(localT * 2.4) * 0.04; }
+            if (v === 8) { animShadowColor = '#CFFAFE'; animShadowBlur = 18; }
+            if (v === 9 || v === 10 || v === 17 || v === 22 || v === 23) { animBlur = (1 - eased) * 13; renderCtx.globalAlpha *= eased; }
+            if (v === 12) { animScale = 0.82 + Math.sin(localT * 8) * 0.08; }
+            if (v === 16) { animRotation = Math.sin(localT * 2) * 0.035; animOffsetY = Math.sin(localT * 4) * 4; }
+            if (v === 24) { animShadowColor = '#65A30D'; animShadowBlur = 18; }
+            if (v === 25) { animShadowColor = '#38BDF8'; animShadowBlur = 24; }
+            digitalOverlay = v === 2 || v === 3 || v === 8 || v === 10 || v === 19 || v === 23 ? 7 : 0;
+            break;
+          }
+          case 'retro': {
+            retroOverlay = v;
+            if (v === 1 || v === 24 || v === 25) animGradientPreset = 400 + v;
+            if (v === 1 || v === 14) { animShadowColor = '#F472B6'; animShadowBlur = 18; }
+            if (v === 5 || v === 20 || v === 21) animStrokeWidth = 2;
+            if (v === 7 || v === 11 || v === 15) animShadowColor = '#A16207';
+            if (v === 8) animBlur = 0.35;
+            if (v === 12 || v === 3 || v === 18) digitalOverlay = 8;
+            break;
+          }
+          case 'social': {
+            socialStyle = v;
+            if (v === 1 || v === 3 || v === 4 || v === 5 || v === 13 || v === 15) {
+              animScale = v === 1 ? 1.08 : 0.78 + 0.22 * eased;
+              animOffsetY = (1 - eased) * 16;
+              renderCtx.globalAlpha *= eased;
+            }
+            if (v === 2 || v === 18 || v === 19) markerProgress = characterProgress;
+            if (v === 7 || v === 17) animOffsetX = -((localT * 85) % (width * 0.6));
+            if (v === 9) { animShadowColor = '#C4F1FF'; animShadowBlur = 16; }
+            if (v === 10) { animShadowColor = '#64748B'; animShadowBlur = 5; }
+            if (v === 12) { const typed = Math.floor(characterProgress * tp.text.length); renderText = tp.text.slice(0, typed); cursorVisible = true; }
+            if (v === 14) animScale = 1 + Math.sin(localT * 6) * 0.035;
+            if (v === 20) animGradientPreset = 500;
+            if (v === 21) characterMode = 7;
+            if (v === 23) socialStyle = 23;
+            if (v === 24 || v === 25) animShadowColor = '#38BDF8';
             break;
           }
         }
       }
 
-      renderCtx.font = `${tp.fontWeight} ${tp.fontSize}px "${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
+      renderCtx.font = \`${tp.fontWeight} ${tp.fontSize}px "\${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif\`;
       renderCtx.textAlign = tp.align;
       renderCtx.textBaseline = 'middle';
       if ('letterSpacing' in renderCtx) {
-        (renderCtx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${tp.letterSpacing + animTracking}px`;
+        (renderCtx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = \`${tp.letterSpacing + animTracking}px\`;
       }
       const metrics = renderCtx.measureText(tp.text);
       baseW = Math.max(120, metrics.width + 40);
       baseH = Math.max(48, tp.fontSize * 1.45);
 
       renderCtx.save();
-      renderCtx.translate(0, animOffsetY);
-      if (animRotation !== 0) renderCtx.rotate(animRotation);
-      if (animScale !== 1) renderCtx.scale(animScale, animScale);
-      if (animBlur > 0) renderCtx.filter = `blur(${animBlur.toFixed(1)}px)`;
-      if (tp.backgroundColor) {
-        renderCtx.fillStyle = tp.backgroundColor;
-        const rx =
-          tp.align === 'left' ? -16 : tp.align === 'right' ? -baseW + 16 : -baseW / 2;
-        renderCtx.beginPath();
-        renderCtx.roundRect(rx, -baseH / 2, baseW, baseH, 6);
-        renderCtx.fill();
+      renderCtx.translate(animOffsetX, animOffsetY);
+      renderCtx.rotate(animRotation);
+      renderCtx.scale(animScale * animScaleX, animScale * animScaleY);
+      if (animBlur > 0) renderCtx.filter = \`blur(\${animBlur.toFixed(1)}px)\`;
+      if (animShadowColor && animShadowBlur > 0) {
+        renderCtx.shadowColor = animShadowColor;
+        renderCtx.shadowBlur = animShadowBlur;
       }
-      // 3D text uses a controllable stacked extrusion on its local plane.
-      // The resulting text texture is then projected by the scene camera with the other 3D layers.
-      const extrusionDepth = clip.is3D ? Math.max(0, Math.min(2000, tp.extrusionDepth ?? 24)) : 0;
+
+      if (animRevealMode === 1 || animRevealMode === 2 || animRevealMode === 3 || animRevealMode === 4) {
+        const reveal = animRevealMode === 1 ? eased : characterProgress;
+        renderCtx.beginPath();
+        if (animRevealMode === 1) {
+          renderCtx.rect(-baseW / 2, -baseH / 2, baseW * reveal, baseH);
+        } else if (animRevealMode === 2) {
+          const half = baseW * 0.5 * reveal;
+          renderCtx.rect(-half, -baseH / 2, half * 2, baseH);
+        } else if (animRevealMode === 3) {
+          renderCtx.rect(-baseW / 2, -baseH / 2, baseW * reveal, baseH * reveal);
+        } else {
+          const half = baseW * 0.5 * reveal;
+          renderCtx.rect(-half, -baseH / 2, half, baseH);
+          renderCtx.rect(0, -baseH / 2, half, baseH);
+        }
+        renderCtx.clip();
+      }
+
+      if (tp.backgroundColor || socialStyle > 0) {
+        let bg = tp.backgroundColor ?? 'rgba(30, 41, 59, .86)';
+        if (socialStyle === 9) bg = 'rgba(175, 225, 255, .30)';
+        if (socialStyle === 10) bg = 'rgba(100, 116, 139, .18)';
+        if (socialStyle === 11) bg = 'rgba(30, 41, 59, .94)';
+        if (socialStyle === 13) bg = 'rgba(37, 99, 235, .92)';
+        if (socialStyle === 4) bg = 'rgba(15, 23, 42, .92)';
+        renderCtx.fillStyle = bg;
+        const rx = tp.align === 'left' ? -16 : tp.align === 'right' ? -baseW + 16 : -baseW / 2;
+        renderCtx.beginPath();
+        renderCtx.roundRect(rx, -baseH / 2, baseW, baseH, socialStyle === 11 ? 18 : 6);
+        renderCtx.fill();
+        if (socialStyle === 9 || socialStyle === 10) {
+          renderCtx.strokeStyle = 'rgba(255,255,255,.5)';
+          renderCtx.lineWidth = 1;
+          renderCtx.stroke();
+        }
+      }
+      if (markerProgress > 0) {
+        renderCtx.save();
+        renderCtx.globalAlpha = 0.42;
+        renderCtx.fillStyle = '#FDE047';
+        const rx = tp.align === 'left' ? -baseW / 2 : tp.align === 'right' ? -baseW / 2 : -baseW / 2;
+        renderCtx.fillRect(rx, -tp.fontSize * 0.52, baseW * markerProgress, tp.fontSize * 1.05);
+        renderCtx.restore();
+      }
+
+      let fillStyle: string | CanvasGradient = tp.color;
+      if (animGradientPreset) {
+        const gradient = renderCtx.createLinearGradient(-baseW / 2, -baseH / 2, baseW / 2, baseH / 2);
+        if (animGradientPreset >= 400) {
+          gradient.addColorStop(0, '#F472B6'); gradient.addColorStop(0.5, '#38BDF8'); gradient.addColorStop(1, '#A78BFA');
+        } else if (animGradientPreset >= 300) {
+          gradient.addColorStop(0, '#FDE68A'); gradient.addColorStop(0.48, '#F97316'); gradient.addColorStop(1, '#991B1B');
+        } else if (animGradientPreset >= 200) {
+          gradient.addColorStop(0, '#FDE68A'); gradient.addColorStop(0.35, '#FB7185'); gradient.addColorStop(0.7, '#67E8F9'); gradient.addColorStop(1, '#A78BFA');
+        } else if (animGradientPreset === 500) {
+          gradient.addColorStop(0, '#22D3EE'); gradient.addColorStop(0.5, '#A78BFA'); gradient.addColorStop(1, '#F472B6');
+        } else if (animGradientPreset === 13) {
+          gradient.addColorStop(0, '#FFF1A8'); gradient.addColorStop(0.5, '#D69E36'); gradient.addColorStop(1, '#6B3F13');
+        } else {
+          gradient.addColorStop(0, '#E2E8F0'); gradient.addColorStop(0.28, '#64748B'); gradient.addColorStop(0.52, '#FFFFFF'); gradient.addColorStop(0.8, '#475569'); gradient.addColorStop(1, '#CBD5E1');
+        }
+        fillStyle = gradient;
+      }
+
+      const extrusionDepth = Math.max(0, Math.min(2000, clip.is3D ? (tp.extrusionDepth ?? 24) : animExtrusionDepth));
       if (extrusionDepth > 0) {
-        const steps = Math.min(96, Math.max(1, Math.ceil(extrusionDepth / 8)));
-        const sideColor = tp.extrusionColor ?? '#334155';
-        renderCtx.fillStyle = sideColor;
+        const steps = Math.min(72, Math.max(1, Math.ceil(extrusionDepth / 8)));
+        renderCtx.fillStyle = animExtrusionColor || tp.extrusionColor || '#334155';
+        renderCtx.shadowBlur = 0;
         for (let step = steps; step >= 1; step--) {
           const amount = extrusionDepth * (step / steps);
           renderCtx.fillText(renderText, amount * 0.34, amount * 0.58);
         }
       }
-      const outlineWidth = Math.max(0, Math.min(24, tp.strokeWidth ?? 0));
-      if (outlineWidth > 0) {
+
+      if (digitalOverlay === 1 || digitalOverlay === 14) {
+        renderCtx.save();
+        renderCtx.globalAlpha *= 0.55;
+        renderCtx.fillStyle = '#FF315C';
+        renderCtx.fillText(renderText, -2 * animatorStrength, 0);
+        renderCtx.fillStyle = '#39E7FF';
+        renderCtx.fillText(renderText, 2 * animatorStrength, 0);
+        renderCtx.restore();
+      } else if (digitalOverlay === 5 || digitalOverlay === 15 || digitalOverlay === 22) {
+        renderCtx.save();
+        const bands = 7;
+        for (let band = 0; band < bands; band++) {
+          const y = -baseH / 2 + (band / bands) * baseH;
+          const bandHeight = baseH / bands;
+          renderCtx.save();
+          renderCtx.beginPath(); renderCtx.rect(-baseW / 2, y, baseW, bandHeight); renderCtx.clip();
+          renderCtx.globalAlpha = 0.7;
+          renderCtx.translate(Math.sin(localT * 35 + band * 4) * (digitalOverlay === 22 ? 9 : 5), 0);
+          renderCtx.fillStyle = '#D9F99D';
+          renderCtx.fillText(renderText, 0, 0);
+          renderCtx.restore();
+        }
+        renderCtx.restore();
+      }
+
+      const outlineWidth = Math.max(0, Math.min(24, (tp.strokeWidth ?? 0) + animStrokeWidth));
+      if (outlineWidth > 0 || digitalOverlay === 19) {
         renderCtx.lineJoin = 'round';
-        renderCtx.lineWidth = outlineWidth;
-        renderCtx.strokeStyle = tp.strokeColor ?? '#0F172A';
+        renderCtx.lineWidth = outlineWidth > 0 ? outlineWidth : 1.5;
+        renderCtx.strokeStyle = digitalOverlay === 19 ? '#38BDF8' : (tp.strokeColor ?? '#0F172A');
         renderCtx.strokeText(renderText, 0, 0);
       }
-      renderCtx.fillStyle = tp.color;
-      renderCtx.fillText(renderText, 0, 0);
+
+      renderCtx.fillStyle = fillStyle;
+      if (animShadowColor && animShadowBlur > 0) {
+        renderCtx.shadowColor = animShadowColor;
+        renderCtx.shadowBlur = animShadowBlur;
+      }
+      const useCharacterDrawing = characterMode >= 5;
+      if (useCharacterDrawing) {
+        const lines = renderText.split('\n');
+        const lineHeight = tp.fontSize * 1.22;
+        const allGlyphCount = Math.max(1, [...renderText].filter((character) => character !== '\n').length);
+        let glyphIndex = 0;
+        renderCtx.textAlign = 'center';
+        for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+          const chars = [...lines[lineIndex]];
+          const widths = chars.map((character) => renderCtx.measureText(character).width + tp.letterSpacing);
+          const lineWidth = widths.reduce((sum, value) => sum + value, 0);
+          let x = tp.align === 'left' ? -baseW / 2 + 20 : tp.align === 'right' ? baseW / 2 - 20 - lineWidth : -lineWidth / 2;
+          for (let charIndex = 0; charIndex < chars.length; charIndex++) {
+            const character = chars[charIndex];
+            const widthOfCharacter = Math.max(1, widths[charIndex] - tp.letterSpacing);
+            const wordIndex = lines[lineIndex].slice(0, charIndex).trim().split(/\s+/).filter(Boolean).length;
+            const stagger = characterMode === 5 ? wordIndex / Math.max(1, lines[lineIndex].split(/\s+/).length) * 0.5 : characterMode === 6 ? lineIndex * 0.2 : glyphIndex / allGlyphCount * 0.55;
+            const local = smoothProgress((characterProgress - stagger) / (characterMode === 6 ? 0.35 : 0.4));
+            const gx = x + widthOfCharacter / 2;
+            let gy = (lineIndex - (lines.length - 1) / 2) * lineHeight;
+            let rotation = 0, scaleX = 1, scaleY = 1, alpha = 1;
+            if (characterMode === 7) gy += Math.sin(localT * 6 + glyphIndex * 0.62) * tp.fontSize * 0.16 * animatorStrength;
+            if (characterMode === 8) gy += Math.sin(localT * 8 + glyphIndex * 0.7) * (1 - local) * tp.fontSize * 0.18;
+            if (characterMode === 9) gy -= (1 - local) * 44 * animatorStrength;
+            if (characterMode === 10) { rotation = (1 - local) * Math.PI * 2; scaleX = Math.max(0.02, local); }
+            if (characterMode === 11) x += charIndex * (1 - local) * 14 * animatorStrength;
+            if (characterMode === 12) x -= charIndex * (1 - local) * 10 * animatorStrength;
+            if (characterMode === 13) rotation = (1 - local) * (charIndex % 2 === 0 ? -1 : 1) * 1.3;
+            if (characterMode === 15) { gx; gy += (glyphIndex % 2 === 0 ? -1 : 1) * (1 - local) * 24; }
+            if (characterMode === 16) alpha = local;
+            if (characterMode === 17) { scaleX = 0.2 + 0.8 * local; scaleY = 1 + Math.sin(local * Math.PI) * 0.65; }
+            if (characterMode === 18) scaleX = Math.max(0.02, local);
+            if (characterMode === 20) { /* deterministic per-character palette below */ }
+            if (characterMode === 25) { const beat = 0.5 + 0.5 * Math.sin(localT * 9 - glyphIndex * 0.45); gy -= beat * tp.fontSize * 0.12; scaleY = 0.92 + beat * 0.2; }
+            renderCtx.save();
+            renderCtx.globalAlpha *= alpha * (characterMode === 5 || characterMode === 6 ? local : Math.max(0, local));
+            renderCtx.translate(gx, gy);
+            renderCtx.rotate(rotation);
+            renderCtx.scale(scaleX, scaleY);
+            if (characterMode === 20) renderCtx.fillStyle = \`hsl(\${(glyphIndex * 47 + Math.floor(localT * 120)) % 360} 94% 64%)\`;
+            renderCtx.fillText(character, 0, 0);
+            if (outlineWidth > 0) renderCtx.strokeText(character, 0, 0);
+            renderCtx.restore();
+            x += widths[charIndex];
+            glyphIndex++;
+          }
+        }
+        renderCtx.textAlign = tp.align;
+      } else {
+        renderCtx.fillText(renderText, 0, 0);
+      }
+
+      if (cursorVisible) {
+        const cursorWidth = renderCtx.measureText(renderText).width;
+        const cursorX = tp.align === 'left' ? -baseW / 2 + 20 + cursorWidth + 3 : tp.align === 'right' ? baseW / 2 - 20 + 3 : cursorWidth / 2 + 3;
+        renderCtx.save();
+        renderCtx.fillStyle = tp.color;
+        renderCtx.fillRect(cursorX, -tp.fontSize * 0.48, 2, tp.fontSize * 0.95);
+        renderCtx.restore();
+      }
+
+      if (digitalOverlay === 6 || digitalOverlay === 7) {
+        renderCtx.save();
+        renderCtx.font = \`12px monospace\`;
+        renderCtx.fillStyle = digitalOverlay === 6 ? '#A7F3D0' : '#FB923C';
+        for (let i = 0; i < 20; i++) {
+          const x = -baseW / 2 + ((i * 37 + Math.floor(localT * 80)) % Math.max(1, baseW));
+          const y = -baseH / 2 + ((i * 19 + Math.floor(localT * 55)) % Math.max(1, baseH));
+          renderCtx.globalAlpha = 0.45;
+          renderCtx.fillText(digitalOverlay === 6 ? '✦' : '01', x, y);
+        }
+        renderCtx.restore();
+      }
+      if (digitalOverlay === 8 || retroOverlay === 12 || retroOverlay === 18) {
+        renderCtx.save();
+        renderCtx.fillStyle = 'rgba(12,18,30,.28)';
+        for (let y = -baseH / 2; y < baseH / 2; y += 4) renderCtx.fillRect(-baseW / 2, y, baseW, 1);
+        renderCtx.globalAlpha = 0.3;
+        renderCtx.strokeStyle = '#E2E8F0';
+        for (let i = 0; i < 9; i++) {
+          const x = -baseW / 2 + ((i * 53 + localT * 20) % baseW);
+          renderCtx.beginPath(); renderCtx.moveTo(x, -baseH / 2); renderCtx.lineTo(x - 3, baseH / 2); renderCtx.stroke();
+        }
+        renderCtx.restore();
+      }
+      if (digitalOverlay === 18) {
+        renderCtx.save();
+        renderCtx.strokeStyle = '#34D399'; renderCtx.lineWidth = 1.5;
+        const x = baseW / 2 + 8, y = baseH / 2 + 8, size = 15;
+        for (const sx of [-1,1]) for (const sy of [-1,1]) {
+          renderCtx.beginPath(); renderCtx.moveTo(x + sx * size, y + sy * 3); renderCtx.lineTo(x + sx * size, y + sy * size); renderCtx.lineTo(x + sx * 3, y + sy * size); renderCtx.stroke();
+        }
+        renderCtx.restore();
+      }
+      if (digitalOverlay === 16 || digitalOverlay === 17) {
+        renderCtx.save();
+        renderCtx.strokeStyle = '#67E8F9'; renderCtx.lineWidth = 2;
+        for (let bolt = 0; bolt < 3; bolt++) {
+          renderCtx.beginPath();
+          let x = -baseW / 2 + (bolt + 1) * baseW / 4;
+          renderCtx.moveTo(x, -baseH / 2 - 12);
+          for (let point = 1; point <= 6; point++) {
+            x += Math.sin(localT * 31 + point * 5 + bolt) * 8;
+            renderCtx.lineTo(x, -baseH / 2 + point * (baseH + 24) / 6);
+          }
+          renderCtx.stroke();
+        }
+        renderCtx.restore();
+      }
+      if (digitalOverlay === 4 || retroOverlay === 8) {
+        renderCtx.save();
+        renderCtx.globalAlpha = 0.75;
+        for (let y = -baseH / 2; y < baseH / 2; y += 3) {
+          renderCtx.fillStyle = y % 2 === 0 ? '#111827' : '#F8FAFC';
+          renderCtx.fillRect(-baseW / 2, y, baseW, 1);
+        }
+        renderCtx.restore();
+      }
+      if (retroOverlay === 5 || retroOverlay === 20 || retroOverlay === 21) {
+        renderCtx.save();
+        renderCtx.fillStyle = 'rgba(15,23,42,.32)';
+        for (let y = -baseH / 2; y < baseH / 2; y += 5) {
+          for (let x = -baseW / 2; x < baseW / 2; x += 5) {
+            renderCtx.beginPath(); renderCtx.arc(x, y, 0.8, 0, Math.PI * 2); renderCtx.fill();
+          }
+        }
+        renderCtx.restore();
+      }
+      if (digitalOverlay === 1 || digitalOverlay === 3 || digitalOverlay === 17 || retroOverlay === 1 || socialStyle === 3) {
+        renderCtx.save();
+        renderCtx.globalAlpha = 0.3 + 0.18 * Math.abs(Math.sin(localT * 11));
+        renderCtx.fillStyle = '#FFFFFF';
+        renderCtx.fillRect(-baseW / 2, -baseH / 2, baseW, 1.5);
+        renderCtx.restore();
+      }
+      if (socialStyle === 23) {
+        renderCtx.save();
+        renderCtx.fillStyle = '#38BDF8';
+        renderCtx.fillRect(-baseW / 2, baseH / 2 + 8, baseW * progress, 3);
+        renderCtx.restore();
+      }
+      if (socialStyle === 24 || socialStyle === 25) {
+        renderCtx.save();
+        renderCtx.strokeStyle = '#60A5FA'; renderCtx.lineWidth = 2;
+        renderCtx.strokeRect(-baseW / 2 - 12, -baseH / 2 - 10, baseW + 24, baseH + 20);
+        renderCtx.restore();
+      }
       renderCtx.restore();
     } else if (clip.kind === 'particles' && clip.particleProps) {
       const pp = clip.particleProps;
