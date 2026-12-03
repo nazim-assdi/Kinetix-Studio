@@ -33,6 +33,102 @@ import { EXPRESSION_TEMPLATES } from '../engine/expressions';
 import { TEXT_ANIMATORS } from '../data/textAnimators';
 import { ColorPalettePicker } from './ColorPalettePicker';
 
+interface OpenFxPluginScanResult {
+  ok: boolean;
+  pluginBinariesScanned: number;
+  pluginsDescribed: number;
+  plugins: Array<{
+    path: string;
+    identifier: string;
+    version: string;
+    loaded: boolean;
+    described: boolean;
+    contextsDescribed: number;
+    instancesCreated: number;
+    renderSmokePassed: boolean;
+    status: string;
+  }>;
+  note?: string;
+}
+
+const OpenFxPluginPanel: React.FC = () => {
+  const [searchPath, setSearchPath] = React.useState('');
+  const [result, setResult] = React.useState<OpenFxPluginScanResult | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(false);
+
+  const scan = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const desktop = window.kinetixDesktop;
+      if (!desktop?.scanOpenFxPlugins) {
+        throw new Error('OpenFX scanning is available in the Windows desktop build only.');
+      }
+      const next = await desktop.scanOpenFxPlugins(searchPath.trim() || undefined);
+      setResult(next);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <section className="mx-3 my-2 rounded border border-[#333A47] bg-[#141820] p-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-[11px] font-semibold text-[#E6E8EC]">OpenFX Plugins</div>
+          <p className="text-[10px] text-[#8791A1]">Native plugin discovery and descriptor check</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void scan()}
+          disabled={loading}
+          className="shrink-0 rounded bg-[#334155] px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-50"
+        >
+          {loading ? 'Scanning…' : 'Scan Plugins'}
+        </button>
+      </div>
+      <input
+        type="text"
+        value={searchPath}
+        onChange={(event) => setSearchPath(event.target.value)}
+        placeholder="Optional plugin folder (blank = standard paths)"
+        aria-label="OpenFX plugin search path"
+        className="w-full rounded border border-[#303847] bg-[#0F131A] px-2 py-1.5 text-[10px] text-[#D8DEE9] placeholder:text-[#687181]"
+      />
+      {error && <p role="alert" className="text-[10px] text-[#FCA5A5]">{error}</p>}
+      {result && (
+        <div className="space-y-1.5">
+          <div className="text-[10px] text-[#B9C2CF]">
+            {result.pluginBinariesScanned} binaries · {result.pluginsDescribed} described plugins
+          </div>
+          {result.plugins.length === 0 && (
+            <p className="text-[10px] text-[#8791A1]">No OpenFX plugins were found in the selected paths.</p>
+          )}
+          {result.plugins.map((plugin, index) => (
+            <div key={plugin.path + plugin.identifier + index} className="rounded bg-[#0F131A] p-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="min-w-0 truncate text-[10px] font-medium text-[#E6E8EC]">{plugin.identifier || plugin.path}</span>
+                <span className={plugin.renderSmokePassed ? 'text-[9px] text-[#86EFAC]' : plugin.described ? 'text-[9px] text-[#93C5FD]' : 'text-[9px] text-[#FCD34D]'}>
+                  {plugin.renderSmokePassed ? 'Render test passed' : plugin.described ? 'Described' : 'Unavailable'}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[9px] text-[#778294]">
+                v{plugin.version} · {plugin.contextsDescribed} contexts · {plugin.status}
+              </div>
+            </div>
+          ))}
+          <p className="text-[9px] leading-relaxed text-[#8791A1]">
+            Discovery and native fixture rendering are verified. Production timeline frames are not yet connected to persistent plugin instances.
+          </p>
+        </div>
+      )}
+    </section>
+  );
+};
+
 interface EffectControlsPanelProps {
   selectedClip: TimelineClip | null;
   allClips: TimelineClip[];
@@ -211,6 +307,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             Effect Controls
           </span>
         </div>
+        <OpenFxPluginPanel />
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
           <Sliders className="w-7 h-7 text-[#4B5261] mb-2.5" />
           <p className="text-xs font-medium text-[#C8CDD6] mb-1">
@@ -348,6 +445,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
       {/* Scrollable Inspector */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#242831] min-h-0">
+        <OpenFxPluginPanel />
         {showTransform && (
           <div className="p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-1.5">
