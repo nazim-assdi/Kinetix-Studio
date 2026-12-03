@@ -55,6 +55,7 @@ export class StableFluidVolumeSimulation {
   private readonly curlMagnitude: Float32Array;
   private elapsed = 0;
   private explosionImpulseApplied = false;
+  private textSourceMask: Float32Array | null = null;
 
   constructor(nx = 18, ny = 32, nz = 18) {
     this.nx = Math.max(10, Math.min(32, Math.round(nx)));
@@ -81,6 +82,94 @@ export class StableFluidVolumeSimulation {
     this.curlY = allocate();
     this.curlZ = allocate();
     this.curlMagnitude = allocate();
+  }
+
+  reset(): void {
+    for (const field of [
+      this.density, this.temperature, this.fuel, this.u, this.v, this.w,
+      this.pressure, this.divergence, this.u0, this.v0, this.w0,
+      this.density0, this.temperature0, this.fuel0, this.scratchA,
+      this.curlX, this.curlY, this.curlZ, this.curlMagnitude,
+    ]) field.fill(0);
+    this.elapsed = 0;
+    this.explosionImpulseApplied = false;
+  }
+
+  /** Seed a 3D fluid volume from a text alpha mask for timeline pyro effects. */
+  seedFromTextMask(alpha: ArrayLike<number>, width: number, height: number, mode: 'fire' | 'smoke'): void {
+    if (width < 1 || height < 1 || alpha.length < width * height) {
+      throw new RangeError('Text alpha mask dimensions do not match its data.');
+    }
+    this.reset();
+    this.textSourceMask = new Float32Array(this.density.length);
+    for (let z = 1; z < this.nz - 1; z++) {
+      for (let y = 1; y < this.ny - 1; y++) {
+        for (let x = 1; x < this.nx - 1; x++) {
+          const px = Math.round(((x - 1) / Math.max(1, this.nx - 3)) * (width - 1));
+          const py = Math.round((1 - (y - 1) / Math.max(1, this.ny - 3)) * (height - 1));
+          const mask = THREE.MathUtils.clamp(Number(alpha[py * width + px]) / 255, 0, 1);
+          const i = this.index(x, y, z);
+          this.textSourceMask[i] = mask;
+          if (mode === 'fire') {
+            this.fuel[i] = mask * 0.72;
+            this.temperature[i] = mask * 2.4;
+            this.density[i] = mask * 0.16;
+            this.v[i] = mask * 0.35;
+          } else {
+            this.density[i] = mask * 0.92;
+            this.temperature[i] = mask * 0.18;
+            this.v[i] = mask * 0.12;
+          }
+        }
+      }
+    }
+  }
+
+  /** Project the 3D text pyro volume to transparent RGBA pixels for Canvas compositing. */
+  writeTextProjection(target: Uint8ClampedArray, width: number, height: number, mode: 'fire' | 'smoke'): void {
+    if (width < 1 || height < 1 || target.length < width * height * 4) {
+      throw new RangeError('Text fluid projection buffer is too small.');
+    }
+    for (let py = 0; py < height; py++) {
+      const gy = 1 + (1 - py / Math.max(1, height - 1)) * (this.ny - 3);
+      for (let px = 0; px < width; px++) {
+        const gx = 1 + (px / Math.max(1, width - 1)) * (this.nx - 3);
+        let accumR = 0, accumG = 0, accumB = 0, accumA = 0;
+        for (let z = 1; z < this.nz - 1; z++) {
+          const density = this.sample(this.density, gx, gy, z);
+          const heat = THREE.MathUtils.clamp(this.sample(this.temperature, gx, gy, z) / 5, 0, 1);
+          const fuel = THREE.MathUtils.clamp(this.sample(this.fuel, gx, gy, z) / 1.8, 0, 1);
+          let r: number, g: number, b: number, opacity: number;
+          if (mode === 'fire') {
+            const energy = THREE.MathUtils.clamp(Math.max(heat * 0.92 + fuel * 0.2, density * 0.18), 0, 1);
+            const hot = THREE.MathUtils.smoothstep(energy, 0.12, 0.88);
+            r = 0.28 + hot * 0.72;
+            g = 0.012 + hot * 0.66;
+            b = 0.001 + Math.max(0, (hot - 0.58) * 1.5) * 0.72;
+            opacity = 1 - Math.exp(-Math.max(0, density * 0.22 + heat * 0.12 + fuel * 0.08) * 0.7);
+            opacity = Math.min(0.28, opacity);
+          } else {
+            const soot = THREE.MathUtils.clamp(density * 0.55 + heat * 0.06, 0, 0.72);
+            r = 0.23 + soot * 0.48;
+            g = 0.25 + soot * 0.48;
+            b = 0.29 + soot * 0.45;
+            opacity = 1 - Math.exp(-Math.max(0, density) * 0.055);
+            opacity = Math.min(0.16, opacity);
+          }
+          const contribution = (1 - accumA) * opacity;
+          accumR += r * contribution;
+          accumG += g * contribution;
+          accumB += b * contribution;
+          accumA += contribution;
+          if (accumA > 0.94) break;
+        }
+        const offset = (py * width + px) * 4;
+        target[offset] = Math.round(THREE.MathUtils.clamp(accumR, 0, 1) * 255);
+        target[offset + 1] = Math.round(THREE.MathUtils.clamp(accumG, 0, 1) * 255);
+        target[offset + 2] = Math.round(THREE.MathUtils.clamp(accumB, 0, 1) * 255);
+        target[offset + 3] = Math.round(THREE.MathUtils.clamp(accumA, 0, 1) * 255);
+      }
+    }
   }
 
   private index(x: number, y: number, z: number): number {
@@ -160,6 +249,32 @@ export class StableFluidVolumeSimulation {
 
   private injectSources(dt: number, settings: VolumeEmitterSettings): void {
     const mode = settings.mode;
+    if (this.textSourceMask) {
+      const wind = THREE.MathUtils.clamp(settings.turbulence, 0, 2);
+      for (let z = 1; z < this.nz - 1; z++) {
+        for (let y = 1; y < this.ny - 1; y++) {
+          for (let x = 1; x < this.nx - 1; x++) {
+            const i = this.index(x, y, z);
+            const source = this.textSourceMask[i];
+            if (source < 0.01) continue;
+            if (mode === 'fire') {
+              this.fuel[i] = Math.min(1.8, this.fuel[i] + source * dt * 0.62);
+              this.temperature[i] = Math.min(5, this.temperature[i] + source * dt * 0.82);
+              this.density[i] = Math.min(1.8, this.density[i] + source * dt * 0.12);
+              this.v[i] += source * dt * THREE.MathUtils.clamp(settings.rise, 0.3, 5) * 0.34;
+            } else {
+              this.density[i] = Math.min(1.8, this.density[i] + source * dt * 0.24);
+              this.temperature[i] = Math.min(1.2, this.temperature[i] + source * dt * 0.08);
+              this.v[i] += source * dt * THREE.MathUtils.clamp(settings.rise, 0.3, 5) * 0.18;
+            }
+            const phase = this.elapsed * 4.1 + x * 0.73 + y * 0.41 + z * 0.59;
+            this.u[i] += Math.sin(phase + z * 0.13) * wind * source * dt * 1.1;
+            this.w[i] += Math.cos(phase * 0.91 + x * 0.17) * wind * source * dt * 1.1;
+          }
+        }
+      }
+      return;
+    }
     if (mode === 'explosion' && this.explosionImpulseApplied && this.elapsed > 0.28) return;
     const cx = (this.nx - 1) * 0.5;
     const cz = (this.nz - 1) * 0.5;
