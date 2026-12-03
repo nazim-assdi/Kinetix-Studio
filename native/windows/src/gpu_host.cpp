@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include "kinetix_gpu_bridge.h"
+#include "kinetix_openfx_host.h"
 
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -107,5 +108,12 @@ static int SelfTest() {
 
 int wmain(int argc, wchar_t** argv) {
   if (argc > 1 && std::wstring(argv[1]) == L"--self-test") return SelfTest();
+  if (argc > 1 && std::wstring(argv[1]) == L"--ofx-scan") {
+    std::wstring path = argc > 2 ? argv[2] : L"";
+    if (path.empty()) {
+      if (const wchar_t* env = _wgetenv(L"OFX_PLUGIN_PATH")) path = env;
+    }
+    return kinetix::openfx::ScanAndDescribe(path);
+  }
   return Probe();
 }
