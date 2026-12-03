@@ -463,6 +463,7 @@ function rememberDecodedVideoFrame(
     if (!oldest) break;
     cache.decodedVideoFrames.get(oldest)?.close();
     cache.decodedVideoFrames.delete(oldest);
+    cache.videoFrameRequests.delete(oldest);
   }
 }
 
@@ -480,7 +481,7 @@ function getOrLoadVideo(
     const targetUs = Math.round(Math.max(0, localMediaTime) * 1_000_000);
     const frameKey = videoFrameCacheKey(src, localMediaTime);
     const decodedFrame = cache.decodedVideoFrames.get(frameKey);
-    if (decodedFrame && Math.abs(decodedFrame.timestamp - targetUs) <= 50_000) {
+    if (decodedFrame) {
       const fallbackVideo = cache.videos.get(src);
       if (fallbackVideo && !fallbackVideo.paused) fallbackVideo.pause();
       return decodedFrame;
@@ -602,26 +603,6 @@ export async function awaitMediaReadyForFrame(
           });
         }
       } else if (clip.kind === 'video') {
-        const importedMp4 = cache.videoFiles.get(clip.src);
-        if (importedMp4) {
-          const target = Math.max(0, clip.sourceIn + getClipLocalTime(clip, playheadTime));
-          const targetUs = Math.round(target * 1_000_000);
-          const frameKey = videoFrameCacheKey(clip.src, target);
-          if (cache.decodedVideoFrames.has(frameKey)) return;
-          const request = { targetUs, loading: true, failed: false };
-          cache.videoFrameRequests.set(frameKey, request);
-          try {
-            const demuxer = await getMp4Demuxer(cache, clip.src, importedMp4);
-            const frame = await demuxer.decodeFrameAt(target);
-            rememberDecodedVideoFrame(cache, frameKey, clip.src, frame);
-            request.loading = false;
-            return;
-          } catch {
-            request.loading = false;
-            request.failed = true;
-            // Retain the existing HTMLVideoElement path for unsupported codecs or containers.
-          }
-        }
         let video = cache.videos.get(clip.src);
         if (!video) {
           video = document.createElement('video');
