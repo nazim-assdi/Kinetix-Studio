@@ -1,0 +1,814 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+
+#include "kinetix_openfx_host.h"
+
+#include "ofxCore.h"
+#include "ofxImageEffect.h"
+#include "ofxMemory.h"
+#include "ofxMessage.h"
+#include "ofxMultiThread.h"
+#include "ofxParam.h"
+#include "ofxProgress.h"
+#include "ofxProperty.h"
+#include "ofxTimeLine.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <variant>
+#include <vector>
+
+namespace kinetix::openfx {
+namespace {
+
+using PropertyValue = std::variant<void*, std::string, double, int>;
+
+struct OfxPropertySetStruct {
+  std::map<std::string, std::vector<PropertyValue>> values;
+};
+
+struct OfxParamStruct {
+  std::string name;
+  std::string type;
+  std::unique_ptr<OfxPropertySetStruct> properties;
+};
+
+struct OfxParamSetStruct {
+  std::unique_ptr<OfxPropertySetStruct> properties;
+  std::vector<std::unique_ptr<OfxParamStruct>> parameters;
+};
+
+struct OfxImageClipStruct {
+  std::string name;
+  std::unique_ptr<OfxPropertySetStruct> properties;
+};
+
+struct OfxImageEffectStruct {
+  std::unique_ptr<OfxPropertySetStruct> properties;
+  std::unique_ptr<OfxParamSetStruct> parameters;
+  std::vector<std::unique_ptr<OfxImageClipStruct>> clips;
+};
+
+struct OfxImageMemoryStruct {
+  std::vector<unsigned char> bytes;
+  unsigned int locks = 0;
+};
+
+struct OfxMutex {
+  std::mutex mutex;
+};
+
+struct PluginResult {
+  std::string path;
+  std::string identifier;
+  unsigned int major = 0;
+  unsigned int minor = 0;
+  std::string api;
+  bool loaded = false;
+  bool described = false;
+  unsigned int contextsDescribed = 0;
+  std::string status;
+};
+
+template <typename T>
+T* HandleAs(void* handle) {
+  return reinterpret_cast<T*>(handle);
+}
+
+template <typename T>
+T* HandleAs(const void* handle) {
+  return reinterpret_cast<T*>(const_cast<void*>(handle));
+}
+
+OfxPropertySetStruct* Props(OfxPropertySetHandle handle) {
+  return reinterpret_cast<OfxPropertySetStruct*>(handle);
+}
+
+OfxParamSetStruct* Params(OfxParamSetHandle handle) {
+  return reinterpret_cast<OfxParamSetStruct*>(handle);
+}
+
+OfxParamStruct* Param(OfxParamHandle handle) {
+  return reinterpret_cast<OfxParamStruct*>(handle);
+}
+
+OfxImageEffectStruct* Effect(OfxImageEffectHandle handle) {
+  return reinterpret_cast<OfxImageEffectStruct*>(handle);
+}
+
+OfxImageClipStruct* Clip(OfxImageClipHandle handle) {
+  return reinterpret_cast<OfxImageClipStruct*>(handle);
+}
+
+OfxPropertySetHandle PropertyHandle(OfxPropertySetStruct* properties) {
+  return reinterpret_cast<OfxPropertySetHandle>(properties);
+}
+
+OfxParamSetHandle ParamSetHandle(OfxParamSetStruct* parameters) {
+  return reinterpret_cast<OfxParamSetHandle>(parameters);
+}
+
+OfxParamHandle ParamHandle(OfxParamStruct* parameter) {
+  return reinterpret_cast<OfxParamHandle>(parameter);
+}
+
+OfxImageClipHandle ClipHandle(OfxImageClipStruct* clip) {
+  return reinterpret_cast<OfxImageClipHandle>(clip);
+}
+
+OfxImageEffectHandle EffectHandle(OfxImageEffectStruct* effect) {
+  return reinterpret_cast<OfxImageEffectHandle>(effect);
+}
+
+OfxStatus SetValue(OfxPropertySetHandle handle, const char* name, int index, PropertyValue value) {
+  auto* properties = Props(handle);
+  if (!properties || !name || index < 0 || index > 65535) return kOfxStatErrBadHandle;
+  auto& values = properties->values[name];
+  if (values.size() <= static_cast<size_t>(index)) values.resize(static_cast<size_t>(index) + 1, 0);
+  values[static_cast<size_t>(index)] = std::move(value);
+  return kOfxStatOK;
+}
+
+OfxStatus GetValue(OfxPropertySetHandle handle, const char* name, int index, PropertyValue** value) {
+  auto* properties = Props(handle);
+  if (!properties || !name || !value) return kOfxStatErrBadHandle;
+  const auto found = properties->values.find(name);
+  if (found == properties->values.end()) return kOfxStatErrUnknown;
+  if (index < 0 || static_cast<size_t>(index) >= found->second.size()) return kOfxStatErrBadIndex;
+  *value = const_cast<PropertyValue*>(&found->second[static_cast<size_t>(index)]);
+  return kOfxStatOK;
+}
+
+OfxStatus SetPointer(OfxPropertySetHandle h, const char* n, int i, void* v) {
+  return SetValue(h, n, i, v);
+}
+OfxStatus SetString(OfxPropertySetHandle h, const char* n, int i, const char* v) {
+  if (!v) return kOfxStatErrValue;
+  return SetValue(h, n, i, std::string(v));
+}
+OfxStatus SetDouble(OfxPropertySetHandle h, const char* n, int i, double v) {
+  return SetValue(h, n, i, v);
+}
+OfxStatus SetInt(OfxPropertySetHandle h, const char* n, int i, int v) {
+  return SetValue(h, n, i, v);
+}
+
+OfxStatus SetPointerN(OfxPropertySetHandle h, const char* n, int count, void* const* v) {
+  if (count < 0 || (count && !v)) return kOfxStatErrValue;
+  for (int i = 0; i < count; ++i) {
+    const OfxStatus status = SetPointer(h, n, i, v[i]);
+    if (status != kOfxStatOK) return status;
+  }
+  return kOfxStatOK;
+}
+OfxStatus SetStringN(OfxPropertySetHandle h, const char* n, int count, const char* const* v) {
+  if (count < 0 || (count && !v)) return kOfxStatErrValue;
+  for (int i = 0; i < count; ++i) {
+    const OfxStatus status = SetString(h, n, i, v[i]);
+    if (status != kOfxStatOK) return status;
+  }
+  return kOfxStatOK;
+}
+OfxStatus SetDoubleN(OfxPropertySetHandle h, const char* n, int count, const double* v) {
+  if (count < 0 || (count && !v)) return kOfxStatErrValue;
+  for (int i = 0; i < count; ++i) {
+    const OfxStatus status = SetDouble(h, n, i, v[i]);
+    if (status != kOfxStatOK) return status;
+  }
+  return kOfxStatOK;
+}
+OfxStatus SetIntN(OfxPropertySetHandle h, const char* n, int count, const int* v) {
+  if (count < 0 || (count && !v)) return kOfxStatErrValue;
+  for (int i = 0; i < count; ++i) {
+    const OfxStatus status = SetInt(h, n, i, v[i]);
+    if (status != kOfxStatOK) return status;
+  }
+  return kOfxStatOK;
+}
+
+OfxStatus GetPointer(OfxPropertySetHandle h, const char* n, int i, void** v) {
+  if (!v) return kOfxStatErrValue;
+  PropertyValue* item = nullptr;
+  const auto status = GetValue(h, n, i, &item);
+  if (status != kOfxStatOK) return status;
+  const auto* value = std::get_if<void*>(item);
+  if (!value) return kOfxStatErrValue;
+  *v = *value;
+  return kOfxStatOK;
+}
+OfxStatus GetString(OfxPropertySetHandle h, const char* n, int i, char** v) {
+  if (!v) return kOfxStatErrValue;
+  PropertyValue* item = nullptr;
+  const auto status = GetValue(h, n, i, &item);
+  if (status != kOfxStatOK) return status;
+  auto* value = std::get_if<std::string>(item);
+  if (!value) return kOfxStatErrValue;
+  *v = value->empty() ? const_cast<char*>("") : value->data();
+  return kOfxStatOK;
+}
+OfxStatus GetDouble(OfxPropertySetHandle h, const char* n, int i, double* v) {
+  if (!v) return kOfxStatErrValue;
+  PropertyValue* item = nullptr;
+  const auto status = GetValue(h, n, i, &item);
+  if (status != kOfxStatOK) return status;
+  const auto* value = std::get_if<double>(item);
+  if (!value) return kOfxStatErrValue;
+  *v = *value;
+  return kOfxStatOK;
+}
+OfxStatus GetInt(OfxPropertySetHandle h, const char* n, int i, int* v) {
+  if (!v) return kOfxStatErrValue;
+  PropertyValue* item = nullptr;
+  const auto status = GetValue(h, n, i, &item);
+  if (status != kOfxStatOK) return status;
+  const auto* value = std::get_if<int>(item);
+  if (!value) return kOfxStatErrValue;
+  *v = *value;
+  return kOfxStatOK;
+}
+
+template <typename Getter, typename Output>
+OfxStatus GetMany(OfxPropertySetHandle h, const char* n, int count, Output* output, Getter getter) {
+  if (count < 0 || (count && !output)) return kOfxStatErrValue;
+  auto* properties = Props(h);
+  if (!properties || !n) return kOfxStatErrBadHandle;
+  const auto found = properties->values.find(n);
+  if (found == properties->values.end()) return kOfxStatErrUnknown;
+  if (static_cast<size_t>(count) > found->second.size()) return kOfxStatErrBadIndex;
+  for (int i = 0; i < count; ++i) {
+    const OfxStatus status = getter(h, n, i, &output[i]);
+    if (status != kOfxStatOK) return status;
+  }
+  return kOfxStatOK;
+}
+OfxStatus GetPointerN(OfxPropertySetHandle h, const char* n, int c, void** v) {
+  return GetMany(h, n, c, v, GetPointer);
+}
+OfxStatus GetStringN(OfxPropertySetHandle h, const char* n, int c, char** v) {
+  return GetMany(h, n, c, v, GetString);
+}
+OfxStatus GetDoubleN(OfxPropertySetHandle h, const char* n, int c, double* v) {
+  return GetMany(h, n, c, v, GetDouble);
+}
+OfxStatus GetIntN(OfxPropertySetHandle h, const char* n, int c, int* v) {
+  return GetMany(h, n, c, v, GetInt);
+}
+OfxStatus ResetProperty(OfxPropertySetHandle h, const char* n) {
+  auto* properties = Props(h);
+  if (!properties || !n) return kOfxStatErrBadHandle;
+  return properties->values.erase(n) ? kOfxStatOK : kOfxStatErrUnknown;
+}
+OfxStatus GetDimension(OfxPropertySetHandle h, const char* n, int* count) {
+  if (!count) return kOfxStatErrValue;
+  auto* properties = Props(h);
+  if (!properties || !n) return kOfxStatErrBadHandle;
+  const auto found = properties->values.find(n);
+  if (found == properties->values.end()) return kOfxStatErrUnknown;
+  *count = static_cast<int>(found->second.size());
+  return kOfxStatOK;
+}
+
+OfxPropertySuiteV1 gPropertySuite = {
+  SetPointer, SetString, SetDouble, SetInt,
+  SetPointerN, SetStringN, SetDoubleN, SetIntN,
+  GetPointer, GetString, GetDouble, GetInt,
+  GetPointerN, GetStringN, GetDoubleN, GetIntN,
+  ResetProperty, GetDimension
+};
+
+OfxStatus ParamDefine(OfxParamSetHandle handle, const char* type, const char* name, OfxPropertySetHandle* propertySet) {
+  auto* set = Params(handle);
+  if (!set || !type || !name) return kOfxStatErrBadHandle;
+  for (const auto& item : set->parameters) {
+    if (item->name == name) return kOfxStatErrExists;
+  }
+  auto parameter = std::make_unique<OfxParamStruct>();
+  parameter->name = name;
+  parameter->type = type;
+  parameter->properties = std::make_unique<OfxPropertySetStruct>();
+  SetString(PropertyHandle(parameter->properties.get()), kOfxPropType, 0, kOfxTypeParameter);
+  SetString(PropertyHandle(parameter->properties.get()), kOfxPropName, 0, name);
+  SetString(PropertyHandle(parameter->properties.get()), kOfxPropLabel, 0, name);
+  SetString(PropertyHandle(parameter->properties.get()), kOfxParamPropType, 0, type);
+  auto* result = parameter.get();
+  set->parameters.push_back(std::move(parameter));
+  if (propertySet) *propertySet = PropertyHandle(result->properties.get());
+  return kOfxStatOK;
+}
+
+OfxStatus ParamGetHandle(OfxParamSetHandle handle, const char* name, OfxParamHandle* parameter, OfxPropertySetHandle* propertySet) {
+  auto* set = Params(handle);
+  if (!set || !name || !parameter) return kOfxStatErrBadHandle;
+  for (const auto& item : set->parameters) {
+    if (item->name == name) {
+      *parameter = ParamHandle(item.get());
+      if (propertySet) *propertySet = PropertyHandle(item->properties.get());
+      return kOfxStatOK;
+    }
+  }
+  return kOfxStatErrUnknown;
+}
+OfxStatus ParamSetPropertySet(OfxParamSetHandle handle, OfxPropertySetHandle* properties) {
+  auto* set = Params(handle);
+  if (!set || !properties) return kOfxStatErrBadHandle;
+  *properties = PropertyHandle(set->properties.get());
+  return kOfxStatOK;
+}
+OfxStatus ParamPropertySet(OfxParamHandle handle, OfxPropertySetHandle* properties) {
+  auto* parameter = Param(handle);
+  if (!parameter || !properties) return kOfxStatErrBadHandle;
+  *properties = PropertyHandle(parameter->properties.get());
+  return kOfxStatOK;
+}
+
+OfxStatus ParamGetValue(OfxParamHandle, ...) { return kOfxStatErrUnsupported; }
+OfxStatus ParamGetValueAtTime(OfxParamHandle, OfxTime, ...) { return kOfxStatErrUnsupported; }
+OfxStatus ParamGetDerivative(OfxParamHandle, OfxTime, ...) { return kOfxStatErrUnsupported; }
+OfxStatus ParamGetIntegral(OfxParamHandle, OfxTime, OfxTime, ...) { return kOfxStatErrUnsupported; }
+OfxStatus ParamSetValue(OfxParamHandle, ...) { return kOfxStatErrUnsupported; }
+OfxStatus ParamSetValueAtTime(OfxParamHandle, OfxTime, ...) { return kOfxStatErrUnsupported; }
+OfxStatus ParamGetNumKeys(OfxParamHandle, unsigned int* count) {
+  if (!count) return kOfxStatErrValue;
+  *count = 0;
+  return kOfxStatOK;
+}
+OfxStatus ParamGetKeyTime(OfxParamHandle, unsigned int, OfxTime*) { return kOfxStatErrBadIndex; }
+OfxStatus ParamGetKeyIndex(OfxParamHandle, OfxTime, int, unsigned int*) { return kOfxStatErrBadIndex; }
+OfxStatus ParamDeleteKey(OfxParamHandle, OfxTime) { return kOfxStatErrUnsupported; }
+OfxStatus ParamDeleteAllKeys(OfxParamHandle) { return kOfxStatErrUnsupported; }
+OfxStatus ParamCopy(OfxParamHandle, OfxParamHandle, OfxTime, const OfxRangeD*) { return kOfxStatErrUnsupported; }
+OfxStatus ParamEditBegin(OfxParamSetHandle, const char*) { return kOfxStatOK; }
+OfxStatus ParamEditEnd(OfxParamSetHandle) { return kOfxStatOK; }
+
+OfxParameterSuiteV1 gParameterSuite = {
+  ParamDefine, ParamGetHandle, ParamSetPropertySet, ParamPropertySet,
+  ParamGetValue, ParamGetValueAtTime, ParamGetDerivative, ParamGetIntegral,
+  ParamSetValue, ParamSetValueAtTime, ParamGetNumKeys, ParamGetKeyTime,
+  ParamGetKeyIndex, ParamDeleteKey, ParamDeleteAllKeys, ParamCopy,
+  ParamEditBegin, ParamEditEnd
+};
+
+OfxStatus ImageEffectGetPropertySet(OfxImageEffectHandle handle, OfxPropertySetHandle* properties) {
+  auto* effect = Effect(handle);
+  if (!effect || !properties) return kOfxStatErrBadHandle;
+  *properties = PropertyHandle(effect->properties.get());
+  return kOfxStatOK;
+}
+OfxStatus ImageEffectGetParamSet(OfxImageEffectHandle handle, OfxParamSetHandle* parameters) {
+  auto* effect = Effect(handle);
+  if (!effect || !parameters) return kOfxStatErrBadHandle;
+  *parameters = ParamSetHandle(effect->parameters.get());
+  return kOfxStatOK;
+}
+OfxStatus ClipDefine(OfxImageEffectHandle handle, const char* name, OfxPropertySetHandle* properties) {
+  auto* effect = Effect(handle);
+  if (!effect || !name) return kOfxStatErrBadHandle;
+  for (const auto& item : effect->clips) if (item->name == name) return kOfxStatErrExists;
+  auto clip = std::make_unique<OfxImageClipStruct>();
+  clip->name = name;
+  clip->properties = std::make_unique<OfxPropertySetStruct>();
+  SetString(PropertyHandle(clip->properties.get()), kOfxPropType, 0, kOfxImageClipType);
+  SetString(PropertyHandle(clip->properties.get()), kOfxPropName, 0, name);
+  SetString(PropertyHandle(clip->properties.get()), kOfxPropLabel, 0, name);
+  auto* result = clip.get();
+  effect->clips.push_back(std::move(clip));
+  if (properties) *properties = PropertyHandle(result->properties.get());
+  return kOfxStatOK;
+}
+OfxStatus ClipGetHandle(OfxImageEffectHandle handle, const char* name, OfxImageClipHandle* clip, OfxPropertySetHandle* properties) {
+  auto* effect = Effect(handle);
+  if (!effect || !name || !clip) return kOfxStatErrBadHandle;
+  for (const auto& item : effect->clips) {
+    if (item->name == name) {
+      *clip = ClipHandle(item.get());
+      if (properties) *properties = PropertyHandle(item->properties.get());
+      return kOfxStatOK;
+    }
+  }
+  return kOfxStatErrUnknown;
+}
+OfxStatus ClipGetPropertySet(OfxImageClipHandle handle, OfxPropertySetHandle* properties) {
+  auto* clip = Clip(handle);
+  if (!clip || !properties) return kOfxStatErrBadHandle;
+  *properties = PropertyHandle(clip->properties.get());
+  return kOfxStatOK;
+}
+OfxStatus ClipGetImage(OfxImageClipHandle, OfxTime, const OfxRectD*, OfxPropertySetHandle* image) {
+  if (image) *image = nullptr;
+  // No Kinetix timeline-frame adapter exists yet; return the OFX-defined
+  // "image unavailable" status so compliant plugins treat the clip as black.
+  return kOfxStatFailed;
+}
+OfxStatus ClipReleaseImage(OfxPropertySetHandle) { return kOfxStatErrBadHandle; }
+OfxStatus ClipGetRegion(OfxImageClipHandle, OfxTime, OfxRectD*) { return kOfxStatFailed; }
+int ImageEffectAbort(OfxImageEffectHandle) { return 0; }
+
+OfxStatus ImageMemoryAlloc(OfxImageEffectHandle, size_t size, OfxImageMemoryHandle* memory) {
+  if (!memory) return kOfxStatErrValue;
+  *memory = nullptr;
+  try {
+    auto* allocation = new OfxImageMemoryStruct();
+    allocation->bytes.resize(size);
+    *memory = reinterpret_cast<OfxImageMemoryHandle>(allocation);
+    return kOfxStatOK;
+  } catch (...) {
+    return kOfxStatErrMemory;
+  }
+}
+OfxStatus ImageMemoryFree(OfxImageMemoryHandle handle) {
+  auto* memory = reinterpret_cast<OfxImageMemoryStruct*>(handle);
+  if (!memory) return kOfxStatErrBadHandle;
+  delete memory;
+  return kOfxStatOK;
+}
+OfxStatus ImageMemoryLock(OfxImageMemoryHandle handle, void** pointer) {
+  auto* memory = reinterpret_cast<OfxImageMemoryStruct*>(handle);
+  if (!memory || !pointer) return kOfxStatErrBadHandle;
+  ++memory->locks;
+  *pointer = memory->bytes.empty() ? nullptr : memory->bytes.data();
+  return kOfxStatOK;
+}
+OfxStatus ImageMemoryUnlock(OfxImageMemoryHandle handle) {
+  auto* memory = reinterpret_cast<OfxImageMemoryStruct*>(handle);
+  if (!memory) return kOfxStatErrBadHandle;
+  if (memory->locks) --memory->locks;
+  return kOfxStatOK;
+}
+
+OfxImageEffectSuiteV1 gImageEffectSuite = {
+  ImageEffectGetPropertySet,
+  ImageEffectGetParamSet,
+  ClipDefine,
+  ClipGetHandle,
+  ClipGetPropertySet,
+  ClipGetImage,
+  ClipReleaseImage,
+  ClipGetRegion,
+  ImageEffectAbort,
+  ImageMemoryAlloc,
+  ImageMemoryFree,
+  ImageMemoryLock,
+  ImageMemoryUnlock
+};
+
+OfxStatus MemoryAlloc(void*, size_t size, void** pointer) {
+  if (!pointer) return kOfxStatErrValue;
+  *pointer = std::malloc(size ? size : 1);
+  return *pointer ? kOfxStatOK : kOfxStatErrMemory;
+}
+OfxStatus MemoryFree(void* pointer) {
+  std::free(pointer);
+  return kOfxStatOK;
+}
+OfxMemorySuiteV1 gMemorySuite = { MemoryAlloc, MemoryFree };
+
+OfxStatus Message(void*, const char* type, const char* id, const char* format, ...) {
+  (void)id;
+  if (!format) return kOfxStatErrValue;
+  char buffer[2048]{};
+  va_list args;
+  va_start(args, format);
+  vsnprintf_s(buffer, sizeof(buffer), _TRUNCATE, format, args);
+  va_end(args);
+  OutputDebugStringA("[Kinetix OFX] ");
+  OutputDebugStringA(type ? type : "message");
+  OutputDebugStringA(": ");
+  OutputDebugStringA(buffer);
+  OutputDebugStringA("\n");
+  return kOfxStatOK;
+}
+OfxMessageSuiteV1 gMessageSuite = { Message };
+
+OfxStatus ProgressStart(void*, const char*) { return kOfxStatOK; }
+OfxStatus ProgressStartV2(void*, const char*, const char*) { return kOfxStatOK; }
+OfxStatus ProgressUpdate(void*, double) { return kOfxStatOK; }
+OfxStatus ProgressEnd(void*) { return kOfxStatOK; }
+OfxProgressSuiteV1 gProgressSuiteV1 = { ProgressStart, ProgressUpdate, ProgressEnd };
+OfxProgressSuiteV2 gProgressSuiteV2 = { ProgressStartV2, ProgressUpdate, ProgressEnd };
+
+double gTimelineTime = 0.0;
+double gTimelineStart = 0.0;
+double gTimelineEnd = 3600.0;
+OfxStatus TimelineGetTime(void*, double* time) {
+  if (!time) return kOfxStatErrValue;
+  *time = gTimelineTime;
+  return kOfxStatOK;
+}
+OfxStatus TimelineGotoTime(void*, double time) {
+  if (!std::isfinite(time)) return kOfxStatErrValue;
+  gTimelineTime = std::clamp(time, gTimelineStart, gTimelineEnd);
+  return kOfxStatOK;
+}
+OfxStatus TimelineGetBounds(void*, double* first, double* last) {
+  if (!first || !last) return kOfxStatErrValue;
+  *first = gTimelineStart;
+  *last = gTimelineEnd;
+  return kOfxStatOK;
+}
+OfxTimeLineSuiteV1 gTimelineSuite = { TimelineGetTime, TimelineGotoTime, TimelineGetBounds };
+
+thread_local unsigned int gThreadIndex = 0;
+thread_local bool gSpawnedThread = false;
+OfxStatus MultiThread(OfxThreadFunctionV1 function, unsigned int requested, void* argument) {
+  if (!function) return kOfxStatErrValue;
+  const unsigned int cpuCount = std::max(1u, std::thread::hardware_concurrency());
+  const unsigned int count = std::max(1u, std::min(requested ? requested : 1u, cpuCount));
+  std::vector<std::thread> workers;
+  try {
+    for (unsigned int index = 0; index < count; ++index) {
+      workers.emplace_back([=]() {
+        gThreadIndex = index;
+        gSpawnedThread = true;
+        function(index, count, argument);
+        gSpawnedThread = false;
+      });
+    }
+  } catch (...) {
+    for (auto& worker : workers) if (worker.joinable()) worker.join();
+    return kOfxStatFailed;
+  }
+  for (auto& worker : workers) if (worker.joinable()) worker.join();
+  return kOfxStatOK;
+}
+OfxStatus MultiThreadNumCpus(unsigned int* count) {
+  if (!count) return kOfxStatErrValue;
+  *count = std::max(1u, std::thread::hardware_concurrency());
+  return kOfxStatOK;
+}
+OfxStatus MultiThreadIndex(unsigned int* index) {
+  if (!index) return kOfxStatErrValue;
+  *index = gThreadIndex;
+  return kOfxStatOK;
+}
+int MultiThreadIsSpawned() { return gSpawnedThread ? 1 : 0; }
+OfxStatus MutexCreate(OfxMutexHandle* mutex, int) {
+  if (!mutex) return kOfxStatErrValue;
+  *mutex = reinterpret_cast<OfxMutexHandle>(new (std::nothrow) OfxMutex());
+  return *mutex ? kOfxStatOK : kOfxStatErrMemory;
+}
+OfxStatus MutexDestroy(const OfxMutexHandle mutex) {
+  if (!mutex) return kOfxStatErrBadHandle;
+  delete reinterpret_cast<OfxMutex*>(mutex);
+  return kOfxStatOK;
+}
+OfxStatus MutexLock(const OfxMutexHandle mutex) {
+  if (!mutex) return kOfxStatErrBadHandle;
+  reinterpret_cast<OfxMutex*>(mutex)->mutex.lock();
+  return kOfxStatOK;
+}
+OfxStatus MutexUnlock(const OfxMutexHandle mutex) {
+  if (!mutex) return kOfxStatErrBadHandle;
+  reinterpret_cast<OfxMutex*>(mutex)->mutex.unlock();
+  return kOfxStatOK;
+}
+OfxStatus MutexTryLock(const OfxMutexHandle mutex) {
+  if (!mutex) return kOfxStatErrBadHandle;
+  return reinterpret_cast<OfxMutex*>(mutex)->mutex.try_lock() ? kOfxStatOK : kOfxStatFailed;
+}
+OfxMultiThreadSuiteV1 gMultiThreadSuite = {
+  MultiThread, MultiThreadNumCpus, MultiThreadIndex, MultiThreadIsSpawned,
+  MutexCreate, MutexDestroy, MutexLock, MutexUnlock, MutexTryLock
+};
+
+OfxHost gHost{};
+std::unique_ptr<OfxPropertySetStruct> gHostProperties;
+thread_local double gCurrentContextTime = 0.0;
+
+const void* FetchSuite(OfxPropertySetHandle, const char* suiteName, int version) {
+  if (!suiteName) return nullptr;
+  if (std::strcmp(suiteName, kOfxPropertySuite) == 0 && version == 1) return &gPropertySuite;
+  if (std::strcmp(suiteName, kOfxImageEffectSuite) == 0 && version == 1) return &gImageEffectSuite;
+  if (std::strcmp(suiteName, kOfxParameterSuite) == 0 && version == 1) return &gParameterSuite;
+  if (std::strcmp(suiteName, kOfxMemorySuite) == 0 && version == 1) return &gMemorySuite;
+  if (std::strcmp(suiteName, kOfxMessageSuite) == 0 && version == 1) return &gMessageSuite;
+  if (std::strcmp(suiteName, kOfxProgressSuite) == 0 && version == 1) return &gProgressSuiteV1;
+  if (std::strcmp(suiteName, kOfxProgressSuite) == 0 && version == 2) return &gProgressSuiteV2;
+  if (std::strcmp(suiteName, kOfxTimeLineSuite) == 0 && version == 1) return &gTimelineSuite;
+  if (std::strcmp(suiteName, kOfxMultiThreadSuite) == 0 && version == 1) return &gMultiThreadSuite;
+  return nullptr;
+}
+
+struct HostCallContext {
+  OfxImageEffectStruct descriptor;
+  OfxPropertySetStruct inArgs;
+  PluginResult* result = nullptr;
+};
+
+std::string JsonEscape(const std::string& input) {
+  std::string output;
+  output.reserve(input.size() + 8);
+  for (unsigned char ch : input) {
+    switch (ch) {
+      case '"': output += "\\\""; break;
+      case '\\': output += "\\\\"; break;
+      case '\n': output += "\\n"; break;
+      case '\r': output += "\\r"; break;
+      case '\t': output += "\\t"; break;
+      default:
+        if (ch < 0x20) output += ' ';
+        else output += static_cast<char>(ch);
+    }
+  }
+  return output;
+}
+
+bool IsOfxBinary(const std::filesystem::path& path) {
+  std::wstring extension = path.extension().wstring();
+  std::transform(extension.begin(), extension.end(), extension.begin(), towlower);
+  return extension == L".ofx" || extension == L".dll";
+}
+
+std::vector<std::filesystem::path> FindPluginBinaries(const std::wstring& root) {
+  std::vector<std::filesystem::path> binaries;
+  if (root.empty()) return binaries;
+  std::error_code error;
+  const std::filesystem::path base(root);
+  if (std::filesystem::is_regular_file(base, error)) {
+    if (IsOfxBinary(base)) binaries.push_back(base);
+    return binaries;
+  }
+  if (!std::filesystem::exists(base, error) || !std::filesystem::is_directory(base, error)) return binaries;
+
+  for (std::filesystem::recursive_directory_iterator it(
+         base, std::filesystem::directory_options::skip_permission_denied, error), end;
+       it != end; it.increment(error)) {
+    if (error) { error.clear(); continue; }
+    if (it.depth() > 7) { it.disable_recursion_pending(); continue; }
+    if (!it->is_regular_file(error) || error) continue;
+    if (IsOfxBinary(it->path())) binaries.push_back(it->path());
+  }
+  std::sort(binaries.begin(), binaries.end());
+  binaries.erase(std::unique(binaries.begin(), binaries.end()), binaries.end());
+  return binaries;
+}
+
+std::string ReadString(OfxPropertySetHandle properties, const char* key, int index = 0) {
+  char* value = nullptr;
+  if (GetString(properties, key, index, &value) != kOfxStatOK || !value) return {};
+  return value;
+}
+
+std::vector<std::string> ReadStringArray(OfxPropertySetHandle properties, const char* key) {
+  int count = 0;
+  if (GetDimension(properties, key, &count) != kOfxStatOK || count <= 0 || count > 64) return {};
+  std::vector<std::string> result;
+  result.reserve(static_cast<size_t>(count));
+  for (int index = 0; index < count; ++index) {
+    const auto value = ReadString(properties, key, index);
+    if (!value.empty()) result.push_back(value);
+  }
+  return result;
+}
+
+bool SupportsContext(const std::vector<std::string>& contexts, const char* context) {
+  return std::find(contexts.begin(), contexts.end(), context) != contexts.end();
+}
+
+bool CallAction(OfxPlugin* plugin, const char* action, const void* handle, OfxPropertySetHandle inArgs = nullptr) {
+  if (!plugin || !plugin->mainEntry) return false;
+  const OfxStatus status = plugin->mainEntry(action, handle, inArgs, nullptr);
+  return status == kOfxStatOK || status == kOfxStatReplyDefault;
+}
+
+void DescribeContext(OfxPlugin* plugin, OfxImageEffectStruct& descriptor, const char* context, PluginResult& result) {
+  OfxPropertySetStruct args;
+  SetString(PropertyHandle(&args), kOfxImageEffectPropContext, 0, context);
+  if (CallAction(plugin, kOfxImageEffectActionDescribeInContext, EffectHandle(&descriptor), PropertyHandle(&args))) {
+    ++result.contextsDescribed;
+  }
+}
+
+PluginResult InspectPlugin(const std::filesystem::path& path) {
+  PluginResult result;
+  result.path = path.u8string().empty() ? path.string() : std::string(path.u8string().begin(), path.u8string().end());
+  HMODULE module = LoadLibraryW(path.c_str());
+  if (!module) {
+    result.status = "load-library-failed";
+    return result;
+  }
+
+  using GetNumberOfPlugins = int(__cdecl*)();
+  using GetPlugin = OfxPlugin* (__cdecl*)(int);
+  const auto getCount = reinterpret_cast<GetNumberOfPlugins>(GetProcAddress(module, "OfxGetNumberOfPlugins"));
+  const auto getPlugin = reinterpret_cast<GetPlugin>(GetProcAddress(module, "OfxGetPlugin"));
+  if (!getCount || !getPlugin) {
+    result.status = "missing-OfxGetNumberOfPlugins-or-OfxGetPlugin";
+    FreeLibrary(module);
+    return result;
+  }
+
+  const int count = std::clamp(getCount(), 0, 256);
+  if (count == 0) {
+    result.status = "no-plugins";
+    FreeLibrary(module);
+    return result;
+  }
+
+  int inspected = 0;
+  for (int index = 0; index < count; ++index) {
+    OfxPlugin* plugin = getPlugin(index);
+    if (!plugin || !plugin->setHost || !plugin->mainEntry) continue;
+    if (!plugin->pluginApi || std::strcmp(plugin->pluginApi, kOfxImageEffectPluginApi) != 0) continue;
+
+    HostCallContext context;
+    SetString(PropertyHandle(&context.descriptor.properties.emplace()), kOfxPropType, 0, kOfxTypeImageEffect);
+    context.descriptor.parameters = std::make_unique<OfxParamSetStruct>();
+    context.descriptor.parameters->properties = std::make_unique<OfxPropertySetStruct>();
+    SetString(PropertyHandle(context.descriptor.parameters->properties.get()), kOfxPropType, 0, kOfxTypeParameter);
+    result.identifier = plugin->pluginIdentifier ? plugin->pluginIdentifier : "unknown";
+    result.major = plugin->pluginVersionMajor;
+    result.minor = plugin->pluginVersionMinor;
+    result.api = plugin->pluginApi;
+
+    if (!gHostProperties) {
+      gHostProperties = std::make_unique<OfxPropertySetStruct>();
+      SetString(PropertyHandle(gHostProperties.get()), kOfxPropType, 0, kOfxTypeImageEffectHost);
+      SetString(PropertyHandle(gHostProperties.get()), kOfxPropName, 0, "Kinetix Editor");
+      SetString(PropertyHandle(gHostProperties.get()), kOfxPropLabel, 0, "Kinetix Editor");
+    }
+    gHost.host = PropertyHandle(gHostProperties.get());
+    gHost.fetchSuite = FetchSuite;
+    plugin->setHost(&gHost);
+
+    if (!CallAction(plugin, kOfxActionLoad, nullptr)) {
+      result.status = "load-action-failed";
+      continue;
+    }
+    result.loaded = true;
+    auto* descriptorProps = PropertyHandle(context.descriptor.properties.get());
+    SetString(descriptorProps, kOfxPropType, 0, kOfxTypeImageEffect);
+    SetString(descriptorProps, kOfxPropName, 0, result.identifier.c_str());
+    SetString(descriptorProps, kOfxPropLabel, 0, result.identifier.c_str());
+
+    if (!CallAction(plugin, kOfxActionDescribe, EffectHandle(&context.descriptor))) {
+      result.status = "describe-action-failed";
+      CallAction(plugin, kOfxActionUnload, nullptr);
+      continue;
+    }
+    result.described = true;
+    const auto contexts = ReadStringArray(descriptorProps, kOfxImageEffectPropSupportedContexts);
+    if (SupportsContext(contexts, kOfxImageEffectContextFilter)) {
+      DescribeContext(plugin, context.descriptor, kOfxImageEffectContextFilter, result);
+    }
+    if (SupportsContext(contexts, kOfxImageEffectContextGeneral)) {
+      DescribeContext(plugin, context.descriptor, kOfxImageEffectContextGeneral, result);
+    }
+    if (SupportsContext(contexts, kOfxImageEffectContextGenerator)) {
+      DescribeContext(plugin, context.descriptor, kOfxImageEffectContextGenerator, result);
+    }
+    if (result.status.empty()) {
+      result.status = result.contextsDescribed > 0 ? "described-no-render-image-bridge" : "described-no-supported-context";
+    }
+    CallAction(plugin, kOfxActionUnload, nullptr);
+    ++inspected;
+  }
+
+  if (inspected == 0 && result.status.empty()) result.status = "no-compatible-image-effect-plugins";
+  FreeLibrary(module);
+  return result;
+}
+
+} // namespace
+
+int ScanAndDescribe(const std::wstring& searchPath) {
+  const auto binaries = FindPluginBinaries(searchPath);
+  std::vector<PluginResult> results;
+  results.reserve(binaries.size());
+  for (const auto& path : binaries) {
+    auto result = InspectPlugin(path);
+    if (result.status != "missing-OfxGetNumberOfPlugins-or-OfxGetPlugin" &&
+        result.status != "no-plugins") {
+      results.push_back(std::move(result));
+    }
+  }
+
+  std::cout << "{\"ok\":true,\"pluginBinariesScanned\":" << binaries.size()
+            << ",\"renderingEnabled\":false,\"plugins\":[";
+  for (size_t index = 0; index < results.size(); ++index) {
+    if (index) std::cout << ",";
+    const auto& item = results[index];
+    std::cout << "{\"path\":\"" << JsonEscape(item.path)
+              << "\",\"identifier\":\"" << JsonEscape(item.identifier)
+              << "\",\"api\":\"" << JsonEscape(item.api)
+              << "\",\"version\":\"" << item.major << "." << item.minor
+              << "\",\"loaded\":" << (item.loaded ? "true" : "false")
+              << ",\"described\":" << (item.described ? "true" : "false")
+              << ",\"contextsDescribed\":" << item.contextsDescribed
+              << ",\"status\":\"" << JsonEscape(item.status) << "\"}";
+  }
+  std::cout << "],\"note\":\"OpenFX binaries are discovered and their load/describe/context actions are exercised. clipGetImage intentionally returns image-unavailable until Kinetix timeline frames are adapted to OfxImageEffectSuite image handles.\"}\n";
+  return 0;
+}
+
+} // namespace kinetix::openfx
