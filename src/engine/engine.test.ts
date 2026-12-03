@@ -80,7 +80,7 @@ import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFluidSimulation } from './sceneSimulations3d';
-import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from './volumetricFluid3d';
+import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1867,4 +1867,25 @@ test('3D smoke volume advects density and remains bounded over time', () => {
   assert.ok(solver.getTotalDensity() > 0.1, 'smoke source maintains a non-empty volume');
   assert.ok(Math.max(...solver.density) <= 1.8, 'density clamp prevents numerical blow-up');
   assert.ok(solver.v.some((value) => value > 0), 'buoyancy moves smoke upward');
+});
+
+
+test('3D ember and explosion particles integrate gravity, buoyancy and ballistic motion', () => {
+  const settings: VolumeEmitterSettings = {
+    mode: 'explosion', rise: 2.1, spread: 1.4, turbulence: 0.48,
+    size: 1.25, density: 0.9, buoyancy: 3.4, dissipation: 1.8, vorticity: 0.85,
+  };
+  const debris = new PhysicsParticleEmitter('explosion');
+  const start = debris.positions.slice(0, 24);
+  for (let frame = 0; frame < 24; frame++) debris.step(1 / 60, settings);
+  assert.ok(debris.isFinite(), 'ballistic particle state remains finite');
+  assert.ok(debris.particleCount > 0, 'explosion emits a burst of debris');
+  assert.notDeepEqual(Array.from(debris.positions.slice(0, 24)), Array.from(start), 'particles move under velocity and gravity');
+
+  const embers = new PhysicsParticleEmitter('fire');
+  const fireSettings = { ...settings, mode: 'fire' as const };
+  for (let frame = 0; frame < 45; frame++) embers.step(1 / 60, fireSettings);
+  assert.ok(embers.isFinite(), 'fire ember state remains finite');
+  assert.ok(embers.particleCount > 0, 'fire continuously emits embers');
+  assert.ok(embers.positions.some((value) => value > 0.12), 'rising embers travel away from the emitter');
 });
