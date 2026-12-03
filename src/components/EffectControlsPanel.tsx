@@ -43,6 +43,7 @@ interface OpenFxPluginScanResult {
   plugins: Array<{
     path: string;
     identifier: string;
+    filterContextSupported: boolean;
     version: string;
     loaded: boolean;
     described: boolean;
@@ -124,7 +125,7 @@ const OpenFxPluginPanel: React.FC<{ selectedClipId: string | null; hasNativeOfxE
               </div>
               <button
                 type="button"
-                disabled={!selectedClipId || hasNativeOfxEffect || !plugin.described}
+                disabled={!selectedClipId || hasNativeOfxEffect || !plugin.described || !plugin.filterContextSupported}
                 onClick={() => selectedClipId && onAddToClip(selectedClipId, plugin)}
                 className="mt-1.5 rounded bg-[#24364B] px-2 py-1 text-[9px] font-semibold text-[#C7E2FF] hover:bg-[#2D4A68] disabled:cursor-not-allowed disabled:opacity-40"
               >
