@@ -343,7 +343,7 @@ export function createClothRig(width = 3, height = 2.6, columns = 26, rows = 24)
 
 export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Group; rig: SceneSimulationRig } {
   const sourceGeometry = new THREE.IcosahedronGeometry(radius, detail);
-  let geometry = sourceGeometry;
+  let geometry: THREE.BufferGeometry = sourceGeometry;
   if (!sourceGeometry.index) {
     // PolyhedronGeometry may be non-indexed: weld coincident face vertices so
     // adjacent triangles share spring nodes and the closed surface has a volume.
