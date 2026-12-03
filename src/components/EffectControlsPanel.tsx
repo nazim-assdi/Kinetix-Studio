@@ -319,7 +319,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             Effect Controls
           </span>
         </div>
-        <OpenFxPluginPanel selectedClipId={selectedClip?.id ?? null} onAddToClip={onAddNativeOfxEffect} />
+        <OpenFxPluginPanel selectedClipId={null} onAddToClip={onAddNativeOfxEffect} />
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
           <Sliders className="w-7 h-7 text-[#4B5261] mb-2.5" />
           <p className="text-xs font-medium text-[#C8CDD6] mb-1">
