@@ -154,7 +154,8 @@ export type TextAnimatorPreset =
   | 'slide-up'
   | 'word-pop'
   | 'glitch-decode'
-  | `animator-${number}`;
+  | `animator-${number}`
+  | `textfx-${number}`;
 
 export interface SpeedRampPoint {
   id: string;
@@ -373,6 +374,10 @@ export interface TextLayerProps {
   strokeColor?: string;
   strokeWidth?: number;
   animator?: TextAnimatorPreset;
+  /** Overall animator strength from 0 to 200 percent. */
+  animatorIntensity?: number;
+  /** Entrance duration override in seconds. */
+  animatorDuration?: number;
 }
 
 export interface ShapeLayerProps {
