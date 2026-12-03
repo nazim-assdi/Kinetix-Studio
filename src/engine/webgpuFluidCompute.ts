@@ -50,6 +50,8 @@ const FLUID_WGSL = [
 '@group(0) @binding(2) var<storage, read> scalarIn: array<vec4<f32>>;',
 '@group(0) @binding(3) var<storage, read_write> velocityOut: array<vec4<f32>>;',
 '@group(0) @binding(4) var<storage, read_write> scalarOut: array<vec4<f32>>;',
+'@group(0) @binding(5) var<storage, read> chemistryIn: array<vec4<f32>>;',
+'@group(0) @binding(6) var<storage, read_write> chemistryOut: array<vec4<f32>>;',
 'fn cellIndex(x: i32, y: i32, z: i32) -> u32 {',
 '  let nx = i32(params.dims.x); let ny = i32(params.dims.y); let nz = i32(params.dims.z);',
 '  let cx = clamp(x, 0, nx - 1); let cy = clamp(y, 0, ny - 1); let cz = clamp(z, 0, nz - 1);',
@@ -65,6 +67,18 @@ const FLUID_WGSL = [
 '  let c010=scalarIn[cellIndex(a.x,b.y,a.z)]; let c110=scalarIn[cellIndex(b.x,b.y,a.z)];',
 '  let c001=scalarIn[cellIndex(a.x,a.y,b.z)]; let c101=scalarIn[cellIndex(b.x,a.y,b.z)];',
 '  let c011=scalarIn[cellIndex(a.x,b.y,b.z)]; let c111=scalarIn[cellIndex(b.x,b.y,b.z)];',
+'  return mix(mix(mix(c000,c100,f.x),mix(c010,c110,f.x),f.y),mix(mix(c001,c101,f.x),mix(c011,c111,f.x),f.y),f.z);',
+'}',
+'fn sampleChemistry(p: vec3<f32>) -> vec4<f32> {',
+'  let hi = vec3<f32>(f32(params.dims.x-2u), f32(params.dims.y-2u), f32(params.dims.z-2u));',
+'  let q = clamp(p, vec3<f32>(1.0), hi);',
+'  let a = vec3<i32>(floor(q));',
+'  let b = min(a+vec3<i32>(1), vec3<i32>(i32(params.dims.x-2u),i32(params.dims.y-2u),i32(params.dims.z-2u)));',
+'  let f = fract(q);',
+'  let c000=chemistryIn[cellIndex(a.x,a.y,a.z)]; let c100=chemistryIn[cellIndex(b.x,a.y,a.z)];',
+'  let c010=chemistryIn[cellIndex(a.x,b.y,a.z)]; let c110=chemistryIn[cellIndex(b.x,b.y,a.z)];',
+'  let c001=chemistryIn[cellIndex(a.x,a.y,b.z)]; let c101=chemistryIn[cellIndex(b.x,a.y,b.z)];',
+'  let c011=chemistryIn[cellIndex(a.x,b.y,b.z)]; let c111=chemistryIn[cellIndex(b.x,b.y,b.z)];',
 '  return mix(mix(mix(c000,c100,f.x),mix(c010,c110,f.x),f.y),mix(mix(c001,c101,f.x),mix(c011,c111,f.x),f.y),f.z);',
 '}',
 'fn sampleVelocity(p: vec3<f32>) -> vec4<f32> {',
@@ -93,7 +107,7 @@ const FLUID_WGSL = [
 '  let op=params.dims.w; let x=i%nx; let y=(i/nx)%ny; let z=i/(nx*ny);',
 '  let boundary=x==0u||y==0u||z==0u||x>=nx-1u||y>=ny-1u||z>=nz-1u;',
 '  let ix=i32(x); let iy=i32(y); let iz=i32(z);',
-'  if(boundary){velocityOut[i]=vec4<f32>(0.0);scalarOut[i]=vec4<f32>(0.0);return;}',
+'  if(boundary){velocityOut[i]=vec4<f32>(0.0);scalarOut[i]=vec4<f32>(0.0);chemistryOut[i]=vec4<f32>(1.0,0.0,0.0,0.0);return;}',
 '  let left=cellIndex(ix-1,iy,iz); let right=cellIndex(ix+1,iy,iz);',
 '  let down=cellIndex(ix,iy-1,iz); let up=cellIndex(ix,iy+1,iz);',
 '  let back=cellIndex(ix,iy,iz-1); let front=cellIndex(ix,iy,iz+1);',
@@ -102,6 +116,9 @@ const FLUID_WGSL = [
 '    let traced=vec3<f32>(f32(x),f32(y),f32(z))-oldVelocity.xyz*dt;',
 '    var velocity=sampleVelocity(traced).xyz; let old=sampleScalar(traced);',
 '    var density=old.x; var temperature=old.y; var fuel=old.z;',
+'    let oldChemistry=sampleChemistry(traced);',
+'    var oxygen=clamp(oldChemistry.x+(1.0-oldChemistry.x)*clamp((0.08+params.emitter.y*0.08)*dt,0.0,0.025),0.0,1.0);',
+'    var soot=max(0.0,oldChemistry.y)',
 '    let spread=max(0.1,params.emitter.x); let cx=(f32(nx)-1.0)*0.5; let cz=(f32(nz)-1.0)*0.5;',
 '    let cy=select(1.7,f32(ny)*0.36,mode>1.5);',
 '    let rx=max(1.35,spread*f32(nx)*0.12); let rz=max(1.35,spread*f32(nz)*0.12);',
@@ -112,35 +129,49 @@ const FLUID_WGSL = [
 '    if(mode<0.5){fuel=min(1.6,fuel+source*dt*4.8);temperature=min(4.5,temperature+source*dt*5.2);density=min(1.5,density+source*dt*0.8);}',
 '    else if(mode<1.5){density=min(1.6,density+source*dt*3.4);temperature=min(1.2,temperature+source*dt*0.95);}',
 '    else{fuel=min(1.8,fuel+source*dt*3.8);temperature=min(5.0,temperature+source*dt*9.0);density=min(1.8,density+source*dt*4.2);velocity+=normalize(d+vec3<f32>(0.0001))*source*pulse*dt*12.0;}',
-'    let burn=min(fuel,fuel*(0.28+temperature*0.32)*dt); fuel=max(0.0,fuel-burn);',
-'    temperature=min(5.0,temperature+burn*4.6); density=min(1.8,density+burn*0.48);',
+'    let reactionRate=0.28+temperature*0.32;',
+'    let burn=min(min(fuel,oxygen*0.62),fuel*reactionRate*dt);',
+'    fuel=max(0.0,fuel-burn); oxygen=max(0.0,oxygen-burn*0.82);',
+'    temperature=min(5.0,temperature+burn*4.6);',
+'    soot=min(1.8,soot+burn*(0.28+(1.0-oxygen)*0.2));',
+'    let sootOxidation=max(0.0,oxygen-0.62)*dt*0.12;',
+'    soot=max(0.0,soot-sootOxidation)*exp(-dt*0.12);',
+'    density=min(1.8,density+burn*0.28+soot*dt*0.025);',
 '    velocity.y+=(temperature*params.step.z-density*0.2)*2.1*dt;',
+'    velocity.y+=params.emitter.z*source*dt*0.72;',
 '    let phase=params.emitter.w*4.1+f32(x)*0.73+f32(y)*0.41+f32(z)*0.59;',
 '    velocity.x+=sin(phase+f32(z)*0.13)*params.emitter.y*source*dt*1.7;',
 '    velocity.z+=cos(phase*0.91+f32(x)*0.17)*params.emitter.y*source*dt*1.7;',
 '    density=clamp(density*exp(-clamp(params.step.w,0.1,4.0)*dt*0.72),0.0,1.8);',
 '    temperature=clamp(temperature*exp(-dt*1.55),0.0,5.0); fuel=clamp(fuel*exp(-dt*0.6),0.0,1.8);',
 '    velocity=clamp(velocity,vec3<f32>(-26.0),vec3<f32>(26.0));',
-'    velocityOut[i]=vec4<f32>(velocity,0.0); scalarOut[i]=vec4<f32>(density,temperature,fuel,0.0); return;',
+'    velocityOut[i]=vec4<f32>(velocity,0.0); scalarOut[i]=vec4<f32>(density,temperature,fuel,0.0);',
+'    chemistryOut[i]=vec4<f32>(oxygen,soot,0.0,0.0); return;',
 '  }',
 '  if(op==5u){',
 '    let v=velocityIn[i].xyz; let avgV=(velocityIn[left].xyz+velocityIn[right].xyz+velocityIn[down].xyz+velocityIn[up].xyz+velocityIn[back].xyz+velocityIn[front].xyz)/6.0;',
 '    let s=scalarIn[i]; let avgS=(scalarIn[left].xyz+scalarIn[right].xyz+scalarIn[down].xyz+scalarIn[up].xyz+scalarIn[back].xyz+scalarIn[front].xyz)/6.0;',
 '    velocityOut[i]=vec4<f32>(mix(v,avgV,clamp(params.step.x*0.12,0.0,0.018)),velocityIn[i].w);',
-'    scalarOut[i]=vec4<f32>(mix(s.xyz,avgS,clamp(params.step.x*0.2,0.0,0.024)),s.w); return;',
+'    scalarOut[i]=vec4<f32>(mix(s.xyz,avgS,clamp(params.step.x*0.2,0.0,0.024)),s.w);',
+'    let chemistry=chemistryIn[i];',
+'    let averageChemistry=(chemistryIn[left].xy+chemistryIn[right].xy+chemistryIn[down].xy+chemistryIn[up].xy+chemistryIn[back].xy+chemistryIn[front].xy)/6.0;',
+'    chemistryOut[i]=vec4<f32>(mix(chemistry.xy,averageChemistry,clamp(params.step.x*0.16,0.0,0.02)),0.0,0.0); return;',
 '  }',
 '  if(op==1u){',
 '    let v=velocityIn[i].xyz; let div=-0.5*((velocityIn[right].x-velocityIn[left].x)+(velocityIn[up].y-velocityIn[down].y)+(velocityIn[front].z-velocityIn[back].z));',
-'    velocityOut[i]=vec4<f32>(v,div); scalarOut[i]=vec4<f32>(scalarIn[i].xyz,0.0); return;',
+'    velocityOut[i]=vec4<f32>(v,div); scalarOut[i]=vec4<f32>(scalarIn[i].xyz,0.0);;',
+'    chemistryOut[i]=chemistryIn[i]; return;',
 '  }',
 '  if(op==2u){',
 '    let p=(scalarIn[left].w+scalarIn[right].w+scalarIn[down].w+scalarIn[up].w+scalarIn[back].w+scalarIn[front].w+velocityIn[i].w)/6.0;',
-'    velocityOut[i]=velocityIn[i]; scalarOut[i]=vec4<f32>(scalarIn[i].xyz,p); return;',
+'    velocityOut[i]=velocityIn[i]; scalarOut[i]=vec4<f32>(scalarIn[i].xyz,p);;',
+'    chemistryOut[i]=chemistryIn[i]; return;',
 '  }',
 '  if(op==3u){',
 '    let grad=0.5*vec3<f32>(scalarIn[right].w-scalarIn[left].w,scalarIn[up].w-scalarIn[down].w,scalarIn[front].w-scalarIn[back].w);',
 '    velocityOut[i]=vec4<f32>(clamp(velocityIn[i].xyz-grad,vec3<f32>(-26.0),vec3<f32>(26.0)),velocityIn[i].w);',
-'    scalarOut[i]=scalarIn[i]; return;',
+'    scalarOut[i]=scalarIn[i];;',
+'    chemistryOut[i]=chemistryIn[i]; return;',
 '  }',
 '  if(op==4u){',
 '    let centre=curlAt(ix,iy,iz);',
@@ -161,6 +192,7 @@ export class WebGpuFluidComputeBackend {
     private readonly bindGroups: unknown[][],
     private readonly velocityBuffers: GPUBufferRuntime[],
     private readonly scalarBuffers: GPUBufferRuntime[],
+    private readonly chemistryBuffers: GPUBufferRuntime[],
     private readonly readbackBuffer: GPUBufferRuntime,
     private readonly nx: number,
     private readonly ny: number,
@@ -188,8 +220,9 @@ export class WebGpuFluidComputeBackend {
       const storageUsage=GPU_BUFFER_USAGE.STORAGE|GPU_BUFFER_USAGE.COPY_SRC|GPU_BUFFER_USAGE.COPY_DST;
       const velocityBuffers=[0,1].map(index=>device!.createBuffer({size:byteLength,usage:storageUsage,label:'Kinetix fluid velocity '+index}));
       const scalarBuffers=[0,1].map(index=>device!.createBuffer({size:byteLength,usage:storageUsage,label:'Kinetix fluid fields '+index}));
+      const chemistryBuffers=[0,1].map(index=>device!.createBuffer({size:byteLength,usage:storageUsage,label:'Kinetix oxygen and soot '+index}));
       const parameterBuffers=Array.from({length:6},(_,index)=>device!.createBuffer({size:64,usage:GPU_BUFFER_USAGE.UNIFORM|GPU_BUFFER_USAGE.COPY_DST,label:'Kinetix fluid params '+index}));
-      const readbackBuffer=device.createBuffer({size:byteLength*2,usage:GPU_BUFFER_USAGE.MAP_READ|GPU_BUFFER_USAGE.COPY_DST,label:'Kinetix fluid readback'});
+      const readbackBuffer=device.createBuffer({size:byteLength*3,usage:GPU_BUFFER_USAGE.MAP_READ|GPU_BUFFER_USAGE.COPY_DST,label:'Kinetix fluid readback'});
       const module=device.createShaderModule({code:FLUID_WGSL,label:'Kinetix stable-fluid WGSL'});
       if(module.getCompilationInfo){
         const info=await module.getCompilationInfo();
@@ -210,22 +243,27 @@ export class WebGpuFluidComputeBackend {
               {binding:2,resource:{buffer:scalarBuffers[input]}},
               {binding:3,resource:{buffer:velocityBuffers[output]}},
               {binding:4,resource:{buffer:scalarBuffers[output]}},
+              {binding:5,resource:{buffer:chemistryBuffers[input]}},
+              {binding:6,resource:{buffer:chemistryBuffers[output]}},
             ],
             label:'Kinetix fluid pass '+op+' orientation '+orientation,
           }));
         }
         bindGroups.push(groups);
       }
-      const velocity=new Float32Array(cellCount*4), scalars=new Float32Array(cellCount*4);
+      const velocity=new Float32Array(cellCount*4), scalars=new Float32Array(cellCount*4), chemistry=new Float32Array(cellCount*4);
       for(let i=0;i<cellCount;i++){
         velocity[i*4]=solver.u[i]; velocity[i*4+1]=solver.v[i]; velocity[i*4+2]=solver.w[i];
         scalars[i*4]=solver.density[i]; scalars[i*4+1]=solver.temperature[i]; scalars[i*4+2]=solver.fuel[i];
+        chemistry[i*4]=solver.oxygen[i]; chemistry[i*4+1]=solver.soot[i];
       }
       device.queue.writeBuffer(velocityBuffers[0],0,velocity);
       device.queue.writeBuffer(velocityBuffers[1],0,velocity);
       device.queue.writeBuffer(scalarBuffers[0],0,scalars);
       device.queue.writeBuffer(scalarBuffers[1],0,scalars);
-      const backend=new WebGpuFluidComputeBackend(device,pipeline,parameterBuffers,bindGroups,velocityBuffers,scalarBuffers,readbackBuffer,nx,ny,nz,cellCount,byteLength);
+      device.queue.writeBuffer(chemistryBuffers[0],0,chemistry);
+      device.queue.writeBuffer(chemistryBuffers[1],0,chemistry);
+      const backend=new WebGpuFluidComputeBackend(device,pipeline,parameterBuffers,bindGroups,velocityBuffers,scalarBuffers,chemistryBuffers,readbackBuffer,nx,ny,nz,cellCount,byteLength);
       void device.lost.then(()=>{backend.ready=false;});
       return backend;
     }catch{
@@ -294,6 +332,7 @@ export class WebGpuFluidComputeBackend {
     pass.end();
     encoder.copyBufferToBuffer(this.velocityBuffers[orientation],0,this.readbackBuffer,0,this.byteLength);
     encoder.copyBufferToBuffer(this.scalarBuffers[orientation],0,this.readbackBuffer,this.byteLength,this.byteLength);
+    encoder.copyBufferToBuffer(this.chemistryBuffers[orientation],0,this.readbackBuffer,this.byteLength*2,this.byteLength);
     this.device.queue.submit([encoder.finish()]);
     await this.readbackBuffer.mapAsync(GPU_MAP_READ);
     try{
@@ -302,6 +341,8 @@ export class WebGpuFluidComputeBackend {
         const offset=i*4, scalarOffset=this.cellCount*4+offset;
         solver.u[i]=output[offset];solver.v[i]=output[offset+1];solver.w[i]=output[offset+2];
         solver.density[i]=output[scalarOffset];solver.temperature[i]=output[scalarOffset+1];solver.fuel[i]=output[scalarOffset+2];
+        const chemistryOffset=this.cellCount*8+offset;
+        solver.oxygen[i]=output[chemistryOffset];solver.soot[i]=output[chemistryOffset+1];
       }
     }finally{
       this.readbackBuffer.unmap();
@@ -310,7 +351,7 @@ export class WebGpuFluidComputeBackend {
 
   dispose():void{
     this.ready=false;
-    for(const buffer of [...this.velocityBuffers,...this.scalarBuffers,...this.parameterBuffers,this.readbackBuffer])buffer.destroy();
+    for(const buffer of [...this.velocityBuffers,...this.scalarBuffers,...this.chemistryBuffers,...this.parameterBuffers,this.readbackBuffer])buffer.destroy();
     this.device.destroy();
   }
 }
