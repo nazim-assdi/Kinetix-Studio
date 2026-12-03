@@ -24,12 +24,7 @@ interface GpuCanvasContextLike {
   configure(options: { device: GpuDeviceWithExternalVideo; format: string; alphaMode?: string }): void;
   getCurrentTexture(): { createView(): unknown };
 }
-interface GpuLike {
-  requestAdapter(options?: { powerPreference?: 'high-performance' }): Promise<{
-    requestDevice(): Promise<GpuDeviceWithExternalVideo>;
-  } | null>;
-  getPreferredCanvasFormat(): string;
-}
+import { getSharedWebGpuDevice } from './webgpuDevice';
 export interface VideoFrameGrade {
   exposure?: number;
   contrast?: number;
@@ -86,20 +81,18 @@ export class VideoFrameGpuPresenter {
   private disposed = false;
 
   async initialize(canvas: HTMLCanvasElement): Promise<boolean> {
-    const gpu = (navigator as Navigator & { gpu?: GpuLike }).gpu;
-    if (!gpu) return false;
     const context = (canvas as HTMLCanvasElement & { getContext(type: string): unknown }).getContext('webgpu') as GpuCanvasContextLike | null;
     if (!context) return false;
-    const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
-    if (!adapter) return false;
-    const device = (await adapter.requestDevice()) as unknown as GpuDeviceWithExternalVideo & {
+    const shared = await getSharedWebGpuDevice();
+    if (!shared || this.disposed) return false;
+    const device = shared.device as GpuDeviceWithExternalVideo & {
       createBuffer(options: { size: number; usage: number; mappedAtCreation: boolean }): GpuUniformBuffer;
     };
     const module = device.createShaderModule({ code: VIDEO_SHADER });
     this.pipeline = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module, entryPoint: 'vertexMain' },
-      fragment: { module, entryPoint: 'fragmentMain', targets: [{ format: gpu.getPreferredCanvasFormat() }] },
+      fragment: { module, entryPoint: 'fragmentMain', targets: [{ format: shared.format }] },
       primitive: { topology: 'triangle-list' },
     });
     this.uniformBuffer = device.createBuffer({ size: 16, usage: 0x40 | 0x08, mappedAtCreation: true });
@@ -108,7 +101,7 @@ export class VideoFrameGpuPresenter {
     this.uniformBuffer.unmap();
     this.device = device;
     this.context = context;
-    context.configure({ device, format: gpu.getPreferredCanvasFormat(), alphaMode: 'premultiplied' });
+    context.configure({ device, format: shared.format, alphaMode: 'premultiplied' });
     return true;
   }
 
