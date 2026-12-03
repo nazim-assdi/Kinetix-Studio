@@ -1844,7 +1844,7 @@ test('3D fire volume runs an advected temperature and fuel field with projected 
   const solver = new StableFluidVolumeSimulation(14, 20, 14);
   const settings: VolumeEmitterSettings = {
     mode: 'fire', rise: 2.1, spread: 0.9, turbulence: 0.48,
-    size: 1.25, density: 0.9, buoyancy: 3.4, dissipation: 1.15, vorticity: 0.85,
+    size: 1.25, density: 0.9, buoyancy: 3.4, dissipation: 1.15, vorticity: 0.85, particleCount: 520, gravity: 9.81, drag: 0.34, restitution: 0.32,
   };
   for (let frame = 0; frame < 72; frame++) solver.step(1 / 60, settings);
   assert.ok(solver.isFinite(), '3D fire state remains finite');
@@ -1860,7 +1860,7 @@ test('3D smoke volume advects density and remains bounded over time', () => {
   const solver = new StableFluidVolumeSimulation(14, 20, 14);
   const settings: VolumeEmitterSettings = {
     mode: 'smoke', rise: 2.9, spread: 1.25, turbulence: 0.72,
-    size: 2, density: 0.78, buoyancy: 1.45, dissipation: 0.82, vorticity: 1.25,
+    size: 2, density: 0.78, buoyancy: 1.45, dissipation: 0.82, vorticity: 1.25, particleCount: 120, gravity: 9.81, drag: 0.72, restitution: 0.32,
   };
   for (let frame = 0; frame < 90; frame++) solver.step(1 / 60, settings);
   assert.ok(solver.isFinite(), 'smoke solver has no NaN or infinite state');
@@ -1873,7 +1873,7 @@ test('3D smoke volume advects density and remains bounded over time', () => {
 test('3D ember and explosion particles integrate gravity, buoyancy and ballistic motion', () => {
   const settings: VolumeEmitterSettings = {
     mode: 'explosion', rise: 2.1, spread: 1.4, turbulence: 0.48,
-    size: 1.25, density: 0.9, buoyancy: 3.4, dissipation: 1.8, vorticity: 0.85,
+    size: 1.25, density: 0.9, buoyancy: 3.4, dissipation: 1.8, vorticity: 0.85, particleCount: 520, gravity: 9.81, drag: 0.34, restitution: 0.32,
   };
   const debris = new PhysicsParticleEmitter('explosion');
   const start = debris.positions.slice(0, 24);
