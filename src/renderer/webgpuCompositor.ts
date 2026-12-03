@@ -97,7 +97,7 @@ fn hash21(p: vec2<f32>) -> f32 {
   // Distortion, pixelation and time-varying scanline displacement.
   if (params.effects2.x > 0.0) {
     uv.x += sin(uv.y * max(1.0, params.effects2.x) + params.effects2.y * 6.28318) *
-      params.effects.x / max(1.0, dimensions.x);
+      params.effects.w / max(1.0, dimensions.x);
   }
   if (params.effects2.w > 0.0) {
     let slices = max(1.0, params.effects3.x);
@@ -131,7 +131,7 @@ fn hash21(p: vec2<f32>) -> f32 {
   }
 
   // Split colour channels by sub-pixel offsets for chromatic aberration.
-  if (params.effects.x > 0.0 && params.effects.w > 0.0) {
+  if (params.effects.z > 0.0) {
     let shift = texel * params.effects.z;
     let red = textureSample(sourceTexture, linearSampler, uv + shift).r;
     let blue = textureSample(sourceTexture, linearSampler, uv - shift).b;
@@ -165,13 +165,13 @@ fn hash21(p: vec2<f32>) -> f32 {
   }
 
   let radial = length((uv - vec2<f32>(0.5)) * vec2<f32>(1.0, dimensions.y / max(1.0, dimensions.x)));
-  if (params.effects3.y > 0.0) {
-    let vignette = smoothstep(0.25, 0.75 + max(0.0, params.effects4.x), radial);
+  if (params.effects3.z > 0.0) {
+    let vignette = smoothstep(max(0.12, 0.65 - params.effects4.x * 0.25), 0.92, radial);
     color.rgb *= 1.0 - vignette * clamp(params.effects3.y, 0.0, 1.0);
   }
 
   // Film grain uses an animated screen-space hash, never a CPU pixel readback.
-  if (params.effects3.z > 0.0) {
+  if (params.effects3.y > 0.0) {
     let grainUv = floor(uv * dimensions / max(1.0, params.effects3.w));
     let grain = (hash21(grainUv + vec2<f32>(params.effects5.w * 17.0)) - 0.5) *
       clamp(params.effects3.z, 0.0, 1.0);
@@ -422,7 +422,6 @@ export class WebGpuCompositor {
       grade.waveSpeed ?? 0,
       grade.pixelSize ?? 0,
       grade.glitchAmount ?? 0,
-      0,
       Math.max(1, grade.glitchSlices ?? 8),
       grade.grainAmount ?? 0,
       grade.vignetteAmount ?? 0,
@@ -435,7 +434,6 @@ export class WebGpuCompositor {
       grade.halationIntensity ?? 0,
       grade.halationSpread ?? 0,
       grade.timeSeconds ?? 0,
-      0,
     ]));
 
     const vertices = layer.vertices && layer.vertices.length >= 15 ? layer.vertices : QUAD;
