@@ -17,6 +17,7 @@ let envGeminiApiKey = '';
 type NativeOfxPluginRecord = {
   path: string;
   identifier: string;
+  filterContextSupported?: boolean;
   api?: string;
   version?: string;
   contextsDescribed?: number;
@@ -259,7 +260,7 @@ ipcMain.handle('kinetix:scan-openfx-plugins', async (_event, requestedPath?: unk
   }
   trustedNativeOfxPlugins.clear();
   for (const candidate of result.plugins as NativeOfxPluginRecord[]) {
-    if (candidate && candidate.described && candidate.path && candidate.identifier) {
+    if (candidate && candidate.described && candidate.filterContextSupported === true && candidate.path && candidate.identifier) {
       trustedNativeOfxPlugins.set(candidate.identifier, candidate);
     }
   }
