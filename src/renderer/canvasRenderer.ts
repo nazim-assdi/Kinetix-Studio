@@ -2651,7 +2651,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       let renderText = tp.text;
       let animOffsetX = 0, animOffsetY = 0;
       let animScale = 1, animScaleX = 1, animScaleY = 1, animRotation = 0;
-      let animBlur = 0, animTracking = 0;
+      let animBlur = 0, animTracking = 0, animStrokeWidth = 0;
       let animShadowColor = '';
       let animShadowBlur = 0;
       let animExtrusionDepth = 0;
@@ -2805,7 +2805,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             animExtrusionDepth = v === 1 ? 32 : v === 10 ? 18 : 12;
             animExtrusionColor = v === 13 ? '#8B5A13' : v === 12 ? '#64748B' : v === 76 ? '#263548' : '#172554';
             if (v === 3 || v === 6) { animScaleX = 0.05 + 0.95 * eased; animRotation = (1 - eased) * Math.PI * 0.8; renderCtx.globalAlpha *= eased; }
-            if (v === 7) { animOffsetZ: { /* perspective fly-through is handled by the 3D camera plane when enabled */ } animScale = 1.5 - 0.5 * eased; renderCtx.globalAlpha *= eased; }
+            if (v === 7) { animScale = 1.5 - 0.5 * eased; renderCtx.globalAlpha *= eased; }
             if (v === 8) animBlur = (1 - eased) * 9;
             if (v === 14) { animShadowColor = '#BDEBFF'; animShadowBlur = 12; }
             if (v === 11 || v === 12) { animShadowColor = '#35E8FF'; animShadowBlur = 14; }
@@ -2874,11 +2874,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
 
-      renderCtx.font = \`${tp.fontWeight} ${tp.fontSize}px "\${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif\`;
+      renderCtx.font = `${tp.fontWeight} ${tp.fontSize}px "${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
       renderCtx.textAlign = tp.align;
       renderCtx.textBaseline = 'middle';
       if ('letterSpacing' in renderCtx) {
-        (renderCtx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = \`${tp.letterSpacing + animTracking}px\`;
+        (renderCtx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${tp.letterSpacing + animTracking}px`;
       }
       const metrics = renderCtx.measureText(tp.text);
       baseW = Math.max(120, metrics.width + 40);
@@ -2888,7 +2888,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       renderCtx.translate(animOffsetX, animOffsetY);
       renderCtx.rotate(animRotation);
       renderCtx.scale(animScale * animScaleX, animScale * animScaleY);
-      if (animBlur > 0) renderCtx.filter = \`blur(\${animBlur.toFixed(1)}px)\`;
+      if (animBlur > 0) renderCtx.filter = `blur(${animBlur.toFixed(1)}px)`;
       if (animShadowColor && animShadowBlur > 0) {
         renderCtx.shadowColor = animShadowColor;
         renderCtx.shadowBlur = animShadowBlur;
@@ -3046,7 +3046,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             renderCtx.translate(gx, gy);
             renderCtx.rotate(rotation);
             renderCtx.scale(scaleX, scaleY);
-            if (characterMode === 20) renderCtx.fillStyle = \`hsl(\${(glyphIndex * 47 + Math.floor(localT * 120)) % 360} 94% 64%)\`;
+            if (characterMode === 20) renderCtx.fillStyle = `hsl(${(glyphIndex * 47 + Math.floor(localT * 120)) % 360} 94% 64%)`;
             renderCtx.fillText(character, 0, 0);
             if (outlineWidth > 0) renderCtx.strokeText(character, 0, 0);
             renderCtx.restore();
@@ -3070,7 +3070,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
       if (digitalOverlay === 6 || digitalOverlay === 7) {
         renderCtx.save();
-        renderCtx.font = \`12px monospace\`;
+        renderCtx.font = `12px monospace`;
         renderCtx.fillStyle = digitalOverlay === 6 ? '#A7F3D0' : '#FB923C';
         for (let i = 0; i < 20; i++) {
           const x = -baseW / 2 + ((i * 37 + Math.floor(localT * 80)) % Math.max(1, baseW));
