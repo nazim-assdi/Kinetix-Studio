@@ -55,3 +55,50 @@ jobs:
           if ($output -notmatch '"renderSmokePassed":true') { throw "OFX clipGetImage/Render output pixel test failed: $output" }
           if ($output -notmatch '"status":"render-smoke-passed"') { throw "OFX render lifecycle did not complete: $output" }
           Write-Output $output
+      - name: Verify persistent OpenFX instance lifecycle
+        shell: pwsh
+        run: |
+          $helper = (Resolve-Path "native/windows/bin/kinetix-gpu-host.exe").Path
+          $plugin = (Resolve-Path "native/windows/build/ofx-fixtures/kinetix-ofx-fixture.dll").Path
+          $start = [System.Diagnostics.ProcessStartInfo]::new()
+          $start.FileName = $helper
+          [void]$start.ArgumentList.Add("--ofx-service")
+          [void]$start.ArgumentList.Add("$PID")
+          $start.UseShellExecute = $false
+          $start.CreateNoWindow = $true
+          $start.RedirectStandardInput = $true
+          $start.RedirectStandardOutput = $true
+          $start.RedirectStandardError = $true
+          $service = [System.Diagnostics.Process]::new()
+          $service.StartInfo = $start
+          if (-not $service.Start()) { throw "Could not start the persistent OpenFX service." }
+          function Send-OfxRequest($process, $request) {
+            $json = $request | ConvertTo-Json -Compress -Depth 8
+            $process.StandardInput.WriteLine($json)
+            $read = $process.StandardOutput.ReadLineAsync()
+            if (-not $read.Wait(15000)) { throw "Native OpenFX service response timed out." }
+            $reply = $read.Result | ConvertFrom-Json
+            if (-not $reply.ok) { throw "Native OpenFX service request failed: $($reply.error.message)" }
+            return $reply.result
+          }
+          try {
+            $request = @{
+              method = "create-instance"
+              sessionKey = "ci:ofx-persistent"
+              pluginPath = $plugin
+              identifier = "com.ntech.kinetix.ofx-host-fixture"
+            }
+            $first = Send-OfxRequest $service $request
+            if (-not $first.created -or $first.reused) { throw "OpenFX persistent instance was not created as expected: $($first | ConvertTo-Json -Compress)" }
+            $second = Send-OfxRequest $service $request
+            if (-not $second.created -or -not $second.reused) { throw "OpenFX instance was not reused across service requests: $($second | ConvertTo-Json -Compress)" }
+            $destroyed = Send-OfxRequest $service @{ method = "destroy-instance"; sessionKey = "ci:ofx-persistent" }
+            if (-not $destroyed.destroyed) { throw "OpenFX persistent instance destruction failed." }
+            Write-Output "OpenFX persistent CreateInstance/reuse/DestroyInstance lifecycle passed."
+            $service.StandardInput.WriteLine('{"method":"shutdown"}')
+            $service.StandardInput.Flush()
+            if (-not $service.WaitForExit(15000)) { throw "OpenFX service did not shut down cleanly." }
+          } finally {
+            if (-not $service.HasExited) { $service.Kill(); $service.WaitForExit() }
+            $service.Dispose()
+          }
