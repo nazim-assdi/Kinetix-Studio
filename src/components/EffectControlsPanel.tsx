@@ -414,8 +414,21 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
         ? { kind: 'property', property: row.property, keyframeId: frame.id }
         : { kind: 'effect', effectId: row.effectId, paramKey: row.paramKey, keyframeId: frame.id })
   );
+  const isDescendantOfSelected = (candidate: TimelineClip): boolean => {
+    const visited = new Set<string>();
+    let current: TimelineClip | undefined = candidate;
+    while (current?.parentId && !visited.has(current.id)) {
+      if (current.parentId === selectedClip.id) return true;
+      visited.add(current.id);
+      current = allClips.find((clip) => clip.id === current!.parentId);
+    }
+    return false;
+  };
   const parentCandidates = allClips.filter(
-    (c) => c.id !== selectedClip.id && c.kind !== 'audio'
+    (candidate) =>
+      candidate.id !== selectedClip.id &&
+      candidate.kind !== 'audio' &&
+      !isDescendantOfSelected(candidate)
   );
   const motionPathSources = allClips.filter(
     (clip) => clip.id !== selectedClip.id && clip.kind === 'path' && (clip.pathProps?.points.length ?? 0) >= 2
