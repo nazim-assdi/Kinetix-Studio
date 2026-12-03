@@ -5,6 +5,7 @@ import { access, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs
 import { config as loadEnv } from 'dotenv';
 import path from 'node:path';
 import os from 'node:os';
+import { parseNativeSharedTextureHandle } from './openfxInteropValidation';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { startServer } from '../server';
@@ -365,12 +366,9 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, raw: unknown) => {
     const result = reply.result ?? {};
     const frameId = String(result.frameId ?? '');
     nativeFrameId = frameId || null;
-    const handleValue = String(result.handle ?? '');
-    if (!frameId || !/^\\d+$/.test(handleValue)) {
-      throw new Error('The native OpenFX service returned an invalid shared texture handle.');
-    }
+    if (!frameId) throw new Error('The native OpenFX service returned an invalid shared texture frame ID.');
     const ntHandle = Buffer.alloc(8);
-    ntHandle.writeBigUInt64LE(BigInt(handleValue));
+    ntHandle.writeBigUInt64LE(parseNativeSharedTextureHandle(result.handle));
     imported = sharedTexture.importSharedTexture({
       textureInfo: {
         pixelFormat: 'bgra',
