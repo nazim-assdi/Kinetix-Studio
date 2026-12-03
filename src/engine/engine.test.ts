@@ -16,6 +16,7 @@ import {
 import { DEFAULT_TIMELINE_TRANSITION, createTimelineTransition, findAdjacentOutgoingClip, findNearestTransitionPair, resolveTransitionPairForClip, getTransitionProgress } from './transitions';
 import {
   interpolateKeyframes,
+  sampleMotionPath,
   evaluateAnimatableValue,
   evaluateClipMask,
   evaluateClipTransform,
@@ -61,6 +62,7 @@ import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffect
 import {
   parsePsdLayersFromBuffer,
   parseIllustratorLayersFromText,
+  parseSvgPathData,
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
 import { evaluateExpression, validateExpressionSyntax } from './expressions';
@@ -105,6 +107,40 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   };
 }
 
+
+
+test('Pen motion paths drive position by path length and support auto-orientation', () => {
+  const path = {
+    points: [{ x: -120, y: 0 }, { x: 120, y: 0 }],
+    closed: false,
+    autoOrient: true,
+  };
+  const sample = sampleMotionPath(path, 0.5);
+  assert.ok(sample);
+  assert.ok(Math.abs((sample?.x ?? 0)) < 1);
+  assert.ok(Math.abs((sample?.y ?? 0)) < 1);
+  assert.ok(Math.abs((sample?.rotation ?? 999)) < 0.01);
+
+  const clip = makeClip({
+    motionPath: path,
+    transform: { x: 10, y: 20, z: 0, scale: 100, rotation: 12, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  const middle = evaluateClipTransform(clip, clip.start + clip.duration / 2);
+  assert.ok(Math.abs(middle.x) < 1);
+  assert.ok(Math.abs(middle.y) < 1);
+  assert.ok(Math.abs(middle.rotation - 12) < 0.01);
+  const finish = evaluateClipTransform(clip, clip.start + clip.duration);
+  assert.ok(Math.abs(finish.x - 120) < 0.01);
+});
+
+test('SVG cubic path import retains outgoing and incoming Bézier tangent handles', () => {
+  const points = parseSvgPathData('M 0 0 C 20 0 80 100 100 100', 50, 50);
+  assert.equal(points.length, 2);
+  assert.equal(points[0].handleOutX, -30);
+  assert.equal(points[0].handleOutY, -50);
+  assert.equal(points[1].handleInX, 30);
+  assert.equal(points[1].handleInY, 50);
+});
 
 test('built-in effect templates use supported, unique and editable effect stacks', () => {
   assert.ok(BUILT_IN_EFFECT_TEMPLATES.length >= 6);

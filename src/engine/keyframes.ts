@@ -3,11 +3,120 @@ import {
   EasingType,
   Keyframe,
   LayerMask,
+  MotionPathData,
+  PathPoint,
   TimelineClip,
   TransformState,
 } from '../types/editor';
 import { clamp } from './timecode';
 import { evaluateExpression } from './expressions';
+
+export interface MotionPathSample {
+  x: number;
+  y: number;
+  tangentX: number;
+  tangentY: number;
+  rotation: number;
+}
+
+function cubicPoint(p0: PathPoint, p1: PathPoint, u: number) {
+  const p0x = p0.x, p0y = p0.y;
+  const p3x = p1.x, p3y = p1.y;
+  const p1x = p0.handleOutX ?? p0x;
+  const p1y = p0.handleOutY ?? p0y;
+  const p2x = p1.handleInX ?? p3x;
+  const p2y = p1.handleInY ?? p3y;
+  const v = 1 - u;
+  return {
+    x: v * v * v * p0x + 3 * v * v * u * p1x + 3 * v * u * u * p2x + u * u * u * p3x,
+    y: v * v * v * p0y + 3 * v * v * u * p1y + 3 * v * u * u * p2y + u * u * u * p3y,
+  };
+}
+
+function cubicTangent(p0: PathPoint, p1: PathPoint, u: number) {
+  const p0x = p0.x, p0y = p0.y;
+  const p3x = p1.x, p3y = p1.y;
+  const p1x = p0.handleOutX ?? p0x;
+  const p1y = p0.handleOutY ?? p0y;
+  const p2x = p1.handleInX ?? p3x;
+  const p2y = p1.handleInY ?? p3y;
+  const v = 1 - u;
+  return {
+    x: 3 * v * v * (p1x - p0x) + 6 * v * u * (p2x - p1x) + 3 * u * u * (p3x - p2x),
+    y: 3 * v * v * (p1y - p0y) + 6 * v * u * (p2y - p1y) + 3 * u * u * (p3y - p2y),
+  };
+}
+
+/** Samples a cubic Pen/Vector path by arc length so travel speed is even along the curve. */
+export function sampleMotionPath(path: MotionPathData, progress: number): MotionPathSample | null {
+  const points = path.points;
+  if (!points || points.length < 2) return null;
+  const segmentCount = points.length - 1 + (path.closed ? 1 : 0);
+  const segments: { from: PathPoint; to: PathPoint; samples: { u: number; distance: number }[]; length: number }[] = [];
+  let totalLength = 0;
+  const sampleSteps = 32;
+
+  for (let index = 0; index < segmentCount; index++) {
+    const from = points[index];
+    const to = points[(index + 1) % points.length];
+    const samples = [{ u: 0, distance: 0 }];
+    let previous = cubicPoint(from, to, 0);
+    let length = 0;
+    for (let step = 1; step <= sampleSteps; step++) {
+      const u = step / sampleSteps;
+      const current = cubicPoint(from, to, u);
+      length += Math.hypot(current.x - previous.x, current.y - previous.y);
+      samples.push({ u, distance: length });
+      previous = current;
+    }
+    segments.push({ from, to, samples, length });
+    totalLength += length;
+  }
+
+  if (totalLength <= 0.000001) {
+    const first = points[0];
+    return { x: first.x, y: first.y, tangentX: 1, tangentY: 0, rotation: 0 };
+  }
+
+  const targetDistance = Math.max(0, Math.min(1, progress)) * totalLength;
+  let traversed = 0;
+  let chosen = segments[segments.length - 1];
+  let localDistance = chosen.length;
+  for (const segment of segments) {
+    if (targetDistance <= traversed + segment.length) {
+      chosen = segment;
+      localDistance = targetDistance - traversed;
+      break;
+    }
+    traversed += segment.length;
+  }
+
+  let low = 0, high = chosen.samples.length - 1;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (chosen.samples[middle].distance < localDistance) low = middle + 1;
+    else high = middle;
+  }
+  const upper = chosen.samples[low];
+  const lower = chosen.samples[Math.max(0, low - 1)];
+  const span = upper.distance - lower.distance;
+  const blend = span > 0 ? (localDistance - lower.distance) / span : 0;
+  const u = lower.u + (upper.u - lower.u) * blend;
+  const position = cubicPoint(chosen.from, chosen.to, u);
+  let tangent = cubicTangent(chosen.from, chosen.to, u);
+  if (Math.hypot(tangent.x, tangent.y) < 0.000001) {
+    tangent = { x: chosen.to.x - chosen.from.x, y: chosen.to.y - chosen.from.y };
+  }
+  const magnitude = Math.hypot(tangent.x, tangent.y) || 1;
+  tangent.x /= magnitude;
+  tangent.y /= magnitude;
+  return {
+    ...position,
+    tangentX: tangent.x,
+    tangentY: tangent.y,
+    rotation: Math.atan2(tangent.y, tangent.x) * 180 / Math.PI,
+  };
+}
 
 export function getClipTimelineTime(clip: TimelineClip, globalTime: number): number {
   return clamp(globalTime - clip.start, 0, clip.duration);
@@ -222,14 +331,18 @@ export function evaluateClipTransform(
     });
   };
 
+  const baseRotation = evalProp('rotation', clip.transform.rotation, 7.8);
+  const motionPathSample = clip.motionPath?.points.length
+    ? sampleMotionPath(clip.motionPath, clip.duration > 0 ? (globalTime - clip.start) / clip.duration : 0)
+    : null;
   return {
-    x: evalProp('x', clip.transform.x, 1.1),
-    y: evalProp('y', clip.transform.y, 2.3),
+    x: motionPathSample ? motionPathSample.x : evalProp('x', clip.transform.x, 1.1),
+    y: motionPathSample ? motionPathSample.y : evalProp('y', clip.transform.y, 2.3),
     z: evalProp('z', clip.transform.z ?? 0, 3.7),
     anchorX: evalProp('anchorX', clip.transform.anchorX ?? 0, 4.1),
     anchorY: evalProp('anchorY', clip.transform.anchorY ?? 0, 5.2),
     scale: evalProp('scale', clip.transform.scale, 6.4),
-    rotation: evalProp('rotation', clip.transform.rotation, 7.8),
+    rotation: motionPathSample && clip.motionPath?.autoOrient ? baseRotation + motionPathSample.rotation : baseRotation,
     rotationX: evalProp('rotationX', clip.transform.rotationX ?? 0, 8.5),
     rotationY: evalProp('rotationY', clip.transform.rotationY ?? 0, 9.9),
     opacity: clamp(evalProp('opacity', clip.transform.opacity, 11.2), 0, 100),

@@ -403,6 +403,14 @@ export interface PathPoint {
   handleOutY?: number;
 }
 
+export interface MotionPathData {
+  /** Composition-centered cubic Bézier points copied from a Pen or vector path layer. */
+  points: PathPoint[];
+  closed: boolean;
+  autoOrient: boolean;
+  sourceClipId?: string;
+}
+
 export interface PathLayerProps {
   points: PathPoint[];
   closed: boolean;
@@ -555,6 +563,8 @@ export interface TimelineClip {
   mask?: LayerMask;
   colorGrade?: ColorWheelGrade;
   trackData?: MotionTrackData;
+  /** Optional Pen/Vector path that drives this layer's position over its timeline duration. */
+  motionPath?: MotionPathData;
   volume: number;
   fadeIn: number;
   fadeOut: number;

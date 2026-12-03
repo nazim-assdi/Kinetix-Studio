@@ -3115,6 +3115,27 @@ export default function App() {
               playheadTime={playheadTime}
               onSeek={handleSeek}
               onRequestFocus={focusControlsPanel}
+              onApplyMotionPath={(targetClipId, sourcePathClipId) => {
+                const source = clips.find((clip) => clip.id === sourcePathClipId);
+                if (!source?.pathProps || source.pathProps.points.length < 2) return;
+                updateClipById(targetClipId, (clip) => ({
+                  ...clip,
+                  motionPath: {
+                    points: source.pathProps!.points.map((point) => ({ ...point })),
+                    closed: source.pathProps!.closed,
+                    autoOrient: false,
+                    sourceClipId: source.id,
+                  },
+                }), true);
+              }}
+              onClearMotionPath={(targetClipId) =>
+                updateClipById(targetClipId, (clip) => ({ ...clip, motionPath: undefined }), true)
+              }
+              onSetMotionPathAutoOrient={(targetClipId, enabled) =>
+                updateClipById(targetClipId, (clip) => clip.motionPath
+                  ? { ...clip, motionPath: { ...clip.motionPath, autoOrient: enabled } }
+                  : clip, true)
+              }
               onDeleteLayerKeyframes={(clipId, targets) => {
                 if (targets.length === 0) return;
                 updateClipById(clipId, (clip) => {
@@ -3316,6 +3337,15 @@ export default function App() {
                 onSetAnchorCanvas={handleSetAnchorCanvas} onTransformClipCanvas={handleUpdateClipTransform}
                 onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
                 onCreatePathClip={handleCreatePathClip}
+                onBeginMotionPathEdit={() => {
+                  setPast((previous) => [...previous.slice(-29), { tracks, clips }]);
+                  setFuture([]);
+                }}
+                onUpdateMotionPath={(clipId, points) =>
+                  updateClipById(clipId, (clip) => clip.motionPath
+                    ? { ...clip, motionPath: { ...clip.motionPath, points } }
+                    : clip)
+                }
                 onUpdateComposition={(patch) => setComposition((prev) => ({ ...prev, ...patch }))}
                 onQuickAddText={() => handleQuickAddLayer('text')}
                 onRecordSelectedPose={handleRecordSelectedPose}

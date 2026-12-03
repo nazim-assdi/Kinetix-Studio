@@ -21,6 +21,7 @@ import {
   FunctionSquare,
   ArrowUp,
   ArrowDown,
+  Route,
 } from 'lucide-react';
 import {
   AnimatableProperty,
@@ -28,6 +29,7 @@ import {
   EffectType,
   EffectItem,
   LayerMask,
+  MotionPathData,
   TextAnimatorPreset,
   TimelineClip,
   TrackMatteMode,
@@ -139,6 +141,9 @@ interface EffectControlsPanelProps {
   onResetEffectParam: (clipId: string, effectId: string, paramKey: string) => void;
   onApplyEffectStack: (clipId: string, effects: EffectItem[], mode: 'replace' | 'merge') => void;
   onUpdateMask: (clipId: string, mask: LayerMask) => void;
+  onApplyMotionPath?: (targetClipId: string, sourcePathClipId: string) => void;
+  onClearMotionPath?: (targetClipId: string) => void;
+  onSetMotionPathAutoOrient?: (targetClipId: string, enabled: boolean) => void;
   onOpenGraphEditor: () => void;
   onDeleteClip: (clipId: string) => void;
   panelWidth?: number;
@@ -309,6 +314,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onResetEffectParam,
   onApplyEffectStack,
   onUpdateMask,
+  onApplyMotionPath,
+  onClearMotionPath,
+  onSetMotionPathAutoOrient,
   onOpenGraphEditor,
   onDeleteClip,
   panelWidth = 320,
@@ -318,6 +326,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const [effectMode, setEffectMode] = React.useState<'2D' | '3D'>('2D');
   const [keyframePaneOpen, setKeyframePaneOpen] = React.useState(false);
   const [selectedLayerKeyframeIds, setSelectedLayerKeyframeIds] = React.useState<string[]>([]);
+  const [motionPathSourceId, setMotionPathSourceId] = React.useState('');
   React.useEffect(() => {
     if (selectedClip?.id) onRequestFocus?.();
     setSelectedLayerKeyframeIds([]);
@@ -405,6 +414,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const parentCandidates = allClips.filter(
     (c) => c.id !== selectedClip.id && c.kind !== 'audio'
   );
+  const motionPathSources = allClips.filter(
+    (clip) => clip.id !== selectedClip.id && clip.kind === 'path' && (clip.pathProps?.points.length ?? 0) >= 2
+  );
+  const activeMotionPathSourceId = motionPathSources.some((clip) => clip.id === motionPathSourceId)
+    ? motionPathSourceId
+    : motionPathSources[0]?.id ?? '';
   const speedRampPoints = selectedClip.speedRamp ?? [];
   const effectSearchText = effectSearch.trim().toLowerCase();
   const visibleThreeDEffectGroups = THREE_D_EFFECT_GROUPS
@@ -528,6 +543,65 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
       {/* Scrollable Inspector */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#242831] min-h-0">
+        {showTransform && selectedClip.kind !== 'path' && (
+          <div className="p-3 border-b border-[#242831] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-[#D8F4FF]">
+                <Route className="w-3.5 h-3.5 text-[#67D7F5]" /> Motion Path
+              </span>
+              {selectedClip.motionPath && (
+                <span className="text-[9px] rounded bg-[#12313B] text-[#A5F3FC] px-1.5 py-0.5">
+                  {selectedClip.motionPath.points.length} points
+                </span>
+              )}
+            </div>
+            {selectedClip.motionPath ? (
+              <>
+                <p className="text-[10px] leading-relaxed text-[#8EA5B5]">
+                  Position follows the attached Pen/Vector path over this layer's duration. Select its tangent handles in the Preview to reshape the curve.
+                </p>
+                <label className="flex items-center justify-between gap-2 text-[10px] text-[#C8DCE7]">
+                  <span>Auto-Orient along Path</span>
+                  <input
+                    type="checkbox"
+                    aria-label="Auto Orient along Motion Path"
+                    checked={selectedClip.motionPath.autoOrient}
+                    onChange={(event) => onSetMotionPathAutoOrient?.(selectedClip.id, event.target.checked)}
+                    className="accent-[#22D3EE]"
+                  />
+                </label>
+                <button type="button" onClick={() => onClearMotionPath?.(selectedClip.id)}
+                  className="w-full rounded border border-[#36505D] bg-[#14232C] px-2 py-1.5 text-[10px] font-semibold text-[#A5F3FC] hover:bg-[#1B3744]">
+                  Remove Motion Path
+                </button>
+              </>
+            ) : (
+              <>
+                <select
+                  aria-label="Pen Path Source Layer"
+                  value={activeMotionPathSourceId}
+                  onChange={(event) => setMotionPathSourceId(event.target.value)}
+                  disabled={motionPathSources.length === 0}
+                  className="w-full rounded border border-[#303744] bg-[#0C1015] px-2 py-1.5 text-[10px] text-[#DCE7EF] disabled:opacity-50"
+                >
+                  {motionPathSources.length === 0 ? (
+                    <option value="">No Pen Path layers yet</option>
+                  ) : motionPathSources.map((source) => (
+                    <option key={source.id} value={source.id}>{source.name}</option>
+                  ))}
+                </select>
+                <button type="button" disabled={!activeMotionPathSourceId || !onApplyMotionPath}
+                  onClick={() => activeMotionPathSourceId && onApplyMotionPath?.(selectedClip.id, activeMotionPathSourceId)}
+                  className="w-full rounded border border-[#256477] bg-[#12313B] px-2 py-1.5 text-[10px] font-semibold text-[#CFFAFE] hover:bg-[#164353] disabled:cursor-not-allowed disabled:opacity-40">
+                  Apply Pen Path to Position
+                </button>
+                <p className="text-[9px] leading-relaxed text-[#758B99]">
+                  Draw a path with the Pen Tool or import an SVG/AI vector first. The path is copied onto this layer, so its source can be edited independently.
+                </p>
+              </>
+            )}
+          </div>
+        )}
         {showTransform && (
           <div className="p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-1.5">

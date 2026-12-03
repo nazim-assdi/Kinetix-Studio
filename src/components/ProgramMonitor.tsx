@@ -128,6 +128,8 @@ interface ProgramMonitorProps {
   onResizeShapeCanvas: (clipId: string, width: number, height: number) => void;
   onUpdateMaskCanvas: (clipId: string, mask: LayerMask) => void;
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
+  onBeginMotionPathEdit?: (clipId: string) => void;
+  onUpdateMotionPath?: (clipId: string, points: PathPoint[]) => void;
   onUpdateComposition?: (patch: Partial<CompositionSettings>) => void;
   onQuickAddText?: () => void;
   onRecordSelectedPose?: (clipId: string) => void;
@@ -274,6 +276,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onResizeShapeCanvas,
   onUpdateMaskCanvas,
   onCreatePathClip,
+  onBeginMotionPathEdit,
+  onUpdateMotionPath,
   onUpdateComposition,
   onQuickAddText,
   onRecordSelectedPose,
@@ -297,7 +301,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
   const [showOutsideFrame, setShowOutsideFrame] = useState(true);
   const previewOverflow = showOutsideFrame
-    ? Math.round(Math.min(240, Math.max(80, composition.width * 0.1)))
+    ? Math.round(Math.min(800, Math.max(240, Math.max(composition.width, composition.height) * 0.35)))
     : 0;
   const previewRenderScale = previewQuality === 'draft' ? 0.5
     : previewQuality === 'balanced' ? 0.75
@@ -361,7 +365,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     | { mode: 'resize-text'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; origScale: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'rotate'; clipId: string; centerX: number; centerY: number; startAngle: number; origRotation: number }
     | { mode: 'move-anchor'; clipId: string; startClientX: number; startClientY: number; origAnchorX: number; origAnchorY: number; rotationRad: number; scaleX: number; scaleY: number }
-    | { mode: 'move-mask' | 'resize-mask' | 'draw-mask'; clipId: string; startClientX: number; startClientY: number; startLocalX: number; startLocalY: number; origMask: LayerMask; signX?: number; signY?: number; rotationRad: number; scaleX: number; scaleY: number };
+    | { mode: 'move-mask' | 'resize-mask' | 'draw-mask'; clipId: string; startClientX: number; startClientY: number; startLocalX: number; startLocalY: number; origMask: LayerMask; signX?: number; signY?: number; rotationRad: number; scaleX: number; scaleY: number }
+    | { mode: 'motion-handle'; clipId: string; pointIndex: number; handle: 'in' | 'out'; mirror: boolean };
   const dragRef = useRef<CanvasDrag | null>(null);
   const penHandleRef = useRef<{ index: number; startX: number; startY: number } | null>(null);
 
@@ -468,6 +473,32 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       penHandleRef.current = { index, startX: compX, startY: compY };
       canvas.setPointerCapture(e.pointerId);
       return;
+    }
+
+    // Select and drag Bézier tangent handles on the selected layer's attached Motion Path.
+    if (tool === 'select' && selectedClipId) {
+      const motionClip = clips.find((clip) => clip.id === selectedClipId && clip.motionPath?.points.length);
+      const motionPoints = motionClip?.motionPath?.points ?? [];
+      const pointerX = geometry.x - composition.width / 2;
+      const pointerY = geometry.y - composition.height / 2;
+      const hitRadius = 13 * Math.max(geometry.scaleX, geometry.scaleY);
+      let nearest: { pointIndex: number; handle: 'in' | 'out'; distance: number } | null = null;
+      motionPoints.forEach((point, pointIndex) => {
+        for (const handle of ['in', 'out'] as const) {
+          const hx = handle === 'in' ? point.handleInX : point.handleOutX;
+          const hy = handle === 'in' ? point.handleInY : point.handleOutY;
+          if (hx === undefined || hy === undefined) continue;
+          const distance = Math.hypot(pointerX - hx, pointerY - hy);
+          if (distance <= hitRadius && (!nearest || distance < nearest.distance)) nearest = { pointIndex, handle, distance };
+        }
+      });
+      if (motionClip && nearest) {
+        onBeginMotionPathEdit?.(motionClip.id);
+        dragRef.current = { mode: 'motion-handle', clipId: motionClip.id, pointIndex: nearest.pointIndex, handle: nearest.handle, mirror: !e.altKey };
+        canvas.setPointerCapture(e.pointerId);
+        e.stopPropagation();
+        return;
+      }
     }
 
     const videoTracks = tracks.filter((t) => t.kind === 'video');
@@ -835,6 +866,33 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }
     const drag = dragRef.current;
     if (!drag) return;
+    if (drag.mode === 'motion-handle') {
+      const target = clips.find((clip) => clip.id === drag.clipId);
+      const currentPath = target?.motionPath;
+      const point = currentPath?.points[drag.pointIndex];
+      if (!currentPath || !point || !onUpdateMotionPath) return;
+      const handleX = geometry.x - composition.width / 2;
+      const handleY = geometry.y - composition.height / 2;
+      const nextPoint: PathPoint = { ...point };
+      if (drag.handle === 'in') {
+        nextPoint.handleInX = handleX;
+        nextPoint.handleInY = handleY;
+        if (drag.mirror) {
+          nextPoint.handleOutX = point.x * 2 - handleX;
+          nextPoint.handleOutY = point.y * 2 - handleY;
+        }
+      } else {
+        nextPoint.handleOutX = handleX;
+        nextPoint.handleOutY = handleY;
+        if (drag.mirror) {
+          nextPoint.handleInX = point.x * 2 - handleX;
+          nextPoint.handleInY = point.y * 2 - handleY;
+        }
+      }
+      const nextPoints = currentPath.points.map((entry, index) => index === drag.pointIndex ? nextPoint : entry);
+      onUpdateMotionPath(drag.clipId, nextPoints);
+      return;
+    }
     if ('promoteTo3D' in drag && drag.promoteTo3D) {
       onSetClip3D(drag.clipId, true);
       drag.promoteTo3D = false;

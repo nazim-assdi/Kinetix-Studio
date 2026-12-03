@@ -23,7 +23,7 @@ import {
   resolveWorldTransform,
   rotateVector3,
 } from '../engine/math3d';
-import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime } from '../engine/keyframes';
+import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime, sampleMotionPath } from '../engine/keyframes';
 import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
@@ -2092,6 +2092,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     return null;
   }
 
+  if (overflow > 0) {
+    // Neutral pasteboard surface outside the export frame; layers remain editable here.
+    ctx.fillStyle = '#252A33';
+    ctx.fillRect(-overflow, -overflow, stageWidth, stageHeight);
+  }
   if (!showTransparencyGrid) {
     ctx.fillStyle = composition.backgroundColor || '#090A0D';
     ctx.fillRect(0, 0, width, height);
@@ -3326,6 +3331,80 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const box = drawSingleClipToContext(ctx, clip, false);
       if (box) selectedBox = box;
     }
+  }
+
+  // Dim the pasteboard outside the export frame without hiding off-frame layers.
+  if (overflow > 0) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(5, 8, 14, 0.48)';
+    ctx.fillRect(-overflow, -overflow, stageWidth, overflow);
+    ctx.fillRect(-overflow, height, stageWidth, overflow);
+    ctx.fillRect(-overflow, 0, overflow, height);
+    ctx.fillRect(width, 0, overflow, height);
+    ctx.restore();
+  }
+
+  // Motion Path guide: dotted travel path, timing samples, Bézier handles and current position.
+  const motionClip = selectedClipId ? clips.find((clip) => clip.id === selectedClipId) : null;
+  const motionPath = motionClip?.motionPath;
+  if (motionClip && motionPath?.points.length && motionPath.points.length >= 2) {
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    ctx.strokeStyle = '#67D7F5';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 6]);
+    drawVectorPathPoints(ctx, motionPath.points, motionPath.closed, 0, 100);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    motionPath.points.forEach((point) => {
+      for (const handle of [
+        { x: point.handleInX, y: point.handleInY },
+        { x: point.handleOutX, y: point.handleOutY },
+      ]) {
+        if (handle.x === undefined || handle.y === undefined) continue;
+        ctx.beginPath();
+        ctx.moveTo(point.x, point.y);
+        ctx.lineTo(handle.x, handle.y);
+        ctx.strokeStyle = 'rgba(103, 215, 245, 0.78)';
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(handle.x, handle.y, 5, 0, Math.PI * 2);
+        ctx.fillStyle = '#D7F8FF';
+        ctx.fill();
+        ctx.strokeStyle = '#0891B2';
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.fill();
+      ctx.strokeStyle = '#0891B2';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    });
+    for (let index = 1; index < 12; index++) {
+      const sample = sampleMotionPath(motionPath, index / 12);
+      if (!sample) continue;
+      ctx.beginPath();
+      ctx.arc(sample.x, sample.y, 2.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#BAE6FD';
+      ctx.fill();
+    }
+    const progress = motionClip.duration > 0
+      ? Math.max(0, Math.min(1, (playheadTime - motionClip.start) / motionClip.duration))
+      : 0;
+    const current = sampleMotionPath(motionPath, progress);
+    if (current) {
+      ctx.beginPath();
+      ctx.arc(current.x, current.y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = '#FBBF24';
+      ctx.fill();
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // Pen Tool Interactive Path Draft Overlay

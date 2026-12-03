@@ -10,88 +10,205 @@ function parseColor(val: string | null | undefined, fallback = '#3B82F6'): strin
   return val;
 }
 
-function parseSvgPathData(d: string, offsetX = 0, offsetY = 0): PathPoint[] {
-  const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.\d+|\d+)/g);
-  if (!tokens) return [];
+export function parseSvgPathData(d: string, offsetX = 0, offsetY = 0): PathPoint[] {
+  const tokens = d.match(/[a-zA-Z]|[-+]?(?:\\d*\\.?\\d+)(?:e[-+]?\\d+)?/gi) ?? [];
   const points: PathPoint[] = [];
-  let cx = 0;
-  let cy = 0;
-  let i = 0;
-  let cmd = 'M';
-
-  const readNum = () => {
-    const n = Number(tokens[i++]);
-    return Number.isFinite(n) ? n : 0;
+  let currentX = 0, currentY = 0;
+  let command = '';
+  let index = 0;
+  let lastCubicControl: { x: number; y: number } | null = null;
+  let lastQuadraticControl: { x: number; y: number } | null = null;
+  let subpathStart: { x: number; y: number } | null = null;
+  const isCommand = (token: string | undefined) => Boolean(token && /^[a-z]$/i.test(token));
+  const hasNumbers = (count: number) => index + count <= tokens.length && !tokens.slice(index, index + count).some(isCommand);
+  const read = () => Number(tokens[index++]);
+  const pushPoint = (x: number, y: number, handleIn?: { x: number; y: number }) => {
+    const point: PathPoint = { x: Math.round(x - offsetX), y: Math.round(y - offsetY) };
+    if (handleIn) {
+      point.handleInX = Math.round(handleIn.x - offsetX);
+      point.handleInY = Math.round(handleIn.y - offsetY);
+    }
+    points.push(point);
+    currentX = x;
+    currentY = y;
+    return point;
+  };
+  const setPreviousOutHandle = (control: { x: number; y: number }) => {
+    const previous = points[points.length - 1];
+    if (!previous) return;
+    previous.handleOutX = Math.round(control.x - offsetX);
+    previous.handleOutY = Math.round(control.y - offsetY);
   };
 
-  while (i < tokens.length) {
-    if (/^[a-zA-Z]$/.test(tokens[i])) {
-      cmd = tokens[i++];
-      if (cmd === 'Z' || cmd === 'z') continue;
+  while (index < tokens.length) {
+    if (isCommand(tokens[index])) {
+      command = tokens[index++];
+      if (command === 'Z' || command === 'z') {
+        if (subpathStart) { currentX = subpathStart.x; currentY = subpathStart.y; }
+        lastCubicControl = null;
+        lastQuadraticControl = null;
+        command = '';
+        continue;
+      }
     }
-    if (cmd === 'M' || cmd === 'L') {
-      cx = readNum();
-      cy = readNum();
-      points.push({ x: Math.round(cx - offsetX), y: Math.round(cy - offsetY) });
-      cmd = cmd === 'M' ? 'L' : cmd;
-    } else if (cmd === 'm' || cmd === 'l') {
-      cx += readNum();
-      cy += readNum();
-      points.push({ x: Math.round(cx - offsetX), y: Math.round(cy - offsetY) });
-      cmd = cmd === 'm' ? 'l' : cmd;
-    } else if (cmd === 'H') {
-      cx = readNum();
-      points.push({ x: Math.round(cx - offsetX), y: Math.round(cy - offsetY) });
-    } else if (cmd === 'h') {
-      cx += readNum();
-      points.push({ x: Math.round(cx - offsetX), y: Math.round(cy - offsetY) });
-    } else if (cmd === 'V') {
-      cy = readNum();
-      points.push({ x: Math.round(cx - offsetX), y: Math.round(cy - offsetY) });
-    } else if (cmd === 'v') {
-      cy += readNum();
-      points.push({ x: Math.round(cx - offsetX), y: Math.round(cy - offsetY) });
-    } else if (cmd === 'C') {
-      const h1x = readNum();
-      const h1y = readNum();
-      const h2x = readNum();
-      const h2y = readNum();
-      cx = readNum();
-      cy = readNum();
-      points.push({
-        x: Math.round(cx - offsetX),
-        y: Math.round(cy - offsetY),
-        handleInX: Math.round(h2x - offsetX),
-        handleInY: Math.round(h2y - offsetY),
-        handleOutX: Math.round(h1x - offsetX),
-        handleOutY: Math.round(h1y - offsetY),
-      });
-    } else if (cmd === 'c') {
-      readNum();
-      readNum();
-      readNum();
-      readNum();
-      cx += readNum();
-      cy += readNum();
-      points.push({ x: Math.round(cx - offsetX), y: Math.round(cy - offsetY) });
-    } else if (cmd === 'Q') {
-      readNum();
-      readNum();
-      cx = readNum();
-      cy = readNum();
-      points.push({ x: Math.round(cx - offsetX), y: Math.round(cy - offsetY) });
-    } else if (cmd === 'q') {
-      readNum();
-      readNum();
-      cx += readNum();
-      cy += readNum();
-      points.push({ x: Math.round(cx - offsetX), y: Math.round(cy - offsetY) });
+    if (!command) continue;
+    const relative = command === command.toLowerCase();
+    const upper = command.toUpperCase();
+    const originX = currentX, originY = currentY;
+
+    if (upper === 'M' || upper === 'L' || upper === 'T') {
+      if (!hasNumbers(2)) { command = ''; continue; }
+      let x = read(), y = read();
+      if (relative) { x += originX; y += originY; }
+      if (upper === 'M') {
+        pushPoint(x, y);
+        subpathStart = { x, y };
+        command = relative ? 'l' : 'L';
+      } else if (upper === 'T') {
+        const control = lastQuadraticControl
+          ? { x: originX * 2 - lastQuadraticControl.x, y: originY * 2 - lastQuadraticControl.y }
+          : { x: originX, y: originY };
+        const c1 = { x: originX + (control.x - originX) * 2 / 3, y: originY + (control.y - originY) * 2 / 3 };
+        const c2 = { x: x + (control.x - x) * 2 / 3, y: y + (control.y - y) * 2 / 3 };
+        setPreviousOutHandle(c1);
+        pushPoint(x, y, c2);
+        lastQuadraticControl = control;
+        lastCubicControl = null;
+      } else {
+        pushPoint(x, y);
+        lastQuadraticControl = null;
+        lastCubicControl = null;
+      }
+    } else if (upper === 'H' || upper === 'V') {
+      if (!hasNumbers(1)) { command = ''; continue; }
+      const value = read();
+      const x = upper === 'H' ? (relative ? originX + value : value) : originX;
+      const y = upper === 'V' ? (relative ? originY + value : value) : originY;
+      pushPoint(x, y);
+      lastCubicControl = null;
+      lastQuadraticControl = null;
+    } else if (upper === 'C') {
+      if (!hasNumbers(6)) { command = ''; continue; }
+      let x1 = read(), y1 = read(), x2 = read(), y2 = read(), x = read(), y = read();
+      if (relative) { x1 += originX; y1 += originY; x2 += originX; y2 += originY; x += originX; y += originY; }
+      setPreviousOutHandle({ x: x1, y: y1 });
+      pushPoint(x, y, { x: x2, y: y2 });
+      lastCubicControl = { x: x2, y: y2 };
+      lastQuadraticControl = null;
+    } else if (upper === 'S') {
+      if (!hasNumbers(4)) { command = ''; continue; }
+      let x2 = read(), y2 = read(), x = read(), y = read();
+      if (relative) { x2 += originX; y2 += originY; x += originX; y += originY; }
+      const x1 = lastCubicControl ? originX * 2 - lastCubicControl.x : originX;
+      const y1 = lastCubicControl ? originY * 2 - lastCubicControl.y : originY;
+      setPreviousOutHandle({ x: x1, y: y1 });
+      pushPoint(x, y, { x: x2, y: y2 });
+      lastCubicControl = { x: x2, y: y2 };
+      lastQuadraticControl = null;
+    } else if (upper === 'Q') {
+      if (!hasNumbers(4)) { command = ''; continue; }
+      let qx = read(), qy = read(), x = read(), y = read();
+      if (relative) { qx += originX; qy += originY; x += originX; y += originY; }
+      const c1 = { x: originX + (qx - originX) * 2 / 3, y: originY + (qy - originY) * 2 / 3 };
+      const c2 = { x: x + (qx - x) * 2 / 3, y: y + (qy - y) * 2 / 3 };
+      setPreviousOutHandle(c1);
+      pushPoint(x, y, c2);
+      lastQuadraticControl = { x: qx, y: qy };
+      lastCubicControl = null;
+    } else if (upper === 'A') {
+      if (!hasNumbers(7)) { command = ''; continue; }
+      read(); read(); read(); read(); read();
+      let x = read(), y = read();
+      if (relative) { x += originX; y += originY; }
+      // Arc endpoints remain editable anchors; unsupported arc curvature is safely linearized.
+      pushPoint(x, y);
+      lastCubicControl = null;
+      lastQuadraticControl = null;
     } else {
-      i++;
+      // Unknown commands are skipped rather than risking an infinite parser loop.
+      command = '';
+      index++;
     }
   }
   return points;
 }
+
+type SvgMatrix = [number, number, number, number, number, number];
+
+function multiplySvgMatrix(a: SvgMatrix, b: SvgMatrix): SvgMatrix {
+  return [
+    a[0] * b[0] + a[2] * b[1],
+    a[1] * b[0] + a[3] * b[1],
+    a[0] * b[2] + a[2] * b[3],
+    a[1] * b[2] + a[3] * b[3],
+    a[0] * b[4] + a[2] * b[5] + a[4],
+    a[1] * b[4] + a[3] * b[5] + a[5],
+  ];
+}
+
+function getSvgElementMatrix(element: Element): SvgMatrix {
+  const identity: SvgMatrix = [1, 0, 0, 1, 0, 0];
+  const chain: Element[] = [];
+  let current: Element | null = element;
+  while (current && current.tagName.toLowerCase() !== 'svg') {
+    chain.unshift(current);
+    current = current.parentElement;
+  }
+  let matrix = identity;
+  chain.forEach((node) => {
+    const transform = node.getAttribute('transform') || '';
+    const pattern = /([a-zA-Z]+)\\s*\\(([^)]*)\\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(transform))) {
+      const values = match[2].trim().split(/[\\s,]+/).filter(Boolean).map(Number);
+      let operation: SvgMatrix = identity;
+      if (match[1] === 'matrix' && values.length >= 6) operation = values.slice(0, 6) as SvgMatrix;
+      else if (match[1] === 'translate') operation = [1, 0, 0, 1, values[0] ?? 0, values[1] ?? 0];
+      else if (match[1] === 'scale') operation = [values[0] ?? 1, 0, 0, values[1] ?? values[0] ?? 1, 0, 0];
+      else if (match[1] === 'rotate') {
+        const angle = (values[0] ?? 0) * Math.PI / 180;
+        const cos = Math.cos(angle), sin = Math.sin(angle);
+        const cx = values[1] ?? 0, cy = values[2] ?? 0;
+        operation = [cos, sin, -sin, cos, cx - cos * cx + sin * cy, cy - sin * cx - cos * cy];
+      } else if (match[1] === 'skewX') operation = [1, 0, Math.tan((values[0] ?? 0) * Math.PI / 180), 1, 0, 0];
+      else if (match[1] === 'skewY') operation = [1, Math.tan((values[0] ?? 0) * Math.PI / 180), 0, 1, 0, 0];
+      matrix = multiplySvgMatrix(matrix, operation);
+    }
+  });
+  return matrix;
+}
+
+function transformSvgPoints(points: PathPoint[], element: Element, originX: number, originY: number): PathPoint[] {
+  const matrix = getSvgElementMatrix(element);
+  const map = (x: number, y: number) => {
+    const absoluteX = x + originX, absoluteY = y + originY;
+    return {
+      x: Math.round(matrix[0] * absoluteX + matrix[2] * absoluteY + matrix[4] - originX),
+      y: Math.round(matrix[1] * absoluteX + matrix[3] * absoluteY + matrix[5] - originY),
+    };
+  };
+  return points.map((point) => {
+    const position = map(point.x, point.y);
+    const result: PathPoint = { ...point, ...position };
+    if (point.handleInX !== undefined && point.handleInY !== undefined) Object.assign(result, { handleInX: map(point.handleInX, point.handleInY).x, handleInY: map(point.handleInX, point.handleInY).y });
+    if (point.handleOutX !== undefined && point.handleOutY !== undefined) Object.assign(result, { handleOutX: map(point.handleOutX, point.handleOutY).x, handleOutY: map(point.handleOutX, point.handleOutY).y });
+    return result;
+  });
+}
+
+function getInheritedSvgAttribute(element: Element, name: string): string | null {
+  let current: Element | null = element;
+  while (current && current.tagName.toLowerCase() !== 'svg') {
+    const direct = current.getAttribute(name);
+    if (direct) return direct;
+    const style = current.getAttribute('style') || '';
+    const declaration = style.split(';').map((entry) => entry.trim()).find((entry) => entry.toLowerCase().startsWith(name.toLowerCase() + ':'));
+    if (declaration) return declaration.slice(declaration.indexOf(':') + 1).trim();
+    current = current.parentElement;
+  }
+  return null;
+}
+
 
 /**
  * Parses an SVG string layer-by-layer (shapes, paths, text elements) into editable ProjectAssets.
@@ -116,10 +233,11 @@ export function parseSvgLayersFromText(
     const elements = doc.querySelectorAll('rect, circle, ellipse, path, polygon, text');
     elements.forEach((el, idx) => {
       const tag = el.tagName.toLowerCase();
-      const layerLabel = el.getAttribute('id') || `${fileName} · ${tag} ${idx + 1}`;
-      const fill = el.getAttribute('fill');
-      const stroke = el.getAttribute('stroke');
-      const strokeWidth = Number(el.getAttribute('stroke-width') || 2);
+      const groupId = el.parentElement?.closest('g')?.getAttribute('id');
+      const layerLabel = el.getAttribute('id') || (groupId ? `${groupId} · ${tag} ${idx + 1}` : `${fileName} · ${tag} ${idx + 1}`);
+      const fill = getInheritedSvgAttribute(el, 'fill');
+      const stroke = getInheritedSvgAttribute(el, 'stroke');
+      const strokeWidth = Number(getInheritedSvgAttribute(el, 'stroke-width') || 2);
 
       if (tag === 'rect') {
         const w = Number(el.getAttribute('width') || 200);
@@ -160,7 +278,7 @@ export function parseSvgLayersFromText(
         });
       } else if (tag === 'path') {
         const d = el.getAttribute('d') || '';
-        const pts = parseSvgPathData(d, cx, cy);
+        const pts = transformSvgPoints(parseSvgPathData(d, cx, cy), el, cx, cy);
         if (pts.length >= 2) {
           assets.push({
             id: `${baseId}_path_${idx}`,
@@ -184,13 +302,14 @@ export function parseSvgLayersFromText(
           .trim()
           .split(/[\s,]+/)
           .map(Number);
-        const pts: PathPoint[] = [];
+        const rawPolygonPoints: PathPoint[] = [];
         for (let p = 0; p + 1 < rawPts.length; p += 2) {
-          pts.push({
+          rawPolygonPoints.push({
             x: Math.round(rawPts[p] - cx),
             y: Math.round(rawPts[p + 1] - cy),
           });
         }
+        const pts = transformSvgPoints(rawPolygonPoints, el, cx, cy);
         if (pts.length >= 3) {
           assets.push({
             id: `${baseId}_poly_${idx}`,
