@@ -42,7 +42,7 @@ import {
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
 type SculptMaskTool = 'brush' | 'blur' | 'smudge' | 'rectangle' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
-type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model';
+type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model' | 'volume';
 type TransformKey = {
   time: number;
   position: [number, number, number];
@@ -75,8 +75,118 @@ type InspectorSnapshot = {
 type MeshGeometryParams = { width: number; height: number; depth: number; radius: number; segments: number };
 
 const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1.5, radius: 0.72, segments: 48 };
+
+const VOLUME_PARTICLE_VERTEX_SHADER = `
+attribute float aKinetixSeed;
+attribute float aKinetixScale;
+uniform float uTime;
+uniform float uRise;
+uniform float uSpread;
+uniform float uTurbulence;
+uniform float uPointSize;
+uniform float uMode;
+varying float vAge;
+varying float vMode;
+void main() {
+  float age = fract(aKinetixSeed + uTime * 0.34);
+  vec3 p = position;
+  float sway = sin(uTime * 1.7 + aKinetixSeed * 42.0);
+  float twist = cos(uTime * 1.25 + aKinetixSeed * 31.0);
+  if (uMode > 1.5) {
+    vec3 direction = normalize(position + vec3(0.0001, 0.0002, 0.0003));
+    p = direction * (age * uSpread * 1.9) + position * 0.12;
+  } else {
+    float radius = uSpread * (0.18 + age * (uMode > 0.5 ? 1.15 : 0.82));
+    p.x = p.x * radius + sway * uTurbulence * age * 0.16;
+    p.z = p.z * radius + twist * uTurbulence * age * 0.16;
+    p.y = age * uRise + position.y * 0.08;
+  }
+  vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
+  gl_PointSize = clamp(uPointSize * aKinetixScale * (220.0 / max(1.0, -mvPosition.z)), 2.0, 72.0);
+  gl_Position = projectionMatrix * mvPosition;
+  vAge = age;
+  vMode = uMode;
+}
+`;
+const VOLUME_PARTICLE_FRAGMENT_SHADER = `
+uniform float uDensity;
+varying float vAge;
+varying float vMode;
+void main() {
+  vec2 centered = gl_PointCoord - vec2(0.5);
+  float radius = length(centered);
+  float softDisc = 1.0 - smoothstep(0.08, 0.5, radius);
+  float fadeIn = smoothstep(0.0, 0.12, vAge);
+  float fadeOut = 1.0 - smoothstep(0.72, 1.0, vAge);
+  float alpha = softDisc * fadeIn * fadeOut * clamp(uDensity, 0.0, 1.0);
+  vec3 color;
+  if (vMode > 1.5) {
+    color = mix(vec3(1.0, 0.78, 0.24), vec3(0.72, 0.10, 0.035), smoothstep(0.12, 0.92, vAge));
+    alpha *= 0.9;
+  } else if (vMode > 0.5) {
+    color = mix(vec3(0.78, 0.82, 0.88), vec3(0.24, 0.29, 0.36), vAge);
+    alpha *= 0.34;
+  } else {
+    color = mix(vec3(1.0, 0.92, 0.34), vec3(0.88, 0.045, 0.008), smoothstep(0.08, 0.88, vAge));
+    alpha *= 0.95;
+  }
+  gl_FragColor = vec4(color, alpha);
+}
+`;
+type VolumeEmitterMode = 'fire' | 'smoke' | 'explosion';
+type VolumeEmitterSettings = {
+  mode: VolumeEmitterMode;
+  rise: number;
+  spread: number;
+  turbulence: number;
+  size: number;
+  density: number;
+};
+function createVolumeEmitterGeometry(count = 1800): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(count * 3);
+  const seeds = new Float32Array(count);
+  const scales = new Float32Array(count);
+  let seed = 0x6D2B79F5;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let index = 0; index < count; index++) {
+    const theta = random() * Math.PI * 2;
+    const z = random() * 2 - 1;
+    const ring = Math.sqrt(Math.max(0, 1 - z * z));
+    const radius = 0.12 + random() * 0.18;
+    positions[index * 3] = Math.cos(theta) * ring * radius;
+    positions[index * 3 + 1] = z * radius;
+    positions[index * 3 + 2] = Math.sin(theta) * ring * radius;
+    seeds[index] = random();
+    scales[index] = 0.55 + random() * 1.15;
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aKinetixSeed', new THREE.BufferAttribute(seeds, 1));
+  geometry.setAttribute('aKinetixScale', new THREE.BufferAttribute(scales, 1));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.0, 0), 3.8);
+  return geometry;
+}
+function createVolumeEmitterMaterial(settings: VolumeEmitterSettings): THREE.ShaderMaterial {
+  const mode = settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2;
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 }, uRise: { value: settings.rise }, uSpread: { value: settings.spread },
+      uTurbulence: { value: settings.turbulence }, uPointSize: { value: settings.size },
+      uDensity: { value: settings.density }, uMode: { value: mode },
+    },
+    vertexShader: VOLUME_PARTICLE_VERTEX_SHADER,
+    fragmentShader: VOLUME_PARTICLE_FRAGMENT_SHADER,
+    transparent: true, depthWrite: false, depthTest: true,
+    blending: settings.mode === 'smoke' ? THREE.NormalBlending : THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+}
+
 const KIND_LABELS: Record<SceneKind, string> = {
-  mesh: 'Mesh', text: '3D Text', group: 'Group', light: 'Light', camera: 'Camera', model: 'Imported Model',
+  mesh: 'Mesh', text: '3D Text', group: 'Group', light: 'Light', camera: 'Camera', model: 'Imported Model', volume: '3D Particle Volume',
 };
 
 function restoreSculptMaskPreview(mesh: THREE.Mesh): void {
@@ -635,6 +745,34 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setShowAddMenu(false);
   }, [markObject, selectObject]);
 
+  const addVolumeEmitter = useCallback((mode: VolumeEmitterMode) => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const settings: VolumeEmitterSettings = {
+      mode, rise: mode === 'smoke' ? 2.9 : 2.1,
+      spread: mode === 'explosion' ? 1.4 : mode === 'smoke' ? 1.25 : 0.9,
+      turbulence: mode === 'smoke' ? 0.62 : 0.48,
+      size: mode === 'smoke' ? 2.0 : 1.25,
+      density: mode === 'smoke' ? 0.78 : 0.9,
+    };
+    const root = new THREE.Group();
+    const label = mode === 'fire' ? '3D Fire Volume' : mode === 'smoke' ? '3D Smoke Volume' : '3D Explosion Burst';
+    markObject(root, 'volume', label);
+    root.userData.kinetixParticleEmitter = true;
+    root.userData.kinetixVolumeSettings = settings;
+    const particles = new THREE.Points(createVolumeEmitterGeometry(), createVolumeEmitterMaterial(settings));
+    particles.name = label + ' Particles';
+    particles.userData.kinetixVolumeParticles = true;
+    particles.frustumCulled = false;
+    root.add(particles);
+    const selected = selectedRef.current;
+    const parent = selected && selected.userData.kinetixKind === 'group' ? selected : scene;
+    parent.add(root);
+    selectObject(root);
+    setStatus(label + ' added · press Play to animate');
+    setShowAddMenu(false);
+  }, [markObject, selectObject]);
+
   const addLight = useCallback((kind: 'ambient' | 'directional' | 'point' | 'spot' | 'area' | 'dome') => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -878,6 +1016,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           }
         }
         lastFrameRef.current = now;
+        scene.traverse((object) => {
+          if (!object.userData.kinetixVolumeParticles) return;
+          const material = (object as THREE.Points).material as THREE.ShaderMaterial;
+          if (material.uniforms?.uTime) material.uniforms.uTime.value = timeRef.current;
+        });
         orbit.update();
         updateGoboProjectors(scene);
         rendererRef.current.autoClear = false;
@@ -1831,6 +1974,29 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   }, []);
 
   const selectedMesh = inspector?.kind === 'mesh' || inspector?.kind === 'model';
+  const selectedVolumeEmitter = selectedRef.current?.userData.kinetixParticleEmitter ? selectedRef.current : null;
+  const selectedVolumeSettings = (selectedVolumeEmitter?.userData.kinetixVolumeSettings as VolumeEmitterSettings | undefined) ?? null;
+  const updateVolumeEmitterSetting = (field: keyof VolumeEmitterSettings, value: number | VolumeEmitterMode) => {
+    if (!selectedVolumeEmitter || !selectedVolumeSettings) return;
+    const next = { ...selectedVolumeSettings, [field]: value } as VolumeEmitterSettings;
+    selectedVolumeEmitter.userData.kinetixVolumeSettings = next;
+    selectedVolumeEmitter.traverse((object) => {
+      if (!object.userData.kinetixVolumeParticles) return;
+      const material = (object as THREE.Points).material as THREE.ShaderMaterial;
+      const uniformByField: Partial<Record<keyof VolumeEmitterSettings, string>> = {
+        rise: 'uRise', spread: 'uSpread', turbulence: 'uTurbulence', size: 'uPointSize', density: 'uDensity',
+      };
+      if (field === 'mode') {
+        material.uniforms.uMode.value = value === 'fire' ? 0 : value === 'smoke' ? 1 : 2;
+        material.blending = value === 'smoke' ? THREE.NormalBlending : THREE.AdditiveBlending;
+        material.needsUpdate = true;
+      } else {
+        const uniform = uniformByField[field];
+        if (uniform && material.uniforms[uniform]) material.uniforms[uniform].value = value;
+      }
+    });
+    refreshScene();
+  };
   const selectedPrimitive = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
   const isLight = inspector?.kind === 'light';
   const selectedThreeLight = selectedRef.current as (THREE.Light & {
@@ -2004,6 +2170,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 className={'flex w-full items-center gap-2 rounded px-2 py-2 text-left text-[11px] ' + (selectedId === entry.id ? 'bg-[#203750] text-[#E6F1FF]' : 'text-[#A8B6C8] hover:bg-[#1A2634]')}
                 style={{ paddingLeft: 8 + Math.min(5, entry.depth) * 12 }}>
                 {entry.kind === 'light' ? <Lightbulb className="h-3.5 w-3.5 shrink-0 text-[#E7C77D]" />
+                  : entry.kind === 'volume' ? <Activity className="h-3.5 w-3.5 shrink-0 text-[#F3A34C]" />
                   : entry.kind === 'camera' ? <Camera className="h-3.5 w-3.5 shrink-0 text-[#9EC6F5]" />
                   : entry.kind === 'group' ? <Layers className="h-3.5 w-3.5 shrink-0 text-[#B6A1EF]" />
                   : entry.kind === 'text' ? <Type className="h-3.5 w-3.5 shrink-0 text-[#A9D5C7]" />
@@ -2033,6 +2200,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 <div className="col-span-2 my-1 border-t border-[#2D3A4B]" />
                 {(['ambient','dome','directional','point','spot','area'] as const).map((kind) => (
                   <button key={kind} type="button" onClick={() => addLight(kind)} className="rounded px-2 py-1.5 text-left text-[11px] capitalize text-[#D5E2F2] hover:bg-[#26384C]">{kind} light</button>
+                ))}
+                <div className="col-span-2 my-1 border-t border-[#2D3A4B]" />
+                {(['fire','smoke','explosion'] as const).map((mode) => (
+                  <button key={mode} type="button" onClick={() => addVolumeEmitter(mode)} className="rounded px-2 py-1.5 text-left text-[11px] capitalize text-[#F4C58B] hover:bg-[#3C2C1E]">3D {mode} volume</button>
                 ))}
                 <button type="button" onClick={addCamera} className="rounded px-2 py-1.5 text-left text-[11px] text-[#D5E2F2] hover:bg-[#26384C]">Perspective camera</button>
                 <button type="button" onClick={() => void addText()} className="rounded px-2 py-1.5 text-left text-[11px] text-[#D5E2F2] hover:bg-[#26384C]">Extruded 3D text</button>
@@ -2168,6 +2339,27 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 <div className="mb-2 mt-3 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Scale</div>
                 {axisFields('scale', inspector.scale)}
               </div>
+
+              {selectedVolumeEmitter && selectedVolumeSettings && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#E6B67E]">3D Particle Volume · Animated</div>
+                <label className="block text-[10px] text-[#A3B4C9]">Emitter Type
+                  <select value={selectedVolumeSettings.mode} onChange={(event) => updateVolumeEmitterSetting('mode', event.target.value as VolumeEmitterMode)} className="mt-1 w-full rounded border border-[#4C3A2B] bg-[#1E1A16] px-2 py-1.5 text-[11px] text-[#F8D7B0]">
+                    <option value="fire">Fire</option><option value="smoke">Smoke</option><option value="explosion">Explosion Burst</option>
+                  </select>
+                </label>
+                {([
+                  ['rise', 'Rise Height', 0.3, 5, 0.05],
+                  ['spread', 'Spread', 0.1, 3.5, 0.05],
+                  ['turbulence', 'Turbulence', 0, 2, 0.01],
+                  ['size', 'Particle Size', 0.3, 3.5, 0.05],
+                  ['density', 'Density / Opacity', 0.05, 1, 0.01],
+                ] as const).map(([field, label, min, max, step]) => (
+                  <label key={field} className="block text-[9px] text-[#A3B4C9]">{label} · {selectedVolumeSettings[field].toFixed(2)}
+                    <input type="range" min={min} max={max} step={step} value={selectedVolumeSettings[field]} onChange={(event) => updateVolumeEmitterSetting(field, Number(event.target.value))} className="mt-1 w-full accent-[#D99A56]" />
+                  </label>
+                ))}
+                <p className="text-[9px] leading-4 text-[#8E9AAF]">GPU vertex-shader animated 3D particles. This is a lightweight volumetric look, not a fluid-dynamics solver. Press Play to animate.</p>
+              </div>}
 
               {selectedMesh && <>
                 {selectedPrimitive && <div className="border-t border-[#2A3747] pt-3">

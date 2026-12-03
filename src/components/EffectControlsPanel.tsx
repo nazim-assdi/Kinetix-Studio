@@ -238,9 +238,9 @@ const THREE_D_EFFECT_GROUPS: {
       { name: 'Rigid Body Simulation', status: 'Limited', detail: 'Rapier-based rigid bodies with basic collision shapes and scene playback.' },
       { name: 'Soft Body & Cloth', status: 'Not available', detail: 'Deformable bodies, fabric folds and wind-driven cloth are not implemented yet.' },
       { name: 'Fluid & Liquid Simulation', status: 'Not available', detail: 'No 3D liquid solver, water surface or fluid cache yet.' },
-      { name: 'Fire, Smoke & Explosion', status: 'Not available', detail: 'No OpenVDB or volumetric fire and smoke simulation yet.' },
+      { name: 'Fire, Smoke & Explosion', status: 'Limited', detail: 'Procedural 3D fire, smoke and explosion particle volumes are now available in Kinetix 3D Studio. This is a GPU vertex-shader particle approximation, not an OpenVDB / fluid-dynamics solver.' },
       { name: 'Hair & Fur Simulation', status: 'Not available', detail: '3D strand, fur and groom simulation is not implemented yet.' },
-      { name: '3D Particle Simulation', status: 'Not available', detail: 'The existing 2D particle effects are not a 3D particle solver.' },
+      { name: '3D Particle Simulation', status: 'Limited', detail: 'GPU-animated 3D point-particle volumes with editable rise, spread, turbulence, size and density controls. Not a full fluid or GPU compute simulation.' },
     ],
   },
   {
@@ -2092,13 +2092,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     </summary>
                     <div className="divide-y divide-[#242831]">
                       {group.items.map((item) => (
-                        <details key={item.name} className="px-2.5 py-2">
+                        <details key={item.name} className="group px-2.5 py-2">
                           <summary className="flex cursor-pointer list-none items-center gap-2">
                             <span className={item.status === 'Available' ? 'shrink-0 rounded bg-[#15372B] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AE6C1]' : item.status === 'Limited' ? 'shrink-0 rounded bg-[#3A3020] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#F0D19A]' : 'shrink-0 rounded bg-[#252A33] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AA4B2]'}>
                               {item.status}
                             </span>
                             <span className="min-w-0 flex-1 text-[10px] font-medium text-[#E0E6EF]">{item.name}</span>
-                            <ChevronDown className="h-3 w-3 shrink-0 text-[#718096] transition-transform [details[open]_&]:rotate-180" />
+                            <ChevronDown className="h-3 w-3 shrink-0 text-[#718096] transition-transform group-open:rotate-180" />
                           </summary>
                           <p className="mt-2 pl-1 text-[9px] leading-4 text-[#8491A3]">{item.detail}</p>
                           {item.status !== 'Not available' && (
