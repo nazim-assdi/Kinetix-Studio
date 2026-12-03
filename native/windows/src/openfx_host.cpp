@@ -1013,24 +1013,36 @@ bool IsOfxBinary(const std::filesystem::path& path) {
   return extension == L".ofx" || extension == L".dll";
 }
 
-std::vector<std::filesystem::path> FindPluginBinaries(const std::wstring& root) {
+std::vector<std::filesystem::path> FindPluginBinaries(const std::wstring& roots) {
   std::vector<std::filesystem::path> binaries;
-  if (root.empty()) return binaries;
-  std::error_code error;
-  const std::filesystem::path base(root);
-  if (std::filesystem::is_regular_file(base, error)) {
-    if (IsOfxBinary(base)) binaries.push_back(base);
-    return binaries;
-  }
-  if (!std::filesystem::exists(base, error) || !std::filesystem::is_directory(base, error)) return binaries;
-
-  for (std::filesystem::recursive_directory_iterator it(
-         base, std::filesystem::directory_options::skip_permission_denied, error), end;
-       it != end; it.increment(error)) {
-    if (error) { error.clear(); continue; }
-    if (it.depth() > 7) { it.disable_recursion_pending(); continue; }
-    if (!it->is_regular_file(error) || error) continue;
-    if (IsOfxBinary(it->path())) binaries.push_back(it->path());
+  size_t start = 0;
+  while (start <= roots.size()) {
+    const size_t separator = roots.find(L';', start);
+    std::wstring token = roots.substr(
+      start,
+      separator == std::wstring::npos ? std::wstring::npos : separator - start
+    );
+    const size_t first = token.find_first_not_of(L" \\t\\r\\n\\\"");
+    if (first != std::wstring::npos) {
+      const size_t last = token.find_last_not_of(L" \\t\\r\\n\\\"");
+      token = token.substr(first, last - first + 1);
+      const std::filesystem::path base(token);
+      std::error_code error;
+      if (std::filesystem::is_regular_file(base, error)) {
+        if (IsOfxBinary(base)) binaries.push_back(base);
+      } else if (std::filesystem::exists(base, error) && std::filesystem::is_directory(base, error)) {
+        for (std::filesystem::recursive_directory_iterator it(
+               base, std::filesystem::directory_options::skip_permission_denied, error), end;
+             it != end; it.increment(error)) {
+          if (error) { error.clear(); continue; }
+          if (it.depth() > 7) { it.disable_recursion_pending(); continue; }
+          if (!it->is_regular_file(error) || error) continue;
+          if (IsOfxBinary(it->path())) binaries.push_back(it->path());
+        }
+      }
+    }
+    if (separator == std::wstring::npos) break;
+    start = separator + 1;
   }
   std::sort(binaries.begin(), binaries.end());
   binaries.erase(std::unique(binaries.begin(), binaries.end()), binaries.end());
