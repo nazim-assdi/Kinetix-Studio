@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, sharedTexture } from 'electron';
 
 // Electron converts native shared handles to VideoFrames. Transfer those frames
 // into the page world where the existing WebGPU compositor can import them.
-sharedTexture.setSharedTextureReceiver(({ importedSharedTexture }, metadata: {
+sharedTexture.setSharedTextureReceiver(async ({ importedSharedTexture }, metadata: {
   type?: string; clipId?: string; effectId?: string; timeSeconds?: number;
   width?: number; height?: number; frameId?: string; renderPath?: string;
   instanceReused?: boolean;
