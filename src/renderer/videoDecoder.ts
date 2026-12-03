@@ -55,6 +55,7 @@ export class HardwareVideoDecoderSession {
   private closed = false;
   private minimumTimestamp = 0;
   private inFlightFrames = 0;
+  private decodeFailure: Error | null = null;
 
   private constructor(
     private readonly config: HardwareVideoDecoderConfig,
@@ -93,6 +94,7 @@ export class HardwareVideoDecoderSession {
   private configure(): void {
     if (this.closed) throw new Error('Video decoder session is closed.');
     this.decoder?.close();
+    this.decodeFailure = null;
     this.decoder = new this.Decoder({
       output: (frame) => {
         this.inFlightFrames = Math.max(0, this.inFlightFrames - 1);
@@ -102,7 +104,11 @@ export class HardwareVideoDecoderSession {
         }
         this.options.onFrame(frame);
       },
-      error: (error) => this.options.onError?.(error),
+      error: (error) => {
+        this.decodeFailure = error;
+        this.inFlightFrames = 0;
+        this.options.onError?.(error);
+      },
     });
     this.decoder.configure({
       codec: this.config.codec,
@@ -116,6 +122,7 @@ export class HardwareVideoDecoderSession {
   }
 
   decode(chunk: EncodedVideoChunkLike): void {
+    if (this.decodeFailure) throw this.decodeFailure;
     if (this.closed || !this.decoder || this.decoder.state !== 'configured') {
       throw new Error('Video decoder is not configured.');
     }
@@ -149,13 +156,16 @@ export class HardwareVideoDecoderSession {
   /** Decode a keyframe-aligned chunk window without overfilling Chromium's decoder queue. */
   async decodeAll(chunks: EncodedVideoChunkLike[]): Promise<void> {
     for (const chunk of chunks) {
-      while (!this.closed && this.inFlightFrames >= 10) {
+      while (!this.closed && !this.decodeFailure && this.inFlightFrames >= 10) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
+      if (this.decodeFailure) throw this.decodeFailure;
       if (this.closed) throw new Error('Video decoder session was closed during decode.');
       this.decode(chunk);
     }
+    if (this.decodeFailure) throw this.decodeFailure;
     await this.flush();
+    if (this.decodeFailure) throw this.decodeFailure;
   }
 
   async flush(): Promise<void> {
