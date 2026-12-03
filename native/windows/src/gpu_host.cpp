@@ -158,6 +158,20 @@ static int SelfTest() {
     return 4;
   }
 
+  // Repeated frame allocations must reuse the helper process's D3D11 device.
+  for (unsigned int index = 0; index < 8; ++index) {
+    uint64_t repeatedHandle = 0;
+    KinetixGpuSurface* repeatedSurface = KinetixGpuCreateSharedSurface(64, 64, &repeatedHandle);
+    if (!repeatedSurface || repeatedHandle == 0 ||
+        KinetixGpuGetD3D11Device(repeatedSurface) != nativeDevice) {
+      if (repeatedSurface) KinetixGpuReleaseSharedSurface(repeatedSurface);
+      KinetixGpuReleaseSharedSurface(surface);
+      std::cout << "{\\"ok\\":false,\\"stage\\":\\"persistent-d3d11-device-identity\\"}\\n";
+      return 6;
+    }
+    KinetixGpuReleaseSharedSurface(repeatedSurface);
+  }
+
   uint64_t sameDeviceHandle = 0;
   KinetixGpuSurface* importedSurface = KinetixGpuCreateSharedSurfaceOnD3D11Device(
     nativeDevice, 64, 64, &sameDeviceHandle
