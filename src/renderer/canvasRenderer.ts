@@ -41,6 +41,7 @@ import {
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engine/volumetricFluid3d';
+import { Text3DAnimatorRenderer } from '../engine/text3dAnimatorRenderer';
 
 interface TextFluidPreviewCache {
   signature: string;
@@ -61,6 +62,7 @@ export interface MediaCache {
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
   textFluidPreviews: Map<string, TextFluidPreviewCache>;
+  text3DRenderer: Text3DAnimatorRenderer;
 }
 
 export function createMediaCache(): MediaCache {
@@ -69,6 +71,7 @@ export function createMediaCache(): MediaCache {
     videos: new Map(),
     scratch: new Map(),
     textFluidPreviews: new Map(),
+    text3DRenderer: new Text3DAnimatorRenderer(),
   };
 }
 
@@ -2768,6 +2771,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       let cursorVisible = false;
       const advancedAnimator = getTextAnimatorDefinition(tp.animator);
       const namedAnimator = advancedAnimator?.id.startsWith('textfx-') ? advancedAnimator : undefined;
+      const usesTrue3DText = namedAnimator?.family === 'dimensional';
       const animatorDuration = Math.max(0.12, tp.animatorDuration ?? advancedAnimator?.duration ?? 0.65);
       const animatorStrength = Math.max(0, Math.min(2, (tp.animatorIntensity ?? 100) / 100));
       const progress = Math.max(0, Math.min(1, localT / animatorDuration));
@@ -2986,6 +2990,15 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         animTracking *= animatorStrength;
         animShadowBlur *= animatorStrength;
         animExtrusionDepth *= animatorStrength;
+      }
+      if (usesTrue3DText) {
+        // These dimensional presets are rendered as actual Three.js geometry/camera moves below.
+        // Disable the old flat Canvas transform so the rasterised 3D scene is not double-animated.
+        animOffsetX = 0; animOffsetY = 0;
+        animScale = 1; animScaleX = 1; animScaleY = 1; animRotation = 0;
+        animBlur = 0; animTracking = 0; animShadowBlur = 0;
+        animExtrusionDepth = 0; animRevealMode = 0; characterMode = 0;
+        animGradientPreset = 0;
       }
 
       renderCtx.font = `${tp.fontWeight} ${tp.fontSize}px "${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
@@ -3267,6 +3280,27 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         renderCtx.strokeStyle = '#60A5FA'; renderCtx.lineWidth = 2;
         renderCtx.strokeRect(-baseW / 2 - 12, -baseH / 2 - 10, baseW + 24, baseH + 20);
         renderCtx.restore();
+      }
+      if (usesTrue3DText && namedAnimator) {
+        const preview = mediaCache.text3DRenderer.render({
+          clipId: clip.id,
+          text: tp.text,
+          variant: namedAnimator.variant,
+          localTime: localT,
+          duration: animatorDuration,
+          intensity: animatorStrength,
+          width: baseW,
+          height: baseH,
+          fontSize: tp.fontSize,
+          color: tp.color,
+          extrusionDepth: tp.extrusionDepth,
+        });
+        if (preview) {
+          renderCtx.clearRect(-baseW / 2 - 36, -baseH / 2 - 36, baseW + 72, baseH + 72);
+          renderCtx.save();
+          renderCtx.drawImage(preview, -baseW / 2, -baseH / 2, baseW, baseH);
+          renderCtx.restore();
+        }
       }
       if (namedAnimator?.family === 'organic' && (namedAnimator.variant === 3 || namedAnimator.variant === 4)) {
         const fluidMode = namedAnimator.variant === 3 ? 'fire' : 'smoke';
