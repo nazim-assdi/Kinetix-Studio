@@ -100,6 +100,7 @@ struct PluginResult {
   bool described = false;
   unsigned int contextsDescribed = 0;
   unsigned int instancesCreated = 0;
+  bool renderSmokePassed = false;
   std::string status;
 };
 
@@ -1074,6 +1075,44 @@ void DescribeContext(OfxPlugin* plugin, OfxImageEffectStruct& descriptor, const 
   }
 }
 
+bool RunFixtureRenderSmoke(OfxPlugin* plugin, OfxImageEffectStruct* instance) {
+  if (!plugin || !instance) return false;
+  OfxRenderBufferContext render{};
+  render.width = 2;
+  render.height = 2;
+  render.rowBytes = render.width * 4;
+  render.time = 1.0;
+  render.source = {
+    200, 120, 80, 255, 200, 120, 80, 255,
+    200, 120, 80, 255, 200, 120, 80, 255,
+  };
+  render.output.resize(render.source.size(), 0);
+
+  OfxPropertySetStruct args;
+  const int window[] = { 0, 0, render.width, render.height };
+  const double scale[] = { 1.0, 1.0 };
+  SetDouble(PropertyHandle(&args), kOfxPropTime, 0, render.time);
+  SetIntN(PropertyHandle(&args), kOfxImageEffectPropRenderWindow, 4, window);
+  SetDoubleN(PropertyHandle(&args), kOfxImageEffectPropRenderScale, 2, scale);
+  SetString(PropertyHandle(&args), kOfxImageEffectPropFieldToRender, 0, kOfxImageFieldNone);
+
+  gActiveRenderContext = &render;
+  const bool rendered = CallAction(
+    plugin,
+    kOfxImageEffectActionRender,
+    EffectHandle(instance),
+    PropertyHandle(&args)
+  );
+  gActiveRenderContext = nullptr;
+  if (!rendered) return false;
+  if (render.output.size() != render.source.size()) return false;
+  // Fixture renders amount=0.5 so the first red sample must be 100 (from 200).
+  return render.output[0] == 100 &&
+    render.output[1] == 60 &&
+    render.output[2] == 40 &&
+    render.output[3] == 255;
+}
+
 std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
   std::vector<PluginResult> results;
   HMODULE module = LoadLibraryW(path.c_str());
@@ -1166,12 +1205,17 @@ std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
       auto instance = CreateEffectInstance(context.descriptor);
       if (CallAction(plugin, kOfxActionCreateInstance, EffectHandle(instance.get()))) {
         ++result.instancesCreated;
+        if (result.identifier == "com.ntech.kinetix.ofx-host-fixture") {
+          result.renderSmokePassed = RunFixtureRenderSmoke(plugin, instance.get());
+        }
         CallAction(plugin, kOfxActionDestroyInstance, EffectHandle(instance.get()));
       }
     }
-    result.status = result.instancesCreated > 0
-      ? "instance-created-no-render-image-bridge"
-      : (result.contextsDescribed > 0 ? "described-no-instance" : "described-no-supported-context");
+    result.status = result.renderSmokePassed
+      ? "render-smoke-passed"
+      : (result.instancesCreated > 0
+        ? "instance-created-no-program-monitor-frame-bridge"
+        : (result.contextsDescribed > 0 ? "described-no-instance" : "described-no-supported-context"));
     CallAction(plugin, kOfxActionUnload, nullptr);
     results.push_back(std::move(result));
   }
@@ -1222,6 +1266,7 @@ int ScanAndDescribe(const std::wstring& searchPath) {
               << ",\"described\":" << (item.described ? "true" : "false")
               << ",\"contextsDescribed\":" << item.contextsDescribed
               << ",\"instancesCreated\":" << item.instancesCreated
+              << ",\"renderSmokePassed\":" << (item.renderSmokePassed ? "true" : "false")
               << ",\"status\":\"" << JsonEscape(item.status) << "\"}";
   }
   std::cout << "],\"note\":\"OpenFX binaries are discovered and their load/describe/context actions are exercised. clipGetImage intentionally returns image-unavailable until Kinetix timeline frames are adapted to OfxImageEffectSuite image handles.\"}\n";
