@@ -333,7 +333,7 @@ export class Text3DAnimatorRenderer {
     if (!this.ensureRenderer() || !this.font) return null;
     this.renderer!.setSize(this.outputWidth, this.outputHeight, false);
     if (this.bokehComposer) this.bokehComposer.setSize(this.outputWidth, this.outputHeight);
-    const signature = [options.text, options.variant, options.fontSize, options.color, options.extrusionDepth ?? 0].join('|');
+    const signature = [options.text, options.variant, options.fontSize, options.color, options.extrusionDepth ?? 0, this.activeAspect].join('|');
     let state = this.states.get(options.clipId);
     if (!state || state.signature !== signature) {
       if (state) this.disposeState(state);
