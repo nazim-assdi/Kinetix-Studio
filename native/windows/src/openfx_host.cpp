@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <regex>
 #include <map>
 #include <iterator>
 #include <memory>
@@ -901,7 +902,7 @@ OfxStatus ClipLoadTexture(
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexImage2D(
       GL_TEXTURE_2D, 0, GL_RGBA8, render->width, render->height, 0,
-      kGlBgra, GL_UNSIGNED_BYTE, render->source.data()
+      GL_RGBA, GL_UNSIGNED_BYTE, render->source.data()
     );
   }
 
