@@ -46,7 +46,7 @@ import {
   MediaCache,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
-import { WebGpuCanvasPresenter } from '../renderer/webgpuPresenter';
+import { WebGpuCompositor } from '../renderer/webgpuCompositor';
 
 function pointInProjectedQuad(
   x: number,
@@ -167,16 +167,14 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gpuCanvasRef = useRef<HTMLCanvasElement>(null);
-  const gpuPresenterRef = useRef<WebGpuCanvasPresenter | null>(null);
+  const gpuPresenterRef = useRef<WebGpuCompositor | null>(null);
   const [gpuReady, setGpuReady] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     const target = gpuCanvasRef.current;
     if (!target) return;
-    const presenter = new WebGpuCanvasPresenter(() => {
-      if (!cancelled) setGpuReady(false);
-    });
+    const presenter = new WebGpuCompositor();
     gpuPresenterRef.current = presenter;
     void presenter.initialize(target).then((ready) => {
       if (cancelled) {
@@ -186,7 +184,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       if (ready) {
         setGpuReady(true);
         const source = canvasRef.current;
-        if (source) presenter.present(source);
+        if (source) presenter.render(target, [{ source }]);
       }
     });
     return () => {
@@ -221,7 +219,8 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     });
     if (gpuReady) {
       try {
-        if (!gpuPresenterRef.current?.present(canvas)) setGpuReady(false);
+        const target = gpuCanvasRef.current;
+        if (!target || !gpuPresenterRef.current?.render(target, [{ source: canvas }])) setGpuReady(false);
       } catch {
         setGpuReady(false);
       }
