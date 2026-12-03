@@ -107,7 +107,7 @@ struct Params {
     vec3<f32>(0.715 - hueCos * 0.715 - hueSin * 0.715, 0.715 + hueCos * 0.285 + hueSin * 0.140, 0.715 - hueCos * 0.715 + hueSin * 0.715),
     vec3<f32>(0.072 - hueCos * 0.072 + hueSin * 0.928, 0.072 - hueCos * 0.072 - hueSin * 0.283, 0.072 + hueCos * 0.928 + hueSin * 0.072)
   );
-  color.rgb = hueMatrix * color.rgb;
+  color.rgb = transpose(hueMatrix) * color.rgb;
   let matteSample = textureSample(matteTexture, linearSampler, input.uv).r;
   let matteAlpha = select(matteSample, 1.0 - matteSample, params.mask.w > 0.5);
   let keyDistance = distance(color.rgb, params.key.rgb);
