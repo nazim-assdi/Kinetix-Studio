@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -692,13 +693,15 @@ void DescribeContext(OfxPlugin* plugin, OfxImageEffectStruct& descriptor, const 
   }
 }
 
-PluginResult InspectPlugin(const std::filesystem::path& path) {
-  PluginResult result;
-  result.path = path.u8string().empty() ? path.string() : std::string(path.u8string().begin(), path.u8string().end());
+std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
+  std::vector<PluginResult> results;
   HMODULE module = LoadLibraryW(path.c_str());
   if (!module) {
+    PluginResult result;
+    result.path = path.string();
     result.status = "load-library-failed";
-    return result;
+    results.push_back(std::move(result));
+    return results;
   }
 
   using GetNumberOfPlugins = int(__cdecl*)();
@@ -706,23 +709,26 @@ PluginResult InspectPlugin(const std::filesystem::path& path) {
   const auto getCount = reinterpret_cast<GetNumberOfPlugins>(GetProcAddress(module, "OfxGetNumberOfPlugins"));
   const auto getPlugin = reinterpret_cast<GetPlugin>(GetProcAddress(module, "OfxGetPlugin"));
   if (!getCount || !getPlugin) {
-    result.status = "missing-OfxGetNumberOfPlugins-or-OfxGetPlugin";
     FreeLibrary(module);
-    return result;
+    return results;
   }
 
   const int count = std::clamp(getCount(), 0, 256);
-  if (count == 0) {
-    result.status = "no-plugins";
-    FreeLibrary(module);
-    return result;
-  }
-
-  int inspected = 0;
   for (int index = 0; index < count; ++index) {
     OfxPlugin* plugin = getPlugin(index);
-    if (!plugin || !plugin->setHost || !plugin->mainEntry) continue;
-    if (!plugin->pluginApi || std::strcmp(plugin->pluginApi, kOfxImageEffectPluginApi) != 0) continue;
+    if (!plugin || !plugin->setHost || !plugin->mainEntry ||
+        !plugin->pluginApi ||
+        std::strcmp(plugin->pluginApi, kOfxImageEffectPluginApi) != 0 ||
+        plugin->apiVersion != kOfxImageEffectPluginApiVersion) {
+      continue;
+    }
+
+    PluginResult result;
+    result.path = path.string();
+    result.identifier = plugin->pluginIdentifier ? plugin->pluginIdentifier : "unknown";
+    result.major = plugin->pluginVersionMajor;
+    result.minor = plugin->pluginVersionMinor;
+    result.api = plugin->pluginApi;
 
     HostCallContext context;
     context.descriptor.properties = std::make_unique<OfxPropertySetStruct>();
@@ -730,10 +736,6 @@ PluginResult InspectPlugin(const std::filesystem::path& path) {
     context.descriptor.parameters = std::make_unique<OfxParamSetStruct>();
     context.descriptor.parameters->properties = std::make_unique<OfxPropertySetStruct>();
     SetString(PropertyHandle(context.descriptor.parameters->properties.get()), kOfxPropType, 0, kOfxTypeParameter);
-    result.identifier = plugin->pluginIdentifier ? plugin->pluginIdentifier : "unknown";
-    result.major = plugin->pluginVersionMajor;
-    result.minor = plugin->pluginVersionMinor;
-    result.api = plugin->pluginApi;
 
     if (!gHostProperties) {
       gHostProperties = std::make_unique<OfxPropertySetStruct>();
@@ -747,6 +749,7 @@ PluginResult InspectPlugin(const std::filesystem::path& path) {
 
     if (!CallAction(plugin, kOfxActionLoad, nullptr)) {
       result.status = "load-action-failed";
+      results.push_back(std::move(result));
       continue;
     }
     result.loaded = true;
@@ -758,46 +761,67 @@ PluginResult InspectPlugin(const std::filesystem::path& path) {
     if (!CallAction(plugin, kOfxActionDescribe, EffectHandle(&context.descriptor))) {
       result.status = "describe-action-failed";
       CallAction(plugin, kOfxActionUnload, nullptr);
+      results.push_back(std::move(result));
       continue;
     }
     result.described = true;
+
     const auto contexts = ReadStringArray(descriptorProps, kOfxImageEffectPropSupportedContexts);
-    if (SupportsContext(contexts, kOfxImageEffectContextFilter)) {
-      DescribeContext(plugin, context.descriptor, kOfxImageEffectContextFilter, result);
+    const struct ContextEntry { const char* name; } supported[] = {
+      { kOfxImageEffectContextFilter },
+      { kOfxImageEffectContextGeneral },
+      { kOfxImageEffectContextGenerator },
+      { kOfxImageEffectContextTransition },
+      { kOfxImageEffectContextPaint },
+      { kOfxImageEffectContextRetimer },
+    };
+    for (const auto& entry : supported) {
+      if (SupportsContext(contexts, entry.name)) {
+        DescribeContext(plugin, context.descriptor, entry.name, result);
+      }
     }
-    if (SupportsContext(contexts, kOfxImageEffectContextGeneral)) {
-      DescribeContext(plugin, context.descriptor, kOfxImageEffectContextGeneral, result);
-    }
-    if (SupportsContext(contexts, kOfxImageEffectContextGenerator)) {
-      DescribeContext(plugin, context.descriptor, kOfxImageEffectContextGenerator, result);
-    }
-    if (result.status.empty()) {
-      result.status = result.contextsDescribed > 0 ? "described-no-render-image-bridge" : "described-no-supported-context";
-    }
+
+    result.status = result.contextsDescribed > 0
+      ? "described-no-render-image-bridge"
+      : "described-no-supported-context";
     CallAction(plugin, kOfxActionUnload, nullptr);
-    ++inspected;
+    results.push_back(std::move(result));
   }
 
-  if (inspected == 0 && result.status.empty()) result.status = "no-compatible-image-effect-plugins";
   FreeLibrary(module);
-  return result;
+  return results;
 }
-
 } // namespace
 
 int ScanAndDescribe(const std::wstring& searchPath) {
-  const auto binaries = FindPluginBinaries(searchPath);
-  std::vector<PluginResult> results;
-  results.reserve(binaries.size());
-  for (const auto& path : binaries) {
-    auto result = InspectPlugin(path);
-    if (result.status != "missing-OfxGetNumberOfPlugins-or-OfxGetPlugin" &&
-        result.status != "no-plugins") {
-      results.push_back(std::move(result));
+  std::vector<std::filesystem::path> binaries;
+  std::wstring::size_type startIndex = 0;
+  while (startIndex <= searchPath.size()) {
+    const auto separator = searchPath.find(L';', startIndex);
+    const auto token = searchPath.substr(
+      startIndex,
+      separator == std::wstring::npos ? std::wstring::npos : separator - startIndex
+    );
+    if (!token.empty()) {
+      auto found = FindPluginBinaries(token);
+      binaries.insert(binaries.end(), found.begin(), found.end());
     }
+    if (separator == std::wstring::npos) break;
+    startIndex = separator + 1;
+  }
+  std::sort(binaries.begin(), binaries.end());
+  binaries.erase(std::unique(binaries.begin(), binaries.end()), binaries.end());
+
+  std::vector<PluginResult> results;
+  for (const auto& path : binaries) {
+    auto discovered = InspectPlugin(path);
+    results.insert(results.end(),
+      std::make_move_iterator(discovered.begin()),
+      std::make_move_iterator(discovered.end()));
   }
 
   std::cout << "{\"ok\":true,\"pluginBinariesScanned\":" << binaries.size()
+            << ",\"pluginsDescribed\":" << std::count_if(results.begin(), results.end(), [](const PluginResult& item) { return item.described; })
             << ",\"renderingEnabled\":false,\"plugins\":[";
   for (size_t index = 0; index < results.size(); ++index) {
     if (index) std::cout << ",";
