@@ -21,6 +21,23 @@ export interface WorldTransform3D extends Vector3 {
   orientation?: Quaternion;
 }
 
+/** Samples a normalized grayscale gobo mask using nearest-pixel lookup. */
+export function sampleGoboImageMask(
+  pixels: readonly number[],
+  imageWidth: number,
+  imageHeight: number,
+  u: number,
+  v: number
+): number {
+  if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || u > 1 || v < 0 || v > 1) return 0;
+  const width = Math.max(1, Math.floor(imageWidth));
+  const height = Math.max(1, Math.floor(imageHeight));
+  if (pixels.length < width * height) return 0;
+  const x = Math.min(width - 1, Math.max(0, Math.round(u * (width - 1))));
+  const y = Math.min(height - 1, Math.max(0, Math.round(v * (height - 1))));
+  return clamp((pixels[y * width + x] ?? 0) / 255, 0, 1);
+}
+
 /** Builds a normalized polygon-aperture blur kernel. */
 export function createPolygonalApertureKernel(
   radius: number,

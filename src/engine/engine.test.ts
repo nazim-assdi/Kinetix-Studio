@@ -52,6 +52,7 @@ import {
   quaternionFromEuler,
   rotateVector3,
   createPolygonalApertureKernel,
+  sampleGoboImageMask,
 } from './math3d';
 import { applyMotionPresetToClip } from '../data/motionPresets';
 import { findStaleAudioClipIds } from '../audio/audioEngine';
@@ -1592,6 +1593,13 @@ test('image-based spotlight gobo mask modulates the 2.5D light contribution', ()
     lightProps: { ...spotlight.lightProps!, goboImagePixels: [255] },
   };
   const lit = computeLightShading(world, [unblockedSpot], [subject, unblockedSpot], 1);
-  assert.ok(lit.brightnessFactor > blocked.brightnessFactor);
+  // The grayscale cookie is applied per output pixel in the canvas renderer,
+  // so the center-point diffuse estimate must not dim an entire layer.
+  assert.equal(lit.brightnessFactor, blocked.brightnessFactor);
+  assert.equal(sampleGoboImageMask([0, 128, 255, 64], 2, 2, 0, 0), 0);
+  assert.equal(sampleGoboImageMask([0, 128, 255, 64], 2, 2, 1, 0), 128 / 255);
+  assert.equal(sampleGoboImageMask([0, 128, 255, 64], 2, 2, 0, 1), 255 / 255);
+  assert.equal(sampleGoboImageMask([0, 128, 255, 64], 2, 2, 1, 1), 64 / 255);
+  assert.equal(sampleGoboImageMask([255], 1, 1, -0.01, 0.5), 0);
 });
 

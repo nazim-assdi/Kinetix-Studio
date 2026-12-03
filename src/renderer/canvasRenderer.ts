@@ -23,6 +23,7 @@ import {
   resolveWorldTransform,
   rotateVector3,
   createPolygonalApertureKernel,
+  sampleGoboImageMask,
 } from '../engine/math3d';
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime, sampleMotionPath } from '../engine/keyframes';
 import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
@@ -186,9 +187,7 @@ function applyImageGoboProjection(
         if (u < 0 || u > 1 || v < 0 || v > 1) continue;
         const imageWidth = sample.props.goboImageWidth!;
         const imageHeight = sample.props.goboImageHeight!;
-        const px = Math.min(imageWidth - 1, Math.max(0, Math.round(u * (imageWidth - 1))));
-        const py = Math.min(imageHeight - 1, Math.max(0, Math.round(v * (imageHeight - 1))));
-        const mask = (sample.props.goboImagePixels![py * imageWidth + px] ?? 255) / 255;
+        const mask = sampleGoboImageMask(sample.props.goboImagePixels!, imageWidth, imageHeight, u, v);
         const falloff = sample.mode === 'none'
           ? 1
           : sample.mode === 'smooth'
