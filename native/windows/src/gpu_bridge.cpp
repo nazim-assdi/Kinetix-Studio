@@ -40,40 +40,18 @@ struct KinetixGpuSurface {
   HANDLE glObject = nullptr;
 };
 
-KINETIX_GPU_API KinetixGpuSurface* KinetixGpuCreateSharedSurface(
+static KinetixGpuSurface* CreateSharedSurfaceOnDevice(
+    ID3D11Device* nativeDevice,
     uint32_t width,
     uint32_t height,
     uint64_t* sharedNtHandle
 ) {
   if (sharedNtHandle) *sharedNtHandle = 0;
-  if (width == 0 || height == 0 || width > 16384 || height > 16384) return nullptr;
+  if (!nativeDevice || width == 0 || height == 0 || width > 16384 || height > 16384) return nullptr;
 
   auto* surface = new (std::nothrow) KinetixGpuSurface();
   if (!surface) return nullptr;
-
-  D3D_FEATURE_LEVEL selected{};
-  const D3D_FEATURE_LEVEL levels[] = {
-    D3D_FEATURE_LEVEL_12_1,
-    D3D_FEATURE_LEVEL_12_0,
-    D3D_FEATURE_LEVEL_11_1,
-    D3D_FEATURE_LEVEL_11_0
-  };
-  HRESULT hr = D3D11CreateDevice(
-    nullptr,
-    D3D_DRIVER_TYPE_HARDWARE,
-    nullptr,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-    levels,
-    ARRAYSIZE(levels),
-    D3D11_SDK_VERSION,
-    &surface->device,
-    &selected,
-    nullptr
-  );
-  if (FAILED(hr)) {
-    delete surface;
-    return nullptr;
-  }
+  surface->device = nativeDevice;
 
   D3D11_TEXTURE2D_DESC desc{};
   desc.Width = width;
@@ -87,7 +65,7 @@ KINETIX_GPU_API KinetixGpuSurface* KinetixGpuCreateSharedSurface(
   desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
                    D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
 
-  hr = surface->device->CreateTexture2D(&desc, nullptr, &surface->texture);
+  HRESULT hr = surface->device->CreateTexture2D(&desc, nullptr, &surface->texture);
   if (FAILED(hr)) {
     delete surface;
     return nullptr;
@@ -118,6 +96,57 @@ KINETIX_GPU_API KinetixGpuSurface* KinetixGpuCreateSharedSurface(
   return surface;
 }
 
+KINETIX_GPU_API KinetixGpuSurface* KinetixGpuCreateSharedSurfaceOnD3D11Device(
+    void* nativeD3D11Device,
+    uint32_t width,
+    uint32_t height,
+    uint64_t* sharedNtHandle
+) {
+  return CreateSharedSurfaceOnDevice(
+    static_cast<ID3D11Device*>(nativeD3D11Device),
+    width,
+    height,
+    sharedNtHandle
+  );
+}
+
+KINETIX_GPU_API void* KinetixGpuGetD3D11Device(const KinetixGpuSurface* surface) {
+  return surface ? surface->device.Get() : nullptr;
+}
+
+KINETIX_GPU_API void* KinetixGpuGetD3D11Texture2D(const KinetixGpuSurface* surface) {
+  return surface ? surface->texture.Get() : nullptr;
+}
+
+KINETIX_GPU_API KinetixGpuSurface* KinetixGpuCreateSharedSurface(
+    uint32_t width,
+    uint32_t height,
+    uint64_t* sharedNtHandle
+) {
+  if (sharedNtHandle) *sharedNtHandle = 0;
+  ComPtr<ID3D11Device> device;
+  D3D_FEATURE_LEVEL selected{};
+  const D3D_FEATURE_LEVEL levels[] = {
+    D3D_FEATURE_LEVEL_12_1,
+    D3D_FEATURE_LEVEL_12_0,
+    D3D_FEATURE_LEVEL_11_1,
+    D3D_FEATURE_LEVEL_11_0
+  };
+  HRESULT hr = D3D11CreateDevice(
+    nullptr,
+    D3D_DRIVER_TYPE_HARDWARE,
+    nullptr,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    levels,
+    ARRAYSIZE(levels),
+    D3D11_SDK_VERSION,
+    &device,
+    &selected,
+    nullptr
+  );
+  if (FAILED(hr)) return nullptr;
+  return CreateSharedSurfaceOnDevice(device.Get(), width, height, sharedNtHandle);
+}
 KINETIX_GPU_API uint64_t KinetixGpuGetSharedHandle(const KinetixGpuSurface* surface) {
   if (!surface || !surface->sharedHandle) return 0;
   return static_cast<uint64_t>(reinterpret_cast<uintptr_t>(surface->sharedHandle));
