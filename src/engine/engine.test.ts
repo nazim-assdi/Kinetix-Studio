@@ -1851,7 +1851,7 @@ test('3D fire volume runs an advected temperature and fuel field with projected 
   assert.ok(solver.getTotalDensity() > 0.1, 'combustion creates a visible smoke/density field');
   assert.ok(solver.getMaxTemperature() > 0.05, 'fire emission adds heat to the volume');
   assert.ok(solver.v.some((value) => value > 0), 'thermal buoyancy accelerates the plume upward');
-  const texture = new Float32Array(solver.density.length * 4);
+  const texture = new Uint8Array(solver.density.length * 4);
   solver.writeTextureData(texture);
   assert.ok(Array.from(texture).every(Number.isFinite), 'RGBA 3D texture payload stays finite');
 });
