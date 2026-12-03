@@ -1,0 +1,384 @@
+import * as THREE from 'three';
+import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
+import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+
+export interface Text3DRenderOptions {
+  clipId: string;
+  text: string;
+  variant: number;
+  localTime: number;
+  duration: number;
+  intensity: number;
+  width: number;
+  height: number;
+  fontSize: number;
+  color: string;
+  extrusionDepth?: number;
+}
+export type Text3DMode = 'extruded' | 'cube' | 'cylinder' | 'sphere-orbit' | 'camera-flythrough' | 'flip' | 'helix' | 'shatter' | 'orbit' | 'tunnel' | 'ribbon';
+
+export function resolveText3DMode(variant: number): Text3DMode {
+  switch (variant) {
+    case 3: return 'cube';
+    case 4: return 'cylinder';
+    case 5: return 'sphere-orbit';
+    case 6: return 'flip';
+    case 7: return 'camera-flythrough';
+    case 15: return 'shatter';
+    case 17: return 'helix';
+    case 18: return 'tunnel';
+    case 21: return 'orbit';
+    case 22: return 'ribbon';
+    default: return 'extruded';
+  }
+}
+interface GlyphState {
+  mesh: THREE.Mesh<TextGeometry, THREE.MeshPhysicalMaterial>;
+  index: number;
+  basePosition: THREE.Vector3;
+  baseRotation: THREE.Euler;
+  velocity: THREE.Vector3;
+  spin: THREE.Vector3;
+}
+interface SceneState {
+  signature: string;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  root: THREE.Group;
+  animatedGroup: THREE.Group;
+  glyphs: GlyphState[];
+  mainMesh: THREE.Mesh<TextGeometry, THREE.MeshPhysicalMaterial> | null;
+  orbitGroup: THREE.Group | null;
+  cylinder: THREE.Mesh | null;
+  cubeEdges: THREE.LineSegments | null;
+  lastUsed: number;
+}
+const easeOutCubic = (value: number) => 1 - (1 - THREE.MathUtils.clamp(value, 0, 1)) ** 3;
+
+function createMaterial(variant: number, color: string): THREE.MeshPhysicalMaterial {
+  if (variant === 12) return new THREE.MeshPhysicalMaterial({ color: 0xB8C5D4, metalness: 1, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06 });
+  if (variant === 13) return new THREE.MeshPhysicalMaterial({ color: 0xE0A52D, metalness: 0.92, roughness: 0.24, clearcoat: 0.9 });
+  if (variant === 14) return new THREE.MeshPhysicalMaterial({ color: 0xB9E9FF, metalness: 0.12, roughness: 0.08, transmission: 0.72, thickness: 0.7, transparent: true, opacity: 0.8, clearcoat: 1 });
+  if (variant === 11) return new THREE.MeshPhysicalMaterial({ color: 0x1BCBFF, emissive: 0x00A8FF, emissiveIntensity: 2.2, metalness: 0.5, roughness: 0.22 });
+  if (variant === 25) return new THREE.MeshPhysicalMaterial({ color: 0xA8F5FF, emissive: 0x2A79FF, emissiveIntensity: 1.4, metalness: 0.82, roughness: 0.18, iridescence: 1, iridescenceIOR: 1.8 });
+  if (variant === 23) return new THREE.MeshPhysicalMaterial({ color: 0x85817A, metalness: 0.05, roughness: 0.94 });
+  if (variant === 24) return new THREE.MeshPhysicalMaterial({ color: 0xA36A34, metalness: 0.08, roughness: 0.68 });
+  return new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(color),
+    metalness: variant === 2 ? 0.82 : variant === 1 ? 0.34 : 0.18,
+    roughness: variant === 2 ? 0.2 : 0.38,
+    clearcoat: variant === 2 || variant === 10 ? 0.9 : 0.35,
+    clearcoatRoughness: 0.2,
+  });
+}
+function textGeometry(text: string, font: Font, depth = 0.18): TextGeometry {
+  const geometry = new TextGeometry(text || ' ', {
+    font, size: 1, depth: Math.max(0.04, depth), curveSegments: 8,
+    bevelEnabled: true, bevelThickness: 0.035, bevelSize: 0.022, bevelSegments: 3,
+  });
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  if (box) geometry.translate(
+    -(box.max.x + box.min.x) * 0.5,
+    -(box.max.y + box.min.y) * 0.5,
+    -(box.max.z + box.min.z) * 0.5,
+  );
+  geometry.computeVertexNormals();
+  return geometry;
+}
+function makeGlyphs(root: THREE.Group, text: string, font: Font, material: THREE.MeshPhysicalMaterial, mode: Text3DMode): GlyphState[] {
+  const chars = [...text.replace(/\n/g, ' ')];
+  const pieces = chars.map((char) => {
+    const geometry = textGeometry(char, font, 0.08);
+    return { geometry, width: Math.max(0.16, geometry.boundingBox ? geometry.boundingBox.max.x - geometry.boundingBox.min.x : 0.4) };
+  });
+  const total = pieces.reduce((sum, item) => sum + item.width + 0.075, 0);
+  let cursor = -total * 0.5;
+  const glyphs: GlyphState[] = [];
+  pieces.forEach((piece, index) => {
+    const mesh = new THREE.Mesh(piece.geometry, material.clone());
+    let position = new THREE.Vector3(cursor + piece.width * 0.5, 0, 0);
+    let rotation = new THREE.Euler();
+    if (mode === 'cylinder') {
+      const angle = index / Math.max(1, chars.length) * Math.PI * 2;
+      position = new THREE.Vector3(Math.sin(angle) * 1.34, 0, Math.cos(angle) * 1.34);
+      rotation = new THREE.Euler(0, angle, 0);
+    } else if (mode === 'sphere-orbit' || mode === 'orbit') {
+      const angle = index / Math.max(1, chars.length - 1) * Math.PI * 2 - Math.PI;
+      position = new THREE.Vector3(Math.cos(angle) * 1.72, Math.sin(angle * 2) * 0.18, Math.sin(angle) * 1.72);
+      rotation = new THREE.Euler(0, -angle, 0);
+    } else if (mode === 'helix') {
+      const angle = index * 0.64;
+      position = new THREE.Vector3(Math.cos(angle) * 0.82, (index - (chars.length - 1) * 0.5) * 0.16, Math.sin(angle) * 0.82);
+      rotation = new THREE.Euler(0, -angle, 0);
+    } else if (mode === 'ribbon') {
+      const t = index / Math.max(1, chars.length - 1);
+      position = new THREE.Vector3(cursor + piece.width * 0.5, Math.sin(t * Math.PI * 2) * 0.22, Math.cos(t * Math.PI * 2) * 0.32);
+      rotation = new THREE.Euler(0, -Math.sin(t * Math.PI * 2) * 0.52, Math.sin(t * Math.PI * 2) * 0.08);
+    }
+    mesh.position.copy(position);
+    mesh.rotation.copy(rotation);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    root.add(mesh);
+    glyphs.push({
+      mesh, index, basePosition: position.clone(), baseRotation: rotation.clone(),
+      velocity: new THREE.Vector3(Math.sin(index * 91.7) * 1.8, Math.cos(index * 13.3) * 1.5 + 0.5, Math.cos(index * 31.9) * 1.7),
+      spin: new THREE.Vector3(Math.sin(index * 3.1), Math.cos(index * 1.9), Math.sin(index * 6.7)).multiplyScalar(1.8),
+    });
+    cursor += piece.width + 0.075;
+  });
+  return glyphs;
+}
+
+export class Text3DAnimatorRenderer {
+  private font: Font | null = null;
+  private fontPromise: Promise<Font | null> | null = null;
+  private renderer: THREE.WebGLRenderer | null = null;
+  private readonly states = new Map<string, SceneState>();
+  private useClock = 0;
+  private readonly outputWidth = 768;
+  private readonly outputHeight = 384;
+
+  private loadFont(): void {
+    if (this.fontPromise) return;
+    this.fontPromise = new Promise((resolve) => {
+      try {
+        const url = new URL('fonts/helvetiker_regular.typeface.json', document.baseURI).toString();
+        new FontLoader().load(url, (font) => { this.font = font; resolve(font); }, undefined, () => resolve(null));
+      } catch { resolve(null); }
+    });
+  }
+  private ensureRenderer(): boolean {
+    if (this.renderer) return true;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = this.outputWidth;
+      canvas.height = this.outputHeight;
+      this.renderer = new THREE.WebGLRenderer({
+        canvas, alpha: true, antialias: true, premultipliedAlpha: true,
+        preserveDrawingBuffer: true, powerPreference: 'high-performance',
+      });
+      this.renderer.setSize(this.outputWidth, this.outputHeight, false);
+      this.renderer.setPixelRatio(1);
+      this.renderer.setClearColor(0x000000, 0);
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.15;
+      this.renderer.shadowMap.enabled = true;
+      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      return true;
+    } catch { return false; }
+  }
+
+  private buildState(options: Text3DRenderOptions, font: Font): SceneState {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, this.outputWidth / this.outputHeight, 0.05, 100);
+    camera.position.set(0, 0, 7.6);
+    camera.lookAt(0, 0, 0);
+    scene.add(new THREE.HemisphereLight(0xDCEBFF, 0x1A2638, 1.8));
+    const key = new THREE.DirectionalLight(0xFFFFFF, 3.2);
+    key.position.set(-3.5, 5, 6);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    scene.add(key);
+    const rim = new THREE.PointLight(0x4BBEFF, 80, 16, 2);
+    rim.position.set(4, 1.2, -2.2);
+    scene.add(rim);
+    const warm = new THREE.PointLight(0xFFB45A, 55, 14, 2);
+    warm.position.set(-3, -1.5, 2.5);
+    scene.add(warm);
+
+    const root = new THREE.Group();
+    const animatedGroup = new THREE.Group();
+    scene.add(root);
+    root.add(animatedGroup);
+    const material = createMaterial(options.variant, options.color);
+    const mode = resolveText3DMode(options.variant);
+    let mainMesh: THREE.Mesh<TextGeometry, THREE.MeshPhysicalMaterial> | null = null;
+    let orbitGroup: THREE.Group | null = null;
+    let cylinder: THREE.Mesh | null = null;
+    let cubeEdges: THREE.LineSegments | null = null;
+    let glyphs: GlyphState[] = [];
+
+    if (mode === 'cube') {
+      const cube = new THREE.Mesh(
+        new THREE.BoxGeometry(2.65, 2, 2),
+        new THREE.MeshPhysicalMaterial({ color: 0x15283B, metalness: 0.42, roughness: 0.36, transparent: true, opacity: 0.12, side: THREE.DoubleSide }),
+      );
+      animatedGroup.add(cube);
+      cubeEdges = new THREE.LineSegments(new THREE.EdgesGeometry(cube.geometry), new THREE.LineBasicMaterial({ color: 0x65D6FF, transparent: true, opacity: 0.82 }));
+      animatedGroup.add(cubeEdges);
+      const positions = [
+        new THREE.Vector3(0, 0, 1.015), new THREE.Vector3(0, 0, -1.015),
+        new THREE.Vector3(1.34, 0, 0), new THREE.Vector3(-1.34, 0, 0),
+        new THREE.Vector3(0, 1.015, 0), new THREE.Vector3(0, -1.015, 0),
+      ];
+      const rotations = [
+        new THREE.Euler(0, 0, 0), new THREE.Euler(0, Math.PI, 0),
+        new THREE.Euler(0, Math.PI / 2, 0), new THREE.Euler(0, -Math.PI / 2, 0),
+        new THREE.Euler(-Math.PI / 2, 0, 0), new THREE.Euler(Math.PI / 2, 0, 0),
+      ];
+      positions.forEach((position, index) => {
+        const geometry = textGeometry(options.text, font, 0.075);
+        const bounds = geometry.boundingBox!;
+        const fit = Math.min(1.9 / Math.max(0.1, bounds.max.x - bounds.min.x), 1.1 / Math.max(0.1, bounds.max.y - bounds.min.y));
+        const face = new THREE.Mesh(geometry, material.clone());
+        face.scale.setScalar(fit);
+        face.position.copy(position);
+        face.rotation.copy(rotations[index]);
+        animatedGroup.add(face);
+      });
+    } else if (mode === 'cylinder') {
+      cylinder = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.26, 1.26, 1.6, 72),
+        new THREE.MeshPhysicalMaterial({ color: 0x102536, metalness: 0.74, roughness: 0.22, transparent: true, opacity: 0.2, wireframe: true }),
+      );
+      animatedGroup.add(cylinder);
+      glyphs = makeGlyphs(animatedGroup, options.text, font, material, mode);
+    } else if (mode === 'sphere-orbit' || mode === 'orbit') {
+      const sphere = new THREE.Mesh(
+        new THREE.SphereGeometry(0.76, 48, 32),
+        new THREE.MeshPhysicalMaterial({ color: 0x12293D, metalness: 0.82, roughness: 0.18, clearcoat: 1, emissive: 0x062B4B, emissiveIntensity: 0.55 }),
+      );
+      sphere.castShadow = true;
+      sphere.receiveShadow = true;
+      animatedGroup.add(sphere);
+      orbitGroup = new THREE.Group();
+      animatedGroup.add(orbitGroup);
+      if (mode === 'sphere-orbit') {
+        animatedGroup.add(new THREE.Mesh(
+          new THREE.TorusGeometry(1.55, 0.016, 8, 128),
+          new THREE.MeshBasicMaterial({ color: 0x63D8FF, transparent: true, opacity: 0.62 }),
+        ));
+        const geometry = textGeometry(options.text, font, 0.12);
+        mainMesh = new THREE.Mesh(geometry, material.clone());
+        mainMesh.position.set(1.52, 0, 0);
+        mainMesh.rotation.y = Math.PI / 2;
+        orbitGroup.add(mainMesh);
+      } else glyphs = makeGlyphs(orbitGroup, options.text, font, material, mode);
+    } else if (mode === 'helix' || mode === 'ribbon' || mode === 'shatter') {
+      glyphs = makeGlyphs(animatedGroup, options.text, font, material, mode);
+    } else {
+      const depth = mode === 'flip' ? 0.24 : mode === 'camera-flythrough' ? 0.42 : 0.2;
+      const geometry = textGeometry(options.text, font, depth);
+      mainMesh = new THREE.Mesh(geometry, material);
+      mainMesh.castShadow = true;
+      mainMesh.receiveShadow = true;
+      animatedGroup.add(mainMesh);
+      if (options.variant === 9) {
+        const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 9), new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.36 }));
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = -1.35;
+        floor.receiveShadow = true;
+        animatedGroup.add(floor);
+      }
+    }
+
+    const bounds = new THREE.Box3().setFromObject(animatedGroup);
+    const size = bounds.getSize(new THREE.Vector3());
+    const fit = Math.min(4.8 / Math.max(1.8, size.x), 2.15 / Math.max(0.8, size.y), 1.3);
+    root.scale.setScalar(fit);
+    if (mainMesh && mode !== 'sphere-orbit') {
+      const width = mainMesh.geometry.boundingBox ? mainMesh.geometry.boundingBox.max.x - mainMesh.geometry.boundingBox.min.x : 1;
+      if (width > 0) mainMesh.scale.setScalar(Math.min(4.8 / width, 1.3));
+    }
+    return { signature: '', scene, camera, root, animatedGroup, glyphs, mainMesh, orbitGroup, cylinder, cubeEdges, lastUsed: ++this.useClock };
+  }
+
+  private disposeState(state: SceneState): void {
+    state.scene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const material = mesh.material;
+      if (Array.isArray(material)) material.forEach((item) => item.dispose());
+      else material?.dispose();
+    });
+  }
+
+  render(options: Text3DRenderOptions): HTMLCanvasElement | null {
+    this.loadFont();
+    if (!this.ensureRenderer() || !this.font) return null;
+    const signature = [options.text, options.variant, options.fontSize, options.color, options.extrusionDepth ?? 0].join('|');
+    let state = this.states.get(options.clipId);
+    if (!state || state.signature !== signature) {
+      if (state) this.disposeState(state);
+      state = this.buildState(options, this.font);
+      state.signature = signature;
+      this.states.set(options.clipId, state);
+    }
+    state.lastUsed = ++this.useClock;
+    while (this.states.size > 48) {
+      const oldest = [...this.states.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+      if (!oldest) break;
+      this.disposeState(oldest[1]);
+      this.states.delete(oldest[0]);
+    }
+
+    const localTime = Math.max(0, Number.isFinite(options.localTime) ? options.localTime : 0);
+    const progress = easeOutCubic(localTime / Math.max(0.15, options.duration));
+    const intensity = THREE.MathUtils.clamp(options.intensity, 0, 2);
+    const mode = resolveText3DMode(options.variant);
+    const group = state.animatedGroup;
+    group.position.set(0, 0, 0);
+    group.rotation.set(0, 0, 0);
+    group.scale.set(1, 1, 1);
+    state.camera.position.set(0, 0, 7.6);
+    state.camera.fov = 34;
+    state.camera.lookAt(0, 0, 0);
+
+    if (state.orbitGroup) state.orbitGroup.rotation.y = localTime * 0.9;
+    if (state.cylinder) state.cylinder.rotation.y = localTime * 0.7;
+    if (state.cubeEdges) state.cubeEdges.rotation.set(localTime * 0.33, localTime * 0.72, localTime * 0.18);
+
+    if (mode === 'cube') group.rotation.set(localTime * 0.33, localTime * 0.72, localTime * 0.18);
+    else if (mode === 'cylinder') group.rotation.y = localTime * 0.8;
+    else if (mode === 'flip' && state.mainMesh) state.mainMesh.rotation.y = (1 - progress) * Math.PI + Math.sin(localTime * 2.1) * (1 - progress) * 0.08;
+    else if (mode === 'camera-flythrough') {
+      const t = THREE.MathUtils.clamp(localTime / Math.max(0.4, options.duration), 0, 1);
+      state.camera.position.set(Math.sin(t * Math.PI * 2) * 0.22, Math.sin(t * Math.PI) * 0.14, 7.8 - t * 11.2);
+      state.camera.lookAt(0, 0, 0);
+      state.camera.fov = 34 - Math.sin(t * Math.PI) * 7;
+    } else if (mode === 'tunnel') {
+      state.camera.position.z = 7.6 - progress * 3.4;
+      state.camera.lookAt(0, 0, 0);
+    } else if (mode === 'sphere-orbit') {
+      if (state.orbitGroup) state.orbitGroup.rotation.y = localTime * 1.25;
+      if (state.mainMesh) state.mainMesh.rotation.z = Math.sin(localTime * 1.8) * 0.16;
+    } else if (mode === 'orbit') {
+      if (state.orbitGroup) state.orbitGroup.rotation.set(0.24 + Math.sin(localTime * 0.7) * 0.16, localTime * 0.9, 0.18);
+    } else if (mode === 'helix') group.rotation.y = localTime * 0.8;
+    else if (mode === 'ribbon') {
+      group.rotation.y = Math.sin(localTime * 0.8) * 0.28;
+      for (const glyph of state.glyphs) {
+        glyph.mesh.rotation.y = glyph.baseRotation.y + Math.sin(localTime * 2.4 + glyph.index * 0.42) * 0.26 * intensity;
+        glyph.mesh.position.z = glyph.basePosition.z + Math.sin(localTime * 2 + glyph.index * 0.55) * 0.12;
+      }
+    } else if (mode === 'shatter') {
+      const amount = THREE.MathUtils.clamp((localTime / Math.max(0.15, options.duration) - 0.18) * 1.45, 0, 1);
+      const travel = amount * amount;
+      for (const glyph of state.glyphs) {
+        glyph.mesh.position.copy(glyph.basePosition).addScaledVector(glyph.velocity, travel * 1.8 * intensity);
+        glyph.mesh.rotation.set(
+          glyph.baseRotation.x + glyph.spin.x * travel,
+          glyph.baseRotation.y + glyph.spin.y * travel,
+          glyph.baseRotation.z + glyph.spin.z * travel,
+        );
+      }
+    }
+
+    state.camera.aspect = this.outputWidth / this.outputHeight;
+    state.camera.updateProjectionMatrix();
+    this.renderer!.render(state.scene, state.camera);
+    return this.renderer!.domElement;
+  }
+
+  dispose(): void {
+    for (const state of this.states.values()) this.disposeState(state);
+    this.states.clear();
+    this.renderer?.dispose();
+    this.renderer = null;
+    this.font = null;
+    this.fontPromise = null;
+  }
+}
