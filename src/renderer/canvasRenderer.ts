@@ -29,7 +29,7 @@ import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/trans
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import { applyHslSecondaryToPixels, applyLumetriRgbCurvesToPixels, applyLumetriSharpenToPixels } from '../engine/lumetri';
-import type { GpuFrameLayer } from './gpuRenderTypes';
+import type { GpuFrameLayer, GpuLayerGrade } from './gpuRenderTypes';
 import { Mp4VideoDemuxer, type DecodedVideoFrameSource } from './mp4Demuxer';
 
 export interface MediaCache {
@@ -732,6 +732,40 @@ function buildFilterString(
     }
   }
   return filters.length > 0 ? filters.join(' ') : 'none';
+}
+
+function buildGpuLayerGrade(effects: EffectItem[], lightBrightness = 1): GpuLayerGrade {
+  let exposureMultiplier = Math.max(0.01, lightBrightness);
+  let contrast = 1;
+  let saturation = 1;
+  let hueDegrees = 0;
+  let blurRadius = 0;
+
+  for (const effect of effects) {
+    if (!effect.enabled) continue;
+    if (effect.type === 'color') {
+      exposureMultiplier *= Math.max(0.01, (effect.params.exposure ?? 100) / 100);
+      contrast *= Math.max(0, (effect.params.contrast ?? 100) / 100);
+      saturation *= Math.max(0, (effect.params.saturation ?? 100) / 100);
+      hueDegrees += effect.params.hue ?? 0;
+    } else if (effect.type === 'hue_sat') {
+      exposureMultiplier *= Math.max(0.01, (effect.params.lightness ?? 100) / 100);
+      saturation *= Math.max(0, (effect.params.saturation ?? 100) / 100);
+      hueDegrees += effect.params.hue ?? 0;
+    } else if (effect.type === 'blur') {
+      blurRadius += Math.max(0, effect.params.radius ?? 0);
+    } else if (effect.type === 'motionblur') {
+      blurRadius += Math.max(0, effect.params.amount ?? 0) * 0.22;
+    }
+  }
+
+  return {
+    exposure: Math.max(-8, Math.min(8, Math.log2(exposureMultiplier))),
+    contrast: Math.max(0, Math.min(8, contrast)),
+    saturation: Math.max(0, Math.min(8, saturation)),
+    hueRotation: (hueDegrees * Math.PI) / 180,
+    blurRadius: Math.max(0, Math.min(48, blurRadius)),
+  };
 }
 
 function traceLayerMaskPath(ctx: CanvasRenderingContext2D, mask: LayerMask, layerW: number, layerH: number) {
@@ -1893,9 +1927,15 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       : Math.max(0, Math.min(1, world.opacity / 100));
     renderCtx.filter = 'none';
     renderCtx.shadowBlur = 0;
+    const gpuClipPass = Boolean(gpuLayers && gpuLayerOnly);
+    const cpuFilterEffects = gpuClipPass
+      ? evaluatedEffects.filter((effect) =>
+          !effect.enabled || !['blur', 'motionblur', 'color', 'hue_sat'].includes(effect.type)
+        )
+      : evaluatedEffects;
     let baseFilter = buildFilterString(
-      evaluatedEffects,
-      shading.brightnessFactor,
+      cpuFilterEffects,
+      gpuClipPass ? 1 : shading.brightnessFactor,
       clip.colorGrade
     );
     // Depth-of-field is evaluated from camera-space depth, not screen-space distance.
@@ -2495,6 +2535,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         matte: gpuMatteCanvas,
         opacity: clip.is3D ? Math.max(0, Math.min(1, world.opacity / 100)) : 1,
         blendMode: clip.blendMode,
+        grade: gpuClipPass ? buildGpuLayerGrade(evaluatedEffects, shading.brightnessFactor) : undefined,
         vertices,
       });
     }
