@@ -5,8 +5,10 @@ export interface EncodedVideoChunkLike {
   data: ArrayBuffer | ArrayBufferView;
 }
 
-interface VideoFrameLike {
+export interface DecodedDecodedVideoFrameLike {
   timestamp: number;
+  displayWidth?: number;
+  displayHeight?: number;
   close(): void;
 }
 
@@ -21,7 +23,7 @@ interface DecoderInstance {
 }
 
 interface DecoderConstructor {
-  new (init: { output: (frame: VideoFrameLike) => void; error: (error: Error) => void }): DecoderInstance;
+  new (init: { output: (frame: DecodedVideoFrameLike) => void; error: (error: Error) => void }): DecoderInstance;
   isConfigSupported(config: Record<string, unknown>): Promise<{ supported: boolean; config?: Record<string, unknown> }>;
 }
 
@@ -39,7 +41,7 @@ export interface HardwareVideoDecoderConfig {
 }
 
 export interface HardwareVideoDecoderOptions {
-  onFrame: (frame: VideoFrameLike) => void;
+  onFrame: (frame: DecodedVideoFrameLike) => void;
   onError?: (error: Error) => void;
 }
 
@@ -142,6 +144,18 @@ export class HardwareVideoDecoderSession {
     this.minimumTimestamp = targetTimestampUs;
     this.configure();
     this.inFlightFrames = 0;
+  }
+
+  /** Decode a keyframe-aligned chunk window without overfilling Chromium's decoder queue. */
+  async decodeAll(chunks: EncodedVideoChunkLike[]): Promise<void> {
+    for (const chunk of chunks) {
+      while (!this.closed && this.inFlightFrames >= 10) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+      if (this.closed) throw new Error('Video decoder session was closed during decode.');
+      this.decode(chunk);
+    }
+    await this.flush();
   }
 
   async flush(): Promise<void> {
