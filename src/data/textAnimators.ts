@@ -1,66 +1,143 @@
 import { TextAnimatorPreset } from '../types/editor';
-
-export type TextAnimatorFamily =
-  | 'fade-rise'
-  | 'fade-drop'
-  | 'scale-pop'
-  | 'rotate-reveal'
-  | 'tracking-reveal'
-  | 'soft-blur'
-  | 'wave-in'
-  | 'bounce-in'
-  | 'typewriter'
-  | 'glitch';
-
-export interface TextAnimatorDefinition {
-  id: TextAnimatorPreset;
-  name: string;
-  category: string;
-  family: TextAnimatorFamily;
-  variant: number;
-  intensity: number;
-  duration: number;
-}
-
-const FAMILIES: {
-  family: TextAnimatorFamily;
-  name: string;
-  category: string;
-}[] = [
-  { family: 'fade-rise', name: 'Fade Rise', category: 'Clean & Cinematic' },
-  { family: 'fade-drop', name: 'Fade Drop', category: 'Clean & Cinematic' },
-  { family: 'scale-pop', name: 'Scale Pop', category: 'Impact & Titles' },
-  { family: 'rotate-reveal', name: 'Rotate Reveal', category: 'Impact & Titles' },
-  { family: 'tracking-reveal', name: 'Tracking Reveal', category: 'Typography' },
-  { family: 'soft-blur', name: 'Soft Blur', category: 'Typography' },
-  { family: 'wave-in', name: 'Wave In', category: 'Dynamic Motion' },
-  { family: 'bounce-in', name: 'Bounce In', category: 'Dynamic Motion' },
-  { family: 'typewriter', name: 'Typewriter', category: 'Character Reveals' },
-  { family: 'glitch', name: 'Glitch Decode', category: 'Character Reveals' },
+export type TextAnimatorFamily = 'fade-rise' | 'fade-drop' | 'scale-pop' | 'rotate-reveal' | 'tracking-reveal' | 'soft-blur' | 'wave-in' | 'bounce-in' | 'typewriter' | 'glitch' | 'entrance' | 'character' | 'glitch-digital' | 'dimensional' | 'glow-light' | 'organic' | 'retro' | 'social';
+export interface TextAnimatorDefinition { id: TextAnimatorPreset; name: string; category: string; family: TextAnimatorFamily; variant: number; intensity: number; duration: number; }
+const LEGACY_FAMILIES: { family: TextAnimatorFamily; name: string; category: string }[] = [
+  { family: 'fade-rise', name: 'Fade Rise', category: 'Clean & Cinematic' }, { family: 'fade-drop', name: 'Fade Drop', category: 'Clean & Cinematic' },
+  { family: 'scale-pop', name: 'Scale Pop', category: 'Impact & Titles' }, { family: 'rotate-reveal', name: 'Rotate Reveal', category: 'Impact & Titles' },
+  { family: 'tracking-reveal', name: 'Tracking Reveal', category: 'Typography' }, { family: 'soft-blur', name: 'Soft Blur', category: 'Typography' },
+  { family: 'wave-in', name: 'Wave In', category: 'Dynamic Motion' }, { family: 'bounce-in', name: 'Bounce In', category: 'Dynamic Motion' },
+  { family: 'typewriter', name: 'Typewriter', category: 'Character Reveals' }, { family: 'glitch', name: 'Glitch Decode', category: 'Character Reveals' },
 ];
-
-export const TEXT_ANIMATORS: TextAnimatorDefinition[] = FAMILIES.flatMap(
-  (family, familyIndex) =>
-    Array.from({ length: 10 }, (_, index) => {
-      const variant = index + 1;
-      const number = familyIndex * 10 + variant;
-      return {
-        id: `animator-${number}` as TextAnimatorPreset,
-        name: `${family.name} ${String(variant).padStart(2, '0')}`,
-        category: family.category,
-        family: family.family,
-        variant,
-        intensity: 0.55 + variant * 0.075,
-        duration: 0.3 + variant * 0.055,
-      };
-    })
-);
-
-const ANIMATOR_BY_ID = new Map(TEXT_ANIMATORS.map((item) => [item.id, item]));
-
-export function getTextAnimatorDefinition(
-  id: TextAnimatorPreset | undefined
-): TextAnimatorDefinition | undefined {
-  if (!id?.startsWith('animator-')) return undefined;
-  return ANIMATOR_BY_ID.get(id);
-}
+export const LEGACY_TEXT_ANIMATORS: TextAnimatorDefinition[] = LEGACY_FAMILIES.flatMap((family, familyIndex) => Array.from({ length: 10 }, (_, index) => {
+  const variant = index + 1; const number = familyIndex * 10 + variant;
+  return { id: `animator-${number}` as TextAnimatorPreset, name: `${family.name} ${String(variant).padStart(2, '0')}`, category: family.category, family: family.family, variant, intensity: 0.55 + variant * 0.075, duration: 0.3 + variant * 0.055 };
+}));
+const TEXT_EFFECT_GROUPS: { category: string; family: TextAnimatorFamily; names: string[] }[] = [
+  { category: "Entrance & Exit", family: 'entrance', names: [
+    "Fade In / Fade Out", "Slide In from Left",
+    "Slide In from Right", "Slide Up from Bottom",
+    "Drop Down from Top", "Pop Up (Scale 0% to 100%)",
+    "Bounce In", "Elastic Snap",
+    "Smooth Zoom In", "Zoom Out Reveal",
+    "Blur Fade In (Gaussian Reveal)", "Directional Wipe Reveal",
+    "Center Split Reveal", "Mask Box Unfold",
+    "Curtain Reveal", "Flip In Horizontal",
+    "Flip In Vertical", "Spin & Scale In",
+    "Roll In (Wheel Motion)", "Fly In with Motion Blur",
+    "Drop & Bounce (Gravity)", "Spring Pop",
+    "Squeeze & Stretch Reveal", "Ink Bleed Reveal",
+    "Smoke / Dust Dissolve Out",
+  ] },
+  { category: "Typewriter & Characters", family: 'character', names: [
+    "Classic Typewriter", "Blinking Cursor Typewriter",
+    "Terminal Code Hacker Type", "Random Character Decoder (Matrix Scramble)",
+    "Word-by-Word Pop", "Line-by-Line Cascade",
+    "Character Wave (Sine Wave)", "Character Bounce",
+    "Letter Drop (Raining Letters)", "Letter Spin 360°",
+    "Tracking Expand (Letter Spacing Out)", "Tracking Compress (Letter Spacing In)",
+    "Domino Fall Characters", "Shuffle & Lock Text",
+    "Zig-Zag Letter Entry", "Staggered Fade Characters",
+    "Elastic Letter Stretch", "Flipboard / Airport Departure Board",
+    "Type & Delete (Backspacing Loop)", "Multi-Color Character Flash",
+    "Hand-Written Stroke Reveal (Write-On)", "Brush Calligraphy Reveal",
+    "Chalkboard Dust Write", "Marker Highlight Swipe",
+    "Kinetic Typography Rhythm Sync",
+  ] },
+  { category: "Glitch & Digital", family: 'glitch-digital', names: [
+    "RGB Chromatic Aberration Split", "VHS Tape Tracking Glitch",
+    "Cyberpunk Neon Flicker", "Digital Pixelation Dissolve",
+    "Horizontal Slice Shift", "Static TV Noise Text",
+    "Matrix Digital Rain Text", "Hologram Scanline Projection",
+    "Data Corruption Stutter", "CRT Monitor Curve & Glow",
+    "Signal Loss Flash", "Binary Code Morph",
+    "Glitch Wave Distortion", "Anaglyph 3D Red/Cyan Shift",
+    "Datamosh Smear Text", "Electric Arc / Lightning Text",
+    "Broken Neon Tube Buzz", "HUD Sci-Fi Target Lock Text",
+    "Futuristic Blueprint Wireframe Text", "Laser Engraving Burn",
+    "X-Ray Invert Flash", "Pixel Sort Melt",
+    "Interlaced Video Lines", "Micro Jitter / Vibration",
+    "Cyber Glitch Zoom Slam",
+  ] },
+  { category: "3D & Perspective", family: 'dimensional', names: [
+    "3D Extruded Block Text", "3D Bevel & Emboss Metallic",
+    "3D Cube Rotate Text", "3D Cylinder Wrap (CC Cylinder)",
+    "3D Sphere Orbit Text", "3D Flip Card Text",
+    "3D Camera Fly-Through Text", "3D Depth of Field Focus Pull",
+    "3D Floor Shadow Cast", "3D Isometric Text",
+    "3D Neon Signboard", "3D Chrome / Liquid Metal",
+    "3D Gold Luxury Foil", "3D Glass / Frosted Acrylic",
+    "3D Shatter & Explode", "3D Folded Paper Origami",
+    "3D Spiral Helix Text", "3D Tunnel Zoom",
+    "3D Perspective Tilt Hover", "3D Floating Parallax Letters",
+    "3D Spin & Orbit Around Object", "3D Ribbon Twist Text",
+    "3D Stone / Concrete Chisel", "3D Wood Carved Text",
+    "3D Holographic Foil",
+  ] },
+  { category: "Glow, Light & Neon", family: 'glow-light', names: [
+    "Saber Energy Outline", "Soft Outer Glow",
+    "Inner Neon Tube Glow", "Dual-Tone Cyberpunk Glow (Pink & Cyan)",
+    "Volumetric Light Rays (God Rays)", "Lens Flare Sweep Across Text",
+    "Light Sweep / Shine Glint", "Firefly Sparkle Text",
+    "Plasma Energy Aura", "Solar Eclipse Rim Light",
+    "Strobe Party Flash", "Warm Sunset Backlight",
+    "Spotlight Reveal", "Glowing Dust Particles",
+    "Laser Beam Cut-Out", "Bioluminescent Pulse",
+    "Radioactive Green Glow", "Starburst Twinkle Highlights",
+    "Light Leak Overexposure Text", "Neon Sign Buzz & Hum",
+    "Optical Flare Streak", "Prism Rainbow Dispersion",
+    "Aurora Borealis Shimmer", "Disco Ball Reflection Text",
+    "Sunset Horizon Gradient Glow",
+  ] },
+  { category: "Distort, Liquid & Organic", family: 'organic', names: [
+    "Liquid Water Ripple Text", "Melting Slime / Drip Effect",
+    "Fire & Flame Combustion Text", "Smoke & Fog Morph",
+    "Turbulent Displace Wiggle", "Flag Wave Wind Motion",
+    "Underwater Refraction Text", "Ice Freeze & Frost Crystallize",
+    "Sand & Dust Blow Away", "Paint Splash Reveal",
+    "Watercolor Bleed Spread", "Rubber Stretch & Squash",
+    "Vortex / Swirl Spin", "Magnifying Glass Bulge",
+    "Heat Haze Shimmer", "Broken Glass Fracture",
+    "Paper Burn Ash Dissolve", "Cloud / Cotton Fluffy Text",
+    "Lava Magma Crack Glow", "Ink Drop in Water",
+    "Jelly Wobble Physics", "Origami Crumple & Unfold",
+    "Chalk Dust Dispersion", "Grass / Moss Overgrown Text",
+    "Electric Plasma Wave",
+  ] },
+  { category: "Retro, Vintage & Film", family: 'retro', names: [
+    "80s Synthwave Chrome & Grid", "Old Silent Movie Title Card",
+    "Super 8mm Film Burn & Grain", "Vintage Newspaper Print Cutout",
+    "Retro Comic Book Halftone Pop", "Groovy 70s Wavy Bold Text",
+    "Grunge Distressed Stamp", "Retro Arcade 8-Bit Pixel Text",
+    "Polaroid Frame Caption", "Vintage Typewriter Ribbon Ink",
+    "Old Western Wanted Poster Text", "Sepia Fade & Film Scratches",
+    "Cassette Tape Label Text", "Neon Diner Sign (1950s)",
+    "Graffiti Spray Paint Stencil", "Embossed Gold Book Cover",
+    "Chalkboard Menu Lettering", "VHS Camcorder Date/Time Stamp",
+    "Stop-Motion Paper Cutout", "Halftone Dot Matrix",
+    "Vintage Postage Stamp", "Retro Psychedelic Swirl",
+    "Cinema End Credits Roll", "Classic Movie Trailer Epic Gold",
+    "Torn Paper Edge Reveal",
+  ] },
+  { category: "Social & Modern UI", family: 'social', names: [
+    "Hormozi Style Bold Pop Captions", "Karaoke Word-Highlight Subtitle",
+    "Instagram Reels Bounce Caption", "TikTok Karaoke Box Background",
+    "YouTube Subscribe & Bell Callout", "Minimalist Corporate Lower Third",
+    "Breaking News Ticker Scroll", "Podcast Audio Waveform Sync Text",
+    "Glassmorphism Frosted Box Text", "Neumorphism Soft Shadow Text",
+    "Chat Bubble Pop-Up (iMessage/WhatsApp)", "Google Search Bar Typing Effect",
+    "Notification Banner Slide Down", "Animated Number Counter (0 to 100%)",
+    "Price Tag Drop & Slash Discount", "Location Pin Drop Label",
+    "Social Media Handle Badge (@username)", "Dual-Language Subtitle Box (Bangla + English)",
+    "Highlighter Pen Underline & Circle", "Gradient Mesh Animated Fill",
+    "Kinetic Lyric Video Beat Bounce", "Minimalist Quote Card Reveal",
+    "Chapter Title Progress Bar", "Call-to-Action (CTA) Pulse Button Text",
+    "Clean Stinger Logo + Tagline Reveal",
+  ] },
+];
+/** 200 named Kinetix text effects; existing animator-* projects remain supported. */
+export const TEXT_ANIMATORS: TextAnimatorDefinition[] = TEXT_EFFECT_GROUPS.flatMap((group, groupIndex) => group.names.map((name, index) => {
+  const variant = index + 1; const number = groupIndex * 25 + variant;
+  return { id: `textfx-${String(number).padStart(3, '0')}` as TextAnimatorPreset, name, category: group.category, family: group.family, variant, intensity: 1, duration: groupIndex === 1 ? 0.72 : 0.65 };
+}));
+const ANIMATOR_BY_ID = new Map([...TEXT_ANIMATORS, ...LEGACY_TEXT_ANIMATORS].map((item) => [item.id, item]));
+export function getTextAnimatorDefinition(id: TextAnimatorPreset | undefined): TextAnimatorDefinition | undefined { return id ? ANIMATOR_BY_ID.get(id) : undefined; }
