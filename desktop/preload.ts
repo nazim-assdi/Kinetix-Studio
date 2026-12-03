@@ -53,6 +53,8 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     }>;
     note?: string;
   }> => ipcRenderer.invoke('kinetix:scan-openfx-plugins', searchPath),
+  destroyOpenFxInstance: (clipId: string, effectId: string): Promise<{ destroyed: boolean }> =>
+    ipcRenderer.invoke('kinetix:destroy-openfx-instance', { clipId, effectId }),
   renderOpenFxFrame: (args: {
     clipId: string;
     effectId: string;
