@@ -95,6 +95,32 @@ jobs:
             $destroyed = Send-OfxRequest $service @{ method = "destroy-instance"; sessionKey = "ci:ofx-persistent" }
             if (-not $destroyed.destroyed) { throw "OpenFX persistent instance destruction failed." }
             Write-Output "OpenFX persistent CreateInstance/reuse/DestroyInstance lifecycle passed."
+
+            # Repeated create/reuse/destroy cycles exercise instance-owned allocations
+            # while keeping the plug-in bundle resident in the helper process.
+            $service.Refresh()
+            $baselinePrivateBytes = $service.PrivateMemorySize64
+            for ($index = 0; $index -lt 64; $index++) {
+              $sessionKey = "ci:ofx-stress-$index"
+              $cycleRequest = @{
+                method = "create-instance"
+                sessionKey = $sessionKey
+                pluginPath = $plugin
+                identifier = "com.ntech.kinetix.ofx-host-fixture"
+              }
+              $created = Send-OfxRequest $service $cycleRequest
+              if (-not $created.created -or $created.reused) { throw "OpenFX stress cycle $index did not create a fresh instance." }
+              $reused = Send-OfxRequest $service $cycleRequest
+              if (-not $reused.created -or -not $reused.reused) { throw "OpenFX stress cycle $index did not reuse its instance." }
+              $released = Send-OfxRequest $service @{ method = "destroy-instance"; sessionKey = $sessionKey }
+              if (-not $released.destroyed) { throw "OpenFX stress cycle $index did not destroy its instance." }
+            }
+            $service.Refresh()
+            $privateGrowth = $service.PrivateMemorySize64 - $baselinePrivateBytes
+            if ($privateGrowth -gt 16MB) {
+              throw "OpenFX instance churn grew native helper private memory by $([math]::Round($privateGrowth / 1MB, 2)) MB (limit 16 MB)."
+            }
+            Write-Output "OpenFX 64-cycle instance lifecycle stress passed; private memory growth: $([math]::Round($privateGrowth / 1MB, 2)) MB."
             $service.StandardInput.WriteLine('{"method":"shutdown"}')
             $service.StandardInput.Flush()
             if (-not $service.WaitForExit(15000)) { throw "OpenFX service did not shut down cleanly." }
