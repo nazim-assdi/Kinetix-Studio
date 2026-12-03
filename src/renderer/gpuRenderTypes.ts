@@ -1,3 +1,5 @@
+import type { CubeLut } from '../types/editor';
+
 export interface GpuLayerGrade {
   exposure?: number;
   contrast?: number;
@@ -29,6 +31,8 @@ export interface GpuLayerGrade {
   halationIntensity?: number;
   halationSpread?: number;
   timeSeconds?: number;
+  /** Imported .cube data, sampled by a native 3D LUT texture in WGSL. */
+  lutData?: CubeLut;
 }
 
 export interface GpuFrameLayer {
