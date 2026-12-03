@@ -39,7 +39,7 @@ import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
 import { EFFECT_LIBRARY, EFFECT_CATEGORY_ORDER } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
-import { TEXT_ANIMATORS } from '../data/textAnimators';
+import { LEGACY_TEXT_ANIMATORS, TEXT_ANIMATORS } from '../data/textAnimators';
 import { ColorPalettePicker } from './ColorPalettePicker';
 
 type LayerKeyframeDeleteTarget =
@@ -1590,6 +1590,11 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       ))}
                     </optgroup>
                   ))}
+                  <optgroup label="Legacy · Existing Projects">
+                    {LEGACY_TEXT_ANIMATORS.map((animator) => (
+                      <option key={animator.id} value={animator.id}>{animator.name}</option>
+                    ))}
+                  </optgroup>
                 </select>
               </div>
               {selectedClip.textProps.animator && selectedClip.textProps.animator !== 'none' && (
