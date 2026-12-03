@@ -65,7 +65,7 @@ export function parseSvgPathData(d: string, offsetX = 0, offsetY = 0): PathPoint
         subpathStart = { x, y };
         command = relative ? 'l' : 'L';
       } else if (upper === 'T') {
-        const control = lastQuadraticControl
+        const control: { x: number; y: number } = lastQuadraticControl
           ? { x: originX * 2 - lastQuadraticControl.x, y: originY * 2 - lastQuadraticControl.y }
           : { x: originX, y: originY };
         const c1 = { x: originX + (control.x - originX) * 2 / 3, y: originY + (control.y - originY) * 2 / 3 };

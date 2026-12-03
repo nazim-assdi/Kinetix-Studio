@@ -483,18 +483,22 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const pointerY = geometry.y - composition.height / 2;
       const hitRadius = 13 * Math.max(geometry.scaleX, geometry.scaleY);
       let nearest: { pointIndex: number; handle: 'in' | 'out'; distance: number } | null = null;
-      motionPoints.forEach((point, pointIndex) => {
+      for (let pointIndex = 0; pointIndex < motionPoints.length; pointIndex++) {
+        const point = motionPoints[pointIndex];
         for (const handle of ['in', 'out'] as const) {
           const hx = handle === 'in' ? point.handleInX : point.handleOutX;
           const hy = handle === 'in' ? point.handleInY : point.handleOutY;
           if (hx === undefined || hy === undefined) continue;
           const distance = Math.hypot(pointerX - hx, pointerY - hy);
-          if (distance <= hitRadius && (!nearest || distance < nearest.distance)) nearest = { pointIndex, handle, distance };
+          if (distance <= hitRadius && (!nearest || distance < nearest.distance)) {
+            nearest = { pointIndex, handle, distance };
+          }
         }
-      });
-      if (motionClip && nearest) {
+      }
+      if (motionClip && nearest !== null) {
+        const hitHandle = nearest;
         onBeginMotionPathEdit?.(motionClip.id);
-        dragRef.current = { mode: 'motion-handle', clipId: motionClip.id, pointIndex: nearest.pointIndex, handle: nearest.handle, mirror: !e.altKey };
+        dragRef.current = { mode: 'motion-handle', clipId: motionClip.id, pointIndex: hitHandle.pointIndex, handle: hitHandle.handle, mirror: !e.altKey };
         canvas.setPointerCapture(e.pointerId);
         e.stopPropagation();
         return;
