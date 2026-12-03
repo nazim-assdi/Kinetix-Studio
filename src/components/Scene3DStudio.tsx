@@ -2568,11 +2568,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                   ['drag', 'Particle Air Resistance', 0, 5, 0.05],
                   ['restitution', 'Ground Bounce / Restitution', 0, 0.95, 0.01],
                 ] as const).map(([field, label, min, max, step]) => (
-                  <label key={field} className="block text-[9px] text-[#A3B4C9]">{label} · {selectedVolumeSettings[field].toFixed(2)}
+                  <label key={field} className="block text-[9px] text-[#A3B4C9]">{label} · {field === 'particleCount' ? selectedVolumeSettings[field].toFixed(0) : selectedVolumeSettings[field].toFixed(2)}
                     <input type="range" min={min} max={max} step={step} value={selectedVolumeSettings[field]} onChange={(event) => updateVolumeEmitterSetting(field, Number(event.target.value))} className="mt-1 w-full accent-[#D99A56]" />
                   </label>
                 ))}
-                <p className="text-[9px] leading-4 text-[#8E9AAF]">3D stable-fluid simulation: semi-Lagrangian density/heat advection, pressure projection, combustion, buoyancy and vorticity confinement. The density and temperature grids are rendered as a ray-marched 3D volume. Press Play to simulate.</p>
+                <p className="text-[9px] leading-4 text-[#8E9AAF]">3D stable-fluid simulation: semi-Lagrangian density/heat advection, pressure projection, combustion, buoyancy and vorticity confinement. A ray-marched volume renders the 3D field; secondary embers, ash and explosion debris use ballistic velocity, drag, gravity/buoyancy and bounce. Press Play to simulate.</p>
               </div>}
 
               {selectedSimulation && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
