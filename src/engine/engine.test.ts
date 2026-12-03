@@ -1249,11 +1249,15 @@ test('volume keyframes evaluate independently from transform properties', () => 
   assert.equal(frozen.keyframes.volume, undefined);
 });
 
-test('text animator catalogue has 100 distinct usable animation presets', () => {
-  assert.equal(TEXT_ANIMATORS.length, 100);
-  assert.equal(new Set(TEXT_ANIMATORS.map((item) => item.id)).size, 100);
+test('text animator catalogue has 200 named presets and preserves legacy IDs', () => {
+  assert.equal(TEXT_ANIMATORS.length, 200);
+  assert.equal(new Set(TEXT_ANIMATORS.map((item) => item.id)).size, 200);
+  assert.equal(new Set(TEXT_ANIMATORS.map((item) => item.name)).size, 200);
   assert.ok(TEXT_ANIMATORS.every((item) => item.duration > 0 && item.intensity > 0));
+  assert.equal(TEXT_ANIMATORS[0].name, 'Fade In / Fade Out');
+  assert.equal(TEXT_ANIMATORS[199].name, 'Clean Stinger Logo + Tagline Reveal');
   assert.equal(getTextAnimatorDefinition('animator-100')?.variant, 10);
+  assert.equal(getTextAnimatorDefinition('textfx-200')?.variant, 25);
   assert.equal(getTextAnimatorDefinition('none'), undefined);
 });
 
