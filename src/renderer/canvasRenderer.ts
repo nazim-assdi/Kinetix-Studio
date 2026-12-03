@@ -31,6 +31,8 @@ import { applyCubeLutToCanvas } from '../engine/lut';
 import { applyHslSecondaryToPixels, applyLumetriRgbCurvesToPixels, applyLumetriSharpenToPixels } from '../engine/lumetri';
 import type { GpuFrameLayer, GpuLayerGrade } from './gpuRenderTypes';
 import { buildGpuShapeOutline, sampleGpuPath, tessellateGpuStroke, triangulateGpuPolygon, type GpuVectorPoint } from './gpuVectorGeometry';
+import { buildGpuTextGeometry } from './gpuTextGeometry';
+import type { Font } from 'opentype.js';
 import { Mp4VideoDemuxer, Mp4VideoPlaybackSession, type DecodedVideoFrameSource } from './mp4Demuxer';
 
 export interface MediaCache {
@@ -44,6 +46,7 @@ export interface MediaCache {
   videoPlaybackSessions: Map<string, Mp4VideoPlaybackSession>;
   videoPlaybackSessionPromises: Map<string, Promise<Mp4VideoPlaybackSession>>;
   videoPlaybackFailures: Set<string>;
+  fonts: Map<string, Font>;
   scratch: Map<string, HTMLCanvasElement>;
 }
 
@@ -58,6 +61,7 @@ export function createMediaCache(): MediaCache {
     videoPlaybackSessions: new Map(),
     videoPlaybackSessionPromises: new Map(),
     videoPlaybackFailures: new Set(),
+    fonts: new Map(),
     scratch: new Map(),
   };
 }
@@ -283,6 +287,7 @@ function buildGpuVectorVertices(
   anchorX: number,
   anchorY: number,
   cameraState: CameraViewState,
+  localDepth = 0,
 ): Float32Array {
   if (points.length < 3) return new Float32Array();
   const matrix = renderCtx.getTransform();
@@ -295,7 +300,7 @@ function buildGpuVectorVertices(
     if (clip.is3D) {
       const projected = projectLayerPointThroughCamera(
         world, activeCamera, clips, playheadTime, width, height,
-        point.x - anchorX, point.y - anchorY, 0, cameraState,
+        point.x - anchorX, point.y - anchorY, localDepth, cameraState,
       );
       if (!projected.visible) return new Float32Array();
       screenX = projected.x;
@@ -2145,6 +2150,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     let gpuVectorFillVertices: Float32Array | undefined;
     let gpuVectorStrokeVertices: Float32Array | undefined;
     let gpuVectorSideVertices: Float32Array | undefined;
+    let gpuVectorBackgroundVertices: Float32Array | undefined;
+    let gpuVectorBackgroundColor: string | undefined;
     let gpuVectorSideColor: string | undefined;
     let gpuVectorFillColor: string | undefined;
     let gpuVectorStrokeColor: string | undefined;
