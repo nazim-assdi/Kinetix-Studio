@@ -21,6 +21,7 @@ import {
   BlendMode,
   EffectType,
   LayerMask,
+  NativeOfxParameterDescriptor,
   TextAnimatorPreset,
   TimelineClip,
   TrackMatteMode,
@@ -49,11 +50,12 @@ interface OpenFxPluginScanResult {
     instancesCreated: number;
     renderSmokePassed: boolean;
     status: string;
+    parameters: NativeOfxParameterDescriptor[];
   }>;
   note?: string;
 }
 
-const OpenFxPluginPanel: React.FC<{ selectedClipId: string | null; onAddToClip: (clipId: string, plugin: { path: string; identifier: string; version: string }) => void }> = ({ selectedClipId, onAddToClip }) => {
+const OpenFxPluginPanel: React.FC<{ selectedClipId: string | null; onAddToClip: (clipId: string, plugin: { path: string; identifier: string; version: string; parameters: NativeOfxParameterDescriptor[] }) => void }> = ({ selectedClipId, onAddToClip }) => {
   const [searchPath, setSearchPath] = React.useState('');
   const [result, setResult] = React.useState<OpenFxPluginScanResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -211,7 +213,7 @@ interface EffectControlsPanelProps {
     }
   ) => void;
   onAddEffect: (clipId: string, type: EffectType) => void;
-  onAddNativeOfxEffect: (clipId: string, plugin: { path: string; identifier: string; version: string }) => void;
+  onAddNativeOfxEffect: (clipId: string, plugin: { path: string; identifier: string; version: string; parameters: NativeOfxParameterDescriptor[] }) => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onUpdateEffectParam: (
     clipId: string,
@@ -1920,14 +1922,42 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     </div>
 
                     {fx.type === 'native-ofx' ? (
-                      <div className="rounded border border-[#303847] bg-[#10141B] px-2.5 py-2 space-y-1">
+                      <div className="rounded border border-[#303847] bg-[#10141B] px-2.5 py-2 space-y-2">
                         <div className="text-[10px] font-semibold text-[#C7D2E0]">Native OpenFX Filter</div>
                         <div className="text-[9px] text-[#8791A1] break-all">{fx.nativeOfxIdentifier ?? fx.name}</div>
+                        {(fx.nativeOfxParameters ?? []).map((parameter) => {
+                          const value = Number(fx.params[parameter.name] ?? parameter.defaultValue);
+                          const min = parameter.displayMinimum;
+                          const max = parameter.displayMaximum;
+                          return (
+                            <label key={parameter.name} className="block space-y-1">
+                              <span className="flex justify-between gap-2 text-[10px] text-[#AEB9C8]">
+                                <span className="truncate">{parameter.label}</span>
+                                <span className="font-mono-tabular">{parameter.type === 'boolean' ? (value >= 0.5 ? 'On' : 'Off') : parameter.type === 'choice' ? (parameter.options[Math.round(value)] ?? String(value)) : Number(value.toFixed(3))}</span>
+                              </span>
+                              {parameter.type === 'boolean' ? (
+                                <input type="checkbox" checked={value >= 0.5}
+                                  onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, parameter.name, event.target.checked ? 1 : 0)} />
+                              ) : parameter.type === 'choice' && parameter.options.length > 0 ? (
+                                <select value={Math.round(value)}
+                                  onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, parameter.name, Number(event.target.value))}
+                                  className="w-full rounded border border-[#303847] bg-[#0F131A] px-2 py-1 text-[10px] text-[#D8DEE9]">
+                                  {parameter.options.map((option, index) => <option key={index} value={index}>{option}</option>)}
+                                </select>
+                              ) : (
+                                <input type="range" min={min} max={max} step={parameter.increment}
+                                  value={Math.min(max, Math.max(min, value))}
+                                  onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, parameter.name, Number(event.target.value))}
+                                  className="w-full studio-slider" />
+                              )}
+                            </label>
+                          );
+                        })}
+                        {(fx.nativeOfxParameters?.length ?? 0) === 0 && (
+                          <div className="text-[9px] text-[#8791A1]">This filter exposes no supported scalar controls. Vendor custom panels and vector/string parameters are not mapped.</div>
+                        )}
                         <div className="text-[9px] text-[#8791A1]">
-                          Persistent per-clip instance · current frame rendered by native helper
-                        </div>
-                        <div className="text-[9px] text-[#8791A1]">
-                          Numeric scalar parameters are passed from this effect instance. Vendor-specific custom UI and animated parameter curves are not exposed yet.
+                          The native instance persists for this clip/effect. OpenGL-capable filters use the shared GPU output when supported; CPU-only filters use the upload fallback.
                         </div>
                       </div>
                     ) : (
