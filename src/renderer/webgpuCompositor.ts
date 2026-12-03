@@ -13,6 +13,7 @@ interface GpuCompositorDevice {
     submit(commands: unknown[]): void;
   };
   createTexture(options: Record<string, unknown>): GpuTextureLike;
+  importExternalTexture(options: { source: VideoFrame }): unknown;
   createSampler(options: Record<string, unknown>): unknown;
   createShaderModule(options: { code: string }): unknown;
   createRenderPipeline(options: Record<string, unknown>): { getBindGroupLayout(index: number): unknown };
@@ -38,6 +39,7 @@ interface LayerResources {
   source: GpuTextureLike;
   sourceWidth: number;
   sourceHeight: number;
+  externalVideo: boolean;
   matte: GpuTextureLike | null;
   matteWidth: number;
   matteHeight: number;
@@ -81,6 +83,7 @@ struct Params {
   rgbCurveInfo: vec4<f32>,
   hslInfo: vec4<f32>,
   hslAdjust: vec4<f32>,
+  sourceInfo: vec4<f32>,
 };
 @group(0) @binding(0) var sourceTexture: texture_2d<f32>;
 @group(0) @binding(1) var matteTexture: texture_2d<f32>;
@@ -296,6 +299,13 @@ fn hash21(p: vec2<f32>) -> f32 {
 }
 `;
 
+// WebCodecs VideoFrames can be sampled as texture_external without first
+// copying their pixels into an intermediate texture_2d resource.
+const EXTERNAL_VIDEO_COMPOSITOR_SHADER = COMPOSITOR_SHADER
+  .replace('var sourceTexture: texture_2d<f32>;', 'var sourceTexture: texture_external;')
+  .replaceAll('textureSample(sourceTexture, linearSampler, ', 'textureSampleBaseClampToEdge(sourceTexture, ')
+  .replaceAll('textureDimensions(sourceTexture)', 'params.sourceInfo.xy');
+
 function getSourceSize(source: CanvasImageSource): { width: number; height: number } {
   const value = source as unknown as {
     width?: number; height?: number; videoWidth?: number; videoHeight?: number;
@@ -335,6 +345,7 @@ export class WebGpuCompositor {
   private device: GpuCompositorDevice | null = null;
   private context: GpuCompositorContext | null = null;
   private pipelines = new Map<string, { getBindGroupLayout(index: number): unknown }>();
+  private externalVideoPipelines = new Map<string, { getBindGroupLayout(index: number): unknown }>();
   private sampler: unknown;
   private whiteMatte: GpuTextureLike | null = null;
   private identityLut: GpuTextureLike | null = null;
@@ -354,6 +365,7 @@ export class WebGpuCompositor {
       const device = shared.device as GpuCompositorDevice;
       const format = shared.format;
       const module = device.createShaderModule({ code: COMPOSITOR_SHADER });
+      const externalVideoModule = device.createShaderModule({ code: EXTERNAL_VIDEO_COMPOSITOR_SHADER });
       type BlendFactor = 'src-alpha' | 'one-minus-src-alpha' | 'dst' | 'one' | 'one-minus-src';
       type BlendComponent = { srcFactor: BlendFactor; dstFactor: BlendFactor; operation: 'add' };
       const blendStates: Record<string, { color: BlendComponent; alpha: BlendComponent }> = {
@@ -389,6 +401,23 @@ export class WebGpuCompositor {
             }],
           },
           fragment: { module, entryPoint: 'fragmentMain', targets: [{ format, blend }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
+        }));
+        this.externalVideoPipelines.set(name, device.createRenderPipeline({
+          layout: 'auto',
+          vertex: {
+            module: externalVideoModule,
+            entryPoint: 'vertexMain',
+            buffers: [{
+              arrayStride: 20,
+              attributes: [
+                { shaderLocation: 0, offset: 0, format: 'float32x3' },
+                { shaderLocation: 1, offset: 12, format: 'float32x2' },
+              ],
+            }],
+          },
+          fragment: { module: externalVideoModule, entryPoint: 'fragmentMain', targets: [{ format, blend }] },
           primitive: { topology: 'triangle-list', cullMode: 'none' },
           depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
         }));
@@ -439,11 +468,11 @@ export class WebGpuCompositor {
     }
   }
 
-  private ensureLayerResources(id: string, source: CanvasImageSource, matte?: CanvasImageSource): LayerResources {
+  private ensureLayerResources(id: string, source: CanvasImageSource, matte?: CanvasImageSource, externalVideo = false): LayerResources {
     const sourceSize = getSourceSize(source);
     const previous = this.resources.get(id);
     let resources = previous;
-    if (!resources || resources.sourceWidth !== sourceSize.width || resources.sourceHeight !== sourceSize.height) {
+    if (!resources || resources.sourceWidth !== sourceSize.width || resources.sourceHeight !== sourceSize.height || resources.externalVideo !== externalVideo) {
       resources?.source.destroy();
       resources?.matte?.destroy();
       resources?.lut?.destroy();
@@ -451,19 +480,20 @@ export class WebGpuCompositor {
       resources?.vertex.destroy();
       resources = {
         source: this.device!.createTexture({
-          size: { width: sourceSize.width, height: sourceSize.height, depthOrArrayLayers: 1 },
+          size: { width: externalVideo ? 1 : sourceSize.width, height: externalVideo ? 1 : sourceSize.height, depthOrArrayLayers: 1 },
           format: 'rgba8unorm',
           usage: 0x02 | 0x04,
         }),
         sourceWidth: sourceSize.width,
         sourceHeight: sourceSize.height,
+        externalVideo,
         matte: null,
         matteWidth: 0,
         matteHeight: 0,
         lut: null,
         lutSize: 0,
         lutSource: null,
-        uniform: this.device!.createBuffer({ size: 256, usage: 0x40 | 0x08 }),
+        uniform: this.device!.createBuffer({ size: 272, usage: 0x40 | 0x08 }),
         vertex: this.device!.createBuffer({ size: QUAD.byteLength, usage: 0x20 | 0x08 }),
         vertexBytes: QUAD.byteLength,
         vertexCount: 6,
@@ -542,13 +572,20 @@ export class WebGpuCompositor {
     encoder: ReturnType<GpuCompositorDevice['createCommandEncoder']>,
   ): void {
     const device = this.device!;
-    const pipeline = this.pipelines.get(normalizeBlendMode(layer.blendMode))!;
-    const resources = this.ensureLayerResources(layer.id, layer.source, layer.matte);
-    device.queue.copyExternalImageToTexture(
-      { source: layer.source },
-      { texture: resources.source },
-      { width: resources.sourceWidth, height: resources.sourceHeight },
-    );
+    const externalVideo = layer.sourceType === 'external-video-frame';
+    const pipelineSet = externalVideo ? this.externalVideoPipelines : this.pipelines;
+    const pipeline = pipelineSet.get(normalizeBlendMode(layer.blendMode))!;
+    const resources = this.ensureLayerResources(layer.id, layer.source, layer.matte, externalVideo);
+    const sourceResource = externalVideo
+      ? device.importExternalTexture({ source: layer.source as VideoFrame })
+      : resources.source.createView();
+    if (!externalVideo) {
+      device.queue.copyExternalImageToTexture(
+        { source: layer.source },
+        { texture: resources.source },
+        { width: resources.sourceWidth, height: resources.sourceHeight },
+      );
+    }
     const matte = layer.matte ? resources.matte! : this.whiteMatte!;
     if (layer.matte && resources.matte) {
       const matteSize = getSourceSize(layer.matte);
@@ -624,6 +661,10 @@ export class WebGpuCompositor {
       grade.hslSecondary?.saturation ?? 0,
       grade.hslSecondary?.luminance ?? 0,
       0,
+      resources.sourceWidth,
+      resources.sourceHeight,
+      1 / Math.max(1, resources.sourceWidth),
+      1 / Math.max(1, resources.sourceHeight),
     ]));
 
     const vertices = layer.vertices && layer.vertices.length >= 15 ? layer.vertices : QUAD;
@@ -638,7 +679,7 @@ export class WebGpuCompositor {
     const bindGroup = device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: resources.source.createView() },
+        { binding: 0, resource: sourceResource },
         { binding: 1, resource: matte.createView() },
         { binding: 2, resource: this.sampler },
         { binding: 3, resource: { buffer: resources.uniform } },
@@ -733,6 +774,7 @@ export class WebGpuCompositor {
     this.depthWidth = 0;
     this.depthHeight = 0;
     this.pipelines.clear();
+    this.externalVideoPipelines.clear();
     this.device = null;
     this.context = null;
   }
