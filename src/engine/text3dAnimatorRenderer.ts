@@ -21,6 +21,13 @@ export interface Text3DRenderOptions {
 }
 export type Text3DMode = 'extruded' | 'cube' | 'cylinder' | 'sphere-orbit' | 'camera-flythrough' | 'flip' | 'helix' | 'shatter' | 'orbit' | 'tunnel' | 'ribbon' | 'fold' | 'parallax' | 'isometric';
 
+export function getText3DPreviewAspect(variant: number, width: number, height: number): number {
+  const mode = resolveText3DMode(variant);
+  if (mode === 'cube' || mode === 'cylinder') return 1.55;
+  if (mode === 'sphere-orbit' || mode === 'orbit' || mode === 'helix') return 1.8;
+  return THREE.MathUtils.clamp(width / Math.max(1, height), 2.0, 6.2);
+}
+
 export function resolveText3DMode(variant: number): Text3DMode {
   switch (variant) {
     case 3: return 'cube';
@@ -149,7 +156,8 @@ export class Text3DAnimatorRenderer {
   private bokehRenderPass: RenderPass | null = null;
   private bokehPass: BokehPass | null = null;
   private readonly outputWidth = 768;
-  private readonly outputHeight = 384;
+  private outputHeight = 384;
+  private activeAspect = 2;
 
   private loadFont(): void {
     if (this.fontPromise) return;
@@ -184,7 +192,8 @@ export class Text3DAnimatorRenderer {
 
   private buildState(options: Text3DRenderOptions, font: Font): SceneState {
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, this.outputWidth / this.outputHeight, 0.05, 100);
+    const cameraFov = 2 * Math.atan(Math.tan(17 * Math.PI / 180) / this.activeAspect) * 180 / Math.PI;
+    const camera = new THREE.PerspectiveCamera(cameraFov, this.activeAspect, 0.05, 100);
     camera.position.set(0, 0, 7.6);
     camera.lookAt(0, 0, 0);
     scene.add(new THREE.HemisphereLight(0xDCEBFF, 0x1A2638, 1.8));
@@ -299,12 +308,10 @@ export class Text3DAnimatorRenderer {
 
     const bounds = new THREE.Box3().setFromObject(animatedGroup);
     const size = bounds.getSize(new THREE.Vector3());
-    const fit = Math.min(4.8 / Math.max(1.8, size.x), 2.15 / Math.max(0.8, size.y), 1.3);
+    const horizontalView = 4.6;
+    const verticalView = horizontalView / this.activeAspect;
+    const fit = Math.min(horizontalView / Math.max(1.8, size.x), verticalView / Math.max(0.8, size.y), 1.3);
     root.scale.setScalar(fit);
-    if (mainMesh && mode !== 'sphere-orbit') {
-      const width = mainMesh.geometry.boundingBox ? mainMesh.geometry.boundingBox.max.x - mainMesh.geometry.boundingBox.min.x : 1;
-      if (width > 0) mainMesh.scale.setScalar(Math.min(4.8 / width, 1.3));
-    }
     return { signature: '', scene, camera, root, animatedGroup, glyphs, mainMesh, orbitGroup, cylinder, cubeEdges, lastUsed: ++this.useClock };
   }
 
@@ -320,8 +327,12 @@ export class Text3DAnimatorRenderer {
 
   render(options: Text3DRenderOptions): HTMLCanvasElement | null {
     this.onFontReady = options.onReady ?? this.onFontReady;
+    this.activeAspect = getText3DPreviewAspect(options.variant, options.width, options.height);
+    this.outputHeight = Math.max(124, Math.min(768, Math.round(this.outputWidth / this.activeAspect)));
     this.loadFont();
     if (!this.ensureRenderer() || !this.font) return null;
+    this.renderer!.setSize(this.outputWidth, this.outputHeight, false);
+    if (this.bokehComposer) this.bokehComposer.setSize(this.outputWidth, this.outputHeight);
     const signature = [options.text, options.variant, options.fontSize, options.color, options.extrusionDepth ?? 0].join('|');
     let state = this.states.get(options.clipId);
     if (!state || state.signature !== signature) {
@@ -405,7 +416,8 @@ export class Text3DAnimatorRenderer {
       }
     }
 
-    state.camera.aspect = this.outputWidth / this.outputHeight;
+    state.camera.aspect = this.activeAspect;
+    state.camera.fov = 2 * Math.atan(Math.tan(17 * Math.PI / 180) / this.activeAspect) * 180 / Math.PI;
     state.camera.updateProjectionMatrix();
     if (options.variant === 8) {
       try {
