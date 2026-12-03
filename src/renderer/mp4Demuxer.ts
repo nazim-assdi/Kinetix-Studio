@@ -56,14 +56,11 @@ interface Mp4TrackBox {
 interface Mp4File {
   onReady?: (info: Mp4MovieInfo) => void;
   onSamples?: (trackId: number, user: unknown, samples: Mp4Sample[]) => void;
-  onError?: (message: string) => void;
+  onError?: (module: string, message: string) => void;
   appendBuffer(buffer: ArrayBuffer & { fileStart: number }): number;
   flush(): void;
   start(): void;
-  setExtractionOptions(trackId: number, user: unknown, options: {
-    nbSamples: number;
-    rapAlignement: boolean;
-  }): void;
+  setExtractionOptions(trackId: number, user: unknown, options: { nbSamples: number }): void;
   releaseUsedSamples(trackId: number, sampleNumber: number): void;
   getTrackById(trackId: number): Mp4TrackBox;
 }
@@ -182,7 +179,7 @@ export class Mp4VideoDemuxer {
       rejectReady = reject;
     });
 
-    parser.onError = (message) => rejectReady(new Error(String(message)));
+    parser.onError = (module, message) => rejectReady(new Error(`${module}: ${message}`));
     parser.onSamples = (trackId, _user, batch) => {
       if (trackId !== selectedTrackId) return;
       for (const sample of batch) {
@@ -228,7 +225,7 @@ export class Mp4VideoDemuxer {
           : info.duration && info.timescale
             ? info.duration / info.timescale
             : 0;
-        parser.setExtractionOptions(track.id, null, { nbSamples: 256, rapAlignement: true });
+        parser.setExtractionOptions(track.id, null, { nbSamples: 256 });
         parser.start();
         resolveReady();
       } catch (error) {
@@ -266,14 +263,14 @@ export class Mp4VideoDemuxer {
   async decodeFrameAt(targetTimeSeconds: number): Promise<DecodedVideoFrameSource> {
     const targetUs = Math.round(Math.max(0, targetTimeSeconds) * 1_000_000);
     const chunks = this.getKeyframeAlignedChunks(targetTimeSeconds);
-    let bestFrame: DecodedVideoFrameSource | null = null;
+    const frameState: { best: DecodedVideoFrameSource | null } = { best: null };
     let decodeError: Error | null = null;
     const decoder = await HardwareVideoDecoderSession.create(this.config, {
       onFrame: (frame) => {
-        const candidate = frame as DecodedVideoFrameSource;
-        if (frame.timestamp <= targetUs && (!bestFrame || frame.timestamp > bestFrame.timestamp)) {
-          bestFrame?.close();
-          bestFrame = candidate;
+        const candidate = frame as unknown as DecodedVideoFrameSource;
+        if (frame.timestamp <= targetUs && (!frameState.best || frame.timestamp > frameState.best.timestamp)) {
+          frameState.best?.close();
+          frameState.best = candidate;
         } else {
           frame.close();
         }
@@ -284,12 +281,12 @@ export class Mp4VideoDemuxer {
     try {
       await decoder.decodeAll(chunks);
       if (decodeError) throw decodeError;
-      if (!bestFrame) {
+      if (!frameState.best) {
         throw new Error('The WebCodecs decoder did not output a frame at or before the requested timeline position.');
       }
-      return bestFrame;
+      return frameState.best;
     } catch (error) {
-      bestFrame?.close();
+      frameState.best?.close();
       throw error instanceof Error ? error : new Error(String(error));
     } finally {
       decoder.close();
