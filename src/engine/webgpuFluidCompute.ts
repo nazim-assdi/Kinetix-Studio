@@ -118,7 +118,7 @@ const FLUID_WGSL = [
 '    var density=old.x; var temperature=old.y; var fuel=old.z;',
 '    let oldChemistry=sampleChemistry(traced);',
 '    var oxygen=clamp(oldChemistry.x+(1.0-oldChemistry.x)*clamp((0.08+params.emitter.y*0.08)*dt,0.0,0.025),0.0,1.0);',
-'    var soot=max(0.0,oldChemistry.y)',
+'    var soot=max(0.0,oldChemistry.y);',
 '    let spread=max(0.1,params.emitter.x); let cx=(f32(nx)-1.0)*0.5; let cz=(f32(nz)-1.0)*0.5;',
 '    let cy=select(1.7,f32(ny)*0.36,mode>1.5);',
 '    let rx=max(1.35,spread*f32(nx)*0.12); let rz=max(1.35,spread*f32(nz)*0.12);',
