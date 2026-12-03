@@ -92,7 +92,9 @@ export class VideoFrameGpuPresenter {
     if (!context) return false;
     const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) return false;
-    const device = (await adapter.requestDevice()) as unknown as GpuDeviceWithExternalVideo & {\n      createBuffer(options: { size: number; usage: number; mappedAtCreation: boolean }): GpuUniformBuffer;\n    };
+    const device = (await adapter.requestDevice()) as unknown as GpuDeviceWithExternalVideo & {
+      createBuffer(options: { size: number; usage: number; mappedAtCreation: boolean }): GpuUniformBuffer;
+    };
     const module = device.createShaderModule({ code: VIDEO_SHADER });
     this.pipeline = device.createRenderPipeline({
       layout: 'auto',
@@ -100,10 +102,7 @@ export class VideoFrameGpuPresenter {
       fragment: { module, entryPoint: 'fragmentMain', targets: [{ format: gpu.getPreferredCanvasFormat() }] },
       primitive: { topology: 'triangle-list' },
     });
-    const uniformHost = device as unknown as {
-      createBuffer(options: { size: number; usage: number; mappedAtCreation: boolean }): typeof this.uniformBuffer;
-    };
-    this.uniformBuffer = uniformHost.createBuffer({ size: 16, usage: 0x40 | 0x08, mappedAtCreation: true });
+    this.uniformBuffer = device.createBuffer({ size: 16, usage: 0x40 | 0x08, mappedAtCreation: true });
     if (!this.uniformBuffer) return false;
     new Float32Array(this.uniformBuffer.getMappedRange()).set([0, 1, 1, 1]);
     this.uniformBuffer.unmap();
