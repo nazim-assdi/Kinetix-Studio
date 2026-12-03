@@ -67,6 +67,7 @@ struct Params {
   grade: vec4<f32>,
   key: vec4<f32>,
   mask: vec4<f32>,
+  effects: vec4<f32>,
 };
 @group(0) @binding(0) var sourceTexture: texture_2d<f32>;
 @group(0) @binding(1) var matteTexture: texture_2d<f32>;
@@ -85,10 +86,28 @@ struct Params {
 
 @fragment fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
   var color = textureSample(sourceTexture, linearSampler, input.uv);
+  // A compact 5-tap separable approximation keeps common clip blur on the GPU.
+  if (params.effects.y > 0.5) {
+    let texel = vec2<f32>(params.effects.y) / vec2<f32>(textureDimensions(sourceTexture));
+    color = color * 0.4
+      + textureSample(sourceTexture, linearSampler, input.uv + vec2<f32>(texel.x, 0.0)) * 0.15
+      + textureSample(sourceTexture, linearSampler, input.uv - vec2<f32>(texel.x, 0.0)) * 0.15
+      + textureSample(sourceTexture, linearSampler, input.uv + vec2<f32>(0.0, texel.y)) * 0.15
+      + textureSample(sourceTexture, linearSampler, input.uv - vec2<f32>(0.0, texel.y)) * 0.15;
+  }
   color.rgb *= exp2(clamp(params.grade.x, -8.0, 8.0));
   color.rgb = (color.rgb - vec3<f32>(0.5)) * max(0.0, params.grade.y) + vec3<f32>(0.5);
   let luma = dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
   color.rgb = mix(vec3<f32>(luma), color.rgb, max(0.0, params.grade.z));
+  // CSS hue-rotate matrix, evaluated per clip in the GPU fragment shader.
+  let hueCos = cos(params.effects.x);
+  let hueSin = sin(params.effects.x);
+  let hueMatrix = mat3x3<f32>(
+    vec3<f32>(0.213 + hueCos * 0.787 - hueSin * 0.213, 0.213 - hueCos * 0.213 + hueSin * 0.143, 0.213 - hueCos * 0.213 - hueSin * 0.787),
+    vec3<f32>(0.715 - hueCos * 0.715 - hueSin * 0.715, 0.715 + hueCos * 0.285 + hueSin * 0.140, 0.715 - hueCos * 0.715 + hueSin * 0.715),
+    vec3<f32>(0.072 - hueCos * 0.072 + hueSin * 0.928, 0.072 - hueCos * 0.072 - hueSin * 0.283, 0.072 + hueCos * 0.928 + hueSin * 0.072)
+  );
+  color.rgb = hueMatrix * color.rgb;
   let matteSample = textureSample(matteTexture, linearSampler, input.uv).r;
   let matteAlpha = select(matteSample, 1.0 - matteSample, params.mask.w > 0.5);
   let keyDistance = distance(color.rgb, params.key.rgb);
@@ -242,7 +261,7 @@ export class WebGpuCompositor {
         matte: null,
         matteWidth: 0,
         matteHeight: 0,
-        uniform: this.device!.createBuffer({ size: 48, usage: 0x40 | 0x08 }),
+        uniform: this.device!.createBuffer({ size: 64, usage: 0x40 | 0x08 }),
         vertex: this.device!.createBuffer({ size: QUAD.byteLength, usage: 0x20 | 0x08 }),
         vertexBytes: QUAD.byteLength,
         vertexCount: 6,
@@ -321,6 +340,10 @@ export class WebGpuCompositor {
       grade.chromaKeySoftness ?? 0.12,
       grade.chromaKeyColor ? 1 : 0,
       grade.invertMatte ? 1 : 0,
+      grade.hueRotation ?? 0,
+      Math.max(0, Math.min(48, grade.blurRadius ?? 0)),
+      0,
+      0,
     ]));
 
     const vertices = layer.vertices && layer.vertices.length >= 15 ? layer.vertices : QUAD;
