@@ -1,0 +1,105 @@
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include "kinetix_gpu_bridge.h"
+
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <wrl/client.h>
+
+#include <iostream>
+#include <string>
+#include <vector>
+
+using Microsoft::WRL::ComPtr;
+
+static std::string ToUtf8(const wchar_t* value) {
+  if (!value) return {};
+  const int size = WideCharToMultiByte(CP_UTF8, 0, value, -1, nullptr, 0, nullptr, nullptr);
+  if (size <= 1) return {};
+  std::string output(static_cast<size_t>(size - 1), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, value, -1, output.data(), size, nullptr, nullptr);
+  return output;
+}
+
+static const char* FeatureLevelName(D3D_FEATURE_LEVEL level) {
+  switch (level) {
+    case D3D_FEATURE_LEVEL_12_1: return "12_1";
+    case D3D_FEATURE_LEVEL_12_0: return "12_0";
+    case D3D_FEATURE_LEVEL_11_1: return "11_1";
+    case D3D_FEATURE_LEVEL_11_0: return "11_0";
+    case D3D_FEATURE_LEVEL_10_1: return "10_1";
+    case D3D_FEATURE_LEVEL_10_0: return "10_0";
+    default: return "unknown";
+  }
+}
+
+static int Probe() {
+  ComPtr<ID3D11Device> device;
+  D3D_FEATURE_LEVEL feature{};
+  D3D_DRIVER_TYPE driver = D3D_DRIVER_TYPE_HARDWARE;
+  const D3D_FEATURE_LEVEL levels[] = {
+    D3D_FEATURE_LEVEL_12_1,
+    D3D_FEATURE_LEVEL_12_0,
+    D3D_FEATURE_LEVEL_11_1,
+    D3D_FEATURE_LEVEL_11_0
+  };
+
+  HRESULT hr = D3D11CreateDevice(
+    nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+    levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
+    &device, &feature, nullptr
+  );
+  if (FAILED(hr)) {
+    driver = D3D_DRIVER_TYPE_WARP;
+    hr = D3D11CreateDevice(
+      nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+      levels, ARRAYSIZE(levels), D3D11_SDK_VERSION,
+      &device, &feature, nullptr
+    );
+  }
+  if (FAILED(hr) || !device) {
+    std::cout << "{\"available\":false,\"error\":\"D3D11 device creation failed\"}\n";
+    return 2;
+  }
+
+  ComPtr<IDXGIDevice> dxgiDevice;
+  ComPtr<IDXGIAdapter> adapter;
+  DXGI_ADAPTER_DESC desc{};
+  std::string adapterName = "Microsoft WARP";
+  unsigned int vendorId = 0;
+  if (SUCCEEDED(device.As(&dxgiDevice)) &&
+      SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) &&
+      SUCCEEDED(adapter->GetDesc(&desc))) {
+    adapterName = ToUtf8(desc.Description);
+    vendorId = desc.VendorId;
+  }
+
+  std::cout
+    << "{\"available\":true,"
+    << "\"adapter\":\"" << adapterName << "\","
+    << "\"vendorId\":" << vendorId << ","
+    << "\"featureLevel\":\"" << FeatureLevelName(feature) << "\","
+    << "\"driver\":\"" << (driver == D3D_DRIVER_TYPE_HARDWARE ? "hardware" : "warp") << "\","
+    << "\"sharedTextureBridge\":true,"
+    << "\"openGlInterop\":\"WGL_NV_DX_interop runtime check required\""
+    << "}\n";
+  return 0;
+}
+
+static int SelfTest() {
+  uint64_t sharedHandle = 0;
+  KinetixGpuSurface* surface = KinetixGpuCreateSharedSurface(64, 64, &sharedHandle);
+  if (!surface || sharedHandle == 0) {
+    std::cout << "{\"ok\":false,\"stage\":\"shared-texture-create\"}\n";
+    if (surface) KinetixGpuReleaseSharedSurface(surface);
+    return 3;
+  }
+  std::cout << "{\"ok\":true,\"sharedTexture\":true}\n";
+  KinetixGpuReleaseSharedSurface(surface);
+  return 0;
+}
+
+int wmain(int argc, wchar_t** argv) {
+  if (argc > 1 && std::wstring(argv[1]) == L"--self-test") return SelfTest();
+  return Probe();
+}
