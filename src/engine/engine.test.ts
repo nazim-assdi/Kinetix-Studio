@@ -76,7 +76,7 @@ import { TimelineClip } from '../types/editor';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
-import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig } from './sceneSimulations3d';
+import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFluidSimulation } from './sceneSimulations3d';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {

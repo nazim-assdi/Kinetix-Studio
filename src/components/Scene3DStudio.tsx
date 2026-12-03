@@ -483,9 +483,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const axesRef = useRef<THREE.AxesHelper | null>(null);
   const selectionHelperRef = useRef<THREE.BoxHelper | null>(null);
   const playingRef = useRef(false);
-  const pathTracerRef = useRef<{ renderer: any; tracer: any; controls: OrbitControls; canvas: HTMLCanvasElement; hiddenObjects: Map<THREE.Object3D, boolean> } | null>(null);
-  const temporalBlurRef = useRef<{ targets: THREE.WebGLRenderTarget[]; scene: THREE.Scene; camera: THREE.OrthographicCamera; material: THREE.ShaderMaterial; width: number; height: number } | null>(null);
-  const motionBlurConfigRef = useRef({ enabled: false, shutterAngle: 180 });
+  const pathTracerRef = useRef<{
+    renderer: any; tracer: any; controls: OrbitControls; canvas: HTMLCanvasElement;
+    hiddenObjects: Map<THREE.Object3D, boolean>;
+    restoreMaterials: Map<THREE.Mesh, THREE.Material | THREE.Material[]>;
+    convertedMaterials: Set<THREE.Material>;
+  } | null>(null);
+  const temporalBlurRef = useRef<{ targets: THREE.WebGLRenderTarget[]; scene: THREE.Scene; camera: THREE.OrthographicCamera; material: THREE.ShaderMaterial; width: number; height: number; samples: 4 | 8 } | null>(null);
+  const motionBlurConfigRef = useRef({ enabled: false, shutterAngle: 180, samples: 4 as 4 | 8 });
   const timeRef = useRef(0);
   const lastFrameRef = useRef(0);
   const lastUiRef = useRef(0);
@@ -503,6 +508,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [pathTraceSamples, setPathTraceSamples] = useState(0);
   const [motionBlurEnabled, setMotionBlurEnabled] = useState(false);
   const [shutterAngle, setShutterAngle] = useState(180);
+  const [motionBlurSamples, setMotionBlurSamples] = useState<4 | 8>(4);
   const [curveEditorOpen, setCurveEditorOpen] = useState(false);
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -548,7 +554,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const maskShapePointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const maskImageInputRef = useRef<HTMLInputElement>(null);
   const [sculptLevelInfo, setSculptLevelInfo] = useState({ current: 0, count: 1 });
-  useEffect(() => { motionBlurConfigRef.current = { enabled: motionBlurEnabled, shutterAngle }; }, [motionBlurEnabled, shutterAngle]);
+  useEffect(() => { motionBlurConfigRef.current = { enabled: motionBlurEnabled, shutterAngle, samples: motionBlurSamples }; }, [motionBlurEnabled, shutterAngle, motionBlurSamples]);
 
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
@@ -1055,7 +1061,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         activeRenderer.getDrawingBufferSize(size);
         const width = Math.max(1, Math.floor(size.x));
         const height = Math.max(1, Math.floor(size.y));
-        if (!resources || resources.width !== width || resources.height !== height) {
+        const sampleCount = motionBlurConfigRef.current.samples;
+        if (!resources || resources.width !== width || resources.height !== height || resources.samples !== sampleCount) {
           resources?.targets.forEach((target) => target.dispose());
           resources?.material.dispose();
           resources?.scene.traverse((object) => {
@@ -1065,24 +1072,26 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             if (Array.isArray(mat)) mat.forEach((entry) => entry.dispose());
             else if (mat) mat.dispose();
           });
-          const targets = Array.from({ length: 4 }, () => new THREE.WebGLRenderTarget(width, height, {
+          const targets = Array.from({ length: sampleCount }, () => new THREE.WebGLRenderTarget(width, height, {
             minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
             format: THREE.RGBAFormat, type: THREE.HalfFloatType, depthBuffer: true,
           }));
+          const uniforms: Record<string, { value: THREE.Texture }> = {};
+          const samplers = targets.map((target, index) => {
+            uniforms['t' + index] = { value: target.texture };
+            return 'texture2D(t' + index + ', vUv)';
+          });
           const material = new THREE.ShaderMaterial({
-            uniforms: {
-              t0: { value: targets[0].texture }, t1: { value: targets[1].texture },
-              t2: { value: targets[2].texture }, t3: { value: targets[3].texture },
-            },
+            uniforms,
             vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
-            fragmentShader: 'uniform sampler2D t0; uniform sampler2D t1; uniform sampler2D t2; uniform sampler2D t3; varying vec2 vUv; void main(){ vec4 c=(texture2D(t0,vUv)+texture2D(t1,vUv)+texture2D(t2,vUv)+texture2D(t3,vUv))*0.25; gl_FragColor=c; }',
+            fragmentShader: 'uniform ' + targets.map((_, index) => 'sampler2D t' + index).join('; uniform ') + '; varying vec2 vUv; void main(){ vec4 c=' + samplers.join('+') + '; gl_FragColor=c/' + sampleCount.toFixed(1) + '; }',
             depthTest: false, depthWrite: false, toneMapped: false,
           });
           const compositeScene = new THREE.Scene();
           compositeScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
           resources = {
             targets, scene: compositeScene, camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
-            material, width, height,
+            material, width, height, samples: sampleCount,
           };
           temporalBlurRef.current = resources;
         }
@@ -1090,7 +1099,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         const frameTime = Math.max(1 / 240, frameDelta);
         activeRenderer.autoClear = true;
         resources.targets.forEach((target, index) => {
-          const sampleTime = Math.max(0, timeRef.current - exposure * frameTime + (index + 0.5) * exposure * frameTime / 4);
+          const sampleTime = Math.max(0, timeRef.current - exposure * frameTime + (index + 0.5) * exposure * frameTime / resources.samples);
           applyKeyframes(scene, sampleTime);
           updateTimeUniforms(sampleTime);
           activeRenderer.setRenderTarget(target);
@@ -1184,6 +1193,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         try { pathTrace.tracer.dispose(); } catch { /* ignore */ }
         try { pathTrace.renderer.dispose(); } catch { /* ignore */ }
         if (pathTrace.canvas.parentElement) pathTrace.canvas.parentElement.removeChild(pathTrace.canvas);
+        pathTrace.restoreMaterials.forEach((material, mesh) => { mesh.material = material; });
+        pathTrace.convertedMaterials.forEach((material) => material.dispose());
         pathTrace.hiddenObjects.forEach((visible, object) => { object.visible = visible; });
         pathTracerRef.current = null;
       }
@@ -1757,6 +1768,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     try { active.controls.dispose(); } catch { /* Already disposed. */ }
     try { active.tracer.dispose(); } catch { /* GPU device may already be lost. */ }
     try { active.renderer.dispose(); } catch { /* GPU device may already be lost. */ }
+    active.restoreMaterials.forEach((material, mesh) => { mesh.material = material; });
+    active.convertedMaterials.forEach((material) => material.dispose());
     if (active.canvas.parentElement) active.canvas.parentElement.removeChild(active.canvas);
     if (rendererRef.current) rendererRef.current.domElement.style.display = 'block';
     if (orbitRef.current) orbitRef.current.enabled = true;
@@ -1780,6 +1793,35 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     let controls: OrbitControls | null = null;
     let canvas: HTMLCanvasElement | null = null;
     let hiddenObjects = new Map<THREE.Object3D, boolean>();
+    const restoreMaterials = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+    const convertedMaterials = new Set<THREE.Material>();
+    const toPathTraceMaterial = (material: THREE.Material): THREE.Material => {
+      const source = material as THREE.Material & {
+        color?: THREE.Color; map?: THREE.Texture | null; alphaMap?: THREE.Texture | null;
+        emissive?: THREE.Color; emissiveMap?: THREE.Texture | null;
+        roughness?: number; metalness?: number; opacity?: number; transparent?: boolean;
+        side?: THREE.Side; vertexColors?: boolean; alphaTest?: number;
+      };
+      if ((material as THREE.MeshStandardMaterial).isMeshStandardMaterial ||
+          (material as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial) return material;
+      const proxy = new THREE.MeshStandardMaterial({
+        color: source.color?.isColor ? source.color.clone() : new THREE.Color('#B8C3D2'),
+        map: source.map ?? null,
+        alphaMap: source.alphaMap ?? null,
+        emissive: source.emissive?.isColor ? source.emissive.clone() : new THREE.Color('#000000'),
+        emissiveMap: source.emissiveMap ?? null,
+        roughness: typeof source.roughness === 'number' ? source.roughness : 0.62,
+        metalness: typeof source.metalness === 'number' ? source.metalness : 0,
+        opacity: typeof source.opacity === 'number' ? source.opacity : 1,
+        transparent: Boolean(source.transparent),
+        alphaTest: typeof source.alphaTest === 'number' ? source.alphaTest : 0,
+        side: source.side ?? THREE.FrontSide,
+        vertexColors: Boolean(source.vertexColors),
+      });
+      proxy.name = material.name ? material.name + ' · Path Trace PBR Proxy' : 'Path Trace PBR Proxy';
+      convertedMaterials.add(proxy);
+      return proxy;
+    };
     try {
       const [{ WebGPURenderer }, { WebGPUPathTracer }] = await Promise.all([
         import('three/webgpu'), import('three-gpu-pathtracer/webgpu'),
@@ -1804,8 +1846,16 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           return;
         }
         const materials = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
-        const unsupported = materials.some((material) => !(material as THREE.MeshStandardMaterial).isMeshStandardMaterial && !(material as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial);
-        if (unsupported) { hiddenObjects.set(object, object.visible); object.visible = false; }
+        const unsupported = materials.some((material) =>
+          !(material as THREE.MeshStandardMaterial).isMeshStandardMaterial &&
+          !(material as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial
+        );
+        if (unsupported) {
+          restoreMaterials.set(renderable, renderable.material);
+          renderable.material = Array.isArray(renderable.material)
+            ? renderable.material.map(toPathTraceMaterial)
+            : toPathTraceMaterial(renderable.material);
+        }
       });
       tracer = new WebGPUPathTracer(gpuRenderer);
       tracer.maxBounces = 8;
@@ -1819,10 +1869,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       webglRenderer.domElement.style.display = 'none';
       mount.appendChild(canvas);
       if (orbitRef.current) orbitRef.current.enabled = false;
-      pathTracerRef.current = { renderer: gpuRenderer, tracer, controls, canvas, hiddenObjects };
+      pathTracerRef.current = { renderer: gpuRenderer, tracer, controls, canvas, hiddenObjects, restoreMaterials, convertedMaterials };
       setIsPathTracing(true);
       setPathTraceSamples(0);
-      setStatus('Path tracing running · multi-bounce indirect light · WebGPU');
+      setStatus('Path tracing running · multi-bounce GI · custom mesh materials mapped to PBR proxies');
     } catch (cause) {
       setError(cause instanceof Error ? 'Path tracing could not start: ' + cause.message : 'Path tracing requires a WebGPU-compatible graphics device.');
       setStatus('Real-time rendering remains active');
@@ -1830,6 +1880,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       try { tracer?.dispose(); } catch { /* Ignore partial tracer setup. */ }
       try { gpuRenderer?.dispose(); } catch { /* Ignore partial renderer setup. */ }
       if (canvas?.parentElement) canvas.parentElement.removeChild(canvas);
+      restoreMaterials.forEach((material, mesh) => { mesh.material = material; });
+      convertedMaterials.forEach((material) => material.dispose());
       hiddenObjects.forEach((visible, object) => { object.visible = visible; });
       webglRenderer.domElement.style.display = 'block';
     }
@@ -2849,7 +2901,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               {motionBlurEnabled && <label className="mt-1 block text-[10px] text-[#A3B4C9]">Shutter Angle · {shutterAngle}°
                 <input type="range" min="45" max="360" step="15" value={shutterAngle} onChange={(event) => setShutterAngle(Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
               </label>}
-              <p className="mt-1 text-[9px] leading-4 text-[#8496AC]">Motion blur renders four temporal 3D scene samples per frame while timeline playback is running. This increases render cost.</p>
+              {motionBlurEnabled && <label className="mt-2 block text-[10px] text-[#A3B4C9]">Temporal Quality
+                <select value={motionBlurSamples} onChange={(event) => setMotionBlurSamples(Number(event.target.value) as 4 | 8)} className="mt-1 w-full rounded border border-[#34465B] bg-[#111821] px-2 py-1.5 text-[10px] text-[#D7E2F0]">
+                  <option value={4}>4 samples · Faster</option>
+                  <option value={8}>8 samples · Smoother</option>
+                </select>
+              </label>}
+              <p className="mt-1 text-[9px] leading-4 text-[#8496AC]">Accumulates 4 or 8 full 3D shutter-time renders per frame. Eight samples improve temporal stability but cost more GPU time and memory; this is not a velocity-buffer per-pixel pass.</p>
               </div>
             </div>
           </div>

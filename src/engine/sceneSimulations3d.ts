@@ -12,7 +12,7 @@ export interface SimulationControls {
 export interface SceneSimulationRig {
   type: SceneSimulationType;
   settings: SimulationControls;
-  step(deltaSeconds: number): void;
+  step(deltaSeconds: number, colliders?: readonly THREE.Box3[]): void;
   dispose(): void;
 }
 type DistanceConstraint = { a: number; b: number; rest: number; stiffness: number };
@@ -44,6 +44,9 @@ export class VerletSpringSystem {
   readonly constraints: DistanceConstraint[];
   iterations = 7;
   groundY = -1;
+  selfCollisionRadius = 0;
+  private volumeIndices: number[] = [];
+  private restVolume = 0;
   constructor(positions: Float32Array, inverseMass: Float32Array, constraints: DistanceConstraint[]) {
     this.positions = positions;
     this.previous = positions.slice();
@@ -51,7 +54,111 @@ export class VerletSpringSystem {
     this.inverseMass = inverseMass;
     this.constraints = constraints;
   }
-  step(deltaSeconds: number, settings: SimulationControls, windAxis: 0 | 1 | 2 = 2): void {
+  setVolumeConstraint(triangleIndices: number[]): void {
+    if (triangleIndices.length < 3 || triangleIndices.length % 3 !== 0) {
+      this.volumeIndices = [];
+      this.restVolume = 0;
+      return;
+    }
+    this.volumeIndices = triangleIndices.slice();
+    this.restVolume = this.computeSignedVolume();
+  }
+  private computeSignedVolume(): number {
+    let volume = 0;
+    for (let i = 0; i < this.volumeIndices.length; i += 3) {
+      const a = this.volumeIndices[i] * 3;
+      const b = this.volumeIndices[i + 1] * 3;
+      const c = this.volumeIndices[i + 2] * 3;
+      const ax = this.positions[a], ay = this.positions[a + 1], az = this.positions[a + 2];
+      const bx = this.positions[b], by = this.positions[b + 1], bz = this.positions[b + 2];
+      const cx = this.positions[c], cy = this.positions[c + 1], cz = this.positions[c + 2];
+      volume += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    }
+    return volume / 6;
+  }
+  private solveVolumeConstraint(stiffness: number): void {
+    if (!this.volumeIndices.length || Math.abs(this.restVolume) < 1e-8) return;
+    const gradients = new Float64Array(this.positions.length);
+    for (let i = 0; i < this.volumeIndices.length; i += 3) {
+      const ai = this.volumeIndices[i] * 3;
+      const bi = this.volumeIndices[i + 1] * 3;
+      const ci = this.volumeIndices[i + 2] * 3;
+      const ax = this.positions[ai], ay = this.positions[ai + 1], az = this.positions[ai + 2];
+      const bx = this.positions[bi], by = this.positions[bi + 1], bz = this.positions[bi + 2];
+      const cx = this.positions[ci], cy = this.positions[ci + 1], cz = this.positions[ci + 2];
+      gradients[ai] += (by * cz - bz * cy) / 6;
+      gradients[ai + 1] += (bz * cx - bx * cz) / 6;
+      gradients[ai + 2] += (bx * cy - by * cx) / 6;
+      gradients[bi] += (cy * az - cz * ay) / 6;
+      gradients[bi + 1] += (cz * ax - cx * az) / 6;
+      gradients[bi + 2] += (cx * ay - cy * ax) / 6;
+      gradients[ci] += (ay * bz - az * by) / 6;
+      gradients[ci + 1] += (az * bx - ax * bz) / 6;
+      gradients[ci + 2] += (ax * by - ay * bx) / 6;
+    }
+    let denominator = 0;
+    for (let i = 0; i < this.inverseMass.length; i++) {
+      const p = i * 3;
+      const w = this.inverseMass[i];
+      denominator += w * (gradients[p] ** 2 + gradients[p + 1] ** 2 + gradients[p + 2] ** 2);
+    }
+    if (denominator < 1e-12) return;
+    const error = this.computeSignedVolume() - this.restVolume;
+    const lambda = -error / denominator * THREE.MathUtils.clamp(stiffness, 0, 1);
+    for (let i = 0; i < this.inverseMass.length; i++) {
+      const p = i * 3;
+      const weight = this.inverseMass[i] * lambda;
+      this.positions[p] += gradients[p] * weight;
+      this.positions[p + 1] += gradients[p + 1] * weight;
+      this.positions[p + 2] += gradients[p + 2] * weight;
+    }
+  }
+  private solveSelfCollision(): void {
+    const radius = this.selfCollisionRadius;
+    if (!(radius > 0)) return;
+    const diameter = radius * 2;
+    const diameterSq = diameter * diameter;
+    const cell = (value: number) => Math.floor(value / diameter);
+    const buckets = new Map<string, number[]>();
+    const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
+    for (let i = 0; i < this.inverseMass.length; i++) {
+      if (this.inverseMass[i] <= 0) continue;
+      const p = i * 3;
+      const bucketKey = key(cell(this.positions[p]), cell(this.positions[p + 1]), cell(this.positions[p + 2]));
+      const bucket = buckets.get(bucketKey);
+      if (bucket) bucket.push(i); else buckets.set(bucketKey, [i]);
+    }
+    for (let i = 0; i < this.inverseMass.length; i++) {
+      if (this.inverseMass[i] <= 0) continue;
+      const p = i * 3;
+      const cx = cell(this.positions[p]), cy = cell(this.positions[p + 1]), cz = cell(this.positions[p + 2]);
+      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
+        for (const j of buckets.get(key(cx + ox, cy + oy, cz + oz)) ?? []) {
+          if (j <= i) continue;
+          const q = j * 3;
+          let dx = this.positions[q] - this.positions[p];
+          let dy = this.positions[q + 1] - this.positions[p + 1];
+          let dz = this.positions[q + 2] - this.positions[p + 2];
+          const distanceSq = dx * dx + dy * dy + dz * dz;
+          if (distanceSq >= diameterSq) continue;
+          const distance = Math.sqrt(Math.max(1e-12, distanceSq));
+          if (distance < 1e-6) { dx = 1e-3; dy = 0; dz = 0; }
+          const overlap = (diameter - distance) / Math.max(distance, 1e-6);
+          const wa = this.inverseMass[i], wb = this.inverseMass[j], total = wa + wb;
+          if (total <= 0) continue;
+          const correction = Math.min(0.5, overlap * 0.5);
+          const scaleA = correction * wa / total, scaleB = correction * wb / total;
+          this.positions[p] -= dx * scaleA;
+          this.positions[p + 1] -= dy * scaleA;
+          this.positions[p + 2] -= dz * scaleA;
+          this.positions[q] += dx * scaleB;
+          this.positions[q + 1] += dy * scaleB;
+          this.positions[q + 2] += dz * scaleB;
+        }
+      }
+    }
+  }
+  step(deltaSeconds: number, settings: SimulationControls, windAxis: 0 | 1 | 2 = 2, perVertexAcceleration?: Float32Array): void {
     const dt = Math.min(1 / 30, Math.max(0, Number.isFinite(deltaSeconds) ? deltaSeconds : 0));
     if (dt <= 0) return;
     const dt2 = dt * dt;
@@ -75,9 +182,9 @@ export class VerletSpringSystem {
       this.previous[p] = this.positions[p];
       this.previous[p + 1] = this.positions[p + 1];
       this.previous[p + 2] = this.positions[p + 2];
-      this.positions[p] += vx + (windAxis === 0 ? wind : 0) * dt2;
-      this.positions[p + 1] += vy - gravity * dt2 + (windAxis === 1 ? wind : 0) * dt2;
-      this.positions[p + 2] += vz + (windAxis === 2 ? wind : 0) * dt2;
+      this.positions[p] += vx + (windAxis === 0 ? wind : 0) * dt2 + (perVertexAcceleration?.[p] ?? 0) * dt2;
+      this.positions[p + 1] += vy - gravity * dt2 + (windAxis === 1 ? wind : 0) * dt2 + (perVertexAcceleration?.[p + 1] ?? 0) * dt2;
+      this.positions[p + 2] += vz + (windAxis === 2 ? wind : 0) * dt2 + (perVertexAcceleration?.[p + 2] ?? 0) * dt2;
     }
     const globalStiffness = THREE.MathUtils.clamp(settings.stiffness ?? 0.8, 0.02, 1);
     for (let iteration = 0; iteration < this.iterations; iteration++) {
@@ -93,7 +200,7 @@ export class VerletSpringSystem {
         const wb = this.inverseMass[constraint.b];
         const total = wa + wb;
         if (total <= 0) continue;
-        const correction = error * THREE.MathUtils.clamp(constraint.stiffness * globalStiffness, 0.005, 1);
+        const correction = error * THREE.MathUtils.clamp(constraint.stiffness * globalStiffness, 0, 1);
         const scaleA = correction * wa / total;
         const scaleB = correction * wb / total;
         this.positions[ai] += dx * scaleA;
@@ -103,6 +210,8 @@ export class VerletSpringSystem {
         this.positions[bi + 1] -= dy * scaleB;
         this.positions[bi + 2] -= dz * scaleB;
       }
+      this.solveSelfCollision();
+      this.solveVolumeConstraint(globalStiffness);
       // Simple floor contact with damped tangential slip.
       for (let i = 0; i < this.inverseMass.length; i++) {
         if (this.inverseMass[i] <= 0) continue;
@@ -132,6 +241,53 @@ function copySimulationVertices(rig: VerletSpringSystem, geometry: THREE.BufferG
   attribute.needsUpdate = true;
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
+}
+
+/** Resolve deformable particles against scene-mesh world AABBs.
+ * This is a robust broad-phase contact approximation, not exact triangle CCD. */
+function resolveAabbCollisions(
+  root: THREE.Object3D,
+  system: VerletSpringSystem,
+  colliders: readonly THREE.Box3[] | undefined,
+  radius = 0.025,
+): void {
+  if (!colliders?.length) return;
+  root.updateWorldMatrix(true, false);
+  const inverseWorld = root.matrixWorld.clone().invert();
+  const expanded = colliders.map((box) => box.clone().expandByScalar(radius));
+  const local = new THREE.Vector3();
+  const world = new THREE.Vector3();
+  for (let i = 0; i < system.inverseMass.length; i++) {
+    if (system.inverseMass[i] <= 0) continue;
+    const p = i * 3;
+    local.set(system.positions[p], system.positions[p + 1], system.positions[p + 2]);
+    world.copy(local).applyMatrix4(root.matrixWorld);
+    let collided = false;
+    for (const box of expanded) {
+      if (!box.containsPoint(world)) continue;
+      const distances = [
+        { axis: 0, distance: world.x - box.min.x, value: box.min.x - 0.0005 },
+        { axis: 0, distance: box.max.x - world.x, value: box.max.x + 0.0005 },
+        { axis: 1, distance: world.y - box.min.y, value: box.min.y - 0.0005 },
+        { axis: 1, distance: box.max.y - world.y, value: box.max.y + 0.0005 },
+        { axis: 2, distance: world.z - box.min.z, value: box.min.z - 0.0005 },
+        { axis: 2, distance: box.max.z - world.z, value: box.max.z + 0.0005 },
+      ].sort((a, b) => a.distance - b.distance);
+      const nearest = distances[0];
+      if (nearest.axis === 0) world.x = nearest.value;
+      else if (nearest.axis === 1) world.y = nearest.value;
+      else world.z = nearest.value;
+      collided = true;
+    }
+    if (!collided) continue;
+    local.copy(world).applyMatrix4(inverseWorld);
+    system.positions[p] = local.x;
+    system.positions[p + 1] = local.y;
+    system.positions[p + 2] = local.z;
+    system.previous[p] = local.x;
+    system.previous[p + 1] = local.y;
+    system.previous[p + 2] = local.z;
+  }
 }
 
 export function createClothRig(width = 3, height = 2.6, columns = 26, rows = 24): { root: THREE.Group; rig: SceneSimulationRig } {
@@ -171,10 +327,15 @@ export function createClothRig(width = 3, height = 2.6, columns = 26, rows = 24)
   root.add(mesh);
   const system = new VerletSpringSystem(positions, inverseMass, buildConstraints(positions, pairs));
   system.groundY = -0.9;
+  system.selfCollisionRadius = 0.035;
   const settings: SimulationControls = { gravity: 9.81, wind: 2.5, stiffness: 0.92, damping: 0.987 };
   const rig: SceneSimulationRig = {
     type: 'cloth', settings,
-    step(dt) { system.step(dt, settings, 2); copySimulationVertices(system, geometry); },
+    step(dt, colliders) {
+      system.step(dt, settings, 2);
+      resolveAabbCollisions(root, system, colliders, 0.018);
+      copySimulationVertices(system, geometry);
+    },
     dispose() { geometry.dispose(); material.dispose(); },
   };
   return { root, rig };
@@ -213,6 +374,8 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
     pairs.push([a, c, 0.22]);
   }
   const system = new VerletSpringSystem(positions, inverseMass, buildConstraints(positions, pairs));
+  if (index) system.setVolumeConstraint(Array.from(index as ArrayLike<number>));
+  system.iterations = 9;
   system.groundY = -0.94;
   const material = new THREE.MeshPhysicalMaterial({
     color: '#9A9FD1', roughness: 0.34, metalness: 0.05, clearcoat: 0.24,
@@ -225,8 +388,9 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
   const settings: SimulationControls = { gravity: 9.81, wind: 0, stiffness: 0.84, damping: 0.986 };
   const rig: SceneSimulationRig = {
     type: 'soft-body', settings,
-    step(dt) {
+    step(dt, colliders) {
       system.step(dt, settings, 0);
+      resolveAabbCollisions(root, system, colliders, 0.025);
       copySimulationVertices(system, geometry);
     },
     dispose() { geometry.dispose(); material.dispose(); },
@@ -243,6 +407,13 @@ export class SPHFluidSimulation {
   readonly smoothingLength: number;
   readonly particleMass: number;
   readonly radius: number;
+  readonly foamCount = 144;
+  readonly foamPositions: Float32Array;
+  readonly foamLifetimes: Float32Array;
+  readonly foamVelocities: Float32Array;
+  private foamCursor = 0;
+  private frameNumber = 0;
+  private randomState = 0x5EED1234;
   constructor(count = 320, seed = 97) {
     this.count = count;
     this.smoothingLength = 0.34;
@@ -252,6 +423,11 @@ export class SPHFluidSimulation {
     this.velocities = new Float32Array(count * 3);
     this.densities = new Float32Array(count);
     this.pressures = new Float32Array(count);
+    this.foamPositions = new Float32Array(this.foamCount * 3);
+    this.foamPositions.fill(10000);
+    this.foamLifetimes = new Float32Array(this.foamCount);
+    this.foamVelocities = new Float32Array(this.foamCount * 3);
+    this.randomState = (seed ^ 0x9E3779B9) >>> 0;
     let state = seed >>> 0;
     const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296; };
     const side = Math.ceil(Math.cbrt(count));
@@ -263,7 +439,22 @@ export class SPHFluidSimulation {
     }
   }
   private cellKey(x: number, y: number, z: number): string { return x + ',' + y + ',' + z; }
-  step(deltaSeconds: number, controls: SimulationControls): void {
+  private random(): number {
+    this.randomState = (Math.imul(this.randomState, 1664525) + 1013904223) >>> 0;
+    return this.randomState / 4294967296;
+  }
+  private emitFoam(source: number): void {
+    const slot = this.foamCursor++ % this.foamCount;
+    const p = source * 3, f = slot * 3;
+    this.foamPositions[f] = this.positions[p];
+    this.foamPositions[f + 1] = this.positions[p + 1];
+    this.foamPositions[f + 2] = this.positions[p + 2];
+    this.foamVelocities[f] = this.velocities[p] * 0.32 + (this.random() - 0.5) * 1.4;
+    this.foamVelocities[f + 1] = Math.max(0.45, Math.abs(this.velocities[p + 1]) * 0.28) + this.random() * 1.6;
+    this.foamVelocities[f + 2] = this.velocities[p + 2] * 0.32 + (this.random() - 0.5) * 1.4;
+    this.foamLifetimes[slot] = 1.2 + this.random() * 1.8;
+  }
+  step(deltaSeconds: number, controls: SimulationControls, colliders: readonly THREE.Box3[] = [], root?: THREE.Object3D): void {
     const dt = Math.min(1 / 60, Math.max(0, deltaSeconds));
     if (!dt) return;
     const h = this.smoothingLength, h2 = h * h;
@@ -334,6 +525,9 @@ export class SPHFluidSimulation {
       acceleration[p + 1] = THREE.MathUtils.clamp(ay, -80, 80);
       acceleration[p + 2] = THREE.MathUtils.clamp(az, -80, 80);
     }
+    root?.updateWorldMatrix(true, false);
+    const inverseRoot = root ? root.matrixWorld.clone().invert() : null;
+    const expandedColliders = colliders.map((box) => box.clone().expandByScalar(this.radius));
     for (let i = 0; i < this.count; i++) {
       const p = i * 3;
       this.velocities[p] = (this.velocities[p] + acceleration[p] * dt) * 0.998;
@@ -343,19 +537,72 @@ export class SPHFluidSimulation {
       this.positions[p + 1] += this.velocities[p + 1] * dt;
       this.positions[p + 2] += this.velocities[p + 2] * dt;
       const bounds = 1.65;
+      let impact = false;
       for (let axis = 0; axis < 3; axis++) {
         const value = this.positions[p + axis];
         if (axis === 1 && value < this.radius - 0.98) {
           this.positions[p + axis] = this.radius - 0.98;
           this.velocities[p + axis] = Math.abs(this.velocities[p + axis]) * 0.18;
+          impact = true;
         } else if (axis !== 1 && Math.abs(value) > bounds) {
           this.positions[p + axis] = Math.sign(value) * bounds;
           this.velocities[p + axis] *= -0.28;
+          impact = true;
         }
       }
       if (this.positions[p + 1] > 4.2) {
         this.positions[p + 1] = 4.2;
         this.velocities[p + 1] *= -0.2;
+        impact = true;
+      }
+      if (inverseRoot && expandedColliders.length) {
+        const local = new THREE.Vector3(this.positions[p], this.positions[p + 1], this.positions[p + 2]);
+        const world = local.clone().applyMatrix4(root!.matrixWorld);
+        for (const box of expandedColliders) {
+          if (!box.containsPoint(world)) continue;
+          const faces = [
+            { axis: 0, distance: world.x - box.min.x, value: box.min.x - 0.001 },
+            { axis: 0, distance: box.max.x - world.x, value: box.max.x + 0.001 },
+            { axis: 1, distance: world.y - box.min.y, value: box.min.y - 0.001 },
+            { axis: 1, distance: box.max.y - world.y, value: box.max.y + 0.001 },
+            { axis: 2, distance: world.z - box.min.z, value: box.min.z - 0.001 },
+            { axis: 2, distance: box.max.z - world.z, value: box.max.z + 0.001 },
+          ].sort((a, b) => a.distance - b.distance);
+          const face = faces[0];
+          if (face.axis === 0) world.x = face.value;
+          else if (face.axis === 1) world.y = face.value;
+          else world.z = face.value;
+          impact = true;
+        }
+        if (impact) {
+          local.copy(world).applyMatrix4(inverseRoot);
+          this.positions[p] = local.x;
+          this.positions[p + 1] = local.y;
+          this.positions[p + 2] = local.z;
+        }
+      }
+      const speed = Math.hypot(this.velocities[p], this.velocities[p + 1], this.velocities[p + 2]);
+      const foamAmount = THREE.MathUtils.clamp(controls.foam ?? 0.6, 0, 1);
+      if (foamAmount > 0.001 && (impact || speed > 3.1) && (i + this.frameNumber * 7) % Math.max(2, Math.round(18 / foamAmount)) === 0) {
+        this.emitFoam(i);
+      }
+    }
+    this.frameNumber++;
+    const foamGravity = THREE.MathUtils.clamp(controls.gravity ?? 9.81, -30, 30) * 0.22;
+    for (let i = 0; i < this.foamCount; i++) {
+      if (this.foamLifetimes[i] <= 0) continue;
+      const p = i * 3;
+      this.foamLifetimes[i] = Math.max(0, this.foamLifetimes[i] - dt);
+      this.foamVelocities[p + 1] -= foamGravity * dt;
+      this.foamVelocities[p] *= 0.993;
+      this.foamVelocities[p + 1] *= 0.993;
+      this.foamVelocities[p + 2] *= 0.993;
+      this.foamPositions[p] += this.foamVelocities[p] * dt;
+      this.foamPositions[p + 1] += this.foamVelocities[p + 1] * dt;
+      this.foamPositions[p + 2] += this.foamVelocities[p + 2] * dt;
+      if (this.foamPositions[p + 1] < this.radius - 0.98) {
+        this.foamPositions[p + 1] = this.radius - 0.98;
+        this.foamVelocities[p + 1] = Math.abs(this.foamVelocities[p + 1]) * 0.12;
       }
     }
   }
@@ -385,14 +632,18 @@ export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimu
   const particles = new THREE.InstancedMesh(particleGeometry, particleMaterial, count);
   particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   particles.visible = false;
+  const foamGeometry = new THREE.SphereGeometry(0.018, 6, 5);
+  const foamMaterial = new THREE.MeshPhysicalMaterial({ color: '#F5FBFF', roughness: 0.2, metalness: 0, clearcoat: 0.7 });
+  const foam = new THREE.InstancedMesh(foamGeometry, foamMaterial, solver.foamCount);
+  foam.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const matrix = new THREE.Matrix4();
   const root = new THREE.Group();
-  root.add(surface, particles);
-  const settings: SimulationControls = { gravity: 9.81, wind: 0.5, stiffness: 0.8, damping: 0.995 };
+  root.add(surface, particles, foam);
+  const settings: SimulationControls = { gravity: 9.81, wind: 0.5, stiffness: 0.8, damping: 0.995, foam: 0.65 };
   const rig: SceneSimulationRig = {
     type: 'fluid', settings,
-    step(dt) {
-      solver.step(dt, settings);
+    step(dt, colliders) {
+      solver.step(dt, settings, colliders, root);
       surface.reset();
       for (let i = 0; i < count; i++) {
         const p = i * 3;
@@ -406,12 +657,23 @@ export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimu
       surface.update();
       particles.instanceMatrix.needsUpdate = true;
       particles.computeBoundingSphere();
+      for (let i = 0; i < solver.foamCount; i++) {
+        const p = i * 3;
+        const life = solver.foamLifetimes[i];
+        matrix.makeScale(life > 0 ? Math.max(0.01, life / 2.5) : 0, life > 0 ? Math.max(0.01, life / 2.5) : 0, life > 0 ? Math.max(0.01, life / 2.5) : 0);
+        matrix.setPosition(solver.foamPositions[p], solver.foamPositions[p + 1], solver.foamPositions[p + 2]);
+        foam.setMatrixAt(i, matrix);
+      }
+      foam.instanceMatrix.needsUpdate = true;
+      foam.computeBoundingSphere();
     },
     dispose() {
       surface.geometry.dispose();
       surfaceMaterial.dispose();
       particleGeometry.dispose();
       particleMaterial.dispose();
+      foamGeometry.dispose();
+      foamMaterial.dispose();
     },
   };
   return { root, rig, solver };
@@ -426,61 +688,142 @@ export function createHairRig(strandCount = 420, segments = 7): { root: THREE.Gr
   const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296; };
   const baseRadius = 0.76;
   const length = 0.58;
+  const rootNormals: THREE.Vector3[] = [];
+  const baseSettings: SimulationControls = { gravity: 5.8, wind: 2.2, stiffness: 0.9, damping: 0.986, comb: 0.18, clump: 0.22, curl: 0.32 };
   for (let strand = 0; strand < strandCount; strand++) {
     const y = 1 - 2 * ((strand + 0.5) / strandCount);
     const ring = Math.sqrt(Math.max(0, 1 - y * y));
     const theta = Math.PI * (3 - Math.sqrt(5)) * strand;
-    const normal = new THREE.Vector3(Math.cos(theta) * ring, y, Math.sin(theta) * ring);
+    const normal = new THREE.Vector3(Math.cos(theta) * ring, y, Math.sin(theta) * ring).normalize();
+    rootNormals.push(normal);
     const root = normal.clone().multiplyScalar(baseRadius);
     for (let segment = 0; segment <= segments; segment++) {
       const vertex = strand * (segments + 1) + segment;
       const p = vertex * 3;
-      const curl = Math.sin(segment * 0.7 + strand * 0.11) * 0.025;
+      const curl = Math.sin(segment * 0.7 + strand * 0.11) * 0.025 * baseSettings.curl;
       const point = root.clone().addScaledVector(normal, length * segment / segments);
       point.x += curl * Math.sin(theta);
       point.z += curl * Math.cos(theta);
+      point.x += (random() - 0.5) * 0.003 * segment;
+      point.z += (random() - 0.5) * 0.003 * segment;
       positions[p] = point.x; positions[p + 1] = point.y; positions[p + 2] = point.z;
       inverseMass[vertex] = segment === 0 ? 0 : 1;
       if (segment > 0) pairs.push([vertex - 1, vertex, 1]);
       if (segment > 1) pairs.push([vertex - 2, vertex, 0.28]);
+      if (segment > 3) pairs.push([vertex - 3, vertex, 0.08]);
     }
   }
   const system = new VerletSpringSystem(positions, inverseMass, buildConstraints(positions, pairs));
   system.groundY = -1.8;
-  const linePositions = new Float32Array(strandCount * segments * 2 * 3);
+  system.iterations = 5;
+  const clumpPairs: Array<[number, number, number]> = [];
+  // Neighboring guides receive low-compliance links so the groom can form controllable clumps.
+  for (let strand = 0; strand < strandCount - 1; strand++) {
+    for (let segment = 1; segment <= segments; segment++) {
+      const a = strand * (segments + 1) + segment;
+      const b = (strand + 1) * (segments + 1) + segment;
+      clumpPairs.push([a, b, 0]);
+    }
+  }
+  const clumpConstraints = buildConstraints(positions, clumpPairs);
+  system.constraints.push(...clumpConstraints);
+  const forces = new Float32Array(total * 3);
+  const cardPositions = new Float32Array(strandCount * segments * 4 * 3);
+  const cardIndices: number[] = [];
+  const cardColors = new Float32Array(strandCount * segments * 4 * 3);
+  for (let strand = 0; strand < strandCount; strand++) {
+    for (let segment = 0; segment < segments; segment++) {
+      const quad = strand * segments + segment;
+      const base = quad * 4;
+      const vertex = base * 3;
+      const t = segment / Math.max(1, segments - 1);
+      const shade = 0.7 + t * 0.3;
+      for (let k = 0; k < 4; k++) {
+        cardColors[vertex + k * 3] = shade;
+        cardColors[vertex + k * 3 + 1] = shade * 0.84;
+        cardColors[vertex + k * 3 + 2] = shade * 0.62;
+      }
+      cardIndices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+    }
+  }
   const lineGeometry = new THREE.BufferGeometry();
-  lineGeometry.setAttribute('position', new THREE.BufferAttribute(linePositions, 3).setUsage(THREE.DynamicDrawUsage));
-  const lineMaterial = new THREE.LineBasicMaterial({ color: '#A78B68', transparent: true, opacity: 0.88 });
-  const lines = new THREE.LineSegments(lineGeometry, lineMaterial);
-  const baseGeometry = new THREE.SphereGeometry(baseRadius, 24, 16);
+  lineGeometry.setAttribute('position', new THREE.BufferAttribute(cardPositions, 3).setUsage(THREE.DynamicDrawUsage));
+  lineGeometry.setAttribute('color', new THREE.BufferAttribute(cardColors, 3));
+  lineGeometry.setIndex(cardIndices);
+  const lineMaterial = new THREE.MeshPhysicalMaterial({
+    color: '#8E6845', vertexColors: true, roughness: 0.74, metalness: 0,
+    side: THREE.DoubleSide, clearcoat: 0.08,
+  });
+  const strandsMesh = new THREE.Mesh(lineGeometry, lineMaterial);
+  strandsMesh.name = 'Groom Strand Cards';
+  strandsMesh.castShadow = true;
+  strandsMesh.receiveShadow = true;
+  const baseGeometry = new THREE.SphereGeometry(baseRadius, 32, 24);
   const baseMaterial = new THREE.MeshStandardMaterial({ color: '#31271E', roughness: 0.88 });
   const baseMesh = new THREE.Mesh(baseGeometry, baseMaterial);
+  baseMesh.name = 'Groom Scalp';
   baseMesh.castShadow = true;
   const rootGroup = new THREE.Group();
-  rootGroup.add(baseMesh, lines);
-  const settings: SimulationControls = { gravity: 5.8, wind: 2.2, stiffness: 0.9, damping: 0.986 };
+  rootGroup.add(baseMesh, strandsMesh);
+  let elapsed = 0;
   const rig: SceneSimulationRig = {
-    type: 'hair', settings,
+    type: 'hair', settings: baseSettings,
     step(dt) {
-      system.step(dt, settings, 0);
-      let target = 0;
+      elapsed += Math.max(0, dt);
+      forces.fill(0);
       for (let strand = 0; strand < strandCount; strand++) {
-        const start = strand * (segments + 1);
-        for (let s = 0; s < segments; s++) {
-          const a = (start + s) * 3;
-          const b = (start + s + 1) * 3;
-          linePositions[target++] = system.positions[a];
-          linePositions[target++] = system.positions[a + 1];
-          linePositions[target++] = system.positions[a + 2];
-          linePositions[target++] = system.positions[b];
-          linePositions[target++] = system.positions[b + 1];
-          linePositions[target++] = system.positions[b + 2];
+        const normal = rootNormals[strand];
+        const theta = Math.atan2(normal.z, normal.x);
+        for (let segment = 1; segment <= segments; segment++) {
+          const vertex = strand * (segments + 1) + segment;
+          const p = vertex * 3;
+          const phase = elapsed * 3.2 + segment * 0.9 + strand * 0.21;
+          forces[p] = baseSettings.comb * 9.0 + Math.cos(phase) * baseSettings.curl * 2.1 * Math.sin(theta);
+          forces[p + 1] = Math.sin(phase * 0.7) * baseSettings.curl * 1.1;
+          forces[p + 2] = Math.sin(phase) * baseSettings.curl * 2.1 * Math.cos(theta);
         }
       }
-      (lineGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      for (const constraint of clumpConstraints) constraint.stiffness = THREE.MathUtils.clamp(baseSettings.clump, 0, 1) * 0.18;
+      system.step(dt, baseSettings, 0, forces);
+      let target = 0;
+      const side = new THREE.Vector3();
+      const tangent = new THREE.Vector3();
+      const normal = new THREE.Vector3();
+      for (let strand = 0; strand < strandCount; strand++) {
+        const strandStart = strand * (segments + 1);
+        const guideSide = new THREE.Vector3(-rootNormals[strand].z, 0, rootNormals[strand].x);
+        if (guideSide.lengthSq() < 1e-5) guideSide.set(1, 0, 0);
+        guideSide.normalize();
+        for (let segment = 0; segment < segments; segment++) {
+          const a = (strandStart + segment) * 3;
+          const b = (strandStart + segment + 1) * 3;
+          const start = new THREE.Vector3(system.positions[a], system.positions[a + 1], system.positions[a + 2]);
+          const end = new THREE.Vector3(system.positions[b], system.positions[b + 1], system.positions[b + 2]);
+          tangent.copy(end).sub(start).normalize();
+          side.copy(guideSide).addScaledVector(tangent, -guideSide.dot(tangent));
+          if (side.lengthSq() < 1e-5) side.set(1, 0, 0).cross(tangent);
+          side.normalize().multiplyScalar(0.006 * (1 - segment / segments * 0.86));
+          const base = (strand * segments + segment) * 4;
+          const points = [start.clone().add(side), start.clone().sub(side), end.clone().add(side), end.clone().sub(side)];
+          for (let k = 0; k < 4; k++) {
+            cardPositions[target++] = points[k].x;
+            cardPositions[target++] = points[k].y;
+            cardPositions[target++] = points[k].z;
+          }
+          void base;
+        }
+      }
+      const attribute = lineGeometry.getAttribute('position') as THREE.BufferAttribute;
+      attribute.needsUpdate = true;
+      lineGeometry.computeVertexNormals();
       lineGeometry.computeBoundingSphere();
     },
-    dispose() { lineGeometry.dispose(); lineMaterial.dispose(); baseGeometry.dispose(); baseMaterial.dispose(); },
+    dispose() {
+      lineGeometry.dispose();
+      lineMaterial.dispose();
+      baseGeometry.dispose();
+      baseMaterial.dispose();
+    },
   };
   return { root: rootGroup, rig };
 }
