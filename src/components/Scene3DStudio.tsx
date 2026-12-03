@@ -10,6 +10,8 @@ import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -356,6 +358,15 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const selectedRef = useRef<THREE.Object3D | null>(null);
   const gridRef = useRef<THREE.GridHelper | null>(null);
   const environmentTextureRef = useRef<THREE.Texture | null>(null);
+  const roomEnvironmentTextureRef = useRef<THREE.Texture | null>(null);
+  const environmentSourceTextureRef = useRef<THREE.Texture | null>(null);
+  const pmremGeneratorRef = useRef<THREE.PMREMGenerator | null>(null);
+  const environmentFileInputRef = useRef<HTMLInputElement>(null);
+  const goboImageInputRef = useRef<HTMLInputElement>(null);
+  const goboMaterialsRef = useRef<Set<THREE.Material>>(new Set());
+  const goboShadersRef = useRef<Map<THREE.Material, { uniforms: Record<string, { value: unknown }> }>>(new Map());
+  const goboProjectorCamerasRef = useRef([new THREE.PerspectiveCamera(), new THREE.PerspectiveCamera()]);
+  const goboFallbackTextureRef = useRef<THREE.DataTexture | null>(null);
   const axesRef = useRef<THREE.AxesHelper | null>(null);
   const selectionHelperRef = useRef<THREE.BoxHelper | null>(null);
   const playingRef = useRef(false);
@@ -391,6 +402,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [currentTime, setCurrentTime] = useState(0);
   const [keyframeCount, setKeyframeCount] = useState(0);
   const [background, setBackground] = useState('#101722');
+  const [environmentName, setEnvironmentName] = useState('Studio Room');
+  const [environmentIntensity, setEnvironmentIntensity] = useState(0.9);
+  const [environmentRotation, setEnvironmentRotation] = useState(0);
+  const [showEnvironmentBackground, setShowEnvironmentBackground] = useState(false);
+  const [environmentBlur, setEnvironmentBlur] = useState(0);
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showProceduralGraph, setShowProceduralGraph] = useState(false);
   const [sculptMode, setSculptMode] = useState(false);
@@ -466,6 +482,118 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     return found;
   }, []);
 
+  const ensureGoboMaterial = useCallback((material: THREE.Material) => {
+    goboMaterialsRef.current.add(material);
+    if (material.userData.kinetixGoboPatched) return;
+    const standard = material as THREE.MeshStandardMaterial;
+    if (!(standard as THREE.MeshStandardMaterial & { isMeshStandardMaterial?: boolean }).isMeshStandardMaterial) return;
+    const originalCompile = material.onBeforeCompile.bind(material);
+    const originalCacheKey = material.customProgramCacheKey.bind(material);
+    material.onBeforeCompile = function (this: THREE.Material, shader, renderer) {
+      originalCompile.call(this, shader, renderer);
+      const fallback = goboFallbackTextureRef.current;
+      shader.uniforms.kinetixGoboMap0 = { value: fallback };
+      shader.uniforms.kinetixGoboMap1 = { value: fallback };
+      shader.uniforms.kinetixGoboMatrix0 = { value: new THREE.Matrix4() };
+      shader.uniforms.kinetixGoboMatrix1 = { value: new THREE.Matrix4() };
+      shader.uniforms.kinetixGoboEnabled0 = { value: 0 };
+      shader.uniforms.kinetixGoboEnabled1 = { value: 0 };
+      shader.uniforms.kinetixGoboIntensity0 = { value: 1 };
+      shader.uniforms.kinetixGoboIntensity1 = { value: 1 };
+      const vertexCommon = `
+        uniform mat4 kinetixGoboMatrix0;
+        uniform mat4 kinetixGoboMatrix1;
+        varying vec4 vKinetixGoboClip0;
+        varying vec4 vKinetixGoboClip1;
+      `;
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\n' + vertexCommon);
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        '#include <worldpos_vertex>\n' +
+        'vKinetixGoboClip0 = kinetixGoboMatrix0 * worldPosition;\n' +
+        'vKinetixGoboClip1 = kinetixGoboMatrix1 * worldPosition;'
+      );
+      const fragmentCommon = `
+        uniform sampler2D kinetixGoboMap0;
+        uniform sampler2D kinetixGoboMap1;
+        uniform float kinetixGoboEnabled0;
+        uniform float kinetixGoboEnabled1;
+        uniform float kinetixGoboIntensity0;
+        uniform float kinetixGoboIntensity1;
+        varying vec4 vKinetixGoboClip0;
+        varying vec4 vKinetixGoboClip1;
+      `;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\n' + fragmentCommon);
+      const projectionCode = `
+        float kinetixCookie = 1.0;
+        if (kinetixGoboEnabled0 > 0.5 && vKinetixGoboClip0.w > 0.0) {
+          vec3 p = vKinetixGoboClip0.xyz / max(0.00001, vKinetixGoboClip0.w);
+          vec2 uv = p.xy * 0.5 + 0.5;
+          if (p.z >= -1.0 && p.z <= 1.0 && uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            float mask = texture2D(kinetixGoboMap0, uv).r;
+            kinetixCookie *= mix(1.0, mask, clamp(kinetixGoboIntensity0, 0.0, 1.0));
+          }
+        }
+        if (kinetixGoboEnabled1 > 0.5 && vKinetixGoboClip1.w > 0.0) {
+          vec3 p = vKinetixGoboClip1.xyz / max(0.00001, vKinetixGoboClip1.w);
+          vec2 uv = p.xy * 0.5 + 0.5;
+          if (p.z >= -1.0 && p.z <= 1.0 && uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            float mask = texture2D(kinetixGoboMap1, uv).r;
+            kinetixCookie *= mix(1.0, mask, clamp(kinetixGoboIntensity1, 0.0, 1.0));
+          }
+        }
+        outgoingLight *= kinetixCookie;
+      `;
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', projectionCode + '\n#include <opaque_fragment>');
+      goboShadersRef.current.set(this, shader as unknown as { uniforms: Record<string, { value: unknown }> });
+    };
+    material.customProgramCacheKey = () => originalCacheKey() + '|kinetix-image-gobo-v1';
+    material.userData.kinetixGoboPatched = true;
+    material.needsUpdate = true;
+  }, []);
+
+  const updateGoboProjectors = useCallback((scene: THREE.Scene) => {
+    const projectors: THREE.SpotLight[] = [];
+    scene.traverse((object) => {
+      const spot = object as THREE.SpotLight;
+      if (spot.isSpotLight && spot.userData.kinetixGoboTexture) projectors.push(spot);
+    });
+    const fallback = goboFallbackTextureRef.current;
+    for (let index = 0; index < 2; index++) {
+      const light = projectors[index];
+      const camera = goboProjectorCamerasRef.current[index];
+      let texture: THREE.Texture | null = null;
+      let intensity = 1;
+      let enabled = 0;
+      const matrix = new THREE.Matrix4();
+      if (light) {
+        texture = light.userData.kinetixGoboTexture as THREE.Texture;
+        intensity = Number(light.userData.kinetixGoboIntensity ?? 1);
+        const position = light.getWorldPosition(new THREE.Vector3());
+        const target = light.target.getWorldPosition(new THREE.Vector3());
+        camera.position.copy(position);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(target);
+        camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(light.angle * 2), 5, 170);
+        camera.aspect = 1;
+        camera.near = 0.01;
+        camera.far = Math.max(0.1, light.distance || 1000);
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld(true);
+        matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        enabled = 1;
+      }
+      for (const material of goboMaterialsRef.current) {
+        const shader = goboShadersRef.current.get(material);
+        if (!shader) continue;
+        shader.uniforms[`kinetixGoboMap${index}`].value = texture ?? fallback;
+        (shader.uniforms[`kinetixGoboMatrix${index}`].value as THREE.Matrix4).copy(matrix);
+        shader.uniforms[`kinetixGoboIntensity${index}`].value = intensity;
+        shader.uniforms[`kinetixGoboEnabled${index}`].value = enabled;
+      }
+    }
+  }, []);
+
   const markObject = useCallback((object: THREE.Object3D, kind: SceneKind, name: string) => {
     object.name = name;
     object.userData.kinetixObject = true;
@@ -481,6 +609,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       color: '#8aa9d5', roughness: 0.38, metalness: 0.12, clearcoat: 0.18,
     });
     const mesh = new THREE.Mesh(createGeometry(kind, params), material);
+    ensureGoboMaterial(material);
     const label = kind.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
     markObject(mesh, 'mesh', label);
     mesh.userData.geometryKind = kind;
@@ -494,7 +623,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     selectObject(mesh);
     setStatus('Added ' + label);
     setShowAddMenu(false);
-  }, [markObject, selectObject]);
+  }, [ensureGoboMaterial, markObject, selectObject]);
 
   const addGroup = useCallback(() => {
     const scene = sceneRef.current;
@@ -518,6 +647,22 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       RectAreaLightUniformsLib.init();
       const area = new THREE.RectAreaLight('#ffffff', 3, 4, 3);
       area.position.set(2, 4, 3);
+      const shadowSamples: THREE.SpotLight[] = [];
+      const sampleOffsets = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+      sampleOffsets.forEach(([x, y]) => {
+        const proxy = new THREE.SpotLight('#ffffff', 0.45, 40, Math.PI * 0.36, 0.72, 2);
+        proxy.position.set(x * area.width * 0.22, y * area.height * 0.22, 0);
+        proxy.target.position.set(proxy.position.x, proxy.position.y, -24);
+        proxy.castShadow = true;
+        proxy.shadow.mapSize.set(512, 512);
+        proxy.shadow.bias = -0.00015;
+        proxy.shadow.normalBias = 0.025;
+        proxy.shadow.radius = 4;
+        area.add(proxy);
+        area.add(proxy.target);
+        shadowSamples.push(proxy);
+      });
+      area.userData.kinetixShadowProxies = shadowSamples;
       light = area;
     } else if (kind === 'directional') {
       const directional = new THREE.DirectionalLight('#ffffff', 2.4);
@@ -589,9 +734,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       geometry.computeBoundingBox();
       const width = geometry.boundingBox ? geometry.boundingBox.max.x - geometry.boundingBox.min.x : 0;
       geometry.translate(-width / 2, 0, 0);
-      const mesh = new THREE.Mesh(geometry, new THREE.MeshPhysicalMaterial({
+      const textMaterial = new THREE.MeshPhysicalMaterial({
         color: '#c1d8ff', metalness: 0.48, roughness: 0.24, clearcoat: 0.45,
-      }));
+      });
+      ensureGoboMaterial(textMaterial);
+      const mesh = new THREE.Mesh(geometry, textMaterial);
       markObject(mesh, 'text', '3D Text');
       mesh.castShadow = true;
       mesh.position.y = 0.1;
@@ -602,7 +749,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       setError(cause instanceof Error ? cause.message : 'Could not create 3D text.');
     }
     setShowAddMenu(false);
-  }, [markObject, selectObject]);
+  }, [ensureGoboMaterial, markObject, selectObject]);
 
   useEffect(() => {
     if (!isOpen || !mountRef.current || rendererRef.current) return;
@@ -620,12 +767,17 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(background);
       const pmremGenerator = new THREE.PMREMGenerator(activeRenderer);
+      pmremGeneratorRef.current = pmremGenerator;
       const roomEnvironment = new RoomEnvironment();
       const environmentTexture = pmremGenerator.fromScene(roomEnvironment, 0.04).texture;
       roomEnvironment.dispose();
       scene.environment = environmentTexture;
       environmentTextureRef.current = environmentTexture;
-      pmremGenerator.dispose();
+      roomEnvironmentTextureRef.current = environmentTexture;
+      const whiteGobo = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+      whiteGobo.colorSpace = THREE.NoColorSpace;
+      whiteGobo.needsUpdate = true;
+      goboFallbackTextureRef.current = whiteGobo;
       const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 4000);
       camera.position.set(6, 4.2, 7);
       camera.lookAt(0, 0.3, 0);
@@ -727,6 +879,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         }
         lastFrameRef.current = now;
         orbit.update();
+        updateGoboProjectors(scene);
         rendererRef.current.autoClear = false;
         rendererRef.current.clear();
         rendererRef.current.render(helperScene, camera);
@@ -756,8 +909,24 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
       selectionHelperRef.current?.dispose();
+      sceneRef.current?.traverse((object) => {
+        const texture = object.userData.kinetixGoboTexture as THREE.Texture | undefined;
+        texture?.dispose();
+      });
       environmentTextureRef.current?.dispose();
+      if (roomEnvironmentTextureRef.current && roomEnvironmentTextureRef.current !== environmentTextureRef.current) {
+        roomEnvironmentTextureRef.current.dispose();
+      }
+      environmentSourceTextureRef.current?.dispose();
+      pmremGeneratorRef.current?.dispose();
+      goboFallbackTextureRef.current?.dispose();
       environmentTextureRef.current = null;
+      roomEnvironmentTextureRef.current = null;
+      environmentSourceTextureRef.current = null;
+      pmremGeneratorRef.current = null;
+      goboFallbackTextureRef.current = null;
+      goboMaterialsRef.current.clear();
+      goboShadersRef.current.clear();
       renderer?.dispose();
       if (renderer?.domElement.parentElement) renderer.domElement.parentElement.removeChild(renderer.domElement);
       rendererRef.current = null;
@@ -770,7 +939,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       selectedRef.current = null;
       selectionHelperRef.current = null;
     };
-  }, [isOpen, refreshScene]);
+  }, [isOpen, refreshScene, updateGoboProjectors]);
 
   useEffect(() => {
     playingRef.current = isPlaying;
@@ -786,8 +955,16 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   }, [currentTime, isPlaying, refreshScene]);
 
   useEffect(() => {
-    if (sceneRef.current) sceneRef.current.background = new THREE.Color(background);
-  }, [background]);
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const source = environmentSourceTextureRef.current;
+    scene.background = showEnvironmentBackground && source ? source : new THREE.Color(background);
+    scene.backgroundIntensity = environmentIntensity;
+    scene.environmentIntensity = environmentIntensity;
+    scene.backgroundBlurriness = environmentBlur;
+    scene.environmentRotation.set(0, THREE.MathUtils.degToRad(environmentRotation), 0);
+    scene.backgroundRotation.set(0, THREE.MathUtils.degToRad(environmentRotation), 0);
+  }, [background, environmentBlur, environmentIntensity, environmentRotation, showEnvironmentBackground]);
 
   useEffect(() => {
     transformRef.current?.setSpace(spaceMode);
@@ -889,6 +1066,112 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     refreshScene();
   }, [refreshScene]);
 
+  const loadEnvironmentFile = useCallback(async (file: File) => {
+    const scene = sceneRef.current;
+    const generator = pmremGeneratorRef.current;
+    if (!scene || !generator) {
+      setError('The 3D renderer is not ready to load an environment.');
+      return;
+    }
+    const extension = file.name.toLowerCase().split('.').pop();
+    if (!['hdr', 'exr', 'png', 'jpg', 'jpeg', 'webp', 'avif'].includes(extension ?? '')) {
+      setError('Use an HDR, EXR or equirectangular PNG/JPG/WebP image.');
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setError('');
+    setStatus('Preparing HDRI environment · ' + file.name);
+    let texture: THREE.Texture | null = null;
+    try {
+      if (extension === 'hdr') texture = await new RGBELoader().loadAsync(url);
+      else if (extension === 'exr') texture = await new EXRLoader().loadAsync(url);
+      else {
+        texture = await new THREE.TextureLoader().loadAsync(url);
+        texture.colorSpace = THREE.SRGBColorSpace;
+      }
+      texture.mapping = THREE.EquirectangularReflectionMapping;
+      texture.needsUpdate = true;
+      const generated = generator.fromEquirectangular(texture).texture;
+      const oldEnvironment = environmentTextureRef.current;
+      if (oldEnvironment && oldEnvironment !== roomEnvironmentTextureRef.current) oldEnvironment.dispose();
+      environmentSourceTextureRef.current?.dispose();
+      environmentSourceTextureRef.current = texture;
+      environmentTextureRef.current = generated;
+      scene.environment = generated;
+      scene.background = texture;
+      scene.environmentIntensity = environmentIntensity;
+      scene.backgroundIntensity = environmentIntensity;
+      scene.environmentRotation.set(0, THREE.MathUtils.degToRad(environmentRotation), 0);
+      scene.backgroundRotation.set(0, THREE.MathUtils.degToRad(environmentRotation), 0);
+      setEnvironmentName(file.name);
+      setShowEnvironmentBackground(true);
+      setStatus('HDRI environment active · ' + file.name);
+    } catch (cause) {
+      texture?.dispose();
+      setError(cause instanceof Error ? cause.message : 'Could not decode this HDRI file.');
+      setStatus('HDRI import failed');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }, [environmentIntensity, environmentRotation]);
+
+  const clearEnvironmentFile = useCallback(() => {
+    const scene = sceneRef.current;
+    const current = environmentTextureRef.current;
+    if (current && current !== roomEnvironmentTextureRef.current) current.dispose();
+    environmentSourceTextureRef.current?.dispose();
+    environmentSourceTextureRef.current = null;
+    environmentTextureRef.current = roomEnvironmentTextureRef.current;
+    if (scene) {
+      scene.environment = roomEnvironmentTextureRef.current;
+      scene.background = new THREE.Color(background);
+      scene.backgroundBlurriness = 0;
+      scene.environmentIntensity = environmentIntensity;
+      scene.backgroundIntensity = environmentIntensity;
+    }
+    setEnvironmentName('Studio Room');
+    setShowEnvironmentBackground(false);
+    setStatus('Restored built-in studio environment');
+  }, [background, environmentIntensity]);
+
+  const loadGoboImage = useCallback(async (file: File) => {
+    const light = selectedRef.current as THREE.SpotLight | null;
+    const scene = sceneRef.current;
+    if (!scene || !light?.isSpotLight) {
+      setError('Select a Spot Light before importing an image gobo.');
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const texture = await new THREE.TextureLoader().loadAsync(url);
+      URL.revokeObjectURL(url);
+      texture.colorSpace = THREE.NoColorSpace;
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = true;
+      texture.flipY = true;
+      texture.needsUpdate = true;
+      const previous = light.userData.kinetixGoboTexture as THREE.Texture | undefined;
+      previous?.dispose();
+      light.userData.kinetixGoboTexture = texture;
+      light.userData.kinetixGoboIntensity = 1;
+      scene.traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        materials.forEach(ensureGoboMaterial);
+      });
+      setError('');
+      setStatus('Image gobo projected from ' + file.name);
+    } catch (cause) {
+      URL.revokeObjectURL(url);
+      setError(cause instanceof Error ? cause.message : 'Could not load the gobo texture.');
+      setStatus('Gobo import failed');
+    }
+  }, [ensureGoboMaterial]);
+
   const renameSelected = useCallback((name: string) => {
     if (!selectedRef.current) return;
     selectedRef.current.name = name.trim().slice(0, 80) || 'Object';
@@ -905,6 +1188,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const deleteSelected = useCallback(() => {
     const object = selectedRef.current;
     if (!object || !sceneRef.current) return;
+    object.traverse((node) => {
+      const texture = node.userData.kinetixGoboTexture as THREE.Texture | undefined;
+      texture?.dispose();
+    });
     object.parent?.remove(object);
     disposeObject(object);
     selectObject(null);
@@ -921,6 +1208,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       if (mesh.isMesh) {
         if (Array.isArray(mesh.material)) mesh.material = mesh.material.map((item) => item.clone());
         else mesh.material = mesh.material.clone();
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        materials.forEach(ensureGoboMaterial);
       }
     });
     markObject(clone, object.userData.kinetixKind as SceneKind, object.name + ' Copy');
@@ -929,7 +1218,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     scene.add(clone);
     selectObject(clone);
     setStatus('Object duplicated');
-  }, [markObject, selectObject]);
+  }, [ensureGoboMaterial, markObject, selectObject]);
 
   const recordKeyframe = useCallback(() => {
     const object = selectedRef.current;
@@ -1026,6 +1315,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         if (mesh.isMesh) {
           mesh.castShadow = true;
           mesh.receiveShadow = true;
+          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          materials.forEach(ensureGoboMaterial);
         }
       });
       scene.add(root);
@@ -1078,7 +1369,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       setError(cause instanceof Error ? cause.message : 'Could not open this model.');
       setStatus('Import failed');
     }
-  }, [markObject, selectObject]);
+  }, [ensureGoboMaterial, markObject, selectObject]);
 
   const importAlembic = useCallback(async () => {
     const scene = sceneRef.current;
@@ -1564,6 +1855,24 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     height?: number;
     groundColor?: THREE.Color;
   }) | null;
+  const selectedAreaShadowProxies = (selectedThreeLight?.userData.kinetixShadowProxies as THREE.SpotLight[] | undefined) ?? [];
+  const shadowControlType = {} as THREE.Light & {
+    castShadow: boolean;
+    shadow: {
+      bias: number;
+      normalBias: number;
+      radius: number;
+      intensity: number;
+      mapSize: { width: number; height: number; set(width: number, height: number): void };
+      map?: { dispose(): void } | null;
+    };
+  };
+  const selectedShadowLights = selectedThreeLight?.isRectAreaLight
+    ? selectedAreaShadowProxies as typeof shadowControlType[]
+    : selectedThreeLight?.shadow
+      ? [selectedThreeLight as unknown as typeof shadowControlType]
+      : [];
+  const selectedShadowLight = selectedShadowLights[0] ?? null;
 
   if (!isOpen) return null;
 
@@ -1894,13 +2203,59 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Light · Photometrics &amp; Shadows</div>
                 <label className="mb-2 flex items-center justify-between text-[11px] text-[#B5C4D7]">Light Color<input type="color" value={inspector.color} onChange={(event) => {
                   const light = selectedRef.current as THREE.Light | null;
-                  if (light) { light.color.set(event.target.value); refreshScene(); }
+                  if (light) {
+                    light.color.set(event.target.value);
+                    const proxies = light.userData.kinetixShadowProxies as THREE.SpotLight[] | undefined;
+                    proxies?.forEach((proxy) => proxy.color.set(event.target.value));
+                    refreshScene();
+                  }
                 }} className="h-7 w-12 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
                 {numberField('Intensity', inspector.intensity, (value) => {
                   const light = selectedRef.current as THREE.Light | null;
-                  if (light) { light.intensity = Math.max(0, value); refreshScene(); }
+                  if (light) {
+                    light.intensity = Math.max(0, value);
+                    const proxies = light.userData.kinetixShadowProxies as THREE.SpotLight[] | undefined;
+                    proxies?.forEach((proxy) => { proxy.intensity = Math.max(0.05, value * 0.15); });
+                    refreshScene();
+                  }
                 })}
                 {selectedThreeLight?.isSpotLight && <>
+                  <div className="rounded border border-[#34465B] bg-[#111821] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold text-[#BFD7F2]">Image Gobo Projection</span>
+                      <span className="text-[9px] text-[#7E91A8]">Spotlight Cookie</span>
+                    </div>
+                    <input ref={goboImageInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/avif"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        event.target.value = '';
+                        if (file) void loadGoboImage(file);
+                      }} className="hidden" />
+                    <button type="button" onClick={() => goboImageInputRef.current?.click()}
+                      className="w-full rounded border border-[#3B5877] bg-[#172A40] px-2 py-1.5 text-left text-[10px] text-[#D6E7FA] hover:bg-[#203B58]">
+                      Import Image Gobo
+                    </button>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate text-[9px] text-[#A3B4C9]">{selectedThreeLight.userData.kinetixGoboTexture ? 'Custom image active' : 'No image assigned'}</span>
+                      {selectedThreeLight.userData.kinetixGoboTexture && <button type="button" onClick={() => {
+                        const texture = selectedThreeLight.userData.kinetixGoboTexture as THREE.Texture;
+                        texture.dispose();
+                        delete selectedThreeLight.userData.kinetixGoboTexture;
+                        delete selectedThreeLight.userData.kinetixGoboIntensity;
+                        refreshScene();
+                      }} className="rounded px-2 py-1 text-[9px] text-[#FCA5A5] hover:bg-[#3A2229]">Remove</button>}
+                    </div>
+                    {selectedThreeLight.userData.kinetixGoboTexture && (
+                      <label className="block text-[9px] text-[#A3B4C9]">Gobo Strength · {Math.round(Number(selectedThreeLight.userData.kinetixGoboIntensity ?? 1) * 100)}%
+                        <input type="range" min="0" max="1" step="0.01" value={Number(selectedThreeLight.userData.kinetixGoboIntensity ?? 1)}
+                          onChange={(event) => {
+                            selectedThreeLight.userData.kinetixGoboIntensity = Number(event.target.value);
+                            refreshScene();
+                          }} className="mt-1 w-full accent-[#72A9EE]" />
+                      </label>
+                    )}
+                    <p className="text-[9px] leading-4 text-[#7F91A8]">The uploaded image is projected through the spotlight frustum onto standard/PBR mesh surfaces in real time.</p>
+                  </div>
                   {numberField('Cone Angle · Degrees', (selectedThreeLight.angle ?? Math.PI / 5) * 180 / Math.PI, (value) => {
                     selectedThreeLight.angle = value * Math.PI / 180;
                     refreshScene();
@@ -1926,14 +2281,24 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 </>}
                 {selectedThreeLight?.isRectAreaLight && <>
                   {numberField('Area Width', selectedThreeLight.width ?? 4, (value) => {
-                    selectedThreeLight.width = value;
+                    selectedThreeLight.width = Math.max(0.05, value);
+                    selectedAreaShadowProxies.forEach((proxy, index) => {
+                      const x = index % 2 === 0 ? -1 : 1;
+                      proxy.position.x = x * (selectedThreeLight.width ?? 4) * 0.22;
+                      proxy.target.position.x = proxy.position.x;
+                    });
                     refreshScene();
                   })}
                   {numberField('Area Height', selectedThreeLight.height ?? 3, (value) => {
-                    selectedThreeLight.height = value;
+                    selectedThreeLight.height = Math.max(0.05, value);
+                    selectedAreaShadowProxies.forEach((proxy, index) => {
+                      const y = index < 2 ? -1 : 1;
+                      proxy.position.y = y * (selectedThreeLight.height ?? 3) * 0.22;
+                      proxy.target.position.y = proxy.position.y;
+                    });
                     refreshScene();
                   })}
-                  <p className="text-[9px] leading-4 text-[#7F91A8]">Rectangular area lights provide soft source illumination but do not cast shadow maps in Three.js.</p>
+                  <p className="text-[9px] leading-4 text-[#7F91A8]">Four shadow-casting spotlight samples approximate a soft rectangular source. Shadow maps are real-time; softness is increased by PCF filtering.</p>
                 </>}
                 {selectedThreeLight?.isHemisphereLight && (
                   <label className="flex items-center justify-between text-[10px] text-[#A3B4C9]">Ground Color<input type="color"
@@ -1943,22 +2308,22 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                       refreshScene();
                     }} className="h-6 w-10 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
                 )}
-                {selectedThreeLight && selectedThreeLight.shadow && <>
+                {selectedShadowLights.length > 0 && selectedShadowLight && <>
                   <label className="flex items-center justify-between text-[10px] text-[#A3B4C9]">
                     Cast Shadows
-                    <input type="checkbox" checked={Boolean(selectedThreeLight.castShadow)} onChange={(event) => {
-                      selectedThreeLight.castShadow = event.target.checked;
+                    <input type="checkbox" checked={selectedShadowLights.some((shadowLight) => shadowLight.castShadow)} onChange={(event) => {
+                      selectedShadowLights.forEach((shadowLight) => { shadowLight.castShadow = event.target.checked; });
                       refreshScene();
                     }} />
                   </label>
                   <label className="block text-[10px] text-[#A3B4C9]">Shadow Map Resolution
-                    <select value={selectedThreeLight.shadow.mapSize.width} onChange={(event) => {
+                    <select value={selectedShadowLight.shadow.mapSize.width} onChange={(event) => {
                       const resolution = Number(event.target.value);
-                      selectedThreeLight.shadow?.map?.dispose();
-                      if (selectedThreeLight.shadow) {
-                        selectedThreeLight.shadow.map = null;
-                        selectedThreeLight.shadow.mapSize.set(resolution, resolution);
-                      }
+                      selectedShadowLights.forEach((shadowLight) => {
+                        shadowLight.shadow.map?.dispose();
+                        shadowLight.shadow.map = null;
+                        shadowLight.shadow.mapSize.set(resolution, resolution);
+                      });
                       refreshScene();
                     }} className="mt-1 w-full rounded border border-[#34465B] bg-[#111821] px-2 py-1.5 text-xs text-[#D8E4F4]">
                       <option value={512}>512 × 512 · Fast</option>
@@ -1967,28 +2332,57 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                       <option value={4096}>4096 × 4096 · Ultra</option>
                     </select>
                   </label>
-                  {numberField('Shadow Opacity / Darkness (%)', selectedThreeLight.shadow.intensity * 100, (value) => {
-                    if (selectedThreeLight.shadow) selectedThreeLight.shadow.intensity = Math.max(0, Math.min(100, value)) / 100;
+                  {numberField('Shadow Darkness (%)', selectedShadowLight.shadow.intensity * 100, (value) => {
+                    selectedShadowLights.forEach((shadowLight) => { shadowLight.shadow.intensity = Math.max(0, Math.min(100, value)) / 100; });
                     refreshScene();
                   }, 1)}
-                  {numberField('Shadow Bias', selectedThreeLight.shadow.bias, (value) => {
-                    if (selectedThreeLight.shadow) selectedThreeLight.shadow.bias = value;
+                  {numberField('Shadow Bias', selectedShadowLight.shadow.bias, (value) => {
+                    selectedShadowLights.forEach((shadowLight) => { shadowLight.shadow.bias = value; });
                     refreshScene();
                   }, 0.00001)}
-                  {numberField('Normal Bias', selectedThreeLight.shadow.normalBias, (value) => {
-                    if (selectedThreeLight.shadow) selectedThreeLight.shadow.normalBias = value;
+                  {numberField('Normal Bias', selectedShadowLight.shadow.normalBias, (value) => {
+                    selectedShadowLights.forEach((shadowLight) => { shadowLight.shadow.normalBias = value; });
                     refreshScene();
                   }, 0.001)}
-                  {numberField('Shadow Softness · PCF Radius', selectedThreeLight.shadow.radius, (value) => {
-                    if (selectedThreeLight.shadow) selectedThreeLight.shadow.radius = value;
+                  {numberField('Shadow Softness · PCF Radius', selectedShadowLight.shadow.radius, (value) => {
+                    selectedShadowLights.forEach((shadowLight) => { shadowLight.shadow.radius = value; });
                     refreshScene();
                   }, 0.25)}
-                  <p className="text-[9px] leading-4 text-[#7F91A8]">Per-light real shadow controls use the WebGL shadow-map renderer. Global shadow rendering must also be enabled below.</p>
+                  <p className="text-[9px] leading-4 text-[#7F91A8]">Area sources use four live shadow-map samples. Higher map sizes increase GPU memory and render cost; global shadow rendering must be enabled.</p>
                 </>}
               </div>}
             </>}
-            <div className="border-t border-[#2A3747] pt-3">
-              <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Scene Settings</div>
+            <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
+              <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">HDRI Environment</div>
+              <input ref={environmentFileInputRef} type="file" accept=".hdr,.exr,.png,.jpg,.jpeg,.webp,.avif,image/*"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void loadEnvironmentFile(file);
+                }} className="hidden" />
+              <button type="button" onClick={() => environmentFileInputRef.current?.click()}
+                className="w-full rounded border border-[#3B5877] bg-[#172A40] px-2.5 py-2 text-left text-[10px] text-[#D6E7FA] hover:bg-[#203B58]">
+                Import HDR / EXR / Equirectangular Image
+              </button>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-[#A3B4C9]">
+                <span className="min-w-0 truncate">{environmentName}</span>
+                {environmentSourceTextureRef.current && <button type="button" onClick={clearEnvironmentFile} className="shrink-0 rounded px-2 py-1 text-[#FCA5A5] hover:bg-[#3A2229]">Reset</button>}
+              </div>
+              <label className="block text-[10px] text-[#A3B4C9]">Environment Intensity · {environmentIntensity.toFixed(2)}×
+                <input type="range" min="0" max="3" step="0.05" value={environmentIntensity} onChange={(event) => setEnvironmentIntensity(Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+              </label>
+              <label className="block text-[10px] text-[#A3B4C9]">Environment Rotation · {environmentRotation}°
+                <input type="range" min="0" max="360" step="1" value={environmentRotation} onChange={(event) => setEnvironmentRotation(Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+              </label>
+              <label className="block text-[10px] text-[#A3B4C9]">Background Blur · {environmentBlur.toFixed(2)}
+                <input type="range" min="0" max="1" step="0.01" value={environmentBlur} onChange={(event) => setEnvironmentBlur(Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+              </label>
+              <label className="flex items-center gap-2 text-[10px] text-[#A3B4C9]">
+                <input type="checkbox" checked={showEnvironmentBackground} onChange={(event) => setShowEnvironmentBackground(event.target.checked)} />
+                Show HDRI as viewport background
+              </label>
+              <div className="border-t border-[#2A3747] pt-3">
+                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Scene Settings</div>
               <label className="flex items-center justify-between text-[11px] text-[#B5C4D7]">Viewport Background<input type="color" value={background} onChange={(event) => setBackground(event.target.value)} className="h-7 w-12 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
               <label className="mt-2 flex items-center gap-2 text-[10px] text-[#A3B4C9]"><input type="checkbox" checked={shadows} onChange={(event) => setShadows(event.target.checked)} />Real-time shadows</label>
             </div>

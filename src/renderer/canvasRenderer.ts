@@ -22,6 +22,7 @@ import {
   resolveCameraViewState,
   resolveWorldTransform,
   rotateVector3,
+  createPolygonalApertureKernel,
 } from '../engine/math3d';
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime, sampleMotionPath } from '../engine/keyframes';
 import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
@@ -51,6 +52,170 @@ export function createMediaCache(): MediaCache {
     videos: new Map(),
     scratch: new Map(),
   };
+}
+
+function applyPolygonalApertureBlur(
+  source: HTMLCanvasElement,
+  cache: MediaCache,
+  cacheKey: string,
+  radius: number,
+  blades: number,
+  rotationDegrees: number
+): void {
+  if (radius < 0.5 || blades < 3) return;
+  // Cap scratch pixels to keep high-resolution 4K projects responsive on CPUs.
+  const scale = Math.min(0.5, Math.sqrt(262144 / Math.max(1, source.width * source.height)));
+  const outputWidth = Math.max(1, Math.ceil(source.width * scale));
+  const outputHeight = Math.max(1, Math.ceil(source.height * scale));
+  const output = getScratchCanvas(cache, cacheKey, outputWidth, outputHeight);
+  const context = output.getContext('2d');
+  if (!context) return;
+  const samples = createPolygonalApertureKernel(radius, blades, rotationDegrees);
+  context.save();
+  context.globalCompositeOperation = 'lighter';
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'medium';
+  for (const sample of samples) {
+    context.globalAlpha = sample.weight;
+    context.drawImage(
+      source,
+      sample.x * scale,
+      sample.y * scale,
+      outputWidth,
+      outputHeight
+    );
+  }
+  context.restore();
+  const sourceContext = source.getContext('2d');
+  if (!sourceContext) return;
+  sourceContext.save();
+  sourceContext.setTransform(1, 0, 0, 1, 0, 0);
+  sourceContext.globalAlpha = 1;
+  sourceContext.globalCompositeOperation = 'copy';
+  sourceContext.clearRect(0, 0, source.width, source.height);
+  sourceContext.drawImage(output, 0, 0, source.width, source.height);
+  sourceContext.restore();
+}
+
+/** Applies a user's grayscale gobo image as a projected light cookie on the 2.5D layer. */
+function applyImageGoboProjection(
+  source: HTMLCanvasElement,
+  cache: MediaCache,
+  clip: TimelineClip,
+  layerWorld: ReturnType<typeof resolveWorldTransform>,
+  lights: TimelineClip[],
+  allClips: TimelineClip[],
+  globalTime: number,
+  width: number,
+  height: number
+): void {
+  const projectors = lights.filter((light) =>
+    light.lightProps?.lightType === 'spot' &&
+    (light.lightProps.goboImagePixels?.length ?? 0) > 0 &&
+    (light.lightProps.goboImageWidth ?? 0) > 0 &&
+    (light.lightProps.goboImageHeight ?? 0) > 0
+  );
+  if (projectors.length === 0 || clip.kind === 'camera' || clip.kind === 'light') return;
+  // A bounded pixel budget avoids a full-resolution CPU lighting pass on 4K timelines.
+  const sampleScale = Math.min(0.5, Math.sqrt(262144 / Math.max(1, width * height)));
+  const outputWidth = Math.max(1, Math.ceil(width * sampleScale));
+  const outputHeight = Math.max(1, Math.ceil(height * sampleScale));
+  const overlay = getScratchCanvas(cache, `gobo-image-${clip.id}`, outputWidth, outputHeight);
+  const overlayContext = overlay.getContext('2d');
+  if (!overlayContext) return;
+  overlayContext.drawImage(source, 0, 0, outputWidth, outputHeight);
+  const original = overlayContext.getImageData(0, 0, outputWidth, outputHeight);
+  const pixels = original.data;
+  const overlayPixels = overlayContext.createImageData(outputWidth, outputHeight);
+  const out = overlayPixels.data;
+  const layerOrientation = layerWorld.orientation ?? quaternionFromEuler(layerWorld.rotationX, layerWorld.rotationY, layerWorld.rotation);
+  const colorChannel = (hex: string, channel: number) => {
+    const value = parseInt(hex.replace('#', ''), 16);
+    return Number.isFinite(value) ? ((value >> (16 - channel * 8)) & 255) / 255 : 1;
+  };
+  const smooth = (edge0: number, edge1: number, value: number) => {
+    const t = Math.max(0, Math.min(1, (value - edge0) / Math.max(0.00001, edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  };
+  const goboSamples = projectors.map((light) => {
+    const props = light.lightProps!;
+    const world = resolveWorldTransform(light, allClips, globalTime);
+    const position = { x: world.x, y: world.y, z: -420 + world.z };
+    const orientation = world.orientation ?? quaternionFromEuler(world.rotationX, world.rotationY, world.rotation);
+    const inverse = { x: -orientation.x, y: -orientation.y, z: -orientation.z, w: orientation.w };
+    const cone = Math.max(0.01, Math.tan(Math.max(1, Math.min(179, props.coneAngle)) * Math.PI / 360));
+    const feather = Math.max(0, Math.min(100, props.coneFeather ?? 25)) / 100;
+    const outerCos = Math.cos(Math.max(1, Math.min(179, props.coneAngle)) * Math.PI / 360);
+    const innerCos = Math.cos(Math.max(1, Math.min(179, props.coneAngle)) * Math.PI / 360 * (1 - feather * 0.72));
+    const forward = rotateVector3({ x: 0, y: 0, z: 1 }, orientation);
+    const mode = props.falloffMode ?? 'smooth';
+    return {
+      props, position, inverse, cone, outerCos, innerCos, forward, mode,
+      red: colorChannel(props.useTemperature ? (props.temperatureKelvin && props.temperatureKelvin < 4200 ? '#FFB46A' : props.temperatureKelvin && props.temperatureKelvin > 6500 ? '#B7D5FF' : '#FFF0D4') : props.color, 0),
+      green: colorChannel(props.useTemperature ? (props.temperatureKelvin && props.temperatureKelvin < 4200 ? '#FFB46A' : props.temperatureKelvin && props.temperatureKelvin > 6500 ? '#B7D5FF' : '#FFF0D4') : props.color, 1),
+      blue: colorChannel(props.useTemperature ? (props.temperatureKelvin && props.temperatureKelvin < 4200 ? '#FFB46A' : props.temperatureKelvin && props.temperatureKelvin > 6500 ? '#B7D5FF' : '#FFF0D4') : props.color, 2),
+    };
+  });
+  for (let y = 0; y < outputHeight; y++) {
+    for (let x = 0; x < outputWidth; x++) {
+      const index = (y * outputWidth + x) * 4;
+      const sourceAlpha = pixels[index + 3] / 255;
+      if (sourceAlpha <= 0.01) continue;
+      const localPoint = {
+        x: ((x + 0.5) * (width / outputWidth) - width / 2) * layerWorld.scale / 100,
+        y: ((y + 0.5) * (height / outputHeight) - height / 2) * layerWorld.scale / 100,
+        z: 0,
+      };
+      const offset = rotateVector3(localPoint, layerOrientation);
+      const worldPoint = { x: layerWorld.x + offset.x, y: layerWorld.y + offset.y, z: layerWorld.z + offset.z };
+      let red = 0; let green = 0; let blue = 0; let alpha = 0;
+      for (const sample of goboSamples) {
+        const vector = {
+          x: worldPoint.x - sample.position.x,
+          y: worldPoint.y - sample.position.y,
+          z: worldPoint.z - sample.position.z,
+        };
+        const distance = Math.max(0.001, Math.hypot(vector.x, vector.y, vector.z));
+        const cosine = (vector.x * sample.forward.x + vector.y * sample.forward.y + vector.z * sample.forward.z) / distance;
+        const coneMask = smooth(sample.outerCos, sample.innerCos, cosine);
+        if (coneMask <= 0 || cosine <= 0) continue;
+        const local = rotateVector3(vector, sample.inverse);
+        const depth = Math.max(0.001, local.z);
+        const u = 0.5 + local.x / (2 * depth * sample.cone);
+        const v = 0.5 - local.y / (2 * depth * sample.cone);
+        if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+        const imageWidth = sample.props.goboImageWidth!;
+        const imageHeight = sample.props.goboImageHeight!;
+        const px = Math.min(imageWidth - 1, Math.max(0, Math.round(u * (imageWidth - 1))));
+        const py = Math.min(imageHeight - 1, Math.max(0, Math.round(v * (imageHeight - 1))));
+        const mask = (sample.props.goboImagePixels![py * imageWidth + px] ?? 255) / 255;
+        const falloff = sample.mode === 'none'
+          ? 1
+          : sample.mode === 'smooth'
+            ? 1 / (1 + distance / 620)
+            : Math.max(0, Math.min(2.5, 1 / Math.pow(Math.max(0.12, distance / 320), 2)));
+        const power = Math.max(0, Math.min(1.5, sample.props.intensity / 100)) * falloff * coneMask * mask * 0.34;
+        red += sample.red * power;
+        green += sample.green * power;
+        blue += sample.blue * power;
+        alpha += power;
+      }
+      if (alpha <= 0.001) continue;
+      out[index] = Math.round(Math.min(255, red * 255));
+      out[index + 1] = Math.round(Math.min(255, green * 255));
+      out[index + 2] = Math.round(Math.min(255, blue * 255));
+      out[index + 3] = Math.round(Math.min(255, sourceAlpha * Math.min(0.85, alpha) * 255));
+    }
+  }
+  overlayContext.putImageData(overlayPixels, 0, 0);
+  const sourceContext = source.getContext('2d');
+  if (!sourceContext) return;
+  sourceContext.save();
+  sourceContext.setTransform(1, 0, 0, 1, 0, 0);
+  sourceContext.globalAlpha = 1;
+  sourceContext.globalCompositeOperation = 'lighter';
+  sourceContext.drawImage(overlay, 0, 0, width, height);
+  sourceContext.restore();
 }
 
 function getScratchCanvas(
@@ -2270,21 +2435,31 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       shading.brightnessFactor,
       clip.colorGrade
     );
+    let polygonalBokehRadius = 0;
+    let polygonalBokehBlades = 0;
+    let polygonalBokehRotation = 0;
     // Depth-of-field is evaluated from camera-space depth, not screen-space distance.
     if (projection && activeCamera?.cameraProps?.depthOfField) {
       const camera = activeCamera.cameraProps;
       const focusDistance = Math.max(1, activeCameraView.focusDistance ?? camera.focusDistance ?? 900);
       const aperture = Math.max(0.7, Math.min(32, camera.aperture || 2.8));
       const blurStrength = Math.max(0, camera.dofBlurStrength ?? 1);
-      // A wider aperture (lower f-number) and stronger blur multiplier create more defocus.
       const defocus = Math.min(
         32,
         Math.abs(projection.depthZ - focusDistance) / focusDistance * (2.8 / aperture) * 6 * blurStrength
       );
       if (defocus > 0.25) {
-        baseFilter = baseFilter === 'none'
-          ? `blur(${defocus.toFixed(2)}px)`
-          : `${baseFilter} blur(${defocus.toFixed(2)}px)`;
+        const iris = camera.irisShape ?? 'circle';
+        const bladeCounts = { hexagon: 6, octagon: 8, decagon: 10, dodecagon: 12 } as const;
+        if (iris !== 'circle') {
+          polygonalBokehRadius = defocus;
+          polygonalBokehBlades = bladeCounts[iris];
+          polygonalBokehRotation = camera.irisRotation ?? 0;
+        } else {
+          baseFilter = baseFilter === 'none'
+            ? `blur(${defocus.toFixed(2)}px)`
+            : `${baseFilter} blur(${defocus.toFixed(2)}px)`;
+        }
       }
     }
     // Mask feather is applied to a separate alpha surface below, never to the artwork itself.
@@ -2841,6 +3016,18 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     }
 
     renderCtx.restore();
+
+    if (polygonalBokehRadius > 0.25) {
+      applyPolygonalApertureBlur(
+        layerTexture,
+        mediaCache,
+        `dof-aperture-${clip.id}`,
+        polygonalBokehRadius,
+        polygonalBokehBlades,
+        polygonalBokehRotation
+      );
+    }
+    applyImageGoboProjection(layerTexture, mediaCache, clip, world, activeLights, clips, playheadTime, width, height);
 
     if (evaluatedEffects.some((effect) => effect.enabled)) {
       // The renderer owns both legacy post effects and the extensible native plug-in stack.

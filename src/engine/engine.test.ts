@@ -51,6 +51,7 @@ import {
   applyLumaMatteToPixels,
   quaternionFromEuler,
   rotateVector3,
+  createPolygonalApertureKernel,
 } from './math3d';
 import { applyMotionPresetToClip } from '../data/motionPresets';
 import { findStaleAudioClipIds } from '../audio/audioEngine';
@@ -1546,3 +1547,51 @@ test('Lumetri creative looks, faded film and shadow/highlight tints modify pixel
   applyLumetriBuiltInLookToPixels(pixels, 'Teal & Orange Blockbuster', 70);
   assert.notDeepEqual([...pixels], lookBefore);
 });
+
+
+test('polygonal bokeh iris builds normalized six-to-twelve blade aperture kernels', () => {
+  for (const blades of [6, 8, 10, 12]) {
+    const kernel = createPolygonalApertureKernel(18, blades, 22);
+    assert.equal(kernel.length, 1 + blades * 2);
+    assert.ok(Math.abs(kernel.reduce((sum, sample) => sum + sample.weight, 0) - 1) < 1e-9);
+    assert.ok(kernel.every((sample) => Number.isFinite(sample.x) && Number.isFinite(sample.y) && sample.weight > 0));
+    assert.ok(kernel.some((sample) => Math.abs(Math.hypot(sample.x, sample.y) - 18) < 1e-8));
+  }
+  assert.deepEqual(createPolygonalApertureKernel(0, 6), [{ x: 0, y: 0, weight: 1 }]);
+});
+
+test('image-based spotlight gobo mask modulates the 2.5D light contribution', () => {
+  const subject = makeClip({
+    id: 'gobo-subject',
+    start: 0,
+    duration: 5,
+    transform: { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+  const spotlight = makeClip({
+    id: 'gobo-spot',
+    kind: 'light',
+    start: 0,
+    duration: 5,
+    lightProps: {
+      lightType: 'spot',
+      color: '#ffffff',
+      intensity: 100,
+      coneAngle: 80,
+      falloff: 45,
+      castShadows: false,
+      goboImagePixels: [0],
+      goboImageWidth: 1,
+      goboImageHeight: 1,
+    },
+  });
+  const scene = [subject, spotlight];
+  const world = resolveWorldTransform(subject, scene, 1);
+  const blocked = computeLightShading(world, [spotlight], scene, 1);
+  const unblockedSpot = {
+    ...spotlight,
+    lightProps: { ...spotlight.lightProps!, goboImagePixels: [255] },
+  };
+  const lit = computeLightShading(world, [unblockedSpot], [subject, unblockedSpot], 1);
+  assert.ok(lit.brightnessFactor > blocked.brightnessFactor);
+});
+

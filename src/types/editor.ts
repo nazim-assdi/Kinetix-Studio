@@ -448,6 +448,8 @@ export interface CameraLayerProps {
   focusTargetClipId?: string;
   aperture: number;
   dofBlurStrength?: number;
+  irisShape?: 'circle' | 'hexagon' | 'octagon' | 'decagon' | 'dodecagon';
+  irisRotation?: number;
   shakeAmplitude?: number;
   shakeFrequency?: number;
 }
@@ -464,6 +466,11 @@ export interface LightLayerProps {
   useTemperature?: boolean;
   goboPattern?: 'none' | 'window' | 'blinds' | 'grid' | 'dots';
   goboScale?: number;
+  /** Grayscale 0..255 mask sampled from an imported user image for 2.5D projection. */
+  goboImagePixels?: number[];
+  goboImageWidth?: number;
+  goboImageHeight?: number;
+  goboImageName?: string;
   areaSize?: number;
   castShadows: boolean;
 }

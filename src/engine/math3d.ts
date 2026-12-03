@@ -21,6 +21,33 @@ export interface WorldTransform3D extends Vector3 {
   orientation?: Quaternion;
 }
 
+/** Builds a normalized polygon-aperture blur kernel. */
+export function createPolygonalApertureKernel(
+  radius: number,
+  blades: number,
+  rotationDegrees: number = 0
+): Array<{ x: number; y: number; weight: number }> {
+  const safeRadius = Math.max(0, radius);
+  const sides = Math.max(3, Math.min(16, Math.round(blades)));
+  if (safeRadius <= 0) return [{ x: 0, y: 0, weight: 1 }];
+  const samples: Array<{ x: number; y: number; weight: number }> = [
+    { x: 0, y: 0, weight: 1 },
+  ];
+  const phase = (rotationDegrees * Math.PI) / 180;
+  for (const ring of [0.56, 1]) {
+    for (let index = 0; index < sides; index++) {
+      const angle = phase + (index / sides) * Math.PI * 2;
+      samples.push({
+        x: Math.cos(angle) * safeRadius * ring,
+        y: Math.sin(angle) * safeRadius * ring,
+        weight: 1,
+      });
+    }
+  }
+  const totalWeight = samples.reduce((total, sample) => total + sample.weight, 0);
+  return samples.map((sample) => ({ ...sample, weight: sample.weight / totalWeight }));
+}
+
 export function quaternionMultiply(a: Quaternion, b: Quaternion): Quaternion {
   return {
     x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
@@ -510,7 +537,11 @@ export function computeLightShading(
 
     let goboFactor = 1;
     const gobo = props.goboPattern ?? 'none';
-    if (gobo !== 'none') {
+    if (props.goboImagePixels?.length && props.goboImageWidth && props.goboImageHeight && props.lightType === 'spot') {
+      // The actual image cookie is sampled per output pixel by canvasRenderer.
+      // Do not attenuate the entire layer from a single center-point sample here.
+      goboFactor = 1;
+    } else if (gobo !== 'none') {
       const orientation = getWorldOrientation(lightWorld);
       const inverse = { x: -orientation.x, y: -orientation.y, z: -orientation.z, w: orientation.w };
       const local = rotateVector3({

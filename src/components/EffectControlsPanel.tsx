@@ -246,8 +246,9 @@ const THREE_D_EFFECT_GROUPS: {
   {
     category: 'Lighting & Rendering',
     items: [
-      { name: 'PBR Materials, Lights & Real-time Shadows', status: 'Available', detail: 'Three.js Point, Spot, Directional, Hemisphere/Dome and RectArea lights; per-light shadow maps, resolution, bias and softness in the native 3D Studio.' },
-      { name: 'Layer Light Photometrics & Gobo', status: 'Available', detail: 'The 2.5D composite supports Kelvin tint, attenuation modes, spot cone feather and procedural window/blinds/grid/dot projection patterns.' },
+      { name: 'PBR Materials, Lights & Real-time Shadows', status: 'Available', detail: 'Three.js real-time scene lighting, PBR materials, native shadow maps, and four shadow-casting samples for rectangular Area Lights.' },
+      { name: 'HDRI Environment Lighting', status: 'Available', detail: 'Native 3D Studio imports HDR, EXR and equirectangular images, builds PMREM reflections, and controls intensity, rotation and background blur.' },
+      { name: 'Layer Light Photometrics & Gobo', status: 'Available', detail: 'Timeline Spot Lights support procedural patterns and imported grayscale image cookies; Native 3D Studio projects user textures through up to two active Spot Lights.' },
       { name: 'Global Illumination', status: 'Not available', detail: 'No scene-wide bounced-light GI solution yet.' },
       { name: 'Ray Tracing & Path Tracing', status: 'Not available', detail: 'The viewport is real-time WebGL; it is not a path-traced renderer.' },
       { name: 'Ambient Occlusion', status: 'Not available', detail: 'A dedicated 3D screen-space or ray-traced AO pass is not wired in.' },
@@ -258,7 +259,7 @@ const THREE_D_EFFECT_GROUPS: {
     category: 'Camera & Post-Processing',
     items: [
       { name: '3D Camera & Lens Controls', status: 'Available', detail: 'One-node and two-node aiming, linked Point of Interest, sensor formats, focal length/FOV, focus-target linking and camera shake.' },
-      { name: '3D Depth of Field', status: 'Limited', detail: 'Depth-aware per-layer defocus with manual or linked focus, aperture and blur strength; polygonal bokeh iris rendering is not available.' },
+      { name: '3D Depth of Field', status: 'Limited', detail: 'Depth-aware per-layer defocus with manual or linked focus, aperture, circle blur and 6/8/10/12-blade polygonal bokeh iris. It is a 2.5D layer-composite DOF, not a full physical camera sensor simulation.' },
       { name: '3D Motion Blur', status: 'Not available', detail: 'No velocity-buffer or shutter-sampled 3D motion-blur pass yet.' },
       { name: 'Chromatic Aberration, Vignette & Color Grade', status: 'Limited', detail: 'These are available as 2D clip effects in the 2D Effects tab, not as 3D viewport post-processing.' },
     ],
@@ -1163,7 +1164,25 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       onChange={(value) => onUpdateCameraProps(selectedClip.id, { dofBlurStrength: value })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                   </label>
-                  <p className="text-[9px] leading-4 text-[#737C8B]">Focus is depth-aware in the 2D composite preview. Polygonal bokeh iris rendering is not available in this renderer.</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block text-[10px] text-[#9BA1AD]">Bokeh Iris Shape
+                      <select aria-label="Camera Bokeh Iris Shape" value={selectedClip.cameraProps.irisShape ?? 'circle'}
+                        onChange={(event) => onUpdateCameraProps(selectedClip.id, { irisShape: event.target.value as NonNullable<TimelineClip['cameraProps']>['irisShape'] })}
+                        className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
+                        <option value="circle">Circular</option>
+                        <option value="hexagon">Hexagon · 6 Blades</option>
+                        <option value="octagon">Octagon · 8 Blades</option>
+                        <option value="decagon">Decagon · 10 Blades</option>
+                        <option value="dodecagon">Dodecagon · 12 Blades</option>
+                      </select>
+                    </label>
+                    <label className="block text-[10px] text-[#9BA1AD]">Iris Rotation · {selectedClip.cameraProps.irisRotation ?? 0}°
+                      <ScrubbyNumberInput ariaLabel="Camera Iris Rotation" step={1} unit="°" value={selectedClip.cameraProps.irisRotation ?? 0}
+                        onChange={(value) => onUpdateCameraProps(selectedClip.id, { irisRotation: value })}
+                        className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                    </label>
+                  </div>
+                  <p className="text-[9px] leading-4 text-[#737C8B]">Defocus is rendered with a polygon-aperture sampling kernel. Focus distance is depth-aware and shared by preview and video render.</p>
                 </>
               )}
             </div>
@@ -1270,17 +1289,67 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <option value="inverse-square-clamped">Inverse Square · Clamped</option>
                 </select>
               </label>
-              <label className="block text-[10px] text-[#9BA1AD]">Gobo / Light Projection Pattern
+              <label className="block text-[10px] text-[#9BA1AD]">Procedural Gobo Pattern
                 <select aria-label="Light Gobo Pattern" value={selectedClip.lightProps.goboPattern ?? 'none'}
                   onChange={(event) => onUpdateLightProps(selectedClip.id, { goboPattern: event.target.value as NonNullable<TimelineClip['lightProps']>['goboPattern'] })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
-                  <option value="none">No Projection</option>
+                  <option value="none">No Procedural Pattern</option>
                   <option value="window">Window / Frame</option>
                   <option value="blinds">Blinds</option>
                   <option value="grid">Grid</option>
                   <option value="dots">Dots</option>
                 </select>
               </label>
+              <label className="block text-[10px] text-[#9BA1AD]">Image Gobo · PNG / JPG / WebP
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/avif"
+                  aria-label="Import Image Gobo"
+                  disabled={selectedClip.lightProps.lightType !== 'spot'}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onerror = () => console.error('Could not read gobo image.');
+                    reader.onload = () => {
+                      const image = new Image();
+                      image.onerror = () => console.error('Unsupported gobo image.');
+                      image.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        canvas.width = 128;
+                        canvas.height = 128;
+                        const context = canvas.getContext('2d', { willReadFrequently: true });
+                        if (!context) return;
+                        context.clearRect(0, 0, 128, 128);
+                        const aspect = image.width / Math.max(1, image.height);
+                        const drawWidth = aspect >= 1 ? 128 : 128 * aspect;
+                        const drawHeight = aspect >= 1 ? 128 / aspect : 128;
+                        context.drawImage(image, (128 - drawWidth) / 2, (128 - drawHeight) / 2, drawWidth, drawHeight);
+                        const pixels = context.getImageData(0, 0, 128, 128).data;
+                        const mask = new Array<number>(128 * 128);
+                        for (let index = 0; index < mask.length; index++) {
+                          const offset = index * 4;
+                          const luma = (pixels[offset] * 0.2126 + pixels[offset + 1] * 0.7152 + pixels[offset + 2] * 0.0722) * (pixels[offset + 3] / 255);
+                          mask[index] = Math.round(luma);
+                        }
+                        onUpdateLightProps(selectedClip.id, {
+                          goboImagePixels: mask,
+                          goboImageWidth: 128,
+                          goboImageHeight: 128,
+                          goboImageName: file.name.slice(0, 120),
+                        });
+                      };
+                      image.src = String(reader.result);
+                    };
+                    reader.readAsDataURL(file);
+                  }}
+                  className="mt-1 block w-full text-[10px] text-[#B8C7DA] file:mr-2 file:rounded file:border-0 file:bg-[#26384E] file:px-2 file:py-1 file:text-[10px] file:text-[#D9E8F8]" />
+              </label>
+              {selectedClip.lightProps.goboImagePixels?.length ? (
+                <div className="flex items-center justify-between gap-2 rounded border border-[#33445A] bg-[#111821] px-2 py-1.5">
+                  <span className="min-w-0 truncate text-[9px] text-[#B8C7DA]">{selectedClip.lightProps.goboImageName ?? 'Custom image gobo'} · 128 × 128</span>
+                  <button type="button" onClick={() => onUpdateLightProps(selectedClip.id, { goboImagePixels: undefined, goboImageWidth: undefined, goboImageHeight: undefined, goboImageName: undefined })} className="shrink-0 rounded px-2 py-1 text-[9px] text-[#FCA5A5] hover:bg-[#3A2229]">Remove</button>
+                </div>
+              ) : null}
               {selectedClip.lightProps.goboPattern && selectedClip.lightProps.goboPattern !== 'none' && (
                 <label className="block text-[10px] text-[#9BA1AD]">Pattern Scale
                   <ScrubbyNumberInput ariaLabel="Gobo Pattern Scale" step={0.1} value={selectedClip.lightProps.goboScale ?? 1}
@@ -1288,7 +1357,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
               )}
-              <p className="text-[9px] leading-4 text-[#737C8B]">Temperature, attenuation and gobo patterns affect the 2.5D composite shading. They are not a ray-traced or physically shadow-casting render.</p>
+              <p className="text-[9px] leading-4 text-[#737C8B]">{selectedClip.lightProps.lightType === 'spot' ? 'Imported grayscale images are projected in perspective through this spotlight cone. The same cookie is rendered in Timeline and Native 3D Studio.' : 'Image-based Gobo Projection is enabled for Spot Lights only. Select Spot to import a custom cookie.'} Procedural patterns and 2.5D illumination are not ray-traced.</p>
             </div>
           </div>
         )}
