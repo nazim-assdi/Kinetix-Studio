@@ -17,8 +17,9 @@ export function dbToGain(db: number): number {
 }
 
 /** Returns a sample-reversed copy, leaving the decoded source buffer untouched. */
-export function reverseAudioSamples(samples: ArrayLike<number>): Float32Array {
-  const reversed = new Float32Array(samples.length);
+export function reverseAudioSamples(samples: ArrayLike<number>): Float32Array<ArrayBuffer> {
+  const buffer = new ArrayBuffer(samples.length * Float32Array.BYTES_PER_ELEMENT);
+  const reversed = new Float32Array(buffer);
   for (let i = 0; i < samples.length; i++) reversed[i] = samples[samples.length - 1 - i];
   return reversed;
 }
