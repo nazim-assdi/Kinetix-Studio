@@ -1269,7 +1269,7 @@ int ScanAndDescribe(const std::wstring& searchPath) {
               << ",\"renderSmokePassed\":" << (item.renderSmokePassed ? "true" : "false")
               << ",\"status\":\"" << JsonEscape(item.status) << "\"}";
   }
-  std::cout << "],\"note\":\"OpenFX binaries are discovered and their load/describe/context actions are exercised. clipGetImage intentionally returns image-unavailable until Kinetix timeline frames are adapted to OfxImageEffectSuite image handles.\"}\n";
+  std::cout << "],\"timelineIntegrationEnabled\":false,\"note\":\"The native host supplies CPU RGBA images through clipGetImage during a native render context and the CI fixture has a verified Render smoke test. The Kinetix Program Monitor timeline does not yet stream its frames to this native host or retain production plugin instances.\"}\n";
   return 0;
 }
 
