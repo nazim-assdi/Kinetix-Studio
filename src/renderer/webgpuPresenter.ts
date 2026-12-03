@@ -77,7 +77,7 @@ async function getSharedRuntime(): Promise<SharedGpuRuntime | null> {
     try {
       const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter) return null;
-      const device = await adapter.requestDevice();
+      const device = (await adapter.requestDevice()) as unknown as GpuDevice;
       const format = gpu.getPreferredCanvasFormat();
       const module = device.createShaderModule({ code: SHADER });
       const pipeline = device.createRenderPipeline({
