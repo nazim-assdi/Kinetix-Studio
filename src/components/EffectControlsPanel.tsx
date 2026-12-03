@@ -146,20 +146,24 @@ interface EffectControlsPanelProps {
 }
 
 interface ScrubbyNumberInputProps {
-  value: number; min: number; max: number; step: number;
+  value: number; step: number;
   unit?: string; ariaLabel: string; onChange: (value: number) => void; className?: string;
 }
 
-/** Number fields can be edited normally or scrubbed by dragging horizontally. */
-const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, min, max, step, unit = '', ariaLabel, onChange, className }) => {
+/** Number fields accept unrestricted numeric values and can be edited or scrubbed by dragging. */
+const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, unit = '', ariaLabel, onChange, className }) => {
   const pointer = React.useRef<{ id: number; startX: number; startValue: number; scrubbing: boolean } | null>(null);
+  const roundToStep = (next: number, increment: number) => {
+    const precision = Math.min(8, (String(increment).split('.')[1] ?? '').length);
+    return Number.isFinite(next) && Math.abs(next) < 1e21 ? Number(next.toFixed(precision)) : next;
+  };
   const finishScrub = (event: React.PointerEvent<HTMLInputElement>) => {
     if (pointer.current?.id !== event.pointerId) return;
     pointer.current = null;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
   return <div className="inline-flex items-center gap-1">
-    <input type="number" aria-label={ariaLabel} aria-valuetext={`${value}${unit}`} min={min} max={max} step={step}
+    <input type="number" aria-label={ariaLabel} aria-valuetext={`${value}${unit}`} step={step}
       value={value} title={`Drag left/right to scrub ${unit || 'value'} · Shift: fine · Alt: fast`}
     onPointerDown={(event) => {
       if (event.button !== 0) return;
@@ -175,9 +179,8 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, min, max
       event.preventDefault();
       const multiplier = event.shiftKey ? 0.1 : event.altKey ? 10 : 1;
       const increment = Math.max(0.000001, step * multiplier);
-      const bounded = Math.max(min, Math.min(max, drag.startValue + delta * increment));
-      const precision = Math.min(6, (String(increment).split('.')[1] ?? '').length);
-      onChange(Number((Math.round(bounded / increment) * increment).toFixed(precision)));
+      const next = drag.startValue + delta * increment;
+      if (Number.isFinite(next)) onChange(roundToStep(next, increment));
     }}
     onPointerUp={finishScrub} onPointerCancel={finishScrub}
     onDoubleClick={(event) => { pointer.current = null; event.currentTarget.focus(); }}
@@ -185,11 +188,12 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, min, max
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
       const increment = event.shiftKey ? step * 0.1 : event.altKey ? step * 10 : step;
-      onChange(Math.max(min, Math.min(max, Number((value + (event.key === 'ArrowRight' ? 1 : -1) * increment).toFixed(4)))));
+      const next = value + (event.key === 'ArrowRight' ? 1 : -1) * increment;
+      if (Number.isFinite(next)) onChange(roundToStep(next, increment));
     }}
     onChange={(event) => {
       const next = Number(event.target.value);
-      if (event.target.value !== '' && Number.isFinite(next)) onChange(Math.max(min, Math.min(max, next)));
+      if (event.target.value !== '' && Number.isFinite(next)) onChange(next);
     }}
       className={className} style={{ touchAction: 'none' }} />
     {unit && <span className="shrink-0 text-[9px] font-mono-tabular text-[#6C8DB8]">{unit}</span>}
@@ -199,8 +203,6 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, min, max
 const BASE_ROWS: {
   prop: AnimatableProperty;
   label: string;
-  min?: number;
-  max?: number;
   step: number;
   unit: string;
   only3D?: boolean;
@@ -215,9 +217,9 @@ const BASE_ROWS: {
   { prop: 'rotationX', label: 'X Rotation', step: 1, unit: '°', only3D: true },
   { prop: 'rotationY', label: 'Y Rotation', step: 1, unit: '°', only3D: true },
   { prop: 'rotation', label: 'Z Rotation', step: 1, unit: '°' },
-  { prop: 'opacity', label: 'Opacity', min: 0, max: 100, step: 1, unit: '%' },
-  { prop: 'shapeWidth', label: 'Shape Width', min: 1, step: 1, unit: 'px', onlyShape: true },
-  { prop: 'shapeHeight', label: 'Shape Height', min: 1, step: 1, unit: 'px', onlyShape: true },
+  { prop: 'opacity', label: 'Opacity', step: 1, unit: '%' },
+  { prop: 'shapeWidth', label: 'Shape Width', step: 1, unit: 'px', onlyShape: true },
+  { prop: 'shapeHeight', label: 'Shape Height', step: 1, unit: 'px', onlyShape: true },
 ];
 
 
@@ -564,13 +566,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 const hasKfHere = kfs.some((k) => Math.abs(k.time - localTime) <= 0.05);
                 const val = Number((((currentTransform as unknown as Record<string, number>)[row.prop]) ?? 0).toFixed(1));
                 const expr = selectedClip.expressions?.[row.prop];
-                const bounds: Record<AnimatableProperty, [number, number]> = {
-                  x: [-4000, 4000], y: [-4000, 4000], z: [-10000, 10000], scale: [0, 1000],
-                  rotation: [-720, 720], rotationX: [-720, 720], rotationY: [-720, 720], opacity: [0, 100],
-                  anchorX: [-4000, 4000], anchorY: [-4000, 4000], shapeWidth: [1, 8192], shapeHeight: [1, 8192], volume: [0, 200],
-                  maskX: [-200, 200], maskY: [-200, 200], maskWidth: [1, 400], maskHeight: [1, 400], maskFeather: [0, 120], maskOpacity: [0, 100],
-                };
-                const [minimum, maximum] = bounds[row.prop];
 
                 return (
                   <div key={row.prop} className="space-y-1">
@@ -645,7 +640,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           title={nextKeyframe ? `Next ${row.label} keyframe` : 'No next keyframe'}
                           aria-label={`Next ${row.label} keyframe`}
                           className="p-0.5 rounded text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronRight className="w-3 h-3" /></button>
-                        <ScrubbyNumberInput ariaLabel={row.label} value={val} min={minimum} max={maximum} step={row.step} unit={row.unit}
+                        <ScrubbyNumberInput ariaLabel={row.label} value={val} step={row.step} unit={row.unit}
                           onChange={(value) => onUpdateProperty(selectedClip.id, row.prop, value)}
                           className="w-[66px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                       </div>
@@ -860,7 +855,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </button>
                       </div>
                     </div>
-                    <ScrubbyNumberInput ariaLabel="Clip Speed" min={0.1} max={8} step={0.05} unit="x" value={selectedClip.speed ?? 1}
+                    <ScrubbyNumberInput ariaLabel="Clip Speed" step={0.05} unit="x" value={selectedClip.speed ?? 1}
                       onChange={(value) => onUpdateSpeed(selectedClip.id, { speed: value })}
                       className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                     <div className="pt-2 border-t border-[#2B303A] space-y-2">
@@ -912,7 +907,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                   />
                                 </label>
                                 <label className="text-[9px] text-[#7E8594]">Speed ({point.speed.toFixed(2)}x)
-                                  <ScrubbyNumberInput ariaLabel={`Speed point ${index + 1} speed`} min={0.1} max={8} step={0.05} unit="x" value={point.speed}
+                                  <ScrubbyNumberInput ariaLabel={`Speed point ${index + 1} speed`} step={0.05} unit="x" value={point.speed}
                                     onChange={(value) => updateSpeedRampPoint(point.id, { speed: value })}
                                     className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                                 </label>
@@ -943,7 +938,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <span className="text-[#C8CDD6]">Field of View</span>
                 <span className="font-mono-tabular text-[#FBBF24]">{selectedClip.cameraProps.fov.toFixed(1)}°</span>
               </div>
-              <ScrubbyNumberInput ariaLabel="Camera FOV" min={5} max={140} step={0.5} unit="°" value={selectedClip.cameraProps.fov}
+              <ScrubbyNumberInput ariaLabel="Camera FOV" step={0.5} unit="°" value={selectedClip.cameraProps.fov}
                 onChange={(fov) => {
                   const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
                   const focalLength = sensorWidth / (2 * Math.tan(fov * Math.PI / 360));
@@ -956,7 +951,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <span className="text-[#C8CDD6]">Focal Length</span>
                 <span className="font-mono-tabular text-[#FBBF24]">{selectedClip.cameraProps.focalLength.toFixed(1)}mm</span>
               </div>
-              <ScrubbyNumberInput ariaLabel="Focal Length" min={4} max={500} step={1} unit="mm" value={selectedClip.cameraProps.focalLength}
+              <ScrubbyNumberInput ariaLabel="Focal Length" step={1} unit="mm" value={selectedClip.cameraProps.focalLength}
                 onChange={(focalLength) => {
                   const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
                   const fov = (2 * Math.atan(sensorWidth / (2 * focalLength))) * 180 / Math.PI;
@@ -969,7 +964,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <span className="text-[#C8CDD6]">Sensor Width</span>
                 <span className="font-mono-tabular text-[#FBBF24]">{selectedClip.cameraProps.sensorWidth ?? 36}mm</span>
               </div>
-              <ScrubbyNumberInput ariaLabel="Camera Sensor Width" min={18} max={100} step={1} unit="mm" value={selectedClip.cameraProps.sensorWidth ?? 36}
+              <ScrubbyNumberInput ariaLabel="Camera Sensor Width" step={1} unit="mm" value={selectedClip.cameraProps.sensorWidth ?? 36}
                 onChange={(sensorWidth) => {
                   const focalLength = selectedClip.cameraProps?.focalLength ?? 35;
                   const fov = (2 * Math.atan(sensorWidth / (2 * focalLength))) * 180 / Math.PI;
@@ -988,7 +983,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     <span>{label}</span>
                     <span className="font-mono-tabular text-[#FBBF24]">{(selectedClip.cameraProps?.[key] ?? 0).toFixed(1)}%</span>
                   </span>
-                  <ScrubbyNumberInput ariaLabel={label} min={-20} max={20} step={0.1} unit="%" value={selectedClip.cameraProps?.[key] ?? 0}
+                  <ScrubbyNumberInput ariaLabel={label} step={0.1} unit="%" value={selectedClip.cameraProps?.[key] ?? 0}
                     onChange={(value) => onUpdateCameraProps(selectedClip.id, { [key]: value })}
                     className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                 </label>
@@ -1068,7 +1063,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       <span className="text-[#9BA1AD]">Focus Distance</span>
                       <span className="font-mono-tabular text-[#FBBF24]">{selectedClip.cameraProps.focusDistance ?? 900}</span>
                     </div>
-                    <ScrubbyNumberInput ariaLabel="Camera Focus Distance" min={20} max={50000} step={10} unit="units" value={selectedClip.cameraProps.focusDistance ?? 900}
+                    <ScrubbyNumberInput ariaLabel="Camera Focus Distance" step={10} unit="units" value={selectedClip.cameraProps.focusDistance ?? 900}
                       onChange={(value) => onUpdateCameraProps(selectedClip.id, { focusDistance: value })}
                       className="w-[92px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </div>
@@ -1077,7 +1072,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       <span className="text-[#9BA1AD]">Aperture · f-stop</span>
                       <span className="font-mono-tabular text-[#FBBF24]">f/{selectedClip.cameraProps.aperture.toFixed(1)}</span>
                     </div>
-                    <ScrubbyNumberInput ariaLabel="Camera Aperture" min={0.7} max={32} step={0.1} unit="f" value={selectedClip.cameraProps.aperture}
+                    <ScrubbyNumberInput ariaLabel="Camera Aperture" step={0.1} unit="f" value={selectedClip.cameraProps.aperture}
                       onChange={(value) => onUpdateCameraProps(selectedClip.id, { aperture: value })}
                       className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </div>
@@ -1120,7 +1115,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   {selectedClip.lightProps.intensity}%
                 </span>
               </div>
-              <ScrubbyNumberInput ariaLabel="Light Intensity" min={0} max={1000} step={1} unit="%" value={selectedClip.lightProps.intensity}
+              <ScrubbyNumberInput ariaLabel="Light Intensity" step={1} unit="%" value={selectedClip.lightProps.intensity}
                 onChange={(value) => onUpdateLightProps(selectedClip.id, { intensity: value })}
                 className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
             </div>
@@ -1174,7 +1169,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
                   Trim Start ({selectedClip.pathProps.trimStart}%)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Path Trim Start" min={0} max={100} step={1} unit="%" value={selectedClip.pathProps.trimStart}
+                <ScrubbyNumberInput ariaLabel="Path Trim Start" step={1} unit="%" value={selectedClip.pathProps.trimStart}
                   onChange={(value) => onUpdatePathProps(selectedClip.id, { trimStart: value })}
                   className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -1182,7 +1177,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
                   Trim End ({selectedClip.pathProps.trimEnd}%)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Path Trim End" min={0} max={100} step={1} unit="%" value={selectedClip.pathProps.trimEnd}
+                <ScrubbyNumberInput ariaLabel="Path Trim End" step={1} unit="%" value={selectedClip.pathProps.trimEnd}
                   onChange={(value) => onUpdatePathProps(selectedClip.id, { trimEnd: value })}
                   className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -1259,25 +1254,25 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-[10px] text-[#9BA1AD]">
                 Font Size · {selectedClip.textProps.fontSize}px
-                <ScrubbyNumberInput ariaLabel="Font Size" min={8} max={300} step={1} unit="px" value={selectedClip.textProps.fontSize}
+                <ScrubbyNumberInput ariaLabel="Font Size" step={1} unit="px" value={selectedClip.textProps.fontSize}
                   onChange={(value) => onUpdateTextProps(selectedClip.id, { fontSize: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
                 Font Weight · {selectedClip.textProps.fontWeight}
-                <ScrubbyNumberInput ariaLabel="Font Weight" min={100} max={900} step={100} value={selectedClip.textProps.fontWeight}
+                <ScrubbyNumberInput ariaLabel="Font Weight" step={100} value={selectedClip.textProps.fontWeight}
                   onChange={(value) => onUpdateTextProps(selectedClip.id, { fontWeight: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
                 Tracking · {selectedClip.textProps.letterSpacing}px
-                <ScrubbyNumberInput ariaLabel="Letter Spacing" min={-8} max={60} step={1} unit="px" value={selectedClip.textProps.letterSpacing}
+                <ScrubbyNumberInput ariaLabel="Letter Spacing" step={1} unit="px" value={selectedClip.textProps.letterSpacing}
                   onChange={(value) => onUpdateTextProps(selectedClip.id, { letterSpacing: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
                 Outline · {selectedClip.textProps.strokeWidth ?? 0}px
-                <ScrubbyNumberInput ariaLabel="Text Outline Width" min={0} max={16} step={0.5} unit="px" value={selectedClip.textProps.strokeWidth ?? 0}
+                <ScrubbyNumberInput ariaLabel="Text Outline Width" step={0.5} unit="px" value={selectedClip.textProps.strokeWidth ?? 0}
                   onChange={(value) => onUpdateTextProps(selectedClip.id, { strokeWidth: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
@@ -1312,7 +1307,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <span className="text-[11px] font-semibold text-[#C4B5FD]">3D Text Extrusion</span>
                   <span className="text-[10px] font-mono-tabular text-[#DDD6FE]">{selectedClip.textProps.extrusionDepth ?? 24}px</span>
                 </div>
-                <ScrubbyNumberInput ariaLabel="3D Text Extrusion Depth" min={0} max={2000} step={1} unit="px" value={selectedClip.textProps.extrusionDepth ?? 24}
+                <ScrubbyNumberInput ariaLabel="3D Text Extrusion Depth" step={1} unit="px" value={selectedClip.textProps.extrusionDepth ?? 24}
                   onChange={(value) => onUpdateTextProps(selectedClip.id, { extrusionDepth: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                 <div className="flex items-center justify-between gap-2">
@@ -1385,7 +1380,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[10px] text-[#9BA1AD] block mb-1">
                   Count ({selectedClip.particleProps.count})
                 </label>
-                <ScrubbyNumberInput ariaLabel="Particle Count" min={20} max={220} step={1} value={selectedClip.particleProps.count}
+                <ScrubbyNumberInput ariaLabel="Particle Count" step={1} value={selectedClip.particleProps.count}
                   onChange={(value) => onUpdateParticleProps(selectedClip.id, { count: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -1393,7 +1388,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[10px] text-[#9BA1AD] block mb-1">
                   Speed ({selectedClip.particleProps.speed}x)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Particle Speed" min={0.2} max={4} step={0.2} unit="x" value={selectedClip.particleProps.speed}
+                <ScrubbyNumberInput ariaLabel="Particle Speed" step={0.2} unit="x" value={selectedClip.particleProps.speed}
                   onChange={(value) => onUpdateParticleProps(selectedClip.id, { speed: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -1439,7 +1434,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <label className="text-[10px] text-[#9BA1AD] block mb-1">
                 Sensitivity ({selectedClip.visualizerProps.sensitivity.toFixed(1)}x)
               </label>
-              <ScrubbyNumberInput ariaLabel="Visualizer Sensitivity" min={0.3} max={2.2} step={0.1} unit="x" value={selectedClip.visualizerProps.sensitivity}
+              <ScrubbyNumberInput ariaLabel="Visualizer Sensitivity" step={0.1} unit="x" value={selectedClip.visualizerProps.sensitivity}
                 onChange={(value) => onUpdateVisualizerProps(selectedClip.id, { sensitivity: value })}
                 className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
             </div>
@@ -1458,7 +1453,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <span className="text-[#C4B5FD] font-medium">3D Extrusion Depth</span>
                   <span className="font-mono-tabular text-[#C4B5FD]">{selectedClip.shapeProps.depth ?? 0}</span>
                 </div>
-                <ScrubbyNumberInput ariaLabel="3D Shape Extrusion Depth" min={0} max={600} step={1} unit="px" value={selectedClip.shapeProps.depth ?? 0}
+                <ScrubbyNumberInput ariaLabel="3D Shape Extrusion Depth" step={1} unit="px" value={selectedClip.shapeProps.depth ?? 0}
                   onChange={(value) => onUpdateShapeProps(selectedClip.id, { depth: value })}
                   className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                 <span className="text-[9px] text-[#7E8594] block">0 = flat plane · Increase to create visible 3D side faces</span>
@@ -1571,7 +1566,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   {Math.round((currentTransform.volume ?? selectedClip.volume))}%
                 </span>
               </div>
-              <ScrubbyNumberInput ariaLabel="Audio Volume" min={0} max={150} step={1} unit="%" value={Math.max(0, Math.min(150, currentTransform.volume ?? selectedClip.volume))}
+              <ScrubbyNumberInput ariaLabel="Audio Volume" step={1} unit="%" value={currentTransform.volume ?? selectedClip.volume}
                 onChange={(value) => onUpdateProperty(selectedClip.id, 'volume', value)}
                 className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
             </div>
@@ -1580,7 +1575,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#C8CDD6]">Noise Reduction</label>
                 <span className="text-[10px] font-mono-tabular text-[#14B8A6]">{selectedClip.noiseReduction ?? 0}%</span>
               </div>
-              <ScrubbyNumberInput ariaLabel="Audio Noise Reduction" min={0} max={100} step={1} unit="%" value={selectedClip.noiseReduction ?? 0}
+              <ScrubbyNumberInput ariaLabel="Audio Noise Reduction" step={1} unit="%" value={selectedClip.noiseReduction ?? 0}
                 onChange={(value) => onUpdateAudioProps(selectedClip.id, { noiseReduction: value })}
                 className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               <span className="text-[9px] text-[#707A89]">Adaptive noise gate and low-frequency rumble cut</span>
@@ -1616,7 +1611,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       <span className="text-[#9BA1AD]">Duck Amount</span>
                       <span className="font-mono-tabular text-[#14B8A6]">{selectedClip.duckingAmount ?? 12} dB</span>
                     </div>
-                    <ScrubbyNumberInput ariaLabel="Voiceover Ducking Amount" min={0} max={24} step={1} unit="dB" value={selectedClip.duckingAmount ?? 12}
+                    <ScrubbyNumberInput ariaLabel="Voiceover Ducking Amount" step={1} unit="dB" value={selectedClip.duckingAmount ?? 12}
                       onChange={(value) => onUpdateAudioProps(selectedClip.id, { duckingAmount: value })}
                       className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </div>
@@ -1628,7 +1623,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
                   Fade In ({selectedClip.fadeIn.toFixed(1)}s)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Audio Fade In" min={0} max={3} step={0.1} unit="s" value={selectedClip.fadeIn}
+                <ScrubbyNumberInput ariaLabel="Audio Fade In" step={0.1} unit="s" value={selectedClip.fadeIn}
                   onChange={(value) => onUpdateAudioProps(selectedClip.id, { fadeIn: value })}
                   className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -1636,7 +1631,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
                   Fade Out ({selectedClip.fadeOut.toFixed(1)}s)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Audio Fade Out" min={0} max={3} step={0.1} unit="s" value={selectedClip.fadeOut}
+                <ScrubbyNumberInput ariaLabel="Audio Fade Out" step={0.1} unit="s" value={selectedClip.fadeOut}
                   onChange={(value) => onUpdateAudioProps(selectedClip.id, { fadeOut: value })}
                   className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -1946,7 +1941,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     </div>
 
                     {Object.entries(fx.params).map(([key]) => {
-                      const range = getParamRange(fx.type, key);
+                      const step = getParamStep(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
                       const keyframes = fx.keyframes?.[key] ?? [];
                       const sortedKeyframes = [...keyframes].sort((a, b) => a.time - b.time);
@@ -1985,8 +1980,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               {keyframingActive && <span className="text-[9px] text-[#8B5CF6]">{keyframes.length} KF</span>}
                             </div>
                             <div className="flex items-center gap-1">
-                              <ScrubbyNumberInput ariaLabel={`${fx.name} ${key} numeric value`} min={range.min} max={range.max}
-                                step={range.step} value={Number(value.toFixed(2))}
+                              <ScrubbyNumberInput ariaLabel={`${fx.name} ${key} numeric value`}
+                                step={step} value={Number(value.toFixed(2))}
                                 onChange={(next) => onUpdateEffectParam(selectedClip.id, fx.id, key, next)}
                                 className="w-[68px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#E0E6F0] focus:border-[#4B75B5] focus:outline-none" />
                               <button type="button"
@@ -2011,10 +2006,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   );
 };
 
-function getParamRange(
+function getParamStep(
   type: EffectType,
   key: string
-): { min: number; max: number; step: number } {
+): number {
   const ranges: Partial<Record<EffectType, Record<string, { min: number; max: number; step: number }>>> = {
     blur: { radius: { min: 0, max: 100, step: 0.1 } },
     motionblur: { amount: { min: 0, max: 100, step: 0.1 }, angle: { min: -180, max: 180, step: 1 } },
@@ -2073,5 +2068,5 @@ function getParamRange(
     mattechoker: { amount: { min: -40, max: 40, step: 0.1 }, softness: { min: 0, max: 30, step: 0.1 } },
   };
   const registeredRange = EFFECT_LIBRARY.find((effect) => effect.type === type)?.parameterRanges?.[key];
-  return registeredRange ?? ranges[type]?.[key] ?? { min: 0, max: 100, step: 0.1 };
+  return registeredRange?.step ?? ranges[type]?.[key]?.step ?? 0.1;
 }
