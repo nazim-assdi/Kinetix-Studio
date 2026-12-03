@@ -3289,42 +3289,101 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       baseW = width;
       baseH = height;
       const count = Math.min(240, Math.max(12, pp.count));
-      const localT = localPlayT;
+      const localT = Math.max(0, localPlayT);
+      const seeded = (index: number, salt: number) => {
+        let value = (Math.imul(index + 1, 0x9E3779B1) ^ Math.imul(salt + 17, 0x85EBCA77)) >>> 0;
+        value = Math.imul(value ^ (value >>> 16), 0x7FEB352D);
+        value = Math.imul(value ^ (value >>> 15), 0x846CA68B);
+        return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
+      };
       for (let i = 0; i < count; i++) {
-        const seedA = Math.sin(i * 12.9898 + 4.1414) * 43758.5453;
-        const seedB = Math.cos(i * 78.233 + 1.732) * 28461.9183;
-        const rx = seedA - Math.floor(seedA);
-        const ry = seedB - Math.floor(seedB);
-
+        const rx = seeded(i, 1);
+        const ry = seeded(i, 2);
+        const rz = seeded(i, 3);
+        const rw = seeded(i, 4);
+        const speed = Math.max(0.05, pp.speed);
+        let lifetime = 4;
+        let age = 0;
         let px = (rx - 0.5) * width;
         let py = (ry - 0.5) * height;
-        const spd = pp.speed * 42;
+        let vx = 0, vy = 0, gravity = 0, rotation = rz * Math.PI * 2;
+        let angularVelocity = (rw - 0.5) * 8;
+        let fadeIn = 0.12, fadeOut = 0.28;
+
         if (pp.style === 'snow') {
-          py = (((ry * height + localT * spd) % height) - height / 2);
-          px += Math.sin(localT * 2 + i) * 18;
+          lifetime = 8.5;
+          age = (localT + rz * lifetime) % lifetime;
+          px = (rx - 0.5) * width;
+          py = -height * 0.56 - ry * height * 0.72;
+          vx = (rz - 0.5) * 13;
+          vy = 8 + speed * 42 * (0.65 + rw * 0.7);
+          gravity = 1.8;
+          fadeOut = 0.55;
         } else if (pp.style === 'sparks') {
-          py = height / 2 - ((ry * height + localT * spd * 1.4) % height);
-          px += Math.sin(localT * 3.5 + i * 0.7) * 26;
+          lifetime = 1.7 + rz * 0.85;
+          age = (localT + rw * lifetime) % lifetime;
+          px = (rx - 0.5) * width * 0.26;
+          py = height * 0.42 + ry * height * 0.12;
+          vx = (rz - 0.5) * (42 + speed * 34);
+          vy = -(45 + speed * (90 + rw * 80));
+          gravity = 132;
+          fadeOut = 0.38;
         } else if (pp.style === 'matrix') {
+          lifetime = 5.4 + rz * 2.4;
+          age = (localT + rw * lifetime) % lifetime;
           px = (Math.floor(rx * 32) / 32 - 0.5) * width;
-          py = (((ry * height + localT * spd * 1.8) % height) - height / 2);
+          py = -height * 0.58 - ry * height * 0.85;
+          vy = 34 + speed * (80 + rz * 75);
+          fadeOut = 0.7;
+        } else if (pp.style === 'confetti') {
+          lifetime = 3.2 + rz * 1.4;
+          age = (localT + rw * lifetime) % lifetime;
+          px = (rx - 0.5) * width * 0.72;
+          py = -height * 0.55 - ry * height * 0.55;
+          vx = (rz - 0.5) * (32 + speed * 72);
+          vy = -18 - rw * 34;
+          gravity = 118;
+          angularVelocity = (rw - 0.5) * (5 + speed * 8);
+          fadeOut = 0.48;
         } else {
-          px += Math.cos(localT * 0.9 + i) * 22;
-          py += Math.sin(localT * 0.8 + i * 1.3) * 22;
+          lifetime = 7 + rz * 4;
+          age = (localT + rw * lifetime) % lifetime;
+          vx = (rz - 0.5) * 12;
+          vy = (rw - 0.5) * 10;
+          const drag = 0.62;
+          const travel = (1 - Math.exp(-drag * age)) / drag;
+          px += vx * travel;
+          py += vy * travel;
+          fadeOut = 0.8;
         }
 
+        const ballistic = age;
+        if (pp.style !== 'bokeh') {
+          px += vx * ballistic;
+          py += vy * ballistic + 0.5 * gravity * ballistic * ballistic;
+        }
+        const fade = Math.min(1, age / fadeIn, (lifetime - age) / fadeOut);
+        if (fade <= 0.015 || px < -width * 0.62 || px > width * 0.62 || py < -height * 0.72 || py > height * 0.72) continue;
         const radius = pp.size * (0.45 + (i % 5) * 0.18);
         renderCtx.save();
         renderCtx.fillStyle = pp.color;
-        renderCtx.globalAlpha *= pp.style === 'bokeh' ? 0.35 : 0.78;
-        renderCtx.beginPath();
+        renderCtx.globalAlpha *= Math.max(0, Math.min(1, fade)) * (pp.style === 'bokeh' ? 0.34 : pp.style === 'sparks' ? 0.92 : 0.78);
+        if (pp.style === 'sparks') {
+          renderCtx.strokeStyle = pp.color;
+          renderCtx.lineWidth = Math.max(0.8, radius * 0.42);
+          renderCtx.beginPath();
+          renderCtx.moveTo(px - vx * 0.075, py - (vy + gravity * age) * 0.075);
+          renderCtx.lineTo(px, py);
+          renderCtx.stroke();
+        }
         if (pp.style === 'confetti') {
           renderCtx.translate(px, py);
-          renderCtx.rotate(localT * 3 + i);
+          renderCtx.rotate(rotation + angularVelocity * age);
           renderCtx.fillRect(-radius, -radius * 0.5, radius * 2, radius);
         } else if (pp.style === 'matrix') {
           renderCtx.fillRect(px, py, Math.max(2, radius * 0.6), radius * 3.2);
         } else {
+          renderCtx.beginPath();
           renderCtx.arc(px, py, radius, 0, Math.PI * 2);
           renderCtx.fill();
         }
