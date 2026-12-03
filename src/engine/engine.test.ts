@@ -64,6 +64,8 @@ import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip
 import { selectKeyframeAlignedSamples, type DemuxedVideoSample } from '../renderer/mp4Demuxer';
 import { buildGpuShapeOutline, sampleGpuPath, tessellateGpuStroke, triangulateGpuPolygon } from '../renderer/gpuVectorGeometry';
 import { packCubeLutToRGBA8 } from '../renderer/gpuLutTexture';
+import { buildGpuTextGeometry } from '../renderer/gpuTextGeometry';
+import type { Font } from 'opentype.js';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1116,4 +1118,43 @@ test('GPU .cube LUT texture packing preserves red-fastest 3D sample order and al
   assert.equal(packed.length, 2 * 2 * 2 * 4);
   assert.deepEqual([...packed.slice(0, 8)], [0, 0, 0, 255, 255, 0, 0, 255]);
   assert.deepEqual([...packed.slice(16, 24)], [0, 0, 255, 255, 255, 0, 255, 255]);
+});
+
+
+test('GPU OpenType text geometry preserves glyph counters while triangulating text outlines', () => {
+  const fakeFont = {
+    ascender: 800,
+    descender: -200,
+    unitsPerEm: 1000,
+    getAdvanceWidth: () => 120,
+    getPath: () => ({
+      commands: [
+        { type: 'M', x: 0, y: 0 },
+        { type: 'L', x: 100, y: 0 },
+        { type: 'L', x: 100, y: 100 },
+        { type: 'L', x: 0, y: 100 },
+        { type: 'Z' },
+        { type: 'M', x: 25, y: 25 },
+        { type: 'L', x: 25, y: 75 },
+        { type: 'L', x: 75, y: 75 },
+        { type: 'L', x: 75, y: 25 },
+        { type: 'Z' },
+      ],
+    }),
+  } as unknown as Font;
+
+  const geometry = buildGpuTextGeometry(fakeFont, 'O', 100, 'left', 0, 4);
+  assert.equal(geometry.contours.length, 2);
+  assert.ok(geometry.fillTriangles.length >= 24);
+  assert.ok(geometry.strokeTriangles.length > 0);
+  assert.ok(geometry.advanceWidth > 0);
+
+  for (let index = 0; index < geometry.fillTriangles.length; index += 3) {
+    const a = geometry.fillTriangles[index];
+    const b = geometry.fillTriangles[index + 1];
+    const c = geometry.fillTriangles[index + 2];
+    const centerX = (a.x + b.x + c.x) / 3;
+    const centerY = (a.y + b.y + c.y) / 3;
+    assert.equal(centerX > 25 && centerX < 75 && centerY > 25 && centerY < 75, false);
+  }
 });
