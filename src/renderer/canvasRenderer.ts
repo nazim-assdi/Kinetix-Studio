@@ -2336,8 +2336,14 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           fitMode
         );
         const isDecodedVideoFrame = 'displayWidth' in video && !('videoWidth' in video);
-        const hasOnlyGpuCompatibleFx = evaluatedEffects.every((effect) => !effect.enabled) &&
-          !clip.colorGrade?.enabled && !clip.colorGrade?.lutData &&
+        const externalVideoShaderEffects = new Set([
+          'blur', 'motionblur', 'color', 'hue_sat', 'chromatic', 'wavewarp',
+          'glitch', 'filmgrain', 'vignette', 'tint', 'pixelate', 'posterize',
+          'sharpen', 'halation', 'glow', 'dropshadow', 'lensflare',
+        ]);
+        const hasOnlyGpuCompatibleFx = evaluatedEffects.every((effect) =>
+          !effect.enabled || externalVideoShaderEffects.has(effect.type)
+        ) && !clip.colorGrade?.enabled && !clip.colorGrade?.lutData &&
           !(evaluatedMask?.enabled) && !chromaFx && shading.tintAlpha <= 0.01;
         if (gpuClipPass && isDecodedVideoFrame && hasOnlyGpuCompatibleFx) {
           // VideoFrame is a CanvasImageSource accepted by WebGPU external image
