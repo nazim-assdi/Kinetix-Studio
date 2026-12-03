@@ -61,6 +61,7 @@ import { TimelineClip } from '../types/editor';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
+import { selectKeyframeAlignedSamples, type DemuxedVideoSample } from '../renderer/mp4Demuxer';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1044,4 +1045,25 @@ test('effect parameter stopwatch freezes current value and diamond toggles a key
   const oneKey = toggleEffectParamKeyframe(frozen, 'radius', 1);
   assert.equal(oneKey.keyframes?.radius?.length, 1);
   assert.equal(oneKey.keyframes?.radius?.[0].value, 12);
+});
+
+
+test('MP4 timeline seek starts at the preceding keyframe and includes decode lookahead', () => {
+  const samples: DemuxedVideoSample[] = [
+    { type: 'key', timestamp: 0, duration: 40_000, data: new Uint8Array([0]), presentationTimeUs: 0, decodeTimeUs: 0, sampleNumber: 1 },
+    { type: 'delta', timestamp: 40_000, duration: 40_000, data: new Uint8Array([1]), presentationTimeUs: 40_000, decodeTimeUs: 40_000, sampleNumber: 2 },
+    { type: 'delta', timestamp: 80_000, duration: 40_000, data: new Uint8Array([2]), presentationTimeUs: 80_000, decodeTimeUs: 80_000, sampleNumber: 3 },
+    { type: 'key', timestamp: 120_000, duration: 40_000, data: new Uint8Array([3]), presentationTimeUs: 120_000, decodeTimeUs: 120_000, sampleNumber: 4 },
+    { type: 'delta', timestamp: 160_000, duration: 40_000, data: new Uint8Array([4]), presentationTimeUs: 160_000, decodeTimeUs: 160_000, sampleNumber: 5 },
+    { type: 'delta', timestamp: 200_000, duration: 40_000, data: new Uint8Array([5]), presentationTimeUs: 200_000, decodeTimeUs: 200_000, sampleNumber: 6 },
+  ];
+  const seek = selectKeyframeAlignedSamples(samples, 175_000, 1);
+  assert.deepEqual(seek.map((sample) => sample.sampleNumber), [4, 5, 6]);
+});
+
+test('MP4 timeline seek rejects video streams without a random-access sample', () => {
+  const samples: DemuxedVideoSample[] = [
+    { type: 'delta', timestamp: 0, duration: 40_000, data: new Uint8Array([0]), presentationTimeUs: 0, decodeTimeUs: 0, sampleNumber: 1 },
+  ];
+  assert.throws(() => selectKeyframeAlignedSamples(samples, 0), /no random-access\/keyframe/);
 });
