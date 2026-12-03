@@ -8,6 +8,8 @@
 #include <wrl/client.h>
 
 #include <iostream>
+#include <algorithm>
+#include <cctype>
 #include <string>
 #include <vector>
 
@@ -33,6 +35,16 @@ static const char* FeatureLevelName(D3D_FEATURE_LEVEL level) {
     case D3D_FEATURE_LEVEL_10_0: return "10_0";
     default: return "unknown";
   }
+}
+
+static bool IsSoftwareAdapter(const std::string& name, unsigned int vendorId, bool driverIsWarp) {
+  if (driverIsWarp || vendorId == 5140u) return true; // Microsoft Basic Render / WARP vendor ID.
+  std::string normalized = name;
+  std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+  return normalized.find("microsoft basic render") != std::string::npos ||
+    normalized.find("microsoft warp") != std::string::npos ||
+    normalized.find("software adapter") != std::string::npos;
 }
 
 static int Probe() {
@@ -77,7 +89,8 @@ static int Probe() {
       SUCCEEDED(adapter1->GetDesc1(&desc))) {
     adapterName = ToUtf8(desc.Description);
     vendorId = desc.VendorId;
-    softwareAdapter = softwareAdapter || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+    softwareAdapter = softwareAdapter || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
+      IsSoftwareAdapter(adapterName, vendorId, false);
   }
 
   std::cout
