@@ -6,7 +6,7 @@ test('accepts a positive decimal NT handle', () => {
   assert.equal(parseNativeSharedTextureHandle('18446744073709551614'), 18446744073709551614n);
 });
 
-test('rejects a mistakenly escaped decimal pattern and non-decimal input', () => {
+test('rejects non-decimal input', () => {
   assert.throws(() => parseNativeSharedTextureHandle('\\\\d123'));
   assert.throws(() => parseNativeSharedTextureHandle('0x1234'));
   assert.throws(() => parseNativeSharedTextureHandle(''));
