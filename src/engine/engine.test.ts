@@ -80,6 +80,7 @@ import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFluidSimulation } from './sceneSimulations3d';
+import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from './volumetricFluid3d';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1836,4 +1837,34 @@ test('hair groom builds tapered ribbon cards and responds to grooming controls',
   assert.ok(Array.from(positions.array).every(Number.isFinite));
   assert.notDeepEqual(Array.from(positions.array), before, 'groom controls should alter strand geometry');
   rig.dispose();
+});
+
+
+test('3D fire volume runs an advected temperature and fuel field with projected velocity', () => {
+  const solver = new StableFluidVolumeSimulation(14, 20, 14);
+  const settings: VolumeEmitterSettings = {
+    mode: 'fire', rise: 2.1, spread: 0.9, turbulence: 0.48,
+    size: 1.25, density: 0.9, buoyancy: 3.4, dissipation: 1.15, vorticity: 0.85,
+  };
+  for (let frame = 0; frame < 72; frame++) solver.step(1 / 60, settings);
+  assert.ok(solver.isFinite(), '3D fire state remains finite');
+  assert.ok(solver.getTotalDensity() > 0.1, 'combustion creates a visible smoke/density field');
+  assert.ok(solver.getMaxTemperature() > 0.05, 'fire emission adds heat to the volume');
+  assert.ok(solver.v.some((value) => value > 0), 'thermal buoyancy accelerates the plume upward');
+  const texture = new Float32Array(solver.density.length * 4);
+  solver.writeTextureData(texture);
+  assert.ok(Array.from(texture).every(Number.isFinite), 'RGBA 3D texture payload stays finite');
+});
+
+test('3D smoke volume advects density and remains bounded over time', () => {
+  const solver = new StableFluidVolumeSimulation(14, 20, 14);
+  const settings: VolumeEmitterSettings = {
+    mode: 'smoke', rise: 2.9, spread: 1.25, turbulence: 0.72,
+    size: 2, density: 0.78, buoyancy: 1.45, dissipation: 0.82, vorticity: 1.25,
+  };
+  for (let frame = 0; frame < 90; frame++) solver.step(1 / 60, settings);
+  assert.ok(solver.isFinite(), 'smoke solver has no NaN or infinite state');
+  assert.ok(solver.getTotalDensity() > 0.1, 'smoke source maintains a non-empty volume');
+  assert.ok(Math.max(...solver.density) <= 1.8, 'density clamp prevents numerical blow-up');
+  assert.ok(solver.v.some((value) => value > 0), 'buoyancy moves smoke upward');
 });
