@@ -2912,6 +2912,27 @@ export default function App() {
                 updateClipById(clipId, (c) => ({ ...c, ...patch }))
               }
               onAddEffect={handleAddEffect}
+              onAddNativeOfxEffect={(clipId, plugin) => {
+                updateClipById(clipId, (clip) => {
+                  if (clip.effects.some((effect) =>
+                    effect.type === 'native-ofx' &&
+                    effect.nativeOfxIdentifier === plugin.identifier
+                  )) return clip;
+                  return {
+                    ...clip,
+                    effects: [...clip.effects, {
+                      id: 'ofx_' + globalThis.crypto.randomUUID(),
+                      type: 'native-ofx',
+                      name: plugin.identifier,
+                      enabled: true,
+                      params: {},
+                      nativeOfxIdentifier: plugin.identifier,
+                      nativeOfxPluginPath: plugin.path,
+                      nativeOfxContext: 'OfxImageEffectContextFilter',
+                    }],
+                  };
+                }, true);
+              }}
               onToggleEffect={(clipId, effectId) =>
                 updateClipById(
                   clipId,
