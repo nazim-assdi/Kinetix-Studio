@@ -40,11 +40,27 @@ import {
   resolveActiveColorGrade,
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
+import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engine/volumetricFluid3d';
+
+interface TextFluidPreviewCache {
+  signature: string;
+  mode: 'fire' | 'smoke';
+  solver: StableFluidVolumeSimulation;
+  settings: VolumeEmitterSettings;
+  lastTime: number;
+  alphaMask: Uint8Array;
+  imageData: ImageData;
+  canvas: HTMLCanvasElement;
+  context: CanvasRenderingContext2D;
+  maskWidth: number;
+  maskHeight: number;
+}
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
+  textFluidPreviews: Map<string, TextFluidPreviewCache>;
 }
 
 export function createMediaCache(): MediaCache {
@@ -52,7 +68,92 @@ export function createMediaCache(): MediaCache {
     images: new Map(),
     videos: new Map(),
     scratch: new Map(),
+    textFluidPreviews: new Map(),
   };
+}
+
+function getTextFluidPreview(
+  mediaCache: MediaCache,
+  clipId: string,
+  text: string,
+  fontFamily: string,
+  fontWeight: number | string,
+  fontSize: number,
+  letterSpacing: number,
+  localTime: number,
+  mode: 'fire' | 'smoke',
+): HTMLCanvasElement | null {
+  const maskWidth = 96;
+  const maskHeight = 48;
+  const signature = [mode, text, fontFamily, fontWeight, fontSize, letterSpacing].join('|');
+  let state = mediaCache.textFluidPreviews.get(clipId);
+  if (!state || state.signature !== signature) {
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = maskWidth;
+    maskCanvas.height = maskHeight;
+    const maskContext = maskCanvas.getContext('2d', { willReadFrequently: true });
+    if (!maskContext) return null;
+    maskContext.clearRect(0, 0, maskWidth, maskHeight);
+    const scale = Math.min((maskWidth - 6) / Math.max(1, fontSize * Math.max(1, text.length) * 0.62), (maskHeight - 8) / Math.max(1, fontSize * 1.5));
+    const scaledFontSize = Math.max(4, fontSize * scale);
+    maskContext.font = `${fontWeight} ${scaledFontSize}px "${fontFamily}", sans-serif`;
+    maskContext.textAlign = 'center';
+    maskContext.textBaseline = 'middle';
+    maskContext.fillStyle = '#FFFFFF';
+    if ('letterSpacing' in maskContext) {
+      (maskContext as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${letterSpacing * scale}px`;
+    }
+    const lines = text.split('\n');
+    const lineHeight = scaledFontSize * 1.18;
+    lines.forEach((line, index) => {
+      maskContext.fillText(line, maskWidth * 0.5, maskHeight * 0.5 + (index - (lines.length - 1) * 0.5) * lineHeight, maskWidth - 4);
+    });
+    const pixels = maskContext.getImageData(0, 0, maskWidth, maskHeight).data;
+    const alphaMask = new Uint8Array(maskWidth * maskHeight);
+    for (let i = 0; i < alphaMask.length; i++) alphaMask[i] = pixels[i * 4 + 3];
+    const canvas = document.createElement('canvas');
+    canvas.width = maskWidth;
+    canvas.height = maskHeight;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    const solver = new StableFluidVolumeSimulation(14, 20, 10);
+    solver.seedFromTextMask(alphaMask, maskWidth, maskHeight, mode);
+    const settings: VolumeEmitterSettings = {
+      mode,
+      rise: mode === 'fire' ? 2.8 : 2.2,
+      spread: 1,
+      turbulence: mode === 'fire' ? 0.72 : 0.9,
+      size: 1,
+      density: 1,
+      buoyancy: mode === 'fire' ? 3.4 : 1.35,
+      dissipation: mode === 'fire' ? 1.12 : 0.72,
+      vorticity: mode === 'fire' ? 0.8 : 1.25,
+      particleCount: 0,
+      gravity: 9.81,
+      drag: 0.5,
+      restitution: 0.2,
+    };
+    const imageData = context.createImageData(maskWidth, maskHeight);
+    state = {
+      signature, mode, solver, settings, lastTime: 0, alphaMask,
+      imageData, canvas, context, maskWidth, maskHeight,
+    };
+    mediaCache.textFluidPreviews.set(clipId, state);
+  }
+
+  const targetTime = Math.max(0, Math.min(12, Number.isFinite(localTime) ? localTime : 0));
+  if (targetTime + 0.025 < state.lastTime) {
+    state.solver.seedFromTextMask(state.alphaMask, state.maskWidth, state.maskHeight, state.mode);
+    state.lastTime = 0;
+  }
+  while (state.lastTime + 0.0005 < targetTime) {
+    const delta = Math.min(0.05, targetTime - state.lastTime);
+    state.solver.step(delta, state.settings);
+    state.lastTime += delta;
+  }
+  state.solver.writeTextProjection(state.imageData.data, state.maskWidth, state.maskHeight, state.mode);
+  state.context.putImageData(state.imageData, 0, 0);
+  return state.canvas;
 }
 
 function applyPolygonalApertureBlur(
@@ -3166,6 +3267,21 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         renderCtx.strokeStyle = '#60A5FA'; renderCtx.lineWidth = 2;
         renderCtx.strokeRect(-baseW / 2 - 12, -baseH / 2 - 10, baseW + 24, baseH + 20);
         renderCtx.restore();
+      }
+      if (namedAnimator?.family === 'organic' && (namedAnimator.variant === 3 || namedAnimator.variant === 4)) {
+        const fluidMode = namedAnimator.variant === 3 ? 'fire' : 'smoke';
+        const fluidCanvas = getTextFluidPreview(
+          mediaCache, clip.id, tp.text, tp.fontFamily ?? 'Plus Jakarta Sans',
+          tp.fontWeight, tp.fontSize, tp.letterSpacing, localT, fluidMode,
+        );
+        if (fluidCanvas) {
+          renderCtx.save();
+          renderCtx.globalCompositeOperation = fluidMode === 'fire' ? 'screen' : 'source-over';
+          renderCtx.globalAlpha *= fluidMode === 'fire' ? 0.92 : 0.58;
+          renderCtx.imageSmoothingEnabled = true;
+          renderCtx.drawImage(fluidCanvas, -baseW / 2, -baseH / 2, baseW, baseH);
+          renderCtx.restore();
+        }
       }
       renderCtx.restore();
     } else if (clip.kind === 'particles' && clip.particleProps) {
