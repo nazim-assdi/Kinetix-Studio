@@ -37,6 +37,7 @@ interface EffectControlsPanelProps {
   selectedClip: TimelineClip | null;
   allClips: TimelineClip[];
   playheadTime: number;
+  availableFontFamilies: string[];
   onUpdateProperty: (
     clipId: string,
     prop: AnimatableProperty,
@@ -149,6 +150,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   selectedClip,
   allClips,
   playheadTime,
+  availableFontFamilies,
   onUpdateProperty,
   onUpdateExpression,
   onToggleStopwatch,
@@ -1113,6 +1115,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <option>Courier New</option>
                   <option>Verdana</option>
                   <option>Tahoma</option>
+                  {availableFontFamilies.map((family) => <option key={family} value={family}>{family}</option>)}
                 </select>
               </label>
               <label className="text-[10px] text-[#9BA1AD]">Alignment
