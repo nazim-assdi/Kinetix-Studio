@@ -28,7 +28,6 @@ type GpuDevice = {
     finish(): unknown;
   };
   lost: Promise<{ message?: string }>;
-  destroy(): void;
   limits: { maxTextureDimension2D: number };
 };
 type GpuAdapter = { requestDevice(): Promise<GpuDevice> };
@@ -57,12 +56,15 @@ const SHADER = [
   '    vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 0.0),',
   '    vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(1.0, 0.0)',
   '  );',
-  var output: VertexOutput; output.position = vec4<f32>(positions[index], 0.0, 1.0); output.uv = uvs[index]; return output;
-}
+  '  var output: VertexOutput;',
+  '  output.position = vec4<f32>(positions[index], 0.0, 1.0);',
+  '  output.uv = uvs[index];',
+  '  return output;',
+  '}',
   '@fragment fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {',
   '  return textureSample(sourceTexture, sourceSampler, input.uv);',
   '}',
-].join('\n');
+].join('\\n');
 
 let runtimePromise: Promise<SharedGpuRuntime | null> | null = null;
 const lossListeners = new Set<() => void>();
@@ -84,7 +86,12 @@ async function getSharedRuntime(): Promise<SharedGpuRuntime | null> {
         fragment: { module, entryPoint: 'fragmentMain', targets: [{ format }] },
         primitive: { topology: 'triangle-list' },
       });
-      const runtime = { device, format, pipeline, sampler: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }) };
+      const runtime: SharedGpuRuntime = {
+        device,
+        format,
+        pipeline,
+        sampler: device.createSampler({ magFilter: 'linear', minFilter: 'linear' }),
+      };
       void device.lost.then(() => {
         runtimePromise = null;
         lossListeners.forEach((listener) => listener());
@@ -98,7 +105,7 @@ async function getSharedRuntime(): Promise<SharedGpuRuntime | null> {
   return runtimePromise;
 }
 
-/** GPU-only presentation surface for frames produced by the existing renderer. */
+/** Presents an already-rendered composition frame through a WebGPU surface. */
 export class WebGpuCanvasPresenter {
   private context: GpuCanvasContext | null = null;
   private runtime: SharedGpuRuntime | null = null;
@@ -108,6 +115,7 @@ export class WebGpuCanvasPresenter {
   private textureHeight = 0;
   private target: HTMLCanvasElement | null = null;
   private disposed = false;
+
   private readonly onLost = () => {
     this.runtime = null;
     this.sourceTexture = null;
@@ -166,7 +174,11 @@ export class WebGpuCanvasPresenter {
       });
     }
 
-    device.queue.copyExternalImageToTexture({ source }, { texture: this.sourceTexture }, { width: source.width, height: source.height });
+    device.queue.copyExternalImageToTexture(
+      { source },
+      { texture: this.sourceTexture },
+      { width: source.width, height: source.height },
+    );
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
