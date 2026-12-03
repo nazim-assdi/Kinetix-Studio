@@ -1,6 +1,7 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { execFile } from 'node:child_process';
-import { access, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { access, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { config as loadEnv } from 'dotenv';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -103,7 +104,7 @@ ipcMain.handle('kinetix:get-gpu-capabilities', async () => {
     nativeBridgeAvailable,
     nativeGpu,
     ffmpeg,
-    webGpuApiAvailable: true,
+    webGpuApiAvailable: null,
   };
 });
 
@@ -141,6 +142,70 @@ ipcMain.handle('kinetix:remove-gemini-key', async () => {
   if (envGeminiApiKey) process.env.GEMINI_API_KEY = envGeminiApiKey;
   else delete process.env.GEMINI_API_KEY;
   return true;
+});
+
+
+ipcMain.handle('kinetix:ffmpeg-transcode', async (_event, payload: unknown) => {
+  if (!payload || typeof payload !== 'object') throw new Error('Invalid FFmpeg transcode request.');
+  const request = payload as { data?: unknown };
+  let input: Buffer;
+  if (request.data instanceof ArrayBuffer) {
+    input = Buffer.from(request.data);
+  } else if (ArrayBuffer.isView(request.data)) {
+    const view = request.data as ArrayBufferView;
+    input = Buffer.from(view.buffer, view.byteOffset, view.byteLength);
+  } else {
+    throw new Error('The rendered video payload is missing.');
+  }
+  if (input.byteLength < 16 || input.byteLength > 768 * 1024 * 1024) {
+    throw new Error('The rendered video must be between 16 bytes and 768 MB for native transcoding.');
+  }
+
+  const capabilities = await probeFfmpegHardware();
+  if (!capabilities.available || !capabilities.executable) {
+    throw new Error(capabilities.note ?? 'FFmpeg is not available.');
+  }
+  const hardwareEncoder = capabilities.preferredH264Encoder;
+  const encoder = hardwareEncoder ?? (capabilities.softwareFallback ? 'libx264' : null);
+  if (!encoder) throw new Error('FFmpeg has no supported H.264 encoder on this system.');
+
+  const tempDirectory = path.join(app.getPath('temp'), 'kinetix-native-export');
+  await mkdir(tempDirectory, { recursive: true });
+  const jobId = randomUUID();
+  const inputPath = path.join(tempDirectory, `${jobId}.webm`);
+  const outputPath = path.join(tempDirectory, `${jobId}.mp4`);
+  try {
+    await writeFile(inputPath, input);
+    const encoderOptions = encoder === 'h264_nvenc'
+      ? ['-c:v', encoder, '-preset', 'p5', '-rc', 'vbr', '-cq', '22', '-b:v', '0']
+      : encoder === 'h264_amf'
+        ? ['-c:v', encoder, '-quality', 'balanced', '-rc', 'cqp', '-qp_i', '22', '-qp_p', '22']
+        : encoder === 'h264_qsv'
+          ? ['-c:v', encoder, '-preset', 'medium', '-global_quality', '23']
+          : ['-c:v', encoder, '-preset', 'veryfast', '-crf', '22'];
+    await runExecutable(capabilities.executable, [
+      '-y', '-hide_banner', '-loglevel', 'error',
+      '-i', inputPath,
+      '-map', '0:v:0',
+      '-map', '0:a?',
+      ...encoderOptions,
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '192k',
+      '-movflags', '+faststart',
+      outputPath,
+    ], 600000);
+    const output = await readFile(outputPath);
+    if (output.byteLength === 0) throw new Error('FFmpeg produced an empty MP4 file.');
+    const bytes = new Uint8Array(output.byteLength);
+    bytes.set(output);
+    return { data: bytes.buffer, extension: 'mp4', encoder };
+  } finally {
+    await Promise.all([
+      rm(inputPath, { force: true }),
+      rm(outputPath, { force: true }),
+    ]);
+  }
 });
 
 async function createMainWindow(): Promise<void> {
