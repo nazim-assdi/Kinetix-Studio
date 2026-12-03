@@ -108,6 +108,39 @@ ipcMain.handle('kinetix:get-gpu-capabilities', async () => {
   };
 });
 
+ipcMain.handle('kinetix:scan-openfx-plugins', async (_event, requestedPath?: unknown) => {
+  const nativeDirectory = app.isPackaged
+    ? path.join(process.resourcesPath, 'native')
+    : path.resolve(process.cwd(), 'native', 'windows', 'bin');
+  const nativeHostPath = path.join(nativeDirectory, 'kinetix-gpu-host.exe');
+  if (!(await fileExists(nativeHostPath))) {
+    throw new Error('The Kinetix native host is not installed. Rebuild the Windows application with native components enabled.');
+  }
+  if (requestedPath !== undefined &&
+      (typeof requestedPath !== 'string' || requestedPath.length > 4096)) {
+    throw new Error('OpenFX plugin path must be a string under 4096 characters.');
+  }
+  const defaultPaths = [
+    process.env.OFX_PLUGIN_PATH?.trim(),
+    process.env.ProgramFiles ? path.join(process.env.ProgramFiles, 'Common Files', 'OFX', 'Plugins') : '',
+    process.env.CommonProgramFiles ? path.join(process.env.CommonProgramFiles, 'OFX', 'Plugins') : '',
+    process.env['ProgramFiles(x86)'] ? path.join(process.env['ProgramFiles(x86)'], 'Common Files', 'OFX', 'Plugins') : '',
+  ].filter(Boolean);
+  const searchPath = typeof requestedPath === 'string' && requestedPath.trim()
+    ? requestedPath.trim()
+    : defaultPaths.join(';');
+  if (!searchPath) {
+    return { ok: true, pluginBinariesScanned: 0, pluginsDescribed: 0, plugins: [], note: 'Choose an OpenFX plugin folder or set OFX_PLUGIN_PATH.' };
+  }
+  const output = await runExecutable(nativeHostPath, ['--ofx-scan', searchPath], 45000);
+  let result: Record<string, unknown>;
+  try { result = JSON.parse(output) as Record<string, unknown>; }
+  catch { throw new Error('The OpenFX scanner returned invalid output: ' + output.slice(0, 600)); }
+  if (result.ok !== true || !Array.isArray(result.plugins)) {
+    throw new Error('The native OpenFX scanner did not return a valid plugin list.');
+  }
+  return { ...result, searchPath };
+});
 ipcMain.handle('kinetix:has-gemini-key', async () => {
   if (process.env.GEMINI_API_KEY?.trim()) return true;
   try {
