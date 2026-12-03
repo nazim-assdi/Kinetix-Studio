@@ -1102,6 +1102,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       sceneRef.current?.traverse((object) => {
         const texture = object.userData.kinetixGoboTexture as THREE.Texture | undefined;
         texture?.dispose();
+        const volumeRig = object.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
+        volumeRig?.dispose();
+        const simulation = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
+        simulation?.dispose();
       });
       environmentTextureRef.current?.dispose();
       if (roomEnvironmentTextureRef.current && roomEnvironmentTextureRef.current !== environmentTextureRef.current) {
@@ -1392,7 +1396,21 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     const object = selectedRef.current;
     const scene = sceneRef.current;
     if (!object || !scene) return;
-    const clone = object.clone(true);
+    const sourceVolumeRig = object.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
+    let clone: THREE.Object3D;
+    if (sourceVolumeRig) {
+      const settingsCopy = { ...(object.userData.kinetixVolumeSettings as VolumeEmitterSettings) };
+      const created = createVolumetricFluidRig(settingsCopy);
+      clone = created.root;
+      clone.userData.kinetixParticleEmitter = true;
+      clone.userData.kinetixVolumeSettings = settingsCopy;
+      clone.userData.kinetixVolumeRig = created.rig;
+      clone.position.copy(object.position);
+      clone.quaternion.copy(object.quaternion);
+      clone.scale.copy(object.scale);
+    } else {
+      clone = object.clone(true);
+    }
     clone.traverse((node) => {
       const renderable = node as THREE.Mesh | THREE.Points;
       const isMesh = (renderable as THREE.Mesh).isMesh;
@@ -1410,7 +1428,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     clone.position.z += 0.35;
     scene.add(clone);
     selectObject(clone);
-    setStatus('Object duplicated');
+    setStatus(sourceVolumeRig ? 'Independent fluid simulation duplicated' : 'Object duplicated');
   }, [ensureGoboMaterial, markObject, selectObject]);
 
   const recordKeyframe = useCallback(() => {
@@ -2161,8 +2179,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (field === 'mode') {
       const label = value === 'fire' ? '3D Fire Volume' : value === 'smoke' ? '3D Smoke Volume' : '3D Explosion Burst';
       selectedVolumeEmitter.name = label;
-      refreshScene();
     }
+    refreshScene();
   };
   const selectedSimulation = selectedRef.current?.userData.kinetixSimulation as SceneSimulationRig | undefined;
   const updateSimulationSetting = (field: keyof SceneSimulationRig['settings'], value: number) => {
