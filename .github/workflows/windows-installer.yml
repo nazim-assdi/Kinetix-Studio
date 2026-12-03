@@ -6,6 +6,7 @@ on:
       - main
       - desktop/windows-installer
       - feat/kinetix-editor-workflow
+      - feat/openfx-webgpu-runtime
   pull_request:
     branches:
       - main
