@@ -64,7 +64,7 @@ const SHADER = [
   '@fragment fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {',
   '  return textureSample(sourceTexture, sourceSampler, input.uv);',
   '}',
-].join('\\n');
+].join(' ');
 
 let runtimePromise: Promise<SharedGpuRuntime | null> | null = null;
 const lossListeners = new Set<() => void>();
