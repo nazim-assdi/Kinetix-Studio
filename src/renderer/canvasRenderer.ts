@@ -855,6 +855,8 @@ function buildGpuLayerGrade(
     sharpenAmount: Math.max(0, Math.min(2, (grade?.sharpenAmount ?? 0) / 60)),
     timeSeconds: Math.max(0, playheadTime),
     lutData: colorGrade?.lutData,
+    rgbCurves: colorGrade?.rgbCurves,
+    hslSecondary: colorGrade?.hslSecondary,
   };
 
   for (const effect of effects) {
@@ -2671,8 +2673,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     ] : [];
     const hasRgbCurves = curveValues.some((value) => Math.abs(value) > 0.01);
     const sharpenAmount = clip.colorGrade?.sharpenAmount ?? 0;
-    if (hslSecondary?.enabled || hasRgbCurves || sharpenAmount > 0.1) {
-      // The pixel buffer is read once for curves, HSL secondary and sharpening.
+    if (!gpuClipPass && (hslSecondary?.enabled || hasRgbCurves || sharpenAmount > 0.1)) {
+      // Pixel-reading grade operations remain on the Canvas path only when the
+      // frame is not routed to the GPU clip compositor.
       const image = renderCtx.getImageData(0, 0, renderCtx.canvas.width, renderCtx.canvas.height);
       if (rgbCurves && hasRgbCurves) applyLumetriRgbCurvesToPixels(image.data, rgbCurves);
       if (hslSecondary?.enabled) applyHslSecondaryToPixels(image.data, hslSecondary);
