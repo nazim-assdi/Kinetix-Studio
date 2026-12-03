@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { parse as parseOpenTypeFont } from 'opentype.js';
 import {
   AnimatableProperty,
   BlendMode,
@@ -300,6 +301,7 @@ export default function App() {
   const [inspectorHeight, setInspectorHeight] = useState(300);
   const [timelineHeight, setTimelineHeight] = useState(300);
   const [panelsSwapped, setPanelsSwapped] = useState(false);
+  const [availableFontFamilies, setAvailableFontFamilies] = useState<string[]>([]);
 
   const mediaCache = useMemo(() => createMediaCache(), []);
   const portableMediaCacheRef = useRef(new Map<string, string>());
@@ -1054,6 +1056,29 @@ export default function App() {
             setAssets((prev) => [...parsed, ...prev]);
             parsed.forEach((a) => insertAssetToTimeline(a));
           }
+        });
+        return;
+      }
+
+      if (/\\.(ttf|otf|woff)$/i.test(lower) || /font\/(ttf|otf|woff)/i.test(file.type)) {
+        const objectUrl = URL.createObjectURL(file);
+        void file.arrayBuffer().then((buffer) => {
+          const font = parseOpenTypeFont(buffer);
+          const family = font.names.fontFamily?.en ||
+            font.getEnglishName('fontFamily') ||
+            file.name.replace(/\\.(ttf|otf|woff)$/i, '');
+          const face = new FontFace(family, `url(${objectUrl})`);
+          return face.load().then((loadedFace) => {
+            document.fonts.add(loadedFace);
+            mediaCache.fonts.set(family, font);
+            setAvailableFontFamilies((previous) =>
+              previous.includes(family) ? previous : [...previous, family]
+            );
+          });
+        }).catch((error) => {
+          URL.revokeObjectURL(objectUrl);
+          console.warn('Font import failed:', error);
+          window.alert(`Could not import font: ${file.name}`);
         });
         return;
       }
@@ -2791,6 +2816,7 @@ export default function App() {
               selectedClip={selectedClip}
               allClips={clips}
               playheadTime={playheadTime}
+              availableFontFamilies={availableFontFamilies}
               onUpdateProperty={handleUpdateProperty}
               onUpdateExpression={(clipId, prop, expr) =>
                 updateClipById(clipId, (c) => {
