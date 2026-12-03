@@ -381,6 +381,7 @@ export default function App() {
   const focusPanel = useCallback((panelId: StudioPanelId) => {
     setPanelZOrder((previous) => [...previous.filter((id) => id !== panelId), panelId]);
   }, []);
+  const focusControlsPanel = useCallback(() => focusPanel('controls'), [focusPanel]);
   const resetPanel = useCallback((panelId: StudioPanelId) => {
     setPanelLayout((previous) => ({
       ...previous,
@@ -3111,6 +3112,8 @@ export default function App() {
               selectedClip={selectedClip}
               allClips={clips}
               playheadTime={playheadTime}
+              onSeek={handleSeek}
+              onRequestFocus={focusControlsPanel}
               onUpdateProperty={handleUpdateProperty}
               onUpdateExpression={(clipId, prop, expr) =>
                 updateClipById(clipId, (c) => {

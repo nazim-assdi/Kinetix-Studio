@@ -1063,6 +1063,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             e.preventDefault();
                             e.stopPropagation();
                             const targetIds = selectedClipIds.includes(clip.id) ? selectedClipIds : [clip.id];
+                            onSelectClip(clip.id);
+                            updateSelection(targetIds);
                             if (effectType) {
               if (targetIds.length > 1 && onDropEffectToSelection) onDropEffectToSelection(targetIds, effectType as EffectType);
               else targetIds.forEach((id) => onDropEffect?.(id, effectType as EffectType));

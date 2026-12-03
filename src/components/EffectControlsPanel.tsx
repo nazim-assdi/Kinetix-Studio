@@ -3,6 +3,9 @@ import { EffectTemplateShelf } from './EffectTemplateShelf';
 import {
   Clock,
   Diamond,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Trash2,
   Eye,
   EyeOff,
@@ -41,6 +44,8 @@ interface EffectControlsPanelProps {
   selectedClip: TimelineClip | null;
   allClips: TimelineClip[];
   playheadTime: number;
+  onSeek: (time: number) => void;
+  onRequestFocus?: () => void;
   onUpdateProperty: (
     clipId: string,
     prop: AnimatableProperty,
@@ -129,6 +134,53 @@ interface EffectControlsPanelProps {
   onSwapDockPanels?: () => void;
 }
 
+interface ScrubbyNumberInputProps {
+  value: number; min: number; max: number; step: number;
+  unit?: string; ariaLabel: string; onChange: (value: number) => void; className?: string;
+}
+
+/** Number fields can be edited normally or scrubbed by dragging horizontally. */
+const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, min, max, step, unit = '', ariaLabel, onChange, className }) => {
+  const pointer = React.useRef<{ id: number; startX: number; startValue: number; scrubbing: boolean } | null>(null);
+  const finishScrub = (event: React.PointerEvent<HTMLInputElement>) => {
+    if (pointer.current?.id !== event.pointerId) return;
+    pointer.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+  return <input type="number" aria-label={ariaLabel} aria-valuetext={`${value}${unit}`} min={min} max={max} step={step}
+    value={value} title={`Drag left/right to scrub ${unit || 'value'} · Shift: fine · Alt: fast`}
+    onPointerDown={(event) => {
+      if (event.button !== 0) return;
+      pointer.current = { id: event.pointerId, startX: event.clientX, startValue: value, scrubbing: false };
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }}
+    onPointerMove={(event) => {
+      const drag = pointer.current;
+      if (!drag || drag.id !== event.pointerId) return;
+      const delta = event.clientX - drag.startX;
+      if (!drag.scrubbing && Math.abs(delta) < 2) return;
+      drag.scrubbing = true;
+      event.preventDefault();
+      const multiplier = event.shiftKey ? 0.1 : event.altKey ? 10 : 1;
+      const increment = Math.max(0.000001, step * multiplier);
+      const bounded = Math.max(min, Math.min(max, drag.startValue + delta * increment));
+      const precision = Math.min(6, (String(increment).split('.')[1] ?? '').length);
+      onChange(Number((Math.round(bounded / increment) * increment).toFixed(precision)));
+    }}
+    onPointerUp={finishScrub} onPointerCancel={finishScrub}
+    onKeyDown={(event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const increment = event.shiftKey ? step * 0.1 : event.altKey ? step * 10 : step;
+      onChange(Math.max(min, Math.min(max, Number((value + (event.key === 'ArrowRight' ? 1 : -1) * increment).toFixed(4)))));
+    }}
+    onChange={(event) => {
+      const next = Number(event.target.value);
+      if (event.target.value !== '' && Number.isFinite(next)) onChange(Math.max(min, Math.min(max, next)));
+    }}
+    className={className} style={{ touchAction: 'none' }} />;
+};
+
 const BASE_ROWS: {
   prop: AnimatableProperty;
   label: string;
@@ -203,6 +255,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   selectedClip,
   allClips,
   playheadTime,
+  onSeek,
+  onRequestFocus,
   onUpdateProperty,
   onUpdateExpression,
   onToggleStopwatch,
@@ -244,6 +298,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 }) => {
   const [effectSearch, setEffectSearch] = React.useState('');
   const [effectMode, setEffectMode] = React.useState<'2D' | '3D'>('2D');
+  const [keyframePaneOpen, setKeyframePaneOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (selectedClip?.id) onRequestFocus?.();
+  }, [selectedClip?.id, onRequestFocus]);
   if (!selectedClip) {
     return (
       <aside
@@ -296,6 +354,16 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const visibleRows = BASE_ROWS.filter(
     (r) => (!r.only3D || selectedClip.is3D || selectedClip.kind === 'camera' || selectedClip.kind === 'light') && (!r.onlyShape || selectedClip.kind === 'shape')
   );
+  const layerKeyframeRows: { id: string; label: string; frames: { id: string; time: number; value: number }[] }[] = [];
+  Object.entries(selectedClip.keyframes ?? {}).forEach(([property, frames]) => {
+    if (frames?.length) layerKeyframeRows.push({ id: `property-${property}`, label: BASE_ROWS.find((row) => row.prop === property)?.label ?? property, frames });
+  });
+  selectedClip.effects.forEach((effect) => {
+    Object.entries(effect.keyframes ?? {}).forEach(([param, frames]) => {
+      if (frames?.length) layerKeyframeRows.push({ id: `effect-${effect.id}-${param}`, label: `${effect.name} · ${param}`, frames });
+    });
+  });
+  const layerKeyframeCount = layerKeyframeRows.reduce((count, row) => count + row.frames.length, 0);
   const parentCandidates = allClips.filter(
     (c) => c.id !== selectedClip.id && c.kind !== 'audio'
   );
@@ -454,9 +522,19 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               {visibleRows.map((row) => {
                 const kfs = selectedClip.keyframes[row.prop] ?? [];
                 const keyframingActive = kfs.length > 0;
+                const sortedKfs = [...kfs].sort((a, b) => a.time - b.time);
+                const previousKeyframe = sortedKfs.filter((keyframe) => keyframe.time < localTime - 0.0005).pop();
+                const nextKeyframe = sortedKfs.find((keyframe) => keyframe.time > localTime + 0.0005);
                 const hasKfHere = kfs.some((k) => Math.abs(k.time - localTime) <= 0.05);
                 const val = Number((((currentTransform as unknown as Record<string, number>)[row.prop]) ?? 0).toFixed(1));
                 const expr = selectedClip.expressions?.[row.prop];
+                const bounds: Record<AnimatableProperty, [number, number]> = {
+                  x: [-4000, 4000], y: [-4000, 4000], z: [-10000, 10000], scale: [0, 1000],
+                  rotation: [-720, 720], rotationX: [-720, 720], rotationY: [-720, 720], opacity: [0, 100],
+                  anchorX: [-4000, 4000], anchorY: [-4000, 4000], shapeWidth: [1, 8192], shapeHeight: [1, 8192], volume: [0, 200],
+                  maskX: [-200, 200], maskY: [-200, 200], maskWidth: [1, 400], maskHeight: [1, 400], maskFeather: [0, 120], maskOpacity: [0, 100],
+                };
+                const [minimum, maximum] = bounds[row.prop];
 
                 return (
                   <div key={row.prop} className="space-y-1">
@@ -503,7 +581,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1">
+                        <button type="button" disabled={!previousKeyframe}
+                          onClick={() => previousKeyframe && onSeek(selectedClip.start + previousKeyframe.time)}
+                          title={previousKeyframe ? `Previous ${row.label} keyframe` : 'No previous keyframe'}
+                          aria-label={`Previous ${row.label} keyframe`}
+                          className="p-0.5 rounded text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronLeft className="w-3 h-3" /></button>
                         <button
                           type="button"
                           onClick={() =>
@@ -521,42 +604,21 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                             className={`w-3 h-3 ${hasKfHere ? 'fill-current' : ''}`}
                           />
                         </button>
-
-                        <span className="font-mono-tabular text-[11px] text-[#60A5FA] w-14 text-right">
-                          {val}
-                          {row.unit}
-                        </span>
+                        <button type="button" disabled={!nextKeyframe}
+                          onClick={() => nextKeyframe && onSeek(selectedClip.start + nextKeyframe.time)}
+                          title={nextKeyframe ? `Next ${row.label} keyframe` : 'No next keyframe'}
+                          aria-label={`Next ${row.label} keyframe`}
+                          className="p-0.5 rounded text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronRight className="w-3 h-3" /></button>
+                        <ScrubbyNumberInput ariaLabel={row.label} value={val} min={minimum} max={maximum} step={row.step} unit={row.unit}
+                          onChange={(value) => onUpdateProperty(selectedClip.id, row.prop, value)}
+                          className="w-[66px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                       </div>
                     </div>
-
-                    {(() => {
-                      const bounds: Record<AnimatableProperty, [number, number]> = {
-                        x: [-4000, 4000], y: [-4000, 4000], z: [-10000, 10000], scale: [0, 1000],
-                        rotation: [-720, 720], rotationX: [-720, 720], rotationY: [-720, 720], opacity: [0, 100],
-                        anchorX: [-4000, 4000], anchorY: [-4000, 4000], shapeWidth: [1, 8192], shapeHeight: [1, 8192], volume: [0, 200],
-                        maskX: [-200, 200], maskY: [-200, 200], maskWidth: [1, 400], maskHeight: [1, 400], maskFeather: [0, 120], maskOpacity: [0, 100],
-                      };
-                      const [minimum, maximum] = bounds[row.prop];
-                      return <input type="range" aria-label={`${row.label} Drag Control`} min={minimum} max={maximum}
-                        step={row.prop === 'scale' || row.prop === 'opacity' ? 1 : row.step}
-                        value={Math.min(maximum, Math.max(minimum, val))}
-                        onChange={(e) => onUpdateProperty(selectedClip.id, row.prop, Number(e.target.value))}
-                        className="w-full studio-slider" />;
-                    })()}
-                    <input
-                      type="number"
-                      aria-label={row.label}
-                      min={row.min}
-                      max={row.max}
-                      step={row.step}
-                      value={val}
-                      onChange={(e) => {
-                        if (e.target.value !== '' && Number.isFinite(Number(e.target.value))) {
-                          onUpdateProperty(selectedClip.id, row.prop, Number(e.target.value));
-                        }
-                      }}
-                      className="w-full bg-[#0E1013] border border-[#2B303A] rounded px-2 py-1 text-xs font-mono-tabular text-[#E6E8EC] focus:border-[#3B82F6] focus:outline-none"
-                    />
+                    <input type="range" aria-label={`${row.label} Drag Control`} min={minimum} max={maximum}
+                      step={row.prop === 'scale' || row.prop === 'opacity' ? 1 : row.step}
+                      value={Math.min(maximum, Math.max(minimum, val))}
+                      onChange={(e) => onUpdateProperty(selectedClip.id, row.prop, Number(e.target.value))}
+                      className="w-full studio-slider" />
 
                     {expr !== undefined && (
                       <div className="flex items-center gap-1 pt-0.5">
@@ -600,6 +662,27 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 );
               })}
             </div>
+
+            <section className="rounded-md border border-[#2B303A] bg-[#11151B] overflow-hidden">
+              <button type="button" onClick={() => setKeyframePaneOpen((open) => !open)} aria-expanded={keyframePaneOpen}
+                aria-controls="selected-layer-keyframes" className="w-full flex items-center gap-2 px-2.5 py-2 text-left hover:bg-[#1B2029] transition-colors">
+                {keyframePaneOpen ? <ChevronDown className="w-3.5 h-3.5 text-[#8B9BB2]" /> : <ChevronRight className="w-3.5 h-3.5 text-[#8B9BB2]" />}
+                <span className="text-[11px] font-semibold text-[#DCE4F0]">Layer Keyframes</span>
+                <span className="ml-auto text-[9px] font-mono-tabular text-[#8FA6C4]">{layerKeyframeRows.length} lanes · {layerKeyframeCount} keys</span>
+              </button>
+              {keyframePaneOpen && <div id="selected-layer-keyframes" className="border-t border-[#2B303A] p-2 space-y-1.5">
+                {layerKeyframeRows.length === 0 ? <p className="px-1 py-2 text-[10px] text-[#7E899B]">No animated properties yet. Enable a stopwatch or add a keyframe to create a lane.</p> :
+                  layerKeyframeRows.map((row) => <div key={row.id} className="flex items-start gap-2 rounded bg-[#0D1117] px-2 py-1.5">
+                    <span className="min-w-0 flex-1 pt-0.5 text-[10px] text-[#AEB9C9] truncate" title={row.label}>{row.label}</span>
+                    <div className="flex max-w-[68%] flex-wrap justify-end gap-1">
+                      {row.frames.map((frame) => <button key={frame.id} type="button" onClick={() => onSeek(selectedClip.start + frame.time)}
+                        title={`Seek to ${frame.time.toFixed(3)} seconds · value ${frame.value}`}
+                        className={`rounded border px-1.5 py-0.5 font-mono-tabular text-[9px] transition-colors ${Math.abs(frame.time - localTime) <= 0.0005 ? 'border-[#F59E0B] bg-[#493316] text-[#FDE68A]' : 'border-[#303846] bg-[#18202B] text-[#9DB3D1] hover:border-[#6687B5] hover:text-white'}`}>
+                        {frame.time.toFixed(2)}s</button>)}
+                    </div>
+                  </div>)}
+              </div>}
+            </section>
 
             {/* Parent Layer, Blend Mode, Track Matte & Speed Remapping */}
             <div className="pt-1 space-y-2">
@@ -1975,6 +2058,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       const range = getParamRange(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
                       const keyframes = fx.keyframes?.[key] ?? [];
+                      const sortedKeyframes = [...keyframes].sort((a, b) => a.time - b.time);
+                      const previousKeyframe = sortedKeyframes.filter((item) => item.time < localTime - 0.0005).pop();
+                      const nextKeyframe = sortedKeyframes.find((item) => item.time > localTime + 0.0005);
                       const keyframingActive = keyframes.length > 0;
                       const hasKeyframeHere = keyframes.some((item) => Math.abs(item.time - localTime) <= 0.0005);
                       return (
@@ -1989,6 +2075,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                 className={keyframingActive ? 'text-[#3B82F6]' : 'text-[#687181] hover:text-white'}>
                                 <Clock className="w-3 h-3" />
                               </button>
+                              <button type="button" disabled={!previousKeyframe}
+                                onClick={() => previousKeyframe && onSeek(selectedClip.start + previousKeyframe.time)}
+                                title={previousKeyframe ? `Previous ${key} keyframe` : 'No previous keyframe'} aria-label={`Previous ${fx.name} ${key} keyframe`}
+                                className="text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronLeft className="w-3 h-3" /></button>
                               <button type="button"
                                 onClick={() => onToggleEffectParamKeyframeAtPlayhead(selectedClip.id, fx.id, key)}
                                 title={`Add or remove ${key} keyframe at playhead`}
@@ -1996,19 +2086,17 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                 className={hasKeyframeHere ? 'text-[#F59E0B]' : 'text-[#687181] hover:text-white'}>
                                 <Diamond className={`w-3 h-3 ${hasKeyframeHere ? 'fill-current' : ''}`} />
                               </button>
+                              <button type="button" disabled={!nextKeyframe}
+                                onClick={() => nextKeyframe && onSeek(selectedClip.start + nextKeyframe.time)}
+                                title={nextKeyframe ? `Next ${key} keyframe` : 'No next keyframe'} aria-label={`Next ${fx.name} ${key} keyframe`}
+                                className="text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronRight className="w-3 h-3" /></button>
                               <span className="text-[#9BA1AD] capitalize truncate">{key}</span>
                               {keyframingActive && <span className="text-[9px] text-[#8B5CF6]">{keyframes.length} KF</span>}
                             </div>
                             <div className="flex items-center gap-1">
-                              <input type="number" aria-label={`${fx.name} ${key} numeric value`}
-                                min={range.min} max={range.max} step={range.step}
-                                value={Number(value.toFixed(2))}
-                                onChange={(event) => {
-                                  const next = Number(event.target.value);
-                                  if (event.target.value !== '' && Number.isFinite(next)) {
-                                    onUpdateEffectParam(selectedClip.id, fx.id, key, Math.max(range.min, Math.min(range.max, next)));
-                                  }
-                                }}
+                              <ScrubbyNumberInput ariaLabel={`${fx.name} ${key} numeric value`} min={range.min} max={range.max}
+                                step={range.step} value={Number(value.toFixed(2))}
+                                onChange={(next) => onUpdateEffectParam(selectedClip.id, fx.id, key, next)}
                                 className="w-[68px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#E0E6F0] focus:border-[#4B75B5] focus:outline-none" />
                               <button type="button"
                                 onClick={() => onResetEffectParam(selectedClip.id, fx.id, key)}
