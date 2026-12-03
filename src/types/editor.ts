@@ -172,6 +172,19 @@ export type KeyframeMap = Partial<Record<AnimatableProperty, Keyframe[]>>;
 
 export type ExpressionMap = Partial<Record<AnimatableProperty, string>>;
 
+export interface NativeOfxParameterDescriptor {
+  name: string;
+  label: string;
+  type: 'double' | 'integer' | 'boolean' | 'choice';
+  defaultValue: number;
+  minimum: number;
+  maximum: number;
+  displayMinimum: number;
+  displayMaximum: number;
+  increment: number;
+  options: string[];
+}
+
 export interface EffectItem {
   id: string;
   type: EffectType;
@@ -184,6 +197,7 @@ export interface EffectItem {
   nativeOfxIdentifier?: string;
   nativeOfxPluginPath?: string;
   nativeOfxContext?: 'OfxImageEffectContextFilter';
+  nativeOfxParameters?: NativeOfxParameterDescriptor[];
 }
 
 export interface LayerMask {
