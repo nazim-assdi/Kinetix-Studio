@@ -3294,6 +3294,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           fontSize: tp.fontSize,
           color: tp.color,
           extrusionDepth: tp.extrusionDepth,
+          onReady: onMediaLoaded,
         });
         if (preview) {
           renderCtx.clearRect(-baseW / 2 - 36, -baseH / 2 - 36, baseW + 72, baseH + 72);
