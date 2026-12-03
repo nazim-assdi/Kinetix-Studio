@@ -1919,7 +1919,18 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       </div>
                     </div>
 
-                    {Object.entries(fx.params).map(([key]) => {
+                    {fx.type === 'native-ofx' ? (
+                      <div className="rounded border border-[#303847] bg-[#10141B] px-2.5 py-2 space-y-1">
+                        <div className="text-[10px] font-semibold text-[#C7D2E0]">Native OpenFX Filter</div>
+                        <div className="text-[9px] text-[#8791A1] break-all">{fx.nativeOfxIdentifier ?? fx.name}</div>
+                        <div className="text-[9px] text-[#8791A1]">
+                          Persistent per-clip instance · current frame rendered by native helper
+                        </div>
+                        <div className="text-[9px] text-[#8791A1]">
+                          Numeric scalar parameters are passed from this effect instance. Vendor-specific custom UI and animated parameter curves are not exposed yet.
+                        </div>
+                      </div>
+                    ) : Object.entries(fx.params).map(([key]) => {
                       const range = getParamRange(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
                       const keyframes = fx.keyframes?.[key] ?? [];
@@ -1957,6 +1968,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </div>
                       );
                     })}
+                    )}
                   </div>
                 ))}
               </div>
