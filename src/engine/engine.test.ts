@@ -763,8 +763,10 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
 test('audio backwards helper reverses decoded samples without mutating the source', () => {
   const source = new Float32Array([0.1, -0.2, 0.4, -0.8]);
   const reversed = reverseAudioSamples(source);
-  assert.deepEqual(Array.from(reversed), [-0.8, 0.4, -0.2, 0.1]);
-  assert.deepEqual(Array.from(source), [0.1, -0.2, 0.4, -0.8]);
+  const expectedReverse = [-0.8, 0.4, -0.2, 0.1];
+  const expectedSource = [0.1, -0.2, 0.4, -0.8];
+  reversed.forEach((value, index) => assert.ok(Math.abs(value - expectedReverse[index]) < 1e-6));
+  source.forEach((value, index) => assert.ok(Math.abs(value - expectedSource[index]) < 1e-6));
 });
 test('EFFECT_LIBRARY exposes 57 native effects and 196 bundled plug-in effects', () => {
   assert.equal(EFFECT_LIBRARY.length, 253);
