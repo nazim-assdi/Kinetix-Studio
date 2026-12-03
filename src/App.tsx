@@ -3114,6 +3114,30 @@ export default function App() {
               playheadTime={playheadTime}
               onSeek={handleSeek}
               onRequestFocus={focusControlsPanel}
+              onDeleteLayerKeyframes={(clipId, targets) => {
+                if (targets.length === 0) return;
+                updateClipById(clipId, (clip) => {
+                  let next = clip;
+                  targets.forEach((target) => {
+                    if (target.kind === 'property') {
+                      next = removeKeyframeAtTime(next, target.property, target.keyframeId);
+                      return;
+                    }
+                    next = {
+                      ...next,
+                      effects: next.effects.map((effect) => {
+                        if (effect.id !== target.effectId) return effect;
+                        const keyframes = { ...(effect.keyframes ?? {}) };
+                        const remaining = (keyframes[target.paramKey] ?? []).filter((keyframe) => keyframe.id !== target.keyframeId);
+                        if (remaining.length > 0) keyframes[target.paramKey] = remaining;
+                        else delete keyframes[target.paramKey];
+                        return { ...effect, keyframes: Object.keys(keyframes).length > 0 ? keyframes : undefined };
+                      }),
+                    };
+                  });
+                  return next;
+                }, true);
+              }}
               onUpdateProperty={handleUpdateProperty}
               onUpdateExpression={(clipId, prop, expr) =>
                 updateClipById(clipId, (c) => {
