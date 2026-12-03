@@ -46,6 +46,15 @@ function warp(input: HTMLCanvasElement, out: CanvasRenderingContext2D, map: (x: 
   });
 }
 function luma(r: number, g: number, b: number): number { return r * 0.2126 + g * 0.7152 + b * 0.0722; }
+function channelSample(r: number, g: number, b: number, a: number, channel: number): number {
+  switch (Math.round(clamp(channel, 0, 4))) {
+    case 1: return r;
+    case 2: return g;
+    case 3: return b;
+    case 4: return a;
+    default: return luma(r, g, b);
+  }
+}
 function colourDistance(r: number, g: number, b: number, tr: number, tg: number, tb: number): number {
   return Math.sqrt((r - tr) ** 2 + (g - tg) ** 2 + (b - tb) ** 2);
 }
@@ -66,14 +75,23 @@ const depthEffects: EffectPluginEffect[] = [
     if (p(v, 'invert') > 0.5) c = 255 - c;
     return [c, c, c, 255];
   })),
-  fx('depth-matte', 'Depth Matte', '3D Channel', 'Build a soft matte from a depth-like luminance channel using near/far range and feather controls.', [
-    param('near', 'Near', 28, 0, 100), param('far', 'Far', 72, 0, 100), param('feather', 'Feather', 12, 0, 50), param('invert', 'Invert', 0, 0, 1, 1),
-  ], (input, out, _f, v) => pixels(input, out, (r, g, b, a) => {
-    const d = luma(r, g, b) / 2.55, m = smooth(p(v, 'near', 28), p(v, 'far', 72), d);
-    const alpha = (p(v, 'invert') > 0.5 ? 1 - m : m) * a;
-    const feather = p(v, 'feather', 12) / 100;
-    return [255, 255, 255, alpha * (1 - feather) + alpha * feather];
-  })),
+  fx('depth-matte', 'Depth Matte', '3D Channel', 'Build a depth-range alpha matte from luminance or a selected RGBA channel, with independently adjustable soft edges.', [
+    param('near', 'Near Depth', 28, 0, 100), param('far', 'Far Depth', 72, 0, 100),
+    param('feather', 'Edge Feather', 12, 0, 50), param('invert', 'Invert', 0, 0, 1, 1),
+    param('channel', 'Depth Source (0=Y, 1=R, 2=G, 3=B, 4=A)', 0, 0, 4, 1),
+  ], (input, out, _f, v) => {
+    const near = Math.min(p(v, 'near', 28), p(v, 'far', 72));
+    const far = Math.max(p(v, 'near', 28), p(v, 'far', 72));
+    const feather = Math.max(0.01, p(v, 'feather', 12));
+    pixels(input, out, (r, g, b, a) => {
+      const depth = channelSample(r, g, b, a, p(v, 'channel', 0)) / 2.55;
+      const nearEdge = smooth(near - feather, near + feather, depth);
+      const farEdge = 1 - smooth(far - feather, far + feather, depth);
+      let matte = nearEdge * farEdge;
+      if (p(v, 'invert') > 0.5) matte = 1 - matte;
+      return [255, 255, 255, a * matte];
+    });
+  }),
   fx('extractor', 'ExtractoR', '3D Channel', 'Extract arbitrary RGBA channels from multipass-style encoded imagery with remap and gain.', [
     param('red', 'Red Channel', 0, 0, 3, 1), param('green', 'Green Channel', 1, 0, 3, 1), param('blue', 'Blue Channel', 2, 0, 3, 1),
     param('gain', 'Gain', 100, 0, 400), param('gamma', 'Gamma', 1, 0.2, 3, 0.01),
@@ -96,14 +114,64 @@ const depthEffects: EffectPluginEffect[] = [
     if (p(v, 'invert') > 0.5) m = 1 - m;
     return [r, g, b, a * m];
   })),
-  fx('depth-of-field', 'Depth of Field', '3D Channel', 'Approximate depth-driven defocus with a focus band, blur radius and bokeh blend.', [
-    param('focus', 'Focus Depth', 50, 0, 100), param('range', 'Focus Range', 18, 1, 70), param('blur', 'Maximum Blur', 16, 0, 60), param('bokeh', 'Bokeh', 22, 0, 100),
+  fx('depth-of-field', 'Depth of Field', '3D Channel', 'Per-pixel depth-map defocus using luminance or a selected RGBA channel; bright out-of-focus details receive an extra soft bokeh blend.', [
+    param('focus', 'Focus Depth', 50, 0, 100), param('range', 'Focus Range', 18, 1, 70),
+    param('blur', 'Maximum Blur', 16, 0, 60), param('bokeh', 'Bokeh Highlight Blend', 22, 0, 100),
+    param('channel', 'Depth Source (0=Y, 1=R, 2=G, 3=B, 4=A)', 0, 0, 4, 1),
+    param('invert', 'Invert Depth', 0, 0, 1, 1),
   ], (input, out, frame, v) => {
-    copy(input, out);
-    const radius = p(v, 'blur', 16);
-    if (radius > 0) { out.save(); out.globalAlpha = 0.55; out.filter = 'blur(' + radius + 'px)'; out.drawImage(input, 0, 0, frame.width, frame.height); out.restore(); }
-    const bokeh = p(v, 'bokeh', 22) / 100;
-    if (bokeh > 0.01) { out.save(); out.globalCompositeOperation = 'screen'; out.globalAlpha = bokeh * 0.12; out.filter = 'blur(' + Math.max(1, radius * 0.35) + 'px)'; out.drawImage(input, 0, 0); out.restore(); }
+    try {
+      // Keep pixel work bounded on CPU while preserving full-resolution output.
+      const maxEdge = frame.quality === 'preview' ? 720 : 960;
+      const scale = Math.min(1, maxEdge / Math.max(1, input.width, input.height));
+      const width = Math.max(1, Math.round(input.width * scale));
+      const height = Math.max(1, Math.round(input.height * scale));
+      const source = document.createElement('canvas');
+      source.width = width;
+      source.height = height;
+      const sourceContext = source.getContext('2d', { willReadFrequently: true });
+      if (!sourceContext) { copy(input, out); return; }
+      sourceContext.imageSmoothingEnabled = true;
+      sourceContext.drawImage(input, 0, 0, width, height);
+
+      const blurred = document.createElement('canvas');
+      blurred.width = width;
+      blurred.height = height;
+      const blurredContext = blurred.getContext('2d', { willReadFrequently: true });
+      if (!blurredContext) { copy(input, out); return; }
+      const radius = Math.max(0, p(v, 'blur', 16) * scale);
+      blurredContext.save();
+      blurredContext.filter = radius > 0 ? 'blur(' + radius + 'px)' : 'none';
+      blurredContext.drawImage(source, 0, 0);
+      blurredContext.restore();
+
+      const image = sourceContext.getImageData(0, 0, width, height);
+      const softImage = blurredContext.getImageData(0, 0, width, height);
+      const focus = p(v, 'focus', 50);
+      const halfRange = Math.max(0.5, p(v, 'range', 18) * 0.5);
+      const bokeh = p(v, 'bokeh', 22) / 100;
+      const invert = p(v, 'invert') > 0.5;
+      const data = image.data;
+      const soft = softImage.data;
+
+      for (let i = 0; i < data.length; i += 4) {
+        const red = data[i], green = data[i + 1], blue = data[i + 2];
+        let depth = channelSample(red, green, blue, data[i + 3], p(v, 'channel', 0)) / 2.55;
+        if (invert) depth = 100 - depth;
+        const distance = Math.abs(depth - focus);
+        const defocus = smooth(halfRange, Math.max(halfRange + 0.5, 50), distance);
+        const highlight = smooth(180, 245, luma(red, green, blue));
+        const blend = Math.min(1, defocus * (1 + bokeh * highlight * 0.2));
+        data[i] = red + (soft[i] - red) * blend;
+        data[i + 1] = green + (soft[i + 1] - green) * blend;
+        data[i + 2] = blue + (soft[i + 2] - blue) * blend;
+      }
+
+      sourceContext.putImageData(image, 0, 0);
+      out.drawImage(source, 0, 0, out.canvas.width, out.canvas.height);
+    } catch {
+      copy(input, out);
+    }
   }),
 ];
 
