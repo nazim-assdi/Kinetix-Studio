@@ -1622,14 +1622,29 @@ test('cloth simulation pins its top edge and deforms under gravity and wind', ()
   rig.dispose();
 });
 
-test('soft-body spring mesh remains finite and responds to force integration', () => {
+test('soft-body spring mesh stays finite, deforms and preserves its enclosed volume', () => {
   const { root, rig } = createSoftBodyRig(0.7, 1);
   const mesh = root.children[0] as THREE.Mesh;
   const positions = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const index = mesh.geometry.index!.array;
+  const volume = () => {
+    let signed = 0;
+    for (let i = 0; i < index.length; i += 3) {
+      const a = index[i], b = index[i + 1], c = index[i + 2];
+      const ax = positions.getX(a), ay = positions.getY(a), az = positions.getZ(a);
+      const bx = positions.getX(b), by = positions.getY(b), bz = positions.getZ(b);
+      const cx = positions.getX(c), cy = positions.getY(c), cz = positions.getZ(c);
+      signed += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+    }
+    return signed / 6;
+  };
   const before = Array.from(positions.array);
-  for (let i = 0; i < 20; i++) rig.step(1 / 60);
+  const restVolume = volume();
+  for (let i = 0; i < 45; i++) rig.step(1 / 60);
+  const afterVolume = volume();
   assert.ok(Array.from(positions.array).every(Number.isFinite));
   assert.notDeepEqual(Array.from(positions.array), before, 'soft body should deform under gravity');
+  assert.ok(Math.abs(afterVolume - restVolume) < Math.abs(restVolume) * 0.18, 'volume projection should prevent collapse');
   rig.dispose();
 });
 
@@ -1647,13 +1662,44 @@ test('SPH fluid computes finite density and pressure while particles move and re
   rig.dispose();
 });
 
-test('hair groom keeps strand roots fixed and simulates free strand segments', () => {
-  const { root, rig } = createHairRig(48, 5);
-  const lines = root.children.find((child) => child.type === 'LineSegments') as THREE.LineSegments;
-  const positions = lines.geometry.getAttribute('position') as THREE.BufferAttribute;
-  const before = Array.from(positions.array);
-  for (let i = 0; i < 12; i++) rig.step(1 / 60);
+
+test('cloth resolves spatial self-collision and visible scene-mesh bounds', () => {
+  const { root, rig } = createClothRig(2.4, 2.2, 12, 10);
+  const mesh = root.children[0] as THREE.Mesh;
+  const box = new THREE.Box3(new THREE.Vector3(-0.42, 0.95, -0.2), new THREE.Vector3(0.42, 1.8, 0.2));
+  const expanded = box.clone().expandByScalar(0.018);
+  for (let frame = 0; frame < 12; frame++) rig.step(1 / 30, [box]);
+  const positions = mesh.geometry.getAttribute('position');
+  for (let i = 0; i < positions.count; i++) {
+    const point = new THREE.Vector3().fromBufferAttribute(positions, i);
+    assert.equal(expanded.containsPoint(point), false, 'cloth vertices should be projected outside obstacle bounds');
+  }
   assert.ok(Array.from(positions.array).every(Number.isFinite));
-  assert.notDeepEqual(Array.from(positions.array), before, 'hair strands should sway under wind');
+  rig.dispose();
+});
+
+test('SPH fluid emits live secondary foam particles after a high-energy boundary impact', () => {
+  const solver = new SPHFluidSimulation(12, 42);
+  solver.positions[1] = -0.92;
+  solver.velocities[1] = -18;
+  solver.step(1 / 60, { gravity: 9.81, wind: 0, stiffness: 1, damping: 0.99, foam: 1 });
+  assert.ok(solver.foamLifetimes.some((life) => life > 0), 'impact should emit secondary foam');
+  assert.ok(Array.from(solver.foamPositions).every(Number.isFinite));
+  assert.ok(Array.from(solver.foamVelocities).every(Number.isFinite));
+});
+
+test('hair groom builds tapered ribbon cards and responds to grooming controls', () => {
+  const { root, rig } = createHairRig(48, 5);
+  const cards = root.children.find((child) => child.name === 'Groom Strand Cards') as THREE.Mesh;
+  assert.ok(cards?.isMesh, 'groom strands render as shaded ribbon cards');
+  const positions = cards.geometry.getAttribute('position') as THREE.BufferAttribute;
+  assert.ok(positions.count >= 48 * 5 * 4, 'each strand segment has a tapered quad');
+  const before = Array.from(positions.array);
+  rig.settings.comb = 0.8;
+  rig.settings.curl = 0.9;
+  rig.settings.clump = 0.75;
+  for (let i = 0; i < 24; i++) rig.step(1 / 60);
+  assert.ok(Array.from(positions.array).every(Number.isFinite));
+  assert.notDeepEqual(Array.from(positions.array), before, 'groom controls should alter strand geometry');
   rig.dispose();
 });
