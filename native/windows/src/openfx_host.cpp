@@ -85,6 +85,7 @@ struct PluginResult {
   bool loaded = false;
   bool described = false;
   unsigned int contextsDescribed = 0;
+  unsigned int instancesCreated = 0;
   std::string status;
 };
 
@@ -853,6 +854,70 @@ struct HostCallContext {
   PluginResult* result = nullptr;
 };
 
+OfxPropertySetStruct CloneProperties(const OfxPropertySetStruct* source) {
+  OfxPropertySetStruct copy;
+  if (source) copy.values = source->values;
+  return copy;
+}
+
+std::unique_ptr<OfxImageEffectStruct> CreateEffectInstance(const OfxImageEffectStruct& descriptor) {
+  auto instance = std::make_unique<OfxImageEffectStruct>();
+  instance->properties = std::make_unique<OfxPropertySetStruct>(
+    CloneProperties(descriptor.properties.get())
+  );
+  instance->parameters = std::make_unique<OfxParamSetStruct>();
+  instance->parameters->properties = std::make_unique<OfxPropertySetStruct>(
+    CloneProperties(descriptor.parameters ? descriptor.parameters->properties.get() : nullptr)
+  );
+
+  if (descriptor.parameters) {
+    for (const auto& descriptorParameter : descriptor.parameters->parameters) {
+      auto parameter = std::make_unique<OfxParamStruct>();
+      parameter->name = descriptorParameter->name;
+      parameter->type = descriptorParameter->type;
+      parameter->properties = std::make_unique<OfxPropertySetStruct>(
+        CloneProperties(descriptorParameter->properties.get())
+      );
+      EnsureParamValues(parameter.get());
+
+      PropertyValue* defaultValue = nullptr;
+      if (GetValue(PropertyHandle(parameter->properties.get()), kOfxParamPropDefault, 0, &defaultValue) == kOfxStatOK) {
+        if (parameter->values.size() == 1) {
+          if (ParamIsString(parameter->type)) {
+            if (const auto* value = std::get_if<std::string>(defaultValue)) parameter->values[0] = *value;
+          } else if (ParamIsInteger(parameter->type)) {
+            if (const auto* value = std::get_if<int>(defaultValue)) parameter->values[0] = *value;
+          } else if (const auto* value = std::get_if<double>(defaultValue)) {
+            parameter->values[0] = *value;
+          }
+        } else {
+          int count = 0;
+          if (GetDimension(PropertyHandle(parameter->properties.get()), kOfxParamPropDefault, &count) == kOfxStatOK) {
+            for (int index = 0; index < std::min(count, static_cast<int>(parameter->values.size())); ++index) {
+              PropertyValue* component = nullptr;
+              if (GetValue(PropertyHandle(parameter->properties.get()), kOfxParamPropDefault, index, &component) != kOfxStatOK) continue;
+              if (const auto* number = std::get_if<double>(component)) parameter->values[static_cast<size_t>(index)] = *number;
+              else if (const auto* integer = std::get_if<int>(component)) parameter->values[static_cast<size_t>(index)] = *integer;
+              else if (const auto* text = std::get_if<std::string>(component)) parameter->values[static_cast<size_t>(index)] = *text;
+            }
+          }
+        }
+      }
+      instance->parameters->parameters.push_back(std::move(parameter));
+    }
+  }
+
+  for (const auto& descriptorClip : descriptor.clips) {
+    auto clip = std::make_unique<OfxImageClipStruct>();
+    clip->name = descriptorClip->name;
+    clip->properties = std::make_unique<OfxPropertySetStruct>(
+      CloneProperties(descriptorClip->properties.get())
+    );
+    instance->clips.push_back(std::move(clip));
+  }
+  return instance;
+}
+
 std::string JsonEscape(const std::string& input) {
   std::string output;
   output.reserve(input.size() + 8);
@@ -1025,9 +1090,16 @@ std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
       }
     }
 
-    result.status = result.contextsDescribed > 0
-      ? "described-no-render-image-bridge"
-      : "described-no-supported-context";
+    if (result.contextsDescribed > 0) {
+      auto instance = CreateEffectInstance(context.descriptor);
+      if (CallAction(plugin, kOfxActionCreateInstance, EffectHandle(instance.get()))) {
+        ++result.instancesCreated;
+        CallAction(plugin, kOfxActionDestroyInstance, EffectHandle(instance.get()));
+      }
+    }
+    result.status = result.instancesCreated > 0
+      ? "instance-created-no-render-image-bridge"
+      : (result.contextsDescribed > 0 ? "described-no-instance" : "described-no-supported-context");
     CallAction(plugin, kOfxActionUnload, nullptr);
     results.push_back(std::move(result));
   }
@@ -1077,6 +1149,7 @@ int ScanAndDescribe(const std::wstring& searchPath) {
               << "\",\"loaded\":" << (item.loaded ? "true" : "false")
               << ",\"described\":" << (item.described ? "true" : "false")
               << ",\"contextsDescribed\":" << item.contextsDescribed
+              << ",\"instancesCreated\":" << item.instancesCreated
               << ",\"status\":\"" << JsonEscape(item.status) << "\"}";
   }
   std::cout << "],\"note\":\"OpenFX binaries are discovered and their load/describe/context actions are exercised. clipGetImage intentionally returns image-unavailable until Kinetix timeline frames are adapted to OfxImageEffectSuite image handles.\"}\n";
