@@ -1,4 +1,4 @@
-import type { CubeLut } from '../types/editor';
+import type { CubeLut, HslSecondaryGrade, LumetriRgbCurves } from '../types/editor';
 
 export interface GpuLayerGrade {
   exposure?: number;
@@ -33,6 +33,8 @@ export interface GpuLayerGrade {
   timeSeconds?: number;
   /** Imported .cube data, sampled by a native 3D LUT texture in WGSL. */
   lutData?: CubeLut;
+  rgbCurves?: LumetriRgbCurves;
+  hslSecondary?: HslSecondaryGrade;
 }
 
 export interface GpuFrameLayer {
