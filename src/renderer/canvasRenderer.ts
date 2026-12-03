@@ -29,6 +29,7 @@ import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/trans
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import { applyHslSecondaryToPixels, applyLumetriRgbCurvesToPixels, applyLumetriSharpenToPixels } from '../engine/lumetri';
+import type { GpuFrameLayer } from './gpuRenderTypes';
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
@@ -194,6 +195,62 @@ function drawPerspectiveLayerPlane(
       );
     }
   }
+}
+
+
+/** Builds a projected GPU triangle mesh for a 3D layer plane using the same camera projection as the Canvas fallback. */
+function buildGpuPerspectiveLayerMesh(
+  world: ReturnType<typeof resolveWorldTransform>,
+  cameraClip: TimelineClip | null,
+  clips: TimelineClip[],
+  playheadTime: number,
+  width: number,
+  height: number,
+  layerWidth: number,
+  layerHeight: number,
+  anchorX: number,
+  anchorY: number,
+  cameraState: CameraViewState,
+  planeDepth = 0,
+  segments = 8
+): Float32Array {
+  const output: number[] = [];
+  const left = width / 2 - layerWidth / 2 - anchorX;
+  const top = height / 2 - layerHeight / 2 - anchorY;
+  const cellW = layerWidth / segments;
+  const cellH = layerHeight / segments;
+  const toVertex = (sx: number, sy: number) => {
+    const point = projectLayerPointThroughCamera(
+      world, cameraClip, clips, playheadTime, width, height,
+      sx - width / 2, sy - height / 2, planeDepth, cameraState
+    );
+    if (!point.visible) return null;
+    const depth = Math.max(0, Math.min(1,
+      (point.depth - cameraState.nearClip) / Math.max(1, cameraState.farClip - cameraState.nearClip)
+    ));
+    return [
+      (point.x / width) * 2 - 1,
+      1 - (point.y / height) * 2,
+      depth,
+      sx / width,
+      sy / height,
+    ];
+  };
+  for (let row = 0; row < segments; row++) {
+    for (let column = 0; column < segments; column++) {
+      const sx0 = left + column * cellW;
+      const sx1 = sx0 + cellW;
+      const sy0 = top + row * cellH;
+      const sy1 = sy0 + cellH;
+      const p00 = toVertex(sx0, sy0);
+      const p10 = toVertex(sx1, sy0);
+      const p11 = toVertex(sx1, sy1);
+      const p01 = toVertex(sx0, sy1);
+      if (!p00 || !p10 || !p11 || !p01) continue;
+      output.push(...p00, ...p10, ...p11, ...p00, ...p11, ...p01);
+    }
+  }
+  return new Float32Array(output);
 }
 
 function shadeHexColor(color: string, factor: number): string {
@@ -1195,6 +1252,10 @@ export interface RenderOptions {
   /** Preview backing-store scale; capped to avoid excessive GPU/CPU memory use. */
   renderScale?: number;
   viewportOrbit?: ViewportOrbitState;
+  /** Collect isolated clip surfaces for the WebGPU frame graph. */
+  gpuLayers?: GpuFrameLayer[];
+  /** Render only editor overlays to canvas while clip pixels are routed to gpuLayers. */
+  gpuLayerOnly?: boolean;
 }
 
 export interface BoundingBox {
@@ -1533,6 +1594,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     activeTool = 'select',
     renderScale = 1,
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
+    gpuLayers,
+    gpuLayerOnly = false,
   } = options;
 
   const ctx = canvas.getContext('2d');
@@ -1578,7 +1641,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     return null;
   }
 
-  if (!showTransparencyGrid) {
+  if (!showTransparencyGrid && !gpuLayerOnly) {
     ctx.fillStyle = composition.backgroundColor || '#090A0D';
     ctx.fillRect(0, 0, width, height);
   }
@@ -2315,9 +2378,37 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache);
     }
 
+    let gpuSourceCanvas = layerTexture;
+    let gpuMatteCanvas: HTMLCanvasElement | undefined;
     if (evaluatedMask?.enabled && maskTransform) {
       const maskCanvas = getScratchCanvas(mediaCache, `mask-alpha-${clip.id}`, width, height);
+      if (gpuLayers && gpuLayerOnly) {
+        gpuSourceCanvas = getScratchCanvas(mediaCache, `gpu-unmasked-${clip.id}`, width, height);
+        const gpuSourceContext = gpuSourceCanvas.getContext('2d');
+        gpuSourceContext?.drawImage(layerTexture, 0, 0);
+        gpuMatteCanvas = maskCanvas;
+      }
       applyFeatheredLayerMask(layerTexture, maskCanvas, evaluatedMask, width, height, maskTransform);
+    }
+
+    if (gpuLayers) {
+      const shapeExtrusion = clip.kind === 'shape' ? Math.max(0, Math.min(2000, clip.shapeProps?.depth ?? 0)) : 0;
+      const textExtrusion = clip.kind === 'text' ? Math.max(0, Math.min(120, clip.textProps?.extrusionDepth ?? 0)) : 0;
+      const planeDepth = -(shapeExtrusion || textExtrusion);
+      const vertices = clip.is3D
+        ? buildGpuPerspectiveLayerMesh(
+            world, activeCamera, clips, playheadTime, width, height,
+            baseW, baseH, ax, ay, activeCameraView, planeDepth
+          )
+        : undefined;
+      gpuLayers.push({
+        id: clip.id,
+        source: gpuSourceCanvas,
+        matte: gpuMatteCanvas,
+        opacity: clip.is3D ? Math.max(0, Math.min(1, world.opacity / 100)) : 1,
+        blendMode: clip.blendMode,
+        vertices,
+      });
     }
 
     if (clip.is3D) {
@@ -2336,43 +2427,20 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         : 0;
       const planeDepth = -(shapeExtrusion || textExtrusion);
 
-      if (clip.kind === 'shape' && shapeExtrusion > 0) {
-        drawExtrudedShapeSides(
-          targetCtx,
-          world,
-          clip,
-          clips,
-          playheadTime,
-          activeCamera,
-          activeCameraView,
-          width,
-          height,
-          ax,
-          ay,
-          planeDepth
+      if (!gpuLayerOnly) {
+        if (clip.kind === 'shape' && shapeExtrusion > 0) {
+          drawExtrudedShapeSides(
+            targetCtx, world, clip, clips, playheadTime, activeCamera,
+            activeCameraView, width, height, ax, ay, planeDepth
+          );
+        }
+        drawPerspectiveLayerPlane(
+          targetCtx, layerTexture, world, activeCamera, clips, playheadTime,
+          width, height, baseW, baseH, ax, ay, activeCameraView, planeDepth
         );
       }
-
-      // Text glyphs are kept as editable raster text on a perspective 3D plane.
-      // A small stack of depth slices gives the title a visible solid body instead of a flat card.
-      drawPerspectiveLayerPlane(
-        targetCtx,
-        layerTexture,
-        world,
-        activeCamera,
-        clips,
-        playheadTime,
-        width,
-        height,
-        baseW,
-        baseH,
-        ax,
-        ay,
-        activeCameraView,
-        planeDepth
-      );
       targetCtx.restore();
-    } else {
+    } else if (!gpuLayerOnly) {
       targetCtx.save();
       if (!ignoreBlendMode) targetCtx.globalCompositeOperation = toCompositeOp(clip.blendMode);
       targetCtx.drawImage(layerTexture, 0, 0);
