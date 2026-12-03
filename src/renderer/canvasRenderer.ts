@@ -24,7 +24,7 @@ import {
   rotateVector3,
 } from '../engine/math3d';
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime } from '../engine/keyframes';
-import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
+import { evaluateEffectParamValue, evaluateEffectStackAtTime } from '../engine/effectKeyframes';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
