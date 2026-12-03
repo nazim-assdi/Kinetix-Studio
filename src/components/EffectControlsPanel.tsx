@@ -1927,13 +1927,34 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         <div className="text-[10px] font-semibold text-[#C7D2E0]">Native OpenFX Filter</div>
                         <div className="text-[9px] text-[#8791A1] break-all">{fx.nativeOfxIdentifier ?? fx.name}</div>
                         {(fx.nativeOfxParameters ?? []).map((parameter) => {
-                          const value = Number(fx.params[parameter.name] ?? parameter.defaultValue);
+                          const value = evaluateEffectParamValue(fx, parameter.name, localTime);
+                          const keyframes = fx.keyframes?.[parameter.name] ?? [];
+                          const keyframingActive = keyframes.length > 0;
+                          const hasKeyframeHere = keyframes.some((item) => Math.abs(item.time - localTime) <= 0.0005);
                           const min = parameter.displayMinimum;
                           const max = parameter.displayMaximum;
                           return (
                             <label key={parameter.name} className="block space-y-1">
                               <span className="flex justify-between gap-2 text-[10px] text-[#AEB9C8]">
-                                <span className="truncate">{parameter.label}</span>
+                                <span className="flex min-w-0 items-center gap-1.5">
+                                  <button type="button"
+                                    onClick={() => onToggleEffectParamKeyframing(selectedClip.id, fx.id, parameter.name)}
+                                    title={`Toggle ${parameter.label} animation`}
+                                    aria-label={`Toggle ${parameter.label} animation`}
+                                    aria-pressed={keyframingActive}
+                                    className={keyframingActive ? 'text-[#3B82F6]' : 'text-[#687181] hover:text-white'}>
+                                    <Clock className="w-3 h-3" />
+                                  </button>
+                                  <button type="button"
+                                    onClick={() => onToggleEffectParamKeyframeAtPlayhead(selectedClip.id, fx.id, parameter.name)}
+                                    title={`Add or remove ${parameter.label} keyframe at playhead`}
+                                    aria-label={`Add or remove ${parameter.label} keyframe`}
+                                    className={hasKeyframeHere ? 'text-[#F59E0B]' : 'text-[#687181] hover:text-white'}>
+                                    <Diamond className={`w-3 h-3 ${hasKeyframeHere ? 'fill-current' : ''}`} />
+                                  </button>
+                                  <span className="truncate">{parameter.label}</span>
+                                  {keyframingActive && <span className="shrink-0 text-[9px] text-[#8B5CF6]">{keyframes.length} KF</span>}
+                                </span>
                                 <span className="font-mono-tabular">{parameter.type === 'boolean' ? (value >= 0.5 ? 'On' : 'Off') : parameter.type === 'choice' ? (parameter.options[Math.round(value)] ?? String(value)) : Number(value.toFixed(3))}</span>
                               </span>
                               {parameter.type === 'boolean' ? (
