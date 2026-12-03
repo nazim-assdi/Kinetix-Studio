@@ -925,6 +925,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
           )}
 
+          {status === 'done' && frameLabel.startsWith('Hardware encoder:') && (
+            <div role="status" className="p-2 rounded border border-[#14B8A6]/30 bg-[#14B8A6]/10 text-[11px] text-[#5EEAD4]">
+              {frameLabel}
+            </div>
+          )}
+
           {status === 'done' && errorMsg && (
             <div role="note" className="p-2 rounded border border-[#F59E0B]/30 bg-[#3A2A11]/30 text-[11px] leading-relaxed text-[#FCD34D]">
               {errorMsg}
