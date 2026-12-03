@@ -86,7 +86,7 @@ import { SequenceSetupModal } from './components/SequenceSetupModal';
 import { DockablePanelFrame, type PanelRect, type StudioPanelId } from './components/DockablePanelFrame';
 
 
-const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v1';
+const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v2';
 type StudioPanelLayout = Record<StudioPanelId, PanelRect>;
 
 function createDefaultPanelLayout(): StudioPanelLayout {
@@ -95,15 +95,16 @@ function createDefaultPanelLayout(): StudioPanelLayout {
   const stageHeight = Math.max(520, viewportHeight - 52);
   const leftWidth = Math.round(Math.max(260, Math.min(340, viewportWidth * 0.22)));
   const rightX = leftWidth + 18;
-  const rightWidth = Math.max(420, viewportWidth - rightX - 18);
-  const controlsHeight = Math.round(stageHeight * 0.34);
+  const controlsWidth = leftWidth;
+  const rightWidth = Math.max(360, viewportWidth - rightX - controlsWidth - 36);
+  const controlsHeight = Math.max(300, stageHeight - 16);
   return {
-    controls: { x: 8, y: 8, w: leftWidth, h: controlsHeight },
+    controls: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
     project: {
       x: 8,
-      y: controlsHeight + 16,
+      y: 8,
       w: leftWidth,
-      h: Math.max(220, stageHeight - controlsHeight - 30),
+      h: stageHeight - 16,
     },
     preview: {
       x: rightX,
@@ -353,15 +354,8 @@ export default function App() {
 
   const [playheadTime, setPlayheadTime] = useState(1.2);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [selectedClipId, setSelectedClipId] = useState<string | null>(() => {
-    const list = initialSave?.clips ?? INITIAL_CLIPS;
-    return list.find((c) => c.id === 'clip_v3_title')?.id ?? list[0]?.id ?? null;
-  });
-  const [selectedClipIds, setSelectedClipIds] = useState<string[]>(() => {
-    const list = initialSave?.clips ?? INITIAL_CLIPS;
-    const selected = list.find((clip) => clip.id === 'clip_v3_title') ?? list[0];
-    return selected ? [selected.id] : [];
-  });
+  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
 
   const [exportOpen, setExportOpen] = useState(false);
   const [threeDStudioOpen, setThreeDStudioOpen] = useState(false);
@@ -381,6 +375,11 @@ export default function App() {
   const focusPanel = useCallback((panelId: StudioPanelId) => {
     setPanelZOrder((previous) => [...previous.filter((id) => id !== panelId), panelId]);
   }, []);
+  const focusControlsPanel = useCallback(() => focusPanel('controls'), [focusPanel]);
+  const handleSelectClip = useCallback((clipId: string | null) => {
+    setSelectedClipId(clipId);
+    if (clipId) focusControlsPanel();
+  }, [focusControlsPanel]);
   const resetPanel = useCallback((panelId: StudioPanelId) => {
     setPanelLayout((previous) => ({
       ...previous,
@@ -2990,7 +2989,10 @@ export default function App() {
               onAddAssetToTimeline={(asset) => insertAssetToTimeline(asset)}
               onApplyEffectToSelected={(fxType) => {
                 const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
-                handleAddEffectToClips(targets, fxType);
+                if (targets.length) {
+                  handleAddEffectToClips(targets, fxType);
+                  focusControlsPanel();
+                }
               }}
               selectedClipIds={selectedClipIds}
               onUpdateFusionGraph={handleUpdateFusionGraph}
@@ -3111,6 +3113,32 @@ export default function App() {
               selectedClip={selectedClip}
               allClips={clips}
               playheadTime={playheadTime}
+              onSeek={handleSeek}
+              onRequestFocus={focusControlsPanel}
+              onDeleteLayerKeyframes={(clipId, targets) => {
+                if (targets.length === 0) return;
+                updateClipById(clipId, (clip) => {
+                  let next = clip;
+                  targets.forEach((target) => {
+                    if (target.kind === 'property') {
+                      next = removeKeyframeAtTime(next, target.property, target.keyframeId);
+                      return;
+                    }
+                    next = {
+                      ...next,
+                      effects: next.effects.map((effect) => {
+                        if (effect.id !== target.effectId) return effect;
+                        const keyframes = { ...(effect.keyframes ?? {}) };
+                        const remaining = (keyframes[target.paramKey] ?? []).filter((keyframe) => keyframe.id !== target.keyframeId);
+                        if (remaining.length > 0) keyframes[target.paramKey] = remaining;
+                        else delete keyframes[target.paramKey];
+                        return { ...effect, keyframes: Object.keys(keyframes).length > 0 ? keyframes : undefined };
+                      }),
+                    };
+                  });
+                  return next;
+                }, true);
+              }}
               onUpdateProperty={handleUpdateProperty}
               onUpdateExpression={(clipId, prop, expr) =>
                 updateClipById(clipId, (c) => {
@@ -3283,7 +3311,7 @@ export default function App() {
                 viewLayout={viewLayout} onChangeViewLayout={setViewLayout}
                 onTogglePlay={() => setIsPlaying((p) => !p)} onSeek={handleSeek}
                 onStepFrame={handleStepFrame} onToggleLoop={() => setLoopEnabled((l) => !l)}
-                onSelectClip={setSelectedClipId} onMoveClipCanvas={handleMoveClipCanvas}
+                onSelectClip={handleSelectClip} onMoveClipCanvas={handleMoveClipCanvas}
                 onSetClip3D={(clipId, enabled) => updateClipById(clipId, (clip) => ({ ...clip, is3D: enabled }), true)}
                 onSetAnchorCanvas={handleSetAnchorCanvas} onTransformClipCanvas={handleUpdateClipTransform}
                 onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
@@ -3325,7 +3353,7 @@ export default function App() {
             setWorkArea((w) => ({ ...w, enabled: !w.enabled }))
           }
           onSeek={handleSeek}
-          onSelectClip={setSelectedClipId}
+          onSelectClip={handleSelectClip}
           onRenameClip={handleRenameClip}
           onSelectionChange={setSelectedClipIds}
           onMoveClip={handleMoveClip}
@@ -3341,8 +3369,19 @@ export default function App() {
             const asset = assets.find((a) => a.id === assetId);
             if (asset) insertAssetToTimeline(asset, trackId, time);
           }}
-          onDropEffect={(clipId, effectType) => handleAddEffect(clipId, effectType)}
-          onDropEffectToSelection={handleAddEffectToClips}
+          onDropEffect={(clipId, effectType) => {
+            handleSelectClip(clipId);
+            setSelectedClipIds([clipId]);
+            handleAddEffect(clipId, effectType);
+            focusControlsPanel();
+          }}
+          onDropEffectToSelection={(clipIds, effectType) => {
+            const targetId = clipIds[clipIds.length - 1] ?? null;
+            if (targetId) handleSelectClip(targetId);
+            setSelectedClipIds(clipIds);
+            handleAddEffectToClips(clipIds, effectType);
+            focusControlsPanel();
+          }}
           onDropPreset={(clipId, item) => handleApplyCatalogPreset(item, clipId)}
           onDropPresetToSelection={handleApplyCatalogPresetToClips}
           onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
