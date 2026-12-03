@@ -17,6 +17,14 @@ KINETIX_GPU_API KinetixGpuSurface* KinetixGpuCreateSharedSurface(
     uint32_t height,
     uint64_t* sharedNtHandle
 );
+KINETIX_GPU_API KinetixGpuSurface* KinetixGpuCreateSharedSurfaceOnD3D11Device(
+    void* nativeD3D11Device,
+    uint32_t width,
+    uint32_t height,
+    uint64_t* sharedNtHandle
+);
+KINETIX_GPU_API void* KinetixGpuGetD3D11Device(const KinetixGpuSurface* surface);
+KINETIX_GPU_API void* KinetixGpuGetD3D11Texture2D(const KinetixGpuSurface* surface);
 KINETIX_GPU_API uint64_t KinetixGpuGetSharedHandle(const KinetixGpuSurface* surface);
 KINETIX_GPU_API int KinetixGpuRegisterOpenGLTexture(KinetixGpuSurface* surface, GLuint textureName);
 KINETIX_GPU_API int KinetixGpuLockOpenGLTexture(KinetixGpuSurface* surface);
