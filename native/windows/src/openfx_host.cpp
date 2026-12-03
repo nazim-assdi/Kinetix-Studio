@@ -2212,7 +2212,28 @@ int ScanAndDescribe(const std::wstring& searchPath) {
               << ",\"contextsDescribed\":" << item.contextsDescribed
               << ",\"instancesCreated\":" << item.instancesCreated
               << ",\"renderSmokePassed\":" << (item.renderSmokePassed ? "true" : "false")
-              << ",\"status\":\"" << JsonEscape(item.status) << "\"}";
+              << ",\"status\":\"" << JsonEscape(item.status) << "\""
+              << ",\"parameters\":[";
+    for (size_t parameterIndex = 0; parameterIndex < item.parameters.size(); ++parameterIndex) {
+      if (parameterIndex) std::cout << ",";
+      const auto& parameter = item.parameters[parameterIndex];
+      std::cout << "{\"name\":\"" << JsonEscape(parameter.name)
+                << "\",\"label\":\"" << JsonEscape(parameter.label)
+                << "\",\"type\":\"" << JsonEscape(parameter.type)
+                << "\",\"defaultValue\":" << parameter.defaultValue
+                << ",\"minimum\":" << parameter.minimum
+                << ",\"maximum\":" << parameter.maximum
+                << ",\"displayMinimum\":" << parameter.displayMinimum
+                << ",\"displayMaximum\":" << parameter.displayMaximum
+                << ",\"increment\":" << parameter.increment
+                << ",\"options\":[";
+      for (size_t optionIndex = 0; optionIndex < parameter.options.size(); ++optionIndex) {
+        if (optionIndex) std::cout << ",";
+        std::cout << "\"" << JsonEscape(parameter.options[optionIndex]) << "\"";
+      }
+      std::cout << "]}";
+    }
+    std::cout << "]}";
   }
   std::cout << "],\"timelineIntegrationEnabled\":false,\"note\":\"The native host supplies CPU RGBA images through clipGetImage during a native render context and the CI fixture has a verified Render smoke test. The Kinetix Program Monitor timeline does not yet stream its frames to this native host or retain production plugin instances.\"}\n";
   return 0;
