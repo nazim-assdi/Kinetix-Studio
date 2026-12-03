@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <new>
+#include <vector>
 
 using Microsoft::WRL::ComPtr;
 
