@@ -27,16 +27,26 @@ export async function getSharedWebGpuDevice(): Promise<SharedWebGpuDevice | null
       const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter) return null;
       const device = await adapter.requestDevice();
-      const result = { device, format: gpu.getPreferredCanvasFormat() };
-      const lost = (device as { lost?: Promise<unknown> }).lost;
-      if (lost) {
-        void lost.then(() => {
-          if (sharedDevicePromise === pending) sharedDevicePromise = null;
-        });
-      }
-      return result;
+      return { device, format: gpu.getPreferredCanvasFormat() };
     })();
     sharedDevicePromise = pending;
+    void pending.then(
+      (result) => {
+        if (!result) {
+          if (sharedDevicePromise === pending) sharedDevicePromise = null;
+          return;
+        }
+        const lost = (result.device as { lost?: Promise<unknown> }).lost;
+        if (lost) {
+          void lost.then(() => {
+            if (sharedDevicePromise === pending) sharedDevicePromise = null;
+          });
+        }
+      },
+      () => {
+        if (sharedDevicePromise === pending) sharedDevicePromise = null;
+      },
+    );
   }
 
   const pending = sharedDevicePromise;
