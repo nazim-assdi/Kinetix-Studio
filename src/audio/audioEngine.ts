@@ -38,8 +38,10 @@ class StudioAudioEngine {
       compressor: DynamicsCompressorNode;
       pan: StereoPannerNode;
       gain: GainNode;
+      dsp: AudioWorkletNode | null;
     }
   >();
+  private dspWorkletPromise: Promise<boolean> | null = null;
   private triggeredSfxClips = new Set<string>();
 
   private disposeClipAudio(clipId: string) {
@@ -60,6 +62,7 @@ class StudioAudioEngine {
       const nodes: AudioNode[] = [
         chain.source, chain.rumbleCut, chain.noiseAnalyser, chain.noiseGate,
         chain.low, chain.mid, chain.high, chain.compressor, chain.pan, chain.gain,
+        ...(chain.dsp ? [chain.dsp] : []),
       ];
       nodes.forEach((node) => {
         try { node.disconnect(); } catch { /* Already disconnected. */ }
@@ -71,6 +74,41 @@ class StudioAudioEngine {
   private pruneRemovedAudio(clips: TimelineClip[]) {
     const knownIds = new Set([...this.audioElements.keys(), ...this.mediaSources.keys()]);
     findStaleAudioClipIds(knownIds, clips).forEach((clipId) => this.disposeClipAudio(clipId));
+  }
+
+  private loadDspWorklet(ctx: AudioContext): Promise<boolean> {
+    if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return Promise.resolve(false);
+    if (!this.dspWorkletPromise) {
+      this.dspWorkletPromise = ctx.audioWorklet
+        .addModule('/audio/dsp-processor.js')
+        .then(() => true)
+        .catch(() => false);
+    }
+    return this.dspWorkletPromise;
+  }
+
+  private attachDspWorklet(clipId: string, ctx: AudioContext): void {
+    const current = this.mediaSources.get(clipId);
+    if (!current || current.dsp) return;
+    void this.loadDspWorklet(ctx).then((ready) => {
+      if (!ready) return;
+      const chain = this.mediaSources.get(clipId);
+      if (!chain || chain.dsp || ctx.state === 'closed') return;
+      try {
+        const dsp = new AudioWorkletNode(ctx, 'kinetix-dsp', {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [2],
+          processorOptions: { gate: 0, drive: 0, limiter: 0.985, stereoWidth: 1 },
+        });
+        chain.gain.disconnect(ctx.destination);
+        chain.gain.connect(dsp);
+        dsp.connect(ctx.destination);
+        chain.dsp = dsp;
+      } catch {
+        // Preserve the existing Web Audio graph if an AudioWorklet cannot be created.
+      }
+    });
   }
 
   private ensureContext(): AudioContext | null {
@@ -204,7 +242,9 @@ class StudioAudioEngine {
               compressor,
               pan,
               gain,
+              dsp: null,
             });
+            this.attachDspWorklet(clip.id, ctx);
           } catch {
             // Ignore CORS/element reuse fallback
           }
