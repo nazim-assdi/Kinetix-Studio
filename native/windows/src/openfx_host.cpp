@@ -59,6 +59,20 @@ struct OfxParamSetStruct {
 struct OfxImageClipStruct {
   std::string name;
   std::unique_ptr<OfxPropertySetStruct> properties;
+  bool output = false;
+};
+
+struct OfxImageHandleStruct {
+  OfxPropertySetStruct properties;
+};
+
+struct OfxRenderBufferContext {
+  std::vector<unsigned char> source;
+  std::vector<unsigned char> output;
+  int width = 0;
+  int height = 0;
+  int rowBytes = 0;
+  OfxTime time = 0.0;
 };
 
 struct OfxImageEffectStruct {
@@ -98,6 +112,10 @@ template <typename T>
 T* HandleAs(const void* handle) {
   return reinterpret_cast<T*>(const_cast<void*>(handle));
 }
+
+std::mutex gImageHandleMutex;
+std::unordered_map<OfxPropertySetStruct*, std::unique_ptr<OfxImageHandleStruct>> gImageHandles;
+thread_local OfxRenderBufferContext* gActiveRenderContext = nullptr;
 
 OfxPropertySetStruct* Props(OfxPropertySetHandle handle) {
   return reinterpret_cast<OfxPropertySetStruct*>(handle);
@@ -632,6 +650,7 @@ OfxStatus ClipDefine(OfxImageEffectHandle handle, const char* name, OfxPropertyS
   SetString(PropertyHandle(clip->properties.get()), kOfxPropType, 0, "OfxTypeImageClip");
   SetString(PropertyHandle(clip->properties.get()), kOfxPropName, 0, name);
   SetString(PropertyHandle(clip->properties.get()), kOfxPropLabel, 0, name);
+  SetInt(PropertyHandle(clip->properties.get()), kOfxImageClipPropConnected, 0, 1);
   auto* result = clip.get();
   effect->clips.push_back(std::move(clip));
   if (properties) *properties = PropertyHandle(result->properties.get());
@@ -655,14 +674,52 @@ OfxStatus ClipGetPropertySet(OfxImageClipHandle handle, OfxPropertySetHandle* pr
   *properties = PropertyHandle(clip->properties.get());
   return kOfxStatOK;
 }
-OfxStatus ClipGetImage(OfxImageClipHandle, OfxTime, const OfxRectD*, OfxPropertySetHandle* image) {
+OfxStatus ClipGetImage(OfxImageClipHandle handle, OfxTime time, const OfxRectD*, OfxPropertySetHandle* image) {
   if (image) *image = nullptr;
-  // No Kinetix timeline-frame adapter exists yet; return the OFX-defined
-  // "image unavailable" status so compliant plugins treat the clip as black.
-  return kOfxStatFailed;
+  auto* clip = Clip(handle);
+  auto* render = gActiveRenderContext;
+  if (!clip || !image || !render || render->width < 1 || render->height < 1) return kOfxStatFailed;
+  std::vector<unsigned char>* pixels = clip->output ? &render->output : &render->source;
+  if (pixels->size() < static_cast<size_t>(render->rowBytes) * render->height) return kOfxStatFailed;
+
+  auto allocation = std::make_unique<OfxImageHandleStruct>();
+  const auto properties = PropertyHandle(&allocation->properties);
+  const int bounds[] = { 0, 0, render->width, render->height };
+  const double rod[] = { 0.0, 0.0, static_cast<double>(render->width), static_cast<double>(render->height) };
+  SetPointer(properties, kOfxImagePropData, 0, pixels->data());
+  SetInt(properties, kOfxImagePropRowBytes, 0, render->rowBytes);
+  SetIntN(properties, kOfxImagePropBounds, 4, bounds);
+  SetDoubleN(properties, kOfxImagePropRegionOfDefinition, 4, rod);
+  SetString(properties, kOfxImageEffectPropPixelDepth, 0, kOfxBitDepthByte);
+  SetString(properties, kOfxImageEffectPropComponents, 0, kOfxImageComponentRGBA);
+  SetString(properties, kOfxImageEffectPropPreMultiplication, 0, kOfxImagePreMultiplied);
+  SetString(properties, kOfxPropName, 0, clip->name.c_str());
+  SetDouble(properties, kOfxPropTime, 0, time);
+
+  auto* key = &allocation->properties;
+  {
+    std::lock_guard<std::mutex> lock(gImageHandleMutex);
+    gImageHandles.emplace(key, std::move(allocation));
+  }
+  *image = PropertyHandle(key);
+  return kOfxStatOK;
 }
-OfxStatus ClipReleaseImage(OfxPropertySetHandle) { return kOfxStatErrBadHandle; }
-OfxStatus ClipGetRegion(OfxImageClipHandle, OfxTime, OfxRectD*) { return kOfxStatFailed; }
+OfxStatus ClipReleaseImage(OfxPropertySetHandle handle) {
+  auto* properties = Props(handle);
+  if (!properties) return kOfxStatErrBadHandle;
+  std::lock_guard<std::mutex> lock(gImageHandleMutex);
+  return gImageHandles.erase(properties) ? kOfxStatOK : kOfxStatErrBadHandle;
+}
+OfxStatus ClipGetRegion(OfxImageClipHandle handle, OfxTime, OfxRectD* region) {
+  auto* clip = Clip(handle);
+  auto* render = gActiveRenderContext;
+  if (!clip || !region || !render || render->width < 1 || render->height < 1) return kOfxStatFailed;
+  region->x1 = 0.0;
+  region->y1 = 0.0;
+  region->x2 = static_cast<double>(render->width);
+  region->y2 = static_cast<double>(render->height);
+  return kOfxStatOK;
+}
 int ImageEffectAbort(OfxImageEffectHandle) { return 0; }
 
 OfxStatus ImageMemoryAlloc(OfxImageEffectHandle, size_t size, OfxImageMemoryHandle* memory) {
@@ -915,6 +972,20 @@ std::unique_ptr<OfxImageEffectStruct> CreateEffectInstance(const OfxImageEffectS
       CloneProperties(descriptorClip->properties.get())
     );
     instance->clips.push_back(std::move(clip));
+  }
+  const bool hasOutput = std::any_of(instance->clips.begin(), instance->clips.end(), [](const auto& clip) {
+    return clip->name == kOfxImageEffectOutputClipName;
+  });
+  if (!hasOutput) {
+    auto output = std::make_unique<OfxImageClipStruct>();
+    output->name = kOfxImageEffectOutputClipName;
+    output->output = true;
+    output->properties = std::make_unique<OfxPropertySetStruct>();
+    SetString(PropertyHandle(output->properties.get()), kOfxPropType, 0, "OfxTypeImageClip");
+    SetString(PropertyHandle(output->properties.get()), kOfxPropName, 0, kOfxImageEffectOutputClipName);
+    SetString(PropertyHandle(output->properties.get()), kOfxPropLabel, 0, kOfxImageEffectOutputClipName);
+    SetInt(PropertyHandle(output->properties.get()), kOfxImageClipPropConnected, 0, 1);
+    instance->clips.push_back(std::move(output));
   }
   return instance;
 }
