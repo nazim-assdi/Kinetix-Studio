@@ -1,3 +1,5 @@
+#include <cstring>
+
 #include "ofxCore.h"
 #include "ofxImageEffect.h"
 #include "ofxParam.h"
