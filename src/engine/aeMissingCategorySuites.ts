@@ -612,10 +612,12 @@ const simulationEffects: EffectPluginEffect[] = [
   overlayEffect('card-dance', 'Card Dance', 'Divides footage into animated tiles with independent rotation and depth offsets.', [
     param('rows', 'Rows', 8, 2, 24, 1), param('columns', 'Columns', 8, 2, 24, 1), param('amount', 'Dance', 38, 0, 100), param('speed', 'Speed', 1, 0, 8),
   ], (out, frame, v) => {
+    const temp = document.createElement('canvas'); temp.width = frame.width; temp.height = frame.height;
+    const tempContext = temp.getContext('2d'); if (!tempContext) return; tempContext.drawImage(out.canvas, 0, 0);
     const cols = Math.round(p(v, 'columns', 8)), rows = Math.round(p(v, 'rows', 8)), tw = frame.width / cols, th = frame.height / rows;
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
       const phase = frame.time * p(v, 'speed', 1) + x * 0.7 + y * 0.41, dx = Math.sin(phase) * p(v, 'amount', 38) * 0.25, dy = Math.cos(phase * 0.7) * p(v, 'amount', 38) * 0.12;
-      out.drawImage(input, x * tw, y * th, tw, th, x * tw + dx, y * th + dy, tw, th);
+      out.drawImage(temp, x * tw, y * th, tw, th, x * tw + dx, y * th + dy, tw, th);
     }
   }),
   overlayEffect('foam', 'Foam', 'Creates animated foamy particles and pale crest highlights over the source.', [
@@ -642,7 +644,7 @@ const simulationEffects: EffectPluginEffect[] = [
   overlayEffect('scatter', 'Scatter', 'Scatters rectangular source fragments with adjustable displacement and rotation.', [
     param('count', 'Fragments', 70, 4, 250, 1), param('distance', 'Scatter Distance', 32, 0, 120), param('size', 'Fragment Size', 22, 2, 100), param('rotation', 'Rotation', 28, 0, 180),
   ], (out, frame, v) => {
-    copy(input, out); const temp = document.createElement('canvas'); temp.width = frame.width; temp.height = frame.height; const c = temp.getContext('2d'); if (!c) return; c.drawImage(input, 0, 0);
+    const temp = document.createElement('canvas'); temp.width = frame.width; temp.height = frame.height; const c = temp.getContext('2d'); if (!c) return; c.drawImage(out.canvas, 0, 0);
     out.save(); out.globalAlpha = 0.85;
     for (let i = 0; i < Math.round(p(v, 'count', 70)); i++) {
       const x = hash(i, 1) * frame.width, y = hash(i, 2) * frame.height, s = p(v, 'size', 22), dx = (hash(i, 3) - 0.5) * p(v, 'distance', 32), dy = (hash(i, 4) - 0.5) * p(v, 'distance', 32);
@@ -653,8 +655,9 @@ const simulationEffects: EffectPluginEffect[] = [
   overlayEffect('shatter', 'Shatter', 'Breaks the image into animated polygon-like rectangular fragments.', [
     param('fragments', 'Fragments', 50, 4, 200, 1), param('force', 'Force', 40, 0, 100), param('gravity', 'Gravity', 32, -100, 100), param('start', 'Start Time', 0, 0, 10),
   ], (out, frame, v) => {
+    const temp = document.createElement('canvas'); temp.width = frame.width; temp.height = frame.height; const c = temp.getContext('2d'); if (!c) return; c.drawImage(out.canvas, 0, 0);
     const n = Math.round(p(v, 'fragments', 50)), cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols), tw = frame.width / cols, th = frame.height / rows, age = Math.max(0, frame.time - p(v, 'start')) * p(v, 'force', 40) / 60;
-    for (let i = 0; i < n; i++) { const x = i % cols, y = Math.floor(i / cols), dx = (hash(i, 1) - 0.5) * age * 90, dy = (hash(i, 2) - 0.5) * age * 90 + age * age * p(v, 'gravity', 32); out.drawImage(input, x * tw, y * th, tw, th, x * tw + dx, y * th + dy, tw, th); }
+    for (let i = 0; i < n; i++) { const x = i % cols, y = Math.floor(i / cols), dx = (hash(i, 1) - 0.5) * age * 90, dy = (hash(i, 2) - 0.5) * age * 90 + age * age * p(v, 'gravity', 32); out.drawImage(temp, x * tw, y * th, tw, th, x * tw + dx, y * th + dy, tw, th); }
   }, 'Simulation'),
   fx('wave-world', 'Wave World', 'Simulation', 'Generates a moving water-wave overlay with amplitude, wavelength and speed controls.', [
     param('amplitude', 'Amplitude', 14, 0, 80), param('frequency', 'Wavelength', 5, 1, 24), param('speed', 'Speed', 2, 0, 20), param('opacity', 'Opacity', 28, 0, 100),
