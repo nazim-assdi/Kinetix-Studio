@@ -5,7 +5,7 @@ export interface EncodedVideoChunkLike {
   data: ArrayBuffer | ArrayBufferView;
 }
 
-export interface DecodedDecodedVideoFrameLike {
+export interface DecodedVideoFrameLike {
   timestamp: number;
   displayWidth?: number;
   displayHeight?: number;
