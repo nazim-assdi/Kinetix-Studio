@@ -197,7 +197,8 @@ export function buildGpuTextGeometry(
   const options = { kerning: true, letterSpacing };
   const advanceWidth = font.getAdvanceWidth(text, size, options);
   const offsetX = align === 'center' ? -advanceWidth / 2 : align === 'right' ? -advanceWidth : 0;
-  const path = font.getPath(text, offsetX, 0, size, options);
+  const baseline = ((font.ascender + font.descender) / (2 * Math.max(1, font.unitsPerEm))) * size;
+  const path = font.getPath(text, offsetX, baseline, size, options);
   const contours = commandsToContours(path.commands);
   const fillTriangles = triangulateGlyphContours(contours);
   const strokeTriangles: GpuVectorPoint[] = [];
