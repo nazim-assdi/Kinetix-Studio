@@ -16,6 +16,10 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <iostream>
+#include <new>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -378,7 +382,7 @@ OfxStatus ClipDefine(OfxImageEffectHandle handle, const char* name, OfxPropertyS
   auto clip = std::make_unique<OfxImageClipStruct>();
   clip->name = name;
   clip->properties = std::make_unique<OfxPropertySetStruct>();
-  SetString(PropertyHandle(clip->properties.get()), kOfxPropType, 0, kOfxImageClipType);
+  SetString(PropertyHandle(clip->properties.get()), kOfxPropType, 0, OfxTypeImageClip);
   SetString(PropertyHandle(clip->properties.get()), kOfxPropName, 0, name);
   SetString(PropertyHandle(clip->properties.get()), kOfxPropLabel, 0, name);
   auto* result = clip.get();
@@ -583,7 +587,6 @@ OfxMultiThreadSuiteV1 gMultiThreadSuite = {
 
 OfxHost gHost{};
 std::unique_ptr<OfxPropertySetStruct> gHostProperties;
-thread_local double gCurrentContextTime = 0.0;
 
 const void* FetchSuite(OfxPropertySetHandle, const char* suiteName, int version) {
   if (!suiteName) return nullptr;
