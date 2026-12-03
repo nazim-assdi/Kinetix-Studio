@@ -12,6 +12,7 @@
 #include <cctype>
 #include <string>
 #include <vector>
+#include <cwchar>
 
 using Microsoft::WRL::ComPtr;
 
