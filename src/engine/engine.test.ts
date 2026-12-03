@@ -82,6 +82,7 @@ import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip
 import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFluidSimulation } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
 import { resolveText3DMode } from './text3dAnimatorRenderer';
+import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1937,4 +1938,16 @@ test('dimensional text presets resolve to real 3D mesh and camera animation mode
   assert.equal(resolveText3DMode(21), 'orbit');
   assert.equal(resolveText3DMode(22), 'ribbon');
   assert.equal(resolveText3DMode(1), 'extruded');
+});
+
+
+test('WebGPU fluid backend can fall back cleanly when the runtime has no GPU adapter', async () => {
+  const solver = new StableFluidVolumeSimulation(10, 12, 10);
+  const backend = await WebGpuFluidComputeBackend.create(solver);
+  if (!backend) {
+    assert.ok(solver.isFinite(), 'CPU fallback solver remains valid when WebGPU is unavailable');
+    return;
+  }
+  assert.equal(backend.isReady, true, 'WebGPU backend reports ready after successful adapter and pipeline setup');
+  backend.dispose();
 });
