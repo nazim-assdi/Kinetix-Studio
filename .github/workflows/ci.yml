@@ -41,6 +41,8 @@ jobs:
         run: cmake --build native/windows/build --config Release
       - name: Probe Direct3D hardware or WARP fallback
         run: native/windows/bin/kinetix-gpu-host.exe --probe
+      - name: Self-test same-device shared D3D11 surface
+        run: native/windows/bin/kinetix-gpu-host.exe --self-test
       - name: Verify OpenFX plugin discovery and describe lifecycle
         shell: pwsh
         run: |
