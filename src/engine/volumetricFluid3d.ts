@@ -820,11 +820,19 @@ export function createVolumetricFluidRig(
   const solver = new StableFluidVolumeSimulation(resolution.x ?? 18, resolution.y ?? 32, resolution.z ?? 18);
   let gpuBackend: WebGpuFluidComputeBackend | null = null;
   let disposed = false;
-  // Initialize asynchronously; CPU simulation remains active until the adapter/device is ready.
-  void WebGpuFluidComputeBackend.create(solver).then((backend) => {
-    if (disposed) backend?.dispose();
-    else gpuBackend = backend;
-  }).catch(() => { gpuBackend = null; });
+  let activeMode = settings.mode;
+  let gpuGeneration = 0;
+  const initialiseGpuBackend = () => {
+    const generation = ++gpuGeneration;
+    // CPU simulation remains active until the adapter/device is ready.
+    void WebGpuFluidComputeBackend.create(solver).then((backend) => {
+      if (disposed || generation !== gpuGeneration) backend?.dispose();
+      else gpuBackend = backend;
+    }).catch(() => {
+      if (generation === gpuGeneration) gpuBackend = null;
+    });
+  };
+  initialiseGpuBackend();
   const pixelData = new Uint8Array(solver.density.length * 4);
   solver.writeTextureData(pixelData);
   const texture = new THREE.Data3DTexture(pixelData, solver.nx, solver.ny, solver.nz);
@@ -912,6 +920,14 @@ export function createVolumetricFluidRig(
     settings,
     get backend() { return gpuBackend?.isReady ? 'WebGPU compute' : 'CPU stable-fluids'; },
     step(deltaSeconds) {
+      if (settings.mode !== activeMode) {
+        activeMode = settings.mode;
+        solver.reset();
+        particleSystem.setMode(settings.mode);
+        gpuBackend?.dispose();
+        gpuBackend = null;
+        initialiseGpuBackend();
+      }
       if (gpuBackend?.isReady) gpuBackend.enqueue(deltaSeconds, settings, solver);
       else solver.step(deltaSeconds, settings);
       particleSystem.step(deltaSeconds, settings);
