@@ -28,6 +28,24 @@ declare global {
         }>;
         note?: string;
       }>;
+      renderOpenFxFrame: (args: {
+        clipId: string;
+        effectId: string;
+        identifier: string;
+        pluginPath: string;
+        width: number;
+        height: number;
+        fps: number;
+        timeSeconds: number;
+        rgba: ArrayBuffer | Uint8Array;
+        parameters?: Record<string, number | boolean>;
+      }) => Promise<{
+        accepted: boolean;
+        frameId: string;
+        timeSeconds: number;
+        renderPath: string;
+        instanceReused: boolean;
+      }>;
       getGpuCapabilities: () => Promise<{
         nativeHostAvailable: boolean;
         nativeBridgeAvailable: boolean;
