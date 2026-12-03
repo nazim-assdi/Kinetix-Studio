@@ -81,6 +81,7 @@ import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFluidSimulation } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
+import { resolveText3DMode } from './text3dAnimatorRenderer';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1920,4 +1921,17 @@ test('text fire and smoke presets seed and project a real 3D fluid field', () =>
   const smokePixels = new Uint8ClampedArray(width * height * 4);
   smoke.writeTextProjection(smokePixels, width, height, 'smoke');
   assert.ok(smokePixels.some((value, index) => index % 4 === 3 && value > 0), 'smoke field projects visible alpha');
+});
+
+
+test('dimensional text presets resolve to real 3D mesh and camera animation modes', () => {
+  assert.equal(resolveText3DMode(3), 'cube');
+  assert.equal(resolveText3DMode(4), 'cylinder');
+  assert.equal(resolveText3DMode(5), 'sphere-orbit');
+  assert.equal(resolveText3DMode(7), 'camera-flythrough');
+  assert.equal(resolveText3DMode(15), 'shatter');
+  assert.equal(resolveText3DMode(17), 'helix');
+  assert.equal(resolveText3DMode(21), 'orbit');
+  assert.equal(resolveText3DMode(22), 'ribbon');
+  assert.equal(resolveText3DMode(1), 'extruded');
 });
