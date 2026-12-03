@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <new>
+#include <mutex>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -28,6 +29,43 @@ T LoadWglFunction(const char* name) {
     return nullptr;
   }
   return reinterpret_cast<T>(proc);
+}
+
+std::mutex gPersistentDeviceMutex;
+ComPtr<ID3D11Device> gPersistentD3D11Device;
+
+bool GetPersistentD3D11Device(ComPtr<ID3D11Device>& device) {
+  std::lock_guard<std::mutex> lock(gPersistentDeviceMutex);
+  if (gPersistentD3D11Device &&
+      FAILED(gPersistentD3D11Device->GetDeviceRemovedReason())) {
+    gPersistentD3D11Device.Reset();
+  }
+  if (!gPersistentD3D11Device) {
+    const D3D_FEATURE_LEVEL levels[] = {
+      D3D_FEATURE_LEVEL_12_1,
+      D3D_FEATURE_LEVEL_12_0,
+      D3D_FEATURE_LEVEL_11_1,
+      D3D_FEATURE_LEVEL_11_0
+    };
+    D3D_FEATURE_LEVEL selected{};
+    ComPtr<ID3D11Device> created;
+    const HRESULT hr = D3D11CreateDevice(
+      nullptr,
+      D3D_DRIVER_TYPE_HARDWARE,
+      nullptr,
+      D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+      levels,
+      ARRAYSIZE(levels),
+      D3D11_SDK_VERSION,
+      &created,
+      &selected,
+      nullptr
+    );
+    if (FAILED(hr) || !created) return false;
+    gPersistentD3D11Device = created;
+  }
+  device = gPersistentD3D11Device;
+  return device != nullptr;
 }
 }
 
@@ -125,26 +163,7 @@ KINETIX_GPU_API KinetixGpuSurface* KinetixGpuCreateSharedSurface(
 ) {
   if (sharedNtHandle) *sharedNtHandle = 0;
   ComPtr<ID3D11Device> device;
-  D3D_FEATURE_LEVEL selected{};
-  const D3D_FEATURE_LEVEL levels[] = {
-    D3D_FEATURE_LEVEL_12_1,
-    D3D_FEATURE_LEVEL_12_0,
-    D3D_FEATURE_LEVEL_11_1,
-    D3D_FEATURE_LEVEL_11_0
-  };
-  HRESULT hr = D3D11CreateDevice(
-    nullptr,
-    D3D_DRIVER_TYPE_HARDWARE,
-    nullptr,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-    levels,
-    ARRAYSIZE(levels),
-    D3D11_SDK_VERSION,
-    &device,
-    &selected,
-    nullptr
-  );
-  if (FAILED(hr)) return nullptr;
+  if (!GetPersistentD3D11Device(device)) return nullptr;
   return CreateSharedSurfaceOnDevice(device.Get(), width, height, sharedNtHandle);
 }
 KINETIX_GPU_API uint64_t KinetixGpuGetSharedHandle(const KinetixGpuSurface* surface) {
