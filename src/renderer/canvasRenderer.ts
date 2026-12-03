@@ -2945,7 +2945,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       effect.enabled && effect.type === 'native-ofx' &&
       Boolean(effect.nativeOfxIdentifier && effect.nativeOfxPluginPath)
     );
-    if (nativeFx && !clip.is3D && onNativeOfxRenderRequested) {
+    if (nativeFx && cameraAngle === 'active' && !clip.is3D && onNativeOfxRenderRequested) {
       const localFxTime = getClipLocalTime(clip, playheadTime);
       const requestKey = clip.id + ':' + nativeFx.id;
       const cachedFrame = mediaCache.nativeOfxFrames.get(requestKey);
