@@ -567,8 +567,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           },
         });
         if (!fastBlob || abortRef.current) { setStatus('idle'); return; }
-        setDownloadExt('webm');
-        setDownloadUrl(URL.createObjectURL(fastBlob));
+        let finalBlob = fastBlob;
+        let finalExtension: 'webm' | 'mp4' = 'webm';
+        if (codecPref === 'mp4' && window.kinetixDesktop?.transcodeWithFfmpeg) {
+          setFrameLabel('Native FFmpeg hardware encode…');
+          try {
+            const encoded = await window.kinetixDesktop.transcodeWithFfmpeg(await fastBlob.arrayBuffer());
+            finalBlob = new Blob([encoded.data], { type: 'video/mp4' });
+            finalExtension = 'mp4';
+            setFrameLabel(`Hardware encoder: ${encoded.encoder}`);
+          } catch (error) {
+            setErrorMsg(error instanceof Error ? `Native FFmpeg encode unavailable; keeping WebM. ${error.message}` : 'Native FFmpeg encode unavailable; keeping WebM.');
+          }
+        } else if (codecPref === 'mp4') {
+          setErrorMsg('Native FFmpeg is not installed; Fast WebCodecs export remains WebM.');
+        }
+        setDownloadExt(finalExtension);
+        setDownloadUrl(URL.createObjectURL(finalBlob));
         setStatus('done');
         return;
       }
@@ -656,7 +671,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       activeRecorderRef.current = null;
 
       if (!abortRef.current) {
-        const url = URL.createObjectURL(blob);
+        let finalBlob = blob;
+        let finalExtension: 'webm' | 'mp4' = ext;
+        if (codecPref === 'mp4' && window.kinetixDesktop?.transcodeWithFfmpeg) {
+          setFrameLabel('Native FFmpeg hardware encode…');
+          try {
+            const encoded = await window.kinetixDesktop.transcodeWithFfmpeg(await blob.arrayBuffer());
+            finalBlob = new Blob([encoded.data], { type: 'video/mp4' });
+            finalExtension = 'mp4';
+            setFrameLabel(`Hardware encoder: ${encoded.encoder}`);
+          } catch (error) {
+            setErrorMsg(error instanceof Error ? `Native FFmpeg encode unavailable; keeping the browser export. ${error.message}` : 'Native FFmpeg encode unavailable; keeping the browser export.');
+          }
+        } else if (codecPref === 'mp4') {
+          setErrorMsg('Native FFmpeg is not installed; the browser export was kept.');
+        }
+        setDownloadExt(finalExtension);
+        const url = URL.createObjectURL(finalBlob);
         setDownloadUrl(url);
         setStatus('done');
       } else {
@@ -891,6 +922,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 <Download className="w-3.5 h-3.5" />
                 <span>Download</span>
               </a>
+            </div>
+          )}
+
+          {status === 'done' && errorMsg && (
+            <div role="note" className="p-2 rounded border border-[#F59E0B]/30 bg-[#3A2A11]/30 text-[11px] leading-relaxed text-[#FCD34D]">
+              {errorMsg}
             </div>
           )}
 
