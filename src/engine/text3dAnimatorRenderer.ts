@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 
 export interface Text3DRenderOptions {
   clipId: string;
@@ -142,6 +145,9 @@ export class Text3DAnimatorRenderer {
   private readonly states = new Map<string, SceneState>();
   private useClock = 0;
   private onFontReady: (() => void) | null = null;
+  private bokehComposer: EffectComposer | null = null;
+  private bokehRenderPass: RenderPass | null = null;
+  private bokehPass: BokehPass | null = null;
   private readonly outputWidth = 768;
   private readonly outputHeight = 384;
 
@@ -266,6 +272,17 @@ export class Text3DAnimatorRenderer {
       glyphs = makeGlyphs(animatedGroup, options.text, font, material, mode);
     } else {
       const depth = mode === 'flip' ? 0.24 : mode === 'camera-flythrough' ? 0.42 : 0.2;
+      if (options.variant === 11) {
+        const sign = new THREE.Mesh(
+          new THREE.BoxGeometry(5.7, 2.1, 0.18),
+          new THREE.MeshPhysicalMaterial({ color: 0x071522, metalness: 0.78, roughness: 0.28, emissive: 0x03253C, emissiveIntensity: 0.35 }),
+        );
+        sign.position.z = -0.22;
+        animatedGroup.add(sign);
+        const frame = new THREE.LineSegments(new THREE.EdgesGeometry(sign.geometry), new THREE.LineBasicMaterial({ color: 0x34D5FF }));
+        frame.position.copy(sign.position);
+        animatedGroup.add(frame);
+      }
       const geometry = textGeometry(options.text, font, depth);
       mainMesh = new THREE.Mesh(geometry, material);
       mainMesh.castShadow = true;
@@ -390,13 +407,44 @@ export class Text3DAnimatorRenderer {
 
     state.camera.aspect = this.outputWidth / this.outputHeight;
     state.camera.updateProjectionMatrix();
-    this.renderer!.render(state.scene, state.camera);
+    if (options.variant === 8) {
+      try {
+        if (!this.bokehComposer) {
+          this.bokehComposer = new EffectComposer(this.renderer!);
+          this.bokehRenderPass = new RenderPass(state.scene, state.camera);
+          this.bokehPass = new BokehPass(state.scene, state.camera, {
+            focus: 4.2, aperture: 0.0007, maxblur: 0.012,
+            width: this.outputWidth, height: this.outputHeight,
+          });
+          this.bokehComposer.addPass(this.bokehRenderPass);
+          this.bokehComposer.addPass(this.bokehPass);
+          this.bokehComposer.setSize(this.outputWidth, this.outputHeight);
+        }
+        this.bokehRenderPass!.scene = state.scene;
+        this.bokehRenderPass!.camera = state.camera;
+        this.bokehPass!.scene = state.scene;
+        this.bokehPass!.camera = state.camera;
+        const uniforms = this.bokehPass!.uniforms as unknown as { focus: { value: number }; aperture: { value: number }; maxblur: { value: number } };
+        uniforms.focus.value = 4.2 - progress * 2.4;
+        uniforms.aperture.value = 0.00045 + Math.sin(localTime * 1.6) * 0.00008;
+        uniforms.maxblur.value = 0.012;
+        this.bokehComposer!.render();
+      } catch {
+        this.renderer!.render(state.scene, state.camera);
+      }
+    } else {
+      this.renderer!.render(state.scene, state.camera);
+    }
     return this.renderer!.domElement;
   }
 
   dispose(): void {
     for (const state of this.states.values()) this.disposeState(state);
     this.states.clear();
+    this.bokehComposer?.dispose();
+    this.bokehComposer = null;
+    this.bokehRenderPass = null;
+    this.bokehPass = null;
     this.renderer?.dispose();
     this.renderer = null;
     this.font = null;
