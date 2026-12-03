@@ -245,7 +245,7 @@ export class SPHFluidSimulation {
   constructor(count = 320, seed = 97) {
     this.count = count;
     this.smoothingLength = 0.34;
-    this.particleMass = 0.028;
+    this.particleMass = 0.004;
     this.radius = 0.047;
     this.positions = new Float32Array(count * 3);
     this.velocities = new Float32Array(count * 3);
@@ -278,7 +278,7 @@ export class SPHFluidSimulation {
       if (list) list.push(i); else cells.set(key, [i]);
     }
     const restDensity = 3.2;
-    const pressureStiffness = 22;
+    const pressureStiffness = 14;
     for (let i = 0; i < this.count; i++) {
       const p = i * 3;
       let density = this.particleMass * poly6 * Math.pow(h2 * 0.2, 3);
@@ -296,7 +296,7 @@ export class SPHFluidSimulation {
       this.densities[i] = Math.max(restDensity * 0.2, density);
       this.pressures[i] = pressureStiffness * Math.max(-0.15, density - restDensity);
     }
-    const viscosity = 0.18;
+    const viscosity = 0.24;
     const gravity = THREE.MathUtils.clamp(controls.gravity ?? 9.81, -30, 30);
     const wind = THREE.MathUtils.clamp(controls.wind ?? 0, -20, 20);
     const acceleration = new Float32Array(this.count * 3);

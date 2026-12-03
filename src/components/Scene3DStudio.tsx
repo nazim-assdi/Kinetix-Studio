@@ -38,7 +38,7 @@ import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
   Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
   Rotate3D, Scaling, Play, Pause, KeyRound, Home, RefreshCw, Save, FolderOpen,
-  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch, Brush, Activity, Waves, Sparkles, Scissors,
+  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch, Brush, Activity, Waves, Sparkles,
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
@@ -1125,6 +1125,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         }
         lastFrameRef.current = now;
         if (pathTracerRef.current) {
+          pathTracerRef.current.controls.update();
           pathTracerRef.current.tracer.renderSample();
           if (now - lastUiRef.current > 800) {
             lastUiRef.current = now;
@@ -1764,20 +1765,25 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setError('');
     setStatus('Initialising WebGPU path tracing...');
     setIsPlaying(false);
+    let gpuRenderer: any = null;
+    let tracer: any = null;
+    let controls: OrbitControls | null = null;
+    let canvas: HTMLCanvasElement | null = null;
+    let hiddenObjects = new Map<THREE.Object3D, boolean>();
     try {
       const [{ WebGPURenderer }, { WebGPUPathTracer }] = await Promise.all([
         import('three/webgpu'), import('three-gpu-pathtracer/webgpu'),
       ]);
-      const canvas = document.createElement('canvas');
+      canvas = document.createElement('canvas');
       canvas.style.display = 'block';
       canvas.style.width = '100%';
       canvas.style.height = '100%';
       canvas.style.outline = 'none';
-      const gpuRenderer = new WebGPURenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+      gpuRenderer = new WebGPURenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
       gpuRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
       gpuRenderer.setSize(Math.max(1, mount.clientWidth), Math.max(1, mount.clientHeight), false);
       await gpuRenderer.init();
-      const hiddenObjects = new Map<THREE.Object3D, boolean>();
+      hiddenObjects = new Map<THREE.Object3D, boolean>();
       scene.traverse((object) => {
         const renderable = object as THREE.Mesh;
         if (!renderable.isMesh) {
@@ -1791,12 +1797,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         const unsupported = materials.some((material) => !(material as THREE.MeshStandardMaterial).isMeshStandardMaterial && !(material as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial);
         if (unsupported) { hiddenObjects.set(object, object.visible); object.visible = false; }
       });
-      const tracer = new WebGPUPathTracer(gpuRenderer);
+      tracer = new WebGPUPathTracer(gpuRenderer);
       tracer.maxBounces = 8;
       tracer.maxSamples = 128;
       tracer.frameBudget = 85000;
       tracer.setScene(scene, camera);
-      const controls = new OrbitControls(camera, canvas);
+      controls = new OrbitControls(camera, canvas);
       controls.enableDamping = true;
       controls.dampingFactor = 0.06;
       controls.addEventListener('change', () => tracer.updateCamera());
@@ -1810,6 +1816,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     } catch (cause) {
       setError(cause instanceof Error ? 'Path tracing could not start: ' + cause.message : 'Path tracing requires a WebGPU-compatible graphics device.');
       setStatus('Real-time rendering remains active');
+      try { controls?.dispose(); } catch { /* Ignore partial controls setup. */ }
+      try { tracer?.dispose(); } catch { /* Ignore partial tracer setup. */ }
+      try { gpuRenderer?.dispose(); } catch { /* Ignore partial renderer setup. */ }
+      if (canvas?.parentElement) canvas.parentElement.removeChild(canvas);
+      hiddenObjects.forEach((visible, object) => { object.visible = visible; });
       webglRenderer.domElement.style.display = 'block';
     }
   }, []);

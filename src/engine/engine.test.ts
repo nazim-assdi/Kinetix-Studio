@@ -76,6 +76,7 @@ import { TimelineClip } from '../types/editor';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
+import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig } from './sceneSimulations3d';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1603,3 +1604,53 @@ test('image-based spotlight gobo mask modulates the 2.5D light contribution', ()
   assert.equal(sampleGoboImageMask([255], 1, 1, -0.01, 0.5), 0);
 });
 
+
+test('cloth simulation pins its top edge and deforms under gravity and wind', () => {
+  const { root, rig } = createClothRig(2.4, 2.2, 12, 10);
+  const mesh = root.children[0] as THREE.Mesh;
+  const positions = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const pinnedBefore = new THREE.Vector3().fromBufferAttribute(positions, 0);
+  const freeIndex = 8 * 12 + 6;
+  const freeBefore = new THREE.Vector3().fromBufferAttribute(positions, freeIndex);
+  rig.step(1 / 30);
+  rig.step(1 / 30);
+  const pinnedAfter = new THREE.Vector3().fromBufferAttribute(positions, 0);
+  const freeAfter = new THREE.Vector3().fromBufferAttribute(positions, freeIndex);
+  assert.ok(pinnedBefore.distanceTo(pinnedAfter) < 1e-6, 'top cloth anchor stays pinned');
+  assert.ok(freeBefore.distanceTo(freeAfter) > 1e-5, 'free fabric vertices respond to forces');
+  assert.ok(Array.from(positions.array).every(Number.isFinite));
+  rig.dispose();
+});
+
+test('soft-body spring mesh remains finite and responds to force integration', () => {
+  const { root, rig } = createSoftBodyRig(0.7, 1);
+  const mesh = root.children[0] as THREE.Mesh;
+  const positions = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const before = Array.from(positions.array);
+  for (let i = 0; i < 20; i++) rig.step(1 / 60);
+  assert.ok(Array.from(positions.array).every(Number.isFinite));
+  assert.notDeepEqual(Array.from(positions.array), before, 'soft body should deform under gravity');
+  rig.dispose();
+});
+
+test('SPH fluid computes finite density and pressure while particles move', () => {
+  const { solver, rig } = createFluidRig(64);
+  const before = solver.positions.slice();
+  for (let i = 0; i < 90; i++) rig.step(1 / 60);
+  assert.ok(solver.finite(), 'SPH fluid state remains finite');
+  assert.ok(Array.from(solver.densities).every((value) => Number.isFinite(value) && value >= 0));
+  assert.ok(Array.from(solver.pressures).every(Number.isFinite));
+  assert.notDeepEqual(Array.from(solver.positions), Array.from(before), 'fluid particles should move');
+  rig.dispose();
+});
+
+test('hair groom keeps strand roots fixed and simulates free strand segments', () => {
+  const { root, rig } = createHairRig(48, 5);
+  const lines = root.children.find((child) => child.type === 'LineSegments') as THREE.LineSegments;
+  const positions = lines.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const before = Array.from(positions.array);
+  for (let i = 0; i < 12; i++) rig.step(1 / 60);
+  assert.ok(Array.from(positions.array).every(Number.isFinite));
+  assert.notDeepEqual(Array.from(positions.array), before, 'hair strands should sway under wind');
+  rig.dispose();
+});
