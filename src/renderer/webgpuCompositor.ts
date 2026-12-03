@@ -1,4 +1,6 @@
 import type { GpuFrameLayer, GpuFrameRenderOptions } from './gpuRenderTypes';
+import { packCubeLutToRGBA8 } from './gpuLutTexture';
+import type { CubeLut } from '../types/editor';
 import { getSharedWebGpuDevice } from './webgpuDevice';
 
 type GpuTextureLike = { createView(): unknown; destroy(): void };
@@ -7,7 +9,7 @@ interface GpuCompositorDevice {
   queue: {
     copyExternalImageToTexture(source: { source: CanvasImageSource }, destination: { texture: GpuTextureLike }, size: { width: number; height: number }): void;
     writeBuffer(buffer: GpuBufferLike, offset: number, data: Float32Array): void;
-    writeTexture(destination: { texture: GpuTextureLike }, data: Uint8Array, dataLayout: { bytesPerRow: number }, size: { width: number; height: number; depthOrArrayLayers: number }): void;
+    writeTexture(destination: { texture: GpuTextureLike }, data: Uint8Array, dataLayout: { bytesPerRow: number; rowsPerImage?: number }, size: { width: number; height: number; depthOrArrayLayers: number }): void;
     submit(commands: unknown[]): void;
   };
   createTexture(options: Record<string, unknown>): GpuTextureLike;
@@ -39,6 +41,9 @@ interface LayerResources {
   matte: GpuTextureLike | null;
   matteWidth: number;
   matteHeight: number;
+  lut: GpuTextureLike | null;
+  lutSize: number;
+  lutSource: CubeLut | null;
   uniform: GpuBufferLike;
   vertex: GpuBufferLike;
   vertexBytes: number;
@@ -68,11 +73,14 @@ struct Params {
   effects3: vec4<f32>,
   effects4: vec4<f32>,
   effects5: vec4<f32>,
+  lutMin: vec4<f32>,
+  lutMax: vec4<f32>,
 };
 @group(0) @binding(0) var sourceTexture: texture_2d<f32>;
 @group(0) @binding(1) var matteTexture: texture_2d<f32>;
 @group(0) @binding(2) var linearSampler: sampler;
 @group(0) @binding(3) var<uniform> params: Params;
+@group(0) @binding(4) var lutTexture: texture_3d<f32>;
 
 @vertex fn vertexMain(
   @location(0) position: vec3<f32>,
@@ -154,6 +162,16 @@ fn hash21(p: vec2<f32>) -> f32 {
   );
   color.rgb = transpose(hueMatrix) * color.rgb;
 
+  // Sample the imported .cube as a real 3D GPU texture with domain remapping.
+  if (params.lutMax.w > 0.5) {
+    let lutCoordinate = clamp(
+      (color.rgb - params.lutMin.xyz) / max(vec3<f32>(0.000001), params.lutMax.xyz - params.lutMin.xyz),
+      vec3<f32>(0.0),
+      vec3<f32>(1.0)
+    );
+    color.rgb = textureSample(lutTexture, linearSampler, lutCoordinate).rgb;
+  }
+
   if (params.effects4.w > 1.0) {
     let levels = max(2.0, params.effects4.w);
     color.rgb = floor(color.rgb * (levels - 1.0) + vec3<f32>(0.5)) / (levels - 1.0);
@@ -167,14 +185,14 @@ fn hash21(p: vec2<f32>) -> f32 {
   let radial = length((uv - vec2<f32>(0.5)) * vec2<f32>(1.0, dimensions.y / max(1.0, dimensions.x)));
   if (params.effects3.z > 0.0) {
     let vignette = smoothstep(max(0.12, 0.65 - params.effects4.x * 0.25), 0.92, radial);
-    color.rgb *= 1.0 - vignette * clamp(params.effects3.y, 0.0, 1.0);
+    color.rgb *= 1.0 - vignette * clamp(params.effects3.z, 0.0, 1.0);
   }
 
   // Film grain uses an animated screen-space hash, never a CPU pixel readback.
   if (params.effects3.y > 0.0) {
     let grainUv = floor(uv * dimensions / max(1.0, params.effects3.w));
     let grain = (hash21(grainUv + vec2<f32>(params.effects5.w * 17.0)) - 0.5) *
-      clamp(params.effects3.z, 0.0, 1.0);
+      clamp(params.effects3.y, 0.0, 1.0);
     color.rgb += vec3<f32>(grain);
   }
 
@@ -238,6 +256,7 @@ export class WebGpuCompositor {
   private pipelines = new Map<string, { getBindGroupLayout(index: number): unknown }>();
   private sampler: unknown;
   private whiteMatte: GpuTextureLike | null = null;
+  private identityLut: GpuTextureLike | null = null;
   private depthTexture: GpuTextureLike | null = null;
   private depthWidth = 0;
   private depthHeight = 0;
@@ -305,6 +324,30 @@ export class WebGpuCompositor {
         { bytesPerRow: 4 },
         { width: 1, height: 1, depthOrArrayLayers: 1 },
       );
+      this.identityLut = device.createTexture({
+        size: { width: 2, height: 2, depthOrArrayLayers: 2 },
+        dimension: '3d',
+        format: 'rgba8unorm',
+        usage: 0x02 | 0x04,
+      });
+      const identityPixels = new Uint8Array(2 * 2 * 2 * 4);
+      for (let blue = 0; blue < 2; blue++) {
+        for (let green = 0; green < 2; green++) {
+          for (let red = 0; red < 2; red++) {
+            const offset = (red + green * 2 + blue * 4) * 4;
+            identityPixels[offset] = red * 255;
+            identityPixels[offset + 1] = green * 255;
+            identityPixels[offset + 2] = blue * 255;
+            identityPixels[offset + 3] = 255;
+          }
+        }
+      }
+      device.queue.writeTexture(
+        { texture: this.identityLut },
+        identityPixels,
+        { bytesPerRow: 8, rowsPerImage: 2 },
+        { width: 2, height: 2, depthOrArrayLayers: 2 },
+      );
       this.device = device;
       this.context = context;
       context.configure({ device, format, alphaMode: 'premultiplied' });
@@ -335,7 +378,10 @@ export class WebGpuCompositor {
         matte: null,
         matteWidth: 0,
         matteHeight: 0,
-        uniform: this.device!.createBuffer({ size: 128, usage: 0x40 | 0x08 }),
+        lut: null,
+        lutSize: 0,
+        lutSource: null,
+        uniform: this.device!.createBuffer({ size: 160, usage: 0x40 | 0x08 }),
         vertex: this.device!.createBuffer({ size: QUAD.byteLength, usage: 0x20 | 0x08 }),
         vertexBytes: QUAD.byteLength,
         vertexCount: 6,
@@ -362,6 +408,35 @@ export class WebGpuCompositor {
       resources.matteHeight = 0;
     }
     return resources;
+  }
+
+  private ensureLutTexture(resources: LayerResources, lut?: CubeLut): GpuTextureLike {
+    if (!lut) {
+      resources.lut?.destroy();
+      resources.lut = null;
+      resources.lutSize = 0;
+      resources.lutSource = null;
+      return this.identityLut!;
+    }
+    if (!resources.lut || resources.lutSize !== lut.size || resources.lutSource !== lut) {
+      resources.lut?.destroy();
+      const texture = this.device!.createTexture({
+        size: { width: lut.size, height: lut.size, depthOrArrayLayers: lut.size },
+        dimension: '3d',
+        format: 'rgba8unorm',
+        usage: 0x02 | 0x04,
+      });
+      this.device!.queue.writeTexture(
+        { texture },
+        packCubeLutToRGBA8(lut),
+        { bytesPerRow: lut.size * 4, rowsPerImage: lut.size },
+        { width: lut.size, height: lut.size, depthOrArrayLayers: lut.size },
+      );
+      resources.lut = texture;
+      resources.lutSize = lut.size;
+      resources.lutSource = lut;
+    }
+    return resources.lut;
   }
 
   private ensureDepth(width: number, height: number): void {
@@ -434,6 +509,10 @@ export class WebGpuCompositor {
       grade.halationIntensity ?? 0,
       grade.halationSpread ?? 0,
       grade.timeSeconds ?? 0,
+      ...(grade.lutData?.domainMin ?? [0, 0, 0]),
+      0,
+      ...(grade.lutData?.domainMax ?? [1, 1, 1]),
+      grade.lutData ? 1 : 0,
     ]));
 
     const vertices = layer.vertices && layer.vertices.length >= 15 ? layer.vertices : QUAD;
@@ -452,6 +531,7 @@ export class WebGpuCompositor {
         { binding: 1, resource: matte.createView() },
         { binding: 2, resource: this.sampler },
         { binding: 3, resource: { buffer: resources.uniform } },
+        { binding: 4, resource: this.ensureLutTexture(resources, grade.lutData).createView() },
       ],
     });
     const pass = encoder.beginRenderPass({
@@ -517,6 +597,7 @@ export class WebGpuCompositor {
       if (active.has(id)) continue;
       resources.source.destroy();
       resources.matte?.destroy();
+      resources.lut?.destroy();
       resources.uniform.destroy();
       resources.vertex.destroy();
       this.resources.delete(id);
@@ -533,8 +614,10 @@ export class WebGpuCompositor {
     }
     this.resources.clear();
     this.whiteMatte?.destroy();
+    this.identityLut?.destroy();
     this.depthTexture?.destroy();
     this.whiteMatte = null;
+    this.identityLut = null;
     this.depthTexture = null;
     this.depthWidth = 0;
     this.depthHeight = 0;
