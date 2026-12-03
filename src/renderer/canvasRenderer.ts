@@ -2356,7 +2356,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         const externalVideoShaderEffects = new Set([
           'blur', 'motionblur', 'color', 'hue_sat', 'chromatic', 'wavewarp',
           'glitch', 'filmgrain', 'vignette', 'tint', 'pixelate', 'posterize',
-          'sharpen', 'halation', 'glow', 'dropshadow', 'lensflare',
+          'sharpen', 'halation', 'glow', 'dropshadow', 'lensflare', 'chromakey',
         ]);
         const hasOnlyGpuCompatibleFx = evaluatedEffects.every((effect) =>
           !effect.enabled || externalVideoShaderEffects.has(effect.type)
