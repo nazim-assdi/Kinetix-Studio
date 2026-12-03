@@ -166,7 +166,7 @@ static int SelfTest() {
         KinetixGpuGetD3D11Device(repeatedSurface) != nativeDevice) {
       if (repeatedSurface) KinetixGpuReleaseSharedSurface(repeatedSurface);
       KinetixGpuReleaseSharedSurface(surface);
-      std::cout << "{\\"ok\\":false,\\"stage\\":\\"persistent-d3d11-device-identity\\"}\\n";
+      std::cout << "persistent-d3d11-device-identity failed\n";
       return 6;
     }
     KinetixGpuReleaseSharedSurface(repeatedSurface);
