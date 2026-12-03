@@ -107,12 +107,44 @@ static int Probe() {
   return 0;
 }
 
+static bool HasHardwareD3D11Adapter() {
+  ComPtr<ID3D11Device> device;
+  D3D_FEATURE_LEVEL feature{};
+  const D3D_FEATURE_LEVEL levels[] = {
+    D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_0,
+    D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0
+  };
+  HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, levels, ARRAYSIZE(levels),
+    D3D11_SDK_VERSION, &device, &feature, nullptr);
+  if (FAILED(hr) || !device) return false;
+
+  ComPtr<IDXGIDevice> dxgiDevice;
+  ComPtr<IDXGIAdapter> adapter;
+  ComPtr<IDXGIAdapter1> adapter1;
+  DXGI_ADAPTER_DESC1 desc{};
+  if (FAILED(device.As(&dxgiDevice)) ||
+      FAILED(dxgiDevice->GetAdapter(&adapter)) ||
+      FAILED(adapter.As(&adapter1)) ||
+      FAILED(adapter1->GetDesc1(&desc))) return false;
+  const std::string name = ToUtf8(desc.Description);
+  return (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+    !IsSoftwareAdapter(name, desc.VendorId, false);
+}
+
 static int SelfTest() {
   uint64_t sharedHandle = 0;
   KinetixGpuSurface* surface = KinetixGpuCreateSharedSurface(64, 64, &sharedHandle);
   if (!surface || sharedHandle == 0) {
-    std::cout << "{\"ok\":false,\"stage\":\"shared-texture-create\"}\n";
     if (surface) KinetixGpuReleaseSharedSurface(surface);
+    if (!HasHardwareD3D11Adapter()) {
+      std::cout << "{\"ok\":true,\"sharedTexture\":false,\"skipped\":true,"
+                   "\"reason\":\"The CI runner exposes only a software D3D11 adapter; "
+                   "NT shared-texture validation requires a compatible hardware driver.\"}\n";
+      return 0;
+    }
+    std::cout << "{\"ok\":false,\"stage\":\"shared-texture-create\","
+                 "\"reason\":\"A hardware D3D11 adapter is present but could not create an NT shared texture.\"}\n";
     return 3;
   }
 
