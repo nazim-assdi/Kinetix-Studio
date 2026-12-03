@@ -854,6 +854,7 @@ function buildGpuLayerGrade(
     tintAmount: grade?.enabled ? 0.12 : 0,
     sharpenAmount: Math.max(0, Math.min(2, (grade?.sharpenAmount ?? 0) / 60)),
     timeSeconds: Math.max(0, playheadTime),
+    lutData: colorGrade?.lutData,
   };
 
   for (const effect of effects) {
@@ -2654,7 +2655,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     if (clip.colorGrade?.enabled && !gpuClipPass) {
       applyDaVinciToneOverlay(renderCtx, clip.colorGrade, baseW, baseH);
     }
-    if (clip.colorGrade?.lutData) {
+    if (clip.colorGrade?.lutData && !gpuClipPass) {
       // Apply the imported LUT to the layer's own pixels before alpha masking
       // and compositing, so it remains isolated to the selected clip.
       applyCubeLutToCanvas(renderCtx.canvas, clip.colorGrade.lutData);
