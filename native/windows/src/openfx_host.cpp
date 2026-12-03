@@ -1846,7 +1846,6 @@ void DestroyPersistentInstance(const std::string& sessionKey) {
 bool CreateGpuOutputContext(
     int width,
     int height,
-    uint32_t parentPid,
     OfxGpuRenderContext& context,
     SharedOutputFrame& output,
     bool useOpenGL
@@ -1956,7 +1955,7 @@ bool RenderPersistentInstance(
   const bool useGl = pluginGl && EnsureWglContext() && runtime.glContextAttached;
   SharedOutputFrame output{};
   OfxGpuRenderContext gpu{};
-  if (!CreateGpuOutputContext(width, height, parentPid, gpu, output, useGl)) {
+  if (!CreateGpuOutputContext(width, height, gpu, output, useGl)) {
     CleanupUnpublishedOutput(output);
     error = "Could not create or register the native OpenGL/D3D11 output surface.";
     return false;
@@ -2003,7 +2002,7 @@ bool RenderPersistentInstance(
     CleanupUnpublishedOutput(output);
     output = {};
     gpu = {};
-    if (!CreateGpuOutputContext(width, height, parentPid, gpu, output, false)) {
+    if (!CreateGpuOutputContext(width, height, gpu, output, false)) {
       error = "Could not allocate the CPU fallback output texture.";
       return false;
     }
