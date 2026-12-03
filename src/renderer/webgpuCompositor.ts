@@ -64,6 +64,10 @@ struct Params {
   key: vec4<f32>,
   mask: vec4<f32>,
   effects: vec4<f32>,
+  effects2: vec4<f32>,
+  effects3: vec4<f32>,
+  effects4: vec4<f32>,
+  effects5: vec4<f32>,
 };
 @group(0) @binding(0) var sourceTexture: texture_2d<f32>;
 @group(0) @binding(1) var matteTexture: texture_2d<f32>;
@@ -80,22 +84,67 @@ struct Params {
   return output;
 }
 
+fn hash21(p: vec2<f32>) -> f32 {
+  let h = dot(p, vec2<f32>(127.1, 311.7));
+  return fract(sin(h) * 43758.5453);
+}
+
 @fragment fn fragmentMain(input: VertexOutput) -> @location(0) vec4<f32> {
-  var color = textureSample(sourceTexture, linearSampler, input.uv);
-  // A compact 5-tap separable approximation keeps common clip blur on the GPU.
-  if (params.effects.y > 0.5) {
-    let texel = vec2<f32>(params.effects.y) / vec2<f32>(textureDimensions(sourceTexture));
-    color = color * 0.4
-      + textureSample(sourceTexture, linearSampler, input.uv + vec2<f32>(texel.x, 0.0)) * 0.15
-      + textureSample(sourceTexture, linearSampler, input.uv - vec2<f32>(texel.x, 0.0)) * 0.15
-      + textureSample(sourceTexture, linearSampler, input.uv + vec2<f32>(0.0, texel.y)) * 0.15
-      + textureSample(sourceTexture, linearSampler, input.uv - vec2<f32>(0.0, texel.y)) * 0.15;
+  let dimensions = vec2<f32>(textureDimensions(sourceTexture));
+  let texel = 1.0 / dimensions;
+  var uv = input.uv;
+
+  // Distortion, pixelation and time-varying scanline displacement.
+  if (params.effects2.x > 0.0) {
+    uv.x += sin(uv.y * max(1.0, params.effects2.x) + params.effects2.y * 6.28318) *
+      params.effects.x / max(1.0, dimensions.x);
   }
+  if (params.effects2.w > 0.0) {
+    let slices = max(1.0, params.effects3.x);
+    let row = floor(uv.y * slices);
+    let glitch = hash21(vec2<f32>(row, floor(params.effects5.w * 24.0))) - 0.5;
+    uv.x += glitch * params.effects2.w / max(1.0, dimensions.x);
+  }
+  if (params.effects2.z > 1.0) {
+    uv = (floor(uv * dimensions / params.effects2.z) + vec2<f32>(0.5)) *
+      params.effects2.z / dimensions;
+  }
+
+  var color = textureSample(sourceTexture, linearSampler, uv);
+  // Five-tap Gaussian-like blur and a lightweight unsharp mask.
+  if (params.effects.y > 0.5) {
+    let offset = texel * params.effects.y;
+    color = color * 0.4
+      + textureSample(sourceTexture, linearSampler, uv + vec2<f32>(offset.x, 0.0)) * 0.15
+      + textureSample(sourceTexture, linearSampler, uv - vec2<f32>(offset.x, 0.0)) * 0.15
+      + textureSample(sourceTexture, linearSampler, uv + vec2<f32>(0.0, offset.y)) * 0.15
+      + textureSample(sourceTexture, linearSampler, uv - vec2<f32>(0.0, offset.y)) * 0.15;
+  }
+  if (params.effects5.x > 0.0) {
+    let around = (
+      textureSample(sourceTexture, linearSampler, uv + vec2<f32>(texel.x, 0.0)).rgb +
+      textureSample(sourceTexture, linearSampler, uv - vec2<f32>(texel.x, 0.0)).rgb +
+      textureSample(sourceTexture, linearSampler, uv + vec2<f32>(0.0, texel.y)).rgb +
+      textureSample(sourceTexture, linearSampler, uv - vec2<f32>(0.0, texel.y)).rgb
+    ) * 0.25;
+    color.rgb = color.rgb + (color.rgb - around) * clamp(params.effects5.x, 0.0, 2.0);
+  }
+
+  // Split colour channels by sub-pixel offsets for chromatic aberration.
+  if (params.effects.x > 0.0 && params.effects.w > 0.0) {
+    let shift = texel * params.effects.z;
+    let red = textureSample(sourceTexture, linearSampler, uv + shift).r;
+    let blue = textureSample(sourceTexture, linearSampler, uv - shift).b;
+    color.r = red;
+    color.b = blue;
+  }
+
   color.rgb *= exp2(clamp(params.grade.x, -8.0, 8.0));
   color.rgb = (color.rgb - vec3<f32>(0.5)) * max(0.0, params.grade.y) + vec3<f32>(0.5);
   let luma = dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
   color.rgb = mix(vec3<f32>(luma), color.rgb, max(0.0, params.grade.z));
-  // CSS hue-rotate matrix, evaluated per clip in the GPU fragment shader.
+
+  // Hue rotation matrix.
   let hueCos = cos(params.effects.x);
   let hueSin = sin(params.effects.x);
   let hueMatrix = mat3x3<f32>(
@@ -104,7 +153,38 @@ struct Params {
     vec3<f32>(0.072 - hueCos * 0.072 + hueSin * 0.928, 0.072 - hueCos * 0.072 - hueSin * 0.283, 0.072 + hueCos * 0.928 + hueSin * 0.072)
   );
   color.rgb = transpose(hueMatrix) * color.rgb;
-  let matteSample = textureSample(matteTexture, linearSampler, input.uv).r;
+
+  if (params.effects4.w > 1.0) {
+    let levels = max(2.0, params.effects4.w);
+    color.rgb = floor(color.rgb * (levels - 1.0) + vec3<f32>(0.5)) / (levels - 1.0);
+  }
+  if (params.effects4.y > 0.0) {
+    let warmth = clamp(params.effects4.y, -1.0, 1.0);
+    let tint = color.rgb * vec3<f32>(1.0 + warmth * 0.3, 1.0, 1.0 - warmth * 0.3);
+    color.rgb = mix(color.rgb, tint, clamp(params.effects4.z, 0.0, 1.0));
+  }
+
+  let radial = length((uv - vec2<f32>(0.5)) * vec2<f32>(1.0, dimensions.y / max(1.0, dimensions.x)));
+  if (params.effects3.y > 0.0) {
+    let vignette = smoothstep(0.25, 0.75 + max(0.0, params.effects4.x), radial);
+    color.rgb *= 1.0 - vignette * clamp(params.effects3.y, 0.0, 1.0);
+  }
+
+  // Film grain uses an animated screen-space hash, never a CPU pixel readback.
+  if (params.effects3.z > 0.0) {
+    let grainUv = floor(uv * dimensions / max(1.0, params.effects3.w));
+    let grain = (hash21(grainUv + vec2<f32>(params.effects5.w * 17.0)) - 0.5) *
+      clamp(params.effects3.z, 0.0, 1.0);
+    color.rgb += vec3<f32>(grain);
+  }
+
+  // A low-cost highlight halation approximation.
+  if (params.effects5.y > 0.0) {
+    let highlight = max(0.0, max(max(color.r, color.g), color.b) - 0.72);
+    color.rgb += vec3<f32>(highlight * params.effects5.y, highlight * params.effects5.y * 0.2, 0.0);
+  }
+
+  let matteSample = textureSample(matteTexture, linearSampler, uv).r;
   let matteAlpha = select(matteSample, 1.0 - matteSample, params.mask.w > 0.5);
   let keyDistance = distance(color.rgb, params.key.rgb);
   let keyAlpha = select(
@@ -255,7 +335,7 @@ export class WebGpuCompositor {
         matte: null,
         matteWidth: 0,
         matteHeight: 0,
-        uniform: this.device!.createBuffer({ size: 64, usage: 0x40 | 0x08 }),
+        uniform: this.device!.createBuffer({ size: 128, usage: 0x40 | 0x08 }),
         vertex: this.device!.createBuffer({ size: QUAD.byteLength, usage: 0x20 | 0x08 }),
         vertexBytes: QUAD.byteLength,
         vertexCount: 6,
@@ -336,7 +416,25 @@ export class WebGpuCompositor {
       grade.invertMatte ? 1 : 0,
       grade.hueRotation ?? 0,
       Math.max(0, Math.min(48, grade.blurRadius ?? 0)),
+      grade.chromaticShift ?? 0,
+      grade.waveHeight ?? 0,
+      grade.waveWidth ?? 0,
+      grade.waveSpeed ?? 0,
+      grade.pixelSize ?? 0,
+      grade.glitchAmount ?? 0,
       0,
+      Math.max(1, grade.glitchSlices ?? 8),
+      grade.grainAmount ?? 0,
+      grade.vignetteAmount ?? 0,
+      grade.grainSize ?? 1,
+      grade.vignetteSoftness ?? 0.3,
+      grade.tintWarmth ?? 0,
+      grade.tintAmount ?? 0,
+      grade.posterizeLevels ?? 0,
+      grade.sharpenAmount ?? 0,
+      grade.halationIntensity ?? 0,
+      grade.halationSpread ?? 0,
+      grade.timeSeconds ?? 0,
       0,
     ]));
 
