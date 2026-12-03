@@ -2,10 +2,10 @@
 
 ## Searchable professional effect catalogue
 
-Kinetix ships **156 searchable effects**:
+Kinetix ships **253 searchable effects**:
 
 - **57 native processors** across Blur & Sharpen, Color Correction, Channel, Distort, Generate, Keying, Matte, Perspective, Noise & Grain and Stylize.
-- **99 bundled Kinetix plug-in processors** across fifteen first-party suites.
+- **196 bundled Kinetix plug-in processors** across 28 first-party suites.
 
 The catalogue browser searches names, ids, categories and descriptions. Native and bundled plug-in effects use the same clip-local parameter keyframe curves. Numeric parameters can be animated, eased, copied and pasted with the timeline's normal keyframe workflow. Every effect remains reorderable, bypassable, resettable, removable and compatible with saved effect-stack templates.
 
@@ -47,7 +47,7 @@ The second expansion adds 39 more processors across the remaining major visual-e
 
 The effect browser now exposes dedicated **3D Channel, Text, Time and Transition** categories, alongside the existing Immersive Video, Simulation, Utility, colour, blur, distortion and keying categories. The suite count displayed by Effect Controls is derived from the actual registered catalogue.
 
-All 99 bundled processors are Kinetix-authored implementations with their own numeric controls; they are not copies of proprietary plug-ins. Some advanced looks are deliberately marked by their implementation: for example, the depth tools derive approximate depth from image channels/luminance unless real depth media is supplied, and the 360 tools expect equirectangular source footage. Some processors are procedural or CPU canvas implementations; render quality and performance depend on resolution, stacked effects, frame rate and available hardware.
+All 99 bundled processors are Kinetix-authored implementations with their own numeric controls; they are not copies of proprietary plug-ins. Some advanced looks are deliberately marked by their implementation: the depth tools derive an image-space depth proxy from luminance or a selected RGBA channel, and require supplied depth passes for reliable scene separation; the 360 tools expect equirectangular source footage. Depth of Field uses a per-pixel blur blend and a soft highlight-bloom approximation rather than a physical camera aperture model. Some processors are procedural or CPU canvas implementations; render quality and performance depend on resolution, stacked effects, frame rate and available hardware.
 
 ## Plug-in SDK
 
