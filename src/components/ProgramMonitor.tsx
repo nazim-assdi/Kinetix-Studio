@@ -248,7 +248,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
 
   return (
     <div
-      data-renderer={gpuReady ? 'webgpu-presentation' : 'canvas2d-fallback'}
+      data-renderer={gpuReady ? 'webgpu-compositor' : 'canvas2d-fallback'}
       style={{
         position: 'relative',
         width: `${Math.min(100, zoomLevel)}%`,
