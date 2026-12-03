@@ -408,7 +408,7 @@ const VOLUME_FRAGMENT_SHADER = [
   '    vec3 localPoint = vLocalPosition + rayDirection * distanceAlongRay;',
   '    vec3 uv = localPoint / (uHalfSize * 2.0) + 0.5;',
   '    vec4 sampleValue = texture(uFluid, clamp(uv, 0.001, 0.999));',
-  '    float density = max(0.0, sampleValue.r * 1.4) * uDensity;'
+  '    float density = max(0.0, sampleValue.r * 1.4) * uDensity;',
   '    float heat = clamp(sampleValue.g, 0.0, 1.0);',
   '    float fuel = clamp(sampleValue.b, 0.0, 1.0);',
   '    vec3 sampleColor;',
