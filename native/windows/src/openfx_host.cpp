@@ -47,6 +47,8 @@ struct OfxParamStruct {
   std::string name;
   std::string type;
   std::unique_ptr<OfxPropertySetStruct> properties;
+  std::vector<PropertyValue> values;
+  std::map<double, std::vector<PropertyValue>> keys;
 };
 
 struct OfxParamSetStruct {
@@ -337,23 +339,265 @@ OfxStatus ParamPropertySet(OfxParamHandle handle, OfxPropertySetHandle* properti
   return kOfxStatOK;
 }
 
-OfxStatus ParamGetValue(OfxParamHandle, ...) { return kOfxStatErrUnsupported; }
-OfxStatus ParamGetValueAtTime(OfxParamHandle, OfxTime, ...) { return kOfxStatErrUnsupported; }
-OfxStatus ParamGetDerivative(OfxParamHandle, OfxTime, ...) { return kOfxStatErrUnsupported; }
-OfxStatus ParamGetIntegral(OfxParamHandle, OfxTime, OfxTime, ...) { return kOfxStatErrUnsupported; }
-OfxStatus ParamSetValue(OfxParamHandle, ...) { return kOfxStatErrUnsupported; }
-OfxStatus ParamSetValueAtTime(OfxParamHandle, OfxTime, ...) { return kOfxStatErrUnsupported; }
-OfxStatus ParamGetNumKeys(OfxParamHandle, unsigned int* count) {
-  if (!count) return kOfxStatErrValue;
-  *count = 0;
+size_t ParamValueCount(const std::string& type) {
+  if (type == kOfxParamTypeRGB || type == kOfxParamTypeDouble3D || type == kOfxParamTypeInteger3D) return 3;
+  if (type == kOfxParamTypeRGBA) return 4;
+  if (type == kOfxParamTypeDouble2D || type == kOfxParamTypeInteger2D) return 2;
+  return 1;
+}
+
+bool ParamIsString(const std::string& type) {
+  return type == kOfxParamTypeString || type == kOfxParamTypeStrChoice;
+}
+bool ParamIsInteger(const std::string& type) {
+  return type == kOfxParamTypeInteger || type == kOfxParamTypeInteger2D ||
+    type == kOfxParamTypeInteger3D || type == kOfxParamTypeBoolean ||
+    type == kOfxParamTypeChoice;
+}
+bool ParamIsNumeric(const std::string& type) {
+  return !ParamIsString(type) && type != kOfxParamTypeCustom &&
+    type != kOfxParamTypeBytes && type != kOfxParamTypeGroup &&
+    type != kOfxParamTypePage && type != kOfxParamTypePushButton;
+}
+
+void EnsureParamValues(OfxParamStruct* parameter) {
+  if (!parameter || !parameter->values.empty()) return;
+  const size_t count = ParamValueCount(parameter->type);
+  parameter->values.reserve(count);
+  for (size_t i = 0; i < count; ++i) {
+    if (ParamIsString(parameter->type)) parameter->values.emplace_back(std::string{});
+    else if (ParamIsInteger(parameter->type)) parameter->values.emplace_back(0);
+    else parameter->values.emplace_back(0.0);
+  }
+}
+
+OfxStatus ReadParamArguments(OfxParamStruct* parameter, va_list arguments, std::vector<PropertyValue>& values) {
+  if (!parameter) return kOfxStatErrBadHandle;
+  if (!ParamIsNumeric(parameter->type) && !ParamIsString(parameter->type)) return kOfxStatErrUnsupported;
+  const size_t count = ParamValueCount(parameter->type);
+  values.clear();
+  values.reserve(count);
+  for (size_t index = 0; index < count; ++index) {
+    if (ParamIsString(parameter->type)) {
+      const char* value = va_arg(arguments, const char*);
+      if (!value) return kOfxStatErrValue;
+      values.emplace_back(std::string(value));
+    } else if (ParamIsInteger(parameter->type)) {
+      values.emplace_back(va_arg(arguments, int));
+    } else {
+      values.emplace_back(va_arg(arguments, double));
+    }
+  }
   return kOfxStatOK;
 }
-OfxStatus ParamGetKeyTime(OfxParamHandle, unsigned int, OfxTime*) { return kOfxStatErrBadIndex; }
-OfxStatus ParamGetKeyIndex(OfxParamHandle, OfxTime, int, int*) { return kOfxStatErrBadIndex; }
-OfxStatus ParamDeleteKey(OfxParamHandle, OfxTime) { return kOfxStatErrUnsupported; }
-OfxStatus ParamDeleteAllKeys(OfxParamHandle) { return kOfxStatErrUnsupported; }
-OfxStatus ParamCopy(OfxParamHandle, OfxParamHandle, OfxTime, const OfxRangeD*) { return kOfxStatErrUnsupported; }
-OfxStatus ParamEditBegin(OfxParamSetHandle, const char*) { return kOfxStatOK; }
+
+OfxStatus WriteParamArguments(OfxParamStruct* parameter, const std::vector<PropertyValue>& values, va_list arguments) {
+  if (!parameter) return kOfxStatErrBadHandle;
+  if (values.size() < ParamValueCount(parameter->type)) return kOfxStatErrValue;
+  for (size_t index = 0; index < ParamValueCount(parameter->type); ++index) {
+    if (ParamIsString(parameter->type)) {
+      auto* output = va_arg(arguments, char**);
+      const auto* value = std::get_if<std::string>(&values[index]);
+      if (!output || !value) return kOfxStatErrValue;
+      *output = value->empty() ? const_cast<char*>("") : const_cast<char*>(value->c_str());
+    } else if (ParamIsInteger(parameter->type)) {
+      auto* output = va_arg(arguments, int*);
+      const auto* value = std::get_if<int>(&values[index]);
+      if (!output || !value) return kOfxStatErrValue;
+      *output = *value;
+    } else {
+      auto* output = va_arg(arguments, double*);
+      const auto* value = std::get_if<double>(&values[index]);
+      if (!output || !value) return kOfxStatErrValue;
+      *output = *value;
+    }
+  }
+  return kOfxStatOK;
+}
+
+std::vector<PropertyValue> EvaluateParamAtTime(OfxParamStruct* parameter, OfxTime time) {
+  EnsureParamValues(parameter);
+  if (!parameter || parameter->keys.empty()) return parameter ? parameter->values : std::vector<PropertyValue>{};
+  auto upper = parameter->keys.upper_bound(time);
+  if (upper == parameter->keys.begin()) return upper->second;
+  auto lower = std::prev(upper);
+  if (upper == parameter->keys.end() || ParamIsInteger(parameter->type) || ParamIsString(parameter->type)) {
+    return lower->second;
+  }
+  if (!ParamIsNumeric(parameter->type)) return parameter->values;
+  const double span = upper->first - lower->first;
+  const double amount = span > 0.0 ? std::clamp((time - lower->first) / span, 0.0, 1.0) : 0.0;
+  auto interpolated = lower->second;
+  for (size_t index = 0; index < interpolated.size() && index < upper->second.size(); ++index) {
+    auto* left = std::get_if<double>(&interpolated[index]);
+    const auto* right = std::get_if<double>(&upper->second[index]);
+    if (left && right) *left += (*right - *left) * amount;
+  }
+  return interpolated;
+}
+
+OfxStatus ParamGetValue(OfxParamHandle handle, ...) {
+  auto* parameter = Param(handle);
+  if (!parameter) return kOfxStatErrBadHandle;
+  EnsureParamValues(parameter);
+  va_list args;
+  va_start(args, handle);
+  const auto status = WriteParamArguments(parameter, parameter->values, args);
+  va_end(args);
+  return status;
+}
+OfxStatus ParamGetValueAtTime(OfxParamHandle handle, OfxTime time, ...) {
+  auto* parameter = Param(handle);
+  if (!parameter) return kOfxStatErrBadHandle;
+  const auto values = EvaluateParamAtTime(parameter, time);
+  va_list args;
+  va_start(args, time);
+  const auto status = WriteParamArguments(parameter, values, args);
+  va_end(args);
+  return status;
+}
+OfxStatus ParamGetDerivative(OfxParamHandle handle, OfxTime time, ...) {
+  auto* parameter = Param(handle);
+  if (!parameter) return kOfxStatErrBadHandle;
+  if (!ParamIsNumeric(parameter->type) || ParamIsInteger(parameter->type)) return kOfxStatErrUnsupported;
+  const auto before = EvaluateParamAtTime(parameter, time - 0.5);
+  const auto after = EvaluateParamAtTime(parameter, time + 0.5);
+  std::vector<PropertyValue> derivative(before.size(), 0.0);
+  for (size_t i = 0; i < before.size() && i < after.size(); ++i) {
+    const auto* left = std::get_if<double>(&before[i]);
+    const auto* right = std::get_if<double>(&after[i]);
+    if (left && right) derivative[i] = (*right - *left);
+  }
+  va_list args;
+  va_start(args, time);
+  const auto status = WriteParamArguments(parameter, derivative, args);
+  va_end(args);
+  return status;
+}
+OfxStatus ParamGetIntegral(OfxParamHandle handle, OfxTime time1, OfxTime time2, ...) {
+  auto* parameter = Param(handle);
+  if (!parameter) return kOfxStatErrBadHandle;
+  if (!ParamIsNumeric(parameter->type) || ParamIsInteger(parameter->type)) return kOfxStatErrUnsupported;
+  std::vector<PropertyValue> integral(ParamValueCount(parameter->type), 0.0);
+  if (time1 != time2) {
+    std::vector<OfxTime> times{time1, time2};
+    for (const auto& [keyTime, unused] : parameter->keys) {
+      (void)unused;
+      if ((keyTime > std::min(time1, time2)) && (keyTime < std::max(time1, time2))) times.push_back(keyTime);
+    }
+    std::sort(times.begin(), times.end());
+    if (time2 < time1) std::reverse(times.begin(), times.end());
+    for (size_t segment = 1; segment < times.size(); ++segment) {
+      const double width = std::abs(times[segment] - times[segment - 1]);
+      const auto left = EvaluateParamAtTime(parameter, times[segment - 1]);
+      const auto right = EvaluateParamAtTime(parameter, times[segment]);
+      for (size_t index = 0; index < integral.size(); ++index) {
+        const auto* a = std::get_if<double>(&left[index]);
+        const auto* b = std::get_if<double>(&right[index]);
+        if (a && b) {
+          auto* out = std::get_if<double>(&integral[index]);
+          *out += (*a + *b) * 0.5 * width;
+        }
+      }
+    }
+    if (time2 < time1) {
+      for (auto& item : integral) if (auto* value = std::get_if<double>(&item)) *value = -*value;
+    }
+  }
+  va_list args;
+  va_start(args, time2);
+  const auto status = WriteParamArguments(parameter, integral, args);
+  va_end(args);
+  return status;
+}
+OfxStatus ParamSetValue(OfxParamHandle handle, ...) {
+  auto* parameter = Param(handle);
+  if (!parameter) return kOfxStatErrBadHandle;
+  va_list args;
+  va_start(args, handle);
+  std::vector<PropertyValue> values;
+  const auto status = ReadParamArguments(parameter, args, values);
+  va_end(args);
+  if (status == kOfxStatOK) parameter->values = std::move(values);
+  return status;
+}
+OfxStatus ParamSetValueAtTime(OfxParamHandle handle, OfxTime time, ...) {
+  auto* parameter = Param(handle);
+  if (!parameter) return kOfxStatErrBadHandle;
+  if (!std::isfinite(time)) return kOfxStatErrValue;
+  va_list args;
+  va_start(args, time);
+  std::vector<PropertyValue> values;
+  const auto status = ReadParamArguments(parameter, args, values);
+  va_end(args);
+  if (status == kOfxStatOK) parameter->keys[time] = std::move(values);
+  return status;
+}
+OfxStatus ParamGetNumKeys(OfxParamHandle handle, unsigned int* count) {
+  auto* parameter = Param(handle);
+  if (!parameter || !count) return kOfxStatErrBadHandle;
+  *count = static_cast<unsigned int>(parameter->keys.size());
+  return kOfxStatOK;
+}
+OfxStatus ParamGetKeyTime(OfxParamHandle handle, unsigned int index, OfxTime* time) {
+  auto* parameter = Param(handle);
+  if (!parameter || !time) return kOfxStatErrBadHandle;
+  if (index >= parameter->keys.size()) return kOfxStatErrBadIndex;
+  auto it = parameter->keys.begin();
+  std::advance(it, index);
+  *time = it->first;
+  return kOfxStatOK;
+}
+OfxStatus ParamGetKeyIndex(OfxParamHandle handle, OfxTime time, int direction, int* index) {
+  auto* parameter = Param(handle);
+  if (!parameter || !index) return kOfxStatErrBadHandle;
+  *index = -1;
+  int current = 0;
+  if (direction == 0) {
+    for (const auto& [keyTime, unused] : parameter->keys) {
+      (void)unused;
+      if (std::abs(keyTime - time) < 1e-5) { *index = current; return kOfxStatOK; }
+      ++current;
+    }
+  } else if (direction > 0) {
+    for (const auto& [keyTime, unused] : parameter->keys) {
+      (void)unused;
+      if (keyTime > time) { *index = current; return kOfxStatOK; }
+      ++current;
+    }
+  } else {
+    for (const auto& [keyTime, unused] : parameter->keys) {
+      (void)unused;
+      if (keyTime >= time) break;
+      *index = current++;
+    }
+    if (*index >= 0) return kOfxStatOK;
+  }
+  return kOfxStatFailed;
+}
+OfxStatus ParamDeleteKey(OfxParamHandle handle, OfxTime time) {
+  auto* parameter = Param(handle);
+  if (!parameter) return kOfxStatErrBadHandle;
+  return parameter->keys.erase(time) ? kOfxStatOK : kOfxStatErrBadIndex;
+}
+OfxStatus ParamDeleteAllKeys(OfxParamHandle handle) {
+  auto* parameter = Param(handle);
+  if (!parameter) return kOfxStatErrBadHandle;
+  parameter->keys.clear();
+  return kOfxStatOK;
+}
+OfxStatus ParamCopy(OfxParamHandle toHandle, OfxParamHandle fromHandle, OfxTime offset, const OfxRangeD* range) {
+  auto* to = Param(toHandle);
+  auto* from = Param(fromHandle);
+  if (!to || !from || to->type != from->type) return kOfxStatErrBadHandle;
+  to->values = from->values;
+  to->keys.clear();
+  for (const auto& [keyTime, values] : from->keys) {
+    if (range && (keyTime < range->min || keyTime > range->max)) continue;
+    to->keys[keyTime + offset] = values;
+  }
+  return kOfxStatOK;
+}
 OfxStatus ParamEditEnd(OfxParamSetHandle) { return kOfxStatOK; }
 
 OfxParameterSuiteV1 gParameterSuite = {
