@@ -1930,7 +1930,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           Numeric scalar parameters are passed from this effect instance. Vendor-specific custom UI and animated parameter curves are not exposed yet.
                         </div>
                       </div>
-                    ) : Object.entries(fx.params).map(([key]) => {
+                    ) : (
+                      Object.entries(fx.params).map(([key]) => {
                       const range = getParamRange(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
                       const keyframes = fx.keyframes?.[key] ?? [];
@@ -1967,7 +1968,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                             className="w-full studio-slider" />
                         </div>
                       );
-                    })}
+                    })
                     )}
                   </div>
                 ))}
