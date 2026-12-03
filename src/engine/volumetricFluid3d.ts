@@ -377,7 +377,7 @@ export class PhysicsParticleEmitter {
   readonly velocityZ = new Float32Array(this.capacity);
   readonly age = new Float32Array(this.capacity);
   readonly lifetime = new Float32Array(this.capacity);
-  private mode: VolumeEmitterMode;
+  private mode: VolumeEmitterMode = 'fire';
   private activeCount = 220;
   private spawnCursor = 0;
   private spawnAccumulator = 0;
@@ -526,7 +526,7 @@ const PARTICLE_VERTEX_SHADER = [
   'void main() {',
   '  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);',
   '  gl_Position = projectionMatrix * mvPosition;',
-  '  gl_PointSize = aLifeRatio < 0.0 ? 0.0 : clamp(aPointSize * uPointScale * (180.0 / max(1.0, -mvPosition.z)), 1.0, 28.0);',
+  '  gl_PointSize = aLifeRatio < 0.0 ? 0.0 : clamp(aPointSize * uPointScale * (600.0 / max(1.0, -mvPosition.z)), 1.0, 28.0);',
   '  vLife = aLifeRatio;',
   '  vSeed = aSeed;',
   '  vDepth = clamp((-mvPosition.z) / 18.0, 0.0, 1.0);',
@@ -724,8 +724,11 @@ export function createVolumetricFluidRig(
     particleMaterial.uniforms.uMode.value = settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2;
     particleMaterial.uniforms.uDensity.value = THREE.MathUtils.clamp(settings.density, 0.05, 1.8);
     particleMaterial.uniforms.uPointScale.value = THREE.MathUtils.clamp(settings.size, 0.3, 3.5);
-    particleMaterial.blending = settings.mode === 'smoke' ? THREE.NormalBlending : THREE.AdditiveBlending;
-    particleMaterial.needsUpdate = true;
+    const particleBlending = settings.mode === 'smoke' ? THREE.NormalBlending : THREE.AdditiveBlending;
+    if (particleMaterial.blending !== particleBlending) {
+      particleMaterial.blending = particleBlending;
+      particleMaterial.needsUpdate = true;
+    }
     volume.scale.setScalar(THREE.MathUtils.clamp(settings.size / 1.25, 0.25, 2.8));
   };
 
