@@ -40,6 +40,8 @@ export interface GpuLayerGrade {
 export interface GpuFrameLayer {
   id: string;
   source: CanvasImageSource;
+  /** A decoded WebCodecs VideoFrame imported as a WebGPU external texture without an intermediate 2D texture upload. */
+  sourceType?: 'external-video-frame';
   /** Opacity multiplier applied by the GPU pass, in the 0..1 range. */
   opacity?: number;
   blendMode?: 'normal' | 'multiply' | 'screen' | 'overlay' | 'add';
