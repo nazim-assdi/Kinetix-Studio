@@ -2035,7 +2035,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     let baseFilter = buildFilterString(
       cpuFilterEffects,
       gpuClipPass ? 1 : shading.brightnessFactor,
-      clip.colorGrade
+      gpuClipPass ? undefined : clip.colorGrade
     );
     // Depth-of-field is evaluated from camera-space depth, not screen-space distance.
     if (projection && activeCamera?.cameraProps?.depthOfField) {
@@ -2599,7 +2599,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderCtx.shadowColor = 'transparent';
     renderCtx.filter = 'none';
 
-    if (clip.colorGrade?.enabled) {
+    if (clip.colorGrade?.enabled && !gpuClipPass) {
       applyDaVinciToneOverlay(renderCtx, clip.colorGrade, baseW, baseH);
     }
     if (clip.colorGrade?.lutData) {
@@ -2636,24 +2636,16 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     renderCtx.restore();
 
+    const gpuPostFxTypes = ['vignette', 'tint', 'chromatic', 'glitch', 'wavewarp', 'filmgrain', 'halation', 'pixelate', 'posterize', 'sharpen'];
+    const cpuPostEffects = gpuClipPass
+      ? evaluatedEffects.filter((effect) => !effect.enabled || !gpuPostFxTypes.includes(effect.type))
+      : evaluatedEffects;
     if (
-      evaluatedEffects.some(
-        (f) =>
-          f.enabled &&
-          [
-            'vignette',
-            'tint',
-            'chromatic',
-            'glitch',
-            'wavewarp',
-            'lensflare',
-            'filmgrain',
-            'halation',
-            'pixelate',
-          ].includes(f.type)
+      cpuPostEffects.some((f) =>
+        f.enabled && ['vignette', 'tint', 'chromatic', 'glitch', 'wavewarp', 'lensflare', 'filmgrain', 'halation', 'pixelate'].includes(f.type)
       )
     ) {
-      applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache);
+      applyPostOverlays(renderCtx, width, height, cpuPostEffects, playheadTime, mediaCache);
     }
 
     let gpuSourceCanvas = layerTexture;
