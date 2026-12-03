@@ -1479,7 +1479,618 @@ std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
   FreeLibrary(module);
   return results;
 }
+
+
+std::string ReadJsonStringField(const std::string& json, const std::string& key) {
+  const std::regex expression("\"" + key + R"("\s*:\s*"((?:\\.|[^"\\])*)")");
+  std::smatch match;
+  if (!std::regex_search(json, match, expression)) return {};
+  std::string value = match[1].str();
+  std::string output;
+  for (size_t i = 0; i < value.size(); ++i) {
+    if (value[i] == '\\' && i + 1 < value.size()) {
+      const char next = value[++i];
+      switch (next) {
+        case 'n': output.push_back('\n'); break;
+        case 'r': output.push_back('\r'); break;
+        case 't': output.push_back('\t'); break;
+        default: output.push_back(next); break;
+      }
+    } else output.push_back(value[i]);
+  }
+  return output;
+}
+
+double ReadJsonNumberField(const std::string& json, const std::string& key, double fallback = 0.0) {
+  const std::regex expression("\"" + key + R"("\s*:\s*(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
+  std::smatch match;
+  if (!std::regex_search(json, match, expression)) return fallback;
+  try { return std::stod(match[1].str()); } catch (...) { return fallback; }
+}
+
+std::map<std::string, double> ReadJsonScalarParameters(const std::string& json) {
+  std::map<std::string, double> values;
+  const auto position = json.find("\"parameters\"");
+  if (position == std::string::npos) return values;
+  const auto open = json.find('{', position);
+  if (open == std::string::npos) return values;
+  int depth = 0;
+  bool quoted = false;
+  bool escaped = false;
+  size_t close = std::string::npos;
+  for (size_t i = open; i < json.size(); ++i) {
+    const char ch = json[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (ch == '\\') escaped = true;
+      else if (ch == '"') quoted = false;
+      continue;
+    }
+    if (ch == '"') quoted = true;
+    else if (ch == '{') ++depth;
+    else if (ch == '}' && --depth == 0) { close = i; break; }
+  }
+  if (close == std::string::npos) return values;
+  const std::string object = json.substr(open + 1, close - open - 1);
+  const std::regex field(R"("((?:\\.|[^"\\])*)"\s*:\s*(true|false|-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
+  for (std::sregex_iterator it(object.begin(), object.end(), field), end; it != end; ++it) {
+    const std::string raw = (*it)[2].str();
+    if (raw == "true") values[(*it)[1].str()] = 1.0;
+    else if (raw == "false") values[(*it)[1].str()] = 0.0;
+    else {
+      try {
+        const double number = std::stod(raw);
+        if (std::isfinite(number)) values[(*it)[1].str()] = number;
+      } catch (...) {}
+    }
+  }
+  return values;
+}
+
+bool IsSafeRuntimeKey(const std::string& value) {
+  return !value.empty() && value.size() <= 192 &&
+    std::regex_match(value, std::regex("[A-Za-z0-9_.:-]+"));
+}
+
+std::wstring Utf8ToWide(const std::string& value) {
+  if (value.empty()) return {};
+  const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.c_str(),
+    static_cast<int>(value.size()), nullptr, 0);
+  if (count <= 0) return {};
+  std::wstring result(static_cast<size_t>(count), L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.c_str(),
+    static_cast<int>(value.size()), result.data(), count);
+  return result;
+}
+
+PersistentPluginBundle* EnsurePersistentBundle(
+    const std::string& pluginPath,
+    const std::string& identifier,
+    std::string& error
+) {
+  const std::string bundleKey = pluginPath + "\n" + identifier;
+  const auto found = gPersistentBundles.find(bundleKey);
+  if (found != gPersistentBundles.end()) return found->second.get();
+
+  const std::wstring widePath = Utf8ToWide(pluginPath);
+  if (widePath.empty()) { error = "OpenFX plug-in path is not valid UTF-8."; return nullptr; }
+  HMODULE module = LoadLibraryW(widePath.c_str());
+  if (!module) { error = "LoadLibrary failed for the selected OpenFX plug-in binary."; return nullptr; }
+
+  using GetNumberOfPlugins = int(__cdecl*)();
+  using GetPlugin = OfxPlugin* (__cdecl*)(int);
+  const auto getCount = reinterpret_cast<GetNumberOfPlugins>(GetProcAddress(module, "OfxGetNumberOfPlugins"));
+  const auto getPlugin = reinterpret_cast<GetPlugin>(GetProcAddress(module, "OfxGetPlugin"));
+  if (!getCount || !getPlugin) {
+    FreeLibrary(module);
+    error = "The selected binary does not expose the OpenFX entry points.";
+    return nullptr;
+  }
+
+  OfxPlugin* plugin = nullptr;
+  const int count = std::clamp(getCount(), 0, 256);
+  for (int index = 0; index < count; ++index) {
+    OfxPlugin* candidate = getPlugin(index);
+    if (candidate && candidate->pluginIdentifier &&
+        identifier == candidate->pluginIdentifier &&
+        candidate->setHost && candidate->mainEntry &&
+        candidate->pluginApi &&
+        std::strcmp(candidate->pluginApi, kOfxImageEffectPluginApi) == 0 &&
+        candidate->apiVersion == kOfxImageEffectPluginApiVersion) {
+      plugin = candidate;
+      break;
+    }
+  }
+  if (!plugin) {
+    FreeLibrary(module);
+    error = "The requested OpenFX identifier was not found in the selected binary.";
+    return nullptr;
+  }
+
+  if (!gHostProperties) {
+    gHostProperties = std::make_unique<OfxPropertySetStruct>();
+    SetString(PropertyHandle(gHostProperties.get()), kOfxPropType, 0, kOfxTypeImageEffectHost);
+    SetString(PropertyHandle(gHostProperties.get()), kOfxPropName, 0, "Kinetix Editor");
+    SetString(PropertyHandle(gHostProperties.get()), kOfxPropLabel, 0, "Kinetix Editor");
+  }
+  SetString(PropertyHandle(gHostProperties.get()), kOfxImageEffectPropOpenGLRenderSupported,
+    0, EnsureWglContext() ? "true" : "false");
+  gHost.host = PropertyHandle(gHostProperties.get());
+  gHost.fetchSuite = FetchSuite;
+  plugin->setHost(&gHost);
+
+  if (!CallAction(plugin, kOfxActionLoad, nullptr)) {
+    FreeLibrary(module);
+    error = "The OpenFX load action failed.";
+    return nullptr;
+  }
+
+  auto descriptor = std::make_unique<OfxImageEffectStruct>();
+  descriptor->properties = std::make_unique<OfxPropertySetStruct>();
+  SetString(PropertyHandle(descriptor->properties.get()), kOfxPropType, 0, kOfxTypeImageEffect);
+  SetString(PropertyHandle(descriptor->properties.get()), kOfxPropName, 0, identifier.c_str());
+  SetString(PropertyHandle(descriptor->properties.get()), kOfxPropLabel, 0, identifier.c_str());
+  descriptor->parameters = std::make_unique<OfxParamSetStruct>();
+  descriptor->parameters->properties = std::make_unique<OfxPropertySetStruct>();
+  SetString(PropertyHandle(descriptor->parameters->properties.get()), kOfxPropType, 0, kOfxTypeParameter);
+
+  if (!CallAction(plugin, kOfxActionDescribe, EffectHandle(descriptor.get()))) {
+    CallAction(plugin, kOfxActionUnload, nullptr);
+    FreeLibrary(module);
+    error = "The OpenFX describe action failed.";
+    return nullptr;
+  }
+
+  PluginResult describeResult;
+  DescribeContext(plugin, *descriptor, kOfxImageEffectContextFilter, describeResult);
+  if (describeResult.contextsDescribed == 0) {
+    CallAction(plugin, kOfxActionUnload, nullptr);
+    FreeLibrary(module);
+    error = "The OpenFX plug-in does not expose the Filter context required by timeline clips.";
+    return nullptr;
+  }
+
+  auto bundle = std::make_unique<PersistentPluginBundle>();
+  bundle->path = pluginPath;
+  bundle->identifier = identifier;
+  bundle->module = module;
+  bundle->plugin = plugin;
+  bundle->descriptor = std::move(descriptor);
+  bundle->glSupport = ReadString(PropertyHandle(bundle->descriptor->properties.get()),
+    kOfxImageEffectPropOpenGLRenderSupported);
+  bundle->loaded = true;
+  auto* result = bundle.get();
+  gPersistentBundles.emplace(bundleKey, std::move(bundle));
+  return result;
+}
+
+void SetPersistentInstanceParameters(
+    OfxImageEffectStruct* instance,
+    const std::map<std::string, double>& values
+) {
+  if (!instance || !instance->parameters) return;
+  for (const auto& [name, value] : values) {
+    for (const auto& parameter : instance->parameters->parameters) {
+      if (!parameter || parameter->name != name) continue;
+      EnsureParamValues(parameter.get());
+      if (parameter->values.empty()) break;
+      for (auto& component : parameter->values) {
+        if (auto* number = std::get_if<double>(&component)) *number = value;
+        else if (auto* integer = std::get_if<int>(&component)) *integer = static_cast<int>(std::lround(value));
+        else break;
+      }
+      break;
+    }
+  }
+}
+
+PersistentPluginInstance* EnsurePersistentInstance(
+    const std::string& sessionKey,
+    const std::string& pluginPath,
+    const std::string& identifier,
+    std::string& error
+) {
+  const auto existing = gPersistentInstances.find(sessionKey);
+  if (existing != gPersistentInstances.end()) {
+    if (existing->second->bundle &&
+        existing->second->bundle->path == pluginPath &&
+        existing->second->bundle->identifier == identifier &&
+        existing->second->instance) return existing->second.get();
+    // A timeline effect changing its plug-in identity explicitly destroys the old instance.
+    auto& old = *existing->second;
+    if (old.sequenceStarted) {
+      OfxPropertySetStruct args;
+      SetDouble(PropertyHandle(&args), kOfxPropTime, 0, 0.0);
+      CallAction(old.bundle->plugin, kOfxImageEffectActionEndSequenceRender,
+        EffectHandle(old.instance.get()), PropertyHandle(&args));
+    }
+    if (old.glContextAttached && EnsureWglContext()) {
+      CallAction(old.bundle->plugin, kOfxActionOpenGLContextDetached, EffectHandle(old.instance.get()));
+    }
+    CallAction(old.bundle->plugin, kOfxActionDestroyInstance, EffectHandle(old.instance.get()));
+    gPersistentInstances.erase(existing);
+  }
+
+  const std::string bundleKey = pluginPath + "\n" + identifier;
+  PersistentPluginBundle* bundle = EnsurePersistentBundle(pluginPath, identifier, error);
+  if (!bundle) return nullptr;
+  auto runtime = std::make_unique<PersistentPluginInstance>();
+  runtime->key = sessionKey;
+  runtime->bundleKey = bundleKey;
+  runtime->bundle = bundle;
+  runtime->instance = CreateEffectInstance(*bundle->descriptor);
+  if (!CallAction(bundle->plugin, kOfxActionCreateInstance, EffectHandle(runtime->instance.get()))) {
+    error = "The OpenFX create-instance action failed.";
+    return nullptr;
+  }
+
+  if ((bundle->glSupport == "true" || bundle->glSupport == "needed") && EnsureWglContext()) {
+    runtime->glContextAttached = CallAction(
+      bundle->plugin, kOfxActionOpenGLContextAttached, EffectHandle(runtime->instance.get())
+    );
+  }
+
+  OfxPropertySetStruct sequenceArgs;
+  const double scale[] = { 1.0, 1.0 };
+  const double range[] = { 0.0, 86400.0 };
+  SetDouble(PropertyHandle(&sequenceArgs), kOfxPropTime, 0, 0.0);
+  SetDouble(PropertyHandle(&sequenceArgs), kOfxImageEffectPropFrameRate, 0, 30.0);
+  SetDoubleN(PropertyHandle(&sequenceArgs), kOfxImageEffectPropRenderScale, 2, scale);
+  SetDoubleN(PropertyHandle(&sequenceArgs), kOfxImageEffectPropFrameRange, 2, range);
+  runtime->sequenceStarted = CallAction(
+    bundle->plugin, kOfxImageEffectActionBeginSequenceRender,
+    EffectHandle(runtime->instance.get()), PropertyHandle(&sequenceArgs)
+  );
+
+  auto* result = runtime.get();
+  gPersistentInstances.emplace(sessionKey, std::move(runtime));
+  return result;
+}
+
+void DestroyPersistentInstance(const std::string& sessionKey) {
+  const auto found = gPersistentInstances.find(sessionKey);
+  if (found == gPersistentInstances.end()) return;
+  auto& runtime = *found->second;
+  if (runtime.sequenceStarted) {
+    OfxPropertySetStruct args;
+    SetDouble(PropertyHandle(&args), kOfxPropTime, 0, 0.0);
+    CallAction(runtime.bundle->plugin, kOfxImageEffectActionEndSequenceRender,
+      EffectHandle(runtime.instance.get()), PropertyHandle(&args));
+  }
+  if (runtime.glContextAttached && EnsureWglContext()) {
+    CallAction(runtime.bundle->plugin, kOfxActionOpenGLContextDetached,
+      EffectHandle(runtime.instance.get()));
+  }
+  CallAction(runtime.bundle->plugin, kOfxActionDestroyInstance, EffectHandle(runtime.instance.get()));
+  gPersistentInstances.erase(found);
+}
+
+bool CreateGpuOutputContext(
+    int width,
+    int height,
+    uint32_t parentPid,
+    OfxGpuRenderContext& context,
+    SharedOutputFrame& output,
+    bool useOpenGL
+) {
+  uint64_t localHandle = 0;
+  output.surface = KinetixGpuCreateSharedSurface(static_cast<uint32_t>(width),
+    static_cast<uint32_t>(height), &localHandle);
+  if (!output.surface) return false;
+  if (!useOpenGL) {
+    context.surface = output.surface;
+    return true;
+  }
+  if (!EnsureWglContext()) return false;
+
+  glGenTextures(1, &output.texture);
+  if (!output.texture) return false;
+  glBindTexture(GL_TEXTURE_2D, output.texture);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+  if (!KinetixGpuRegisterOpenGLTexture(output.surface, output.texture)) return false;
+  output.glRegistered = true;
+
+  gWgl.genFramebuffers(1, &output.framebuffer);
+  if (!output.framebuffer) return false;
+  gWgl.bindFramebuffer(kGlFramebuffer, output.framebuffer);
+  gWgl.framebufferTexture2D(kGlFramebuffer, kGlColorAttachment0, GL_TEXTURE_2D, output.texture, 0);
+  if (gWgl.checkFramebufferStatus(kGlFramebuffer) != kGlFramebufferComplete) return false;
+  if (!KinetixGpuLockOpenGLTexture(output.surface)) return false;
+
+  context.surface = output.surface;
+  context.texture = output.texture;
+  context.framebuffer = output.framebuffer;
+  context.locked = true;
+  context.textureBound = true;
+  glViewport(0, 0, width, height);
+  glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+  glClear(GL_COLOR_BUFFER_BIT);
+  return true;
+}
+
+void CleanupUnpublishedOutput(SharedOutputFrame& output) {
+  DeleteSharedOutputFrame(output);
+}
+
+bool PublishSharedOutputFrame(
+    const std::string& frameId,
+    uint32_t parentPid,
+    SharedOutputFrame&& output,
+    uint64_t& remoteHandle
+) {
+  remoteHandle = 0;
+  if (!output.surface ||
+      !KinetixGpuDuplicateSharedHandleToProcess(output.surface, parentPid, &remoteHandle) ||
+      remoteHandle == 0) {
+    CleanupUnpublishedOutput(output);
+    return false;
+  }
+  gSharedOutputFrames.emplace(frameId, std::move(output));
+  return true;
+}
+
+void ApplyRenderParameters(OfxImageEffectStruct* instance, const std::map<std::string, double>& params) {
+  SetPersistentInstanceParameters(instance, params);
+}
+
+bool RenderPersistentInstance(
+    PersistentPluginInstance& runtime,
+    const std::string& frameId,
+    const std::string& inputPath,
+    int width,
+    int height,
+    double fps,
+    double timeSeconds,
+    uint32_t parentPid,
+    const std::map<std::string, double>& params,
+    uint64_t& remoteHandle,
+    std::string& renderPath,
+    std::string& error
+) {
+  const uint64_t byteCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4ULL;
+  if (width < 1 || height < 1 || width > 4096 || height > 4096 ||
+      byteCount > 256ULL * 1024ULL * 1024ULL) {
+    error = "OpenFX frame dimensions exceed the host safety limit.";
+    return false;
+  }
+  std::ifstream input(inputPath, std::ios::binary);
+  if (!input) { error = "Could not open the timeline source frame."; return false; }
+
+  OfxRenderBufferContext render{};
+  render.width = width;
+  render.height = height;
+  render.rowBytes = width * 4;
+  render.time = timeSeconds;
+  render.source.resize(static_cast<size_t>(byteCount));
+  input.read(reinterpret_cast<char*>(render.source.data()), static_cast<std::streamsize>(byteCount));
+  if (input.gcount() != static_cast<std::streamsize>(byteCount) ||
+      input.peek() != std::char_traits<char>::eof()) {
+    error = "Timeline source frame has an invalid RGBA8 byte length.";
+    return false;
+  }
+  render.output.resize(static_cast<size_t>(byteCount), 0);
+  ApplyRenderParameters(runtime.instance.get(), params);
+
+  const bool pluginGl = runtime.bundle->glSupport == "true" || runtime.bundle->glSupport == "needed";
+  const bool useGl = pluginGl && EnsureWglContext() && runtime.glContextAttached;
+  SharedOutputFrame output{};
+  OfxGpuRenderContext gpu{};
+  if (!CreateGpuOutputContext(width, height, parentPid, gpu, output, useGl)) {
+    CleanupUnpublishedOutput(output);
+    error = "Could not create or register the native OpenGL/D3D11 output surface.";
+    return false;
+  }
+
+  OfxPropertySetStruct args;
+  const int window[] = { 0, 0, width, height };
+  const double scale[] = { 1.0, 1.0 };
+  SetDouble(PropertyHandle(&args), kOfxPropTime, 0, timeSeconds);
+  SetDouble(PropertyHandle(&args), kOfxImageEffectPropFrameRate, 0, fps);
+  SetIntN(PropertyHandle(&args), kOfxImageEffectPropRenderWindow, 4, window);
+  SetDoubleN(PropertyHandle(&args), kOfxImageEffectPropRenderScale, 2, scale);
+  SetString(PropertyHandle(&args), kOfxImageEffectPropFieldToRender, 0, kOfxImageFieldNone);
+  SetInt(PropertyHandle(&args), kOfxImageEffectPropOpenGLEnabled, 0, useGl ? 1 : 0);
+  if (useGl) {
+    SetInt(PropertyHandle(&args), kOfxImageEffectPropOpenGLTextureIndex, 0, static_cast<int>(output.texture));
+    SetInt(PropertyHandle(&args), kOfxImageEffectPropOpenGLTextureTarget, 0, static_cast<int>(GL_TEXTURE_2D));
+  }
+
+  gActiveRenderContext = &render;
+  gActiveGpuRenderContext = useGl ? &gpu : nullptr;
+  const OfxStatus status = runtime.bundle->plugin->mainEntry(
+    kOfxImageEffectActionRender,
+    EffectHandle(runtime.instance.get()),
+    PropertyHandle(&args),
+    nullptr
+  );
+  gActiveGpuRenderContext = nullptr;
+  gActiveRenderContext = nullptr;
+
+  if (useGl && EnsureWglContext()) {
+    glFinish();
+    if (gpu.locked) {
+      KinetixGpuUnlockOpenGLTexture(output.surface);
+      gpu.locked = false;
+    }
+    gWgl.bindFramebuffer(kGlFramebuffer, 0);
+  }
+
+  bool rendered = status == kOfxStatOK || status == kOfxStatReplyDefault;
+  bool gpuOutput = useGl && gpu.textureBound && rendered;
+  if (!rendered && useGl && runtime.bundle->glSupport == "true") {
+    // Optional OpenGL implementations get one CPU retry. Required-GL plugins do not.
+    CleanupUnpublishedOutput(output);
+    output = {};
+    gpu = {};
+    if (!CreateGpuOutputContext(width, height, parentPid, gpu, output, false)) {
+      error = "Could not allocate the CPU fallback output texture.";
+      return false;
+    }
+    SetInt(PropertyHandle(&args), kOfxImageEffectPropOpenGLEnabled, 0, 0);
+    gActiveRenderContext = &render;
+    const OfxStatus cpuStatus = runtime.bundle->plugin->mainEntry(
+      kOfxImageEffectActionRender,
+      EffectHandle(runtime.instance.get()),
+      PropertyHandle(&args),
+      nullptr
+    );
+    gActiveRenderContext = nullptr;
+    rendered = cpuStatus == kOfxStatOK || cpuStatus == kOfxStatReplyDefault;
+    gpuOutput = false;
+  }
+
+  if (!rendered) {
+    CleanupUnpublishedOutput(output);
+    error = "The OpenFX render action failed with status " + std::to_string(status) + ".";
+    return false;
+  }
+
+  if (!gpuOutput) {
+    if (render.output.size() != static_cast<size_t>(byteCount) ||
+        !KinetixGpuUploadRgbaToSurface(output.surface, render.output.data(),
+          static_cast<uint32_t>(width), static_cast<uint32_t>(height))) {
+      CleanupUnpublishedOutput(output);
+      error = "The OpenFX CPU output could not be uploaded to the shared GPU surface.";
+      return false;
+    }
+    renderPath = "cpu-upload-to-shared-texture";
+  } else {
+    renderPath = "openfx-opengl-shared-texture";
+  }
+
+  if (!PublishSharedOutputFrame(frameId, parentPid, std::move(output), remoteHandle)) {
+    error = "Could not duplicate the shared output handle into Electron.";
+    return false;
+  }
+  return true;
+}
+
+void ShutdownPersistentRuntime() {
+  std::vector<std::string> instanceKeys;
+  for (const auto& entry : gPersistentInstances) instanceKeys.push_back(entry.first);
+  for (const auto& key : instanceKeys) DestroyPersistentInstance(key);
+
+  for (auto& entry : gSharedOutputFrames) DeleteSharedOutputFrame(entry.second);
+  gSharedOutputFrames.clear();
+
+  for (auto& entry : gPersistentBundles) {
+    auto& bundle = *entry.second;
+    if (bundle.loaded && bundle.plugin) CallAction(bundle.plugin, kOfxActionUnload, nullptr);
+    if (bundle.module) FreeLibrary(bundle.module);
+  }
+  gPersistentBundles.clear();
+
+  if (gWgl.context) {
+    wglMakeCurrent(nullptr, nullptr);
+    wglDeleteContext(gWgl.context);
+    gWgl.context = nullptr;
+  }
+  if (gWgl.window && gWgl.dc) ReleaseDC(gWgl.window, gWgl.dc);
+  if (gWgl.window) DestroyWindow(gWgl.window);
+  gWgl = {};
+}
+
+std::string HandleServiceRequest(const std::string& line, std::string& error) {
+  const std::string method = ReadJsonStringField(line, "method");
+  if (method == "release-frame") {
+    const std::string frameId = ReadJsonStringField(line, "frameId");
+    const auto found = gSharedOutputFrames.find(frameId);
+    if (found == gSharedOutputFrames.end()) return "{\"released\":false}";
+    DeleteSharedOutputFrame(found->second);
+    gSharedOutputFrames.erase(found);
+    return "{\"released\":true}";
+  }
+  if (method == "destroy-instance") {
+    const std::string key = ReadJsonStringField(line, "sessionKey");
+    if (!IsSafeRuntimeKey(key)) { error = "Invalid OpenFX instance key."; return {}; }
+    DestroyPersistentInstance(key);
+    return "{\"destroyed\":true}";
+  }
+  if (method != "render") {
+    error = "Unsupported native OpenFX service method.";
+    return {};
+  }
+
+  const std::string sessionKey = ReadJsonStringField(line, "sessionKey");
+  const std::string pluginPath = ReadJsonStringField(line, "pluginPath");
+  const std::string identifier = ReadJsonStringField(line, "identifier");
+  const std::string context = ReadJsonStringField(line, "context");
+  const std::string inputPath = ReadJsonStringField(line, "inputPath");
+  const int width = static_cast<int>(ReadJsonNumberField(line, "width"));
+  const int height = static_cast<int>(ReadJsonNumberField(line, "height"));
+  const double fps = ReadJsonNumberField(line, "fps", 30.0);
+  const double timeSeconds = ReadJsonNumberField(line, "timeSeconds");
+  if (!IsSafeRuntimeKey(sessionKey) || pluginPath.empty() || identifier.empty() ||
+      (context != kOfxImageEffectContextFilter) || inputPath.empty() ||
+      !std::isfinite(fps) || fps < 1.0 || fps > 120.0 ||
+      !std::isfinite(timeSeconds) || timeSeconds < 0.0 ||
+      gServiceParentProcessId == 0) {
+    error = "Invalid native OpenFX timeline frame request.";
+    return {};
+  }
+
+  PersistentPluginInstance* instance = EnsurePersistentInstance(
+    sessionKey, pluginPath, identifier, error
+  );
+  if (!instance) return {};
+  const auto parameters = ReadJsonScalarParameters(line);
+  const std::string frameId = "ofx-frame-" + std::to_string(++gSharedFrameCounter);
+  uint64_t remoteHandle = 0;
+  std::string renderPath;
+  if (!RenderPersistentInstance(*instance, frameId, inputPath, width, height,
+      fps, timeSeconds, gServiceParentProcessId, parameters, remoteHandle, renderPath, error)) {
+    return {};
+  }
+  std::ostringstream response;
+  response << "{\"frameId\":\"" << JsonEscape(frameId)
+           << "\",\"handle\":\"" << remoteHandle
+           << "\",\"width\":" << width
+           << ",\"height\":" << height
+           << ",\"timeSeconds\":" << timeSeconds
+           << ",\"renderPath\":\"" << JsonEscape(renderPath)
+           << "\",\"instanceReused\":true}";
+  return response.str();
+}
+
+int RunServiceLoop(uint32_t parentPid) {
+  gServiceParentProcessId = parentPid;
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    if (line.empty()) continue;
+    const std::string requestId = ReadJsonStringField(line, "id");
+    const std::string method = ReadJsonStringField(line, "method");
+    if (method == "shutdown") break;
+    std::string error;
+    std::string response;
+    try {
+      response = HandleServiceRequest(line, error);
+    } catch (const std::exception& exception) {
+      error = exception.what();
+    } catch (...) {
+      error = "Unknown native OpenFX host exception.";
+    }
+    if (!error.empty() || response.empty()) {
+      std::cout << "{\"id\":\"" << JsonEscape(requestId)
+                << "\",\"ok\":false,\"error\":{\"message\":\""
+                << JsonEscape(error.empty() ? "Native OpenFX render failed." : error)
+                << "\"}}" << std::endl;
+    } else {
+      std::cout << "{\"id\":\"" << JsonEscape(requestId)
+                << "\",\"ok\":true,\"result\":" << response << "}" << std::endl;
+    }
+  }
+  ShutdownPersistentRuntime();
+  return 0;
+}
+
 } // namespace
+
+int RunPersistentService(uint32_t parentProcessId) {
+  return RunServiceLoop(parentProcessId);
+}
 
 int ScanAndDescribe(const std::wstring& searchPath) {
   std::vector<std::filesystem::path> binaries;
