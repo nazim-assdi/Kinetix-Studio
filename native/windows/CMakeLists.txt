@@ -26,7 +26,7 @@ target_include_directories(kinetix-gpu-host PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/include
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/openfx/include
 )
-target_link_libraries(kinetix-gpu-host PRIVATE kinetix_gpu_bridge d3d11 dxgi dxguid)
+target_link_libraries(kinetix-gpu-host PRIVATE kinetix_gpu_bridge d3d11 dxgi dxguid opengl32)
 target_compile_definitions(kinetix-gpu-host PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 if(MSVC)
   target_compile_options(kinetix-gpu-host PRIVATE /W4 /permissive- /EHsc)
