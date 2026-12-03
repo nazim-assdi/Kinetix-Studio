@@ -62,8 +62,9 @@ static KinetixGpuSurface* CreateSharedSurfaceOnDevice(
   desc.SampleDesc.Count = 1;
   desc.Usage = D3D11_USAGE_DEFAULT;
   desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-  desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
-                   D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+  // Electron's SharedTexture importer expects BGRA/RGBA NT handles without a keyed mutex.
+  // WGL_NV_DX_interop provides the explicit lock/unlock boundary for OFX GL rendering.
+  desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
 
   HRESULT hr = surface->device->CreateTexture2D(&desc, nullptr, &surface->texture);
   if (FAILED(hr)) {
@@ -198,6 +199,56 @@ KINETIX_GPU_API int KinetixGpuUnregisterOpenGLTexture(KinetixGpuSurface* surface
   const BOOL result = unregisterObject(surface->interopDevice, surface->glObject);
   if (result) surface->glObject = nullptr;
   return result ? 1 : 0;
+}
+
+
+KINETIX_GPU_API int KinetixGpuDuplicateSharedHandleToProcess(
+    const KinetixGpuSurface* surface,
+    uint32_t processId,
+    uint64_t* remoteNtHandle
+) {
+  if (remoteNtHandle) *remoteNtHandle = 0;
+  if (!surface || !surface->sharedHandle || processId == 0 || !remoteNtHandle) return 0;
+  HANDLE process = OpenProcess(PROCESS_DUP_HANDLE, FALSE, processId);
+  if (!process) return 0;
+  HANDLE duplicate = nullptr;
+  const BOOL ok = DuplicateHandle(
+    GetCurrentProcess(), surface->sharedHandle,
+    process, &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS
+  );
+  CloseHandle(process);
+  if (!ok || !duplicate) return 0;
+  *remoteNtHandle = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(duplicate));
+  return 1;
+}
+
+KINETIX_GPU_API int KinetixGpuUploadRgbaToSurface(
+    KinetixGpuSurface* surface,
+    const uint8_t* rgba,
+    uint32_t width,
+    uint32_t height
+) {
+  if (!surface || !surface->device || !surface->texture || !rgba ||
+      width == 0 || height == 0) return 0;
+  D3D11_TEXTURE2D_DESC desc{};
+  surface->texture->GetDesc(&desc);
+  if (desc.Width != width || desc.Height != height ||
+      desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) return 0;
+  const uint64_t byteCount = static_cast<uint64_t>(width) * height * 4ULL;
+  if (byteCount > 256ULL * 1024ULL * 1024ULL) return 0;
+  std::vector<uint8_t> bgra(static_cast<size_t>(byteCount));
+  for (size_t i = 0; i < bgra.size(); i += 4) {
+    bgra[i + 0] = rgba[i + 2];
+    bgra[i + 1] = rgba[i + 1];
+    bgra[i + 2] = rgba[i + 0];
+    bgra[i + 3] = rgba[i + 3];
+  }
+  ComPtr<ID3D11DeviceContext> context;
+  surface->device->GetImmediateContext(&context);
+  if (!context) return 0;
+  context->UpdateSubresource(surface->texture.Get(), 0, nullptr, bgra.data(), width * 4, 0);
+  context->Flush();
+  return 1;
 }
 
 KINETIX_GPU_API void KinetixGpuReleaseSharedSurface(KinetixGpuSurface* surface) {
