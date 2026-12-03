@@ -316,6 +316,49 @@ function buildGpuVectorVertices(
   return output;
 }
 
+function buildGpuExtrusionVertices(
+  outline: GpuVectorPoint[],
+  extrusionDepth: number,
+  clip: TimelineClip,
+  world: ReturnType<typeof resolveWorldTransform>,
+  activeCamera: TimelineClip | null,
+  clips: TimelineClip[],
+  playheadTime: number,
+  width: number,
+  height: number,
+  anchorX: number,
+  anchorY: number,
+  cameraState: CameraViewState,
+): Float32Array {
+  if (!clip.is3D || outline.length < 3 || Math.abs(extrusionDepth) < 0.01) return new Float32Array();
+  const output: number[] = [];
+  const project = (point: GpuVectorPoint, z: number) => projectLayerPointThroughCamera(
+    world, activeCamera, clips, playheadTime, width, height,
+    point.x - anchorX, point.y - anchorY, z, cameraState,
+  );
+  const vertex = (point: ReturnType<typeof project>) => [
+    (point.x / width) * 2 - 1,
+    1 - (point.y / height) * 2,
+    Math.max(0, Math.min(1, (point.depth - cameraState.nearClip) / Math.max(1, cameraState.farClip - cameraState.nearClip))),
+    0.5,
+    0.5,
+  ];
+  for (let index = 0; index < outline.length; index++) {
+    const next = (index + 1) % outline.length;
+    const backA = project(outline[index], 0);
+    const backB = project(outline[next], 0);
+    const frontA = project(outline[index], extrusionDepth);
+    const frontB = project(outline[next], extrusionDepth);
+    if (!backA.visible || !backB.visible || !frontA.visible || !frontB.visible) continue;
+    const a = vertex(backA);
+    const b = vertex(backB);
+    const c = vertex(frontB);
+    const d = vertex(frontA);
+    output.push(...a, ...b, ...c, ...a, ...c, ...d);
+  }
+  return new Float32Array(output);
+}
+
 function getGpuSolidColorTexture(cache: MediaCache, id: string, color: string): HTMLCanvasElement {
   const canvas = getScratchCanvas(cache, `gpu-vector-color-${id}`, 1, 1);
   const context = canvas.getContext('2d');
@@ -2092,6 +2135,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     let baseH = height;
     let gpuVectorFillVertices: Float32Array | undefined;
     let gpuVectorStrokeVertices: Float32Array | undefined;
+    let gpuVectorSideVertices: Float32Array | undefined;
+    let gpuVectorSideColor: string | undefined;
     let gpuVectorFillColor: string | undefined;
     let gpuVectorStrokeColor: string | undefined;
     const chromaFx = evaluatedEffects.find((f) => f.enabled && f.type === 'chromakey');
@@ -2519,6 +2564,13 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         sp.strokeWidth >= 0;
       if (canRenderVectorOnGpu) {
         const outline = buildGpuShapeOutline(sp.shapeType, shapeWidth, shapeHeight, sp.cornerRadius, sp.sides);
+        if (clip.is3D && (sp.depth ?? 0) > 0) {
+          gpuVectorSideVertices = buildGpuExtrusionVertices(
+            outline, -Math.max(0, Math.min(2000, sp.depth ?? 0)),
+            clip, world, activeCamera, clips, playheadTime, width, height, ax, ay, activeCameraView,
+          );
+          if (gpuVectorSideVertices.length > 0) gpuVectorSideColor = shadeHexColor(sp.fillColor, 0.58);
+        }
         if (sp.fillColor !== 'transparent') {
           const fillTriangles = triangulateGpuPolygon(outline);
           gpuVectorFillVertices = buildGpuVectorVertices(
@@ -2674,6 +2726,17 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const gpuOpacity = Math.max(0, Math.min(1, world.opacity / 100));
       const gpuGrade = gpuClipPass ? buildGpuLayerGrade(evaluatedEffects, shading.brightnessFactor, clip.colorGrade, playheadTime) : undefined;
       const hasGpuVector = Boolean(gpuClipPass && (gpuVectorFillVertices?.length || gpuVectorStrokeVertices?.length));
+      if (hasGpuVector && gpuVectorSideVertices?.length && gpuVectorSideColor) {
+        gpuLayers.push({
+          id: `${clip.id}:vector-sides`,
+          source: getGpuSolidColorTexture(mediaCache, `${clip.id}:sides`, gpuVectorSideColor),
+          matte: gpuMatteCanvas,
+          opacity: gpuOpacity,
+          blendMode: clip.blendMode,
+          grade: gpuGrade,
+          vertices: gpuVectorSideVertices,
+        });
+      }
       if (hasGpuVector && gpuVectorFillVertices?.length && gpuVectorFillColor) {
         gpuLayers.push({
           id: `${clip.id}:vector-fill`,
