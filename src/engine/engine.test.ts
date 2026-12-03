@@ -81,7 +81,7 @@ import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFluidSimulation } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
-import { resolveText3DMode } from './text3dAnimatorRenderer';
+import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
@@ -1938,6 +1938,8 @@ test('dimensional text presets resolve to real 3D mesh and camera animation mode
   assert.equal(resolveText3DMode(21), 'orbit');
   assert.equal(resolveText3DMode(22), 'ribbon');
   assert.equal(resolveText3DMode(1), 'extruded');
+  assert.equal(getText3DPreviewAspect(3, 600, 80), 1.55, 'cube stays visually cubic in a wide text layer');
+  assert.equal(getText3DPreviewAspect(7, 600, 80), 6.2, 'camera title fits the text layer aspect without clipping');
 });
 
 
