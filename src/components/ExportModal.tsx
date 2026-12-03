@@ -463,6 +463,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [downloadExt, setDownloadExt] = useState<'webm' | 'mp4'>('webm');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [gpuCapabilities, setGpuCapabilities] = useState<Awaited<ReturnType<NonNullable<Window['kinetixDesktop']>['getGpuCapabilities']>> | null>(null);
   const abortRef = useRef(false);
   const activeRecorderRef = useRef<MediaRecorder | null>(null);
   const audioSessionRef = useRef<ExportAudioSession | null>(null);
@@ -470,6 +471,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   useEffect(() => {
     setExportFps(composition.fps);
   }, [composition.fps]);
+
+  useEffect(() => {
+    if (!isOpen || !window.kinetixDesktop?.getGpuCapabilities) return;
+    let active = true;
+    void window.kinetixDesktop.getGpuCapabilities().then((capabilities) => {
+      if (active) setGpuCapabilities(capabilities);
+    }).catch(() => {
+      if (active) setGpuCapabilities(null);
+    });
+    return () => { active = false; };
+  }, [isOpen]);
 
   useEffect(() => {
     return () => {
@@ -866,6 +878,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           {renderMode === 'fast-video' && (
             <div role="note" className="rounded border border-[#F59E0B]/40 bg-[#3A2A11]/40 p-2.5 text-[11px] leading-relaxed text-[#FCD34D]">
               Fast WebCodecs encodes frames offline without waiting for realtime capture. It creates a silent WebM; timeline audio, including video sound, is not included. Choose Standard for a complete audio/video export.
+            </div>
+          )}
+          {gpuCapabilities && (
+            <div className="rounded bg-[#111215] border border-[#262B34] p-2.5 text-[11px] text-[#9BA1AD] space-y-1">
+              <div className="flex justify-between gap-3">
+                <span>Native GPU</span>
+                <span className="text-right text-[#E6E8EC]">
+                  {gpuCapabilities.nativeGpu
+                    ? `${String(gpuCapabilities.nativeGpu.adapter ?? 'D3D11 adapter')} · FL ${String(gpuCapabilities.nativeGpu.featureLevel ?? 'unknown')} · ${String(gpuCapabilities.nativeGpu.driver ?? 'driver')}`
+                    : 'Native GPU host unavailable'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span>FFmpeg H.264 encoder</span>
+                <span className="text-right text-[#E6E8EC]">
+                  {gpuCapabilities.ffmpeg.preferredH264Encoder ?? (gpuCapabilities.ffmpeg.available && gpuCapabilities.ffmpeg.softwareFallback ? 'libx264 software' : 'Not detected')}
+                </span>
+              </div>
             </div>
           )}
           <div className="rounded bg-[#111215] border border-[#262B34] p-3 text-xs text-[#9BA1AD] space-y-1">
