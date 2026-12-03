@@ -119,6 +119,7 @@ struct PluginResult {
   unsigned int contextsDescribed = 0;
   unsigned int instancesCreated = 0;
   bool renderSmokePassed = false;
+  bool filterContextSupported = false;
   std::string status;
   std::vector<PluginParameterSummary> parameters;
 };
@@ -1525,6 +1526,7 @@ std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
       { kOfxImageEffectContextRetimer },
     };
     if (SupportsContext(contexts, kOfxImageEffectContextFilter)) {
+      result.filterContextSupported = true;
       DescribeContext(plugin, context.descriptor, kOfxImageEffectContextFilter, result);
       result.parameters = ReadFilterParameterSummaries(context.descriptor.parameters.get());
     }
@@ -2222,6 +2224,7 @@ int ScanAndDescribe(const std::wstring& searchPath) {
               << "\",\"loaded\":" << (item.loaded ? "true" : "false")
               << ",\"described\":" << (item.described ? "true" : "false")
               << ",\"contextsDescribed\":" << item.contextsDescribed
+              << ",\"filterContextSupported\":" << (item.filterContextSupported ? "true" : "false")
               << ",\"instancesCreated\":" << item.instancesCreated
               << ",\"renderSmokePassed\":" << (item.renderSmokePassed ? "true" : "false")
               << ",\"status\":\"" << JsonEscape(item.status) << "\""
