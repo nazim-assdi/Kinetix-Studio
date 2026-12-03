@@ -39,6 +39,8 @@ export class StableFluidVolumeSimulation {
   readonly density: Float32Array;
   readonly temperature: Float32Array;
   readonly fuel: Float32Array;
+  readonly oxygen: Float32Array;
+  readonly soot: Float32Array;
   readonly u: Float32Array;
   readonly v: Float32Array;
   readonly w: Float32Array;
@@ -50,6 +52,8 @@ export class StableFluidVolumeSimulation {
   private readonly density0: Float32Array;
   private readonly temperature0: Float32Array;
   private readonly fuel0: Float32Array;
+  private readonly oxygen0: Float32Array;
+  private readonly soot0: Float32Array;
   private readonly scratchA: Float32Array;
   private readonly curlX: Float32Array;
   private readonly curlY: Float32Array;
@@ -68,6 +72,9 @@ export class StableFluidVolumeSimulation {
     this.density = allocate();
     this.temperature = allocate();
     this.fuel = allocate();
+    this.oxygen = allocate();
+    this.oxygen.fill(1);
+    this.soot = allocate();
     this.u = allocate();
     this.v = allocate();
     this.w = allocate();
@@ -79,6 +86,8 @@ export class StableFluidVolumeSimulation {
     this.density0 = allocate();
     this.temperature0 = allocate();
     this.fuel0 = allocate();
+    this.oxygen0 = allocate();
+    this.soot0 = allocate();
     this.scratchA = allocate();
     this.curlX = allocate();
     this.curlY = allocate();
@@ -88,7 +97,7 @@ export class StableFluidVolumeSimulation {
 
   reset(): void {
     for (const field of [
-      this.density, this.temperature, this.fuel, this.u, this.v, this.w,
+      this.density, this.temperature, this.fuel, this.oxygen, this.soot, this.u, this.v, this.w,
       this.pressure, this.divergence, this.u0, this.v0, this.w0,
       this.density0, this.temperature0, this.fuel0, this.scratchA,
       this.curlX, this.curlY, this.curlZ, this.curlMagnitude,
@@ -112,13 +121,16 @@ export class StableFluidVolumeSimulation {
           const mask = THREE.MathUtils.clamp(Number(alpha[py * width + px]) / 255, 0, 1);
           const i = this.index(x, y, z);
           this.textSourceMask[i] = mask;
+          this.oxygen[i] = 1;
           if (mode === 'fire') {
             this.fuel[i] = mask * 0.72;
+            this.soot[i] = mask * 0.03;
             this.temperature[i] = mask * 2.4;
             this.density[i] = mask * 0.16;
             this.v[i] = mask * 0.35;
           } else {
-            this.density[i] = mask * 0.92;
+            this.density[i] = mask * 0.72;
+            this.soot[i] = mask * 0.34;
             this.temperature[i] = mask * 0.18;
             this.v[i] = mask * 0.12;
           }
@@ -141,9 +153,10 @@ export class StableFluidVolumeSimulation {
           const density = this.sample(this.density, gx, gy, z);
           const heat = THREE.MathUtils.clamp(this.sample(this.temperature, gx, gy, z) / 5, 0, 1);
           const fuel = THREE.MathUtils.clamp(this.sample(this.fuel, gx, gy, z) / 1.8, 0, 1);
+          const soot = THREE.MathUtils.clamp(this.sample(this.soot, gx, gy, z) / 1.8, 0, 1);
           let r: number, g: number, b: number, opacity: number;
           if (mode === 'fire') {
-            const energy = THREE.MathUtils.clamp(Math.max(heat * 0.92 + fuel * 0.2, density * 0.18), 0, 1);
+            const energy = THREE.MathUtils.clamp(Math.max(heat * 0.92 + fuel * 0.2, density * 0.18 + soot * 0.12), 0, 1);
             const hot = THREE.MathUtils.smoothstep(energy, 0.12, 0.88);
             r = 0.28 + hot * 0.72;
             g = 0.012 + hot * 0.66;
@@ -151,11 +164,11 @@ export class StableFluidVolumeSimulation {
             opacity = 1 - Math.exp(-Math.max(0, density * 0.22 + heat * 0.12 + fuel * 0.08) * 0.7);
             opacity = Math.min(0.28, opacity);
           } else {
-            const soot = THREE.MathUtils.clamp(density * 0.55 + heat * 0.06, 0, 0.72);
-            r = 0.23 + soot * 0.48;
-            g = 0.25 + soot * 0.48;
-            b = 0.29 + soot * 0.45;
-            opacity = 1 - Math.exp(-Math.max(0, density) * 0.055);
+            const smokeSoot = THREE.MathUtils.clamp(density * 0.38 + soot * 0.72 + heat * 0.06, 0, 0.72);
+            r = 0.23 + smokeSoot * 0.48;
+            g = 0.25 + smokeSoot * 0.48;
+            b = 0.29 + smokeSoot * 0.45;
+            opacity = 1 - Math.exp(-Math.max(0, density * 0.72 + soot * 0.68) * 0.055);
             opacity = Math.min(0.16, opacity);
           }
           const contribution = (1 - accumA) * opacity;
@@ -299,6 +312,7 @@ export class StableFluidVolumeSimulation {
           const i = this.index(x, y, z);
           if (mode === 'smoke') {
             this.density[i] = Math.min(1.6, this.density[i] + weight * dt * 3.4);
+            this.soot[i] = Math.min(1.8, this.soot[i] + weight * dt * 1.4);
             this.temperature[i] = Math.min(1.2, this.temperature[i] + weight * dt * 0.95);
           } else if (mode === 'fire') {
             this.fuel[i] = Math.min(1.6, this.fuel[i] + weight * dt * 4.8);
@@ -308,6 +322,7 @@ export class StableFluidVolumeSimulation {
             this.fuel[i] = Math.min(1.8, this.fuel[i] + weight * dt * 3.8);
             this.temperature[i] = Math.min(5.0, this.temperature[i] + weight * dt * 9.0);
             this.density[i] = Math.min(1.8, this.density[i] + weight * dt * 4.2);
+            this.soot[i] = Math.min(1.8, this.soot[i] + weight * dt * 0.85);
             const radius = Math.max(0.15, Math.sqrt(r2));
             const impulse = weight * pulse * dt * 16 / radius;
             this.u[i] += dx * impulse;
@@ -326,13 +341,24 @@ export class StableFluidVolumeSimulation {
 
   private applyCombustion(dt: number, settings: VolumeEmitterSettings): void {
     for (let i = 0; i < this.density.length; i++) {
+      // Ambient oxygen diffuses into the plume; fuel oxidation consumes it and creates soot.
+      const oxygenMix = THREE.MathUtils.clamp((0.08 + settings.turbulence * 0.08) * dt, 0, 0.025);
+      this.oxygen[i] = THREE.MathUtils.clamp(this.oxygen[i] + (1 - this.oxygen[i]) * oxygenMix, 0, 1);
       const fuel = this.fuel[i];
       if (fuel > 0.0001) {
-        const burn = Math.min(fuel, fuel * (0.28 + this.temperature[i] * 0.32) * dt);
+        const reactionRate = 0.28 + this.temperature[i] * 0.32;
+        const oxidizerLimit = this.oxygen[i] * 0.62;
+        const burn = Math.min(fuel, oxidizerLimit, fuel * reactionRate * dt);
         this.fuel[i] = fuel - burn;
+        this.oxygen[i] = Math.max(0, this.oxygen[i] - burn * 0.82);
         this.temperature[i] = Math.min(5, this.temperature[i] + burn * 4.6);
-        this.density[i] = Math.min(1.8, this.density[i] + burn * 0.48);
+        this.soot[i] = Math.min(1.8, this.soot[i] + burn * (0.28 + (1 - this.oxygen[i]) * 0.2));
+        this.density[i] = Math.min(1.8, this.density[i] + burn * 0.28 + this.soot[i] * dt * 0.025);
       }
+      // Oxygen-rich hot gas oxidises some soot; cooling and expansion reduce smoke opacity.
+      const sootOxidation = Math.max(0, this.oxygen[i] - 0.62) * dt * 0.12;
+      this.soot[i] = Math.max(0, this.soot[i] - sootOxidation);
+      this.soot[i] *= Math.exp(-dt * 0.12);
       if (settings.mode === 'fire' || settings.mode === 'explosion') {
         const buoyancy = (this.temperature[i] * settings.buoyancy - this.density[i] * 0.2) * 2.1;
         this.v[i] += buoyancy * dt;
@@ -423,9 +449,13 @@ export class StableFluidVolumeSimulation {
     this.density0.set(this.density);
     this.temperature0.set(this.temperature);
     this.fuel0.set(this.fuel);
+    this.oxygen0.set(this.oxygen);
+    this.soot0.set(this.soot);
     this.advect(this.density, this.density0, this.u, this.v, this.w, dt);
     this.advect(this.temperature, this.temperature0, this.u, this.v, this.w, dt);
     this.advect(this.fuel, this.fuel0, this.u, this.v, this.w, dt);
+    this.advect(this.oxygen, this.oxygen0, this.u, this.v, this.w, dt);
+    this.advect(this.soot, this.soot0, this.u, this.v, this.w, dt);
 
     this.applyVorticityConfinement(dt, settings.vorticity);
     this.project(14);
@@ -460,7 +490,7 @@ export class StableFluidVolumeSimulation {
       target[offset] = Math.round(THREE.MathUtils.clamp(this.density[i] / 1.4, 0, 1) * 255);
       target[offset + 1] = Math.round(THREE.MathUtils.clamp(this.temperature[i] / 5, 0, 1) * 255);
       target[offset + 2] = Math.round(THREE.MathUtils.clamp(this.fuel[i] / 1.8, 0, 1) * 255);
-      target[offset + 3] = 255;
+      target[offset + 3] = Math.round(THREE.MathUtils.clamp(this.soot[i] / 1.8, 0, 1) * 255);
     }
   }
 
@@ -477,7 +507,7 @@ export class StableFluidVolumeSimulation {
   }
 
   isFinite(): boolean {
-    return [this.density, this.temperature, this.fuel, this.u, this.v, this.w]
+    return [this.density, this.temperature, this.fuel, this.oxygen, this.soot, this.u, this.v, this.w]
       .every((field) => Array.from(field).every(Number.isFinite));
   }
 }
