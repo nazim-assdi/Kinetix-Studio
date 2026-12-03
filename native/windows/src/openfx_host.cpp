@@ -1,6 +1,3 @@
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-
 #include "kinetix_openfx_host.h"
 
 #include "ofxCore.h"
@@ -18,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <cwctype>
 #include <iostream>
 #include <new>
 #include <cstdarg>
