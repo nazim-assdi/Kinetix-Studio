@@ -2328,32 +2328,59 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
   let selectedBox: BoundingBox | null = null;
 
-  // Identify clips consumed as Track Mattes by the track directly below
+  // Resolve a concrete matte source for each target clip. Empty tracks and
+  // dedicated camera/light tracks are skipped, so a matte on V3 can drive a
+  // target on V1 even when V2 has no active clip at the playhead.
   const consumedMatteIds = new Set<string>();
+  const matteSourceByTargetId = new Map<string, TimelineClip>();
   const trackOrderTopToBottom = tracks.filter((t) => t.kind === 'video');
-  for (let i = 0; i < trackOrderTopToBottom.length; i++) {
-    const tr = trackOrderTopToBottom[i];
-    if (!visibleTrackIds.has(tr.id)) continue;
-    const mattedClips = clips.filter(
-      (c) =>
-        c.trackId === tr.id &&
-        c.trackMatte &&
-        c.trackMatte !== 'none' &&
-        playheadTime >= c.start &&
-        playheadTime <= c.start + c.duration
+  const isMatteRenderable = (candidate: TimelineClip) =>
+    candidate.kind !== 'camera' &&
+    candidate.kind !== 'light' &&
+    candidate.kind !== 'audio' &&
+    candidate.kind !== 'adjustment' &&
+    candidate.kind !== 'null';
+
+  for (let targetTrackIndex = 0; targetTrackIndex < trackOrderTopToBottom.length; targetTrackIndex++) {
+    const targetTrack = trackOrderTopToBottom[targetTrackIndex];
+    if (!visibleTrackIds.has(targetTrack.id)) continue;
+    const targets = clips.filter((candidate) =>
+      candidate.trackId === targetTrack.id &&
+      candidate.trackMatte &&
+      candidate.trackMatte !== 'none' &&
+      playheadTime >= candidate.start &&
+      playheadTime <= candidate.start + candidate.duration
     );
-    if (mattedClips.length > 0 && i > 0) {
-      const matteTrackAbove = trackOrderTopToBottom[i - 1];
-      const matteClipsAbove = clips.filter(
-        (c) =>
-          c.trackId === matteTrackAbove.id &&
-          c.kind !== 'camera' &&
-          c.kind !== 'light' &&
-          c.kind !== 'adjustment' &&
-          playheadTime >= c.start &&
-          playheadTime <= c.start + c.duration
-      );
-      matteClipsAbove.forEach((mc) => consumedMatteIds.add(mc.id));
+    for (const target of targets) {
+      let selectedSource: TimelineClip | undefined;
+      // Start at the nearest visual track above and walk upward until one has
+      // an active matte clip. Prefer the source whose edit range best aligns
+      // with this target when several clips overlap.
+      for (let sourceTrackIndex = targetTrackIndex - 1; sourceTrackIndex >= 0; sourceTrackIndex--) {
+        const sourceTrack = trackOrderTopToBottom[sourceTrackIndex];
+        if (!visibleTrackIds.has(sourceTrack.id)) continue;
+        const candidates = clips.filter((candidate) =>
+          candidate.trackId === sourceTrack.id &&
+          isMatteRenderable(candidate) &&
+          playheadTime >= candidate.start &&
+          playheadTime <= candidate.start + candidate.duration
+        );
+        if (candidates.length === 0) continue;
+        candidates.sort((a, b) => {
+          const overlap = (candidate: TimelineClip) =>
+            Math.max(0, Math.min(candidate.start + candidate.duration, target.start + target.duration) -
+              Math.max(candidate.start, target.start));
+          const overlapDelta = overlap(b) - overlap(a);
+          if (Math.abs(overlapDelta) > 0.0001) return overlapDelta;
+          return Math.abs(a.start - target.start) - Math.abs(b.start - target.start);
+        });
+        selectedSource = candidates[0];
+        break;
+      }
+      if (selectedSource) {
+        matteSourceByTargetId.set(target.id, selectedSource);
+        consumedMatteIds.add(selectedSource.id);
+      }
     }
   }
 
@@ -3468,19 +3495,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
 
       if (clip.trackMatte && clip.trackMatte !== 'none') {
-        const topIdx = trackOrderTopToBottom.findIndex((t) => t.id === track.id);
-        const matteTrackAbove = topIdx > 0 ? trackOrderTopToBottom[topIdx - 1] : null;
-        const matteClip = matteTrackAbove
-          ? clips.find(
-              (mc) =>
-                mc.trackId === matteTrackAbove.id &&
-                mc.kind !== 'camera' &&
-                mc.kind !== 'light' &&
-                mc.kind !== 'adjustment' &&
-                playheadTime >= mc.start &&
-                playheadTime <= mc.start + mc.duration
-            )
-          : undefined;
+        const matteClip = matteSourceByTargetId.get(clip.id);
 
         if (matteClip) {
           const layerBuf = getScratchCanvas(mediaCache, 'matte_layer', width, height);
