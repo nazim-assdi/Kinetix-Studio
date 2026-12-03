@@ -1,7 +1,6 @@
-type GpuTextureLike = {
-  createView(): unknown;
-  destroy(): void;
-};
+import type { GpuFrameLayer, GpuFrameRenderOptions } from './gpuRenderTypes';
+
+type GpuTextureLike = { createView(): unknown; destroy(): void };
 type GpuBufferLike = { destroy(): void };
 interface GpuCompositorDevice {
   queue: {
@@ -20,6 +19,7 @@ interface GpuCompositorDevice {
     beginRenderPass(options: Record<string, unknown>): {
       setPipeline(pipeline: unknown): void;
       setBindGroup(index: number, group: unknown): void;
+      setVertexBuffer(slot: number, buffer: GpuBufferLike): void;
       draw(vertexCount: number): void;
       end(): void;
     };
@@ -36,22 +36,27 @@ interface GpuCompositorContext {
   configure(options: { device: GpuCompositorDevice; format: string; alphaMode?: string }): void;
   getCurrentTexture(): GpuTextureLike;
 }
+interface LayerResources {
+  source: GpuTextureLike;
+  sourceWidth: number;
+  sourceHeight: number;
+  matte: GpuTextureLike | null;
+  matteWidth: number;
+  matteHeight: number;
+  uniform: GpuBufferLike;
+  vertex: GpuBufferLike;
+  vertexBytes: number;
+  vertexCount: number;
+}
 
-export interface GpuLayerEffects {
-  exposure?: number;
-  contrast?: number;
-  saturation?: number;
-  opacity?: number;
-  chromaKeyColor?: [number, number, number];
-  chromaKeyThreshold?: number;
-  chromaKeySoftness?: number;
-  invertMatte?: boolean;
-}
-export interface GpuCompositeLayer {
-  source: CanvasImageSource;
-  matte?: CanvasImageSource;
-  effects?: GpuLayerEffects;
-}
+const QUAD = new Float32Array([
+  -1,  1, 0.5, 0, 0,
+   1,  1, 0.5, 1, 0,
+  -1, -1, 0.5, 0, 1,
+  -1, -1, 0.5, 0, 1,
+   1,  1, 0.5, 1, 0,
+   1, -1, 0.5, 1, 1,
+]);
 
 const COMPOSITOR_SHADER = `
 struct VertexOutput {
@@ -68,18 +73,13 @@ struct Params {
 @group(0) @binding(2) var linearSampler: sampler;
 @group(0) @binding(3) var<uniform> params: Params;
 
-@vertex fn vertexMain(@builtin(vertex_index) index: u32) -> VertexOutput {
-  var positions = array<vec2<f32>, 6>(
-    vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(-1.0, 1.0),
-    vec2<f32>(-1.0, 1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0)
-  );
-  var uvs = array<vec2<f32>, 6>(
-    vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 0.0),
-    vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(1.0, 0.0)
-  );
+@vertex fn vertexMain(
+  @location(0) position: vec3<f32>,
+  @location(1) uv: vec2<f32>
+) -> VertexOutput {
   var output: VertexOutput;
-  output.position = vec4<f32>(positions[index], 0.0, 1.0);
-  output.uv = uvs[index];
+  output.position = vec4<f32>(position, 1.0);
+  output.uv = uv;
   return output;
 }
 
@@ -92,25 +92,61 @@ struct Params {
   let matteSample = textureSample(matteTexture, linearSampler, input.uv).r;
   let matteAlpha = select(matteSample, 1.0 - matteSample, params.mask.w > 0.5);
   let keyDistance = distance(color.rgb, params.key.rgb);
-  let keyAlpha = select(1.0, smoothstep(params.mask.x, params.mask.x + max(0.0001, params.mask.y), keyDistance), params.mask.z > 0.5);
+  let keyAlpha = select(
+    1.0,
+    smoothstep(params.mask.x, params.mask.x + max(0.0001, params.mask.y), keyDistance),
+    params.mask.z > 0.5
+  );
   color.a *= clamp(params.grade.w, 0.0, 1.0) * matteAlpha * keyAlpha;
   return color;
 }
 `;
 
+function getSourceSize(source: CanvasImageSource): { width: number; height: number } {
+  const value = source as unknown as {
+    width?: number; height?: number; videoWidth?: number; videoHeight?: number;
+    naturalWidth?: number; naturalHeight?: number; displayWidth?: number; displayHeight?: number;
+  };
+  return {
+    width: Math.max(1, value.width ?? value.videoWidth ?? value.naturalWidth ?? value.displayWidth ?? 1),
+    height: Math.max(1, value.height ?? value.videoHeight ?? value.naturalHeight ?? value.displayHeight ?? 1),
+  };
+}
+
+function parseBackground(value?: string): { r: number; g: number; b: number; a: number } {
+  if (!value || value === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+  const hex = /^#?([0-9a-f]{6})$/i.exec(value.trim());
+  if (hex) {
+    const n = Number.parseInt(hex[1], 16);
+    return { r: ((n >> 16) & 255) / 255, g: ((n >> 8) & 255) / 255, b: (n & 255) / 255, a: 1 };
+  }
+  const rgb = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(value);
+  if (rgb) return {
+    r: Math.min(255, Number(rgb[1])) / 255,
+    g: Math.min(255, Number(rgb[2])) / 255,
+    b: Math.min(255, Number(rgb[3])) / 255,
+    a: rgb[4] === undefined ? 1 : Math.max(0, Math.min(1, Number(rgb[4]))),
+  };
+  return { r: 0.035, g: 0.04, b: 0.05, a: 1 };
+}
+
+function normalizeBlendMode(mode: GpuFrameLayer['blendMode']): 'normal' | 'multiply' | 'screen' | 'add' {
+  if (mode === 'multiply' || mode === 'overlay') return 'multiply';
+  if (mode === 'screen') return 'screen';
+  if (mode === 'add') return 'add';
+  return 'normal';
+}
+
 export class WebGpuCompositor {
   private device: GpuCompositorDevice | null = null;
   private context: GpuCompositorContext | null = null;
-  private pipeline: { getBindGroupLayout(index: number): unknown } | null = null;
+  private pipelines = new Map<string, { getBindGroupLayout(index: number): unknown }>();
   private sampler: unknown;
-  private uniformBuffer: GpuBufferLike | null = null;
-  private sourceTexture: GpuTextureLike | null = null;
-  private matteTexture: GpuTextureLike | null = null;
-  private width = 0;
-  private height = 0;
-  private matteWidth = 0;
-  private matteHeight = 0;
   private whiteMatte: GpuTextureLike | null = null;
+  private depthTexture: GpuTextureLike | null = null;
+  private depthWidth = 0;
+  private depthHeight = 0;
+  private readonly resources = new Map<string, LayerResources>();
   private disposed = false;
 
   async initialize(canvas: HTMLCanvasElement): Promise<boolean> {
@@ -122,27 +158,47 @@ export class WebGpuCompositor {
     try {
       const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter || this.disposed) return false;
-      const device = (await adapter.requestDevice()) as unknown as GpuCompositorDevice;
+      const device = await adapter.requestDevice();
       const format = gpu.getPreferredCanvasFormat();
       const module = device.createShaderModule({ code: COMPOSITOR_SHADER });
-      this.pipeline = device.createRenderPipeline({
-        layout: 'auto',
-        vertex: { module, entryPoint: 'vertexMain' },
-        fragment: {
-          module,
-          entryPoint: 'fragmentMain',
-          targets: [{
-            format,
-            blend: {
-              color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-              alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
-            },
-          }],
+      const blendStates: Record<string, Record<string, unknown>> = {
+        normal: {
+          color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
         },
-        primitive: { topology: 'triangle-list' },
-      });
+        multiply: {
+          color: { srcFactor: 'dst', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+        },
+        screen: {
+          color: { srcFactor: 'one', dstFactor: 'one-minus-src', operation: 'add' },
+          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+        },
+        add: {
+          color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+          alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+        },
+      };
+      for (const [name, blend] of Object.entries(blendStates)) {
+        this.pipelines.set(name, device.createRenderPipeline({
+          layout: 'auto',
+          vertex: {
+            module,
+            entryPoint: 'vertexMain',
+            buffers: [{
+              arrayStride: 20,
+              attributes: [
+                { shaderLocation: 0, offset: 0, format: 'float32x3' },
+                { shaderLocation: 1, offset: 12, format: 'float32x2' },
+              ],
+            }],
+          },
+          fragment: { module, entryPoint: 'fragmentMain', targets: [{ format, blend }] },
+          primitive: { topology: 'triangle-list', cullMode: 'none' },
+          depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
+        }));
+      }
       this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
-      this.uniformBuffer = device.createBuffer({ size: 48, usage: 0x40 | 0x08 }); // UNIFORM | COPY_DST
       this.whiteMatte = device.createTexture({
         size: { width: 1, height: 1, depthOrArrayLayers: 1 },
         format: 'rgba8unorm',
@@ -164,124 +220,201 @@ export class WebGpuCompositor {
     }
   }
 
-  private ensureTexture(
-    current: GpuTextureLike | null,
-    width: number,
-    height: number,
-  ): GpuTextureLike {
-    if (current && this.width === width && this.height === height) return current;
-    current?.destroy();
-    return this.device!.createTexture({
-      size: { width, height, depthOrArrayLayers: 1 },
-      format: 'rgba8unorm',
-      usage: 0x02 | 0x04,
-    });
+  private ensureLayerResources(id: string, source: CanvasImageSource, matte?: CanvasImageSource): LayerResources {
+    const sourceSize = getSourceSize(source);
+    const previous = this.resources.get(id);
+    let resources = previous;
+    if (!resources || resources.sourceWidth !== sourceSize.width || resources.sourceHeight !== sourceSize.height) {
+      resources?.source.destroy();
+      resources?.matte?.destroy();
+      resources?.uniform.destroy();
+      resources?.vertex.destroy();
+      resources = {
+        source: this.device!.createTexture({
+          size: { width: sourceSize.width, height: sourceSize.height, depthOrArrayLayers: 1 },
+          format: 'rgba8unorm',
+          usage: 0x02 | 0x04,
+        }),
+        sourceWidth: sourceSize.width,
+        sourceHeight: sourceSize.height,
+        matte: null,
+        matteWidth: 0,
+        matteHeight: 0,
+        uniform: this.device!.createBuffer({ size: 48, usage: 0x40 | 0x08 }),
+        vertex: this.device!.createBuffer({ size: QUAD.byteLength, usage: 0x20 | 0x08 }),
+        vertexBytes: QUAD.byteLength,
+        vertexCount: 6,
+      };
+      this.resources.set(id, resources);
+    }
+
+    if (matte) {
+      const matteSize = getSourceSize(matte);
+      if (!resources.matte || resources.matteWidth !== matteSize.width || resources.matteHeight !== matteSize.height) {
+        resources.matte?.destroy();
+        resources.matte = this.device!.createTexture({
+          size: { width: matteSize.width, height: matteSize.height, depthOrArrayLayers: 1 },
+          format: 'rgba8unorm',
+          usage: 0x02 | 0x04,
+        });
+        resources.matteWidth = matteSize.width;
+        resources.matteHeight = matteSize.height;
+      }
+    } else if (resources.matte) {
+      resources.matte.destroy();
+      resources.matte = null;
+      resources.matteWidth = 0;
+      resources.matteHeight = 0;
+    }
+    return resources;
   }
 
-  render(canvas: HTMLCanvasElement, layers: GpuCompositeLayer[]): boolean {
-    if (this.disposed || !this.device || !this.context || !this.pipeline || !this.uniformBuffer || !this.whiteMatte) return false;
-    const firstSource = layers[0]?.source as unknown as {
-      width?: number; height?: number; videoWidth?: number; videoHeight?: number;
-      naturalWidth?: number; naturalHeight?: number; displayWidth?: number; displayHeight?: number;
-    } | undefined;
-    const frameWidth = Math.max(1, firstSource?.width ?? firstSource?.videoWidth ?? firstSource?.naturalWidth ?? firstSource?.displayWidth ?? canvas.width);
-    const frameHeight = Math.max(1, firstSource?.height ?? firstSource?.videoHeight ?? firstSource?.naturalHeight ?? firstSource?.displayHeight ?? canvas.height);
-    if (frameWidth > this.device.limits.maxTextureDimension2D || frameHeight > this.device.limits.maxTextureDimension2D) return false;
-    if (canvas.width !== frameWidth) canvas.width = frameWidth;
-    if (canvas.height !== frameHeight) canvas.height = frameHeight;
-    if (canvas.width !== this.width || canvas.height !== this.height) {
-      this.sourceTexture?.destroy();
-      this.sourceTexture = this.device.createTexture({
-        size: { width: canvas.width, height: canvas.height, depthOrArrayLayers: 1 },
-        format: 'rgba8unorm',
-        usage: 0x02 | 0x04,
-      });
-      this.width = canvas.width;
-      this.height = canvas.height;
+  private ensureDepth(width: number, height: number): void {
+    if (!this.device) return;
+    if (this.depthTexture && width === this.depthWidth && height === this.depthHeight) return;
+    this.depthTexture?.destroy();
+    this.depthTexture = this.device.createTexture({
+      size: { width, height, depthOrArrayLayers: 1 },
+      format: 'depth32float',
+      usage: 0x10,
+    });
+    this.depthWidth = width;
+    this.depthHeight = height;
+  }
+
+  private writeLayer(layer: GpuFrameLayer, outputView: unknown, background: { r: number; g: number; b: number; a: number }, firstLayer: boolean): void {
+    const device = this.device!;
+    const pipeline = this.pipelines.get(normalizeBlendMode(layer.blendMode))!;
+    const resources = this.ensureLayerResources(layer.id, layer.source, layer.matte);
+    device.queue.copyExternalImageToTexture(
+      { source: layer.source },
+      { texture: resources.source },
+      { width: resources.sourceWidth, height: resources.sourceHeight },
+    );
+    const matte = layer.matte ? resources.matte! : this.whiteMatte!;
+    if (layer.matte && resources.matte) {
+      const matteSize = getSourceSize(layer.matte);
+      device.queue.copyExternalImageToTexture(
+        { source: layer.matte },
+        { texture: matte },
+        { width: matteSize.width, height: matteSize.height },
+      );
     }
-    if (layers.length === 0) {
+
+    const grade = layer.grade ?? {};
+    const keyColor = grade.chromaKeyColor ?? [0, 1, 0];
+    device.queue.writeBuffer(resources.uniform, 0, new Float32Array([
+      grade.exposure ?? 0,
+      grade.contrast ?? 1,
+      grade.saturation ?? 1,
+      (grade.opacity ?? 1) * (layer.opacity ?? 1),
+      keyColor[0], keyColor[1], keyColor[2], 0,
+      grade.chromaKeyThreshold ?? 0.18,
+      grade.chromaKeySoftness ?? 0.12,
+      grade.chromaKeyColor ? 1 : 0,
+      grade.invertMatte ? 1 : 0,
+    ]));
+
+    const vertices = layer.vertices && layer.vertices.length >= 15 ? layer.vertices : QUAD;
+    if (vertices.byteLength > resources.vertexBytes) {
+      resources.vertex.destroy();
+      resources.vertex = device.createBuffer({ size: vertices.byteLength, usage: 0x20 | 0x08 });
+      resources.vertexBytes = vertices.byteLength;
+    }
+    device.queue.writeBuffer(resources.vertex, 0, vertices);
+    resources.vertexCount = vertices.length / 5;
+
+    const bindGroup = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: resources.source.createView() },
+        { binding: 1, resource: matte.createView() },
+        { binding: 2, resource: this.sampler },
+        { binding: 3, resource: { buffer: resources.uniform } },
+      ],
+    });
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{
+        view: outputView,
+        clearValue: firstLayer ? background : { r: 0, g: 0, b: 0, a: 0 },
+        loadOp: firstLayer ? 'clear' : 'load',
+        storeOp: 'store',
+      }],
+      depthStencilAttachment: {
+        view: this.depthTexture!.createView(),
+        depthClearValue: 1,
+        depthLoadOp: 'clear',
+        depthStoreOp: 'discard',
+      },
+    });
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.setVertexBuffer(0, resources.vertex);
+    pass.draw(resources.vertexCount);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+  }
+
+  render(canvas: HTMLCanvasElement, layers: GpuFrameLayer[], options: GpuFrameRenderOptions = {}): boolean {
+    if (this.disposed || !this.device || !this.context || !this.whiteMatte || this.pipelines.size === 0) return false;
+    const overlayLayer: GpuFrameLayer | null = options.overlay
+      ? { id: '__kinetix-editor-overlay__', source: options.overlay, opacity: 1 }
+      : null;
+    const renderLayers = overlayLayer ? [...layers, overlayLayer] : layers;
+    const firstSource = renderLayers[0]?.source;
+    const sourceSize = firstSource ? getSourceSize(firstSource) : {
+      width: options.width ?? canvas.width,
+      height: options.height ?? canvas.height,
+    };
+    const width = Math.max(1, options.width ?? sourceSize.width);
+    const height = Math.max(1, options.height ?? sourceSize.height);
+    if (width > this.device.limits.maxTextureDimension2D || height > this.device.limits.maxTextureDimension2D) return false;
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    this.ensureDepth(width, height);
+    const outputView = this.context.getCurrentTexture().createView();
+    const background = parseBackground(options.backgroundColor);
+    if (renderLayers.length === 0) {
       const encoder = this.device.createCommandEncoder();
       const pass = encoder.beginRenderPass({
-        colorAttachments: [{ view: this.context.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+        colorAttachments: [{ view: outputView, clearValue: background, loadOp: 'clear', storeOp: 'store' }],
       });
       pass.end();
       this.device.queue.submit([encoder.finish()]);
-      return true;
+    } else {
+      renderLayers.forEach((layer, index) => {
+        this.writeLayer(layer, outputView, background, index === 0);
+      });
     }
 
-    const outputView = this.context.getCurrentTexture().createView();
-    layers.forEach((layer, index) => {
-      this.device!.queue.copyExternalImageToTexture(
-        { source: layer.source },
-        { texture: this.sourceTexture! },
-        { width: this.width, height: this.height },
-      );
-
-      let matte = this.whiteMatte!;
-      if (layer.matte) {
-        const dims = layer.matte as unknown as { width?: number; height?: number; videoWidth?: number; videoHeight?: number; displayWidth?: number; displayHeight?: number };
-        const mw = Math.max(1, dims.width ?? dims.videoWidth ?? dims.displayWidth ?? this.width);
-        const mh = Math.max(1, dims.height ?? dims.videoHeight ?? dims.displayHeight ?? this.height);
-        if (!this.matteTexture || mw !== this.matteWidth || mh !== this.matteHeight) {
-          this.matteTexture?.destroy();
-          this.matteTexture = this.device!.createTexture({
-            size: { width: mw, height: mh, depthOrArrayLayers: 1 },
-            format: 'rgba8unorm',
-            usage: 0x02 | 0x04,
-          });
-          this.matteWidth = mw;
-          this.matteHeight = mh;
-        }
-        matte = this.matteTexture;
-        this.device!.queue.copyExternalImageToTexture({ source: layer.matte }, { texture: matte }, { width: mw, height: mh });
-      }
-
-      const grade = layer.effects ?? {};
-      const keyColor = grade.chromaKeyColor ?? [0, 1, 0];
-      const uniforms = new Float32Array([
-        grade.exposure ?? 0, grade.contrast ?? 1, grade.saturation ?? 1, grade.opacity ?? 1,
-        keyColor[0], keyColor[1], keyColor[2], 0,
-        grade.chromaKeyThreshold ?? 0.18, grade.chromaKeySoftness ?? 0.12,
-        grade.chromaKeyColor ? 1 : 0, grade.invertMatte ? 1 : 0,
-      ]);
-      this.device!.queue.writeBuffer(this.uniformBuffer!, 0, uniforms);
-      const bindGroup = this.device!.createBindGroup({
-        layout: this.pipeline!.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: this.sourceTexture!.createView() },
-          { binding: 1, resource: matte.createView() },
-          { binding: 2, resource: this.sampler },
-          { binding: 3, resource: { buffer: this.uniformBuffer } },
-        ],
-      });
-      const encoder = this.device!.createCommandEncoder();
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [{
-          view: outputView,
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: index === 0 ? 'clear' : 'load',
-          storeOp: 'store',
-        }],
-      });
-      pass.setPipeline(this.pipeline);
-      pass.setBindGroup(0, bindGroup);
-      pass.draw(6);
-      pass.end();
-      this.device!.queue.submit([encoder.finish()]);
-    });
+    const active = new Set(renderLayers.map((layer) => layer.id));
+    for (const [id, resources] of this.resources) {
+      if (active.has(id)) continue;
+      resources.source.destroy();
+      resources.matte?.destroy();
+      resources.uniform.destroy();
+      resources.vertex.destroy();
+      this.resources.delete(id);
+    }
     return true;
   }
 
   private disposeResources(): void {
-    this.sourceTexture?.destroy();
-    this.matteTexture?.destroy();
+    for (const resources of this.resources.values()) {
+      resources.source.destroy();
+      resources.matte?.destroy();
+      resources.uniform.destroy();
+      resources.vertex.destroy();
+    }
+    this.resources.clear();
     this.whiteMatte?.destroy();
-    this.uniformBuffer?.destroy();
-    this.sourceTexture = null;
-    this.matteTexture = null;
+    this.depthTexture?.destroy();
     this.whiteMatte = null;
-    this.uniformBuffer = null;
-    this.pipeline = null;
+    this.depthTexture = null;
+    this.depthWidth = 0;
+    this.depthHeight = 0;
+    this.pipelines.clear();
     this.device = null;
     this.context = null;
   }
