@@ -430,7 +430,20 @@ function getOrLoadImage(
 }
 
 function videoFrameCacheKey(src: string, mediaTime: number): string {
-  return `${src}\\u0000${Math.round(Math.max(0, mediaTime) * 1_000_000)}`;
+  return `${src}::${Math.round(Math.max(0, mediaTime) * 1_000_000)}`;
+}
+
+function getMp4Demuxer(
+  cache: MediaCache,
+  src: string,
+  blob: Blob
+): Promise<Mp4VideoDemuxer> {
+  let promise = cache.videoDemuxers.get(src);
+  if (!promise) {
+    promise = Mp4VideoDemuxer.open(blob);
+    cache.videoDemuxers.set(src, promise);
+  }
+  return promise;
 }
 
 function rememberDecodedVideoFrame(
@@ -443,7 +456,7 @@ function rememberDecodedVideoFrame(
   if (previous && previous !== frame) previous.close();
   cache.decodedVideoFrames.set(key, frame);
   // Keep at most two decoded seek frames per source to bound retained GPU memory.
-  const sourcePrefix = `${src}\\u0000`;
+  const sourcePrefix = `${src}::`;
   const sourceKeys = [...cache.decodedVideoFrames.keys()].filter((item) => item.startsWith(sourcePrefix));
   while (sourceKeys.length > 2) {
     const oldest = sourceKeys.shift();
@@ -474,15 +487,10 @@ function getOrLoadVideo(
     }
 
     let request = cache.videoFrameRequests.get(frameKey);
-    if (!request && !decodedFrame) {
+    if (!decodedFrame && (!request || (!request.loading && !request.failed))) {
       request = { targetUs, loading: true, failed: false };
       cache.videoFrameRequests.set(frameKey, request);
-      let demuxerPromise = cache.videoDemuxers.get(src);
-      if (!demuxerPromise) {
-        demuxerPromise = Mp4VideoDemuxer.open(importedMp4);
-        cache.videoDemuxers.set(src, demuxerPromise);
-      }
-      void demuxerPromise
+      void getMp4Demuxer(cache, src, importedMp4)
         .then((demuxer) => demuxer.decodeFrameAt(localMediaTime))
         .then((frame) => {
           if (cache.videoFrameRequests.get(frameKey) !== request) {
@@ -594,6 +602,26 @@ export async function awaitMediaReadyForFrame(
           });
         }
       } else if (clip.kind === 'video') {
+        const importedMp4 = cache.videoFiles.get(clip.src);
+        if (importedMp4) {
+          const target = Math.max(0, clip.sourceIn + getClipLocalTime(clip, playheadTime));
+          const targetUs = Math.round(target * 1_000_000);
+          const frameKey = videoFrameCacheKey(clip.src, target);
+          if (cache.decodedVideoFrames.has(frameKey)) return;
+          const request = { targetUs, loading: true, failed: false };
+          cache.videoFrameRequests.set(frameKey, request);
+          try {
+            const demuxer = await getMp4Demuxer(cache, clip.src, importedMp4);
+            const frame = await demuxer.decodeFrameAt(target);
+            rememberDecodedVideoFrame(cache, frameKey, clip.src, frame);
+            request.loading = false;
+            return;
+          } catch {
+            request.loading = false;
+            request.failed = true;
+            // Retain the existing HTMLVideoElement path for unsupported codecs or containers.
+          }
+        }
         let video = cache.videos.get(clip.src);
         if (!video) {
           video = document.createElement('video');
