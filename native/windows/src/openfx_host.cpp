@@ -348,7 +348,7 @@ OfxStatus ParamGetNumKeys(OfxParamHandle, unsigned int* count) {
   return kOfxStatOK;
 }
 OfxStatus ParamGetKeyTime(OfxParamHandle, unsigned int, OfxTime*) { return kOfxStatErrBadIndex; }
-OfxStatus ParamGetKeyIndex(OfxParamHandle, OfxTime, int, unsigned int*) { return kOfxStatErrBadIndex; }
+OfxStatus ParamGetKeyIndex(OfxParamHandle, OfxTime, int, int*) { return kOfxStatErrBadIndex; }
 OfxStatus ParamDeleteKey(OfxParamHandle, OfxTime) { return kOfxStatErrUnsupported; }
 OfxStatus ParamDeleteAllKeys(OfxParamHandle) { return kOfxStatErrUnsupported; }
 OfxStatus ParamCopy(OfxParamHandle, OfxParamHandle, OfxTime, const OfxRangeD*) { return kOfxStatErrUnsupported; }
@@ -382,7 +382,7 @@ OfxStatus ClipDefine(OfxImageEffectHandle handle, const char* name, OfxPropertyS
   auto clip = std::make_unique<OfxImageClipStruct>();
   clip->name = name;
   clip->properties = std::make_unique<OfxPropertySetStruct>();
-  SetString(PropertyHandle(clip->properties.get()), kOfxPropType, 0, OfxTypeImageClip);
+  SetString(PropertyHandle(clip->properties.get()), kOfxPropType, 0, "OfxTypeImageClip");
   SetString(PropertyHandle(clip->properties.get()), kOfxPropName, 0, name);
   SetString(PropertyHandle(clip->properties.get()), kOfxPropLabel, 0, name);
   auto* result = clip.get();
@@ -725,7 +725,8 @@ PluginResult InspectPlugin(const std::filesystem::path& path) {
     if (!plugin->pluginApi || std::strcmp(plugin->pluginApi, kOfxImageEffectPluginApi) != 0) continue;
 
     HostCallContext context;
-    SetString(PropertyHandle(&context.descriptor.properties.emplace()), kOfxPropType, 0, kOfxTypeImageEffect);
+    context.descriptor.properties = std::make_unique<OfxPropertySetStruct>();
+    SetString(PropertyHandle(context.descriptor.properties.get()), kOfxPropType, 0, kOfxTypeImageEffect);
     context.descriptor.parameters = std::make_unique<OfxParamSetStruct>();
     context.descriptor.parameters->properties = std::make_unique<OfxPropertySetStruct>();
     SetString(PropertyHandle(context.descriptor.parameters->properties.get()), kOfxPropType, 0, kOfxTypeParameter);
