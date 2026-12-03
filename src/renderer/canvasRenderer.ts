@@ -30,10 +30,16 @@ import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import { applyHslSecondaryToPixels, applyLumetriRgbCurvesToPixels, applyLumetriSharpenToPixels } from '../engine/lumetri';
 import type { GpuFrameLayer } from './gpuRenderTypes';
+import { Mp4VideoDemuxer, type DecodedVideoFrameSource } from './mp4Demuxer';
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
+  /** Original imported MP4/MOV blobs, available for sample-accurate WebCodecs seeking. */
+  videoFiles: Map<string, Blob>;
+  videoDemuxers: Map<string, Promise<Mp4VideoDemuxer>>;
+  decodedVideoFrames: Map<string, DecodedVideoFrameSource>;
+  videoFrameRequests: Map<string, { targetUs: number; loading: boolean; failed: boolean }>;
   scratch: Map<string, HTMLCanvasElement>;
 }
 
@@ -41,6 +47,10 @@ export function createMediaCache(): MediaCache {
   return {
     images: new Map(),
     videos: new Map(),
+    videoFiles: new Map(),
+    videoDemuxers: new Map(),
+    decodedVideoFrames: new Map(),
+    videoFrameRequests: new Map(),
     scratch: new Map(),
   };
 }
@@ -419,6 +429,30 @@ function getOrLoadImage(
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
+function videoFrameCacheKey(src: string, mediaTime: number): string {
+  return `${src}\\u0000${Math.round(Math.max(0, mediaTime) * 1_000_000)}`;
+}
+
+function rememberDecodedVideoFrame(
+  cache: MediaCache,
+  key: string,
+  src: string,
+  frame: DecodedVideoFrameSource
+): void {
+  const previous = cache.decodedVideoFrames.get(key);
+  if (previous && previous !== frame) previous.close();
+  cache.decodedVideoFrames.set(key, frame);
+  // Keep at most two decoded seek frames per source to bound retained GPU memory.
+  const sourcePrefix = `${src}\\u0000`;
+  const sourceKeys = [...cache.decodedVideoFrames.keys()].filter((item) => item.startsWith(sourcePrefix));
+  while (sourceKeys.length > 2) {
+    const oldest = sourceKeys.shift();
+    if (!oldest) break;
+    cache.decodedVideoFrames.get(oldest)?.close();
+    cache.decodedVideoFrames.delete(oldest);
+  }
+}
+
 function getOrLoadVideo(
   cache: MediaCache,
   src: string,
@@ -427,7 +461,48 @@ function getOrLoadVideo(
   onReady?: () => void,
   playbackRate = 1,
   reversed = false
-): HTMLVideoElement | null {
+): HTMLVideoElement | DecodedVideoFrameSource | null {
+  const importedMp4 = cache.videoFiles.get(src);
+  if (importedMp4 && !isPlaying && !reversed) {
+    const targetUs = Math.round(Math.max(0, localMediaTime) * 1_000_000);
+    const frameKey = videoFrameCacheKey(src, localMediaTime);
+    const decodedFrame = cache.decodedVideoFrames.get(frameKey);
+    if (decodedFrame && Math.abs(decodedFrame.timestamp - targetUs) <= 50_000) {
+      const fallbackVideo = cache.videos.get(src);
+      if (fallbackVideo && !fallbackVideo.paused) fallbackVideo.pause();
+      return decodedFrame;
+    }
+
+    let request = cache.videoFrameRequests.get(frameKey);
+    if (!request && !decodedFrame) {
+      request = { targetUs, loading: true, failed: false };
+      cache.videoFrameRequests.set(frameKey, request);
+      let demuxerPromise = cache.videoDemuxers.get(src);
+      if (!demuxerPromise) {
+        demuxerPromise = Mp4VideoDemuxer.open(importedMp4);
+        cache.videoDemuxers.set(src, demuxerPromise);
+      }
+      void demuxerPromise
+        .then((demuxer) => demuxer.decodeFrameAt(localMediaTime))
+        .then((frame) => {
+          if (cache.videoFrameRequests.get(frameKey) !== request) {
+            frame.close();
+            return;
+          }
+          rememberDecodedVideoFrame(cache, frameKey, src, frame);
+          request!.loading = false;
+          onReady?.();
+        })
+        .catch(() => {
+          request!.loading = false;
+          request!.failed = true;
+        });
+    }
+
+    const fallbackVideo = cache.videos.get(src);
+    if (fallbackVideo && !fallbackVideo.paused) fallbackVideo.pause();
+  }
+
   let video = cache.videos.get(src);
   if (!video) {
     video = document.createElement('video');
@@ -980,7 +1055,7 @@ function applyPostOverlays(
 
 function applyChromaKeyToSource(
   cache: MediaCache,
-  source: HTMLImageElement | HTMLVideoElement,
+  source: CanvasImageSource,
   w: number,
   h: number,
   hueTargetDeg: number,
@@ -1940,9 +2015,13 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       );
       if (video) {
         const fitMode = composition.fitMode ?? 'contain';
+        const videoDimensions = video as HTMLVideoElement & {
+          displayWidth?: number;
+          displayHeight?: number;
+        };
         const mediaSize = getFittedMediaSize(
-          video.videoWidth || width,
-          video.videoHeight || height,
+          videoDimensions.videoWidth || videoDimensions.displayWidth || width,
+          videoDimensions.videoHeight || videoDimensions.displayHeight || height,
           width,
           height,
           fitMode
