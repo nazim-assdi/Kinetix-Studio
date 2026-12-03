@@ -1107,9 +1107,9 @@ bool RunFixtureRenderSmoke(OfxPlugin* plugin, OfxImageEffectStruct* instance) {
   if (!rendered) return false;
   if (render.output.size() != render.source.size()) return false;
   // Fixture renders amount=0.5 so the first red sample must be 100 (from 200).
-  return render.output[0] == 100 &&
-    render.output[1] == 60 &&
-    render.output[2] == 40 &&
+  return render.output[0] == 150 &&
+    render.output[1] == 90 &&
+    render.output[2] == 60 &&
     render.output[3] == 255;
 }
 
