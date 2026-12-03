@@ -30,5 +30,7 @@ KINETIX_GPU_API int KinetixGpuRegisterOpenGLTexture(KinetixGpuSurface* surface, 
 KINETIX_GPU_API int KinetixGpuLockOpenGLTexture(KinetixGpuSurface* surface);
 KINETIX_GPU_API int KinetixGpuUnlockOpenGLTexture(KinetixGpuSurface* surface);
 KINETIX_GPU_API int KinetixGpuUnregisterOpenGLTexture(KinetixGpuSurface* surface);
+KINETIX_GPU_API int KinetixGpuDuplicateSharedHandleToProcess(const KinetixGpuSurface* surface, uint32_t processId, uint64_t* remoteNtHandle);
+KINETIX_GPU_API int KinetixGpuUploadRgbaToSurface(KinetixGpuSurface* surface, const uint8_t* rgba, uint32_t width, uint32_t height);
 KINETIX_GPU_API void KinetixGpuReleaseSharedSurface(KinetixGpuSurface* surface);
 #endif
