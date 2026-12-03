@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/patch-three-gpu-pathtracer.mjs",
     "dev": "tsx server-cli.ts",
     "start": "tsx server-cli.ts",
     "build": "vite build",
