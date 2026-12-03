@@ -14,8 +14,9 @@ export interface Text3DRenderOptions {
   fontSize: number;
   color: string;
   extrusionDepth?: number;
+  onReady?: () => void;
 }
-export type Text3DMode = 'extruded' | 'cube' | 'cylinder' | 'sphere-orbit' | 'camera-flythrough' | 'flip' | 'helix' | 'shatter' | 'orbit' | 'tunnel' | 'ribbon';
+export type Text3DMode = 'extruded' | 'cube' | 'cylinder' | 'sphere-orbit' | 'camera-flythrough' | 'flip' | 'helix' | 'shatter' | 'orbit' | 'tunnel' | 'ribbon' | 'fold' | 'parallax' | 'isometric';
 
 export function resolveText3DMode(variant: number): Text3DMode {
   switch (variant) {
@@ -24,9 +25,12 @@ export function resolveText3DMode(variant: number): Text3DMode {
     case 5: return 'sphere-orbit';
     case 6: return 'flip';
     case 7: return 'camera-flythrough';
+    case 10: return 'isometric';
     case 15: return 'shatter';
+    case 16: return 'fold';
     case 17: return 'helix';
     case 18: return 'tunnel';
+    case 20: return 'parallax';
     case 21: return 'orbit';
     case 22: return 'ribbon';
     default: return 'extruded';
@@ -137,6 +141,7 @@ export class Text3DAnimatorRenderer {
   private renderer: THREE.WebGLRenderer | null = null;
   private readonly states = new Map<string, SceneState>();
   private useClock = 0;
+  private onFontReady: (() => void) | null = null;
   private readonly outputWidth = 768;
   private readonly outputHeight = 384;
 
@@ -145,7 +150,7 @@ export class Text3DAnimatorRenderer {
     this.fontPromise = new Promise((resolve) => {
       try {
         const url = new URL('fonts/helvetiker_regular.typeface.json', document.baseURI).toString();
-        new FontLoader().load(url, (font) => { this.font = font; resolve(font); }, undefined, () => resolve(null));
+        new FontLoader().load(url, (font) => { this.font = font; resolve(font); this.onFontReady?.(); }, undefined, () => resolve(null));
       } catch { resolve(null); }
     });
   }
@@ -257,7 +262,7 @@ export class Text3DAnimatorRenderer {
         mainMesh.rotation.y = Math.PI / 2;
         orbitGroup.add(mainMesh);
       } else glyphs = makeGlyphs(orbitGroup, options.text, font, material, mode);
-    } else if (mode === 'helix' || mode === 'ribbon' || mode === 'shatter') {
+    } else if (mode === 'helix' || mode === 'ribbon' || mode === 'shatter' || mode === 'fold' || mode === 'parallax') {
       glyphs = makeGlyphs(animatedGroup, options.text, font, material, mode);
     } else {
       const depth = mode === 'flip' ? 0.24 : mode === 'camera-flythrough' ? 0.42 : 0.2;
@@ -297,6 +302,7 @@ export class Text3DAnimatorRenderer {
   }
 
   render(options: Text3DRenderOptions): HTMLCanvasElement | null {
+    this.onFontReady = options.onReady ?? this.onFontReady;
     this.loadFont();
     if (!this.ensureRenderer() || !this.font) return null;
     const signature = [options.text, options.variant, options.fontSize, options.color, options.extrusionDepth ?? 0].join('|');
@@ -348,7 +354,22 @@ export class Text3DAnimatorRenderer {
     } else if (mode === 'orbit') {
       if (state.orbitGroup) state.orbitGroup.rotation.set(0.24 + Math.sin(localTime * 0.7) * 0.16, localTime * 0.9, 0.18);
     } else if (mode === 'helix') group.rotation.y = localTime * 0.8;
-    else if (mode === 'ribbon') {
+    else if (mode === 'isometric') {
+      group.rotation.set(-Math.PI / 6, Math.PI / 4 + Math.sin(localTime * 1.4) * 0.035, 0);
+    } else if (mode === 'fold') {
+      for (const glyph of state.glyphs) {
+        const stagger = glyph.index * 0.035;
+        const fold = easeOutCubic((localTime - stagger) / Math.max(0.22, options.duration));
+        glyph.mesh.rotation.y = glyph.baseRotation.y + (1 - fold) * (glyph.index % 2 ? -1 : 1) * Math.PI * 0.72;
+        glyph.mesh.position.z = glyph.basePosition.z + Math.sin(fold * Math.PI) * 0.08;
+      }
+    } else if (mode === 'parallax') {
+      for (const glyph of state.glyphs) {
+        const phase = localTime * (1.5 + (glyph.index % 5) * 0.16) + glyph.index * 0.7;
+        glyph.mesh.position.set(glyph.basePosition.x, glyph.basePosition.y + Math.sin(phase) * 0.14, glyph.basePosition.z + Math.cos(phase * 0.76) * 0.28);
+        glyph.mesh.rotation.y = glyph.baseRotation.y + Math.sin(phase) * 0.12;
+      }
+    } else if (mode === 'ribbon') {
       group.rotation.y = Math.sin(localTime * 0.8) * 0.28;
       for (const glyph of state.glyphs) {
         glyph.mesh.rotation.y = glyph.baseRotation.y + Math.sin(localTime * 2.4 + glyph.index * 0.42) * 0.26 * intensity;
