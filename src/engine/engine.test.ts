@@ -1929,8 +1929,11 @@ test('dimensional text presets resolve to real 3D mesh and camera animation mode
   assert.equal(resolveText3DMode(4), 'cylinder');
   assert.equal(resolveText3DMode(5), 'sphere-orbit');
   assert.equal(resolveText3DMode(7), 'camera-flythrough');
+  assert.equal(resolveText3DMode(10), 'isometric');
   assert.equal(resolveText3DMode(15), 'shatter');
+  assert.equal(resolveText3DMode(16), 'fold');
   assert.equal(resolveText3DMode(17), 'helix');
+  assert.equal(resolveText3DMode(20), 'parallax');
   assert.equal(resolveText3DMode(21), 'orbit');
   assert.equal(resolveText3DMode(22), 'ribbon');
   assert.equal(resolveText3DMode(1), 'extruded');
