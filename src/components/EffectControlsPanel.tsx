@@ -55,7 +55,7 @@ interface OpenFxPluginScanResult {
   note?: string;
 }
 
-const OpenFxPluginPanel: React.FC<{ selectedClipId: string | null; onAddToClip: (clipId: string, plugin: { path: string; identifier: string; version: string; parameters: NativeOfxParameterDescriptor[] }) => void }> = ({ selectedClipId, onAddToClip }) => {
+const OpenFxPluginPanel: React.FC<{ selectedClipId: string | null; hasNativeOfxEffect?: boolean; onAddToClip: (clipId: string, plugin: { path: string; identifier: string; version: string; parameters: NativeOfxParameterDescriptor[] }) => void }> = ({ selectedClipId, hasNativeOfxEffect = false, onAddToClip }) => {
   const [searchPath, setSearchPath] = React.useState('');
   const [result, setResult] = React.useState<OpenFxPluginScanResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -124,7 +124,7 @@ const OpenFxPluginPanel: React.FC<{ selectedClipId: string | null; onAddToClip: 
               </div>
               <button
                 type="button"
-                disabled={!selectedClipId || !plugin.described}
+                disabled={!selectedClipId || hasNativeOfxEffect || !plugin.described}
                 onClick={() => selectedClipId && onAddToClip(selectedClipId, plugin)}
                 className="mt-1.5 rounded bg-[#24364B] px-2 py-1 text-[9px] font-semibold text-[#C7E2FF] hover:bg-[#2D4A68] disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -459,7 +459,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
       {/* Scrollable Inspector */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#242831] min-h-0">
-        <OpenFxPluginPanel selectedClipId={selectedClip.id} onAddToClip={onAddNativeOfxEffect} />
+        <OpenFxPluginPanel selectedClipId={selectedClip.id} hasNativeOfxEffect={selectedClip.effects.some((effect) => effect.type === 'native-ofx')} onAddToClip={onAddNativeOfxEffect} />
         {showTransform && (
           <div className="p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-1.5">
