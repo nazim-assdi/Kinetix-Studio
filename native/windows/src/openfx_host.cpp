@@ -1562,23 +1562,61 @@ std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
 
 
 std::string ReadJsonStringField(const std::string& json, const std::string& key) {
-  const std::regex expression("\"" + key + R"JSON(\s*:\s*"((?:\\.|[^"\\])*)")JSON");
-  std::smatch match;
-  if (!std::regex_search(json, match, expression)) return {};
-  std::string value = match[1].str();
+  const std::string token = "\"" + key + "\"";
+  const auto keyPosition = json.find(token);
+  if (keyPosition == std::string::npos) return {};
+  auto position = json.find(':', keyPosition + token.size());
+  if (position == std::string::npos) return {};
+  ++position;
+  while (position < json.size() && std::isspace(static_cast<unsigned char>(json[position]))) ++position;
+  if (position >= json.size() || json[position] != '"') return {};
+  ++position;
+
   std::string output;
-  for (size_t i = 0; i < value.size(); ++i) {
-    if (value[i] == '\\' && i + 1 < value.size()) {
-      const char next = value[++i];
-      switch (next) {
-        case 'n': output.push_back('\n'); break;
-        case 'r': output.push_back('\r'); break;
-        case 't': output.push_back('\t'); break;
-        default: output.push_back(next); break;
+  output.reserve(64);
+  for (; position < json.size(); ++position) {
+    const char ch = json[position];
+    if (ch == '"') return output;
+    if (ch != '\\') {
+      output.push_back(ch);
+      continue;
+    }
+    if (++position >= json.size()) return {};
+    switch (json[position]) {
+      case '"': output.push_back('"'); break;
+      case '\\': output.push_back('\\'); break;
+      case '/': output.push_back('/'); break;
+      case 'b': output.push_back('\b'); break;
+      case 'f': output.push_back('\f'); break;
+      case 'n': output.push_back('\n'); break;
+      case 'r': output.push_back('\r'); break;
+      case 't': output.push_back('\t'); break;
+      case 'u': {
+        if (position + 4 >= json.size()) return {};
+        unsigned int codePoint = 0;
+        for (int digit = 0; digit < 4; ++digit) {
+          const char hex = json[++position];
+          codePoint <<= 4;
+          if (hex >= '0' && hex <= '9') codePoint |= static_cast<unsigned int>(hex - '0');
+          else if (hex >= 'a' && hex <= 'f') codePoint |= static_cast<unsigned int>(hex - 'a' + 10);
+          else if (hex >= 'A' && hex <= 'F') codePoint |= static_cast<unsigned int>(hex - 'A' + 10);
+          else return {};
+        }
+        if (codePoint <= 0x7f) output.push_back(static_cast<char>(codePoint));
+        else if (codePoint <= 0x7ff) {
+          output.push_back(static_cast<char>(0xc0 | (codePoint >> 6)));
+          output.push_back(static_cast<char>(0x80 | (codePoint & 0x3f)));
+        } else {
+          output.push_back(static_cast<char>(0xe0 | (codePoint >> 12)));
+          output.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3f)));
+          output.push_back(static_cast<char>(0x80 | (codePoint & 0x3f)));
+        }
+        break;
       }
-    } else output.push_back(value[i]);
+      default: return {};
+    }
   }
-  return output;
+  return {};
 }
 
 double ReadJsonNumberField(const std::string& json, const std::string& key, double fallback = 0.0) {
@@ -2229,7 +2267,7 @@ int ScanAndDescribe(const std::wstring& searchPath) {
 
   std::cout << "{\"ok\":true,\"pluginBinariesScanned\":" << binaries.size()
             << ",\"pluginsDescribed\":" << std::count_if(results.begin(), results.end(), [](const PluginResult& item) { return item.described; })
-            << ",\"renderingEnabled\":false,\"plugins\":[";
+            << ",\"renderingEnabled\":true,\"plugins\":[";
   for (size_t index = 0; index < results.size(); ++index) {
     if (index) std::cout << ",";
     const auto& item = results[index];
