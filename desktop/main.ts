@@ -121,7 +121,7 @@ function sendNativeOfxRequest(
     }, timeoutMs);
     nativeOfxPending.set(id, { resolve, reject, timeout });
     try {
-      child.stdin.write(JSON.stringify({ ...request, id }) + '\n');
+      serviceInput.write(JSON.stringify({ ...request, id }) + '\n');
     } catch (error) {
       nativeOfxPending.delete(id);
       clearTimeout(timeout);
@@ -272,6 +272,23 @@ ipcMain.handle('kinetix:scan-openfx-plugins', async (_event, requestedPath?: unk
   };
 });
 
+ipcMain.handle('kinetix:destroy-openfx-instance', async (_event, raw: unknown) => {
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid OpenFX instance release request.');
+  const args = raw as { clipId?: unknown; effectId?: unknown };
+  const clipId = typeof args.clipId === 'string' ? args.clipId : '';
+  const effectId = typeof args.effectId === 'string' ? args.effectId : '';
+  if (!/^[A-Za-z0-9_.:-]{1,120}$/.test(clipId) ||
+      !/^[A-Za-z0-9_.:-]{1,120}$/.test(effectId)) {
+    throw new Error('The OpenFX clip or effect identifier is invalid.');
+  }
+  if (!nativeOfxService || nativeOfxService.exitCode !== null) return { destroyed: true };
+  const reply = await sendNativeOfxRequest({
+    method: 'destroy-instance',
+    sessionKey: clipId + ':' + effectId,
+  }, 30_000);
+  return { destroyed: reply.result?.destroyed === true };
+});
+
 ipcMain.handle('kinetix:render-openfx-frame', async (_event, raw: unknown) => {
   if (!raw || typeof raw !== 'object') throw new Error('Invalid OpenFX render request.');
   const args = raw as {
@@ -328,7 +345,8 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, raw: unknown) => {
   const inputPath = path.join(inputDirectory, randomUUID() + '.rgba');
   await writeFile(inputPath, rgbaView);
   let imported: ReturnType<typeof sharedTexture.importSharedTexture> | null = null;
-  let sent = false;
+  let nativeFrameId: string | null = null;
+  let releaseCallbackInstalled = false;
   try {
     const reply = await sendNativeOfxRequest({
       method: 'render',
@@ -345,6 +363,7 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, raw: unknown) => {
     });
     const result = reply.result ?? {};
     const frameId = String(result.frameId ?? '');
+    nativeFrameId = frameId || null;
     const handleValue = String(result.handle ?? '');
     if (!frameId || !/^\\d+$/.test(handleValue)) {
       throw new Error('The native OpenFX service returned an invalid shared texture handle.');
@@ -364,6 +383,7 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, raw: unknown) => {
         });
       },
     });
+    releaseCallbackInstalled = true;
     await sharedTexture.sendSharedTexture({
       frame: mainWindow.webContents.mainFrame,
       importedSharedTexture: imported,
@@ -378,7 +398,6 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, raw: unknown) => {
       renderPath: String(result.renderPath ?? 'unknown'),
       instanceReused: result.instanceReused === true,
     });
-    sent = true;
     imported.release();
     imported = null;
     return {
@@ -390,11 +409,10 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, raw: unknown) => {
     };
   } finally {
     if (imported) imported.release();
-    await rm(inputDirectory, { recursive: true, force: true });
-    if (!sent) {
-      // A frame that never reached the renderer must not remain pinned in the helper.
-      // The frame id is only available after its service response.
+    if (nativeFrameId && !releaseCallbackInstalled) {
+      void sendNativeOfxRequest({ method: 'release-frame', frameId: nativeFrameId }, 30_000).catch(() => undefined);
     }
+    await rm(inputDirectory, { recursive: true, force: true });
   }
 });
 ipcMain.handle('kinetix:has-gemini-key', async () => {
@@ -594,6 +612,9 @@ app.on('before-quit', () => {
   quitting = true;
   localServer?.close();
   localServer = null;
+  const service = nativeOfxService;
+  nativeOfxService = null;
+  try { service?.stdin?.end(); } catch { /* Closing stdin lets the helper destroy retained plug-in instances. */ }
 });
 
 app.on('window-all-closed', () => {
