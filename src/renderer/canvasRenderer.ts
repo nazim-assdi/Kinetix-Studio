@@ -30,7 +30,7 @@ import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import { applyHslSecondaryToPixels, applyLumetriRgbCurvesToPixels, applyLumetriSharpenToPixels } from '../engine/lumetri';
 import type { GpuFrameLayer, GpuLayerGrade } from './gpuRenderTypes';
-import { Mp4VideoDemuxer, type DecodedVideoFrameSource } from './mp4Demuxer';
+import { Mp4VideoDemuxer, Mp4VideoPlaybackSession, type DecodedVideoFrameSource } from './mp4Demuxer';
 
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
@@ -40,6 +40,9 @@ export interface MediaCache {
   videoDemuxers: Map<string, Promise<Mp4VideoDemuxer>>;
   decodedVideoFrames: Map<string, DecodedVideoFrameSource>;
   videoFrameRequests: Map<string, { targetUs: number; loading: boolean; failed: boolean }>;
+  videoPlaybackSessions: Map<string, Mp4VideoPlaybackSession>;
+  videoPlaybackSessionPromises: Map<string, Promise<Mp4VideoPlaybackSession>>;
+  videoPlaybackFailures: Set<string>;
   scratch: Map<string, HTMLCanvasElement>;
 }
 
@@ -51,6 +54,9 @@ export function createMediaCache(): MediaCache {
     videoDemuxers: new Map(),
     decodedVideoFrames: new Map(),
     videoFrameRequests: new Map(),
+    videoPlaybackSessions: new Map(),
+    videoPlaybackSessionPromises: new Map(),
+    videoPlaybackFailures: new Set(),
     scratch: new Map(),
   };
 }
@@ -429,10 +435,6 @@ function getOrLoadImage(
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
 
-function videoFrameCacheKey(src: string, mediaTime: number): string {
-  return `${src}::${Math.round(Math.max(0, mediaTime) * 1_000_000)}`;
-}
-
 function getMp4Demuxer(
   cache: MediaCache,
   src: string,
@@ -446,27 +448,6 @@ function getMp4Demuxer(
   return promise;
 }
 
-function rememberDecodedVideoFrame(
-  cache: MediaCache,
-  key: string,
-  src: string,
-  frame: DecodedVideoFrameSource
-): void {
-  const previous = cache.decodedVideoFrames.get(key);
-  if (previous && previous !== frame) previous.close();
-  cache.decodedVideoFrames.set(key, frame);
-  // Keep at most two decoded seek frames per source to bound retained GPU memory.
-  const sourcePrefix = `${src}::`;
-  const sourceKeys = [...cache.decodedVideoFrames.keys()].filter((item) => item.startsWith(sourcePrefix));
-  while (sourceKeys.length > 2) {
-    const oldest = sourceKeys.shift();
-    if (!oldest) break;
-    cache.decodedVideoFrames.get(oldest)?.close();
-    cache.decodedVideoFrames.delete(oldest);
-    cache.videoFrameRequests.delete(oldest);
-  }
-}
-
 function getOrLoadVideo(
   cache: MediaCache,
   src: string,
@@ -477,39 +458,47 @@ function getOrLoadVideo(
   reversed = false
 ): HTMLVideoElement | DecodedVideoFrameSource | null {
   const importedMp4 = cache.videoFiles.get(src);
-  if (importedMp4 && !isPlaying && !reversed) {
-    const targetUs = Math.round(Math.max(0, localMediaTime) * 1_000_000);
-    const frameKey = videoFrameCacheKey(src, localMediaTime);
-    const decodedFrame = cache.decodedVideoFrames.get(frameKey);
-    if (decodedFrame) {
-      const fallbackVideo = cache.videos.get(src);
-      if (fallbackVideo && !fallbackVideo.paused) fallbackVideo.pause();
-      return decodedFrame;
-    }
-
-    let request = cache.videoFrameRequests.get(frameKey);
-    if (!decodedFrame && (!request || (!request.loading && !request.failed))) {
-      request = { targetUs, loading: true, failed: false };
-      cache.videoFrameRequests.set(frameKey, request);
-      void getMp4Demuxer(cache, src, importedMp4)
-        .then((demuxer) => demuxer.decodeFrameAt(localMediaTime))
-        .then((frame) => {
-          if (cache.videoFrameRequests.get(frameKey) !== request) {
-            frame.close();
+  if (importedMp4 && !reversed && !cache.videoPlaybackFailures.has(src)) {
+    let session = cache.videoPlaybackSessions.get(src);
+    if (!session) {
+      let sessionPromise = cache.videoPlaybackSessionPromises.get(src);
+      if (!sessionPromise) {
+        sessionPromise = getMp4Demuxer(cache, src, importedMp4).then((demuxer) =>
+          Mp4VideoPlaybackSession.create(
+            demuxer,
+            onReady,
+            () => {
+              cache.videoPlaybackFailures.add(src);
+              onReady?.();
+            },
+          )
+        );
+        cache.videoPlaybackSessionPromises.set(src, sessionPromise);
+        void sessionPromise.then((created) => {
+          if (cache.videoPlaybackFailures.has(src)) {
+            created.close();
             return;
           }
-          rememberDecodedVideoFrame(cache, frameKey, src, frame);
-          request!.loading = false;
+          cache.videoPlaybackSessions.set(src, created);
           onReady?.();
-        })
-        .catch(() => {
-          request!.loading = false;
-          request!.failed = true;
+        }).catch(() => {
+          cache.videoPlaybackFailures.add(src);
+          onReady?.();
         });
+      }
+    } else {
+      const decodedFrame = session.requestFrame(localMediaTime, isPlaying, playbackRate);
+      if (decodedFrame) {
+        const fallbackVideo = cache.videos.get(src);
+        if (fallbackVideo && !fallbackVideo.paused) fallbackVideo.pause();
+        return decodedFrame;
+      }
+      if (session.error) {
+        session.close();
+        cache.videoPlaybackSessions.delete(src);
+        cache.videoPlaybackFailures.add(src);
+      }
     }
-
-    const fallbackVideo = cache.videos.get(src);
-    if (fallbackVideo && !fallbackVideo.paused) fallbackVideo.pause();
   }
 
   let video = cache.videos.get(src);
