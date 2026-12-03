@@ -65,7 +65,7 @@ bool GetPersistentD3D11Device(ComPtr<ID3D11Device>& device) {
     gPersistentD3D11Device = created;
   }
   device = gPersistentD3D11Device;
-  return device != nullptr;
+  return device.Get() != nullptr;
 }
 }
 
