@@ -414,7 +414,6 @@ export class Text3DAnimatorRenderer {
           this.bokehRenderPass = new RenderPass(state.scene, state.camera);
           this.bokehPass = new BokehPass(state.scene, state.camera, {
             focus: 4.2, aperture: 0.0007, maxblur: 0.012,
-            width: this.outputWidth, height: this.outputHeight,
           });
           this.bokehComposer.addPass(this.bokehRenderPass);
           this.bokehComposer.addPass(this.bokehPass);
