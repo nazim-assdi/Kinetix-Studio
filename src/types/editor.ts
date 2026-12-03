@@ -105,7 +105,8 @@ export type EffectType =
   | 'chromakey'
   | 'sharpen'
   | 'pixelate'
-  | 'halation';
+  | 'halation'
+  | 'native-ofx';
 
 export type TextAnimatorPreset =
   | 'none'
@@ -179,6 +180,10 @@ export interface EffectItem {
   params: Record<string, number>;
   /** Per-parameter AE-style animation curves using clip-local timeline seconds. */
   keyframes?: Record<string, Keyframe[]>;
+  /** Trusted native OpenFX filter descriptor; valid only for native-ofx effects. */
+  nativeOfxIdentifier?: string;
+  nativeOfxPluginPath?: string;
+  nativeOfxContext?: 'OfxImageEffectContextFilter';
 }
 
 export interface LayerMask {
