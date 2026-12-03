@@ -64,6 +64,7 @@ import {
   parseSvgLayersFromText,
 } from './engine/layerImporter';
 import { applyTrackPointsToTargetClip } from './engine/motionTracker';
+import { reparentClipPreservingWorldTransform } from './engine/math3d';
 import { clamp, snapToFrame } from './engine/timecode';
 import { parseSrtSubtitles } from './engine/srt';
 import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './engine/effectKeyframes';
@@ -3178,7 +3179,11 @@ export default function App() {
                 updateClipById(clipId, (c) => ({ ...c, is3D: !c.is3D }), true)
               }
               onSetParent={(clipId, parentId) =>
-                updateClipById(clipId, (c) => ({ ...c, parentId }), true)
+                updateClipById(
+                  clipId,
+                  (clip) => reparentClipPreservingWorldTransform(clip, parentId, clips, playheadTime),
+                  true
+                )
               }
               onResetTransform={handleResetTransform}
               onUpdateBlendMode={(clipId, blendMode: BlendMode) =>
