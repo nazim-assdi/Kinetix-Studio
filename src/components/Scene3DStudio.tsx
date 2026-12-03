@@ -10,6 +10,7 @@ import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { applySculptBrush, type SculptBrushMode } from '../engine/sculpt3d';
@@ -505,25 +506,45 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setShowAddMenu(false);
   }, [markObject, selectObject]);
 
-  const addLight = useCallback((kind: 'ambient' | 'directional' | 'point' | 'spot') => {
+  const addLight = useCallback((kind: 'ambient' | 'directional' | 'point' | 'spot' | 'area' | 'dome') => {
     const scene = sceneRef.current;
     if (!scene) return;
     let light: THREE.Light;
-    if (kind === 'ambient') light = new THREE.AmbientLight('#ffffff', 0.7);
-    else if (kind === 'directional') {
+    if (kind === 'ambient') {
+      light = new THREE.AmbientLight('#ffffff', 0.7);
+    } else if (kind === 'dome') {
+      light = new THREE.HemisphereLight('#DDEBFF', '#394456', 1.1);
+    } else if (kind === 'area') {
+      RectAreaLightUniformsLib.init();
+      const area = new THREE.RectAreaLight('#ffffff', 3, 4, 3);
+      area.position.set(2, 4, 3);
+      light = area;
+    } else if (kind === 'directional') {
       const directional = new THREE.DirectionalLight('#ffffff', 2.4);
       directional.position.set(4, 7, 5);
       directional.castShadow = true;
       directional.shadow.mapSize.set(2048, 2048);
+      directional.shadow.bias = -0.00015;
+      directional.shadow.normalBias = 0.025;
+      directional.shadow.radius = 3;
       light = directional;
     } else if (kind === 'spot') {
       const spot = new THREE.SpotLight('#ffffff', 70, 25, Math.PI / 5, 0.3, 2);
       spot.position.set(3, 5, 4);
       spot.castShadow = true;
+      spot.shadow.mapSize.set(1024, 1024);
+      spot.shadow.bias = -0.00015;
+      spot.shadow.normalBias = 0.025;
+      spot.shadow.radius = 3;
       light = spot;
     } else {
       const point = new THREE.PointLight('#ffffff', 35, 20, 2);
       point.position.set(2, 3, 2);
+      point.castShadow = true;
+      point.shadow.mapSize.set(1024, 1024);
+      point.shadow.bias = -0.00015;
+      point.shadow.normalBias = 0.025;
+      point.shadow.radius = 2;
       light = point;
     }
     markObject(light, 'light', kind.charAt(0).toUpperCase() + kind.slice(1) + ' Light');
@@ -1521,6 +1542,27 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const selectedMesh = inspector?.kind === 'mesh' || inspector?.kind === 'model';
   const selectedPrimitive = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
   const isLight = inspector?.kind === 'light';
+  const selectedThreeLight = selectedRef.current as (THREE.Light & {
+    isSpotLight?: boolean;
+    isPointLight?: boolean;
+    isRectAreaLight?: boolean;
+    isHemisphereLight?: boolean;
+    castShadow?: boolean;
+    shadow?: {
+      bias: number;
+      normalBias: number;
+      radius: number;
+      mapSize: { width: number; height: number; set(width: number, height: number): void };
+      map?: { dispose(): void } | null;
+    };
+    angle?: number;
+    penumbra?: number;
+    distance?: number;
+    decay?: number;
+    width?: number;
+    height?: number;
+    groundColor?: THREE.Color;
+  }) | null;
 
   if (!isOpen) return null;
 
@@ -1679,7 +1721,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                   <button key={kind} type="button" onClick={() => addMesh(kind)} className="rounded px-2 py-1.5 text-left text-[11px] capitalize text-[#D5E2F2] hover:bg-[#26384C]">{kind.replace('-', ' ')}</button>
                 ))}
                 <div className="col-span-2 my-1 border-t border-[#2D3A4B]" />
-                {(['ambient','directional','point','spot'] as const).map((kind) => (
+                {(['ambient','dome','directional','point','spot','area'] as const).map((kind) => (
                   <button key={kind} type="button" onClick={() => addLight(kind)} className="rounded px-2 py-1.5 text-left text-[11px] capitalize text-[#D5E2F2] hover:bg-[#26384C]">{kind} light</button>
                 ))}
                 <button type="button" onClick={addCamera} className="rounded px-2 py-1.5 text-left text-[11px] text-[#D5E2F2] hover:bg-[#26384C]">Perspective camera</button>
@@ -1847,8 +1889,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                   {numberField('Far Clip', inspector.cameraFar, (value) => setCameraValue('far', value), 1)}
                 </div>
               </div>}
-              {isLight && <div className="border-t border-[#2A3747] pt-3">
-                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Light Properties</div>
+              {isLight && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
+                <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Light · Photometrics &amp; Shadows</div>
                 <label className="mb-2 flex items-center justify-between text-[11px] text-[#B5C4D7]">Light Color<input type="color" value={inspector.color} onChange={(event) => {
                   const light = selectedRef.current as THREE.Light | null;
                   if (light) { light.color.set(event.target.value); refreshScene(); }
@@ -1857,6 +1899,87 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                   const light = selectedRef.current as THREE.Light | null;
                   if (light) { light.intensity = Math.max(0, value); refreshScene(); }
                 })}
+                {selectedThreeLight?.isSpotLight && <>
+                  {numberField('Cone Angle · Degrees', (selectedThreeLight.angle ?? Math.PI / 5) * 180 / Math.PI, (value) => {
+                    selectedThreeLight.angle = value * Math.PI / 180;
+                    refreshScene();
+                  }, 1)}
+                  {numberField('Cone Feather · Penumbra', selectedThreeLight.penumbra ?? 0.3, (value) => {
+                    selectedThreeLight.penumbra = value;
+                    refreshScene();
+                  }, 0.01)}
+                  {numberField('Range', selectedThreeLight.distance ?? 0, (value) => {
+                    selectedThreeLight.distance = value;
+                    refreshScene();
+                  }, 1)}
+                </>}
+                {selectedThreeLight?.isPointLight && <>
+                  {numberField('Range', selectedThreeLight.distance ?? 0, (value) => {
+                    selectedThreeLight.distance = value;
+                    refreshScene();
+                  }, 1)}
+                  {numberField('Decay', selectedThreeLight.decay ?? 2, (value) => {
+                    selectedThreeLight.decay = value;
+                    refreshScene();
+                  }, 0.1)}
+                </>}
+                {selectedThreeLight?.isRectAreaLight && <>
+                  {numberField('Area Width', selectedThreeLight.width ?? 4, (value) => {
+                    selectedThreeLight.width = value;
+                    refreshScene();
+                  })}
+                  {numberField('Area Height', selectedThreeLight.height ?? 3, (value) => {
+                    selectedThreeLight.height = value;
+                    refreshScene();
+                  })}
+                  <p className="text-[9px] leading-4 text-[#7F91A8]">Rectangular area lights provide soft source illumination but do not cast shadow maps in Three.js.</p>
+                </>}
+                {selectedThreeLight?.isHemisphereLight && (
+                  <label className="flex items-center justify-between text-[10px] text-[#A3B4C9]">Ground Color<input type="color"
+                    value={'#' + (selectedThreeLight.groundColor?.getHexString() ?? '394456')}
+                    onChange={(event) => {
+                      selectedThreeLight.groundColor?.set(event.target.value);
+                      refreshScene();
+                    }} className="h-6 w-10 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
+                )}
+                {selectedThreeLight && selectedThreeLight.shadow && <>
+                  <label className="flex items-center justify-between text-[10px] text-[#A3B4C9]">
+                    Cast Shadows
+                    <input type="checkbox" checked={Boolean(selectedThreeLight.castShadow)} onChange={(event) => {
+                      selectedThreeLight.castShadow = event.target.checked;
+                      refreshScene();
+                    }} />
+                  </label>
+                  <label className="block text-[10px] text-[#A3B4C9]">Shadow Map Resolution
+                    <select value={selectedThreeLight.shadow.mapSize.width} onChange={(event) => {
+                      const resolution = Number(event.target.value);
+                      selectedThreeLight.shadow?.map?.dispose();
+                      if (selectedThreeLight.shadow) {
+                        selectedThreeLight.shadow.map = null;
+                        selectedThreeLight.shadow.mapSize.set(resolution, resolution);
+                      }
+                      refreshScene();
+                    }} className="mt-1 w-full rounded border border-[#34465B] bg-[#111821] px-2 py-1.5 text-xs text-[#D8E4F4]">
+                      <option value={512}>512 × 512 · Fast</option>
+                      <option value={1024}>1024 × 1024</option>
+                      <option value={2048}>2048 × 2048 · High</option>
+                      <option value={4096}>4096 × 4096 · Ultra</option>
+                    </select>
+                  </label>
+                  {numberField('Shadow Bias', selectedThreeLight.shadow.bias, (value) => {
+                    if (selectedThreeLight.shadow) selectedThreeLight.shadow.bias = value;
+                    refreshScene();
+                  }, 0.00001)}
+                  {numberField('Normal Bias', selectedThreeLight.shadow.normalBias, (value) => {
+                    if (selectedThreeLight.shadow) selectedThreeLight.shadow.normalBias = value;
+                    refreshScene();
+                  }, 0.001)}
+                  {numberField('Shadow Softness · PCF Radius', selectedThreeLight.shadow.radius, (value) => {
+                    if (selectedThreeLight.shadow) selectedThreeLight.shadow.radius = value;
+                    refreshScene();
+                  }, 0.25)}
+                  <p className="text-[9px] leading-4 text-[#7F91A8]">Per-light real shadow controls use the WebGL shadow-map renderer. Global shadow rendering must also be enabled below.</p>
+                </>}
               </div>}
             </>}
             <div className="border-t border-[#2A3747] pt-3">

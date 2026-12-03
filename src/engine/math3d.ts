@@ -159,6 +159,7 @@ export interface CameraViewState {
   farClip: number;
   lensShiftPixelsX: number;
   lensShiftPixelsY: number;
+  focusDistance: number;
 }
 
 /** Resolves the active camera's world pose and physical lens parameters once per frame. */
@@ -177,6 +178,7 @@ export function resolveCameraViewState(
   let farClip = 100000;
   let lensShiftX = 0;
   let lensShiftY = 0;
+  let focusDistance = 900;
 
   if (cameraClip?.cameraProps) {
     const props = cameraClip.cameraProps;
@@ -189,11 +191,19 @@ export function resolveCameraViewState(
     lensShiftX = clamp(props.lensShiftX ?? 0, -20, 20) / 100 * compWidth;
     lensShiftY = clamp(props.lensShiftY ?? 0, -20, 20) / 100 * compHeight;
 
-    if (props.useTarget) {
+    const targetClip = props.targetClipId
+      ? allClips.find((clip) => clip.id === props.targetClipId && clip.id !== cameraClip.id)
+      : undefined;
+    const targetWorld = targetClip ? resolveWorldTransform(targetClip, allClips, globalTime) : null;
+    const useTarget = props.cameraMode === 'two-node' || props.useTarget;
+    if (useTarget) {
+      const target = targetWorld
+        ? { x: targetWorld.x, y: targetWorld.y, z: -900 + targetWorld.z }
+        : { x: props.lookAtX, y: props.lookAtY, z: props.lookAtZ };
       const direction = {
-        x: props.lookAtX - position.x,
-        y: props.lookAtY - position.y,
-        z: props.lookAtZ - position.z,
+        x: target.x - position.x,
+        y: target.y - position.y,
+        z: target.z - position.z,
       };
       const horizontalLength = Math.max(0.0001, Math.hypot(direction.x, direction.z));
       const yaw = Math.atan2(direction.x, direction.z) * RAD;
@@ -205,6 +215,39 @@ export function resolveCameraViewState(
         cameraWorld.rotationY,
         cameraWorld.rotation
       );
+    }
+
+    const focusTarget = props.focusTargetClipId
+      ? allClips.find((clip) => clip.id === props.focusTargetClipId && clip.id !== cameraClip.id)
+      : undefined;
+    if (focusTarget) {
+      const focusWorld = resolveWorldTransform(focusTarget, allClips, globalTime);
+      focusDistance = Math.max(0.001, Math.hypot(
+        focusWorld.x - position.x,
+        focusWorld.y - position.y,
+        (-900 + focusWorld.z) - position.z
+      ));
+    } else {
+      focusDistance = Math.max(0.001, props.focusDistance ?? 900);
+    }
+
+    // Deterministic multi-frequency handheld noise keeps the preview stable
+    // when the same frame is rendered again or exported.
+    const amplitude = Math.max(0, props.shakeAmplitude ?? 0);
+    const frequency = Math.max(0, props.shakeFrequency ?? 0);
+    if (amplitude > 0 && frequency > 0) {
+      const phase = globalTime * frequency * Math.PI * 2;
+      position = {
+        x: position.x + amplitude * (Math.sin(phase * 1.71) + 0.35 * Math.sin(phase * 2.63)) * 0.45,
+        y: position.y + amplitude * (Math.sin(phase * 1.13 + 1.2) + 0.3 * Math.sin(phase * 3.17)) * 0.35,
+        z: position.z + amplitude * Math.sin(phase * 0.73 + 2.1) * 0.18,
+      };
+      const shakeRotation = quaternionFromEuler(
+        Math.sin(phase * 1.31) * amplitude * 0.035,
+        Math.sin(phase * 1.79 + 0.8) * amplitude * 0.035,
+        Math.sin(phase * 0.91 + 1.6) * amplitude * 0.025
+      );
+      orientation = normalizeQuaternion(quaternionMultiply(orientation, shakeRotation));
     }
   }
 
@@ -221,6 +264,7 @@ export function resolveCameraViewState(
     farClip,
     lensShiftPixelsX: lensShiftX,
     lensShiftPixelsY: lensShiftY,
+    focusDistance,
   };
 }
 
@@ -350,12 +394,36 @@ export function projectLayerThroughCamera(
 }
 
 export interface LightShading {
-  brightnessFactor: number; // 0.25 .. 4
+  brightnessFactor: number;
   tintColor: string;
-  tintAlpha: number; // 0 .. 0.5
+  tintAlpha: number;
 }
 
-/** Computes diffuse + ambient + point/spot attenuation from active 3D Light layers. */
+function kelvinToHex(kelvin: number): string {
+  const temperature = clamp(kelvin, 1000, 40000) / 100;
+  let red: number;
+  let green: number;
+  let blue: number;
+  if (temperature <= 66) {
+    red = 255;
+    green = 99.4708025861 * Math.log(Math.max(1, temperature)) - 161.1195681661;
+    blue = temperature <= 19 ? 0 : 138.5177312231 * Math.log(temperature - 10) - 305.0447927307;
+  } else {
+    red = 329.698727446 * Math.pow(temperature - 60, -0.1332047592);
+    green = 288.1221695283 * Math.pow(temperature - 60, -0.0755148492);
+    blue = 255;
+  }
+  const channel = (value: number) => Math.round(clamp(value, 0, 255)).toString(16).padStart(2, '0');
+  return '#' + channel(red) + channel(green) + channel(blue);
+}
+
+function smoothStep(edge0: number, edge1: number, value: number): number {
+  if (edge0 === edge1) return value >= edge1 ? 1 : 0;
+  const t = clamp((value - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/** Computes the 2.5D compositor's directional, point, spot, area and environment-fill response. */
 export function computeLightShading(
   layerWorld: WorldTransform3D,
   lights: TimelineClip[],
@@ -375,13 +443,20 @@ export function computeLightShading(
     const props = light.lightProps;
     if (!props) continue;
     const lightWorld = resolveWorldTransform(light, allClips, globalTime);
-    const intensity = clamp(props.intensity / 100, 0, 10);
+    const intensity = Math.max(0, props.intensity / 100);
+    const effectiveColor = props.useTemperature
+      ? kelvinToHex(props.temperatureKelvin ?? 5600)
+      : props.color;
 
-    if (props.lightType === 'ambient') {
-      totalLight += 0.65 * intensity;
-      if (intensity > highestContribution) {
-        highestContribution = intensity;
-        dominantTint = props.color;
+    if (props.lightType === 'ambient' || props.lightType === 'dome') {
+      const environmentWeight = props.lightType === 'dome'
+        ? 0.48 + 0.22 * Math.max(0, normal.y)
+        : 0.65;
+      const contribution = environmentWeight * intensity;
+      totalLight += contribution;
+      if (contribution > highestContribution) {
+        highestContribution = contribution;
+        dominantTint = effectiveColor;
       }
       continue;
     }
@@ -399,22 +474,73 @@ export function computeLightShading(
       z: vector.z / distance,
     };
     const diffuse = Math.max(0, normal.x * direction.x + normal.y * direction.y + normal.z * direction.z);
-    const falloff = props.lightType === 'parallel'
-      ? 1
-      : clamp(680 / (distance + 220), 0.25, 1.35);
+
+    let falloff: number;
+    switch (props.falloffMode ?? 'legacy') {
+      case 'none':
+        falloff = 1;
+        break;
+      case 'smooth':
+        falloff = 1 / (1 + distance / 620);
+        break;
+      case 'inverse-square-clamped':
+        falloff = clamp(1 / Math.pow(Math.max(0.12, distance / 320), 2), 0, 2.5);
+        break;
+      default:
+        falloff = props.lightType === 'parallel' ? 1 : clamp(680 / (distance + 220), 0.25, 1.35);
+    }
 
     let spotFactor = 1;
     if (props.lightType === 'spot') {
-      const radial = Math.hypot(vector.x, vector.y);
-      const spread = Math.tan(((props.coneAngle * 0.5) * DEG)) * Math.max(200, Math.abs(vector.z));
-      spotFactor = clamp(1 - radial / Math.max(80, spread * 1.4), 0.08, 1);
+      const toLayer = { x: -direction.x, y: -direction.y, z: -direction.z };
+      const lightForward = rotateVector3({ x: 0, y: 0, z: 1 }, getWorldOrientation(lightWorld));
+      const cosine = lightForward.x * toLayer.x + lightForward.y * toLayer.y + lightForward.z * toLayer.z;
+      const halfAngle = clamp(props.coneAngle, 1, 179) * 0.5 * DEG;
+      const feather = clamp(props.coneFeather ?? 25, 0, 100) / 100;
+      const outer = Math.cos(halfAngle);
+      const inner = Math.cos(halfAngle * (1 - feather * 0.72));
+      spotFactor = smoothStep(outer, inner, cosine);
     }
 
-    const contribution = diffuse * intensity * falloff * spotFactor;
+    let sourceFactor = 1;
+    if (props.lightType === 'area') {
+      const sourceSize = Math.max(0, props.areaSize ?? 140);
+      sourceFactor = clamp(0.45 + sourceSize / (distance + sourceSize + 1), 0.45, 0.95);
+    }
+
+    let goboFactor = 1;
+    const gobo = props.goboPattern ?? 'none';
+    if (gobo !== 'none') {
+      const orientation = getWorldOrientation(lightWorld);
+      const inverse = { x: -orientation.x, y: -orientation.y, z: -orientation.z, w: orientation.w };
+      const local = rotateVector3({
+        x: layerWorld.x - lightPosition.x,
+        y: layerWorld.y - lightPosition.y,
+        z: layerWorld.z - lightPosition.z
+      }, inverse);
+      const scale = Math.max(0.001, props.goboScale ?? 1);
+      const u = local.x / (180 * scale);
+      const v = local.y / (180 * scale);
+      if (gobo === 'blinds') {
+        goboFactor = Math.abs(Math.sin(v * Math.PI * 7)) > 0.32 ? 1 : 0.18;
+      } else if (gobo === 'window') {
+        const vertical = Math.abs(Math.sin(u * Math.PI * 2.2)) > 0.42;
+        const horizontal = Math.abs(Math.sin(v * Math.PI * 2.2)) > 0.38;
+        goboFactor = vertical && horizontal ? 1 : 0.2;
+      } else if (gobo === 'grid') {
+        goboFactor = Math.abs(Math.sin(u * Math.PI * 5)) > 0.55 && Math.abs(Math.sin(v * Math.PI * 5)) > 0.55 ? 1 : 0.16;
+      } else if (gobo === 'dots') {
+        const dotX = (u * 4) - Math.round(u * 4);
+        const dotY = (v * 4) - Math.round(v * 4);
+        goboFactor = Math.hypot(dotX, dotY) < 0.22 ? 1 : 0.2;
+      }
+    }
+
+    const contribution = diffuse * intensity * falloff * spotFactor * sourceFactor * goboFactor;
     totalLight += contribution;
-    if (contribution > highestContribution && props.color.toLowerCase() !== '#ffffff') {
+    if (contribution > highestContribution && effectiveColor.toLowerCase() !== '#ffffff') {
       highestContribution = contribution;
-      dominantTint = props.color;
+      dominantTint = effectiveColor;
     }
   }
 

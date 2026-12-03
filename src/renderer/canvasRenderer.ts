@@ -2273,12 +2273,13 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     // Depth-of-field is evaluated from camera-space depth, not screen-space distance.
     if (projection && activeCamera?.cameraProps?.depthOfField) {
       const camera = activeCamera.cameraProps;
-      const focusDistance = Math.max(1, camera.focusDistance ?? 900);
+      const focusDistance = Math.max(1, activeCameraView.focusDistance ?? camera.focusDistance ?? 900);
       const aperture = Math.max(0.7, Math.min(32, camera.aperture || 2.8));
-      // A wider aperture (lower f-number) produces stronger defocus.
+      const blurStrength = Math.max(0, camera.dofBlurStrength ?? 1);
+      // A wider aperture (lower f-number) and stronger blur multiplier create more defocus.
       const defocus = Math.min(
-        14,
-        Math.abs(projection.depthZ - focusDistance) / focusDistance * (2.8 / aperture) * 6
+        32,
+        Math.abs(projection.depthZ - focusDistance) / focusDistance * (2.8 / aperture) * 6 * blurStrength
       );
       if (defocus > 0.25) {
         baseFilter = baseFilter === 'none'

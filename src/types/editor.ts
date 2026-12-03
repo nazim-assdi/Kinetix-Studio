@@ -430,27 +430,41 @@ export interface SolidLayerProps {
 
 export interface CameraLayerProps {
   fov: number; // horizontal field of view in degrees
-  lensShiftX?: number; // -20..20 percentage of the frame
-  lensShiftY?: number; // -20..20 percentage of the frame
-  focalLength: number; // physical lens focal length in mm
-  sensorWidth?: number; // sensor gate width in mm (36 = full frame)
+  lensShiftX?: number;
+  lensShiftY?: number;
+  focalLength: number;
+  sensorWidth?: number;
+  sensorPreset?: 'full-frame' | 'super-35' | 'aps-c' | 'micro-four-thirds' | 'imax' | 'custom';
+  cameraMode?: 'one-node' | 'two-node';
   lookAtX: number;
   lookAtY: number;
   lookAtZ: number;
   useTarget?: boolean;
+  targetClipId?: string;
   nearClip?: number;
   farClip?: number;
   depthOfField: boolean;
-  focusDistance?: number; // focus plane distance in scene units
-  aperture: number; // f-stop
+  focusDistance?: number;
+  focusTargetClipId?: string;
+  aperture: number;
+  dofBlurStrength?: number;
+  shakeAmplitude?: number;
+  shakeFrequency?: number;
 }
 
 export interface LightLayerProps {
-  lightType: 'point' | 'spot' | 'ambient' | 'parallel';
+  lightType: 'point' | 'spot' | 'ambient' | 'parallel' | 'area' | 'dome';
   color: string;
-  intensity: number; // 0..200%
-  coneAngle: number; // degrees 15..140
-  falloff: number; // 0..100
+  intensity: number;
+  coneAngle: number;
+  coneFeather?: number;
+  falloff: number;
+  falloffMode?: 'none' | 'smooth' | 'inverse-square-clamped';
+  temperatureKelvin?: number;
+  useTemperature?: boolean;
+  goboPattern?: 'none' | 'window' | 'blinds' | 'grid' | 'dots';
+  goboScale?: number;
+  areaSize?: number;
   castShadows: boolean;
 }
 

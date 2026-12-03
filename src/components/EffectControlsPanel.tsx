@@ -1004,206 +1004,289 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
         {selectedClip.kind === 'camera' && selectedClip.cameraProps && (
           <div className="p-3 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold text-[#FBBF24]">Camera · Full Frame Lens</span>
-              <span className="text-[9px] text-[#7E8594] rounded bg-[#252932] px-1.5 py-0.5">3D</span>
-            </div>
-            <div>
-              <div className="flex justify-between text-[11px] mb-1">
-                <span className="text-[#C8CDD6]">Field of View</span>
-                <span className="font-mono-tabular text-[#FBBF24]">{selectedClip.cameraProps.fov.toFixed(1)}°</span>
-              </div>
-              <ScrubbyNumberInput ariaLabel="Camera FOV" step={0.5} unit="°" value={selectedClip.cameraProps.fov}
-                onChange={(fov) => {
-                  const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
-                  const focalLength = sensorWidth / (2 * Math.tan(fov * Math.PI / 360));
-                  onUpdateCameraProps(selectedClip.id, { fov, focalLength });
-                }}
-                className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
-            </div>
-            <div>
-              <div className="flex justify-between text-[11px] mb-1">
-                <span className="text-[#C8CDD6]">Focal Length</span>
-                <span className="font-mono-tabular text-[#FBBF24]">{selectedClip.cameraProps.focalLength.toFixed(1)}mm</span>
-              </div>
-              <ScrubbyNumberInput ariaLabel="Focal Length" step={1} unit="mm" value={selectedClip.cameraProps.focalLength}
-                onChange={(focalLength) => {
-                  const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
-                  const fov = (2 * Math.atan(sensorWidth / (2 * focalLength))) * 180 / Math.PI;
-                  onUpdateCameraProps(selectedClip.id, { focalLength, fov });
-                }}
-                className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
-            </div>
-            <div>
-              <div className="flex justify-between text-[11px] mb-1">
-                <span className="text-[#C8CDD6]">Sensor Width</span>
-                <span className="font-mono-tabular text-[#FBBF24]">{selectedClip.cameraProps.sensorWidth ?? 36}mm</span>
-              </div>
-              <ScrubbyNumberInput ariaLabel="Camera Sensor Width" step={1} unit="mm" value={selectedClip.cameraProps.sensorWidth ?? 36}
-                onChange={(sensorWidth) => {
-                  const focalLength = selectedClip.cameraProps?.focalLength ?? 35;
-                  const fov = (2 * Math.atan(sensorWidth / (2 * focalLength))) * 180 / Math.PI;
-                  onUpdateCameraProps(selectedClip.id, { sensorWidth, fov });
-                }}
-                className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+              <span className="text-xs font-semibold text-[#FBBF24]">3D Camera · Cinematic Optics</span>
+              <span className="text-[9px] text-[#7E8594] rounded bg-[#252932] px-1.5 py-0.5">CAMERA RIG</span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 border-t border-[#2B303A] pt-2">
-              {([
-                ['Lens Shift X', 'lensShiftX'],
-                ['Lens Shift Y', 'lensShiftY'],
-              ] as const).map(([label, key]) => (
-                <label key={key} className="block text-[10px] text-[#9BA1AD]">
-                  <span className="mb-1 flex justify-between gap-1">
-                    <span>{label}</span>
-                    <span className="font-mono-tabular text-[#FBBF24]">{(selectedClip.cameraProps?.[key] ?? 0).toFixed(1)}%</span>
-                  </span>
-                  <ScrubbyNumberInput ariaLabel={label} step={0.1} unit="%" value={selectedClip.cameraProps?.[key] ?? 0}
-                    onChange={(value) => onUpdateCameraProps(selectedClip.id, { [key]: value })}
-                    className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
-                </label>
-              ))}
-            </div>
-
-            <div className="border-t border-[#2B303A] pt-2 space-y-2">
+            <div className="border-b border-[#2B303A] pb-3 space-y-2">
               <label className="flex items-center justify-between text-[11px] text-[#C8CDD6]">
-                <span>Aim at Target</span>
-                <input
-                  type="checkbox"
-                  aria-label="Enable Camera Look At Target"
-                  checked={Boolean(selectedClip.cameraProps.useTarget)}
-                  onChange={(e) => onUpdateCameraProps(selectedClip.id, { useTarget: e.target.checked })}
-                  className="accent-[#F59E0B]"
-                />
+                <span>Camera Type</span>
+                <select aria-label="Camera Type" value={selectedClip.cameraProps.cameraMode ?? (selectedClip.cameraProps.useTarget ? 'two-node' : 'one-node')}
+                  onChange={(event) => {
+                    const cameraMode = event.target.value as 'one-node' | 'two-node';
+                    onUpdateCameraProps(selectedClip.id, { cameraMode, useTarget: cameraMode === 'two-node' });
+                  }}
+                  className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]">
+                  <option value="one-node">One-Node · Free Rotation</option>
+                  <option value="two-node">Two-Node · Look at Target</option>
+                </select>
               </label>
-              {selectedClip.cameraProps.useTarget && (
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['lookAtX', 'lookAtY', 'lookAtZ'] as const).map((axis) => (
-                    <label key={axis} className="text-[9px] text-[#9BA1AD]">
-                      {axis.replace('lookAt', '')}
-                      <input
-                        type="number"
-                        aria-label={`Camera Target ${axis}`}
-                        value={selectedClip.cameraProps?.[axis] ?? 0}
-                        onChange={(e) => onUpdateCameraProps(selectedClip.id, { [axis]: Number(e.target.value) })}
-                        className="mt-1 w-full bg-[#0E1013] border border-[#2B303A] rounded px-1.5 py-1 text-[11px] text-white"
-                      />
-                    </label>
-                  ))}
+              {(selectedClip.cameraProps.cameraMode === 'two-node' || selectedClip.cameraProps.useTarget) && (
+                <div className="space-y-2">
+                  <label className="block text-[10px] text-[#9BA1AD]">Point of Interest · Link to Layer
+                    <select aria-label="Camera Point of Interest Layer" value={selectedClip.cameraProps.targetClipId ?? ''}
+                      onChange={(event) => onUpdateCameraProps(selectedClip.id, { targetClipId: event.target.value || undefined })}
+                      className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
+                      <option value="">Manual XYZ Target</option>
+                      {allClips.filter((clip) => clip.id !== selectedClip.id && !['audio','camera','light','adjustment'].includes(clip.kind)).map((clip) => (
+                        <option key={clip.id} value={clip.id}>{clip.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {!selectedClip.cameraProps.targetClipId && (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['lookAtX', 'lookAtY', 'lookAtZ'] as const).map((axis) => (
+                        <label key={axis} className="text-[9px] text-[#9BA1AD]">
+                          {axis.replace('lookAt', '')}
+                          <ScrubbyNumberInput ariaLabel={`Camera Point of Interest ${axis}`} step={1} value={selectedClip.cameraProps?.[axis] ?? 0}
+                            onChange={(value) => onUpdateCameraProps(selectedClip.id, { [axis]: value })}
+                            className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
+                        </label>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#C8CDD6]">Sensor / Film Format</span>
+                <span className="text-[9px] text-[#FBBF24]">{(selectedClip.cameraProps.sensorWidth ?? 36).toFixed(1)}mm</span>
+              </div>
+              <select aria-label="Camera Sensor Format" value={selectedClip.cameraProps.sensorPreset ?? 'full-frame'}
+                onChange={(event) => {
+                  const preset = event.target.value as NonNullable<TimelineClip['cameraProps']>['sensorPreset'];
+                  const widths: Record<string, number> = { 'full-frame': 36, 'super-35': 24.9, 'aps-c': 23.6, 'micro-four-thirds': 17.3, imax: 70, custom: selectedClip.cameraProps?.sensorWidth ?? 36 };
+                  const sensorWidth = widths[preset ?? 'full-frame'];
+                  const focalLength = selectedClip.cameraProps?.focalLength ?? 35;
+                  const fov = 2 * Math.atan(sensorWidth / (2 * focalLength)) * 180 / Math.PI;
+                  onUpdateCameraProps(selectedClip.id, { sensorPreset: preset, sensorWidth, fov });
+                }}
+                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
+                <option value="full-frame">35mm Full Frame</option>
+                <option value="super-35">Super 35</option>
+                <option value="aps-c">APS-C</option>
+                <option value="micro-four-thirds">Micro Four Thirds</option>
+                <option value="imax">Large Format / IMAX</option>
+                <option value="custom">Custom Sensor</option>
+              </select>
               <div className="grid grid-cols-2 gap-2">
-                <label className="text-[10px] text-[#9BA1AD]">Near Clip
-                  <input
-                    type="number"
-                    aria-label="Camera Near Clip"
-                    min={0.1}
-                    max={5000}
-                    step={1}
-                    value={selectedClip.cameraProps.nearClip ?? 10}
-                    onChange={(e) => onUpdateCameraProps(selectedClip.id, { nearClip: Math.max(0.1, Number(e.target.value)) })}
-                    className="mt-1 w-full bg-[#0E1013] border border-[#2B303A] rounded px-2 py-1 text-xs text-white"
-                  />
+                <label className="block text-[10px] text-[#9BA1AD]">Sensor Width
+                  <ScrubbyNumberInput ariaLabel="Camera Sensor Width" step={0.1} unit="mm" value={selectedClip.cameraProps.sensorWidth ?? 36}
+                    onChange={(sensorWidth) => {
+                      const focalLength = selectedClip.cameraProps?.focalLength ?? 35;
+                      const fov = 2 * Math.atan(sensorWidth / (2 * focalLength)) * 180 / Math.PI;
+                      onUpdateCameraProps(selectedClip.id, { sensorPreset: 'custom', sensorWidth, fov });
+                    }}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
                 </label>
-                <label className="text-[10px] text-[#9BA1AD]">Far Clip
-                  <input
-                    type="number"
-                    aria-label="Camera Far Clip"
-                    min={100}
-                    max={1000000}
-                    step={100}
-                    value={selectedClip.cameraProps.farClip ?? 100000}
-                    onChange={(e) => onUpdateCameraProps(selectedClip.id, { farClip: Math.max((selectedClip.cameraProps?.nearClip ?? 10) + 1, Number(e.target.value)) })}
-                    className="mt-1 w-full bg-[#0E1013] border border-[#2B303A] rounded px-2 py-1 text-xs text-white"
-                  />
+                <label className="block text-[10px] text-[#9BA1AD]">Near / Far Clips
+                  <div className="mt-1 grid grid-cols-2 gap-1">
+                    <ScrubbyNumberInput ariaLabel="Camera Near Clip" step={0.1} value={selectedClip.cameraProps.nearClip ?? 10}
+                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { nearClip: value })}
+                      className="w-full rounded border border-[#303744] bg-[#0C1015] px-1 py-1 text-right text-[10px] text-[#60A5FA]" />
+                    <ScrubbyNumberInput ariaLabel="Camera Far Clip" step={10} value={selectedClip.cameraProps.farClip ?? 100000}
+                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { farClip: value })}
+                      className="w-full rounded border border-[#303744] bg-[#0C1015] px-1 py-1 text-right text-[10px] text-[#60A5FA]" />
+                  </div>
                 </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[10px] text-[#9BA1AD]">Focal Length
+                  <ScrubbyNumberInput ariaLabel="Camera Focal Length" step={1} unit="mm" value={selectedClip.cameraProps.focalLength}
+                    onChange={(focalLength) => {
+                      const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
+                      const fov = 2 * Math.atan(sensorWidth / (2 * Math.max(0.001, focalLength))) * 180 / Math.PI;
+                      onUpdateCameraProps(selectedClip.id, { focalLength, fov });
+                    }}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
+                </label>
+                <label className="block text-[10px] text-[#9BA1AD]">Field of View
+                  <ScrubbyNumberInput ariaLabel="Camera Field of View" step={0.5} unit="°" value={selectedClip.cameraProps.fov}
+                    onChange={(fov) => {
+                      const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
+                      const focalLength = sensorWidth / (2 * Math.tan(fov * Math.PI / 360));
+                      onUpdateCameraProps(selectedClip.id, { fov, focalLength });
+                    }}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {([
+                  ['Lens Shift X', 'lensShiftX'],
+                  ['Lens Shift Y', 'lensShiftY'],
+                ] as const).map(([label, key]) => (
+                  <label key={key} className="block text-[10px] text-[#9BA1AD]">
+                    {label}
+                    <ScrubbyNumberInput ariaLabel={label} step={0.1} unit="%" value={selectedClip.cameraProps?.[key] ?? 0}
+                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { [key]: value })}
+                      className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                  </label>
+                ))}
               </div>
             </div>
 
-            <div className="border-t border-[#2B303A] pt-2 space-y-2">
-              <label className="flex items-center justify-between text-[11px] text-[#C8CDD6]">
-                <span>Depth of Field</span>
-                <input
-                  type="checkbox"
-                  aria-label="Enable Camera Depth of Field"
-                  checked={selectedClip.cameraProps.depthOfField}
-                  onChange={(e) => onUpdateCameraProps(selectedClip.id, { depthOfField: e.target.checked })}
-                  className="accent-[#F59E0B]"
-                />
-              </label>
+            <div className="border-t border-[#2B303A] pt-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-[#C8CDD6]">
+                <span>Depth of Field · Optical Focus</span>
+                <input type="checkbox" aria-label="Enable Camera Depth of Field" checked={selectedClip.cameraProps.depthOfField}
+                  onChange={(event) => onUpdateCameraProps(selectedClip.id, { depthOfField: event.target.checked })} className="accent-[#F59E0B]" />
+              </div>
               {selectedClip.cameraProps.depthOfField && (
                 <>
-                  <div>
-                    <div className="flex justify-between text-[10px] mb-1">
-                      <span className="text-[#9BA1AD]">Focus Distance</span>
-                      <span className="font-mono-tabular text-[#FBBF24]">{selectedClip.cameraProps.focusDistance ?? 900}</span>
-                    </div>
-                    <ScrubbyNumberInput ariaLabel="Camera Focus Distance" step={10} unit="units" value={selectedClip.cameraProps.focusDistance ?? 900}
-                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { focusDistance: value })}
-                      className="w-[92px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                  <label className="block text-[10px] text-[#9BA1AD]">Focus Target · Auto Link
+                    <select aria-label="Camera Focus Target Layer" value={selectedClip.cameraProps.focusTargetClipId ?? ''}
+                      onChange={(event) => onUpdateCameraProps(selectedClip.id, { focusTargetClipId: event.target.value || undefined })}
+                      className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
+                      <option value="">Manual Focus Distance</option>
+                      {allClips.filter((clip) => clip.id !== selectedClip.id && !['audio','camera','light','adjustment'].includes(clip.kind)).map((clip) => (
+                        <option key={clip.id} value={clip.id}>{clip.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block text-[10px] text-[#9BA1AD]">Focus Distance
+                      <ScrubbyNumberInput ariaLabel="Camera Focus Distance" step={10} unit="units" value={selectedClip.cameraProps.focusDistance ?? 900}
+                        onChange={(value) => onUpdateCameraProps(selectedClip.id, { focusDistance: value, focusTargetClipId: undefined })}
+                        className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                    </label>
+                    <label className="block text-[10px] text-[#9BA1AD]">Aperture · F-Stop
+                      <ScrubbyNumberInput ariaLabel="Camera Aperture" step={0.1} unit="f" value={selectedClip.cameraProps.aperture}
+                        onChange={(value) => onUpdateCameraProps(selectedClip.id, { aperture: value })}
+                        className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                    </label>
                   </div>
-                  <div>
-                    <div className="flex justify-between text-[10px] mb-1">
-                      <span className="text-[#9BA1AD]">Aperture · f-stop</span>
-                      <span className="font-mono-tabular text-[#FBBF24]">f/{selectedClip.cameraProps.aperture.toFixed(1)}</span>
-                    </div>
-                    <ScrubbyNumberInput ariaLabel="Camera Aperture" step={0.1} unit="f" value={selectedClip.cameraProps.aperture}
-                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { aperture: value })}
-                      className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
-                  </div>
+                  <label className="block text-[10px] text-[#9BA1AD]">Blur Strength · {selectedClip.cameraProps.dofBlurStrength ?? 1}×
+                    <ScrubbyNumberInput ariaLabel="Camera DOF Blur Strength" step={0.1} value={selectedClip.cameraProps.dofBlurStrength ?? 1}
+                      onChange={(value) => onUpdateCameraProps(selectedClip.id, { dofBlurStrength: value })}
+                      className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                  </label>
+                  <p className="text-[9px] leading-4 text-[#737C8B]">Focus is depth-aware in the 2D composite preview. Polygonal bokeh iris rendering is not available in this renderer.</p>
                 </>
               )}
+            </div>
+
+            <div className="border-t border-[#2B303A] pt-3 space-y-2">
+              <span className="text-[11px] font-semibold text-[#C8CDD6] block">Handheld Camera Shake</span>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[10px] text-[#9BA1AD]">Amplitude
+                  <ScrubbyNumberInput ariaLabel="Camera Shake Amplitude" step={0.1} unit="units" value={selectedClip.cameraProps.shakeAmplitude ?? 0}
+                    onChange={(value) => onUpdateCameraProps(selectedClip.id, { shakeAmplitude: value })}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                </label>
+                <label className="block text-[10px] text-[#9BA1AD]">Frequency
+                  <ScrubbyNumberInput ariaLabel="Camera Shake Frequency" step={0.1} unit="Hz" value={selectedClip.cameraProps.shakeFrequency ?? 0}
+                    onChange={(value) => onUpdateCameraProps(selectedClip.id, { shakeFrequency: value })}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                </label>
+              </div>
+              <p className="text-[9px] leading-4 text-[#737C8B]">Deterministic multi-frequency motion keeps the same frame consistent during preview and export.</p>
             </div>
           </div>
         )}
 
         {/* Light Layer Options */}
         {selectedClip.kind === 'light' && selectedClip.lightProps && (
-          <div className="p-3 space-y-2.5">
-            <span className="text-xs font-semibold text-[#FDE047] block">
-              3D Light Settings
-            </span>
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] text-[#C8CDD6]">Light Type</label>
-              <select
-                aria-label="Light Type"
-                value={selectedClip.lightProps.lightType}
-                onChange={(e) =>
-                  onUpdateLightProps(selectedClip.id, {
-                    lightType: e.target.value as NonNullable<
-                      TimelineClip['lightProps']
-                    >['lightType'],
-                  })
-                }
-                className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
-              >
+          <div className="p-3 space-y-3">
+            <span className="text-xs font-semibold text-[#FDE047] block">3D Light · Source &amp; Beam Controls</span>
+            <label className="flex items-center justify-between gap-2 text-[11px] text-[#C8CDD6]">
+              <span>Light Type</span>
+              <select aria-label="Light Type" value={selectedClip.lightProps.lightType}
+                onChange={(event) => onUpdateLightProps(selectedClip.id, {
+                  lightType: event.target.value as NonNullable<TimelineClip['lightProps']>['lightType'],
+                })}
+                className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]">
+                <option value="point">Point / Omni</option>
                 <option value="spot">Spot</option>
-                <option value="point">Point</option>
-                <option value="parallel">Parallel</option>
-                <option value="ambient">Ambient</option>
+                <option value="parallel">Directional / Parallel</option>
+                <option value="ambient">Ambient Fill</option>
+                <option value="area">Area · Soft Source Approximation</option>
+                <option value="dome">Dome · Environment Fill</option>
               </select>
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-[10px] text-[#9BA1AD]">Intensity
+                <ScrubbyNumberInput ariaLabel="Light Intensity" step={1} unit="%" value={selectedClip.lightProps.intensity}
+                  onChange={(value) => onUpdateLightProps(selectedClip.id, { intensity: value })}
+                  className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+              </label>
+              <label className="block text-[10px] text-[#9BA1AD]">Light Color
+                <input type="color" aria-label="Light Color" value={selectedClip.lightProps.color}
+                  onChange={(event) => onUpdateLightProps(selectedClip.id, { color: event.target.value })}
+                  className="mt-1 h-7 w-full rounded bg-transparent border border-[#2B303A] cursor-pointer" />
+              </label>
             </div>
-            <div>
-              <div className="flex justify-between text-[11px] mb-1">
-                <span className="text-[#C8CDD6]">Intensity</span>
-                <span className="font-mono-tabular text-[#FDE047]">
-                  {selectedClip.lightProps.intensity}%
-                </span>
+
+            <div className="border-t border-[#2B303A] pt-3 space-y-2">
+              <label className="flex items-center justify-between text-[11px] text-[#C8CDD6]">
+                <span>Use Kelvin Temperature</span>
+                <input type="checkbox" aria-label="Use Light Color Temperature" checked={Boolean(selectedClip.lightProps.useTemperature)}
+                  onChange={(event) => onUpdateLightProps(selectedClip.id, { useTemperature: event.target.checked })}
+                  className="accent-[#F59E0B]" />
+              </label>
+              {selectedClip.lightProps.useTemperature && (
+                <label className="block text-[10px] text-[#9BA1AD]">Color Temperature
+                  <ScrubbyNumberInput ariaLabel="Light Temperature Kelvin" step={100} unit="K" value={selectedClip.lightProps.temperatureKelvin ?? 5600}
+                    onChange={(value) => onUpdateLightProps(selectedClip.id, { temperatureKelvin: value })}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                </label>
+              )}
+            </div>
+
+            {selectedClip.lightProps.lightType === 'spot' && (
+              <div className="border-t border-[#2B303A] pt-3 grid grid-cols-2 gap-2">
+                <label className="block text-[10px] text-[#9BA1AD]">Cone Angle
+                  <ScrubbyNumberInput ariaLabel="Spot Light Cone Angle" step={1} unit="°" value={selectedClip.lightProps.coneAngle}
+                    onChange={(value) => onUpdateLightProps(selectedClip.id, { coneAngle: value })}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                </label>
+                <label className="block text-[10px] text-[#9BA1AD]">Cone Feather
+                  <ScrubbyNumberInput ariaLabel="Spot Light Cone Feather" step={1} unit="%" value={selectedClip.lightProps.coneFeather ?? 25}
+                    onChange={(value) => onUpdateLightProps(selectedClip.id, { coneFeather: value })}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                </label>
               </div>
-              <ScrubbyNumberInput ariaLabel="Light Intensity" step={1} unit="%" value={selectedClip.lightProps.intensity}
-                onChange={(value) => onUpdateLightProps(selectedClip.id, { intensity: value })}
-                className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] text-[#C8CDD6]">Light Color</label>
-              <input
-                type="color"
-                aria-label="Light Color"
-                value={selectedClip.lightProps.color}
-                onChange={(e) =>
-                  onUpdateLightProps(selectedClip.id, { color: e.target.value })
-                }
-                className="w-8 h-6 rounded bg-transparent border border-[#2B303A] cursor-pointer"
-              />
+            )}
+
+            {selectedClip.lightProps.lightType === 'area' && (
+              <label className="block border-t border-[#2B303A] pt-3 text-[10px] text-[#9BA1AD]">Area Source Size
+                <ScrubbyNumberInput ariaLabel="Area Light Source Size" step={10} unit="units" value={selectedClip.lightProps.areaSize ?? 140}
+                  onChange={(value) => onUpdateLightProps(selectedClip.id, { areaSize: value })}
+                  className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+              </label>
+            )}
+
+            <div className="border-t border-[#2B303A] pt-3 space-y-2">
+              <label className="block text-[10px] text-[#9BA1AD]">Falloff / Attenuation
+                <select aria-label="Light Falloff Mode" value={selectedClip.lightProps.falloffMode ?? 'smooth'}
+                  onChange={(event) => onUpdateLightProps(selectedClip.id, { falloffMode: event.target.value as NonNullable<TimelineClip['lightProps']>['falloffMode'] })}
+                  className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
+                  <option value="none">None · Constant</option>
+                  <option value="smooth">Smooth</option>
+                  <option value="inverse-square-clamped">Inverse Square · Clamped</option>
+                </select>
+              </label>
+              <label className="block text-[10px] text-[#9BA1AD]">Gobo / Light Projection Pattern
+                <select aria-label="Light Gobo Pattern" value={selectedClip.lightProps.goboPattern ?? 'none'}
+                  onChange={(event) => onUpdateLightProps(selectedClip.id, { goboPattern: event.target.value as NonNullable<TimelineClip['lightProps']>['goboPattern'] })}
+                  className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1.5 text-xs text-[#E6E8EC]">
+                  <option value="none">No Projection</option>
+                  <option value="window">Window / Frame</option>
+                  <option value="blinds">Blinds</option>
+                  <option value="grid">Grid</option>
+                  <option value="dots">Dots</option>
+                </select>
+              </label>
+              {selectedClip.lightProps.goboPattern && selectedClip.lightProps.goboPattern !== 'none' && (
+                <label className="block text-[10px] text-[#9BA1AD]">Pattern Scale
+                  <ScrubbyNumberInput ariaLabel="Gobo Pattern Scale" step={0.1} value={selectedClip.lightProps.goboScale ?? 1}
+                    onChange={(value) => onUpdateLightProps(selectedClip.id, { goboScale: value })}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
+                </label>
+              )}
+              <p className="text-[9px] leading-4 text-[#737C8B]">Temperature, attenuation and gobo patterns affect the 2.5D composite shading. They are not a ray-traced or physically shadow-casting render.</p>
             </div>
           </div>
         )}
