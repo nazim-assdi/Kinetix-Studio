@@ -725,6 +725,7 @@ OfxStatus ClipDefine(OfxImageEffectHandle handle, const char* name, OfxPropertyS
   for (const auto& item : effect->clips) if (item->name == name) return kOfxStatErrExists;
   auto clip = std::make_unique<OfxImageClipStruct>();
   clip->name = name;
+  clip->output = (std::strcmp(name, kOfxImageEffectOutputClipName) == 0);
   clip->properties = std::make_unique<OfxPropertySetStruct>();
   SetString(PropertyHandle(clip->properties.get()), kOfxPropType, 0, "OfxTypeImageClip");
   SetString(PropertyHandle(clip->properties.get()), kOfxPropName, 0, name);
@@ -789,6 +790,169 @@ OfxStatus ClipReleaseImage(OfxPropertySetHandle handle) {
   std::lock_guard<std::mutex> lock(gImageHandleMutex);
   return gImageHandles.erase(properties) ? kOfxStatOK : kOfxStatErrBadHandle;
 }
+
+template <typename T>
+T LoadWglProc(const char* name) {
+  PROC proc = wglGetProcAddress(name);
+  if (!proc || proc == reinterpret_cast<PROC>(1) ||
+      proc == reinterpret_cast<PROC>(2) || proc == reinterpret_cast<PROC>(3) ||
+      proc == reinterpret_cast<PROC>(-1)) return nullptr;
+  return reinterpret_cast<T>(proc);
+}
+
+bool EnsureWglContext() {
+  if (gWgl.ready && gWgl.context) {
+    if (wglGetCurrentContext() != gWgl.context &&
+        !wglMakeCurrent(gWgl.dc, gWgl.context)) return false;
+    return true;
+  }
+
+  static constexpr wchar_t kClassName[] = L"KinetixOpenFxHiddenWglWindow";
+  WNDCLASSEXW windowClass{};
+  windowClass.cbSize = sizeof(windowClass);
+  windowClass.style = CS_OWNDC;
+  windowClass.lpfnWndProc = DefWindowProcW;
+  windowClass.hInstance = GetModuleHandleW(nullptr);
+  windowClass.lpszClassName = kClassName;
+  if (!RegisterClassExW(&windowClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+
+  gWgl.window = CreateWindowExW(
+    0, kClassName, L"Kinetix OpenFX GPU Context", WS_POPUP,
+    0, 0, 64, 64, nullptr, nullptr, windowClass.hInstance, nullptr
+  );
+  if (!gWgl.window) return false;
+  gWgl.dc = GetDC(gWgl.window);
+  if (!gWgl.dc) return false;
+
+  PIXELFORMATDESCRIPTOR pixelFormat{};
+  pixelFormat.nSize = sizeof(pixelFormat);
+  pixelFormat.nVersion = 1;
+  pixelFormat.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+  pixelFormat.iPixelType = PFD_TYPE_RGBA;
+  pixelFormat.cColorBits = 32;
+  pixelFormat.cAlphaBits = 8;
+  pixelFormat.cDepthBits = 24;
+  pixelFormat.iLayerType = PFD_MAIN_PLANE;
+  const int format = ChoosePixelFormat(gWgl.dc, &pixelFormat);
+  if (format == 0 || !SetPixelFormat(gWgl.dc, format, &pixelFormat)) return false;
+  gWgl.context = wglCreateContext(gWgl.dc);
+  if (!gWgl.context || !wglMakeCurrent(gWgl.dc, gWgl.context)) return false;
+
+  gWgl.genFramebuffers = LoadWglProc<KinetixWglContext::GenFramebuffersProc>("glGenFramebuffers");
+  gWgl.bindFramebuffer = LoadWglProc<KinetixWglContext::BindFramebufferProc>("glBindFramebuffer");
+  gWgl.framebufferTexture2D = LoadWglProc<KinetixWglContext::FramebufferTexture2DProc>("glFramebufferTexture2D");
+  gWgl.checkFramebufferStatus = LoadWglProc<KinetixWglContext::CheckFramebufferStatusProc>("glCheckFramebufferStatus");
+  gWgl.deleteFramebuffers = LoadWglProc<KinetixWglContext::DeleteFramebuffersProc>("glDeleteFramebuffers");
+  if (!gWgl.genFramebuffers || !gWgl.bindFramebuffer ||
+      !gWgl.framebufferTexture2D || !gWgl.checkFramebufferStatus ||
+      !gWgl.deleteFramebuffers) return false;
+
+  const auto* renderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+  if (renderer && std::strstr(renderer, "GDI Generic")) return false;
+  gWgl.ready = true;
+  return true;
+}
+
+void DeleteSharedOutputFrame(SharedOutputFrame& frame) {
+  if (EnsureWglContext()) {
+    if (frame.framebuffer && gWgl.deleteFramebuffers) {
+      gWgl.deleteFramebuffers(1, &frame.framebuffer);
+    }
+    if (frame.glRegistered && frame.surface) KinetixGpuUnregisterOpenGLTexture(frame.surface);
+    if (frame.texture) glDeleteTextures(1, &frame.texture);
+  }
+  if (frame.surface) KinetixGpuReleaseSharedSurface(frame.surface);
+  frame = {};
+}
+
+OfxStatus ClipLoadTexture(
+    OfxImageClipHandle handle,
+    OfxTime time,
+    const char*,
+    const OfxRectD*,
+    OfxPropertySetHandle* textureHandle
+) {
+  if (textureHandle) *textureHandle = nullptr;
+  auto* clip = Clip(handle);
+  auto* render = gActiveRenderContext;
+  if (!clip || !render || !textureHandle || !EnsureWglContext()) return kOfxStatFailed;
+
+  GLuint texture = 0;
+  bool ownsTexture = false;
+  if (clip->output) {
+    auto* gpu = gActiveGpuRenderContext;
+    if (!gpu || !gpu->surface || !gpu->texture || !gpu->framebuffer) return kOfxStatFailed;
+    texture = gpu->texture;
+    gWgl.bindFramebuffer(kGlFramebuffer, gpu->framebuffer);
+    glViewport(0, 0, render->width, render->height);
+  } else {
+    if (render->width < 1 || render->height < 1 ||
+        render->source.size() < static_cast<size_t>(render->rowBytes) * render->height) {
+      return kOfxStatFailed;
+    }
+    glGenTextures(1, &texture);
+    if (!texture) return kOfxStatErrMemory;
+    ownsTexture = true;
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexImage2D(
+      GL_TEXTURE_2D, 0, GL_RGBA8, render->width, render->height, 0,
+      kGlBgra, GL_UNSIGNED_BYTE, render->source.data()
+    );
+  }
+
+  auto allocation = std::make_unique<OfxGLImageHandleStruct>();
+  allocation->texture = texture;
+  allocation->ownsTexture = ownsTexture;
+  allocation->output = clip->output;
+  auto* properties = PropertyHandle(&allocation->properties);
+  SetString(properties, kOfxPropType, 0, "OfxTypeImage");
+  SetInt(properties, kOfxImageEffectPropOpenGLTextureIndex, 0, static_cast<int>(texture));
+  SetInt(properties, kOfxImageEffectPropOpenGLTextureTarget, 0, static_cast<int>(GL_TEXTURE_2D));
+  SetString(properties, kOfxImageEffectPropPixelDepth, 0, kOfxBitDepthByte);
+  SetString(properties, kOfxImageEffectPropComponents, 0, kOfxImageComponentRGBA);
+  SetString(properties, kOfxImageEffectPropPreMultiplication, 0, kOfxImagePreMultiplied);
+  SetInt(properties, kOfxImagePropRowBytes, 0, 0);
+  const int bounds[] = { 0, 0, render->width, render->height };
+  const double rod[] = { 0.0, 0.0, static_cast<double>(render->width), static_cast<double>(render->height) };
+  const double scale[] = { 1.0, 1.0 };
+  SetIntN(properties, kOfxImagePropBounds, 4, bounds);
+  SetDoubleN(properties, kOfxImagePropRegionOfDefinition, 4, rod);
+  SetDoubleN(properties, kOfxImageEffectPropRenderScale, 2, scale);
+  SetDouble(properties, kOfxImagePropPixelAspectRatio, 0, 1.0);
+  SetDouble(properties, kOfxPropTime, 0, time);
+
+  auto* key = &allocation->properties;
+  {
+    std::lock_guard<std::mutex> lock(gImageHandleMutex);
+    gGLImageHandles.emplace(key, std::move(allocation));
+  }
+  *textureHandle = PropertyHandle(key);
+  return kOfxStatOK;
+}
+
+OfxStatus ClipFreeTexture(OfxPropertySetHandle handle) {
+  auto* properties = Props(handle);
+  if (!properties) return kOfxStatErrBadHandle;
+  std::lock_guard<std::mutex> lock(gImageHandleMutex);
+  const auto found = gGLImageHandles.find(properties);
+  if (found == gGLImageHandles.end()) return kOfxStatErrBadHandle;
+  if (found->second->ownsTexture && found->second->texture && EnsureWglContext()) {
+    glDeleteTextures(1, &found->second->texture);
+  }
+  gGLImageHandles.erase(found);
+  return kOfxStatOK;
+}
+
+OfxStatus OpenGLFlushResources() { return kOfxStatReplyDefault; }
+OfxImageEffectOpenGLRenderSuiteV1 gOpenGLRenderSuite = {
+  ClipLoadTexture, ClipFreeTexture, OpenGLFlushResources
+};
+
 OfxStatus ClipGetRegion(OfxImageClipHandle handle, OfxTime, OfxRectD* region) {
   auto* clip = Clip(handle);
   auto* render = gActiveRenderContext;
@@ -982,6 +1146,7 @@ const void* FetchSuite(OfxPropertySetHandle, const char* suiteName, int version)
   if (std::strcmp(suiteName, kOfxProgressSuite) == 0 && version == 2) return &gProgressSuiteV2;
   if (std::strcmp(suiteName, kOfxTimeLineSuite) == 0 && version == 1) return &gTimelineSuite;
   if (std::strcmp(suiteName, kOfxMultiThreadSuite) == 0 && version == 1) return &gMultiThreadSuite;
+  if (std::strcmp(suiteName, kOfxOpenGLRenderSuite) == 0 && version == 1 && EnsureWglContext()) return &gOpenGLRenderSuite;
   return nullptr;
 }
 
@@ -1252,6 +1417,7 @@ std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
       SetString(PropertyHandle(gHostProperties.get()), kOfxPropType, 0, kOfxTypeImageEffectHost);
       SetString(PropertyHandle(gHostProperties.get()), kOfxPropName, 0, "Kinetix Editor");
       SetString(PropertyHandle(gHostProperties.get()), kOfxPropLabel, 0, "Kinetix Editor");
+      SetString(PropertyHandle(gHostProperties.get()), kOfxImageEffectPropOpenGLRenderSupported, 0, EnsureWglContext() ? "true" : "false");
     }
     gHost.host = PropertyHandle(gHostProperties.get());
     gHost.fetchSuite = FetchSuite;
