@@ -28,6 +28,7 @@ declare global {
         }>;
         note?: string;
       }>;
+      destroyOpenFxInstance: (clipId: string, effectId: string) => Promise<{ destroyed: boolean }>;
       renderOpenFxFrame: (args: {
         clipId: string;
         effectId: string;
