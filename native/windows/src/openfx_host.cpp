@@ -1951,11 +1951,24 @@ bool RenderPersistentInstance(
   render.output.resize(static_cast<size_t>(byteCount), 0);
   ApplyRenderParameters(runtime.instance.get(), params);
 
-  const bool pluginGl = runtime.bundle->glSupport == "true" || runtime.bundle->glSupport == "needed";
-  const bool useGl = pluginGl && EnsureWglContext() && runtime.glContextAttached;
+  const bool glOptional = runtime.bundle->glSupport == "true";
+  const bool glRequired = runtime.bundle->glSupport == "needed";
+  bool useGl = (glOptional || glRequired) && EnsureWglContext() && runtime.glContextAttached;
+  if (glRequired && !useGl) {
+    error = "This OpenFX plug-in requires an OpenGL context, but WGL interop is unavailable on this device.";
+    return false;
+  }
   SharedOutputFrame output{};
   OfxGpuRenderContext gpu{};
-  if (!CreateGpuOutputContext(width, height, gpu, output, useGl)) {
+  bool outputReady = CreateGpuOutputContext(width, height, gpu, output, useGl);
+  if (!outputReady && useGl && glOptional) {
+    CleanupUnpublishedOutput(output);
+    output = {};
+    gpu = {};
+    useGl = false;
+    outputReady = CreateGpuOutputContext(width, height, gpu, output, false);
+  }
+  if (!outputReady) {
     CleanupUnpublishedOutput(output);
     error = "Could not create or register the native OpenGL/D3D11 output surface.";
     return false;
