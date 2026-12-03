@@ -476,7 +476,7 @@ export function computeLightShading(
     const diffuse = Math.max(0, normal.x * direction.x + normal.y * direction.y + normal.z * direction.z);
 
     let falloff: number;
-    switch (props.falloffMode ?? 'legacy') {
+    switch (props.falloffMode ?? 'smooth') {
       case 'none':
         falloff = 1;
         break;

@@ -246,7 +246,8 @@ const THREE_D_EFFECT_GROUPS: {
   {
     category: 'Lighting & Rendering',
     items: [
-      { name: 'PBR Materials, Lights & Real-time Shadows', status: 'Available', detail: 'Three.js real-time scene lighting, PBR material controls and shadow preview.' },
+      { name: 'PBR Materials, Lights & Real-time Shadows', status: 'Available', detail: 'Three.js Point, Spot, Directional, Hemisphere/Dome and RectArea lights; per-light shadow maps, resolution, bias and softness in the native 3D Studio.' },
+      { name: 'Layer Light Photometrics & Gobo', status: 'Available', detail: 'The 2.5D composite supports Kelvin tint, attenuation modes, spot cone feather and procedural window/blinds/grid/dot projection patterns.' },
       { name: 'Global Illumination', status: 'Not available', detail: 'No scene-wide bounced-light GI solution yet.' },
       { name: 'Ray Tracing & Path Tracing', status: 'Not available', detail: 'The viewport is real-time WebGL; it is not a path-traced renderer.' },
       { name: 'Ambient Occlusion', status: 'Not available', detail: 'A dedicated 3D screen-space or ray-traced AO pass is not wired in.' },
@@ -256,8 +257,8 @@ const THREE_D_EFFECT_GROUPS: {
   {
     category: 'Camera & Post-Processing',
     items: [
-      { name: '3D Camera & Lens Controls', status: 'Available', detail: 'Perspective camera with field-of-view and near/far clipping controls.' },
-      { name: '3D Depth of Field', status: 'Not available', detail: 'The current 2D blur tools do not provide depth-buffer-driven 3D focus.' },
+      { name: '3D Camera & Lens Controls', status: 'Available', detail: 'One-node and two-node aiming, linked Point of Interest, sensor formats, focal length/FOV, focus-target linking and camera shake.' },
+      { name: '3D Depth of Field', status: 'Limited', detail: 'Depth-aware per-layer defocus with manual or linked focus, aperture and blur strength; polygonal bokeh iris rendering is not available.' },
       { name: '3D Motion Blur', status: 'Not available', detail: 'No velocity-buffer or shutter-sampled 3D motion-blur pass yet.' },
       { name: 'Chromatic Aberration, Vignette & Color Grade', status: 'Limited', detail: 'These are available as 2D clip effects in the 2D Effects tab, not as 3D viewport post-processing.' },
     ],
@@ -1214,8 +1215,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">Light Color
                 <input type="color" aria-label="Light Color" value={selectedClip.lightProps.color}
+                  disabled={Boolean(selectedClip.lightProps.useTemperature)}
                   onChange={(event) => onUpdateLightProps(selectedClip.id, { color: event.target.value })}
-                  className="mt-1 h-7 w-full rounded bg-transparent border border-[#2B303A] cursor-pointer" />
+                  className="mt-1 h-7 w-full rounded bg-transparent border border-[#2B303A] cursor-pointer disabled:opacity-40" />
               </label>
             </div>
 
