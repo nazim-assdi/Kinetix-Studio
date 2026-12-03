@@ -31,18 +31,19 @@ import {
   type SculptMaskOperation,
 } from '../engine/sculptMasks3d';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
+import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, type SceneSimulationRig } from '../engine/sceneSimulations3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
 import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
   Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
   Rotate3D, Scaling, Play, Pause, KeyRound, Home, RefreshCw, Save, FolderOpen,
-  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch, Brush, Activity,
+  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch, Brush, Activity, Waves, Sparkles, Scissors,
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
 type SculptMaskTool = 'brush' | 'blur' | 'smudge' | 'rectangle' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
-type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model' | 'volume';
+type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model' | 'volume' | 'simulation';
 type TransformKey = {
   time: number;
   position: [number, number, number];
@@ -186,7 +187,7 @@ function createVolumeEmitterMaterial(settings: VolumeEmitterSettings): THREE.Sha
 }
 
 const KIND_LABELS: Record<SceneKind, string> = {
-  mesh: 'Mesh', text: '3D Text', group: 'Group', light: 'Light', camera: 'Camera', model: 'Imported Model', volume: '3D Particle Volume',
+  mesh: 'Mesh', text: '3D Text', group: 'Group', light: 'Light', camera: 'Camera', model: 'Imported Model', volume: '3D Particle Volume', simulation: '3D Simulation',
 };
 
 function restoreSculptMaskPreview(mesh: THREE.Mesh): void {
@@ -433,6 +434,8 @@ function disposeObject(object: THREE.Object3D): void {
     try { disposeUsd(); } catch { /* Ignore USD worker cleanup errors. */ }
     delete object.userData.kinetixUsdDispose;
   }
+  const simulation = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
+  simulation?.dispose();
   object.traverse((node) => {
     const mesh = node as THREE.Mesh;
     if (mesh.geometry) mesh.geometry.dispose();
@@ -480,6 +483,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const axesRef = useRef<THREE.AxesHelper | null>(null);
   const selectionHelperRef = useRef<THREE.BoxHelper | null>(null);
   const playingRef = useRef(false);
+  const pathTracerRef = useRef<{ renderer: any; tracer: any; controls: OrbitControls; canvas: HTMLCanvasElement; hiddenObjects: Map<THREE.Object3D, boolean> } | null>(null);
+  const temporalBlurRef = useRef<{ targets: THREE.WebGLRenderTarget[]; scene: THREE.Scene; camera: THREE.OrthographicCamera; material: THREE.ShaderMaterial; width: number; height: number } | null>(null);
+  const motionBlurConfigRef = useRef({ enabled: false, shutterAngle: 180 });
   const timeRef = useRef(0);
   const lastFrameRef = useRef(0);
   const lastUiRef = useRef(0);
@@ -493,6 +499,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const physicsBodiesRef = useRef<Map<THREE.Object3D, RAPIER.RigidBody>>(new Map());
   const physicsFrameRef = useRef<number | null>(null);
   const [physicsActive, setPhysicsActive] = useState(false);
+  const [isPathTracing, setIsPathTracing] = useState(false);
+  const [pathTraceSamples, setPathTraceSamples] = useState(0);
+  const [motionBlurEnabled, setMotionBlurEnabled] = useState(false);
+  const [shutterAngle, setShutterAngle] = useState(180);
   const [curveEditorOpen, setCurveEditorOpen] = useState(false);
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -538,6 +548,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const maskShapePointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const maskImageInputRef = useRef<HTMLInputElement>(null);
   const [sculptLevelInfo, setSculptLevelInfo] = useState({ current: 0, count: 1 });
+  useEffect(() => { motionBlurConfigRef.current = { enabled: motionBlurEnabled, shutterAngle }; }, [motionBlurEnabled, shutterAngle]);
 
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
@@ -773,6 +784,31 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setShowAddMenu(false);
   }, [markObject, selectObject]);
 
+  const addSceneSimulation = useCallback((type: 'cloth' | 'soft-body' | 'fluid' | 'hair') => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    const result = type === 'cloth' ? createClothRig()
+      : type === 'soft-body' ? createSoftBodyRig()
+      : type === 'fluid' ? createFluidRig()
+      : createHairRig();
+    const names = { cloth: '3D Cloth', 'soft-body': 'Soft Body', fluid: 'SPH Liquid', hair: 'Hair / Fur Groom' };
+    markObject(result.root, 'simulation', names[type]);
+    result.root.userData.kinetixSimulation = result.rig;
+    result.root.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) {
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+      }
+    });
+    const selected = selectedRef.current;
+    const parent = selected && selected.userData.kinetixKind === 'group' ? selected : scene;
+    parent.add(result.root);
+    selectObject(result.root);
+    setStatus(names[type] + ' created · press Play to simulate');
+    setShowAddMenu(false);
+  }, [markObject, selectObject]);
+
   const addLight = useCallback((kind: 'ambient' | 'directional' | 'point' | 'spot' | 'area' | 'dome') => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -1001,14 +1037,86 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       resize();
 
       let alive = true;
+      const updateTimeUniforms = (sampleTime: number) => {
+        scene.traverse((object) => {
+          if (!object.userData.kinetixVolumeParticles) return;
+          const material = (object as THREE.Points).material as THREE.ShaderMaterial;
+          if (material.uniforms?.uTime) material.uniforms.uTime.value = sampleTime;
+        });
+      };
+      const renderTemporalBlur = (activeRenderer: THREE.WebGLRenderer, frameDelta: number) => {
+        let resources = temporalBlurRef.current;
+        const size = new THREE.Vector2();
+        activeRenderer.getDrawingBufferSize(size);
+        const width = Math.max(1, Math.floor(size.x));
+        const height = Math.max(1, Math.floor(size.y));
+        if (!resources || resources.width !== width || resources.height !== height) {
+          resources?.targets.forEach((target) => target.dispose());
+          resources?.material.dispose();
+          resources?.scene.traverse((object) => {
+            const renderable = object as THREE.Mesh;
+            renderable.geometry?.dispose();
+            const mat = renderable.material;
+            if (Array.isArray(mat)) mat.forEach((entry) => entry.dispose());
+            else if (mat) mat.dispose();
+          });
+          const targets = Array.from({ length: 4 }, () => new THREE.WebGLRenderTarget(width, height, {
+            minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter,
+            format: THREE.RGBAFormat, type: THREE.HalfFloatType, depthBuffer: true,
+          }));
+          const material = new THREE.ShaderMaterial({
+            uniforms: {
+              t0: { value: targets[0].texture }, t1: { value: targets[1].texture },
+              t2: { value: targets[2].texture }, t3: { value: targets[3].texture },
+            },
+            vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }',
+            fragmentShader: 'uniform sampler2D t0; uniform sampler2D t1; uniform sampler2D t2; uniform sampler2D t3; varying vec2 vUv; void main(){ vec4 c=(texture2D(t0,vUv)+texture2D(t1,vUv)+texture2D(t2,vUv)+texture2D(t3,vUv))*0.25; gl_FragColor=c; }',
+            depthTest: false, depthWrite: false, toneMapped: false,
+          });
+          const compositeScene = new THREE.Scene();
+          compositeScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material));
+          resources = {
+            targets, scene: compositeScene, camera: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
+            material, width, height,
+          };
+          temporalBlurRef.current = resources;
+        }
+        const exposure = THREE.MathUtils.clamp(motionBlurConfigRef.current.shutterAngle / 360, 0.05, 1);
+        const frameTime = Math.max(1 / 240, frameDelta);
+        activeRenderer.autoClear = true;
+        resources.targets.forEach((target, index) => {
+          const sampleTime = Math.max(0, timeRef.current - exposure * frameTime + (index + 0.5) * exposure * frameTime / 4);
+          applyKeyframes(scene, sampleTime);
+          updateTimeUniforms(sampleTime);
+          activeRenderer.setRenderTarget(target);
+          activeRenderer.clear(true, true, true);
+          activeRenderer.render(scene, camera);
+        });
+        applyKeyframes(scene, timeRef.current);
+        updateTimeUniforms(timeRef.current);
+        activeRenderer.setRenderTarget(null);
+        activeRenderer.autoClear = false;
+        activeRenderer.clear(true, true, true);
+        activeRenderer.render(resources.scene, resources.camera);
+        activeRenderer.clearDepth();
+        activeRenderer.render(helperScene, camera);
+        activeRenderer.render(gizmoScene, camera);
+        activeRenderer.autoClear = true;
+        activeRenderer.setRenderTarget(null);
+      };
       const tick = (now: number) => {
         if (!alive || !rendererRef.current || !sceneRef.current || !cameraRef.current) return;
-        if (playingRef.current) {
-          const delta = lastFrameRef.current ? Math.min(0.06, (now - lastFrameRef.current) / 1000) : 0;
-          let nextTime = timeRef.current + delta;
+        let frameDelta = 0;
+        if (playingRef.current && !pathTracerRef.current) {
+          frameDelta = lastFrameRef.current ? Math.min(0.06, (now - lastFrameRef.current) / 1000) : 0;
+          let nextTime = timeRef.current + frameDelta;
           if (nextTime > 10) nextTime = 0;
           timeRef.current = nextTime;
           applyKeyframes(scene, nextTime);
+          scene.traverse((object) => {
+            const rig = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
+            if (rig) rig.step(frameDelta);
+          });
           if (now - lastUiRef.current > 90) {
             lastUiRef.current = now;
             setCurrentTime(nextTime);
@@ -1016,20 +1124,30 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           }
         }
         lastFrameRef.current = now;
-        scene.traverse((object) => {
-          if (!object.userData.kinetixVolumeParticles) return;
-          const material = (object as THREE.Points).material as THREE.ShaderMaterial;
-          if (material.uniforms?.uTime) material.uniforms.uTime.value = timeRef.current;
-        });
+        if (pathTracerRef.current) {
+          pathTracerRef.current.tracer.renderSample();
+          if (now - lastUiRef.current > 800) {
+            lastUiRef.current = now;
+            setPathTraceSamples((count) => count + 1);
+          }
+          requestAnimationFrame(tick);
+          return;
+        }
+        updateTimeUniforms(timeRef.current);
         orbit.update();
         updateGoboProjectors(scene);
-        rendererRef.current.autoClear = false;
-        rendererRef.current.clear();
-        rendererRef.current.render(helperScene, camera);
-        rendererRef.current.render(scene, camera);
-        rendererRef.current.clearDepth();
-        rendererRef.current.render(gizmoScene, camera);
-        rendererRef.current.autoClear = true;
+        const activeRenderer = rendererRef.current;
+        if (playingRef.current && motionBlurConfigRef.current.enabled && frameDelta > 0) {
+          renderTemporalBlur(activeRenderer, frameDelta);
+        } else {
+          activeRenderer.autoClear = false;
+          activeRenderer.clear();
+          activeRenderer.render(helperScene, camera);
+          activeRenderer.render(scene, camera);
+          activeRenderer.clearDepth();
+          activeRenderer.render(gizmoScene, camera);
+          activeRenderer.autoClear = true;
+        }
         requestAnimationFrame(tick);
       };
       const rafId = requestAnimationFrame(tick);
@@ -1049,6 +1167,27 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     return () => {
       const renderer = rendererRef.current as (THREE.WebGLRenderer & { __kinetixCleanup?: () => void }) | null;
       renderer?.__kinetixCleanup?.();
+      const pathTrace = pathTracerRef.current;
+      if (pathTrace) {
+        try { pathTrace.controls.dispose(); } catch { /* ignore */ }
+        try { pathTrace.tracer.dispose(); } catch { /* ignore */ }
+        try { pathTrace.renderer.dispose(); } catch { /* ignore */ }
+        if (pathTrace.canvas.parentElement) pathTrace.canvas.parentElement.removeChild(pathTrace.canvas);
+        pathTrace.hiddenObjects.forEach((visible, object) => { object.visible = visible; });
+        pathTracerRef.current = null;
+      }
+      const blurResources = temporalBlurRef.current;
+      if (blurResources) {
+        blurResources.targets.forEach((target) => target.dispose());
+        blurResources.material.dispose();
+        blurResources.scene.traverse((object) => {
+          const mesh = object as THREE.Mesh;
+          mesh.geometry?.dispose();
+          const mat = mesh.material;
+          if (Array.isArray(mat)) mat.forEach((entry) => entry.dispose()); else if (mat) mat.dispose();
+        });
+        temporalBlurRef.current = null;
+      }
       transformRef.current?.dispose();
       orbitRef.current?.dispose();
       selectionHelperRef.current?.dispose();
@@ -1600,6 +1739,81 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }, { binary: true, onlyVisible: true, animations, trs: false });
   }, []);
 
+  const stopPathTracing = useCallback(() => {
+    const active = pathTracerRef.current;
+    if (!active) return;
+    pathTracerRef.current = null;
+    try { active.controls.dispose(); } catch { /* Already disposed. */ }
+    try { active.tracer.dispose(); } catch { /* GPU device may already be lost. */ }
+    try { active.renderer.dispose(); } catch { /* GPU device may already be lost. */ }
+    if (active.canvas.parentElement) active.canvas.parentElement.removeChild(active.canvas);
+    if (rendererRef.current) rendererRef.current.domElement.style.display = 'block';
+    if (orbitRef.current) orbitRef.current.enabled = true;
+    active.hiddenObjects.forEach((visible, object) => { object.visible = visible; });
+    setIsPathTracing(false);
+    setPathTraceSamples(0);
+    setStatus('Real-time viewport restored');
+  }, []);
+
+  const startPathTracing = useCallback(async () => {
+    const scene = sceneRef.current;
+    const camera = cameraRef.current;
+    const mount = mountRef.current;
+    const webglRenderer = rendererRef.current;
+    if (!scene || !camera || !mount || !webglRenderer || pathTracerRef.current) return;
+    setError('');
+    setStatus('Initialising WebGPU path tracing...');
+    setIsPlaying(false);
+    try {
+      const [{ WebGPURenderer }, { WebGPUPathTracer }] = await Promise.all([
+        import('three/webgpu'), import('three-gpu-pathtracer/webgpu'),
+      ]);
+      const canvas = document.createElement('canvas');
+      canvas.style.display = 'block';
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      canvas.style.outline = 'none';
+      const gpuRenderer = new WebGPURenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
+      gpuRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
+      gpuRenderer.setSize(Math.max(1, mount.clientWidth), Math.max(1, mount.clientHeight), false);
+      await gpuRenderer.init();
+      const hiddenObjects = new Map<THREE.Object3D, boolean>();
+      scene.traverse((object) => {
+        const renderable = object as THREE.Mesh;
+        if (!renderable.isMesh) {
+          if (object.type === 'Points' || object.type === 'LineSegments' || object.type === 'Line') {
+            hiddenObjects.set(object, object.visible);
+            object.visible = false;
+          }
+          return;
+        }
+        const materials = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
+        const unsupported = materials.some((material) => !(material as THREE.MeshStandardMaterial).isMeshStandardMaterial && !(material as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial);
+        if (unsupported) { hiddenObjects.set(object, object.visible); object.visible = false; }
+      });
+      const tracer = new WebGPUPathTracer(gpuRenderer);
+      tracer.maxBounces = 8;
+      tracer.maxSamples = 128;
+      tracer.frameBudget = 85000;
+      tracer.setScene(scene, camera);
+      const controls = new OrbitControls(camera, canvas);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.addEventListener('change', () => tracer.updateCamera());
+      webglRenderer.domElement.style.display = 'none';
+      mount.appendChild(canvas);
+      if (orbitRef.current) orbitRef.current.enabled = false;
+      pathTracerRef.current = { renderer: gpuRenderer, tracer, controls, canvas, hiddenObjects };
+      setIsPathTracing(true);
+      setPathTraceSamples(0);
+      setStatus('Path tracing running · multi-bounce indirect light · WebGPU');
+    } catch (cause) {
+      setError(cause instanceof Error ? 'Path tracing could not start: ' + cause.message : 'Path tracing requires a WebGPU-compatible graphics device.');
+      setStatus('Real-time rendering remains active');
+      webglRenderer.domElement.style.display = 'block';
+    }
+  }, []);
+
   const stopPhysics = useCallback(() => {
     if (physicsFrameRef.current !== null) cancelAnimationFrame(physicsFrameRef.current);
     physicsFrameRef.current = null;
@@ -2000,6 +2214,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     });
     refreshScene();
   };
+  const selectedSimulation = selectedRef.current?.userData.kinetixSimulation as SceneSimulationRig | undefined;
+  const updateSimulationSetting = (field: keyof SceneSimulationRig['settings'], value: number) => {
+    if (!selectedSimulation) return;
+    selectedSimulation.settings[field] = value;
+    refreshScene();
+  };
   const selectedPrimitive = inspector?.geometryKind !== null && inspector?.geometryKind !== undefined;
   const isLight = inspector?.kind === 'light';
   const selectedThreeLight = selectedRef.current as (THREE.Light & {
@@ -2080,8 +2300,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         </div>
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
+          <button type="button" onClick={() => isPathTracing ? stopPathTracing() : void startPathTracing()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (isPathTracing ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#5D4F83] bg-[#211C35] text-[#D8D0FF] hover:bg-[#30264D]')}><Sparkles className="h-3.5 w-3.5" />{isPathTracing ? 'Stop Path Trace' : 'Path Trace'}</button>
           <button type="button" onClick={() => void importAlembic()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import ABC</button>
           <button type="button" onClick={() => void startPhysics()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (physicsActive ? 'border-[#9A5A5A] bg-[#351D24] text-[#FFD0D0]' : 'border-[#3B7961] bg-[#173329] text-[#C6F2DF] hover:bg-[#204A3A]')}><Activity className="h-3.5 w-3.5" />{physicsActive ? 'Stop Physics' : 'Simulate Physics'}</button>
+          <span className="rounded border border-[#3B4A61] bg-[#121D29] px-2 py-1 text-[9px] text-[#9FB2CA]">{isPathTracing ? 'Path samples ' + pathTraceSamples : motionBlurEnabled ? '3D shutter blur ON' : 'Real-time PBR'}</span>
           <button type="button" onClick={() => { setMaskMode(false); setSculptMode((enabled) => !enabled); transformRef.current?.detach(); previousSculptPointRef.current = null; }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
           <button type="button" onClick={() => { const next = !maskMode; setMaskMode(next); setSculptMode(false); maskDragRef.current = false; maskShapeStartRef.current = null; transformRef.current?.detach(); }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (maskMode ? 'border-[#A34E58] bg-[#3C2028] text-[#FFD9DE]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{maskMode ? 'Exit Mask' : 'Mask'}</button>
           <button type="button" onClick={subdivideSelectedMesh} disabled={!selectedId} title="Add one subdivision level to selected mesh" className="rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D] disabled:opacity-40">Subdivide</button>
@@ -2174,6 +2396,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 style={{ paddingLeft: 8 + Math.min(5, entry.depth) * 12 }}>
                 {entry.kind === 'light' ? <Lightbulb className="h-3.5 w-3.5 shrink-0 text-[#E7C77D]" />
                   : entry.kind === 'volume' ? <Activity className="h-3.5 w-3.5 shrink-0 text-[#F3A34C]" />
+                  : entry.kind === 'simulation' ? <Waves className="h-3.5 w-3.5 shrink-0 text-[#70C4E8]" />
                   : entry.kind === 'camera' ? <Camera className="h-3.5 w-3.5 shrink-0 text-[#9EC6F5]" />
                   : entry.kind === 'group' ? <Layers className="h-3.5 w-3.5 shrink-0 text-[#B6A1EF]" />
                   : entry.kind === 'text' ? <Type className="h-3.5 w-3.5 shrink-0 text-[#A9D5C7]" />
@@ -2203,6 +2426,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 <div className="col-span-2 my-1 border-t border-[#2D3A4B]" />
                 {(['ambient','dome','directional','point','spot','area'] as const).map((kind) => (
                   <button key={kind} type="button" onClick={() => addLight(kind)} className="rounded px-2 py-1.5 text-left text-[11px] capitalize text-[#D5E2F2] hover:bg-[#26384C]">{kind} light</button>
+                ))}
+                <div className="col-span-2 my-1 border-t border-[#2D3A4B]" />
+                {([
+                  ['cloth', 'Cloth / Fabric'], ['soft-body', 'Soft Body Mesh'], ['fluid', '3D Fluid / Liquid'], ['hair', 'Hair / Fur Groom'],
+                ] as const).map(([type, label]) => (
+                  <button key={type} type="button" onClick={() => addSceneSimulation(type)} className="rounded px-2 py-1.5 text-left text-[11px] text-[#BBDCF2] hover:bg-[#203D54]">{label}</button>
                 ))}
                 <div className="col-span-2 my-1 border-t border-[#2D3A4B]" />
                 {(['fire','smoke','explosion'] as const).map((mode) => (
@@ -2362,6 +2591,21 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                   </label>
                 ))}
                 <p className="text-[9px] leading-4 text-[#8E9AAF]">GPU vertex-shader animated 3D particles. This is a lightweight volumetric look, not a fluid-dynamics solver. Press Play to animate.</p>
+              </div>}
+
+              {selectedSimulation && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#B7D5F2]">{selectedSimulation.type === 'cloth' ? 'Cloth / Fabric Solver' : selectedSimulation.type === 'soft-body' ? 'Soft Body Solver' : selectedSimulation.type === 'fluid' ? '3D SPH Fluid Solver' : 'Hair / Fur Groom Solver'}</div>
+                {([
+                  ['gravity', 'Gravity', 0, 25, 0.1],
+                  ['wind', 'Wind Force', -12, 12, 0.1],
+                  ['stiffness', selectedSimulation.type === 'fluid' ? 'Pressure Stiffness' : 'Spring Stiffness', 0.05, 1.5, 0.01],
+                  ['damping', 'Damping', 0.9, 0.999, 0.001],
+                ] as const).map(([field, label, min, max, step]) => (
+                  <label key={field} className="block text-[9px] text-[#A3B4C9]">{label} · {selectedSimulation.settings[field].toFixed(3)}
+                    <input type="range" min={min} max={max} step={step} value={selectedSimulation.settings[field]} onChange={(event) => updateSimulationSetting(field, Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+                  </label>
+                ))}
+                <p className="text-[9px] leading-4 text-[#8E9AAF]">{selectedSimulation.type === 'fluid' ? '3D Smoothed Particle Hydrodynamics (SPH): density, pressure, viscosity, gravity and collisions. Press Play to run.' : selectedSimulation.type === 'cloth' ? 'Pinned fabric grid with structural, shear and bend constraints, Verlet integration and floor collision.' : selectedSimulation.type === 'soft-body' ? 'Deformable triangular spring mesh with edge and long-range brace constraints plus floor collision.' : 'Animated multi-segment strands with pinned roots, spring constraints, gravity and wind.'}</p>
               </div>}
 
               {selectedMesh && <>
@@ -2580,6 +2824,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Scene Settings</div>
               <label className="flex items-center justify-between text-[11px] text-[#B5C4D7]">Viewport Background<input type="color" value={background} onChange={(event) => setBackground(event.target.value)} className="h-7 w-12 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
               <label className="mt-2 flex items-center gap-2 text-[10px] text-[#A3B4C9]"><input type="checkbox" checked={shadows} onChange={(event) => setShadows(event.target.checked)} />Real-time shadows</label>
+              <label className="mt-2 flex items-center gap-2 text-[10px] text-[#A3B4C9]"><input type="checkbox" checked={motionBlurEnabled} onChange={(event) => setMotionBlurEnabled(event.target.checked)} />True 3D shutter-sampled motion blur</label>
+              {motionBlurEnabled && <label className="mt-1 block text-[10px] text-[#A3B4C9]">Shutter Angle · {shutterAngle}°
+                <input type="range" min="45" max="360" step="15" value={shutterAngle} onChange={(event) => setShutterAngle(Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+              </label>}
+              <p className="mt-1 text-[9px] leading-4 text-[#8496AC]">Motion blur renders four temporal 3D scene samples per frame while timeline playback is running. This increases render cost.</p>
               </div>
             </div>
           </div>
