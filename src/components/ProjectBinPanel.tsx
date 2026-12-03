@@ -720,7 +720,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <div className="space-y-1.5">
             {!selectedClip && (
               <div className="p-2.5 rounded bg-[#14161A] border border-[#262B34] text-[11px] text-[#9BA1AD]">
-                Select any visual clip on the timeline to apply an effect.
+                Drag an effect onto any timeline layer to add it, or select a layer to apply it with a click.
               </div>
             )}
             {filteredEffects.map((fx) => {
@@ -737,16 +737,16 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <button
                   key={fx.type}
                   type="button"
-                  disabled={disabled}
-                  draggable={!disabled}
+                  aria-disabled={disabled}
+                  draggable
                   onDragStart={(event) => {
                     event.dataTransfer.setData('application/x-kinetix-effect', fx.type);
                     event.dataTransfer.effectAllowed = 'copy';
                   }}
                   onMouseEnter={() => onPreviewCatalogPreset(previewItem)}
                   onMouseLeave={() => onPreviewCatalogPreset(null)}
-                  onClick={() => { onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
-                  className="w-full text-left p-2 rounded bg-[#14161A] hover:bg-[#21252E] border border-[#262B34] hover:border-[#8B5CF6]/50 disabled:opacity-45 disabled:pointer-events-none transition-colors flex items-start justify-between gap-2"
+                  onClick={() => { onPreviewCatalogPreset(null); if (!disabled) onApplyEffectToSelected(fx.type); }}
+                  className={`w-full text-left p-2 rounded bg-[#14161A] hover:bg-[#21252E] border border-[#262B34] hover:border-[#8B5CF6]/50 transition-colors flex items-start justify-between gap-2 ${disabled ? 'opacity-70 cursor-grab' : ''}`}
                 >
                   <div className="min-w-0">
                     <div className="text-xs font-medium text-[#E6E8EC]">{fx.name}</div>

@@ -179,6 +179,7 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, min, max
       onChange(Number((Math.round(bounded / increment) * increment).toFixed(precision)));
     }}
     onPointerUp={finishScrub} onPointerCancel={finishScrub}
+    onDoubleClick={(event) => { pointer.current = null; event.currentTarget.focus(); event.currentTarget.select(); }}
     onKeyDown={(event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
@@ -646,11 +647,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           className="w-[66px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                       </div>
                     </div>
-                    <input type="range" aria-label={`${row.label} Drag Control`} min={minimum} max={maximum}
-                      step={row.prop === 'scale' || row.prop === 'opacity' ? 1 : row.step}
-                      value={Math.min(maximum, Math.max(minimum, val))}
-                      onChange={(e) => onUpdateProperty(selectedClip.id, row.prop, Number(e.target.value))}
-                      className="w-full studio-slider" />
 
                     {expr !== undefined && (
                       <div className="flex items-center gap-1 pt-0.5">
@@ -2171,11 +2167,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               </button>
                             </div>
                           </div>
-                          <input type="range" aria-label={`${fx.name} ${key}`}
-                            min={range.min} max={range.max} step={range.step}
-                            value={Math.min(range.max, Math.max(range.min, value))}
-                            onChange={(e) => onUpdateEffectParam(selectedClip.id, fx.id, key, Number(e.target.value))}
-                            className="w-full studio-slider" />
                         </div>
                       );
                     })}

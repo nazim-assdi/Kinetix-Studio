@@ -8,6 +8,8 @@ import {
   ZoomIn,
   ZoomOut,
   Diamond,
+  ChevronDown,
+  ChevronRight,
   Scissors,
   Volume2,
   VolumeX,
@@ -39,6 +41,7 @@ import { VoiceoverRecorder } from './VoiceoverRecorder';
 
 
 const KEYFRAME_LANE_HEIGHT = 18;
+const KEYFRAME_HEADER_HEIGHT = 22;
 const KEYFRAME_PROPERTY_ORDER: AnimatableProperty[] = [
   'x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity',
   'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight',
@@ -205,7 +208,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [pxPerSecond, setPxPerSecond] = useState(72);
   const [verticalZoom, setVerticalZoom] = useState(100);
   const [gainPenMode, setGainPenMode] = useState(false);
-  const [showKeyframeDopeSheet, setShowKeyframeDopeSheet] = useState(true);
+  const [expandedKeyframeClipId, setExpandedKeyframeClipId] = useState<string | null>(null);
   const [selectedKf, setSelectedKf] = useState<{
     clipId: string;
     prop: AnimatableProperty;
@@ -323,6 +326,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     if (tool === 'razor') {
       onSelectClip(clip.id);
       setSelectedClipIds([clip.id]);
+      setExpandedKeyframeClipId(clip.id);
       onSplitClip([clip.id], clickTime);
       return;
     }
@@ -353,6 +357,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     updateSelection(nextSelection);
     const primaryId = nextSelection.includes(clip.id) ? clip.id : (nextSelection[nextSelection.length - 1] ?? null);
     onSelectClip(primaryId);
+    if (!e.ctrlKey && !e.metaKey && !e.shiftKey) setExpandedKeyframeClipId(clip.id);
 
     // Modifier-click is selection only. Drag a selected clip normally to move the group.
     if (e.ctrlKey || e.metaKey || e.shiftKey || track.locked) return;
@@ -583,19 +588,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </button>
           {onAddVoiceover && <VoiceoverRecorder onRecorded={onAddVoiceover} />}
 
-          <button
-            type="button"
-            onClick={() => setShowKeyframeDopeSheet((v) => !v)}
-            aria-pressed={showKeyframeDopeSheet}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
-              showKeyframeDopeSheet
-                ? 'bg-[#8B5CF6]/20 text-[#C4B5FD] border border-[#8B5CF6]/40'
-                : 'bg-[#232730] text-[#9BA1AD] hover:text-white'
-            }`}
-          >
-            <Diamond className="w-3 h-3" />
-            <span>Keyframe Lanes</span>
-          </button>
+          <span className="px-2 text-[10px] text-[#77849A]" title="Click a layer's ▸ arrow to expand only that layer's keyframes">Layer ▸ Keyframes</span>
           <button
             type="button"
             onClick={() => setGainPenMode((enabled) => !enabled)}
@@ -811,9 +804,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
           <div className="flex-1 overflow-y-auto divide-y divide-[#22262F]">
             {tracks.map((track) => {
+              const trackClips = clips.filter((clip) => clip.trackId === track.id && clip.kind !== 'audio').sort((a, b) => a.start - b.start);
+              const expandedClip = trackClips.find((clip) => clip.id === expandedKeyframeClipId) ?? null;
               const baseHeight = Math.max(track.kind === 'audio' ? 56 : 36, Math.round(track.height * verticalZoom / 100));
-              const laneProperties = getTrackKeyframeProperties(track, clips, selectedClipId, showKeyframeDopeSheet);
-              const expandedHeight = baseHeight + laneProperties.length * KEYFRAME_LANE_HEIGHT;
+              const laneProperties = getTrackKeyframeProperties(track, expandedClip ? [expandedClip] : [], expandedClip?.id ?? null, Boolean(expandedClip));
+              const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + laneProperties.length * KEYFRAME_LANE_HEIGHT : 0);
               return (
               <div
                 key={track.id}
@@ -909,13 +904,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   </button>
                 </div>
                 </div>
+                {expandedClip && <div style={{ height: KEYFRAME_HEADER_HEIGHT }} className="flex items-center gap-1.5 border-t border-[#354154] bg-[#111925] px-3 text-[9px] font-semibold text-[#9BB9E1]">
+                  <ChevronDown className="h-3 w-3" />
+                  <span className="truncate">{expandedClip.name} · Keyframes</span>
+                </div>}
                 {laneProperties.map((property) => (
-                  <div
-                    key={property}
-                    style={{ height: KEYFRAME_LANE_HEIGHT }}
-                    className="flex items-center border-t border-[#252A34] px-3 pl-5 text-[9px] font-medium text-[#8993A3] tracking-wide"
-                    title={KEYFRAME_PROPERTY_LABELS[property]}
-                  >
+                  <div key={property} style={{ height: KEYFRAME_LANE_HEIGHT }}
+                    className="flex items-center border-t border-[#252A34] bg-[#151922] px-3 pl-7 text-[9px] font-medium text-[#8993A3] tracking-wide"
+                    title={KEYFRAME_PROPERTY_LABELS[property]}>
                     <span className="truncate">{KEYFRAME_PROPERTY_LABELS[property]}</span>
                   </div>
                 ))}
@@ -995,9 +991,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             <div className="divide-y divide-[#20242C]">
               {tracks.map((track) => {
                 const trackClips = clips.filter((c) => c.trackId === track.id).sort((a, b) => a.start - b.start);
+                const expandedClip = trackClips.find((clip) => clip.id === expandedKeyframeClipId) ?? null;
                 const baseHeight = Math.max(track.kind === 'audio' ? 56 : 36, Math.round(track.height * verticalZoom / 100));
-                const laneProperties = getTrackKeyframeProperties(track, clips, selectedClipId, showKeyframeDopeSheet);
-                const expandedHeight = baseHeight + laneProperties.length * KEYFRAME_LANE_HEIGHT;
+                const laneProperties = getTrackKeyframeProperties(track, expandedClip ? [expandedClip] : [], expandedClip?.id ?? null, Boolean(expandedClip));
+                const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + laneProperties.length * KEYFRAME_LANE_HEIGHT : 0);
                 return (
                   <div
                     key={track.id}
@@ -1101,7 +1098,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           />
 
                           {/* Layer name: double-click to rename without changing clip timing. */}
-                          <div className="px-2 py-0.5 flex items-center justify-between gap-1">
+                          <div className="px-1.5 py-0.5 flex items-center justify-between gap-1">
+                            <button type="button" onPointerDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.preventDefault(); event.stopPropagation();
+                                const nextId = expandedKeyframeClipId === clip.id ? null : clip.id;
+                                setExpandedKeyframeClipId(nextId);
+                                onSelectClip(clip.id);
+                                updateSelection([clip.id]);
+                              }}
+                              aria-label={expandedKeyframeClipId === clip.id ? `Collapse ${clip.name} keyframes` : `Expand ${clip.name} keyframes`}
+                              aria-expanded={expandedKeyframeClipId === clip.id}
+                              title={expandedKeyframeClipId === clip.id ? 'Collapse this layer keyframes' : 'Expand this layer keyframes'}
+                              className="shrink-0 rounded p-0.5 text-[#8EA0B8] hover:bg-[#334155] hover:text-white">
+                              {expandedKeyframeClipId === clip.id ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+                            </button>
                             {editingClipId === clip.id ? (
                               <input
                                 autoFocus
@@ -1301,126 +1312,84 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         </div>
                       );
                     })}
-                    {laneProperties.map((property, laneIndex) => (
-                      <div
-                        key={property}
-                        data-testid={`keyframe-lane-${track.id}-${property}`}
+                    {expandedClip && <div style={{ position: 'absolute', left: 0, right: 0, top: baseHeight, height: KEYFRAME_HEADER_HEIGHT }}
+                      className="flex items-center gap-2 border-t border-[#354154] bg-[#111925]/95 px-3 text-[9px] font-semibold text-[#9BB9E1] pointer-events-none">
+                      <ChevronDown className="h-3 w-3" />
+                      <span>{expandedClip.name} · Keyframe Sub-Pane</span>
+                      <span className="ml-auto font-normal text-[#72849C]">{laneProperties.length} properties</span>
+                    </div>}
+                    {expandedClip && laneProperties.map((property, laneIndex) => (
+                      <div key={property}
+                        data-testid={`keyframe-lane-${expandedClip.id}-${property}`}
                         data-keyframe-property={property}
-                        style={{
-                          position: 'absolute',
-                          left: 0,
-                          right: 0,
-                          top: baseHeight + laneIndex * KEYFRAME_LANE_HEIGHT,
-                          height: KEYFRAME_LANE_HEIGHT,
-                        }}
+                        style={{ position: 'absolute', left: 0, right: 0,
+                          top: baseHeight + KEYFRAME_HEADER_HEIGHT + laneIndex * KEYFRAME_LANE_HEIGHT,
+                          height: KEYFRAME_LANE_HEIGHT }}
                         onDoubleClick={(event) => {
                           if (!onSetKeyframeAtTime || track.locked) return;
-                          event.preventDefault();
-                          event.stopPropagation();
+                          event.preventDefault(); event.stopPropagation();
                           const timelineTime = timeFromClientX(event.clientX);
-                          const targetClip = trackClips.find((candidate) =>
-                            timelineTime >= candidate.start - 0.0001 &&
-                            timelineTime <= candidate.start + candidate.duration + 0.0001
-                          );
-                          if (!targetClip) return;
-                          if ((property === 'shapeWidth' || property === 'shapeHeight') && !targetClip.shapeProps) return;
-                          if (property.startsWith('mask') && !targetClip.mask) return;
-                          const localTime = clamp(timelineTime - targetClip.start, 0, targetClip.duration);
-                          onSetKeyframeAtTime(targetClip.id, property, localTime, getClipKeyframeValue(targetClip, property));
-                          onSelectClip(targetClip.id);
-                          onSeek(timelineTime);
-                          setSelectedKf(null);
-                          setSelectedKfGroup([]);
+                          if (timelineTime < expandedClip.start - 0.0001 ||
+                              timelineTime > expandedClip.start + expandedClip.duration + 0.0001) return;
+                          if ((property === 'shapeWidth' || property === 'shapeHeight') && !expandedClip.shapeProps) return;
+                          if (property.startsWith('mask') && !expandedClip.mask) return;
+                          const localTime = clamp(timelineTime - expandedClip.start, 0, expandedClip.duration);
+                          onSetKeyframeAtTime(expandedClip.id, property, localTime, getClipKeyframeValue(expandedClip, property));
+                          onSelectClip(expandedClip.id); onSeek(timelineTime);
+                          setSelectedKf(null); setSelectedKfGroup([]);
                         }}
-                        className="absolute border-t border-[#252A34]/90 bg-[#151922]/65 hover:bg-[#1C2230]/80"
-                        title={`Double-click the ${KEYFRAME_PROPERTY_LABELS[property]} row over a layer to add a keyframe`}
-                      >
-                        {trackClips.flatMap((clip) => (clip.keyframes[property] ?? []).map((kf) => {
+                        className="absolute border-t border-[#252A34]/90 bg-[#151922]/75 hover:bg-[#1C2230]/90"
+                        title={`Double-click the ${KEYFRAME_PROPERTY_LABELS[property]} row to add a keyframe to ${expandedClip.name}`}>
+                        {(expandedClip.keyframes[property] ?? []).map((kf) => {
                           const isKfSelected = selectedKfGroup.some((item) =>
-                            item.clipId === clip.id && item.prop === property && item.kfId === kf.id
-                          ) || (
-                            selectedKfGroup.length === 0 &&
-                            selectedKf?.clipId === clip.id &&
-                            selectedKf.prop === property &&
-                            selectedKf.kfId === kf.id
-                          );
-                          return (
-                            <button
-                              key={`${clip.id}-${kf.id}`}
-                              type="button"
-                              title={`${clip.name} · ${KEYFRAME_PROPERTY_LABELS[property]} · ${kf.time.toFixed(3)}s · ${kf.easing}`}
-                              aria-label={`${clip.name} ${KEYFRAME_PROPERTY_LABELS[property]} keyframe at ${kf.time.toFixed(3)} seconds`}
-                              onPointerDown={(event) => handleKeyframePointerDown(event, clip, property, kf)}
-                              onDoubleClick={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (keyframeDragDidMoveRef.current) {
-                                  keyframeDragDidMoveRef.current = false;
-                                  return;
-                                }
-                                onSeek(clip.start + kf.time);
-                                onSelectClip(clip.id);
-                                const descriptor = { clipId: clip.id, prop: property, kfId: kf.id, easing: kf.easing };
-                                setSelectedKf(descriptor);
-                                setSelectedKfGroup((previous) => {
-                                  const exists = previous.some((item) =>
-                                    item.clipId === clip.id && item.prop === property && item.kfId === kf.id
-                                  );
-                                  if (!event.ctrlKey && !event.metaKey && !event.shiftKey) {
-                                    return exists && previous.length > 1
-                                      ? previous.filter((item) => item.clipId === clip.id)
-                                      : [descriptor];
-                                  }
-                                  return exists
-                                    ? previous.filter((item) => !(item.clipId === clip.id && item.prop === property && item.kfId === kf.id))
-                                    : [...previous.filter((item) => item.clipId === clip.id), descriptor];
-                                });
-                              }}
-                              onContextMenu={(event) => {
-                                event.preventDefault();
-                                event.stopPropagation();
-                                onSelectClip(clip.id);
-                                const descriptor = { clipId: clip.id, prop: property, kfId: kf.id, easing: kf.easing };
-                                setSelectedKf(descriptor);
-                                if (!selectedKfGroup.some((item) =>
-                                  item.clipId === clip.id && item.prop === property && item.kfId === kf.id
-                                )) setSelectedKfGroup([descriptor]);
-                                setKeyframeContextMenu({
-                                  x: Math.max(8, Math.min(event.clientX, window.innerWidth - 190)),
-                                  y: Math.max(8, Math.min(event.clientY, window.innerHeight - 170)),
-                                  clipId: clip.id, prop: property, kfId: kf.id,
-                                });
-                              }}
-                              onKeyDown={(event) => {
-                                if ((event.key === 'Delete' || event.key === 'Backspace') && isKfSelected) {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                  onDeleteKeyframe(clip.id, property, kf.id);
-                                  setSelectedKf(null);
-                                }
-                              }}
-                              data-testid={`keyframe-${kf.id}`}
-                              data-keyframe="true"
-                              aria-pressed={isKfSelected}
-                              aria-keyshortcuts="Delete Backspace"
-                              style={{
-                                position: 'absolute',
-                                left: (clip.start + kf.time) * pxPerSecond - 8,
-                                top: 1,
-                                width: 16,
-                                height: 16,
-                                touchAction: 'none',
-                              }}
-                              className={`flex items-center justify-center rounded-full border cursor-ew-resize transition-all hover:scale-125 ${
-                                isKfSelected
-                                  ? 'border-white bg-[#7C3AED] text-white shadow-[0_0_0_3px_rgba(139,92,246,0.22),0_0_14px_rgba(167,139,250,0.55)] scale-110'
-                                  : 'border-[#8C5A18] bg-[#2B2012] text-[#FBBF24] hover:border-[#FDE68A] hover:bg-[#493316]'
-                              }`}
-                            >
-                              <Diamond className="h-2.5 w-2.5 fill-current" />
-                            </button>
-                          );
-                        }))}
+                            item.clipId === expandedClip.id && item.prop === property && item.kfId === kf.id
+                          ) || (selectedKfGroup.length === 0 && selectedKf?.clipId === expandedClip.id &&
+                            selectedKf.prop === property && selectedKf.kfId === kf.id);
+                          return <button key={kf.id} type="button"
+                            title={`${expandedClip.name} · ${KEYFRAME_PROPERTY_LABELS[property]} · ${kf.time.toFixed(3)}s · ${kf.easing}`}
+                            aria-label={`${expandedClip.name} ${KEYFRAME_PROPERTY_LABELS[property]} keyframe at ${kf.time.toFixed(3)} seconds`}
+                            onPointerDown={(event) => handleKeyframePointerDown(event, expandedClip, property, kf)}
+                            onDoubleClick={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (keyframeDragDidMoveRef.current) { keyframeDragDidMoveRef.current = false; return; }
+                              onSeek(expandedClip.start + kf.time); onSelectClip(expandedClip.id);
+                              const descriptor = { clipId: expandedClip.id, prop: property, kfId: kf.id, easing: kf.easing };
+                              setSelectedKf(descriptor);
+                              setSelectedKfGroup((previous) => {
+                                const exists = previous.some((item) => item.clipId === expandedClip.id && item.prop === property && item.kfId === kf.id);
+                                if (!event.ctrlKey && !event.metaKey && !event.shiftKey) return exists && previous.length > 1
+                                  ? previous.filter((item) => item.clipId === expandedClip.id) : [descriptor];
+                                return exists ? previous.filter((item) => !(item.clipId === expandedClip.id && item.prop === property && item.kfId === kf.id))
+                                  : [...previous.filter((item) => item.clipId === expandedClip.id), descriptor];
+                              });
+                            }}
+                            onContextMenu={(event) => {
+                              event.preventDefault(); event.stopPropagation(); onSelectClip(expandedClip.id);
+                              const descriptor = { clipId: expandedClip.id, prop: property, kfId: kf.id, easing: kf.easing };
+                              setSelectedKf(descriptor);
+                              if (!selectedKfGroup.some((item) => item.clipId === expandedClip.id && item.prop === property && item.kfId === kf.id)) setSelectedKfGroup([descriptor]);
+                              setKeyframeContextMenu({ x: Math.max(8, Math.min(event.clientX, window.innerWidth - 190)),
+                                y: Math.max(8, Math.min(event.clientY, window.innerHeight - 170)),
+                                clipId: expandedClip.id, prop: property, kfId: kf.id });
+                            }}
+                            onKeyDown={(event) => {
+                              if ((event.key === 'Delete' || event.key === 'Backspace') && isKfSelected) {
+                                event.preventDefault(); event.stopPropagation();
+                                onDeleteKeyframe(expandedClip.id, property, kf.id); setSelectedKf(null);
+                              }
+                            }}
+                            data-testid={`keyframe-${kf.id}`} data-keyframe="true"
+                            aria-pressed={isKfSelected} aria-keyshortcuts="Delete Backspace"
+                            style={{ position: 'absolute', left: (expandedClip.start + kf.time) * pxPerSecond - 8,
+                              top: 1, width: 16, height: 16, touchAction: 'none' }}
+                            className={`flex items-center justify-center rounded-full border cursor-ew-resize transition-all hover:scale-125 ${
+                              isKfSelected ? 'border-white bg-[#7C3AED] text-white shadow-[0_0_0_3px_rgba(139,92,246,0.22),0_0_14px_rgba(167,139,250,0.55)] scale-110'
+                                : 'border-[#8C5A18] bg-[#2B2012] text-[#FBBF24] hover:border-[#FDE68A] hover:bg-[#493316]'
+                            }`}>
+                            <Diamond className="h-2.5 w-2.5 fill-current" />
+                          </button>;
+                        })}
                       </div>
                     ))}
                   </div>
