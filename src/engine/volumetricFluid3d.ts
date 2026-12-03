@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
 
 export type VolumeEmitterMode = 'fire' | 'smoke' | 'explosion';
 
@@ -20,6 +21,7 @@ export interface VolumeEmitterSettings {
 
 export interface VolumeFluidRig {
   settings: VolumeEmitterSettings;
+  readonly backend: 'WebGPU compute' | 'CPU stable-fluids';
   step(deltaSeconds: number): void;
   dispose(): void;
 }
@@ -783,6 +785,13 @@ export function createVolumetricFluidRig(
   resolution: { x?: number; y?: number; z?: number } = {},
 ): { root: THREE.Group; rig: VolumeFluidRig } {
   const solver = new StableFluidVolumeSimulation(resolution.x ?? 18, resolution.y ?? 32, resolution.z ?? 18);
+  let gpuBackend: WebGpuFluidComputeBackend | null = null;
+  let disposed = false;
+  // Initialize asynchronously; CPU simulation remains active until the adapter/device is ready.
+  void WebGpuFluidComputeBackend.create(solver).then((backend) => {
+    if (disposed) backend?.dispose();
+    else gpuBackend = backend;
+  }).catch(() => { gpuBackend = null; });
   const pixelData = new Uint8Array(solver.density.length * 4);
   solver.writeTextureData(pixelData);
   const texture = new THREE.Data3DTexture(pixelData, solver.nx, solver.ny, solver.nz);
@@ -868,8 +877,10 @@ export function createVolumetricFluidRig(
   root.add(volume, particlePoints);
   const rig: VolumeFluidRig = {
     settings,
+    get backend() { return gpuBackend?.isReady ? 'WebGPU compute' : 'CPU stable-fluids'; },
     step(deltaSeconds) {
-      solver.step(deltaSeconds, settings);
+      if (gpuBackend?.isReady) gpuBackend.enqueue(deltaSeconds, settings, solver);
+      else solver.step(deltaSeconds, settings);
       particleSystem.step(deltaSeconds, settings);
       solver.writeTextureData(pixelData);
       texture.needsUpdate = true;
@@ -877,6 +888,9 @@ export function createVolumetricFluidRig(
       (particleGeometry.getAttribute('aLifeRatio') as THREE.BufferAttribute).needsUpdate = true;
     },
     dispose() {
+      disposed = true;
+      gpuBackend?.dispose();
+      gpuBackend = null;
       geometry.dispose();
       material.dispose();
       texture.dispose();
