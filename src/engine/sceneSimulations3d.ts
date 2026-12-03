@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 
 export type SceneSimulationType = 'cloth' | 'soft-body' | 'fluid' | 'hair';
 export interface SimulationControls {
@@ -363,32 +364,55 @@ export class SPHFluidSimulation {
 
 export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimulationRig; solver: SPHFluidSimulation } {
   const solver = new SPHFluidSimulation(count);
-  const geometry = new THREE.SphereGeometry(solver.radius, 7, 6);
-  const material = new THREE.MeshPhysicalMaterial({
+  const particleGeometry = new THREE.SphereGeometry(solver.radius, 7, 6);
+  const particleMaterial = new THREE.MeshPhysicalMaterial({
     color: '#65B6E8', roughness: 0.12, metalness: 0, clearcoat: 0.95,
     transparent: true, opacity: 0.94,
   });
-  const particles = new THREE.InstancedMesh(geometry, material, count);
+  // Marching Cubes reconstructs a continuous liquid surface from the SPH particles.
+  // Resolution 26 keeps the live CPU surface pass practical on integrated GPUs.
+  const surfaceMaterial = new THREE.MeshPhysicalMaterial({
+    color: '#65B6E8', roughness: 0.075, metalness: 0.0, clearcoat: 1.0,
+    clearcoatRoughness: 0.035, side: THREE.DoubleSide,
+  });
+  const surface = new MarchingCubes(26, surfaceMaterial, false, false, 18000);
+  surface.isolation = 80;
+  surface.position.set(0, 1.61, 0);
+  surface.scale.set(1.65, 2.59, 1.65);
+  surface.castShadow = true;
+  surface.receiveShadow = true;
+
+  const particles = new THREE.InstancedMesh(particleGeometry, particleMaterial, count);
   particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  particles.castShadow = true;
-  particles.receiveShadow = true;
+  particles.visible = false;
   const matrix = new THREE.Matrix4();
   const root = new THREE.Group();
-  root.add(particles);
+  root.add(surface, particles);
   const settings: SimulationControls = { gravity: 9.81, wind: 0.5, stiffness: 0.8, damping: 0.995 };
   const rig: SceneSimulationRig = {
     type: 'fluid', settings,
     step(dt) {
       solver.step(dt, settings);
+      surface.reset();
       for (let i = 0; i < count; i++) {
         const p = i * 3;
         matrix.makeTranslation(solver.positions[p], solver.positions[p + 1], solver.positions[p + 2]);
         particles.setMatrixAt(i, matrix);
+        const x = THREE.MathUtils.clamp((solver.positions[p] + 1.65) / 3.3, 0.005, 0.995);
+        const y = THREE.MathUtils.clamp((solver.positions[p + 1] + 0.98) / 5.18, 0.005, 0.995);
+        const z = THREE.MathUtils.clamp((solver.positions[p + 2] + 1.65) / 3.3, 0.005, 0.995);
+        surface.addBall(x, y, z, 0.19, 12);
       }
+      surface.update();
       particles.instanceMatrix.needsUpdate = true;
       particles.computeBoundingSphere();
     },
-    dispose() { geometry.dispose(); material.dispose(); },
+    dispose() {
+      surface.geometry.dispose();
+      surfaceMaterial.dispose();
+      particleGeometry.dispose();
+      particleMaterial.dispose();
+    },
   };
   return { root, rig, solver };
 }
