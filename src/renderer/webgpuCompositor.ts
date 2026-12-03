@@ -284,7 +284,13 @@ export class WebGpuCompositor {
     this.depthHeight = height;
   }
 
-  private writeLayer(layer: GpuFrameLayer, outputView: unknown, background: { r: number; g: number; b: number; a: number }, firstLayer: boolean): void {
+  private writeLayer(
+    layer: GpuFrameLayer,
+    outputView: unknown,
+    background: { r: number; g: number; b: number; a: number },
+    firstLayer: boolean,
+    encoder: ReturnType<GpuCompositorDevice['createCommandEncoder']>,
+  ): void {
     const device = this.device!;
     const pipeline = this.pipelines.get(normalizeBlendMode(layer.blendMode))!;
     const resources = this.ensureLayerResources(layer.id, layer.source, layer.matte);
@@ -335,7 +341,6 @@ export class WebGpuCompositor {
         { binding: 3, resource: { buffer: resources.uniform } },
       ],
     });
-    const encoder = device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [{
         view: outputView,
@@ -346,8 +351,8 @@ export class WebGpuCompositor {
       depthStencilAttachment: {
         view: this.depthTexture!.createView(),
         depthClearValue: 1,
-        depthLoadOp: 'clear',
-        depthStoreOp: 'discard',
+        depthLoadOp: firstLayer ? 'clear' : 'load',
+        depthStoreOp: 'store',
       },
     });
     pass.setPipeline(pipeline);
@@ -355,7 +360,6 @@ export class WebGpuCompositor {
     pass.setVertexBuffer(0, resources.vertex);
     pass.draw(resources.vertexCount);
     pass.end();
-    device.queue.submit([encoder.finish()]);
   }
 
   render(canvas: HTMLCanvasElement, layers: GpuFrameLayer[], options: GpuFrameRenderOptions = {}): boolean {
@@ -385,9 +389,14 @@ export class WebGpuCompositor {
       pass.end();
       this.device.queue.submit([encoder.finish()]);
     } else {
+      // Keep all clip passes in one command buffer so shared depth state is
+      // preserved across the complete frame and the GPU can schedule uploads
+      // and draws together instead of submitting once per clip.
+      const encoder = this.device.createCommandEncoder();
       renderLayers.forEach((layer, index) => {
-        this.writeLayer(layer, outputView, background, index === 0);
+        this.writeLayer(layer, outputView, background, index === 0, encoder);
       });
+      this.device.queue.submit([encoder.finish()]);
     }
 
     const active = new Set(renderLayers.map((layer) => layer.id));
