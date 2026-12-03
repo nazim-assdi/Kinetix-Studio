@@ -2,6 +2,8 @@
 
 #include "ofxCore.h"
 #include "ofxImageEffect.h"
+#include "ofxGPURender.h"
+#include "kinetix_gpu_bridge.h"
 #include "ofxMemory.h"
 #include "ofxMessage.h"
 #include "ofxMultiThread.h"
@@ -28,6 +30,10 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <sstream>
+#include <fstream>
+#include <atomic>
+#include <cstdint>
 #include <unordered_map>
 #include <variant>
 #include <vector>
@@ -115,6 +121,80 @@ T* HandleAs(const void* handle) {
 std::mutex gImageHandleMutex;
 std::unordered_map<OfxPropertySetStruct*, std::unique_ptr<OfxImageHandleStruct>> gImageHandles;
 thread_local OfxRenderBufferContext* gActiveRenderContext = nullptr;
+
+struct OfxGLImageHandleStruct {
+  OfxPropertySetStruct properties;
+  GLuint texture = 0;
+  bool ownsTexture = false;
+  bool output = false;
+};
+
+struct OfxGpuRenderContext {
+  KinetixGpuSurface* surface = nullptr;
+  GLuint texture = 0;
+  GLuint framebuffer = 0;
+  bool locked = false;
+  bool textureBound = false;
+};
+
+struct SharedOutputFrame {
+  KinetixGpuSurface* surface = nullptr;
+  GLuint texture = 0;
+  GLuint framebuffer = 0;
+  bool glRegistered = false;
+};
+
+struct PersistentPluginBundle {
+  std::string path;
+  std::string identifier;
+  HMODULE module = nullptr;
+  OfxPlugin* plugin = nullptr;
+  std::unique_ptr<OfxImageEffectStruct> descriptor;
+  std::string glSupport;
+  bool loaded = false;
+};
+
+struct PersistentPluginInstance {
+  std::string key;
+  std::string bundleKey;
+  PersistentPluginBundle* bundle = nullptr;
+  std::unique_ptr<OfxImageEffectStruct> instance;
+  bool glContextAttached = false;
+  bool sequenceStarted = false;
+};
+
+std::unordered_map<OfxPropertySetStruct*, std::unique_ptr<OfxGLImageHandleStruct>> gGLImageHandles;
+std::unordered_map<std::string, std::unique_ptr<PersistentPluginBundle>> gPersistentBundles;
+std::unordered_map<std::string, std::unique_ptr<PersistentPluginInstance>> gPersistentInstances;
+std::unordered_map<std::string, SharedOutputFrame> gSharedOutputFrames;
+std::atomic<uint64_t> gSharedFrameCounter{0};
+thread_local OfxGpuRenderContext* gActiveGpuRenderContext = nullptr;
+uint32_t gServiceParentProcessId = 0;
+std::mutex gOpenFxRuntimeMutex;
+
+struct KinetixWglContext {
+  HWND window = nullptr;
+  HDC dc = nullptr;
+  HGLRC context = nullptr;
+  bool ready = false;
+  using GenFramebuffersProc = void (APIENTRY*)(GLsizei, GLuint*);
+  using BindFramebufferProc = void (APIENTRY*)(GLenum, GLuint);
+  using FramebufferTexture2DProc = void (APIENTRY*)(GLenum, GLenum, GLenum, GLuint, GLint);
+  using CheckFramebufferStatusProc = GLenum (APIENTRY*)(GLenum);
+  using DeleteFramebuffersProc = void (APIENTRY*)(GLsizei, const GLuint*);
+  GenFramebuffersProc genFramebuffers = nullptr;
+  BindFramebufferProc bindFramebuffer = nullptr;
+  FramebufferTexture2DProc framebufferTexture2D = nullptr;
+  CheckFramebufferStatusProc checkFramebufferStatus = nullptr;
+  DeleteFramebuffersProc deleteFramebuffers = nullptr;
+};
+KinetixWglContext gWgl;
+constexpr GLenum kGlFramebuffer = 0x8D40;
+constexpr GLenum kGlColorAttachment0 = 0x8CE0;
+constexpr GLenum kGlFramebufferComplete = 0x8CD5;
+constexpr GLenum kGlBgra = 0x80E1;
+constexpr GLenum kWglTexture2d = 0x20A0;
+
 
 OfxPropertySetStruct* Props(OfxPropertySetHandle handle) {
   return reinterpret_cast<OfxPropertySetStruct*>(handle);
