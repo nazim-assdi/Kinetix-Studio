@@ -436,6 +436,52 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   }, [mediaCache]);
 
   useEffect(() => {
+    const activeKeys = new Set<string>();
+    for (const clip of clips) {
+      for (const effect of clip.effects) {
+        if (effect.type === 'native-ofx') activeKeys.add(clip.id + ':' + effect.id);
+      }
+    }
+    const staleKeys = new Set([
+      ...mediaCache.nativeOfxFrames.keys(),
+      ...mediaCache.nativeOfxRequests.keys(),
+    ]);
+    for (const key of staleKeys) {
+      if (activeKeys.has(key)) continue;
+      const separator = key.indexOf(':');
+      if (separator > 0) {
+        const clipId = key.slice(0, separator);
+        const effectId = key.slice(separator + 1);
+        void window.kinetixDesktop?.destroyOpenFxInstance?.(clipId, effectId).catch((error) => {
+          console.warn('Could not destroy the removed OpenFX timeline instance:', error);
+        });
+      }
+      mediaCache.nativeOfxFrames.get(key)?.frame.close();
+      mediaCache.nativeOfxFrames.delete(key);
+      mediaCache.nativeOfxRequests.delete(key);
+    }
+  }, [clips, mediaCache]);
+
+  useEffect(() => () => {
+    const keys = new Set([
+      ...mediaCache.nativeOfxFrames.keys(),
+      ...mediaCache.nativeOfxRequests.keys(),
+    ]);
+    for (const key of keys) {
+      const separator = key.indexOf(':');
+      if (separator > 0) {
+        void window.kinetixDesktop?.destroyOpenFxInstance?.(
+          key.slice(0, separator),
+          key.slice(separator + 1)
+        ).catch(() => undefined);
+      }
+      mediaCache.nativeOfxFrames.get(key)?.frame.close();
+    }
+    mediaCache.nativeOfxFrames.clear();
+    mediaCache.nativeOfxRequests.clear();
+  }, [mediaCache]);
+
+  useEffect(() => {
     const receiveNativeOfxFrame = (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       const data = event.data as {
