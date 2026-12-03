@@ -230,7 +230,7 @@ export class WebGpu3dRasterizer {
   }
 
   render(canvas: HTMLCanvasElement, scene: Gpu3dScene, meshes: GpuMeshData[]): boolean {
-    if (this.disposed || !this.device || !this.context || !this.uniformBuffer || !this.shadowTexture || !this.depthTexture) return false;
+    if (this.disposed || !this.device || !this.context || !this.uniformBuffer || !this.shadowTexture) return false;
     const width = canvas.width;
     const height = canvas.height;
     if (width < 1 || height < 1 || scene.viewProjection.length !== 16 || scene.lightViewProjection.length !== 16) return false;
