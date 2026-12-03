@@ -44,7 +44,7 @@ const KEYFRAME_LANE_HEIGHT = 18;
 const KEYFRAME_HEADER_HEIGHT = 22;
 const KEYFRAME_PROPERTY_ORDER: AnimatableProperty[] = [
   'x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity',
-  'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight',
+  'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight', 'volume',
   'maskX', 'maskY', 'maskWidth', 'maskHeight', 'maskFeather', 'maskOpacity',
 ];
 const KEYFRAME_PROPERTY_LABELS: Record<AnimatableProperty, string> = {
@@ -63,19 +63,20 @@ function getTrackKeyframeProperties(
   selectedClipId: string | null,
   expanded: boolean
 ): AnimatableProperty[] {
-  if (!expanded || track.kind === 'audio') return [];
-  const trackClips = clips.filter((clip) => clip.trackId === track.id && clip.kind !== 'audio');
+  if (!expanded) return [];
+  const trackClips = clips.filter((clip) => clip.trackId === track.id);
   const properties = new Set<AnimatableProperty>();
   for (const clip of trackClips) {
     for (const [rawProperty, keyframes] of Object.entries(clip.keyframes ?? {})) {
-      if (keyframes?.length && rawProperty !== 'volume' &&
-          KEYFRAME_PROPERTY_ORDER.includes(rawProperty as AnimatableProperty)) {
+      if (keyframes?.length && KEYFRAME_PROPERTY_ORDER.includes(rawProperty as AnimatableProperty)) {
         properties.add(rawProperty as AnimatableProperty);
       }
     }
   }
   const selected = trackClips.find((clip) => clip.id === selectedClipId);
-  if (selected) {
+  if (selected?.kind === 'audio') {
+    properties.add('volume');
+  } else if (selected) {
     (['x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity'] as AnimatableProperty[])
       .forEach((property) => properties.add(property));
     if (selected.shapeProps) {
@@ -91,6 +92,7 @@ function getTrackKeyframeProperties(
 }
 
 function getClipKeyframeValue(clip: TimelineClip, property: AnimatableProperty): number {
+  if (property === 'volume') return clip.volume;
   if (property === 'shapeWidth') return clip.shapeProps?.width ?? 100;
   if (property === 'shapeHeight') return clip.shapeProps?.height ?? 100;
   if (property === 'maskX' || property === 'maskY' || property === 'maskWidth' ||
@@ -357,7 +359,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     updateSelection(nextSelection);
     const primaryId = nextSelection.includes(clip.id) ? clip.id : (nextSelection[nextSelection.length - 1] ?? null);
     onSelectClip(primaryId);
-    if (!e.ctrlKey && !e.metaKey && !e.shiftKey) setExpandedKeyframeClipId(clip.id);
+    setExpandedKeyframeClipId(primaryId);
 
     // Modifier-click is selection only. Drag a selected clip normally to move the group.
     if (e.ctrlKey || e.metaKey || e.shiftKey || track.locked) return;
@@ -804,7 +806,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
           <div className="flex-1 overflow-y-auto divide-y divide-[#22262F]">
             {tracks.map((track) => {
-              const trackClips = clips.filter((clip) => clip.trackId === track.id && clip.kind !== 'audio').sort((a, b) => a.start - b.start);
+              const trackClips = clips.filter((clip) => clip.trackId === track.id).sort((a, b) => a.start - b.start);
               const expandedClip = trackClips.find((clip) => clip.id === expandedKeyframeClipId) ?? null;
               const baseHeight = Math.max(track.kind === 'audio' ? 56 : 36, Math.round(track.height * verticalZoom / 100));
               const laneProperties = getTrackKeyframeProperties(track, expandedClip ? [expandedClip] : [], expandedClip?.id ?? null, Boolean(expandedClip));
