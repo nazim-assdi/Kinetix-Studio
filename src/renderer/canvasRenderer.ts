@@ -2150,6 +2150,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     let gpuVectorFillVertices: Float32Array | undefined;
     let gpuVectorStrokeVertices: Float32Array | undefined;
     let gpuVectorSideVertices: Float32Array | undefined;
+    let gpuVectorBackVertices: Float32Array | undefined;
+    let gpuVectorBackColor: string | undefined;
     let gpuVectorBackgroundVertices: Float32Array | undefined;
     let gpuVectorBackgroundColor: string | undefined;
     let gpuVectorSideColor: string | undefined;
@@ -2412,6 +2414,13 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           geometry.fillTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
           width, height, ax, ay, activeCameraView, frontDepth,
         );
+        if (clip.is3D && textDepth > 0) {
+          gpuVectorBackVertices = buildGpuVectorVertices(
+            geometry.fillTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
+            width, height, ax, ay, activeCameraView, 0,
+          );
+          if (gpuVectorBackVertices.length > 0) gpuVectorBackColor = tp.color;
+        }
         if (gpuVectorFillVertices.length > 0) gpuVectorFillColor = tp.color;
 
         if (geometry.strokeTriangles.length > 0) {
@@ -2650,11 +2659,18 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
         if (sp.fillColor !== 'transparent') {
           const fillTriangles = triangulateGpuPolygon(outline);
+          const shapeFrontDepth = clip.is3D ? -Math.max(0, Math.min(2000, sp.depth ?? 0)) : 0;
           gpuVectorFillVertices = buildGpuVectorVertices(
             fillTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
-            width, height, ax, ay, activeCameraView,
-            clip.is3D ? -Math.max(0, Math.min(2000, sp.depth ?? 0)) : 0,
+            width, height, ax, ay, activeCameraView, shapeFrontDepth,
           );
+          if (clip.is3D && shapeFrontDepth < 0) {
+            gpuVectorBackVertices = buildGpuVectorVertices(
+              fillTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
+              width, height, ax, ay, activeCameraView, 0,
+            );
+            if (gpuVectorBackVertices.length > 0) gpuVectorBackColor = sp.fillColor;
+          }
           if (gpuVectorFillVertices.length > 0) gpuVectorFillColor = sp.fillColor;
         }
         if (sp.strokeWidth > 0 && sp.strokeColor !== 'transparent') {
@@ -2807,7 +2823,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const gpuGrade = gpuClipPass ? buildGpuLayerGrade(evaluatedEffects, shading.brightnessFactor, clip.colorGrade, playheadTime) : undefined;
       const hasGpuVector = Boolean(gpuClipPass && (
         gpuVectorFillVertices?.length || gpuVectorStrokeVertices?.length ||
-        gpuVectorBackgroundVertices?.length || gpuVectorSideVertices?.length
+        gpuVectorBackgroundVertices?.length || gpuVectorSideVertices?.length ||
+        gpuVectorBackVertices?.length
       ));
       if (gpuClipPass && gpuVectorBackgroundVertices?.length && gpuVectorBackgroundColor) {
         gpuLayers.push({
@@ -2818,6 +2835,17 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           blendMode: clip.blendMode,
           grade: gpuGrade,
           vertices: gpuVectorBackgroundVertices,
+        });
+      }
+      if (hasGpuVector && gpuVectorBackVertices?.length && gpuVectorBackColor) {
+        gpuLayers.push({
+          id: `${clip.id}:vector-back`,
+          source: getGpuSolidColorTexture(mediaCache, `${clip.id}:back`, gpuVectorBackColor),
+          matte: gpuMatteCanvas,
+          opacity: gpuOpacity,
+          blendMode: clip.blendMode,
+          grade: gpuGrade,
+          vertices: gpuVectorBackVertices,
         });
       }
       if (hasGpuVector && gpuVectorSideVertices?.length && gpuVectorSideColor) {
