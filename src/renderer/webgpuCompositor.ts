@@ -122,7 +122,7 @@ export class WebGpuCompositor {
     try {
       const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter || this.disposed) return false;
-      const device = await adapter.requestDevice();
+      const device = (await adapter.requestDevice()) as unknown as GpuCompositorDevice;
       const format = gpu.getPreferredCanvasFormat();
       const module = device.createShaderModule({ code: COMPOSITOR_SHADER });
       this.pipeline = device.createRenderPipeline({
