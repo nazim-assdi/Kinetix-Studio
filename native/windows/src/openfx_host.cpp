@@ -95,6 +95,19 @@ struct OfxMutex {
   std::mutex mutex;
 };
 
+struct PluginParameterSummary {
+  std::string name;
+  std::string label;
+  std::string type;
+  double defaultValue = 0.0;
+  double minimum = 0.0;
+  double maximum = 1.0;
+  double displayMinimum = 0.0;
+  double displayMaximum = 1.0;
+  double increment = 0.01;
+  std::vector<std::string> options;
+};
+
 struct PluginResult {
   std::string path;
   std::string identifier;
@@ -107,6 +120,7 @@ struct PluginResult {
   unsigned int instancesCreated = 0;
   bool renderSmokePassed = false;
   std::string status;
+  std::vector<PluginParameterSummary> parameters;
 };
 
 template <typename T>
@@ -1313,6 +1327,64 @@ std::vector<std::string> ReadStringArray(OfxPropertySetHandle properties, const 
   return result;
 }
 
+double ReadNumericProperty(OfxPropertySetHandle properties, const char* key, double fallback) {
+  PropertyValue* value = nullptr;
+  if (GetValue(properties, key, 0, &value) != kOfxStatOK || !value) return fallback;
+  if (const auto* number = std::get_if<double>(value)) return std::isfinite(*number) ? *number : fallback;
+  if (const auto* integer = std::get_if<int>(value)) return static_cast<double>(*integer);
+  return fallback;
+}
+
+std::vector<PluginParameterSummary> ReadFilterParameterSummaries(const OfxParamSetStruct* set) {
+  std::vector<PluginParameterSummary> result;
+  if (!set) return result;
+  for (const auto& parameter : set->parameters) {
+    if (!parameter || parameter->name.empty() || parameter->name.size() > 192 ||
+        ParamValueCount(parameter->type) != 1) continue;
+    const bool isDouble = parameter->type == kOfxParamTypeDouble;
+    const bool isInteger = parameter->type == kOfxParamTypeInteger;
+    const bool isBoolean = parameter->type == kOfxParamTypeBoolean;
+    const bool isChoice = parameter->type == kOfxParamTypeChoice;
+    if (!isDouble && !isInteger && !isBoolean && !isChoice) continue;
+
+    const auto properties = PropertyHandle(parameter->properties.get());
+    PluginParameterSummary item;
+    item.name = parameter->name;
+    item.label = ReadString(properties, kOfxPropLabel);
+    if (item.label.empty()) item.label = item.name;
+    item.type = isDouble ? "double" : isInteger ? "integer" : isBoolean ? "boolean" : "choice";
+    item.minimum = ReadNumericProperty(properties, kOfxParamPropMin, 0.0);
+    item.maximum = ReadNumericProperty(properties, kOfxParamPropMax, isBoolean ? 1.0 : isChoice ? 0.0 : 1.0);
+    item.displayMinimum = ReadNumericProperty(properties, kOfxParamPropDisplayMin, item.minimum);
+    item.displayMaximum = ReadNumericProperty(properties, kOfxParamPropDisplayMax, item.maximum);
+    item.increment = ReadNumericProperty(properties, kOfxParamPropIncrement, isDouble ? 0.01 : 1.0);
+    item.options = isChoice ? ReadStringArray(properties, kOfxParamPropChoiceOption) : std::vector<std::string>{};
+    item.defaultValue = ReadNumericProperty(properties, kOfxParamPropDefault,
+      isBoolean || isInteger || isChoice ? 0.0 : item.minimum);
+    if (isChoice && !item.options.empty()) {
+      item.minimum = 0.0;
+      item.maximum = static_cast<double>(item.options.size() - 1);
+      item.displayMinimum = item.minimum;
+      item.displayMaximum = item.maximum;
+      item.increment = 1.0;
+    }
+    if (isBoolean) {
+      item.minimum = 0.0;
+      item.maximum = 1.0;
+      item.displayMinimum = 0.0;
+      item.displayMaximum = 1.0;
+      item.increment = 1.0;
+    }
+    if (item.maximum < item.minimum) std::swap(item.minimum, item.maximum);
+    if (item.displayMaximum < item.displayMinimum) std::swap(item.displayMinimum, item.displayMaximum);
+    if (!std::isfinite(item.increment) || item.increment <= 0.0) item.increment = isDouble ? 0.01 : 1.0;
+    item.defaultValue = std::clamp(item.defaultValue, item.minimum, item.maximum);
+    result.push_back(std::move(item));
+    if (result.size() >= 128) break;
+  }
+  return result;
+}
+
 bool SupportsContext(const std::vector<std::string>& contexts, const char* context) {
   return std::find(contexts.begin(), contexts.end(), context) != contexts.end();
 }
@@ -1452,7 +1524,12 @@ std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
       { kOfxImageEffectContextPaint },
       { kOfxImageEffectContextRetimer },
     };
+    if (SupportsContext(contexts, kOfxImageEffectContextFilter)) {
+      DescribeContext(plugin, context.descriptor, kOfxImageEffectContextFilter, result);
+      result.parameters = ReadFilterParameterSummaries(context.descriptor.parameters.get());
+    }
     for (const auto& entry : supported) {
+      if (std::strcmp(entry.name, kOfxImageEffectContextFilter) == 0) continue;
       if (SupportsContext(contexts, entry.name)) {
         DescribeContext(plugin, context.descriptor, entry.name, result);
       }
