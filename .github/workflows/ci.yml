@@ -29,3 +29,15 @@ jobs:
         run: npm run lint
       - name: Build production bundle
         run: npm run build
+
+  native-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Configure native GPU bridge
+        run: cmake -S native/windows -B native/windows/build -A x64
+      - name: Build native GPU host and OpenGL interop bridge
+        run: cmake --build native/windows/build --config Release
+      - name: Probe Direct3D hardware or WARP fallback
+        run: native/windows/bin/kinetix-gpu-host.exe --probe
