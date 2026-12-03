@@ -406,7 +406,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="video/*,image/*,audio/*,.psd,.ai,.svg"
+                accept="video/*,image/*,audio/*,.psd,.ai,.svg,.ttf,.otf,.woff,font/ttf,font/otf,font/woff"
                 className="hidden"
                 onChange={(e) => {
                   if (e.target.files && e.target.files.length > 0) {
