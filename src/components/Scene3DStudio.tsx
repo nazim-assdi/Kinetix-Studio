@@ -1347,11 +1347,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     if (!object || !scene) return;
     const clone = object.clone(true);
     clone.traverse((node) => {
-      const mesh = node as THREE.Mesh;
-      if (mesh.isMesh) {
-        if (Array.isArray(mesh.material)) mesh.material = mesh.material.map((item) => item.clone());
-        else mesh.material = mesh.material.clone();
-        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const renderable = node as THREE.Mesh | THREE.Points;
+      const isMesh = (renderable as THREE.Mesh).isMesh;
+      const isPoints = (renderable as THREE.Points).isPoints;
+      if (!isMesh && !isPoints) return;
+      if (Array.isArray(renderable.material)) renderable.material = renderable.material.map((item) => item.clone());
+      else renderable.material = renderable.material.clone();
+      if (isMesh) {
+        const materials = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
         materials.forEach(ensureGoboMaterial);
       }
     });
