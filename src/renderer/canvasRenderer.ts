@@ -274,6 +274,87 @@ function buildGpuPerspectiveLayerMesh(
   return new Float32Array(output);
 }
 
+function buildGpuFittedMediaVertices(
+  renderCtx: CanvasRenderingContext2D,
+  clip: TimelineClip,
+  world: ReturnType<typeof resolveWorldTransform>,
+  activeCamera: TimelineClip | null,
+  clips: TimelineClip[],
+  playheadTime: number,
+  compositionWidth: number,
+  compositionHeight: number,
+  anchorX: number,
+  anchorY: number,
+  cameraState: CameraViewState,
+  sourceWidth: number,
+  sourceHeight: number,
+  fitMode: 'contain' | 'cover' | 'stretch',
+  fitPositionX = 50,
+  fitPositionY = 50,
+): Float32Array {
+  const fitted = getFittedMediaSize(
+    sourceWidth, sourceHeight, compositionWidth, compositionHeight, fitMode,
+  );
+  const overflowX = Math.max(0, fitted.width - compositionWidth);
+  const overflowY = Math.max(0, fitted.height - compositionHeight);
+  const offsetX = (Math.max(0, Math.min(100, fitPositionX)) / 100 - 0.5) * overflowX;
+  const offsetY = (Math.max(0, Math.min(100, fitPositionY)) / 100 - 0.5) * overflowY;
+  const drawX = -fitted.width / 2 - offsetX;
+  const drawY = -fitted.height / 2 - offsetY;
+  const left = fitMode === 'cover' ? Math.max(drawX, -compositionWidth / 2) : drawX;
+  const top = fitMode === 'cover' ? Math.max(drawY, -compositionHeight / 2) : drawY;
+  const right = fitMode === 'cover'
+    ? Math.min(drawX + fitted.width, compositionWidth / 2)
+    : drawX + fitted.width;
+  const bottom = fitMode === 'cover'
+    ? Math.min(drawY + fitted.height, compositionHeight / 2)
+    : drawY + fitted.height;
+  if (right <= left || bottom <= top) return new Float32Array();
+
+  const u0 = Math.max(0, Math.min(1, (left - drawX) / fitted.width));
+  const v0 = Math.max(0, Math.min(1, (top - drawY) / fitted.height));
+  const u1 = Math.max(0, Math.min(1, (right - drawX) / fitted.width));
+  const v1 = Math.max(0, Math.min(1, (bottom - drawY) / fitted.height));
+  const corners = [
+    { x: left, y: top, u: u0, v: v0 },
+    { x: right, y: top, u: u1, v: v0 },
+    { x: left, y: bottom, u: u0, v: v1 },
+    { x: right, y: bottom, u: u1, v: v1 },
+  ];
+  const indices = [0, 1, 2, 2, 1, 3];
+  const matrix = renderCtx.getTransform();
+  const output = new Float32Array(6 * 5);
+  let offset = 0;
+  for (const index of indices) {
+    const point = corners[index];
+    let screenX: number;
+    let screenY: number;
+    let depth = 0.5;
+    if (clip.is3D) {
+      const projected = projectLayerPointThroughCamera(
+        world, activeCamera, clips, playheadTime, compositionWidth, compositionHeight,
+        point.x - anchorX, point.y - anchorY, 0, cameraState,
+      );
+      if (!projected.visible) return new Float32Array();
+      screenX = projected.x;
+      screenY = projected.y;
+      depth = Math.max(0, Math.min(1,
+        (projected.depth - cameraState.nearClip) /
+        Math.max(1, cameraState.farClip - cameraState.nearClip)
+      ));
+    } else {
+      screenX = matrix.a * point.x + matrix.c * point.y + matrix.e;
+      screenY = matrix.b * point.x + matrix.d * point.y + matrix.f;
+    }
+    output[offset++] = (screenX / compositionWidth) * 2 - 1;
+    output[offset++] = 1 - (screenY / compositionHeight) * 2;
+    output[offset++] = depth;
+    output[offset++] = point.u;
+    output[offset++] = point.v;
+  }
+  return output;
+}
+
 function buildGpuVectorVertices(
   points: GpuVectorPoint[],
   renderCtx: CanvasRenderingContext2D,
@@ -2147,6 +2228,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     let baseW = width;
     let baseH = height;
+    let gpuDirectVideoFrame: DecodedVideoFrameSource | undefined;
+    let gpuDirectVideoVertices: Float32Array | undefined;
     let gpuVectorFillVertices: Float32Array | undefined;
     let gpuVectorStrokeVertices: Float32Array | undefined;
     let gpuVectorSideVertices: Float32Array | undefined;
@@ -2241,7 +2324,36 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           height,
           fitMode
         );
-        if (chromaFx) {
+        const isDecodedVideoFrame = 'displayWidth' in video && !('videoWidth' in video);
+        const hasOnlyGpuCompatibleFx = evaluatedEffects.every((effect) => !effect.enabled) &&
+          !clip.colorGrade?.enabled && !clip.colorGrade?.lutData &&
+          !(evaluatedMask?.enabled) && !chromaFx && shading.tintAlpha <= 0.01;
+        if (gpuClipPass && isDecodedVideoFrame && hasOnlyGpuCompatibleFx) {
+          // VideoFrame is a CanvasImageSource accepted by WebGPU external image
+          // uploads. Keep it native through the layer collection instead of
+          // drawing it into a CPU canvas and uploading that canvas afterwards.
+          gpuDirectVideoFrame = video as DecodedVideoFrameSource;
+          gpuDirectVideoVertices = buildGpuFittedMediaVertices(
+            renderCtx,
+            clip,
+            world,
+            activeCamera,
+            clips,
+            playheadTime,
+            width,
+            height,
+            ax,
+            ay,
+            activeCameraView,
+            videoDimensions.displayWidth || mediaSize.width,
+            videoDimensions.displayHeight || mediaSize.height,
+            fitMode,
+            composition.fitPositionX ?? 50,
+            composition.fitPositionY ?? 50,
+          );
+          baseW = width;
+          baseH = height;
+        } else if (chromaFx) {
           const keyed = applyChromaKeyToSource(
             mediaCache,
             video,
@@ -2813,12 +2925,14 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const shapeExtrusion = clip.kind === 'shape' ? Math.max(0, Math.min(2000, clip.shapeProps?.depth ?? 0)) : 0;
       const textExtrusion = clip.kind === 'text' ? Math.max(0, Math.min(120, clip.textProps?.extrusionDepth ?? 0)) : 0;
       const planeDepth = -(shapeExtrusion || textExtrusion);
-      const vertices = clip.is3D
-        ? buildGpuPerspectiveLayerMesh(
-            world, activeCamera, clips, playheadTime, width, height,
-            baseW, baseH, ax, ay, activeCameraView, planeDepth
-          )
-        : undefined;
+      const vertices = gpuDirectVideoVertices?.length
+        ? gpuDirectVideoVertices
+        : clip.is3D
+          ? buildGpuPerspectiveLayerMesh(
+              world, activeCamera, clips, playheadTime, width, height,
+              baseW, baseH, ax, ay, activeCameraView, planeDepth
+            )
+          : undefined;
       const gpuOpacity = Math.max(0, Math.min(1, world.opacity / 100));
       const gpuGrade = gpuClipPass ? buildGpuLayerGrade(evaluatedEffects, shading.brightnessFactor, clip.colorGrade, playheadTime) : undefined;
       const hasGpuVector = Boolean(gpuClipPass && (
@@ -2884,9 +2998,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (!hasGpuVector) {
         gpuLayers.push({
           id: clip.id,
-          source: gpuSourceCanvas,
+          source: gpuDirectVideoFrame ?? gpuSourceCanvas,
           matte: gpuMatteCanvas,
-          opacity: clip.is3D ? gpuOpacity : 1,
+          opacity: gpuDirectVideoFrame || clip.is3D ? gpuOpacity : 1,
           blendMode: clip.blendMode,
           grade: gpuGrade,
           vertices,
