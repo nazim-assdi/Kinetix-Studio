@@ -1889,3 +1889,35 @@ test('3D ember and explosion particles integrate gravity, buoyancy and ballistic
   assert.ok(embers.particleCount > 0, 'fire continuously emits embers');
   assert.ok(embers.positions.some((value) => value > 0.12), 'rising embers travel away from the emitter');
 });
+
+
+test('text fire and smoke presets seed and project a real 3D fluid field', () => {
+  const width = 40;
+  const height = 20;
+  const alpha = new Uint8Array(width * height);
+  for (let y = 4; y < 16; y++) {
+    for (let x = 7; x < 33; x++) alpha[y * width + x] = 255;
+  }
+  const settings: VolumeEmitterSettings = {
+    mode: 'fire', rise: 2.8, spread: 1, turbulence: 0.72,
+    size: 1, density: 1, buoyancy: 3.4, dissipation: 1.12,
+    vorticity: 0.8, particleCount: 0, gravity: 9.81, drag: 0.5, restitution: 0.2,
+  };
+  const fire = new StableFluidVolumeSimulation(14, 20, 10);
+  fire.seedFromTextMask(alpha, width, height, 'fire');
+  assert.ok(fire.getMaxTemperature() > 0, 'text glyph mask seeds combustion heat');
+  for (let frame = 0; frame < 48; frame++) fire.step(1 / 60, settings);
+  assert.ok(fire.isFinite(), 'text fire remains numerically stable');
+  const firePixels = new Uint8ClampedArray(width * height * 4);
+  fire.writeTextProjection(firePixels, width, height, 'fire');
+  assert.ok(firePixels.some((value, index) => index % 4 === 3 && value > 0), 'fire field projects visible alpha');
+
+  const smoke = new StableFluidVolumeSimulation(14, 20, 10);
+  smoke.seedFromTextMask(alpha, width, height, 'smoke');
+  const smokeSettings = { ...settings, mode: 'smoke' as const, buoyancy: 1.35, dissipation: 0.72 };
+  for (let frame = 0; frame < 48; frame++) smoke.step(1 / 60, smokeSettings);
+  assert.ok(smoke.isFinite(), 'text smoke remains numerically stable');
+  const smokePixels = new Uint8ClampedArray(width * height * 4);
+  smoke.writeTextProjection(smokePixels, width, height, 'smoke');
+  assert.ok(smokePixels.some((value, index) => index % 4 === 3 && value > 0), 'smoke field projects visible alpha');
+});
