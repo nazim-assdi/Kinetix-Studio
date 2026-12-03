@@ -2874,6 +2874,19 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
       }
 
+      if (namedAnimator) {
+        animScale = 1 + (animScale - 1) * animatorStrength;
+        animScaleX = 1 + (animScaleX - 1) * animatorStrength;
+        animScaleY = 1 + (animScaleY - 1) * animatorStrength;
+        animOffsetX *= animatorStrength;
+        animOffsetY *= animatorStrength;
+        animRotation *= animatorStrength;
+        animBlur *= animatorStrength;
+        animTracking *= animatorStrength;
+        animShadowBlur *= animatorStrength;
+        animExtrusionDepth *= animatorStrength;
+      }
+
       renderCtx.font = `${tp.fontWeight} ${tp.fontSize}px "${tp.fontFamily ?? 'Plus Jakarta Sans'}", sans-serif`;
       renderCtx.textAlign = tp.align;
       renderCtx.textBaseline = 'middle';
@@ -2942,14 +2955,14 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       let fillStyle: string | CanvasGradient = tp.color;
       if (animGradientPreset) {
         const gradient = renderCtx.createLinearGradient(-baseW / 2, -baseH / 2, baseW / 2, baseH / 2);
-        if (animGradientPreset >= 400) {
+        if (animGradientPreset === 500) {
+          gradient.addColorStop(0, '#22D3EE'); gradient.addColorStop(0.5, '#A78BFA'); gradient.addColorStop(1, '#F472B6');
+        } else if (animGradientPreset >= 400) {
           gradient.addColorStop(0, '#F472B6'); gradient.addColorStop(0.5, '#38BDF8'); gradient.addColorStop(1, '#A78BFA');
         } else if (animGradientPreset >= 300) {
           gradient.addColorStop(0, '#FDE68A'); gradient.addColorStop(0.48, '#F97316'); gradient.addColorStop(1, '#991B1B');
         } else if (animGradientPreset >= 200) {
           gradient.addColorStop(0, '#FDE68A'); gradient.addColorStop(0.35, '#FB7185'); gradient.addColorStop(0.7, '#67E8F9'); gradient.addColorStop(1, '#A78BFA');
-        } else if (animGradientPreset === 500) {
-          gradient.addColorStop(0, '#22D3EE'); gradient.addColorStop(0.5, '#A78BFA'); gradient.addColorStop(1, '#F472B6');
         } else if (animGradientPreset === 13) {
           gradient.addColorStop(0, '#FFF1A8'); gradient.addColorStop(0.5, '#D69E36'); gradient.addColorStop(1, '#6B3F13');
         } else {
@@ -3025,15 +3038,15 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             const wordIndex = lines[lineIndex].slice(0, charIndex).trim().split(/\s+/).filter(Boolean).length;
             const stagger = characterMode === 5 ? wordIndex / Math.max(1, lines[lineIndex].split(/\s+/).length) * 0.5 : characterMode === 6 ? lineIndex * 0.2 : glyphIndex / allGlyphCount * 0.55;
             const local = smoothProgress((characterProgress - stagger) / (characterMode === 6 ? 0.35 : 0.4));
-            const gx = x + widthOfCharacter / 2;
+            let gx = x + widthOfCharacter / 2;
             let gy = (lineIndex - (lines.length - 1) / 2) * lineHeight;
             let rotation = 0, scaleX = 1, scaleY = 1, alpha = 1;
             if (characterMode === 7) gy += Math.sin(localT * 6 + glyphIndex * 0.62) * tp.fontSize * 0.16 * animatorStrength;
             if (characterMode === 8) gy += Math.sin(localT * 8 + glyphIndex * 0.7) * (1 - local) * tp.fontSize * 0.18;
             if (characterMode === 9) gy -= (1 - local) * 44 * animatorStrength;
             if (characterMode === 10) { rotation = (1 - local) * Math.PI * 2; scaleX = Math.max(0.02, local); }
-            if (characterMode === 11) x += charIndex * (1 - local) * 14 * animatorStrength;
-            if (characterMode === 12) x -= charIndex * (1 - local) * 10 * animatorStrength;
+            if (characterMode === 11) gx += charIndex * (1 - local) * 14 * animatorStrength;
+            if (characterMode === 12) gx -= charIndex * (1 - local) * 10 * animatorStrength;
             if (characterMode === 13) rotation = (1 - local) * (charIndex % 2 === 0 ? -1 : 1) * 1.3;
             if (characterMode === 15) { gx; gy += (glyphIndex % 2 === 0 ? -1 : 1) * (1 - local) * 24; }
             if (characterMode === 16) alpha = local;
