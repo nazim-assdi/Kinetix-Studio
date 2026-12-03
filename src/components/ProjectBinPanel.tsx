@@ -29,6 +29,7 @@ import {
   Sparkle,
   BarChart2,
   ArrowLeftRight,
+  ChevronDown,
   Star,
   Trash2,
   Check,
@@ -155,6 +156,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [categoryFilter, setCategoryFilter] = useState<'All' | PresetCategory>('All');
   const [packLimit, setPackLimit] = useState(60);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [expandedEffectId, setExpandedEffectId] = useState<string | null>(null);
+  const [expandedPresetId, setExpandedPresetId] = useState<string | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem('kinetix_library_favorites_v1') || '[]');
@@ -720,9 +723,12 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <div className="space-y-1.5">
             {!selectedClip && (
               <div className="p-2.5 rounded bg-[#14161A] border border-[#262B34] text-[11px] text-[#9BA1AD]">
-                Drag an effect onto any timeline layer to add it, or select a layer to apply it with a click.
+                Select a timeline layer to see a live effect preview in the Program Monitor, or drag an effect onto a layer.
               </div>
             )}
+            <div className="px-0.5 text-[9px] text-[#758195]">
+              {filteredEffects.length} effects · Open a card to preview it on the selected clip
+            </div>
             {filteredEffects.map((fx) => {
               const disabled =
                 !selectedClip ||
@@ -733,28 +739,76 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 id: `core_${fx.type}`, name: fx.name, vendor: 'FX', category: 'Effects',
                 description: fx.description, accentColor: '#8B5CF6', effectType: fx.type,
               };
+              const expanded = expandedEffectId === fx.type;
               return (
-                <button
+                <div
                   key={fx.type}
-                  type="button"
-                  aria-disabled={disabled}
                   draggable
                   onDragStart={(event) => {
                     event.dataTransfer.setData('application/x-kinetix-effect', fx.type);
                     event.dataTransfer.effectAllowed = 'copy';
                   }}
                   onMouseEnter={() => onPreviewCatalogPreset(previewItem)}
-                  onMouseLeave={() => onPreviewCatalogPreset(null)}
-                  onClick={() => { onPreviewCatalogPreset(null); if (!disabled) onApplyEffectToSelected(fx.type); }}
-                  className={`w-full text-left p-2 rounded bg-[#14161A] hover:bg-[#21252E] border border-[#262B34] hover:border-[#8B5CF6]/50 transition-colors flex items-start justify-between gap-2 ${disabled ? 'opacity-70 cursor-grab' : ''}`}
+                  onMouseLeave={() => { if (expandedEffectId !== fx.type) onPreviewCatalogPreset(null); }}
+                  className={`rounded bg-[#14161A] border transition-colors ${expanded ? 'border-[#8B5CF6]/65 bg-[#171923]' : 'border-[#262B34] hover:border-[#8B5CF6]/50'} ${disabled ? 'opacity-80' : ''}`}
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-[#E6E8EC]">{fx.name}</div>
-                    <div className="text-[11px] text-[#7E8594] truncate">{fx.category} · {fx.description}</div>
-                    
+                  <div className="flex items-stretch gap-1.5 p-2">
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      onClick={() => {
+                        const next = expanded ? null : fx.type;
+                        setExpandedEffectId(next);
+                        onPreviewCatalogPreset(next ? previewItem : null);
+                      }}
+                      className="min-w-0 flex-1 flex items-start gap-2 text-left"
+                    >
+                      <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#A78BFA] transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-medium text-[#E6E8EC]">{fx.name}</span>
+                        <span className="block text-[10px] text-[#7E8594] truncate">{fx.category} · {fx.description}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
+                      aria-label={`Apply ${fx.name}`}
+                      title={disabled ? 'Select a compatible visual clip first' : `Apply ${fx.name}`}
+                      className="shrink-0 self-start rounded bg-[#28213B] px-2 py-1 text-[10px] font-semibold text-[#D8C8FF] hover:bg-[#48346C] disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      Apply
+                    </button>
                   </div>
-                  <Plus className="w-3.5 h-3.5 text-[#A78BFA] shrink-0 mt-0.5" />
-                </button>
+                  {expanded && (
+                    <div className="space-y-2 border-t border-[#30283F] px-2.5 py-2">
+                      <div className="rounded-md border border-[#39304C] bg-[#100F18] p-2">
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#C4B5FD]">Live Effect Preview</span>
+                          <span className={`text-[8px] font-semibold ${disabled ? 'text-[#8792A3]' : 'text-[#5EEAD4]'}`}>{disabled ? 'SELECT A CLIP' : 'PROGRAM MONITOR'}</span>
+                        </div>
+                        <div className="relative flex h-16 items-center justify-center overflow-hidden rounded border border-[#38334A] bg-[radial-gradient(ellipse_at_50%_45%,rgba(139,92,246,0.34),transparent_58%),linear-gradient(135deg,#18253A,#12121C_52%,#2C1B32)]">
+                          <div className="absolute inset-x-0 top-1/2 h-px bg-white/35" />
+                          <div className="absolute left-[28%] top-[22%] h-7 w-7 rounded-full border border-white/70 bg-[#A78BFA]/50 shadow-[0_0_16px_rgba(167,139,250,0.85)]" />
+                          <div className="absolute right-[26%] bottom-[18%] h-6 w-12 -skew-x-12 rounded-sm border border-cyan-100/60 bg-cyan-300/20" />
+                          <span className="relative z-10 rounded bg-black/45 px-2 py-1 text-[9px] font-semibold tracking-wide text-white">KINETIX · {fx.name.toUpperCase()}</span>
+                        </div>
+                        <p className="mt-1.5 text-[9px] leading-4 text-[#8E9AAF]">
+                          {disabled ? 'This sample is a UI cue. Select a visual clip to render the real effect output in the Program Monitor.' : 'The actual processed footage is shown in the Program Monitor. Adjust parameters in Effect Controls after applying.'}
+                        </p>
+                      </div>
+                      <p className="text-[10px] leading-4 text-[#AAB5C5]">{fx.description}</p>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
+                        className="w-full rounded bg-[#3A2A5A] px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-[#513879] disabled:opacity-40"
+                      >
+                        Apply {fx.name}
+                      </button>
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -782,50 +836,107 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   onMouseEnter={() => {
                     if (activeTab !== 'sfx' && !isAsset) onPreviewCatalogPreset(preset);
                   }}
-                  onMouseLeave={() => onPreviewCatalogPreset(null)}
+                  onMouseLeave={() => { if (expandedPresetId !== preset.id) onPreviewCatalogPreset(null); }}
                   title={activeTab === 'sfx' ? undefined : isAsset ? 'Drag to the timeline or add as a new editable layer' : activeTab === 'transitions' ? 'Drag onto the edit point between two adjacent clips' : 'Drag onto a timeline clip to apply'}
-                  className="rounded bg-[#14161A] border border-[#262B34] hover:border-[#3B82F6]/60 transition-colors p-2"
+                  className={`rounded border transition-colors p-2 ${expandedPresetId === preset.id ? 'border-[#3B82F6]/70 bg-[#17202D]' : 'border-[#262B34] bg-[#14161A] hover:border-[#3B82F6]/60'}`}
                 >
                   <div className="flex items-start gap-2">
                     <div className="w-1 self-stretch min-h-8 rounded-full shrink-0" style={{ backgroundColor: preset.accentColor }} />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-medium text-[#E6E8EC] truncate">{preset.name}</span>
-                        {preset.sfxPreset && <Volume2 className="w-3 h-3 text-[#14B8A6] shrink-0" aria-label="Includes SFX" />}
-                      </div>
-                      <div className="text-[10px] text-[#8D95A5]">{preset.vendor} · {preset.category}</div>
-                      <div className="text-[10px] text-[#6E7685] mt-0.5 leading-snug">{activeTab === 'transitions' ? 'Drag to the join between two clips · Applied at the cut point' : preset.description}</div>
-                    </div>
-                    <div className="flex flex-col items-end gap-1 shrink-0">
+                    <button
+                      type="button"
+                      aria-expanded={expandedPresetId === preset.id}
+                      onClick={() => {
+                        const next = expandedPresetId === preset.id ? null : preset.id;
+                        setExpandedPresetId(next);
+                        onPreviewCatalogPreset(next && activeTab !== 'sfx' && !isAsset ? preset : null);
+                      }}
+                      className="flex min-w-0 flex-1 items-start gap-2 text-left"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-medium text-[#E6E8EC]">{preset.name}</span>
+                          {preset.sfxPreset && <Volume2 className="h-3 w-3 shrink-0 text-[#14B8A6]" aria-label="Includes SFX" />}
+                        </span>
+                        <span className="block text-[10px] text-[#8D95A5]">{preset.vendor} · {preset.category}</span>
+                        <span className="mt-0.5 block text-[10px] leading-snug text-[#6E7685]">{activeTab === 'transitions' ? 'Drag to the join between two clips · Applied at the cut point' : preset.description}</span>
+                      </span>
+                      <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#91A4BA] transition-transform ${expandedPresetId === preset.id ? 'rotate-180' : ''}`} />
+                    </button>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
                       <button
                         type="button"
                         onClick={() => toggleFavorite(preset.id)}
                         aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
                         aria-pressed={isFavorite}
                         title={isFavorite ? 'Remove favorite' : 'Save favorite'}
-                        className={`p-1 rounded hover:bg-[#292D36] ${isFavorite ? 'text-[#FBBF24]' : 'text-[#687182] hover:text-white'}`}
-                      ><Star className={`w-3.5 h-3.5 ${isFavorite ? 'fill-current' : ''}`} /></button>
-                      <span className={`text-[9px] font-medium px-1.5 py-0.5 rounded ${isAsset ? 'bg-[#17332F] text-[#5EEAD4]' : 'bg-[#232730] text-[#93C5FD]'}`}>{isAsset ? 'ASSET' : 'LIVE'}</span>
+                        className={`rounded p-1 hover:bg-[#292D36] ${isFavorite ? 'text-[#FBBF24]' : 'text-[#687182] hover:text-white'}`}
+                      ><Star className={`h-3.5 w-3.5 ${isFavorite ? 'fill-current' : ''}`} /></button>
+                      <span className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${isAsset ? 'bg-[#17332F] text-[#5EEAD4]' : 'bg-[#232730] text-[#93C5FD]'}`}>{isAsset ? 'ASSET' : 'LIVE'}</span>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 mt-2 pl-3">
-                    {activeTab === 'sfx' ? (
-                      <>
-                        <button type="button" onClick={() => onPreviewSfx(preset.sfxPreset!)} className="px-2 py-1 rounded bg-[#1E3332] hover:bg-[#24504D] text-[10px] text-[#5EEAD4]">Play</button>
-                        <button type="button" onClick={() => onAddSfxToTimeline(preset.sfxPreset!)} className="ml-auto px-2.5 py-1 rounded bg-[#26364D] hover:bg-[#31517A] text-[10px] font-semibold text-[#BFDBFE]">Add to Timeline</button>
-                      </>
-                    ) : (
-                      <>
-                        {preset.sfxPreset && <button type="button" onClick={() => onPreviewSfx(preset.sfxPreset!)} className="px-2 py-1 rounded bg-[#1E3332] hover:bg-[#24504D] text-[10px] text-[#5EEAD4]">Play SFX</button>}
-                        <button
-                          type="button"
-                          disabled={needsSelectedClip}
-                          onClick={() => { onPreviewCatalogPreset(null); onApplyCatalogPreset(preset); }}
-                          className="ml-auto px-2.5 py-1 rounded bg-[#26364D] hover:bg-[#31517A] text-[10px] font-semibold text-[#BFDBFE] disabled:opacity-35 disabled:cursor-not-allowed"
-                        >{isAsset ? 'Add to Timeline' : 'Apply'}</button>
-                      </>
-                    )}
-                  </div>
+                  {expandedPresetId === preset.id && (
+                    <div className="ml-3 mt-2 space-y-2 border-t border-[#2B3543] pt-2">
+                      <div className="rounded-md border border-[#34445A] bg-[#0F1620] p-2">
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#BFDBFE]">
+                            {activeTab === 'transitions' ? 'Transition Preview' : activeTab === 'sfx' ? 'Sound Preview' : 'VFX / Motion Preview'}
+                          </span>
+                          <span className="text-[8px] font-semibold text-[#5EEAD4]">{activeTab === 'transitions' ? 'EDIT-POINT' : 'PROGRAM MONITOR'}</span>
+                        </div>
+                        <div className="relative flex h-16 items-center justify-center overflow-hidden rounded border border-[#34445A] bg-[radial-gradient(ellipse_at_50%_50%,rgba(59,130,246,0.32),transparent_58%),linear-gradient(120deg,#1C314B,#10151E_50%,#33213B)]">
+                          <div className="absolute inset-y-0 left-1/2 w-px bg-white/30" />
+                          <div className="absolute left-[18%] top-[28%] h-8 w-8 rounded border border-white/60 bg-[#60A5FA]/35 shadow-[0_0_16px_rgba(96,165,250,0.75)]" />
+                          <div className="absolute right-[18%] top-[28%] h-8 w-8 rotate-12 rounded-full border border-white/60 bg-[#C084FC]/35 shadow-[0_0_16px_rgba(192,132,252,0.7)]" />
+                          <span className="relative z-10 rounded bg-black/45 px-2 py-1 text-[9px] font-semibold tracking-wide text-white">{preset.name.toUpperCase()}</span>
+                        </div>
+                        <p className="mt-1.5 text-[9px] leading-4 text-[#93A4B9]">
+                          {activeTab === 'transitions'
+                            ? 'With two adjacent clips selected, the Program Monitor shows the transition at its cut point. Use Play to inspect its motion.'
+                            : activeTab === 'sfx'
+                              ? 'Use Play to audition this sound before adding it to the timeline.'
+                              : 'The live effect or motion preset is previewed on the selected clip in the Program Monitor.'}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {activeTab === 'sfx' ? (
+                          <>
+                            <button type="button" onClick={() => onPreviewSfx(preset.sfxPreset!)} className="rounded bg-[#1E3332] px-2 py-1 text-[10px] text-[#5EEAD4] hover:bg-[#24504D]">Play SFX</button>
+                            <button type="button" onClick={() => onAddSfxToTimeline(preset.sfxPreset!)} className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A]">Add to Timeline</button>
+                          </>
+                        ) : (
+                          <>
+                            {preset.sfxPreset && <button type="button" onClick={() => onPreviewSfx(preset.sfxPreset!)} className="rounded bg-[#1E3332] px-2 py-1 text-[10px] text-[#5EEAD4] hover:bg-[#24504D]">Play SFX</button>}
+                            <button
+                              type="button"
+                              disabled={needsSelectedClip}
+                              onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(preset); }}
+                              className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-35"
+                            >{isAsset ? 'Add to Timeline' : 'Apply Preset'}</button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {!expandedPresetId || expandedPresetId !== preset.id ? (
+                    <div className="mt-2 flex items-center gap-1.5 pl-3">
+                      {activeTab === 'sfx' ? (
+                        <>
+                          <button type="button" onClick={() => onPreviewSfx(preset.sfxPreset!)} className="rounded bg-[#1E3332] px-2 py-1 text-[10px] text-[#5EEAD4] hover:bg-[#24504D]">Play</button>
+                          <button type="button" onClick={() => onAddSfxToTimeline(preset.sfxPreset!)} className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A]">Add to Timeline</button>
+                        </>
+                      ) : (
+                        <>
+                          {preset.sfxPreset && <button type="button" onClick={() => onPreviewSfx(preset.sfxPreset!)} className="rounded bg-[#1E3332] px-2 py-1 text-[10px] text-[#5EEAD4] hover:bg-[#24504D]">Play SFX</button>}
+                          <button
+                            type="button"
+                            disabled={needsSelectedClip}
+                            onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(preset); }}
+                            className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-35"
+                          >{isAsset ? 'Add to Timeline' : 'Apply'}</button>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
                 </div>
               );
             })}

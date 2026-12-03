@@ -326,6 +326,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 }) => {
   const [effectSearch, setEffectSearch] = React.useState('');
   const [effectMode, setEffectMode] = React.useState<'2D' | '3D'>('2D');
+  const [expandedAppliedEffectIds, setExpandedAppliedEffectIds] = React.useState<string[]>([]);
   const [keyframePaneOpen, setKeyframePaneOpen] = React.useState(false);
   const [selectedLayerKeyframeIds, setSelectedLayerKeyframeIds] = React.useState<string[]>([]);
   const [motionPathSourceId, setMotionPathSourceId] = React.useState('');
@@ -2078,27 +2079,35 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     <span className="text-[11px] font-semibold text-[#E4EDF8]">3D Scene Effects & Tools</span>
                     <span className="rounded bg-[#26384C] px-1.5 py-0.5 text-[9px] font-semibold text-[#BFD7F4]">3D STUDIO</span>
                   </div>
-                  <p className="text-[10px] leading-4 text-[#94A6BC]">These operate on 3D scene geometry, materials, cameras or simulation. Existing clip effects stay in the separate 2D Effects tab.</p>
+                  <p className="text-[10px] leading-4 text-[#94A6BC]">Expand each group and feature to inspect its support. Available and limited scene tools open in Kinetix 3D Studio.</p>
+                  <p className="mt-1.5 border-t border-[#2D4054] pt-1.5 text-[9px] leading-4 text-[#9DB4D0]">Time-based (“4D-style”) effects and 360° tools are live timeline effects. Search <span className="font-semibold text-[#D8E8FA]">Time</span>, <span className="font-semibold text-[#D8E8FA]">Depth</span> or <span className="font-semibold text-[#D8E8FA]">360</span> in the 2D Effects catalog to preview them on footage.</p>
                 </div>
                 {visibleThreeDEffectGroups.length === 0 ? (
                   <div className="rounded border border-[#2B303A] bg-[#14161A] p-3 text-[10px] text-[#8993A3]">No matching 3D tools.</div>
                 ) : visibleThreeDEffectGroups.map((group) => (
-                  <section key={group.category} className="overflow-hidden rounded border border-[#2B303A] bg-[#14161A]">
-                    <div className="border-b border-[#252B35] bg-[#171C24] px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wide text-[#AEBBCB]">{group.category}</div>
+                  <details key={group.category} className="group overflow-hidden rounded border border-[#2B303A] bg-[#14161A]">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#171C24] px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wide text-[#AEBBCB] hover:bg-[#202936]">
+                      <span>{group.category} <span className="ml-1 text-[9px] font-normal normal-case text-[#718096]">{group.items.length} tools</span></span>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-180" />
+                    </summary>
                     <div className="divide-y divide-[#242831]">
                       {group.items.map((item) => (
-                        <div key={item.name} className="flex items-start gap-2 px-2.5 py-2">
-                          <span className={item.status === 'Available' ? 'mt-0.5 shrink-0 rounded bg-[#15372B] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AE6C1]' : item.status === 'Limited' ? 'mt-0.5 shrink-0 rounded bg-[#3A3020] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#F0D19A]' : 'mt-0.5 shrink-0 rounded bg-[#252A33] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AA4B2]'}>
-                            {item.status}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[10px] font-medium text-[#E0E6EF]">{item.name}</div>
-                            <p className="mt-0.5 text-[9px] leading-4 text-[#8491A3]">{item.detail}</p>
-                          </div>
-                        </div>
+                        <details key={item.name} className="px-2.5 py-2">
+                          <summary className="flex cursor-pointer list-none items-center gap-2">
+                            <span className={item.status === 'Available' ? 'shrink-0 rounded bg-[#15372B] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AE6C1]' : item.status === 'Limited' ? 'shrink-0 rounded bg-[#3A3020] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#F0D19A]' : 'shrink-0 rounded bg-[#252A33] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AA4B2]'}>
+                              {item.status}
+                            </span>
+                            <span className="min-w-0 flex-1 text-[10px] font-medium text-[#E0E6EF]">{item.name}</span>
+                            <ChevronDown className="h-3 w-3 shrink-0 text-[#718096] transition-transform [details[open]_&]:rotate-180" />
+                          </summary>
+                          <p className="mt-2 pl-1 text-[9px] leading-4 text-[#8491A3]">{item.detail}</p>
+                          {item.status !== 'Not available' && (
+                            <p className="mt-1 pl-1 text-[9px] font-medium text-[#A9C5E7]">Open Kinetix 3D Studio to use this scene tool.</p>
+                          )}
+                        </details>
                       ))}
                     </div>
-                  </section>
+                  </details>
                 ))}
                 <div className="rounded border border-[#2B303A] bg-[#11151B] p-2.5 text-[9px] leading-4 text-[#7F8B9C]">
                   Open the 3D workspace from <span className="font-semibold text-[#B8C9DE]">View → Open Kinetix 3D Studio</span> to use the tools marked Available or Limited. Items marked Not available are not yet implemented.
@@ -2113,15 +2122,24 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </div>
             ) : (
               <div className="space-y-2">
-                {selectedClip.effects.map((fx, effectIndex) => (
+                {selectedClip.effects.map((fx, effectIndex) => {
+                  const expanded = expandedAppliedEffectIds.includes(fx.id);
+                  return (
                   <div
                     key={fx.id}
-                    className="rounded bg-[#14161A] border border-[#262B34] p-2.5 space-y-2"
+                    className={`rounded border p-2.5 space-y-2 ${expanded ? 'border-[#51416F] bg-[#17151E]' : 'border-[#262B34] bg-[#14161A]'}`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-[#E6E8EC]">
-                        {fx.name}
-                      </span>
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        onClick={() => setExpandedAppliedEffectIds((current) => expanded ? current.filter((id) => id !== fx.id) : [...current, fx.id])}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                      >
+                        <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-[#A78BFA] transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                        <span className="truncate text-xs font-medium text-[#E6E8EC]">{fx.name}</span>
+                        <span className={`shrink-0 rounded px-1 py-0.5 text-[8px] font-semibold ${fx.enabled ? 'bg-[#17372E] text-[#73D9B3]' : 'bg-[#252A33] text-[#929CAB]'}`}>{fx.enabled ? 'ON' : 'BYPASS'}</span>
+                      </button>
                       <div className="flex items-center gap-1">
                         <button type="button" disabled={effectIndex === 0}
                           onClick={() => onMoveEffect(selectedClip.id, fx.id, 'up')}
@@ -2168,6 +2186,15 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       </div>
                     </div>
 
+                    {expanded && (
+                    <>
+                      <div className="rounded border border-[#39304C] bg-[#100F18] px-2.5 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#C4B5FD]">Live Effect Preview</span>
+                          <span className={`text-[8px] font-semibold ${fx.enabled ? 'text-[#5EEAD4]' : 'text-[#94A3B8]'}`}>{fx.enabled ? 'ACTIVE IN PROGRAM MONITOR' : 'BYPASSED'}</span>
+                        </div>
+                        <p className="mt-1 text-[9px] leading-4 text-[#98A5B8]">The Program Monitor renders the selected footage with this effect at the current playhead. Use the eye button to bypass or enable it.</p>
+                      </div>
                     {Object.entries(fx.params).map(([key]) => {
                       const step = getParamStep(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
@@ -2223,8 +2250,11 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </div>
                       );
                     })}
+                    </>
+                    )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

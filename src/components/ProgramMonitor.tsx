@@ -41,6 +41,7 @@ import { applyMotionPresetToClip } from '../data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from '../engine/catalogVariants';
 import { DAVINCI_LUTS } from '../data/megaCatalog';
 import { createEffectInstance } from '../engine/timelineOps';
+import { createTimelineTransition, resolveTransitionPairForClip } from '../engine/transitions';
 import {
   computeAnchorScreenCenter,
   projectLayerPointThroughCamera,
@@ -337,6 +338,14 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     const selectedIndex = clips.findIndex((clip) => clip.id === selectedClipId);
     if (selectedIndex < 0) return clips;
     const original = clips[selectedIndex];
+
+    if (previewPreset.category === 'Transition') {
+      const pair = resolveTransitionPairForClip(clips, original, composition.fps);
+      if (!pair) return clips;
+      const transitionIn = createTimelineTransition(previewPreset, composition.fps);
+      return clips.map((clip) => clip.id === pair.incoming.id ? { ...clip, transitionIn } : clip);
+    }
+
     let preview = original;
     if (previewPreset.effectType) {
       const effect = createEffectInstance(previewPreset.effectType);
@@ -354,7 +363,15 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       preview = applyCatalogMotionVariant(applyMotionPresetToClip(original, previewPreset.basePresetId), previewPreset.motionVariant);
     }
     return clips.map((clip, index) => index === selectedIndex ? preview : clip);
-  }, [clips, selectedClipId, previewPreset]);
+  }, [clips, selectedClipId, previewPreset, composition.fps]);
+
+  const previewPlayheadTime = React.useMemo(() => {
+    if (!previewPreset || previewPreset.category !== 'Transition' || isPlaying || !selectedClipId) return playheadTime;
+    const anchor = clips.find((clip) => clip.id === selectedClipId);
+    if (!anchor) return playheadTime;
+    const pair = resolveTransitionPairForClip(clips, anchor, composition.fps);
+    return pair?.incoming.start ?? playheadTime;
+  }, [clips, selectedClipId, previewPreset, composition.fps, isPlaying, playheadTime]);
 
   type CanvasDrag =
     | { mode: 'orbit'; startClientX: number; startClientY: number; origYaw: number; origPitch: number; origPanX: number; origPanY: number; panMode: boolean }
@@ -1508,7 +1525,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 composition={composition}
                 tracks={tracks}
                 clips={previewClips}
-                playheadTime={playheadTime}
+                playheadTime={previewPlayheadTime}
                 selectedClipId={selectedClipId}
                 showSafeMargins={showSafeMargins}
                 showTransparencyGrid={showTransparencyGrid}
