@@ -2914,10 +2914,8 @@ export default function App() {
               onAddEffect={handleAddEffect}
               onAddNativeOfxEffect={(clipId, plugin) => {
                 updateClipById(clipId, (clip) => {
-                  if (clip.effects.some((effect) =>
-                    effect.type === 'native-ofx' &&
-                    effect.nativeOfxIdentifier === plugin.identifier
-                  )) return clip;
+                  // The native OpenFX render bridge currently supports one native filter stage per clip.
+                  if (clip.effects.some((effect) => effect.type === 'native-ofx')) return clip;
                   return {
                     ...clip,
                     effects: [...clip.effects, {
