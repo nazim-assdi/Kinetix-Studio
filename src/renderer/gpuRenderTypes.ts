@@ -11,6 +11,24 @@ export interface GpuLayerGrade {
   hueRotation?: number;
   /** Gaussian-like 5-tap blur radius in source pixels. */
   blurRadius?: number;
+  chromaticShift?: number;
+  waveHeight?: number;
+  waveWidth?: number;
+  waveSpeed?: number;
+  pixelSize?: number;
+  glitchAmount?: number;
+  glitchSlices?: number;
+  grainAmount?: number;
+  grainSize?: number;
+  vignetteAmount?: number;
+  vignetteSoftness?: number;
+  tintWarmth?: number;
+  tintAmount?: number;
+  posterizeLevels?: number;
+  sharpenAmount?: number;
+  halationIntensity?: number;
+  halationSpread?: number;
+  timeSeconds?: number;
 }
 
 export interface GpuFrameLayer {
