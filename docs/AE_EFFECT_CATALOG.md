@@ -20,6 +20,12 @@ The first thirteen groups are canvas effects. They are implemented as NTech's bu
 - **Time:** Echo, Posterize Time, Time Difference, Timewarp and CC Wide Time. Existing Frame Strobe, Temporal Smear, Offset Echo Trails and native timeline remapping remain.
 - **Transition:** Block Dissolve, Card Wipe, Center Wipe, Linear Wipe, Radial Wipe and Venetian Blinds. Existing Luma, Iris, Radial Clock, Shutter and other wipes remain.
 
+### 3D Channel signal handling
+
+The 3D Channel processors operate on the current clip image. Depth Matte and Depth of Field can derive a normalized depth proxy from luminance or a selected R/G/B/A channel; 3D Channel Extract and ExtractoR route explicit source channels, while ID Matte compares RGB values against a target identifier colour. Depth of Field now computes a per-pixel circle-of-confusion blend against a blurred image, with an additional soft highlight blend for a bokeh-like look.
+
+These are image-space tools, not a scene depth-buffer renderer. They do not automatically ingest multilayer EXR/AOV metadata, a separate depth-map clip, or object-ID metadata from a 3D scene. For best results, use a supplied grayscale depth pass or a consistently encoded channel. The bokeh control is a highlight-bloom approximation, not a physically accurate aperture simulation.
+
 ## Fairlight Audio Effects
 
 Audio effects live in the **Fairlight Audio Console**, not the visual 2D image-effect selector. The mixer now provides live Web Audio controls for:
