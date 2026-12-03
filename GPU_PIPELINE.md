@@ -15,9 +15,9 @@ This branch uses one WebGPU compositor device for the Program Monitor's eligible
 
 ## Native Windows and OpenFX boundary
 
-The native C++20 bridge creates a D3D11 BGRA shared NT texture and exposes WGL_NV_DX_interop registration plus lock/unlock calls. The native host reports the selected D3D11 adapter and feature level. The installer builds and packages the host executable and DLL.
+The native C++20 bridge creates D3D11 BGRA shared NT textures, exposes WGL_NV_DX_interop registration/lock/unlock calls, and can create a surface on a caller-supplied D3D11 device. An opt-in Dawn adapter can import that same-device texture as SharedTextureMemory, bracket use with BeginAccess/EndAccess, and expose the native WGPUTexture handle. The adapter is not part of the default build because the standard Electron renderer does not expose its native WGPUDevice to JavaScript. The native host also discovers OFX bundles and exercises Load/Describe/DescribeInContext with minimal host suites; clipGetImage and effect rendering are not wired to timeline pixels.
 
-This is not yet a complete OpenFX host. Plugin discovery/loading, the OpenFX action lifecycle and the full property, image-effect, parameter, memory, message, multithread, progress and timeline suites still need implementation and compatibility testing against real OFX plugins.
+The OpenFX host now discovers Windows OFX bundles and runs Load/Describe/DescribeInContext/Unload. It has property and clip/parameter-definition entry points plus basic memory/message/progress/timeline/multithread suites. Parameter value/keyframe operations, full suite coverage/semantics, persistent plugin instances, render action dispatch, real clip image handles and compatibility with production plugins remain incomplete. CI verifies a test plugin's descriptor lifecycle, not image rendering.
 
 The browser's standard WebGPU API does not accept arbitrary D3D11 shared NT handles. The current bridge therefore does not provide zero-copy OpenGL/OpenFX-to-WebGPU texture import. That needs a native Electron/Dawn integration layer that can wrap/import the native resource on the same GPU device used by the compositor; it cannot be achieved by passing the handle to standard browser JavaScript.
 
