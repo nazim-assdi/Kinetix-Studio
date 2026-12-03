@@ -112,7 +112,7 @@ const OpenFxPluginPanel: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <span className="min-w-0 truncate text-[10px] font-medium text-[#E6E8EC]">{plugin.identifier || plugin.path}</span>
                 <span className={plugin.renderSmokePassed ? 'text-[9px] text-[#86EFAC]' : plugin.described ? 'text-[9px] text-[#93C5FD]' : 'text-[9px] text-[#FCD34D]'}>
-                  {plugin.renderSmokePassed ? 'Render test passed' : plugin.described ? 'Described' : 'Unavailable'}
+                  {plugin.renderSmokePassed ? 'Host smoke passed' : plugin.described ? 'Described' : 'Unavailable'}
                 </span>
               </div>
               <div className="mt-0.5 text-[9px] text-[#778294]">
