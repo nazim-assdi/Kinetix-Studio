@@ -1483,7 +1483,7 @@ std::vector<PluginResult> InspectPlugin(const std::filesystem::path& path) {
 
 
 std::string ReadJsonStringField(const std::string& json, const std::string& key) {
-  const std::regex expression("\"" + key + R"("\s*:\s*"((?:\\.|[^"\\])*)")");
+  const std::regex expression("\"" + key + R"JSON(\s*:\s*"((?:\\.|[^"\\])*)")JSON");
   std::smatch match;
   if (!std::regex_search(json, match, expression)) return {};
   std::string value = match[1].str();
@@ -1503,7 +1503,7 @@ std::string ReadJsonStringField(const std::string& json, const std::string& key)
 }
 
 double ReadJsonNumberField(const std::string& json, const std::string& key, double fallback = 0.0) {
-  const std::regex expression("\"" + key + R"("\s*:\s*(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
+  const std::regex expression("\"" + key + R"JSON(\s*:\s*(-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))JSON");
   std::smatch match;
   if (!std::regex_search(json, match, expression)) return fallback;
   try { return std::stod(match[1].str()); } catch (...) { return fallback; }
@@ -1533,7 +1533,7 @@ std::map<std::string, double> ReadJsonScalarParameters(const std::string& json) 
   }
   if (close == std::string::npos) return values;
   const std::string object = json.substr(open + 1, close - open - 1);
-  const std::regex field(R"("((?:\\.|[^"\\])*)"\s*:\s*(true|false|-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))");
+  const std::regex field(R"JSON("((?:\\.|[^"\\])*)"\s*:\s*(true|false|-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?))JSON");
   for (std::sregex_iterator it(object.begin(), object.end(), field), end; it != end; ++it) {
     const std::string raw = (*it)[2].str();
     if (raw == "true") values[(*it)[1].str()] = 1.0;
