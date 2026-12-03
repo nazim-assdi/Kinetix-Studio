@@ -31,9 +31,10 @@ Audio effects live in the **Fairlight Audio Console**, not the visual 2D image-e
 - Parametric EQ with gain and frequency controls.
 - Reverb using a generated convolution impulse.
 - Stereo Mixer through the existing stereo balance/pan control.
+- Backwards playback by decoding the clip audio, reversing each PCM channel and scheduling it through the same track FX chain. This is audio-only and requires the source URL to be fetch/decode accessible.
 - Tone Preview as a one-shot sine reference tone with an adjustable frequency.
 
-**Backwards:** reverse audio playback for source-media tracks is not yet included in this pass. The native clip reverse/speed controls remain separate from the new Fairlight FX chain.
+Backwards playback is audio-only; it does not reverse video frames. Cross-origin sources that do not permit fetching/decoding cannot be reversed and continue to use the normal forward media path.
 
 ## Current limitations
 

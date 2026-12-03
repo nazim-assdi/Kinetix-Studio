@@ -271,9 +271,10 @@ export const FairlightMixerPanel: React.FC<FairlightMixerPanelProps> = ({
                     ['parametricEq', 'Parametric EQ Gain', -18, 18, 0.5, 0],
                     ['eqFrequency', 'Parametric EQ Frequency', 80, 12000, 10, 1000],
                     ['reverb', 'Reverb Mix', 0, 100, 1, 0],
+                    ['backwards', 'Backwards Playback', 0, 1, 1, 0],
                   ] as const).map(([field, label, min, max, step, fallback]) => (
                     <label key={field} className="block text-[9px] text-[#9BA1AD]">
-                      <span className="flex justify-between"><span>{label}</span><span className="font-mono-tabular text-[#76C5BA]">{Math.round(audioFx[field] ?? fallback)}{field === 'highPass' || field === 'lowPass' ? ' Hz' : field === 'parametricEq' ? ' dB' : '%'}</span></span>
+                      <span className="flex justify-between"><span>{label}</span><span className="font-mono-tabular text-[#76C5BA]">{Math.round(audioFx[field] ?? fallback)}{field === 'highPass' || field === 'lowPass' ? ' Hz' : field === 'parametricEq' ? ' dB' : field === 'backwards' ? (audioFx.backwards ? 'On' : 'Off') : '%'}</span></span>
                       <input type="range" min={min} max={max} step={step} value={audioFx[field] ?? fallback} onChange={(event) => updateFx(field, Number(event.target.value))} className="mt-1 w-full studio-slider" />
                     </label>
                   ))}
@@ -282,7 +283,7 @@ export const FairlightMixerPanel: React.FC<FairlightMixerPanelProps> = ({
                     <input aria-label={`${track.name} Tone Frequency`} type="number" min={40} max={12000} step={10} value={audioFx.tone ?? 440} onChange={(event) => onUpdateTrackAudio(track.id, { audioFx: { ...audioFx, tone: Number(event.target.value) } })} className="w-20 rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-[10px] text-[#D7E2F0]" />
                     <button type="button" onClick={() => audioEngine.previewTone(audioFx.tone ?? 440)} className="rounded bg-[#203B42] px-2 py-1 text-[9px] text-[#BDEBE2] hover:bg-[#28515A]">Play Tone</button>
                   </div>
-                  <p className="text-[8px] leading-3 text-[#728A92]">Delay, modulation, filtering, parametric EQ and reverb run in the Web Audio track chain. Bass / Treble and Stereo Mixer use the controls above.</p>
+                  <p className="text-[8px] leading-3 text-[#728A92]">Delay, modulation, filtering, parametric EQ, reverb and reverse-buffer playback run in the Web Audio track chain. Bass / Treble and Stereo Mixer use the controls above.</p>
                 </div>
               </div>
             );

@@ -16,6 +16,13 @@ export function dbToGain(db: number): number {
   return Math.pow(10, db / 20);
 }
 
+/** Returns a sample-reversed copy, leaving the decoded source buffer untouched. */
+export function reverseAudioSamples(samples: ArrayLike<number>): Float32Array {
+  const reversed = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) reversed[i] = samples[samples.length - 1 - i];
+  return reversed;
+}
+
 /**
  * Fairlight-grade Web Audio engine with per-track 3-Band EQ, Stereo Panning,
  * Dynamics Compressor, HTMLAudio sync, and Transition SFX synthesis.
@@ -60,8 +67,87 @@ class StudioAudioEngine {
     }
   >();
   private triggeredSfxClips = new Set<string>();
+  private reverseBuffers = new Map<string, AudioBuffer>();
+  private reverseLoads = new Map<string, Promise<AudioBuffer | null>>();
+  private reverseSources = new Map<string, { source: AudioBufferSourceNode; offset: number; startedAt: number; rate: number }>();
+  private failedReverseSources = new Set<string>();
+
+  private stopReverseSource(clipId: string): void {
+    const active = this.reverseSources.get(clipId);
+    if (!active) return;
+    this.reverseSources.delete(clipId);
+    try { active.source.stop(); } catch { /* Already ended. */ }
+    try { active.source.disconnect(); } catch { /* Already disconnected. */ }
+  }
+
+  private loadReverseBuffer(clipId: string, src: string, context: AudioContext): Promise<AudioBuffer | null> {
+    const cached = this.reverseBuffers.get(clipId);
+    if (cached) return Promise.resolve(cached);
+    if (this.failedReverseSources.has(clipId)) return Promise.resolve(null);
+    const pending = this.reverseLoads.get(clipId);
+    if (pending) return pending;
+    const task = fetch(src)
+      .then((response) => {
+        if (!response.ok) throw new Error('Audio source could not be fetched for reverse playback.');
+        return response.arrayBuffer();
+      })
+      .then((data) => context.decodeAudioData(data))
+      .then((decoded) => {
+        const reversed = context.createBuffer(decoded.numberOfChannels, decoded.length, decoded.sampleRate);
+        for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+          reversed.copyToChannel(reverseAudioSamples(decoded.getChannelData(channel)), channel);
+        }
+        if (this.audioElements.has(clipId)) this.reverseBuffers.set(clipId, reversed);
+        return reversed;
+      })
+      .catch(() => {
+        this.failedReverseSources.add(clipId);
+        return null;
+      })
+      .finally(() => this.reverseLoads.delete(clipId));
+    this.reverseLoads.set(clipId, task);
+    return task;
+  }
+
+  private scheduleReverseAudio(
+    clip: TimelineClip,
+    playhead: number,
+    context: AudioContext,
+    chain: { rumbleCut: BiquadFilterNode }
+  ): void {
+    const cached = this.reverseBuffers.get(clip.id);
+    if (!cached) {
+      void this.loadReverseBuffer(clip.id, clip.src ?? '', context);
+      return;
+    }
+    const localTime = Math.max(0, Math.min(clip.duration, playhead - clip.start));
+    const elapsedSource = Math.max(0, getClipLocalTime(clip, playhead));
+    const totalSource = Math.max(0.01, getClipLocalTime(clip, clip.start + clip.duration));
+    const speed = Math.max(0.1, Math.min(8, getClipSpeedAtLocalTime(clip, localTime)));
+    const reverseStart = Math.max(0, cached.duration - clip.sourceIn - totalSource);
+    const offset = Math.max(0, Math.min(cached.duration - 0.002, reverseStart + elapsedSource));
+    const active = this.reverseSources.get(clip.id);
+    const currentOffset = active ? active.offset + (context.currentTime - active.startedAt) * active.rate : -1;
+    if (active && Math.abs(currentOffset - offset) < 0.32 && Math.abs(active.rate - speed) < 0.02) return;
+    this.stopReverseSource(clip.id);
+    const source = context.createBufferSource();
+    source.buffer = cached;
+    source.playbackRate.value = speed;
+    source.connect(chain.rumbleCut);
+    const remaining = Math.max(0.005, Math.min(totalSource - elapsedSource, cached.duration - offset));
+    source.onended = () => {
+      if (this.reverseSources.get(clip.id)?.source === source) this.reverseSources.delete(clip.id);
+      try { source.disconnect(); } catch { /* Already disconnected. */ }
+    };
+    source.start(0, offset, remaining);
+    this.reverseSources.set(clip.id, { source, offset, startedAt: context.currentTime, rate: speed });
+  }
 
   private disposeClipAudio(clipId: string) {
+    this.stopReverseSource(clipId);
+    this.reverseBuffers.delete(clipId);
+    this.reverseLoads.delete(clipId);
+    this.failedReverseSources.delete(clipId);
     const element = this.audioElements.get(clipId);
     if (element) {
       try {
@@ -336,33 +422,30 @@ class StudioAudioEngine {
           );
         }
 
-        if (active) {
-          const timelineLocal = Math.max(0, Math.min(clip.duration, t - clip.start));
-          const speed = getClipSpeedAtLocalTime(clip, timelineLocal);
-          el.playbackRate = Math.max(0.1, Math.min(8, speed));
-          const targetTime = clip.sourceIn + getClipLocalTime(clip, t);
-          if (Math.abs(el.currentTime - targetTime) > 0.25) {
-            el.currentTime = targetTime;
-          }
-          const animatedVolume = (clip.keyframes.volume?.length ?? 0) > 0
-            ? evaluateClipTransform(clip, t).volume ?? clip.volume
-            : clip.volume;
-          const localTime = Math.max(0, t - clip.start);
-          let fadeGain = 1;
-          if (clip.fadeIn > 0) fadeGain *= Math.min(1, localTime / clip.fadeIn);
-          if (clip.fadeOut > 0) fadeGain *= Math.min(1, (clip.duration - localTime) / clip.fadeOut);
-          const duckGain = activeVoiceovers.length > 0 && !clip.isVoiceover
-            ? dbToGain(-duckDb)
-            : 1;
-          const dbGain = dbToGain(track?.volumeDb ?? 0);
-          el.volume = chain
-            ? 1
-            : Math.min(1, Math.max(0, (animatedVolume / 100) * fadeGain * duckGain * dbGain * 0.8));
-          if (el.paused) {
-            el.play().catch(() => {});
-          }
-        } else if (!el.paused) {
+        const reverseEnabled = Number(track?.audioFx?.backwards ?? 0) >= 0.5;
+        if (active && reverseEnabled && ctx && chain && !this.failedReverseSources.has(clip.id)) {
           el.pause();
+          this.scheduleReverseAudio(clip, t, ctx, chain);
+        } else {
+          this.stopReverseSource(clip.id);
+          if (active) {
+            const timelineLocal = Math.max(0, Math.min(clip.duration, t - clip.start));
+            const speed = getClipSpeedAtLocalTime(clip, timelineLocal);
+            el.playbackRate = Math.max(0.1, Math.min(8, speed));
+            const targetTime = clip.sourceIn + getClipLocalTime(clip, t);
+            if (Math.abs(el.currentTime - targetTime) > 0.25) el.currentTime = targetTime;
+            const animatedVolume = (clip.keyframes.volume?.length ?? 0) > 0
+              ? evaluateClipTransform(clip, t).volume ?? clip.volume
+              : clip.volume;
+            const localTime = Math.max(0, t - clip.start);
+            let fadeGain = 1;
+            if (clip.fadeIn > 0) fadeGain *= Math.min(1, localTime / clip.fadeIn);
+            if (clip.fadeOut > 0) fadeGain *= Math.min(1, (clip.duration - localTime) / clip.fadeOut);
+            const duckGain = activeVoiceovers.length > 0 && !clip.isVoiceover ? dbToGain(-duckDb) : 1;
+            const dbGain = dbToGain(track?.volumeDb ?? 0);
+            el.volume = chain ? 1 : Math.min(1, Math.max(0, (animatedVolume / 100) * fadeGain * duckGain * dbGain * 0.8));
+            if (el.paused) el.play().catch(() => {});
+          } else if (!el.paused) el.pause();
         }
       }
 
@@ -638,6 +721,7 @@ class StudioAudioEngine {
     this.audioElements.forEach((el) => {
       if (!el.paused) el.pause();
     });
+    for (const clipId of this.reverseSources.keys()) this.stopReverseSource(clipId);
   }
 }
 

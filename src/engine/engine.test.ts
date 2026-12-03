@@ -56,7 +56,7 @@ import {
   sampleGoboImageMask,
 } from './math3d';
 import { applyMotionPresetToClip } from '../data/motionPresets';
-import { findStaleAudioClipIds } from '../audio/audioEngine';
+import { findStaleAudioClipIds, reverseAudioSamples } from '../audio/audioEngine';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
 import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
@@ -759,6 +759,13 @@ test('projectLayerThroughCamera and computeLightShading compute 3D depth and lig
   assert.equal(shade.tintColor, '#60A5FA');
 });
 
+
+test('audio backwards helper reverses decoded samples without mutating the source', () => {
+  const source = new Float32Array([0.1, -0.2, 0.4, -0.8]);
+  const reversed = reverseAudioSamples(source);
+  assert.deepEqual(Array.from(reversed), [-0.8, 0.4, -0.2, 0.1]);
+  assert.deepEqual(Array.from(source), [0.1, -0.2, 0.4, -0.8]);
+});
 test('EFFECT_LIBRARY exposes 57 native effects and 196 bundled plug-in effects', () => {
   assert.equal(EFFECT_LIBRARY.length, 253);
   assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 57);

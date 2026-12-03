@@ -607,7 +607,7 @@ export interface TimelineClip {
   colorLabel: string;
 }
 
-export type AudioFxId = 'bass' | 'treble' | 'delay' | 'flange' | 'highPass' | 'lowPass' | 'modulator' | 'parametricEq' | 'eqFrequency' | 'reverb' | 'tone';
+export type AudioFxId = 'bass' | 'treble' | 'delay' | 'flange' | 'highPass' | 'lowPass' | 'modulator' | 'parametricEq' | 'eqFrequency' | 'reverb' | 'tone' | 'backwards';
 
 export interface TimelineTrack {
   id: string;
