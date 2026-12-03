@@ -28,6 +28,16 @@ if(MSVC)
   target_compile_options(kinetix-gpu-host PRIVATE /W4 /permissive- /EHsc)
 endif()
 
+add_library(kinetix-ofx-fixture MODULE tests/ofx_sample_plugin.cpp)
+target_include_directories(kinetix-ofx-fixture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/openfx/include)
+set_target_properties(kinetix-ofx-fixture PROPERTIES
+  PREFIX ""
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ofx-fixtures
+  LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/ofx-fixtures
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/ofx-fixtures
+  LIBRARY_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/ofx-fixtures
+)
+
 set(KINETIX_NATIVE_BIN ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 set_target_properties(kinetix_gpu_bridge PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${KINETIX_NATIVE_BIN}
