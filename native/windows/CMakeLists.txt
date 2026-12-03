@@ -17,8 +17,11 @@ if(MSVC)
   target_compile_options(kinetix_gpu_bridge PRIVATE /W4 /permissive- /EHsc)
 endif()
 
-add_executable(kinetix-gpu-host src/gpu_host.cpp)
-target_include_directories(kinetix-gpu-host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_executable(kinetix-gpu-host src/gpu_host.cpp src/openfx_host.cpp)
+target_include_directories(kinetix-gpu-host PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/openfx/include
+)
 target_link_libraries(kinetix-gpu-host PRIVATE kinetix_gpu_bridge d3d11 dxgi dxguid)
 target_compile_definitions(kinetix-gpu-host PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 if(MSVC)
