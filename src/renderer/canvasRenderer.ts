@@ -3292,6 +3292,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           width: baseW,
           height: baseH,
           fontSize: tp.fontSize,
+          fontFamily: tp.fontFamily ?? 'Plus Jakarta Sans',
           color: tp.color,
           extrusionDepth: tp.extrusionDepth,
           onReady: onMediaLoaded,
