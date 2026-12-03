@@ -50,6 +50,8 @@ import {
   computeLightShading,
   computeAnchorScreenCenter,
   applyLumaMatteToPixels,
+  applyAlphaMatteToPixels,
+  reparentClipPreservingWorldTransform,
   quaternionFromEuler,
   rotateVector3,
   createPolygonalApertureKernel,
@@ -610,6 +612,87 @@ test('resolveWorldTransform inherits Null parent position and scale', () => {
   assert.equal(world.y, -50);
   assert.equal(world.scale, 150);
   assert.equal(world.opacity, 80);
+});
+
+test('animated parent transforms are inherited by children on every frame', () => {
+  const parent = makeClip({
+    id: 'animated_null_parent',
+    kind: 'null',
+    start: 2,
+    duration: 4,
+    keyframes: {
+      x: [
+        { id: 'parent_x_a', time: 0, value: 10, easing: 'linear' },
+        { id: 'parent_x_b', time: 4, value: 110, easing: 'linear' },
+      ],
+      rotation: [
+        { id: 'parent_rot_a', time: 0, value: 0, easing: 'linear' },
+        { id: 'parent_rot_b', time: 4, value: 90, easing: 'linear' },
+      ],
+    },
+  });
+  const child = makeClip({
+    id: 'animated_child',
+    parentId: parent.id,
+    transform: { x: 40, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+  });
+
+  const atStart = resolveWorldTransform(child, [parent, child], 2);
+  const atHalf = resolveWorldTransform(child, [parent, child], 4);
+  const atEnd = resolveWorldTransform(child, [parent, child], 6);
+  assert.ok(Math.abs(atStart.x - 50) < 0.001);
+  assert.ok(Math.abs(atHalf.x - (60 + Math.cos(Math.PI / 4) * 40)) < 0.001);
+  assert.ok(Math.abs(atHalf.y - Math.sin(Math.PI / 4) * 40) < 0.001);
+  assert.ok(Math.abs(atEnd.x - 110) < 0.001);
+  assert.ok(Math.abs(atEnd.y - 40) < 0.001, 'parent rotation must orbit the child offset');
+});
+
+test('reparenting preserves the child world pose and then inherits parent motion', () => {
+  
+  const parent = makeClip({
+    id: 'preserve_parent',
+    kind: 'null',
+    transform: { x: 80, y: 30, z: 0, scale: 125, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+    keyframes: {
+      x: [
+        { id: 'preserve_parent_x_a', time: 0, value: 80, easing: 'linear' },
+        { id: 'preserve_parent_x_b', time: 4, value: 140, easing: 'linear' },
+      ],
+    },
+  });
+  const child = makeClip({
+    id: 'preserve_child',
+    transform: { x: 210, y: -25, z: 0, scale: 90, rotation: 12, rotationX: 0, rotationY: 0, opacity: 85 },
+  });
+  const before = resolveWorldTransform(child, [parent, child], 2);
+  const linked = reparentClipPreservingWorldTransform(child, parent.id, [parent, child], 2);
+  const after = resolveWorldTransform(linked, [parent, linked], 2);
+  assert.ok(Math.abs(before.x - after.x) < 0.001);
+  assert.ok(Math.abs(before.y - after.y) < 0.001);
+  assert.ok(Math.abs(before.scale - after.scale) < 0.001);
+  assert.ok(Math.abs(before.rotation - after.rotation) < 0.001);
+
+  const movedParent = {
+    ...parent,
+    transform: { ...parent.transform, x: parent.transform.x + 40 },
+    keyframes: {},
+  };
+  const moved = resolveWorldTransform(linked, [movedParent, linked], 2);
+  assert.ok(Math.abs((moved.x - after.x) - 40) < 0.001, 'child should follow subsequent parent position changes');
+});
+
+test('alpha matte multiplies layer alpha and supports inverted coverage', () => {
+  
+  const target = new Uint8ClampedArray([200, 100, 50, 255, 20, 40, 60, 128]);
+  const matte = new Uint8ClampedArray([255, 0, 0, 128, 0, 255, 0, 64]);
+  applyAlphaMatteToPixels(target, matte, false);
+  assert.equal(target[3], 128);
+  assert.equal(target[7], 32);
+  assert.deepEqual([...target.slice(0, 3)], [200, 100, 50]);
+
+  const invertedTarget = new Uint8ClampedArray([1, 2, 3, 255]);
+  applyAlphaMatteToPixels(invertedTarget, new Uint8ClampedArray([0, 0, 0, 64]), true);
+  assert.equal(invertedTarget[3], 191);
 });
 
 test('3D parent hierarchy composes pitch, yaw and roll in world space', () => {
