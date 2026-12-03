@@ -916,6 +916,19 @@ function buildFilterString(
   return filters.length > 0 ? filters.join(' ') : 'none';
 }
 
+function gpuChromaKeyColor(hueDegrees: number): [number, number, number] {
+  const hue = ((hueDegrees % 360) + 360) % 360;
+  const sector = hue / 60;
+  const chroma = 1;
+  const secondary = chroma * (1 - Math.abs((sector % 2) - 1));
+  if (sector < 1) return [chroma, secondary, 0];
+  if (sector < 2) return [secondary, chroma, 0];
+  if (sector < 3) return [0, chroma, secondary];
+  if (sector < 4) return [0, secondary, chroma];
+  if (sector < 5) return [secondary, 0, chroma];
+  return [chroma, 0, secondary];
+}
+
 function buildGpuLayerGrade(
   effects: EffectItem[],
   lightBrightness = 1,
@@ -971,6 +984,10 @@ function buildGpuLayerGrade(
       blurRadius += Math.max(0, effect.params.radius ?? 0);
     } else if (effect.type === 'motionblur') {
       blurRadius += Math.max(0, effect.params.amount ?? 0) * 0.22;
+    } else if (effect.type === 'chromakey') {
+      result.chromaKeyColor = gpuChromaKeyColor(effect.params.hueTarget ?? 120);
+      result.chromaKeyThreshold = Math.max(8, effect.params.tolerance ?? 42) / 255;
+      result.chromaKeySoftness = Math.max(4, effect.params.softness ?? 16) / 255;
     } else if (effect.type === 'chromatic') {
       result.chromaticShift = Math.max(result.chromaticShift ?? 0, (effect.params.shift ?? 0) * 0.35);
     } else if (effect.type === 'wavewarp') {
@@ -2177,7 +2194,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderCtx.filter = 'none';
     renderCtx.shadowBlur = 0;
     const gpuClipPass = Boolean(gpuLayers && gpuLayerOnly);
-    const gpuEffectTypes = ['blur', 'motionblur', 'color', 'hue_sat', 'chromatic', 'wavewarp', 'glitch', 'filmgrain', 'vignette', 'tint', 'pixelate', 'posterize', 'sharpen', 'halation', 'glow', 'dropshadow', 'lensflare'];
+    const gpuEffectTypes = ['blur', 'motionblur', 'color', 'hue_sat', 'chromakey', 'chromatic', 'wavewarp', 'glitch', 'filmgrain', 'vignette', 'tint', 'pixelate', 'posterize', 'sharpen', 'halation', 'glow', 'dropshadow', 'lensflare'];
     const cpuFilterEffects = gpuClipPass
       ? evaluatedEffects.filter((effect) => !effect.enabled || !gpuEffectTypes.includes(effect.type))
       : evaluatedEffects;
@@ -2270,7 +2287,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           height,
           fitMode
         );
-        if (chromaFx) {
+        if (chromaFx && !gpuClipPass) {
           const keyed = applyChromaKeyToSource(
             mediaCache,
             img,
@@ -2344,7 +2361,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         const hasOnlyGpuCompatibleFx = evaluatedEffects.every((effect) =>
           !effect.enabled || externalVideoShaderEffects.has(effect.type)
         ) && !clip.colorGrade?.enabled && !clip.colorGrade?.lutData &&
-          !(evaluatedMask?.enabled) && !chromaFx && shading.tintAlpha <= 0.01;
+          !(evaluatedMask?.enabled) && shading.tintAlpha <= 0.01;
         if (gpuClipPass && isDecodedVideoFrame && hasOnlyGpuCompatibleFx) {
           // VideoFrame is a CanvasImageSource accepted by WebGPU external image
           // uploads. Keep it native through the layer collection instead of
@@ -2370,7 +2387,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           );
           baseW = width;
           baseH = height;
-        } else if (chromaFx) {
+        } else if (chromaFx && !gpuClipPass) {
           const keyed = applyChromaKeyToSource(
             mediaCache,
             video,
