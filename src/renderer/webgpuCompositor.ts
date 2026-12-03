@@ -75,6 +75,12 @@ struct Params {
   effects5: vec4<f32>,
   lutMin: vec4<f32>,
   lutMax: vec4<f32>,
+  rgbCurve0: vec4<f32>,
+  rgbCurve1: vec4<f32>,
+  rgbCurve2: vec4<f32>,
+  rgbCurveInfo: vec4<f32>,
+  hslInfo: vec4<f32>,
+  hslAdjust: vec4<f32>,
 };
 @group(0) @binding(0) var sourceTexture: texture_2d<f32>;
 @group(0) @binding(1) var matteTexture: texture_2d<f32>;
@@ -90,6 +96,44 @@ struct Params {
   output.position = vec4<f32>(position, 1.0);
   output.uv = uv;
   return output;
+}
+
+fn rgbToHsl(color: vec3<f32>) -> vec3<f32> {
+  let maximum = max(max(color.r, color.g), color.b);
+  let minimum = min(min(color.r, color.g), color.b);
+  let delta = maximum - minimum;
+  let lightness = (maximum + minimum) * 0.5;
+  if (delta < 0.000001) {
+    return vec3<f32>(0.0, 0.0, lightness);
+  }
+  let saturation = delta / max(0.000001, 1.0 - abs(2.0 * lightness - 1.0));
+  var hue = 0.0;
+  if (maximum == color.r) {
+    hue = ((color.g - color.b) / delta) % 6.0;
+  } else if (maximum == color.g) {
+    hue = (color.b - color.r) / delta + 2.0;
+  } else {
+    hue = (color.r - color.g) / delta + 4.0;
+  }
+  hue = fract(hue / 6.0) * 360.0;
+  return vec3<f32>(hue, saturation, lightness);
+}
+
+fn hslToRgb(hsl: vec3<f32>) -> vec3<f32> {
+  let hue = fract(hsl.x / 360.0) * 6.0;
+  let saturation = clamp(hsl.y, 0.0, 1.0);
+  let lightness = clamp(hsl.z, 0.0, 1.0);
+  let chroma = (1.0 - abs(2.0 * lightness - 1.0)) * saturation;
+  let x = chroma * (1.0 - abs((hue % 2.0) - 1.0));
+  var rgb = vec3<f32>(0.0);
+  if (hue < 1.0) { rgb = vec3<f32>(chroma, x, 0.0); }
+  else if (hue < 2.0) { rgb = vec3<f32>(x, chroma, 0.0); }
+  else if (hue < 3.0) { rgb = vec3<f32>(0.0, chroma, x); }
+  else if (hue < 4.0) { rgb = vec3<f32>(0.0, x, chroma); }
+  else if (hue < 5.0) { rgb = vec3<f32>(x, 0.0, chroma); }
+  else { rgb = vec3<f32>(chroma, 0.0, x); }
+  let offset = lightness - chroma * 0.5;
+  return clamp(rgb + vec3<f32>(offset), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn hash21(p: vec2<f32>) -> f32 {
@@ -170,6 +214,41 @@ fn hash21(p: vec2<f32>) -> f32 {
       vec3<f32>(1.0)
     );
     color.rgb = textureSample(lutTexture, linearSampler, lutCoordinate).rgb;
+  }
+
+  // Lumetri master/red/green/blue tonal curves.
+  if (params.rgbCurveInfo.x > 0.5) {
+    let shadowWeight = 1.0 - smoothstep(0.08, 0.62, luma);
+    let midtoneWeight = clamp(1.0 - abs(luma - 0.5) / 0.48, 0.0, 1.0);
+    let highlightWeight = smoothstep(0.38, 0.94, luma);
+    let weights = vec3<f32>(shadowWeight, midtoneWeight, highlightWeight);
+    let master = dot(params.rgbCurve0.xyz, weights) * 0.0024;
+    let redDelta = (params.rgbCurve0.w * shadowWeight +
+      params.rgbCurve1.x * midtoneWeight + params.rgbCurve1.y * highlightWeight) * 0.0024;
+    let greenDelta = (params.rgbCurve1.z * shadowWeight +
+      params.rgbCurve1.w * midtoneWeight + params.rgbCurve2.x * highlightWeight) * 0.0024;
+    let blueDelta = (params.rgbCurve2.y * shadowWeight +
+      params.rgbCurve2.z * midtoneWeight + params.rgbCurve2.w * highlightWeight) * 0.0024;
+    color.rgb = clamp(
+      color.rgb + vec3<f32>(master + redDelta, master + greenDelta, master + blueDelta),
+      vec3<f32>(0.0), vec3<f32>(1.0)
+    );
+  }
+
+  // HSL Secondary uses circular hue distance and a feathered selection.
+  if (params.hslInfo.w > 0.5) {
+    var hsl = rgbToHsl(color.rgb);
+    let center = fract(params.hslInfo.x / 360.0) * 360.0;
+    let rawDistance = abs(hsl.x - center);
+    let distance = min(rawDistance, 360.0 - rawDistance);
+    let halfWidth = clamp(params.hslInfo.y, 5.0, 180.0) * 0.5;
+    let feather = max(0.5, clamp(params.hslInfo.z, 0.0, 100.0) * 0.4);
+    let weight = 1.0 - smoothstep(halfWidth, halfWidth + feather, distance);
+    hsl.x += params.hslAdjust.x * weight;
+    let saturationShift = clamp(params.hslAdjust.y, -100.0, 100.0) / 100.0;
+    hsl.y += saturationShift * weight * max(0.25, 1.0 - saturationShift * 0.4);
+    hsl.z += clamp(params.hslAdjust.z, -100.0, 100.0) / 100.0 * 0.35 * weight;
+    color.rgb = hslToRgb(hsl);
   }
 
   if (params.effects4.w > 1.0) {
@@ -381,7 +460,7 @@ export class WebGpuCompositor {
         lut: null,
         lutSize: 0,
         lutSource: null,
-        uniform: this.device!.createBuffer({ size: 160, usage: 0x40 | 0x08 }),
+        uniform: this.device!.createBuffer({ size: 256, usage: 0x40 | 0x08 }),
         vertex: this.device!.createBuffer({ size: QUAD.byteLength, usage: 0x20 | 0x08 }),
         vertexBytes: QUAD.byteLength,
         vertexCount: 6,
@@ -513,6 +592,35 @@ export class WebGpuCompositor {
       0,
       ...(grade.lutData?.domainMax ?? [1, 1, 1]),
       grade.lutData ? 1 : 0,
+      ...(grade.rgbCurves ? [
+        grade.rgbCurves.master.shadows,
+        grade.rgbCurves.master.midtones,
+        grade.rgbCurves.master.highlights,
+        grade.rgbCurves.red.shadows,
+        grade.rgbCurves.red.midtones,
+        grade.rgbCurves.red.highlights,
+        grade.rgbCurves.green.shadows,
+        grade.rgbCurves.green.midtones,
+        grade.rgbCurves.green.highlights,
+        grade.rgbCurves.blue.shadows,
+        grade.rgbCurves.blue.midtones,
+        grade.rgbCurves.blue.highlights,
+      ] : new Array(12).fill(0)),
+      grade.rgbCurves && [
+        grade.rgbCurves.master.shadows, grade.rgbCurves.master.midtones, grade.rgbCurves.master.highlights,
+        grade.rgbCurves.red.shadows, grade.rgbCurves.red.midtones, grade.rgbCurves.red.highlights,
+        grade.rgbCurves.green.shadows, grade.rgbCurves.green.midtones, grade.rgbCurves.green.highlights,
+        grade.rgbCurves.blue.shadows, grade.rgbCurves.blue.midtones, grade.rgbCurves.blue.highlights,
+      ].some((value) => Math.abs(value) > 0.01) ? 1 : 0,
+      0, 0, 0,
+      grade.hslSecondary?.hueCenter ?? 0,
+      grade.hslSecondary?.hueWidth ?? 40,
+      grade.hslSecondary?.softness ?? 50,
+      grade.hslSecondary?.enabled ? 1 : 0,
+      grade.hslSecondary?.hueShift ?? 0,
+      grade.hslSecondary?.saturation ?? 0,
+      grade.hslSecondary?.luminance ?? 0,
+      0,
     ]));
 
     const vertices = layer.vertices && layer.vertices.length >= 15 ? layer.vertices : QUAD;
