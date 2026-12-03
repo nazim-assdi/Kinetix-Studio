@@ -1592,6 +1592,22 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   ))}
                 </select>
               </div>
+              {selectedClip.textProps.animator && selectedClip.textProps.animator !== 'none' && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <label className="text-[10px] text-[#9BA1AD]">Strength ({Math.round(selectedClip.textProps.animatorIntensity ?? 100)}%)
+                    <input type="range" aria-label="Text Animator Strength" min={0} max={200} step={1}
+                      value={selectedClip.textProps.animatorIntensity ?? 100}
+                      onChange={(e) => onUpdateTextProps(selectedClip.id, { animatorIntensity: Number(e.target.value) })}
+                      className="w-full accent-[#60A5FA]" />
+                  </label>
+                  <label className="text-[10px] text-[#9BA1AD]">Duration ({(selectedClip.textProps.animatorDuration ?? 0.65).toFixed(2)}s)
+                    <input type="range" aria-label="Text Animator Duration" min={0.15} max={3} step={0.05}
+                      value={selectedClip.textProps.animatorDuration ?? 0.65}
+                      onChange={(e) => onUpdateTextProps(selectedClip.id, { animatorDuration: Number(e.target.value) })}
+                      className="w-full accent-[#60A5FA]" />
+                  </label>
+                </div>
+              )}
             </div>
           </div>
         )}
