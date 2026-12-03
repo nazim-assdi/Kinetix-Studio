@@ -41,3 +41,12 @@ jobs:
         run: cmake --build native/windows/build --config Release
       - name: Probe Direct3D hardware or WARP fallback
         run: native/windows/bin/kinetix-gpu-host.exe --probe
+      - name: Verify OpenFX plugin discovery and describe lifecycle
+        shell: pwsh
+        run: |
+          $output = & native/windows/bin/kinetix-gpu-host.exe --ofx-scan native/windows/build/ofx-fixtures
+          if ($LASTEXITCODE -ne 0) { throw "OpenFX host scan failed: $output" }
+          if ($output -notmatch '"identifier":"com.ntech.kinetix.ofx-host-fixture"') { throw "OFX fixture plugin was not discovered: $output" }
+          if ($output -notmatch '"described":true') { throw "OFX Describe action failed: $output" }
+          if ($output -notmatch '"contextsDescribed":1') { throw "OFX DescribeInContext action failed: $output" }
+          Write-Output $output
