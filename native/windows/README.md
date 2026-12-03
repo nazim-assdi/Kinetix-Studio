@@ -36,4 +36,4 @@ The native host can scan one or more directories (semicolon-separated on Windows
 
 Set OFX_PLUGIN_PATH to an installed plugin folder and run native/windows/bin/kinetix-gpu-host.exe --ofx-scan.
 
-The Windows CI also builds a small OFX fixture plugin and verifies its host-load, description and context-description actions. This validates ABI discovery and descriptor negotiation, not rendered plugin output.
+The Windows CI also builds a small OFX fixture plugin and verifies host-load, description/context, instance creation, parameter values/keyframes, clip image retrieval and a 2×2 CPU Render output. This validates the host ABI path with a controlled fixture, not compatibility with installed commercial plugins or integration with the editor timeline.
