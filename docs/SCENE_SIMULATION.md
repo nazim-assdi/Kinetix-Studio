@@ -15,6 +15,7 @@ This document describes the current interactive implementations in Kinetix Edito
 - Liquid uses 3D Smoothed Particle Hydrodynamics (SPH) for density, pressure and viscosity; Marching Cubes reconstructs the liquid surface. Secondary foam/spray particles are emitted by energetic motion and boundary impacts.
 - Fire and smoke use a separate bounded 3D stable-fluids grid. The solver advects velocity, density, temperature and fuel with semi-Lagrangian transport, projects velocity toward an incompressible field with a pressure solve, and applies buoyancy, vorticity confinement, fuel combustion and dissipative cooling.
 - The solver uploads its RGBA density/temperature/fuel field to a WebGL 3D texture. A volume-raymarch shader integrates absorption and emission through the actual 3D box instead of moving decorative point sprites.
+- A separate secondary particle system emits embers, ash motes and explosion debris. Each particle is integrated independently with velocity, gravity or thermal buoyancy, drag, turbulent wind, lifetime/fade and floor bounce for burst debris.
 - The grid is intentionally modest (18 × 32 × 18 by default) for interactive CPU use on ordinary desktops. It is a real-time reduced-grid fluid simulation, not a validated combustion-chemistry model or an offline production pyro solver. It does not yet provide obstacle-coupled triangle collision, adaptive grids, multi-emitter mixing, simulation baking/retiming or physically calibrated temperature units.
 
 ## Hair and fur
