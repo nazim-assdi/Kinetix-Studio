@@ -2999,6 +2999,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         gpuLayers.push({
           id: clip.id,
           source: gpuDirectVideoFrame ?? gpuSourceCanvas,
+          sourceType: gpuDirectVideoFrame ? 'external-video-frame' : undefined,
           matte: gpuMatteCanvas,
           opacity: gpuDirectVideoFrame || clip.is3D ? gpuOpacity : 1,
           blendMode: clip.blendMode,
