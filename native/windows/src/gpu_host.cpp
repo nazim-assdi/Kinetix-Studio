@@ -150,7 +150,7 @@ int wmain(int argc, wchar_t** argv) {
     if (argc < 3) return 8;
     wchar_t* end = nullptr;
     const unsigned long parentPid = std::wcstoul(argv[2], &end, 10);
-    if (!end || *end != L'\\0' || parentPid == 0 || parentPid > 0xFFFFFFFFUL) return 9;
+    if (!end || *end != L'\0' || parentPid == 0 || parentPid > 0xFFFFFFFFUL) return 9;
     return kinetix::openfx::RunPersistentService(static_cast<uint32_t>(parentPid));
   }
   if (argc > 1 && std::wstring(argv[1]) == L"--ofx-scan") {
