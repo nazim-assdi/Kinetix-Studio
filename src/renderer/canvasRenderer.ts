@@ -781,38 +781,91 @@ function buildFilterString(
   return filters.length > 0 ? filters.join(' ') : 'none';
 }
 
-function buildGpuLayerGrade(effects: EffectItem[], lightBrightness = 1): GpuLayerGrade {
+function buildGpuLayerGrade(
+  effects: EffectItem[],
+  lightBrightness = 1,
+  colorGrade?: ColorWheelGrade,
+  playheadTime = 0,
+): GpuLayerGrade {
   let exposureMultiplier = Math.max(0.01, lightBrightness);
   let contrast = 1;
   let saturation = 1;
   let hueDegrees = 0;
   let blurRadius = 0;
+  const grade = colorGrade?.enabled ? colorGrade : undefined;
+  if (grade) {
+    exposureMultiplier *= Math.pow(2, Math.max(-5, Math.min(5, grade.exposureStops ?? 0)));
+    contrast *= Math.max(0, grade.contrast / 100);
+    saturation *= Math.max(0, grade.saturation / 100 + (grade.vibrance ?? 0) / 180 + (grade.colorBoost ?? 0) / 240);
+    hueDegrees += (grade.hue ?? 0) + (grade.temp ?? 0) * 0.18 + (grade.tint ?? 0) * -0.12;
+  }
+
+  const result: GpuLayerGrade = {
+    exposure: Math.max(-8, Math.min(8, Math.log2(exposureMultiplier))),
+    contrast: Math.max(0, Math.min(8, contrast)),
+    saturation: Math.max(0, Math.min(8, saturation)),
+    hueRotation: (hueDegrees * Math.PI) / 180,
+    vignetteAmount: grade?.vignetteAmount ? Math.max(0, Math.min(1, grade.vignetteAmount / 100)) : 0,
+    vignetteSoftness: Math.max(0, Math.min(1, (grade?.vignetteFeather ?? 45) / 100)),
+    tintWarmth: Math.max(-1, Math.min(1, ((grade?.temp ?? 0) + (grade?.tint ?? 0) * 0.5) / 100)),
+    tintAmount: grade?.enabled ? 0.12 : 0,
+    sharpenAmount: Math.max(0, Math.min(2, (grade?.sharpenAmount ?? 0) / 60)),
+    timeSeconds: Math.max(0, playheadTime),
+  };
 
   for (const effect of effects) {
     if (!effect.enabled) continue;
     if (effect.type === 'color') {
       exposureMultiplier *= Math.max(0.01, (effect.params.exposure ?? 100) / 100);
+      result.exposure = Math.max(-8, Math.min(8, Math.log2(exposureMultiplier)));
       contrast *= Math.max(0, (effect.params.contrast ?? 100) / 100);
       saturation *= Math.max(0, (effect.params.saturation ?? 100) / 100);
+      result.contrast = Math.max(0, Math.min(8, contrast));
+      result.saturation = Math.max(0, Math.min(8, saturation));
       hueDegrees += effect.params.hue ?? 0;
     } else if (effect.type === 'hue_sat') {
       exposureMultiplier *= Math.max(0.01, (effect.params.lightness ?? 100) / 100);
+      result.exposure = Math.max(-8, Math.min(8, Math.log2(exposureMultiplier)));
       saturation *= Math.max(0, (effect.params.saturation ?? 100) / 100);
+      result.saturation = Math.max(0, Math.min(8, saturation));
       hueDegrees += effect.params.hue ?? 0;
     } else if (effect.type === 'blur') {
       blurRadius += Math.max(0, effect.params.radius ?? 0);
     } else if (effect.type === 'motionblur') {
       blurRadius += Math.max(0, effect.params.amount ?? 0) * 0.22;
+    } else if (effect.type === 'chromatic') {
+      result.chromaticShift = Math.max(result.chromaticShift ?? 0, (effect.params.shift ?? 0) * 0.35);
+    } else if (effect.type === 'wavewarp') {
+      result.waveHeight = Math.max(result.waveHeight ?? 0, effect.params.height ?? 0);
+      result.waveWidth = effect.params.width ?? 35;
+      result.waveSpeed = effect.params.speed ?? 0;
+    } else if (effect.type === 'glitch') {
+      result.glitchAmount = Math.max(result.glitchAmount ?? 0, effect.params.amount ?? 0);
+      result.glitchSlices = effect.params.slices ?? 8;
+    } else if (effect.type === 'filmgrain') {
+      result.grainAmount = Math.max(result.grainAmount ?? 0, (effect.params.amount ?? 0) / 100);
+      result.grainSize = effect.params.size ?? 1;
+    } else if (effect.type === 'vignette') {
+      result.vignetteAmount = Math.max(result.vignetteAmount ?? 0, (effect.params.amount ?? 0) / 100);
+      result.vignetteSoftness = Math.max(0.05, 1 - (effect.params.softness ?? 65) / 100);
+    } else if (effect.type === 'tint') {
+      result.tintWarmth = Math.max(-1, Math.min(1, (effect.params.warmth ?? 0) / 100));
+      result.tintAmount = Math.max(result.tintAmount ?? 0, (effect.params.amount ?? 0) / 100);
+    } else if (effect.type === 'pixelate') {
+      result.pixelSize = Math.max(result.pixelSize ?? 0, effect.params.size ?? 0);
+    } else if (effect.type === 'posterize') {
+      result.posterizeLevels = Math.max(2, effect.params.levels ?? 6);
+    } else if (effect.type === 'sharpen') {
+      result.sharpenAmount = Math.max(result.sharpenAmount ?? 0, Math.min(2, (effect.params.amount ?? 35) / 50));
+    } else if (effect.type === 'halation') {
+      result.halationIntensity = Math.max(result.halationIntensity ?? 0, (effect.params.intensity ?? 40) / 100);
+      result.halationSpread = Math.max(result.halationSpread ?? 0, effect.params.spread ?? 24);
     }
   }
 
-  return {
-    exposure: Math.max(-8, Math.min(8, Math.log2(exposureMultiplier))),
-    contrast: Math.max(0, Math.min(8, contrast)),
-    saturation: Math.max(0, Math.min(8, saturation)),
-    hueRotation: (hueDegrees * Math.PI) / 180,
-    blurRadius: Math.max(0, Math.min(48, blurRadius)),
-  };
+  result.hueRotation = (hueDegrees * Math.PI) / 180;
+  result.blurRadius = Math.max(0, Math.min(48, blurRadius));
+  return result;
 }
 
 function traceLayerMaskPath(ctx: CanvasRenderingContext2D, mask: LayerMask, layerW: number, layerH: number) {
@@ -1975,10 +2028,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderCtx.filter = 'none';
     renderCtx.shadowBlur = 0;
     const gpuClipPass = Boolean(gpuLayers && gpuLayerOnly);
+    const gpuEffectTypes = ['blur', 'motionblur', 'color', 'hue_sat', 'chromatic', 'wavewarp', 'glitch', 'filmgrain', 'vignette', 'tint', 'pixelate', 'posterize', 'sharpen', 'halation'];
     const cpuFilterEffects = gpuClipPass
-      ? evaluatedEffects.filter((effect) =>
-          !effect.enabled || !['blur', 'motionblur', 'color', 'hue_sat'].includes(effect.type)
-        )
+      ? evaluatedEffects.filter((effect) => !effect.enabled || !gpuEffectTypes.includes(effect.type))
       : evaluatedEffects;
     let baseFilter = buildFilterString(
       cpuFilterEffects,
@@ -2628,7 +2680,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           )
         : undefined;
       const gpuOpacity = Math.max(0, Math.min(1, world.opacity / 100));
-      const gpuGrade = gpuClipPass ? buildGpuLayerGrade(evaluatedEffects, shading.brightnessFactor) : undefined;
+      const gpuGrade = gpuClipPass ? buildGpuLayerGrade(evaluatedEffects, shading.brightnessFactor, clip.colorGrade, playheadTime) : undefined;
       const hasGpuVector = Boolean(gpuClipPass && (gpuVectorFillVertices?.length || gpuVectorStrokeVertices?.length));
       if (hasGpuVector && gpuVectorFillVertices?.length && gpuVectorFillColor) {
         gpuLayers.push({
