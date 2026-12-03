@@ -202,7 +202,13 @@ const colourEffects: EffectPluginEffect[] = [
     for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) samples[k].push(d[i + k]);
     const bounds = samples.map(a => { a.sort((x, y) => x - y); return [a[Math.floor(a.length * 0.02)], a[Math.floor(a.length * 0.98)]]; });
     const strength = p(v, 'strength', 80) / 100, gamma = p(v, 'gamma', 1);
-    pixels(input, out, (r, g, b, a) => [r, g, b].map((ch, i) => { const n = Math.pow(unit((ch - bounds[i][0]) / Math.max(1, bounds[i][1] - bounds[i][0])), 1 / gamma) * 255; return ch + (n - ch) * strength; }) as Pixel);
+    pixels(input, out, (r, g, b, a) => {
+      const adjusted = [r, g, b].map((ch, i) => {
+        const n = Math.pow(unit((ch - bounds[i][0]) / Math.max(1, bounds[i][1] - bounds[i][0])), 1 / gamma) * 255;
+        return ch + (n - ch) * strength;
+      });
+      return [adjusted[0], adjusted[1], adjusted[2], a];
+    });
   }),
   fx('change-to-color', 'Change to Color', 'Color Correction', 'Replaces a selected source colour with a target hue while retaining luminance.', [
     param('source_hue', 'Source Hue', 30, 0, 360), param('target_hue', 'Target Hue', 210, 0, 360),
