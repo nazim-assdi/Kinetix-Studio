@@ -7,6 +7,7 @@ interface GpuCompositorDevice {
   queue: {
     copyExternalImageToTexture(source: { source: CanvasImageSource }, destination: { texture: GpuTextureLike }, size: { width: number; height: number }): void;
     writeBuffer(buffer: GpuBufferLike, offset: number, data: Float32Array): void;
+    writeTexture(destination: { texture: GpuTextureLike }, data: Uint8Array, dataLayout: { bytesPerRow: number }, size: { width: number; height: number; depthOrArrayLayers: number }): void;
     submit(commands: unknown[]): void;
   };
   createTexture(options: Record<string, unknown>): GpuTextureLike;
