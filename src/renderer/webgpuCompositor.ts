@@ -109,7 +109,8 @@ fn rgbToHsl(color: vec3<f32>) -> vec3<f32> {
   let saturation = delta / max(0.000001, 1.0 - abs(2.0 * lightness - 1.0));
   var hue = 0.0;
   if (maximum == color.r) {
-    hue = ((color.g - color.b) / delta) % 6.0;
+    hue = (color.g - color.b) / delta;
+    if (hue < 0.0) { hue += 6.0; }
   } else if (maximum == color.g) {
     hue = (color.b - color.r) / delta + 2.0;
   } else {
@@ -124,7 +125,8 @@ fn hslToRgb(hsl: vec3<f32>) -> vec3<f32> {
   let saturation = clamp(hsl.y, 0.0, 1.0);
   let lightness = clamp(hsl.z, 0.0, 1.0);
   let chroma = (1.0 - abs(2.0 * lightness - 1.0)) * saturation;
-  let x = chroma * (1.0 - abs((hue % 2.0) - 1.0));
+  let hueRemainder = hue - floor(hue * 0.5) * 2.0;
+  let x = chroma * (1.0 - abs(hueRemainder - 1.0));
   var rgb = vec3<f32>(0.0);
   if (hue < 1.0) { rgb = vec3<f32>(chroma, x, 0.0); }
   else if (hue < 2.0) { rgb = vec3<f32>(x, chroma, 0.0); }
@@ -444,6 +446,7 @@ export class WebGpuCompositor {
     if (!resources || resources.sourceWidth !== sourceSize.width || resources.sourceHeight !== sourceSize.height) {
       resources?.source.destroy();
       resources?.matte?.destroy();
+      resources?.lut?.destroy();
       resources?.uniform.destroy();
       resources?.vertex.destroy();
       resources = {
