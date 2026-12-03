@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - desktop/windows-installer
+      - feat/kinetix-editor-workflow
   pull_request:
     branches:
       - main
