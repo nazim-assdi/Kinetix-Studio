@@ -179,7 +179,15 @@ export class WebGpuCompositor {
 
   render(canvas: HTMLCanvasElement, layers: GpuCompositeLayer[]): boolean {
     if (this.disposed || !this.device || !this.context || !this.pipeline || !this.uniformBuffer || !this.whiteMatte) return false;
-    if (canvas.width < 1 || canvas.height < 1 || canvas.width > this.device.limits.maxTextureDimension2D || canvas.height > this.device.limits.maxTextureDimension2D) return false;
+    const firstSource = layers[0]?.source as unknown as {
+      width?: number; height?: number; videoWidth?: number; videoHeight?: number;
+      naturalWidth?: number; naturalHeight?: number; displayWidth?: number; displayHeight?: number;
+    } | undefined;
+    const frameWidth = Math.max(1, firstSource?.width ?? firstSource?.videoWidth ?? firstSource?.naturalWidth ?? firstSource?.displayWidth ?? canvas.width);
+    const frameHeight = Math.max(1, firstSource?.height ?? firstSource?.videoHeight ?? firstSource?.naturalHeight ?? firstSource?.displayHeight ?? canvas.height);
+    if (frameWidth > this.device.limits.maxTextureDimension2D || frameHeight > this.device.limits.maxTextureDimension2D) return false;
+    if (canvas.width !== frameWidth) canvas.width = frameWidth;
+    if (canvas.height !== frameHeight) canvas.height = frameHeight;
     if (canvas.width !== this.width || canvas.height !== this.height) {
       this.sourceTexture?.destroy();
       this.sourceTexture = this.device.createTexture({
