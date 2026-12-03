@@ -68,11 +68,13 @@ static int Probe() {
   DXGI_ADAPTER_DESC desc{};
   std::string adapterName = "Microsoft WARP";
   unsigned int vendorId = 0;
+  bool softwareAdapter = driver == D3D_DRIVER_TYPE_WARP;
   if (SUCCEEDED(device.As(&dxgiDevice)) &&
       SUCCEEDED(dxgiDevice->GetAdapter(&adapter)) &&
       SUCCEEDED(adapter->GetDesc(&desc))) {
     adapterName = ToUtf8(desc.Description);
     vendorId = desc.VendorId;
+    softwareAdapter = softwareAdapter || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
   }
 
   std::cout
