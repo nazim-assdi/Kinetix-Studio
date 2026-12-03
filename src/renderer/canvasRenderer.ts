@@ -41,7 +41,7 @@ import {
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engine/volumetricFluid3d';
-import { Text3DAnimatorRenderer } from '../engine/text3dAnimatorRenderer';
+import { getText3DPreviewAspect, Text3DAnimatorRenderer } from '../engine/text3dAnimatorRenderer';
 
 interface TextFluidPreviewCache {
   signature: string;
@@ -3297,9 +3297,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           onReady: onMediaLoaded,
         });
         if (preview) {
-          renderCtx.clearRect(-baseW / 2 - 36, -baseH / 2 - 36, baseW + 72, baseH + 72);
+          const previewAspect = getText3DPreviewAspect(namedAnimator.variant, baseW, baseH);
+          const previewWidth = Math.min(baseW, baseH * previewAspect);
+          const previewHeight = previewWidth / previewAspect;
+          renderCtx.clearRect(-previewWidth / 2 - 36, -previewHeight / 2 - 36, previewWidth + 72, previewHeight + 72);
           renderCtx.save();
-          renderCtx.drawImage(preview, -baseW / 2, -baseH / 2, baseW, baseH);
+          renderCtx.drawImage(preview, -previewWidth / 2, -previewHeight / 2, previewWidth, previewHeight);
           renderCtx.restore();
         }
       }
