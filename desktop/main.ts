@@ -109,7 +109,8 @@ function sendNativeOfxRequest(
   timeoutMs = 120_000
 ): Promise<NativeOfxServiceReply> {
   const child = ensureNativeOfxService();
-  if (!child.stdin || child.exitCode !== null) {
+  const serviceInput = child.stdin;
+  if (!serviceInput || child.exitCode !== null) {
     return Promise.reject(new Error('The native OpenFX service is not available.'));
   }
   const id = randomUUID();
