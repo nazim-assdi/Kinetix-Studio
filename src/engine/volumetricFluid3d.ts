@@ -195,7 +195,7 @@ export class StableFluidVolumeSimulation {
           }
           const phase = this.elapsed * 4.1 + x * 0.73 + y * 0.41 + z * 0.59;
           this.u[i] += Math.sin(phase + z * 0.13) * wind * weight * dt * 1.7;
-          this.v[i] += (mode === 'smoke' ? 1.8 : 0.9) * weight * dt;
+          this.v[i] += THREE.MathUtils.clamp(settings.rise, 0.3, 5) * 0.72 * weight * dt;
           this.w[i] += Math.cos(phase * 0.91 + x * 0.17) * wind * weight * dt * 1.7;
         }
       }
@@ -488,6 +488,7 @@ export function createVolumetricFluidRig(
     material.uniforms.uCameraLocal.value.copy(cameraLocal);
     material.uniforms.uMode.value = settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2;
     material.uniforms.uDensity.value = THREE.MathUtils.clamp(settings.density, 0.05, 1.8);
+    volume.scale.setScalar(THREE.MathUtils.clamp(settings.size / 1.25, 0.25, 2.8));
   };
 
   const root = new THREE.Group();
