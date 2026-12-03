@@ -7,6 +7,10 @@ export interface GpuLayerGrade {
   chromaKeyThreshold?: number;
   chromaKeySoftness?: number;
   invertMatte?: boolean;
+  /** Hue rotation in radians, applied by the WGSL clip shader. */
+  hueRotation?: number;
+  /** Gaussian-like 5-tap blur radius in source pixels. */
+  blurRadius?: number;
 }
 
 export interface GpuFrameLayer {
