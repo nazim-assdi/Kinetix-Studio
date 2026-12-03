@@ -669,6 +669,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       buoyancy: mode === 'smoke' ? 1.45 : 3.4,
       dissipation: mode === 'smoke' ? 0.82 : mode === 'fire' ? 1.15 : 1.8,
       vorticity: mode === 'smoke' ? 1.25 : 0.85,
+      particleCount: mode === 'explosion' ? 520 : mode === 'fire' ? 220 : 120,
+      gravity: 9.81,
+      drag: mode === 'smoke' ? 0.72 : 0.34,
+      restitution: 0.32,
     };
     const { root, rig } = createVolumetricFluidRig(settings);
     const label = mode === 'fire' ? '3D Fire Volume' : mode === 'smoke' ? '3D Smoke Volume' : '3D Explosion Burst';
@@ -2177,7 +2181,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     const rig = selectedVolumeEmitter.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
     if (rig) {
       Object.assign(rig.settings, next);
-      if (field === 'mode') rig.step(0);
+      rig.step(0);
     }
     if (field === 'mode') {
       const label = value === 'fire' ? '3D Fire Volume' : value === 'smoke' ? '3D Smoke Volume' : '3D Explosion Burst';
@@ -2559,6 +2563,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                   ['buoyancy', 'Thermal Buoyancy', 0.1, 5, 0.05],
                   ['dissipation', 'Density Dissipation', 0.1, 4, 0.05],
                   ['vorticity', 'Vorticity Confinement', 0, 2, 0.05],
+                  ['particleCount', 'Secondary Particle Count', 0, 520, 10],
+                  ['gravity', 'Particle Gravity', 0, 18, 0.1],
+                  ['drag', 'Particle Air Resistance', 0, 5, 0.05],
+                  ['restitution', 'Ground Bounce / Restitution', 0, 0.95, 0.01],
                 ] as const).map(([field, label, min, max, step]) => (
                   <label key={field} className="block text-[9px] text-[#A3B4C9]">{label} · {selectedVolumeSettings[field].toFixed(2)}
                     <input type="range" min={min} max={max} step={step} value={selectedVolumeSettings[field]} onChange={(event) => updateVolumeEmitterSetting(field, Number(event.target.value))} className="mt-1 w-full accent-[#D99A56]" />
