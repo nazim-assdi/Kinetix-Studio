@@ -1,5 +1,6 @@
 type Gpu3dBuffer = { destroy(): void };
 type Gpu3dTexture = { createView(): unknown; destroy(): void };
+import { getSharedWebGpuDevice } from './webgpuDevice';
 interface Gpu3dPass {
   setPipeline(pipeline: unknown): void;
   setBindGroup(index: number, group: unknown): void;
@@ -23,11 +24,6 @@ interface Gpu3dDevice {
 interface Gpu3dContext {
   configure(options: { device: Gpu3dDevice; format: string; alphaMode?: string }): void;
   getCurrentTexture(): Gpu3dTexture;
-}
-interface Gpu3dAdapter { requestDevice(): Promise<Gpu3dDevice> }
-interface Gpu3dApi {
-  requestAdapter(options?: { powerPreference?: 'high-performance' }): Promise<Gpu3dAdapter | null>;
-  getPreferredCanvasFormat(): string;
 }
 export interface GpuMeshData {
   id: string;
@@ -129,15 +125,13 @@ export class WebGpu3dRasterizer {
 
   async initialize(canvas: HTMLCanvasElement): Promise<boolean> {
     if (this.disposed) return false;
-    const gpu = (navigator as Navigator & { gpu?: Gpu3dApi }).gpu;
-    if (!gpu) return false;
     const context = (canvas as HTMLCanvasElement & { getContext(type: string): unknown }).getContext('webgpu') as Gpu3dContext | null;
     if (!context) return false;
     try {
-      const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (!adapter || this.disposed) return false;
-      const device = (await adapter.requestDevice()) as unknown as Gpu3dDevice;
-      const format = gpu.getPreferredCanvasFormat();
+      const shared = await getSharedWebGpuDevice();
+      if (!shared || this.disposed) return false;
+      const device = shared.device as Gpu3dDevice;
+      const format = shared.format;
       const shadowModule = device.createShaderModule({ code: SHADOW_SHADER });
       const litModule = device.createShaderModule({ code: LIT_SHADER });
       this.shadowPipeline = device.createRenderPipeline({
