@@ -37,6 +37,8 @@ interface OpenFxPluginScanResult {
   ok: boolean;
   pluginBinariesScanned: number;
   pluginsDescribed: number;
+  renderingEnabled?: boolean;
+  timelineIntegrationEnabled?: boolean;
   plugins: Array<{
     path: string;
     identifier: string;
@@ -51,7 +53,7 @@ interface OpenFxPluginScanResult {
   note?: string;
 }
 
-const OpenFxPluginPanel: React.FC = () => {
+const OpenFxPluginPanel: React.FC<{ selectedClipId: string | null; onAddToClip: (clipId: string, plugin: { path: string; identifier: string; version: string }) => void }> = ({ selectedClipId, onAddToClip }) => {
   const [searchPath, setSearchPath] = React.useState('');
   const [result, setResult] = React.useState<OpenFxPluginScanResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -118,10 +120,18 @@ const OpenFxPluginPanel: React.FC = () => {
               <div className="mt-0.5 text-[9px] text-[#778294]">
                 v{plugin.version} · {plugin.contextsDescribed} contexts · {plugin.status}
               </div>
+              <button
+                type="button"
+                disabled={!selectedClipId || !plugin.described}
+                onClick={() => selectedClipId && onAddToClip(selectedClipId, plugin)}
+                className="mt-1.5 rounded bg-[#24364B] px-2 py-1 text-[9px] font-semibold text-[#C7E2FF] hover:bg-[#2D4A68] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Add to Selected Clip
+              </button>
             </div>
           ))}
           <p className="text-[9px] leading-relaxed text-[#8791A1]">
-            Discovery and native fixture rendering are verified. Production timeline frames are not yet connected to persistent plugin instances.
+            Filter instances persist per clip and effect. OpenGL-capable plug-ins use shared GPU output when WGL interop is supported; CPU-only plug-ins use a texture-upload fallback.
           </p>
         </div>
       )}
@@ -201,6 +211,7 @@ interface EffectControlsPanelProps {
     }
   ) => void;
   onAddEffect: (clipId: string, type: EffectType) => void;
+  onAddNativeOfxEffect: (clipId: string, plugin: { path: string; identifier: string; version: string }) => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onUpdateEffectParam: (
     clipId: string,
@@ -271,6 +282,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onUpdateVisualizerProps,
   onUpdateAudioProps,
   onAddEffect,
+  onAddNativeOfxEffect,
   onToggleEffect,
   onUpdateEffectParam,
   onToggleEffectParamKeyframing,
@@ -307,7 +319,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             Effect Controls
           </span>
         </div>
-        <OpenFxPluginPanel />
+        <OpenFxPluginPanel selectedClipId={selectedClip?.id ?? null} onAddToClip={onAddNativeOfxEffect} />
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
           <Sliders className="w-7 h-7 text-[#4B5261] mb-2.5" />
           <p className="text-xs font-medium text-[#C8CDD6] mb-1">
@@ -445,7 +457,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
       {/* Scrollable Inspector */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#242831] min-h-0">
-        <OpenFxPluginPanel />
+        <OpenFxPluginPanel selectedClipId={selectedClip.id} onAddToClip={onAddNativeOfxEffect} />
         {showTransform && (
           <div className="p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-1.5">
