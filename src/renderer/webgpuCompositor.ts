@@ -148,10 +148,11 @@ export class WebGpuCompositor {
         format: 'rgba8unorm',
         usage: 0x02 | 0x04,
       });
-      device.queue.writeBuffer(
-        this.whiteMatte as unknown as GpuBufferLike,
-        0,
-        new Float32Array([1, 1, 1, 1]),
+      device.queue.writeTexture(
+        { texture: this.whiteMatte },
+        new Uint8Array([255, 255, 255, 255]),
+        { bytesPerRow: 4 },
+        { width: 1, height: 1, depthOrArrayLayers: 1 },
       );
       this.device = device;
       this.context = context;
