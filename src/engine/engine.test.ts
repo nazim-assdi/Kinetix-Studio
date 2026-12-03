@@ -63,6 +63,7 @@ import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { selectKeyframeAlignedSamples, type DemuxedVideoSample } from '../renderer/mp4Demuxer';
 import { buildGpuShapeOutline, sampleGpuPath, tessellateGpuStroke, triangulateGpuPolygon } from '../renderer/gpuVectorGeometry';
+import { packCubeLutToRGBA8 } from '../renderer/gpuLutTexture';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1095,4 +1096,24 @@ test('GPU bezier path sampling preserves endpoints and generates intermediate cu
   assert.deepEqual(points[0], { x: 0, y: 0 });
   assert.deepEqual(points[points.length - 1], { x: 100, y: 0 });
   assert.ok(points.some((point) => point.y > 0));
+});
+
+
+test('GPU .cube LUT texture packing preserves red-fastest 3D sample order and alpha', () => {
+  const lut = {
+    name: '2x2x2 fixture',
+    size: 2,
+    domainMin: [0, 0, 0] as [number, number, number],
+    domainMax: [1, 1, 1] as [number, number, number],
+    data: [
+      [0, 0, 0], [1, 0, 0],
+      [0, 1, 0], [1, 1, 0],
+      [0, 0, 1], [1, 0, 1],
+      [0, 1, 1], [1, 1, 1],
+    ] as [number, number, number][],
+  };
+  const packed = packCubeLutToRGBA8(lut);
+  assert.equal(packed.length, 2 * 2 * 2 * 4);
+  assert.deepEqual([...packed.slice(0, 8)], [0, 0, 0, 255, 255, 0, 0, 255]);
+  assert.deepEqual([...packed.slice(16, 24)], [0, 0, 255, 255, 255, 0, 255, 255]);
 });
