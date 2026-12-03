@@ -200,7 +200,7 @@ export class WebGpuCompositor {
       return true;
     }
 
-    const encoder = this.device.createCommandEncoder();
+    const outputView = this.context.getCurrentTexture().createView();
     layers.forEach((layer, index) => {
       this.device!.queue.copyExternalImageToTexture(
         { source: layer.source },
@@ -245,9 +245,10 @@ export class WebGpuCompositor {
           { binding: 3, resource: { buffer: this.uniformBuffer } },
         ],
       });
+      const encoder = this.device!.createCommandEncoder();
       const pass = encoder.beginRenderPass({
         colorAttachments: [{
-          view: this.context!.getCurrentTexture().createView(),
+          view: outputView,
           clearValue: { r: 0, g: 0, b: 0, a: 0 },
           loadOp: index === 0 ? 'clear' : 'load',
           storeOp: 'store',
@@ -257,8 +258,8 @@ export class WebGpuCompositor {
       pass.setBindGroup(0, bindGroup);
       pass.draw(6);
       pass.end();
+      this.device!.queue.submit([encoder.finish()]);
     });
-    this.device.queue.submit([encoder.finish()]);
     return true;
   }
 
