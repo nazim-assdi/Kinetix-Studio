@@ -84,6 +84,8 @@ struct Params {
   hslInfo: vec4<f32>,
   hslAdjust: vec4<f32>,
   sourceInfo: vec4<f32>,
+  effects6: vec4<f32>,
+  effects7: vec4<f32>,
 };
 @group(0) @binding(0) var sourceTexture: texture_2d<f32>;
 @group(0) @binding(1) var matteTexture: texture_2d<f32>;
@@ -278,6 +280,40 @@ fn hash21(p: vec2<f32>) -> f32 {
     let grain = (hash21(grainUv + vec2<f32>(params.effects5.w * 17.0)) - 0.5) *
       clamp(params.effects3.y, 0.0, 1.0);
     color.rgb += vec3<f32>(grain);
+  }
+
+  // Approximate lens flare as a warm radial halo and a restrained anamorphic streak.
+  if (params.effects7.y > 0.0) {
+    let flareCenter = vec2<f32>(params.effects7.z, params.effects7.w);
+    let delta = uv - flareCenter;
+    let distance = length(delta * vec2<f32>(dimensions.x / max(1.0, dimensions.y), 1.0));
+    let halo = exp(-distance * 18.0) * params.effects7.y;
+    let streak = exp(-abs(delta.y) * 130.0) * exp(-abs(delta.x) * 1.6) * params.effects7.y * 0.18;
+    color.rgb += vec3<f32>(1.0, 0.78, 0.48) * (halo * 0.48 + streak);
+  }
+
+  // Approximate glow using a 5-tap bright-pass blur.
+  if (params.effects6.x > 0.0) {
+    let offset = texel * max(1.0, params.effects6.y);
+    let neighbours = (
+      textureSample(sourceTexture, linearSampler, uv + vec2<f32>(offset.x, 0.0)).rgb +
+      textureSample(sourceTexture, linearSampler, uv - vec2<f32>(offset.x, 0.0)).rgb +
+      textureSample(sourceTexture, linearSampler, uv + vec2<f32>(0.0, offset.y)).rgb +
+      textureSample(sourceTexture, linearSampler, uv - vec2<f32>(0.0, offset.y)).rgb
+    ) * 0.25;
+    let bright = max(neighbours - vec3<f32>(0.68), vec3<f32>(0.0));
+    color.rgb += bright * clamp(params.effects6.x, 0.0, 2.0);
+  }
+
+  // A clip-local black drop shadow is sampled behind the layer alpha.
+  if (params.effects6.z > 0.0) {
+    let shadowUv = uv - vec2<f32>(params.effects6.w, params.effects7.x) / dimensions;
+    let shadowAlpha = textureSample(sourceTexture, linearSampler, shadowUv).a *
+      clamp(params.effects6.z, 0.0, 1.0) * (1.0 - color.a);
+    let sourceAlpha = color.a;
+    let outputAlpha = sourceAlpha + shadowAlpha;
+    color.rgb = color.rgb * sourceAlpha / max(0.0001, outputAlpha);
+    color.a = outputAlpha;
   }
 
   // A low-cost highlight halation approximation.
@@ -497,7 +533,7 @@ export class WebGpuCompositor {
         lut: null,
         lutSize: 0,
         lutSource: null,
-        uniform: this.device!.createBuffer({ size: 272, usage: 0x40 | 0x08 }),
+        uniform: this.device!.createBuffer({ size: 304, usage: 0x40 | 0x08 }),
         vertex: this.device!.createBuffer({ size: QUAD.byteLength, usage: 0x20 | 0x08 }),
         vertexBytes: QUAD.byteLength,
         vertexCount: 6,
@@ -671,6 +707,14 @@ export class WebGpuCompositor {
       resources.sourceHeight,
       1 / Math.max(1, resources.sourceWidth),
       1 / Math.max(1, resources.sourceHeight),
+      grade.glowIntensity ?? 0,
+      grade.glowRadius ?? 16,
+      grade.shadowOpacity ?? 0,
+      grade.shadowOffsetX ?? 0,
+      grade.shadowOffsetY ?? 0,
+      grade.lensFlareIntensity ?? 0,
+      grade.lensFlareX ?? 0.5,
+      grade.lensFlareY ?? 0.35,
     ]));
 
     const vertices = layer.vertices && layer.vertices.length >= 15 ? layer.vertices : QUAD;
