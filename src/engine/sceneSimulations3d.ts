@@ -342,7 +342,32 @@ export function createClothRig(width = 3, height = 2.6, columns = 26, rows = 24)
 }
 
 export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Group; rig: SceneSimulationRig } {
-  const geometry = new THREE.IcosahedronGeometry(radius, detail);
+  const sourceGeometry = new THREE.IcosahedronGeometry(radius, detail);
+  let geometry = sourceGeometry;
+  if (!sourceGeometry.index) {
+    // PolyhedronGeometry may be non-indexed: weld coincident face vertices so
+    // adjacent triangles share spring nodes and the closed surface has a volume.
+    const sourcePosition = sourceGeometry.getAttribute('position');
+    const welded: number[] = [];
+    const indices: number[] = [];
+    const vertexByPosition = new Map<string, number>();
+    for (let i = 0; i < sourcePosition.count; i++) {
+      const x = sourcePosition.getX(i), y = sourcePosition.getY(i), z = sourcePosition.getZ(i);
+      const key = x.toFixed(6) + ',' + y.toFixed(6) + ',' + z.toFixed(6);
+      let vertex = vertexByPosition.get(key);
+      if (vertex === undefined) {
+        vertex = welded.length / 3;
+        vertexByPosition.set(key, vertex);
+        welded.push(x, y, z);
+      }
+      indices.push(vertex);
+    }
+    geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(welded, 3));
+    geometry.setIndex(indices);
+    geometry.computeVertexNormals();
+    sourceGeometry.dispose();
+  }
   const position = geometry.getAttribute('position');
   const positions = new Float32Array(position.array as ArrayLike<number>);
   const inverseMass = new Float32Array(position.count).fill(1);
