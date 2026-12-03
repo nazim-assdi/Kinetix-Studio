@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -45,6 +45,7 @@ import {
 import {
   MediaCache,
   renderCompositionFrame,
+  type RenderOptions,
 } from '../renderer/canvasRenderer';
 import { WebGpuCompositor } from '../renderer/webgpuCompositor';
 import type { GpuFrameLayer } from '../renderer/gpuRenderTypes';
@@ -138,6 +139,7 @@ interface ViewportSlotProps {
   zoomLevel: number;
   renderScale: number;
   viewportOrbit: ViewportOrbitState;
+  onNativeOfxRenderRequested?: NonNullable<RenderOptions['onNativeOfxRenderRequested']>;
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
@@ -162,6 +164,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   zoomLevel,
   renderScale,
   viewportOrbit,
+  onNativeOfxRenderRequested,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -233,6 +236,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         viewportOrbit,
         gpuLayers,
         gpuLayerOnly: true,
+        onNativeOfxRenderRequested,
       });
       try {
         const target = gpuCanvasRef.current;
@@ -265,6 +269,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         activeTool: tool,
         renderScale,
         viewportOrbit,
+        onNativeOfxRenderRequested,
       });
       if (gpuReady) {
         try {
@@ -297,6 +302,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     renderScale,
     viewportOrbit,
     gpuReady,
+    onNativeOfxRenderRequested,
   ]);
 
   return (
@@ -415,6 +421,47 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [showWireframes, setShowWireframes] = useState(false);
   const [penDraftPoints, setPenDraftPoints] = useState<PathPoint[]>([]);
   const [renderTick, setRenderTick] = useState(0);
+
+  const requestNativeOfxRender = useCallback<NonNullable<RenderOptions['onNativeOfxRenderRequested']>>((request) => {
+    const desktop = window.kinetixDesktop;
+    const requestKey = request.clipId + ':' + request.effectId;
+    if (!desktop?.renderOpenFxFrame) {
+      mediaCache.nativeOfxRequests.set(requestKey, { timeSeconds: request.timeSeconds, pending: false });
+      return;
+    }
+    void desktop.renderOpenFxFrame(request).catch((error) => {
+      mediaCache.nativeOfxRequests.set(requestKey, { timeSeconds: request.timeSeconds, pending: false });
+      console.warn('Native OpenFX timeline render failed:', error);
+    });
+  }, [mediaCache]);
+
+  useEffect(() => {
+    const receiveNativeOfxFrame = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as {
+        type?: string; clipId?: string; effectId?: string; timeSeconds?: number;
+        width?: number; height?: number; renderPath?: string; frame?: VideoFrame;
+      } | null;
+      if (!data || data.type !== 'kinetix-native-ofx-frame' ||
+          typeof data.clipId !== 'string' || typeof data.effectId !== 'string' ||
+          !Number.isFinite(data.timeSeconds) || !(data.frame instanceof VideoFrame)) return;
+      const key = data.clipId + ':' + data.effectId;
+      const previous = mediaCache.nativeOfxFrames.get(key);
+      if (previous?.frame !== data.frame) previous?.frame.close();
+      mediaCache.nativeOfxFrames.set(key, {
+        frame: data.frame,
+        timeSeconds: Number(data.timeSeconds),
+        renderPath: data.renderPath ?? 'unknown',
+      });
+      mediaCache.nativeOfxRequests.set(key, {
+        timeSeconds: Number(data.timeSeconds),
+        pending: false,
+      });
+      setRenderTick((value) => value + 1);
+    };
+    window.addEventListener('message', receiveNativeOfxFrame);
+    return () => window.removeEventListener('message', receiveNativeOfxFrame);
+  }, [mediaCache]);
 
   const previewClips = React.useMemo(() => {
     if (!previewPreset || !selectedClipId) return clips;
@@ -1491,6 +1538,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 zoomLevel={viewportZooms[angle]}
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
+                onNativeOfxRenderRequested={requestNativeOfxRender}
                 onPointerDown={handleCanvasPointerDown}
                 onPointerMove={handleCanvasPointerMove}
                 onPointerUp={handleCanvasPointerUp}
