@@ -11,7 +11,7 @@ function parseColor(val: string | null | undefined, fallback = '#3B82F6'): strin
 }
 
 export function parseSvgPathData(d: string, offsetX = 0, offsetY = 0): PathPoint[] {
-  const tokens = d.match(/[a-zA-Z]|[-+]?(?:\\d*\\.?\\d+)(?:e[-+]?\\d+)?/gi) ?? [];
+  const tokens = d.match(/[a-zA-Z]|[-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?/gi) ?? [];
   const points: PathPoint[] = [];
   let currentX = 0, currentY = 0;
   let command = '';
@@ -157,10 +157,10 @@ function getSvgElementMatrix(element: Element): SvgMatrix {
   let matrix = identity;
   chain.forEach((node) => {
     const transform = node.getAttribute('transform') || '';
-    const pattern = /([a-zA-Z]+)\\s*\\(([^)]*)\\)/g;
+    const pattern = /([a-zA-Z]+)\s*\(([^)]*)\)/g;
     let match: RegExpExecArray | null;
     while ((match = pattern.exec(transform))) {
-      const values = match[2].trim().split(/[\\s,]+/).filter(Boolean).map(Number);
+      const values = match[2].trim().split(/[\s,]+/).filter(Boolean).map(Number);
       let operation: SvgMatrix = identity;
       if (match[1] === 'matrix' && values.length >= 6) operation = values.slice(0, 6) as SvgMatrix;
       else if (match[1] === 'translate') operation = [1, 0, 0, 1, values[0] ?? 0, values[1] ?? 0];
