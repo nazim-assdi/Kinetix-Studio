@@ -1,4 +1,31 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, sharedTexture } from 'electron';
+
+// Electron converts native shared handles to VideoFrames. Transfer those frames
+// into the page world where the existing WebGPU compositor can import them.
+sharedTexture.setSharedTextureReceiver(({ importedSharedTexture }, metadata: {
+  type?: string; clipId?: string; effectId?: string; timeSeconds?: number;
+  width?: number; height?: number; frameId?: string; renderPath?: string;
+  instanceReused?: boolean;
+}) => {
+  if (metadata?.type !== 'kinetix-native-ofx-frame') {
+    importedSharedTexture.release();
+    return;
+  }
+  const frame = importedSharedTexture.getVideoFrame();
+  importedSharedTexture.release();
+  window.postMessage({
+    type: 'kinetix-native-ofx-frame',
+    clipId: metadata.clipId,
+    effectId: metadata.effectId,
+    timeSeconds: metadata.timeSeconds,
+    width: metadata.width,
+    height: metadata.height,
+    frameId: metadata.frameId,
+    renderPath: metadata.renderPath,
+    instanceReused: metadata.instanceReused,
+    frame,
+  }, window.location.origin, [frame]);
+});
 
 contextBridge.exposeInMainWorld('kinetixDesktop', {
   hasGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:has-gemini-key'),
@@ -26,6 +53,24 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     }>;
     note?: string;
   }> => ipcRenderer.invoke('kinetix:scan-openfx-plugins', searchPath),
+  renderOpenFxFrame: (args: {
+    clipId: string;
+    effectId: string;
+    identifier: string;
+    pluginPath: string;
+    width: number;
+    height: number;
+    fps: number;
+    timeSeconds: number;
+    rgba: ArrayBuffer | Uint8Array;
+    parameters?: Record<string, number | boolean>;
+  }): Promise<{
+    accepted: boolean;
+    frameId: string;
+    timeSeconds: number;
+    renderPath: 'openfx-opengl-shared-texture' | 'cpu-upload-to-shared-texture' | string;
+    instanceReused: boolean;
+  }> => ipcRenderer.invoke('kinetix:render-openfx-frame', args),
   getGpuCapabilities: (): Promise<{
     nativeHostAvailable: boolean;
     nativeBridgeAvailable: boolean;
