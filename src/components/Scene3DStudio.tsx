@@ -2174,6 +2174,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const selectedMesh = inspector?.kind === 'mesh' || inspector?.kind === 'model';
   const selectedVolumeEmitter = selectedRef.current?.userData.kinetixParticleEmitter ? selectedRef.current : null;
   const selectedVolumeSettings = (selectedVolumeEmitter?.userData.kinetixVolumeSettings as VolumeEmitterSettings | undefined) ?? null;
+  const selectedVolumeBackend = (selectedVolumeEmitter?.userData.kinetixVolumeRig as VolumeFluidRig | undefined)?.backend ?? 'CPU stable-fluids';
   const updateVolumeEmitterSetting = (field: keyof VolumeEmitterSettings, value: number | VolumeEmitterMode) => {
     if (!selectedVolumeEmitter || !selectedVolumeSettings) return;
     const next = { ...selectedVolumeSettings, [field]: value } as VolumeEmitterSettings;
@@ -2572,7 +2573,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                     <input type="range" min={min} max={max} step={step} value={selectedVolumeSettings[field]} onChange={(event) => updateVolumeEmitterSetting(field, Number(event.target.value))} className="mt-1 w-full accent-[#D99A56]" />
                   </label>
                 ))}
-                <p className="text-[9px] leading-4 text-[#8E9AAF]">3D stable-fluid simulation: semi-Lagrangian density/heat advection, pressure projection, combustion, buoyancy and vorticity confinement. A ray-marched volume renders the 3D field; secondary embers, ash and explosion debris use ballistic velocity, drag, gravity/buoyancy and bounce. Press Play to simulate.</p>
+                <p className="text-[9px] leading-4 text-[#8E9AAF]">Compute backend: <span className="text-[#A9D8FF]">{selectedVolumeBackend}</span>. The WebGPU path uses parallel 3D advection, diffusion, pressure projection and vorticity passes; unsupported devices automatically use the CPU stable-fluid solver. 3D ray-marching renders the volume; secondary embers, ash and debris use ballistic particle physics. Press Play to simulate.</p>
               </div>}
 
               {selectedSimulation && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
