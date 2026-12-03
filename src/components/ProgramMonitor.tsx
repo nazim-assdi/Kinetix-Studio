@@ -47,6 +47,7 @@ import {
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
 import { WebGpuCompositor } from '../renderer/webgpuCompositor';
+import type { GpuFrameLayer } from '../renderer/gpuRenderTypes';
 
 function pointInProjectedQuad(
   x: number,
@@ -181,11 +182,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         presenter.dispose();
         return;
       }
-      if (ready) {
-        setGpuReady(true);
-        const source = canvasRef.current;
-        if (source) presenter.render(target, [{ source }]);
-      }
+      if (ready) setGpuReady(true);
     });
     return () => {
       cancelled = true;
@@ -197,32 +194,93 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderCompositionFrame({
-      canvas,
-      composition,
-      tracks,
-      clips,
-      playheadTime,
-      selectedClipId,
-      showSafeMargins: angle === 'active' ? showSafeMargins : false,
-      showTransparencyGrid: angle === 'active' ? showTransparencyGrid : false,
-      showWireframes,
-      cameraAngle: angle,
-      penDraftPoints: angle === 'active' ? penDraftPoints : [],
-      isPlaying,
-      mediaCache,
-      onMediaLoaded,
-      drawGizmo: angle === 'active',
-      activeTool: tool,
-      renderScale,
-      viewportOrbit,
+
+    const isActiveClip = (clip: TimelineClip) =>
+      playheadTime >= clip.start && playheadTime <= clip.start + clip.duration;
+    const hasTransition = clips.some((clip) => {
+      const duration = clip.transitionIn?.duration ?? 0;
+      return Boolean(clip.transitionIn) &&
+        playheadTime >= clip.start - duration / 2 &&
+        playheadTime <= clip.start + duration / 2;
     });
-    if (gpuReady) {
+    const hasTrackMatte = clips.some((clip) =>
+      isActiveClip(clip) && Boolean(clip.trackMatte) && clip.trackMatte !== 'none'
+    );
+    const hasAdjustmentLayer = clips.some((clip) => clip.kind === 'adjustment' && isActiveClip(clip));
+    const hasExtruded3DLayer = clips.some((clip) =>
+      isActiveClip(clip) && clip.is3D &&
+      ((clip.kind === 'shape' && (clip.shapeProps?.depth ?? 0) > 0) ||
+        (clip.kind === 'text' && (clip.textProps?.extrusionDepth ?? 0) > 0))
+    );
+    const useGpuLayerGraph = gpuReady && angle === 'active' &&
+      !hasTransition && !hasTrackMatte && !hasAdjustmentLayer && !hasExtruded3DLayer;
+
+    if (useGpuLayerGraph) {
+      const gpuLayers: GpuFrameLayer[] = [];
+      renderCompositionFrame({
+        canvas,
+        composition,
+        tracks,
+        clips,
+        playheadTime,
+        selectedClipId,
+        showSafeMargins: showSafeMargins,
+        showTransparencyGrid,
+        showWireframes,
+        cameraAngle: 'active',
+        penDraftPoints,
+        isPlaying,
+        mediaCache,
+        onMediaLoaded,
+        drawGizmo: true,
+        activeTool: tool,
+        renderScale,
+        viewportOrbit,
+        gpuLayers,
+        gpuLayerOnly: true,
+      });
       try {
         const target = gpuCanvasRef.current;
-        if (!target || !gpuPresenterRef.current?.render(target, [{ source: canvas }])) setGpuReady(false);
+        if (!target || !gpuPresenterRef.current?.render(target, gpuLayers, {
+          backgroundColor: showTransparencyGrid ? 'transparent' : composition.backgroundColor,
+          overlay: canvas,
+          width: canvas.width,
+          height: canvas.height,
+        })) setGpuReady(false);
       } catch {
         setGpuReady(false);
+      }
+    } else {
+      renderCompositionFrame({
+        canvas,
+        composition,
+        tracks,
+        clips,
+        playheadTime,
+        selectedClipId,
+        showSafeMargins: angle === 'active' ? showSafeMargins : false,
+        showTransparencyGrid: angle === 'active' ? showTransparencyGrid : false,
+        showWireframes,
+        cameraAngle: angle,
+        penDraftPoints: angle === 'active' ? penDraftPoints : [],
+        isPlaying,
+        mediaCache,
+        onMediaLoaded,
+        drawGizmo: angle === 'active',
+        activeTool: tool,
+        renderScale,
+        viewportOrbit,
+      });
+      if (gpuReady) {
+        try {
+          const target = gpuCanvasRef.current;
+          if (!target || !gpuPresenterRef.current?.render(target, [{
+            id: 'flattened-fallback',
+            source: canvas,
+          }], { width: canvas.width, height: canvas.height })) setGpuReady(false);
+        } catch {
+          setGpuReady(false);
+        }
       }
     }
   }, [
@@ -268,7 +326,9 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
           height: '100%',
           flex: 'none',
           objectFit: 'contain',
-          opacity: gpuReady ? 0 : 1,
+          opacity: 1,
+          position: 'relative',
+          zIndex: 2,
         }}
         className={`object-contain block max-w-none max-h-none ${angle === 'orbit' || tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' ? 'cursor-crosshair' : 'cursor-default'}`}
       />
@@ -282,6 +342,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
           height: '100%',
           display: gpuReady ? 'block' : 'none',
           pointerEvents: 'none',
+          zIndex: 1,
         }}
       />
     </div>
