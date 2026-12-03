@@ -361,6 +361,211 @@ export class StableFluidVolumeSimulation {
   }
 }
 
+/**
+ * Secondary Newtonian particles for embers, ash and explosion debris.
+ * The volumetric grid carries the continuous fluid; these are individually
+ * integrated ballistic particles with drag, buoyancy/gravity and ground bounce.
+ */
+export class PhysicsParticleEmitter {
+  readonly capacity = 520;
+  readonly positions = new Float32Array(this.capacity * 3);
+  readonly lifeRatio = new Float32Array(this.capacity);
+  readonly pointSize = new Float32Array(this.capacity);
+  readonly seed = new Float32Array(this.capacity);
+  readonly velocityX = new Float32Array(this.capacity);
+  readonly velocityY = new Float32Array(this.capacity);
+  readonly velocityZ = new Float32Array(this.capacity);
+  readonly age = new Float32Array(this.capacity);
+  readonly lifetime = new Float32Array(this.capacity);
+  private mode: VolumeEmitterMode;
+  private activeCount = 220;
+  private spawnCursor = 0;
+  private spawnAccumulator = 0;
+  private randomState = 0x6D2B79F5;
+
+  constructor(mode: VolumeEmitterMode) {
+    for (let i = 0; i < this.capacity; i++) this.seed[i] = this.random();
+    this.setMode(mode);
+  }
+
+  private random(): number {
+    this.randomState = (Math.imul(this.randomState, 1664525) + 1013904223) >>> 0;
+    return this.randomState / 4294967296;
+  }
+
+  private spawn(index: number): void {
+    const r = () => this.random();
+    const p = index * 3;
+    this.age[index] = 0;
+    if (this.mode === 'explosion') {
+      const theta = r() * Math.PI * 2;
+      const z = r() * 2 - 1;
+      const radial = Math.sqrt(Math.max(0, 1 - z * z));
+      const speed = 4.5 + r() * 9.5;
+      this.positions[p] = (r() - 0.5) * 0.08;
+      this.positions[p + 1] = 0.48 + (r() - 0.5) * 0.08;
+      this.positions[p + 2] = (r() - 0.5) * 0.08;
+      this.velocityX[index] = Math.cos(theta) * radial * speed;
+      this.velocityY[index] = z * speed + 1.2 + r() * 2.4;
+      this.velocityZ[index] = Math.sin(theta) * radial * speed;
+      this.lifetime[index] = 0.75 + r() * 1.7;
+      this.pointSize[index] = 0.035 + r() * 0.07;
+    } else if (this.mode === 'fire') {
+      this.positions[p] = (r() - 0.5) * 0.2;
+      this.positions[p + 1] = 0.04 + r() * 0.12;
+      this.positions[p + 2] = (r() - 0.5) * 0.2;
+      this.velocityX[index] = (r() - 0.5) * 0.9;
+      this.velocityY[index] = 0.9 + r() * 1.7;
+      this.velocityZ[index] = (r() - 0.5) * 0.9;
+      this.lifetime[index] = 0.75 + r() * 1.0;
+      this.pointSize[index] = 0.018 + r() * 0.032;
+    } else {
+      this.positions[p] = (r() - 0.5) * 0.2;
+      this.positions[p + 1] = 0.05 + r() * 0.12;
+      this.positions[p + 2] = (r() - 0.5) * 0.2;
+      this.velocityX[index] = (r() - 0.5) * 0.42;
+      this.velocityY[index] = 0.24 + r() * 0.58;
+      this.velocityZ[index] = (r() - 0.5) * 0.42;
+      this.lifetime[index] = 1.8 + r() * 2.3;
+      this.pointSize[index] = 0.025 + r() * 0.055;
+    }
+    this.lifeRatio[index] = 0;
+  }
+
+  setMode(mode: VolumeEmitterMode): void {
+    this.mode = mode;
+    this.activeCount = mode === 'explosion' ? this.capacity : mode === 'fire' ? 220 : 120;
+    this.spawnCursor = 0;
+    this.spawnAccumulator = 0;
+    this.age.fill(-1);
+    this.lifeRatio.fill(-1);
+    if (mode === 'explosion') {
+      for (let i = 0; i < this.activeCount; i++) this.spawn(i);
+      this.spawnCursor = this.activeCount;
+    } else {
+      const initialCount = mode === 'fire' ? 88 : 32;
+      for (let i = 0; i < initialCount; i++) this.spawn(i);
+      this.spawnCursor = initialCount;
+    }
+  }
+
+  step(deltaSeconds: number, settings: VolumeEmitterSettings): void {
+    if (settings.mode !== this.mode) this.setMode(settings.mode);
+    const dt = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
+    if (dt <= 0) return;
+    const gravity = settings.mode === 'explosion' ? 9.81 : settings.mode === 'fire' ? -settings.buoyancy : -settings.buoyancy * 0.22;
+    const drag = Math.exp(-dt * (settings.mode === 'smoke' ? 0.72 : 0.34));
+    const turbulence = THREE.MathUtils.clamp(settings.turbulence, 0, 2);
+    for (let i = 0; i < this.activeCount; i++) {
+      if (this.age[i] < 0) continue;
+      this.age[i] += dt;
+      if (this.age[i] >= this.lifetime[i]) {
+        if (settings.mode === 'explosion') {
+          this.age[i] = -1;
+          this.lifeRatio[i] = -1;
+          continue;
+        }
+        this.spawn(i);
+      }
+      const p = i * 3;
+      const phase = this.age[i] * 5.2 + this.seed[i] * 29.0;
+      const windX = Math.sin(phase * 0.91) * turbulence * 0.62;
+      const windZ = Math.cos(phase * 1.07) * turbulence * 0.62;
+      this.velocityX[i] = (this.velocityX[i] + windX * dt) * drag;
+      this.velocityZ[i] = (this.velocityZ[i] + windZ * dt) * drag;
+      this.velocityY[i] = (this.velocityY[i] - gravity * dt) * drag;
+      if (settings.mode === 'fire') {
+        this.velocityY[i] += settings.buoyancy * dt * 1.3;
+      } else if (settings.mode === 'smoke') {
+        this.velocityY[i] += settings.buoyancy * dt * 0.28;
+      }
+      this.positions[p] += this.velocityX[i] * dt;
+      this.positions[p + 1] += this.velocityY[i] * dt;
+      this.positions[p + 2] += this.velocityZ[i] * dt;
+      if (settings.mode === 'explosion' && this.positions[p + 1] < 0.025) {
+        this.positions[p + 1] = 0.025;
+        if (this.velocityY[i] < 0) this.velocityY[i] = -this.velocityY[i] * 0.32;
+        this.velocityX[i] *= 0.72;
+        this.velocityZ[i] *= 0.72;
+      }
+      this.lifeRatio[i] = THREE.MathUtils.clamp(this.age[i] / Math.max(0.001, this.lifetime[i]), 0, 1);
+    }
+    if (settings.mode !== 'explosion') {
+      const rate = settings.mode === 'fire' ? 122 : 38;
+      this.spawnAccumulator += dt * rate;
+      const spawnCount = Math.min(this.activeCount, Math.floor(this.spawnAccumulator));
+      this.spawnAccumulator -= spawnCount;
+      for (let n = 0; n < spawnCount; n++) {
+        const index = this.spawnCursor % this.activeCount;
+        this.spawn(index);
+        this.spawnCursor = (this.spawnCursor + 1) % this.activeCount;
+      }
+    }
+  }
+
+  isFinite(): boolean {
+    return [this.positions, this.velocityX, this.velocityY, this.velocityZ, this.age, this.lifetime, this.lifeRatio]
+      .every((field) => Array.from(field).every(Number.isFinite));
+  }
+
+  get particleCount(): number {
+    let count = 0;
+    for (let i = 0; i < this.activeCount; i++) if (this.age[i] >= 0) count++;
+    return count;
+  }
+}
+
+const PARTICLE_VERTEX_SHADER = [
+  'attribute float aLifeRatio;',
+  'attribute float aPointSize;',
+  'attribute float aSeed;',
+  'uniform float uPointScale;',
+  'varying float vLife;',
+  'varying float vSeed;',
+  'varying float vDepth;',
+  'void main() {',
+  '  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);',
+  '  gl_Position = projectionMatrix * mvPosition;',
+  '  gl_PointSize = aLifeRatio < 0.0 ? 0.0 : clamp(aPointSize * uPointScale * (180.0 / max(1.0, -mvPosition.z)), 1.0, 28.0);',
+  '  vLife = aLifeRatio;',
+  '  vSeed = aSeed;',
+  '  vDepth = clamp((-mvPosition.z) / 18.0, 0.0, 1.0);',
+  '}',
+].join('\n');
+
+const PARTICLE_FRAGMENT_SHADER = [
+  'uniform float uMode;',
+  'uniform float uDensity;',
+  'varying float vLife;',
+  'varying float vSeed;',
+  'varying float vDepth;',
+  'void main() {',
+  '  if (vLife < 0.0) discard;',
+  '  vec2 centered = gl_PointCoord - vec2(0.5);',
+  '  float radius = length(centered);',
+  '  float softDisc = exp(-radius * radius * 24.0) * (1.0 - smoothstep(0.3, 0.5, radius));',
+  '  float fade = smoothstep(0.0, 0.06, vLife) * (1.0 - smoothstep(0.72, 1.0, vLife));',
+  '  float flicker = 0.78 + 0.22 * sin(vSeed * 91.0 + vLife * 33.0);',
+  '  vec3 color;',
+  '  float opacity;',
+  '  if (uMode > 1.5) {',
+  '    float heat = 1.0 - vLife;',
+  '    color = mix(vec3(0.55, 0.055, 0.012), vec3(1.0, 0.78, 0.25), smoothstep(0.3, 0.9, heat));',
+  '    opacity = 0.82;',
+  '  } else if (uMode > 0.5) {',
+  '    color = mix(vec3(0.35, 0.39, 0.45), vec3(0.78, 0.8, 0.82), 1.0 - vLife);',
+  '    opacity = 0.22;',
+  '  } else {',
+  '    float heat = 1.0 - vLife;',
+  '    color = mix(vec3(0.8, 0.035, 0.004), vec3(1.0, 0.86, 0.32), smoothstep(0.52, 0.94, heat));',
+  '    opacity = 0.92 * flicker;',
+  '  }',
+  '  float alpha = softDisc * fade * opacity * uDensity * (0.55 + 0.45 * (1.0 - vDepth));',
+  '  if (alpha < 0.002) discard;',
+  '  gl_FragColor = vec4(color, alpha);',
+  '}',
+].join('\n');
+
 const VOLUME_VERTEX_SHADER = [
   'in vec3 position;',
   'uniform mat4 modelViewMatrix;',
@@ -461,6 +666,30 @@ export function createVolumetricFluidRig(
   texture.unpackAlignment = 1;
   texture.needsUpdate = true;
 
+  const particleSystem = new PhysicsParticleEmitter(settings.mode);
+  const particleGeometry = new THREE.BufferGeometry();
+  particleGeometry.setAttribute('position', new THREE.BufferAttribute(particleSystem.positions, 3).setUsage(THREE.DynamicDrawUsage));
+  particleGeometry.setAttribute('aLifeRatio', new THREE.BufferAttribute(particleSystem.lifeRatio, 1).setUsage(THREE.DynamicDrawUsage));
+  particleGeometry.setAttribute('aPointSize', new THREE.BufferAttribute(particleSystem.pointSize, 1));
+  particleGeometry.setAttribute('aSeed', new THREE.BufferAttribute(particleSystem.seed, 1));
+  const particleMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+      uMode: { value: settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2 },
+      uDensity: { value: settings.density },
+      uPointScale: { value: settings.size },
+    },
+    vertexShader: PARTICLE_VERTEX_SHADER,
+    fragmentShader: PARTICLE_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    blending: settings.mode === 'smoke' ? THREE.NormalBlending : THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+  const particlePoints = new THREE.Points(particleGeometry, particleMaterial);
+  particlePoints.name = 'Secondary Physics Particles';
+  particlePoints.frustumCulled = false;
+  particlePoints.renderOrder = 3;
+
   const halfSize = new THREE.Vector3(0.65, 1.2, 0.65);
   const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -492,23 +721,33 @@ export function createVolumetricFluidRig(
     material.uniforms.uCameraLocal.value.copy(cameraLocal);
     material.uniforms.uMode.value = settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2;
     material.uniforms.uDensity.value = THREE.MathUtils.clamp(settings.density, 0.05, 1.8);
+    particleMaterial.uniforms.uMode.value = settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2;
+    particleMaterial.uniforms.uDensity.value = THREE.MathUtils.clamp(settings.density, 0.05, 1.8);
+    particleMaterial.uniforms.uPointScale.value = THREE.MathUtils.clamp(settings.size, 0.3, 3.5);
+    particleMaterial.blending = settings.mode === 'smoke' ? THREE.NormalBlending : THREE.AdditiveBlending;
+    particleMaterial.needsUpdate = true;
     volume.scale.setScalar(THREE.MathUtils.clamp(settings.size / 1.25, 0.25, 2.8));
   };
 
   const root = new THREE.Group();
   root.name = settings.mode === 'fire' ? '3D Fire Volume' : settings.mode === 'smoke' ? '3D Smoke Volume' : '3D Explosion Burst';
-  root.add(volume);
+  root.add(volume, particlePoints);
   const rig: VolumeFluidRig = {
     settings,
     step(deltaSeconds) {
       solver.step(deltaSeconds, settings);
+      particleSystem.step(deltaSeconds, settings);
       solver.writeTextureData(pixelData);
       texture.needsUpdate = true;
+      (particleGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (particleGeometry.getAttribute('aLifeRatio') as THREE.BufferAttribute).needsUpdate = true;
     },
     dispose() {
       geometry.dispose();
       material.dispose();
       texture.dispose();
+      particleGeometry.dispose();
+      particleMaterial.dispose();
     },
   };
   return { root, rig };
