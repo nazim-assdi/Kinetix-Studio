@@ -1022,9 +1022,9 @@ std::vector<std::filesystem::path> FindPluginBinaries(const std::wstring& roots)
       start,
       separator == std::wstring::npos ? std::wstring::npos : separator - start
     );
-    const size_t first = token.find_first_not_of(L" \\t\\r\\n\\\"");
+    const size_t first = token.find_first_not_of(L" \t\r\n\"");
     if (first != std::wstring::npos) {
-      const size_t last = token.find_last_not_of(L" \\t\\r\\n\\\"");
+      const size_t last = token.find_last_not_of(L" \t\r\n\"");
       token = token.substr(first, last - first + 1);
       const std::filesystem::path base(token);
       std::error_code error;
