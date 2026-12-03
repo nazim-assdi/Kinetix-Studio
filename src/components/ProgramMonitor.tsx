@@ -46,6 +46,7 @@ import {
   MediaCache,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
+import { WebGpuCanvasPresenter } from '../renderer/webgpuPresenter';
 
 function pointInProjectedQuad(
   x: number,
@@ -165,6 +166,35 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   onPointerUp,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const gpuCanvasRef = useRef<HTMLCanvasElement>(null);
+  const gpuPresenterRef = useRef<WebGpuCanvasPresenter | null>(null);
+  const [gpuReady, setGpuReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const target = gpuCanvasRef.current;
+    if (!target) return;
+    const presenter = new WebGpuCanvasPresenter(() => {
+      if (!cancelled) setGpuReady(false);
+    });
+    gpuPresenterRef.current = presenter;
+    void presenter.initialize(target).then((ready) => {
+      if (cancelled) {
+        presenter.dispose();
+        return;
+      }
+      if (ready) {
+        setGpuReady(true);
+        const source = canvasRef.current;
+        if (source) presenter.present(source);
+      }
+    });
+    return () => {
+      cancelled = true;
+      presenter.dispose();
+      if (gpuPresenterRef.current === presenter) gpuPresenterRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -189,6 +219,13 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       renderScale,
       viewportOrbit,
     });
+    if (gpuReady) {
+      try {
+        if (!gpuPresenterRef.current?.present(canvas)) setGpuReady(false);
+      } catch {
+        setGpuReady(false);
+      }
+    }
   }, [
     angle,
     composition,
@@ -207,24 +244,48 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     onMediaLoaded,
     renderScale,
     viewportOrbit,
+    gpuReady,
   ]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      data-testid={angle === 'active' ? 'composition-canvas' : `viewport-${angle}`}
-      onPointerDown={(e) => canvasRef.current && onPointerDown?.(e, canvasRef.current, angle)}
-      onPointerMove={(e) => canvasRef.current && onPointerMove?.(e, canvasRef.current, angle)}
-      onPointerUp={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
-      onPointerCancel={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
+    <div
+      data-renderer={gpuReady ? 'webgpu-presentation' : 'canvas2d-fallback'}
       style={{
+        position: 'relative',
         width: `${Math.min(100, zoomLevel)}%`,
         height: `${Math.min(100, zoomLevel)}%`,
         flex: 'none',
-        objectFit: 'contain',
       }}
-      className={`object-contain block max-w-none max-h-none ${angle === 'orbit' || tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' ? 'cursor-crosshair' : 'cursor-default'}`}
-    />
+    >
+      <canvas
+        ref={canvasRef}
+        data-testid={angle === 'active' ? 'composition-canvas' : `viewport-${angle}`}
+        onPointerDown={(e) => canvasRef.current && onPointerDown?.(e, canvasRef.current, angle)}
+        onPointerMove={(e) => canvasRef.current && onPointerMove?.(e, canvasRef.current, angle)}
+        onPointerUp={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
+        onPointerCancel={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
+        style={{
+          width: '100%',
+          height: '100%',
+          flex: 'none',
+          objectFit: 'contain',
+          opacity: gpuReady ? 0 : 1,
+        }}
+        className={`object-contain block max-w-none max-h-none ${angle === 'orbit' || tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' ? 'cursor-crosshair' : 'cursor-default'}`}
+      />
+      <canvas
+        ref={gpuCanvasRef}
+        aria-hidden="true"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          display: gpuReady ? 'block' : 'none',
+          pointerEvents: 'none',
+        }}
+      />
+    </div>
   );
 };
 
