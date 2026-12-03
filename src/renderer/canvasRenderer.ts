@@ -30,6 +30,7 @@ import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import { applyHslSecondaryToPixels, applyLumetriRgbCurvesToPixels, applyLumetriSharpenToPixels } from '../engine/lumetri';
 import type { GpuFrameLayer, GpuLayerGrade } from './gpuRenderTypes';
+import { buildGpuShapeOutline, sampleGpuPath, tessellateGpuStroke, triangulateGpuPolygon, type GpuVectorPoint } from './gpuVectorGeometry';
 import { Mp4VideoDemuxer, Mp4VideoPlaybackSession, type DecodedVideoFrameSource } from './mp4Demuxer';
 
 export interface MediaCache {
@@ -267,6 +268,63 @@ function buildGpuPerspectiveLayerMesh(
     }
   }
   return new Float32Array(output);
+}
+
+function buildGpuVectorVertices(
+  points: GpuVectorPoint[],
+  renderCtx: CanvasRenderingContext2D,
+  clip: TimelineClip,
+  world: ReturnType<typeof resolveWorldTransform>,
+  activeCamera: TimelineClip | null,
+  clips: TimelineClip[],
+  playheadTime: number,
+  width: number,
+  height: number,
+  anchorX: number,
+  anchorY: number,
+  cameraState: CameraViewState,
+): Float32Array {
+  if (points.length < 3) return new Float32Array();
+  const matrix = renderCtx.getTransform();
+  const output = new Float32Array(points.length * 5);
+  let cursor = 0;
+  for (const point of points) {
+    let screenX: number;
+    let screenY: number;
+    let depth = 0.5;
+    if (clip.is3D) {
+      const projected = projectLayerPointThroughCamera(
+        world, activeCamera, clips, playheadTime, width, height,
+        point.x - anchorX, point.y - anchorY, 0, cameraState,
+      );
+      if (!projected.visible) return new Float32Array();
+      screenX = projected.x;
+      screenY = projected.y;
+      depth = Math.max(0, Math.min(1,
+        (projected.depth - cameraState.nearClip) / Math.max(1, cameraState.farClip - cameraState.nearClip)
+      ));
+    } else {
+      screenX = matrix.a * point.x + matrix.c * point.y + matrix.e;
+      screenY = matrix.b * point.x + matrix.d * point.y + matrix.f;
+    }
+    output[cursor++] = (screenX / width) * 2 - 1;
+    output[cursor++] = 1 - (screenY / height) * 2;
+    output[cursor++] = depth;
+    output[cursor++] = 0.5;
+    output[cursor++] = 0.5;
+  }
+  return output;
+}
+
+function getGpuSolidColorTexture(cache: MediaCache, id: string, color: string): HTMLCanvasElement {
+  const canvas = getScratchCanvas(cache, `gpu-vector-color-${id}`, 1, 1);
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+  }
+  return canvas;
 }
 
 function shadeHexColor(color: string, factor: number): string {
@@ -1980,6 +2038,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     let baseW = width;
     let baseH = height;
+    let gpuVectorFillVertices: Float32Array | undefined;
+    let gpuVectorStrokeVertices: Float32Array | undefined;
+    let gpuVectorFillColor: string | undefined;
+    let gpuVectorStrokeColor: string | undefined;
     const chromaFx = evaluatedEffects.find((f) => f.enabled && f.type === 'chromakey');
     const localPlayT = getClipLocalTime(clip, playheadTime);
 
@@ -2398,37 +2460,84 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       baseW = shapeWidth;
       baseH = shapeHeight;
 
-      traceVectorShape(renderCtx, sp.shapeType, shapeWidth, shapeHeight, sp.cornerRadius, sp.sides);
-      if (sp.shapeType !== 'ring' && sp.shapeType !== 'line' && sp.fillColor !== 'transparent') {
-        renderCtx.fillStyle = sp.fillColor;
-        renderCtx.fill();
-      }
-      if (sp.strokeWidth > 0) {
-        renderCtx.strokeStyle = sp.strokeColor;
-        renderCtx.lineWidth = sp.strokeWidth;
-        if (sp.shapeType === 'ring') renderCtx.setLineDash([28, 12, 8, 12]);
-        if (sp.shapeType === 'line') renderCtx.lineCap = 'round';
-        renderCtx.stroke();
-        renderCtx.setLineDash([]);
+      const canRenderVectorOnGpu = gpuClipPass &&
+        sp.shapeType !== 'ring' &&
+        sp.shapeType !== 'line' &&
+        sp.shapeType !== 'rounded-rect' &&
+        sp.strokeWidth >= 0;
+      if (canRenderVectorOnGpu) {
+        const outline = buildGpuShapeOutline(sp.shapeType, shapeWidth, shapeHeight, sp.cornerRadius, sp.sides);
+        if (sp.fillColor !== 'transparent') {
+          const fillTriangles = triangulateGpuPolygon(outline);
+          gpuVectorFillVertices = buildGpuVectorVertices(
+            fillTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
+            width, height, ax, ay, activeCameraView,
+          );
+          if (gpuVectorFillVertices.length > 0) gpuVectorFillColor = sp.fillColor;
+        }
+        if (sp.strokeWidth > 0 && sp.strokeColor !== 'transparent') {
+          const strokeTriangles = tessellateGpuStroke(outline, sp.strokeWidth, true);
+          gpuVectorStrokeVertices = buildGpuVectorVertices(
+            strokeTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
+            width, height, ax, ay, activeCameraView,
+          );
+          if (gpuVectorStrokeVertices.length > 0) gpuVectorStrokeColor = sp.strokeColor;
+        }
+      } else {
+        traceVectorShape(renderCtx, sp.shapeType, shapeWidth, shapeHeight, sp.cornerRadius, sp.sides);
+        if (sp.shapeType !== 'ring' && sp.shapeType !== 'line' && sp.fillColor !== 'transparent') {
+          renderCtx.fillStyle = sp.fillColor;
+          renderCtx.fill();
+        }
+        if (sp.strokeWidth > 0) {
+          renderCtx.strokeStyle = sp.strokeColor;
+          renderCtx.lineWidth = sp.strokeWidth;
+          if (sp.shapeType === 'ring') renderCtx.setLineDash([28, 12, 8, 12]);
+          if (sp.shapeType === 'line') renderCtx.lineCap = 'round';
+          renderCtx.stroke();
+          renderCtx.setLineDash([]);
+        }
       }
     } else if (clip.kind === 'path' && clip.pathProps) {
       const pp = clip.pathProps;
       baseW = 360;
       baseH = 260;
-      if (pp.dashed) renderCtx.setLineDash([14, 10]);
-      drawVectorPathPoints(renderCtx, pp.points, pp.closed, pp.trimStart, pp.trimEnd);
-      if (pp.closed && pp.fillColor !== 'transparent') {
-        renderCtx.fillStyle = pp.fillColor;
-        renderCtx.fill();
+      const canRenderPathOnGpu = gpuClipPass && !pp.dashed &&
+        pp.trimStart <= 0.01 && pp.trimEnd >= 99.99;
+      if (canRenderPathOnGpu) {
+        const pathPoints = sampleGpuPath(pp.points, pp.closed);
+        if (pp.closed && pp.fillColor !== 'transparent') {
+          const fillTriangles = triangulateGpuPolygon(pathPoints);
+          gpuVectorFillVertices = buildGpuVectorVertices(
+            fillTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
+            width, height, ax, ay, activeCameraView,
+          );
+          if (gpuVectorFillVertices.length > 0) gpuVectorFillColor = pp.fillColor;
+        }
+        if (pp.strokeWidth > 0 && pp.strokeColor !== 'transparent') {
+          const strokeTriangles = tessellateGpuStroke(pathPoints, pp.strokeWidth, pp.closed);
+          gpuVectorStrokeVertices = buildGpuVectorVertices(
+            strokeTriangles, renderCtx, clip, world, activeCamera, clips, playheadTime,
+            width, height, ax, ay, activeCameraView,
+          );
+          if (gpuVectorStrokeVertices.length > 0) gpuVectorStrokeColor = pp.strokeColor;
+        }
+      } else {
+        if (pp.dashed) renderCtx.setLineDash([14, 10]);
+        drawVectorPathPoints(renderCtx, pp.points, pp.closed, pp.trimStart, pp.trimEnd);
+        if (pp.closed && pp.fillColor !== 'transparent') {
+          renderCtx.fillStyle = pp.fillColor;
+          renderCtx.fill();
+        }
+        if (pp.strokeWidth > 0) {
+          renderCtx.strokeStyle = pp.strokeColor;
+          renderCtx.lineWidth = pp.strokeWidth;
+          renderCtx.lineCap = 'round';
+          renderCtx.lineJoin = 'round';
+          renderCtx.stroke();
+        }
+        renderCtx.setLineDash([]);
       }
-      if (pp.strokeWidth > 0) {
-        renderCtx.strokeStyle = pp.strokeColor;
-        renderCtx.lineWidth = pp.strokeWidth;
-        renderCtx.lineCap = 'round';
-        renderCtx.lineJoin = 'round';
-        renderCtx.stroke();
-      }
-      renderCtx.setLineDash([]);
     }
 
     // Clear shadow & filter before DaVinci color wash and 3D light tint so halos never bleed
@@ -2518,15 +2627,42 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             baseW, baseH, ax, ay, activeCameraView, planeDepth
           )
         : undefined;
-      gpuLayers.push({
-        id: clip.id,
-        source: gpuSourceCanvas,
-        matte: gpuMatteCanvas,
-        opacity: clip.is3D ? Math.max(0, Math.min(1, world.opacity / 100)) : 1,
-        blendMode: clip.blendMode,
-        grade: gpuClipPass ? buildGpuLayerGrade(evaluatedEffects, shading.brightnessFactor) : undefined,
-        vertices,
-      });
+      const gpuOpacity = Math.max(0, Math.min(1, world.opacity / 100));
+      const gpuGrade = gpuClipPass ? buildGpuLayerGrade(evaluatedEffects, shading.brightnessFactor) : undefined;
+      const hasGpuVector = Boolean(gpuClipPass && (gpuVectorFillVertices?.length || gpuVectorStrokeVertices?.length));
+      if (hasGpuVector && gpuVectorFillVertices?.length && gpuVectorFillColor) {
+        gpuLayers.push({
+          id: `${clip.id}:vector-fill`,
+          source: getGpuSolidColorTexture(mediaCache, `${clip.id}:fill`, gpuVectorFillColor),
+          matte: gpuMatteCanvas,
+          opacity: gpuOpacity,
+          blendMode: clip.blendMode,
+          grade: gpuGrade,
+          vertices: gpuVectorFillVertices,
+        });
+      }
+      if (hasGpuVector && gpuVectorStrokeVertices?.length && gpuVectorStrokeColor) {
+        gpuLayers.push({
+          id: `${clip.id}:vector-stroke`,
+          source: getGpuSolidColorTexture(mediaCache, `${clip.id}:stroke`, gpuVectorStrokeColor),
+          matte: gpuMatteCanvas,
+          opacity: gpuOpacity,
+          blendMode: clip.blendMode,
+          grade: gpuGrade,
+          vertices: gpuVectorStrokeVertices,
+        });
+      }
+      if (!hasGpuVector) {
+        gpuLayers.push({
+          id: clip.id,
+          source: gpuSourceCanvas,
+          matte: gpuMatteCanvas,
+          opacity: clip.is3D ? gpuOpacity : 1,
+          blendMode: clip.blendMode,
+          grade: gpuGrade,
+          vertices,
+        });
+      }
     }
 
     if (clip.is3D) {
