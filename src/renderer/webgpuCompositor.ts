@@ -1,4 +1,5 @@
 import type { GpuFrameLayer, GpuFrameRenderOptions } from './gpuRenderTypes';
+import { getSharedWebGpuDevice } from './webgpuDevice';
 
 type GpuTextureLike = { createView(): unknown; destroy(): void };
 type GpuBufferLike = { destroy(): void };
@@ -26,11 +27,6 @@ interface GpuCompositorDevice {
     finish(): unknown;
   };
   limits: { maxTextureDimension2D: number };
-}
-interface GpuCompositorAdapter { requestDevice(): Promise<GpuCompositorDevice> }
-interface GpuCompositorApi {
-  requestAdapter(options?: { powerPreference?: 'high-performance' }): Promise<GpuCompositorAdapter | null>;
-  getPreferredCanvasFormat(): string;
 }
 interface GpuCompositorContext {
   configure(options: { device: GpuCompositorDevice; format: string; alphaMode?: string }): void;
@@ -170,15 +166,13 @@ export class WebGpuCompositor {
 
   async initialize(canvas: HTMLCanvasElement): Promise<boolean> {
     if (this.disposed) return false;
-    const gpu = (navigator as Navigator & { gpu?: GpuCompositorApi }).gpu;
-    if (!gpu) return false;
     const context = (canvas as HTMLCanvasElement & { getContext(type: string): unknown }).getContext('webgpu') as GpuCompositorContext | null;
     if (!context) return false;
     try {
-      const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
-      if (!adapter || this.disposed) return false;
-      const device = (await adapter.requestDevice()) as unknown as GpuCompositorDevice;
-      const format = gpu.getPreferredCanvasFormat();
+      const shared = await getSharedWebGpuDevice();
+      if (!shared || this.disposed) return false;
+      const device = shared.device as GpuCompositorDevice;
+      const format = shared.format;
       const module = device.createShaderModule({ code: COMPOSITOR_SHADER });
       type BlendFactor = 'src-alpha' | 'one-minus-src-alpha' | 'dst' | 'one' | 'one-minus-src';
       type BlendComponent = { srcFactor: BlendFactor; dstFactor: BlendFactor; operation: 'add' };
