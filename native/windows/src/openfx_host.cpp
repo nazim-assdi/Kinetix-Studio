@@ -2101,6 +2101,22 @@ std::string HandleServiceRequest(const std::string& line, std::string& error) {
     DestroyPersistentInstance(key);
     return "{\"destroyed\":true}";
   }
+  if (method == "create-instance") {
+    const std::string key = ReadJsonStringField(line, "sessionKey");
+    const std::string pluginPath = ReadJsonStringField(line, "pluginPath");
+    const std::string identifier = ReadJsonStringField(line, "identifier");
+    if (!IsSafeRuntimeKey(key) || pluginPath.empty() || identifier.empty()) {
+      error = "Invalid native OpenFX instance creation request.";
+      return {};
+    }
+    const bool wasPresent = gPersistentInstances.find(key) != gPersistentInstances.end();
+    PersistentPluginInstance* instance = EnsurePersistentInstance(key, pluginPath, identifier, error);
+    if (!instance) return {};
+    std::ostringstream response;
+    response << "{\"created\":true,\"reused\":" << (wasPresent ? "true" : "false")
+             << ",\"sessionKey\":\"" << JsonEscape(key) << "\"}";
+    return response.str();
+  }
   if (method != "render") {
     error = "Unsupported native OpenFX service method.";
     return {};
