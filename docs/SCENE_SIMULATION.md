@@ -18,7 +18,21 @@ This document describes the current interactive implementations in Kinetix Edito
 - A separate secondary particle system emits embers, ash motes and explosion debris. Each particle is integrated independently with velocity, gravity or thermal buoyancy, drag, turbulent wind, lifetime/fade and floor bounce for burst debris.
 - The timeline text presets **Fire & Flame Combustion Text** and **Smoke & Fog Morph** now seed that same 3D solver from the glyph alpha mask, then project the simulated volume back over the text for compositing. The preview cache advances in timeline time and resets/replays when the playhead is scrubbed backward.
 - Timeline particle layers (sparks, snow, matrix, confetti and bokeh) use deterministic, time-evaluable particle kinematics: ballistic gravity for sparks/confetti, drag-limited drift for bokeh and velocity-driven fall for snow/matrix. Their motion is seek-safe, rather than depending on frame-history integration.
-- The grid is intentionally modest (18 × 32 × 18 by default) for interactive CPU use on ordinary desktops. It is a real-time reduced-grid fluid simulation, not a validated combustion-chemistry model or an offline production pyro solver. It does not yet provide obstacle-coupled triangle collision, adaptive grids, multi-emitter mixing, simulation baking/retiming or physically calibrated temperature units.
+- The grid is intentionally modest (18 × 32 × 18 by default) to support a CPU fallback on ordinary desktops. The optional WebGPU compute backend uses the same bounded grid and currently reads back its fields for the WebGL volume renderer. This is a real-time reduced-grid pyro model, not a validated combustion-chemistry model or an offline production solver.
+
+## 3D text animation geometry
+
+- The 3D & Perspective text animator family is rendered with Three.js `TextGeometry` meshes in an offscreen WebGL scene, then composited into the timeline layer. If WebGL or the local font asset is unavailable, the Canvas renderer remains as a fallback.
+- Cube Rotate builds six extruded text faces on a rotating cube; Cylinder Wrap places individual extruded glyph meshes around a true cylinder; Sphere Orbit rotates extruded text around a 3D sphere; Camera Fly-through moves a perspective camera through the extruded text volume.
+- Other 3D presets use bevelled/extruded meshes, physical material variants, isometric camera orientation, per-glyph shatter/fold/helix/ribbon/parallax transforms, and a Bokeh depth-of-field pass for focus-pull styling.
+- The offscreen preview loads the bundled Helvetiker typeface and caches geometry per clip. It is a real-time mesh preview, not a full typography system with arbitrary font import, physically scanned material libraries, per-pixel motion vectors or a general 3D scene authoring/export pipeline.
+
+## GPU fluid compute
+
+- On browsers/Electron builds exposing WebGPU, Fire/Smoke/Explosion can initialise a WGSL compute backend. The GPU dispatches 3D advection/reaction, viscosity and scalar diffusion, divergence, iterative Jacobi pressure projection, velocity projection and vorticity-confinement passes across the volume grid.
+- Computed velocity, density, temperature and fuel are read back to the CPU and uploaded into the current WebGL 3D texture for ray-marched display. This bridge keeps the existing WebGL viewport compatible; it is not a zero-copy WebGPU volume renderer.
+- When WebGPU is absent, permission is denied, shader compilation fails or the device is lost, the emitter automatically continues with the CPU stable-fluids solver. The backend label in the emitter inspector reports which path is currently active.
+- The compute backend improves parallel throughput, but the solver remains a reduced-grid real-time pyro model. It does not implement validated detailed combustion chemistry, adaptive sparse volumes, multi-phase soot/ash chemistry, obstacle-coupled triangle collisions, multi-emitter pressure coupling, offline baking/retiming or production simulation caching. Grid resolution remains intentionally bounded for ordinary desktop GPUs and fallback CPUs.
 
 ## Hair and fur
 
