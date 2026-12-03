@@ -251,6 +251,27 @@ export class Mp4VideoDemuxer {
     return new Mp4VideoDemuxer(config, durationSeconds, samples);
   }
 
+  getKeyframeStartIndex(targetTimeSeconds: number): number {
+    if (!Number.isFinite(targetTimeSeconds) || targetTimeSeconds < 0) {
+      throw new Error('Timeline seek time must be a non-negative finite number.');
+    }
+    if (this.samples.length === 0) return -1;
+    const targetUs = Math.round(Math.min(targetTimeSeconds, this.durationSeconds || targetTimeSeconds) * 1_000_000);
+    let targetIndex = 0;
+    let distance = Number.POSITIVE_INFINITY;
+    for (let index = 0; index < this.samples.length; index++) {
+      const nextDistance = Math.abs(this.samples[index].presentationTimeUs - targetUs);
+      if (nextDistance < distance) {
+        targetIndex = index;
+        distance = nextDistance;
+      }
+    }
+    for (let index = targetIndex; index >= 0; index--) {
+      if (this.samples[index].type === 'key') return index;
+    }
+    return this.samples.findIndex((sample) => sample.type === 'key');
+  }
+
   getKeyframeAlignedChunks(targetTimeSeconds: number): DemuxedVideoSample[] {
     if (!Number.isFinite(targetTimeSeconds) || targetTimeSeconds < 0) {
       throw new Error('Timeline seek time must be a non-negative finite number.');
@@ -291,5 +312,175 @@ export class Mp4VideoDemuxer {
     } finally {
       decoder.close();
     }
+  }
+}
+
+
+/**
+ * Persistent WebCodecs playback session for a single imported MP4 source.
+ * It decodes forward in bounded batches, retains a few output VideoFrames,
+ * and restarts from a preceding random-access sample when the playhead seeks.
+ */
+export class Mp4VideoPlaybackSession {
+  private decoder: HardwareVideoDecoderSession | null = null;
+  private decoderPromise: Promise<void> | null = null;
+  private readonly frames = new Map<number, DecodedVideoFrameSource>();
+  private nextSampleIndex = 0;
+  private generation = 0;
+  private closed = false;
+  private pumping = false;
+  private lastTargetUs = -1;
+  private pendingTargetUs = 0;
+  private decodeError: Error | null = null;
+
+  private constructor(
+    private readonly demuxer: Mp4VideoDemuxer,
+    private readonly onFrameReady?: () => void,
+    private readonly onDecodeError?: (error: Error) => void,
+  ) {}
+
+  static create(
+    demuxer: Mp4VideoDemuxer,
+    onFrameReady?: () => void,
+    onDecodeError?: (error: Error) => void,
+  ): Mp4VideoPlaybackSession {
+    return new Mp4VideoPlaybackSession(demuxer, onFrameReady, onDecodeError);
+  }
+
+  private clearFrames(): void {
+    for (const frame of this.frames.values()) frame.close();
+    this.frames.clear();
+  }
+
+  private restartAt(targetUs: number): void {
+    if (this.closed) return;
+    const startIndex = this.demuxer.getKeyframeStartIndex(targetUs / 1_000_000);
+    if (startIndex < 0) {
+      const error = new Error('No keyframe is available for this WebCodecs playback seek.');
+      this.decodeError = error;
+      this.onDecodeError?.(error);
+      return;
+    }
+
+    const generation = ++this.generation;
+    this.decoder?.close();
+    this.decoder = null;
+    this.clearFrames();
+    this.nextSampleIndex = startIndex;
+    this.lastTargetUs = targetUs;
+    this.pendingTargetUs = targetUs;
+    this.decodeError = null;
+
+    this.decoderPromise = HardwareVideoDecoderSession.create(this.demuxer.config, {
+      onFrame: (frame) => {
+        if (this.closed || generation !== this.generation) {
+          frame.close();
+          return;
+        }
+        const output = frame as unknown as DecodedVideoFrameSource;
+        const existing = this.frames.get(frame.timestamp);
+        existing?.close();
+        this.frames.set(frame.timestamp, output);
+        this.trimFrames(this.pendingTargetUs);
+        this.onFrameReady?.();
+      },
+      onError: (error) => {
+        if (generation !== this.generation || this.closed) return;
+        this.decodeError = error;
+        this.onDecodeError?.(error);
+      },
+    }).then((decoder) => {
+      if (this.closed || generation !== this.generation) {
+        decoder.close();
+        return;
+      }
+      this.decoder = decoder;
+      this.pumpTo(this.pendingTargetUs);
+    }).catch((error) => {
+      if (generation !== this.generation || this.closed) return;
+      this.decodeError = error instanceof Error ? error : new Error(String(error));
+      this.onDecodeError?.(this.decodeError);
+    });
+  }
+
+  private trimFrames(targetUs: number): void {
+    const timestamps = [...this.frames.keys()].sort((a, b) => a - b);
+    for (const timestamp of timestamps) {
+      if (timestamp < targetUs - 350_000 && this.frames.size > 2) {
+        this.frames.get(timestamp)?.close();
+        this.frames.delete(timestamp);
+      }
+    }
+    while (this.frames.size > 5) {
+      const oldest = [...this.frames.keys()].sort((a, b) => a - b)[0];
+      if (oldest === undefined) break;
+      this.frames.get(oldest)?.close();
+      this.frames.delete(oldest);
+    }
+  }
+
+  private pumpTo(targetUs: number): void {
+    if (this.closed || this.pumping || !this.decoder || this.decodeError) return;
+    this.pumping = true;
+    try {
+      const decodeUntilUs = targetUs + 900_000;
+      while (
+        this.nextSampleIndex < this.demuxer.samples.length &&
+        this.decoder.queuedFrames < 8
+      ) {
+        const sample = this.demuxer.samples[this.nextSampleIndex];
+        // MP4 samples remain in decode order; keep feeding until a short
+        // presentation-time lookahead has entered the hardware decoder.
+        if (sample.decodeTimeUs > decodeUntilUs) break;
+        this.decoder.decode(sample);
+        this.nextSampleIndex += 1;
+      }
+    } catch (error) {
+      this.decodeError = error instanceof Error ? error : new Error(String(error));
+      this.onDecodeError?.(this.decodeError);
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  requestFrame(targetTimeSeconds: number, isPlaying: boolean, playbackRate = 1): DecodedVideoFrameSource | null {
+    if (this.closed || !Number.isFinite(targetTimeSeconds) || targetTimeSeconds < 0) return null;
+    const targetUs = Math.round(targetTimeSeconds * 1_000_000);
+    const seekDistance = this.lastTargetUs < 0 ? Number.POSITIVE_INFINITY : targetUs - this.lastTargetUs;
+    const shouldRestart = !this.decoderPromise ||
+      seekDistance < -120_000 ||
+      seekDistance > 1_800_000 ||
+      (this.decodeError !== null);
+
+    this.pendingTargetUs = targetUs;
+    if (shouldRestart) {
+      this.restartAt(targetUs);
+    } else {
+      this.pumpTo(targetUs + Math.max(0, Math.min(8, playbackRate)) * 250_000);
+    }
+    this.lastTargetUs = targetUs;
+
+    const timestamps = [...this.frames.keys()].sort((a, b) => a - b);
+    let selected: number | null = null;
+    for (const timestamp of timestamps) {
+      if (timestamp <= targetUs) selected = timestamp;
+      else break;
+    }
+    if (selected === null && timestamps.length > 0) selected = timestamps[0];
+    this.trimFrames(targetUs);
+    return selected === null ? null : this.frames.get(selected) ?? null;
+  }
+
+  get error(): Error | null {
+    return this.decodeError;
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.generation += 1;
+    this.decoder?.close();
+    this.decoder = null;
+    this.clearFrames();
   }
 }
