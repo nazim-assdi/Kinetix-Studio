@@ -1852,6 +1852,8 @@ test('3D fire volume runs an advected temperature and fuel field with projected 
   assert.ok(solver.isFinite(), '3D fire state remains finite');
   assert.ok(solver.getTotalDensity() > 0.1, 'combustion creates a visible smoke/density field');
   assert.ok(solver.getMaxTemperature() > 0.05, 'fire emission adds heat to the volume');
+  assert.ok(solver.soot.some((value) => value > 0.001), 'fuel oxidation produces soot');
+  assert.ok(solver.oxygen.some((value) => value < 0.999), 'combustion consumes oxygen');
   assert.ok(solver.v.some((value) => value > 0), 'thermal buoyancy accelerates the plume upward');
   const texture = new Uint8Array(solver.density.length * 4);
   solver.writeTextureData(texture);
@@ -1867,6 +1869,7 @@ test('3D smoke volume advects density and remains bounded over time', () => {
   for (let frame = 0; frame < 90; frame++) solver.step(1 / 60, settings);
   assert.ok(solver.isFinite(), 'smoke solver has no NaN or infinite state');
   assert.ok(solver.getTotalDensity() > 0.1, 'smoke source maintains a non-empty volume');
+  assert.ok(solver.soot.some((value) => value > 0.01), 'smoke source transports soot through the grid');
   assert.ok(Math.max(...solver.density) <= 1.8, 'density clamp prevents numerical blow-up');
   assert.ok(solver.v.some((value) => value > 0), 'buoyancy moves smoke upward');
 });
