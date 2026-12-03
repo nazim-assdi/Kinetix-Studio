@@ -995,6 +995,17 @@ function buildGpuLayerGrade(
       result.posterizeLevels = Math.max(2, effect.params.levels ?? 6);
     } else if (effect.type === 'sharpen') {
       result.sharpenAmount = Math.max(result.sharpenAmount ?? 0, Math.min(2, (effect.params.amount ?? 35) / 50));
+    } else if (effect.type === 'glow') {
+      result.glowIntensity = Math.max(result.glowIntensity ?? 0, (effect.params.intensity ?? 50) / 100);
+      result.glowRadius = Math.max(result.glowRadius ?? 0, effect.params.radius ?? 16);
+    } else if (effect.type === 'dropshadow') {
+      result.shadowOpacity = Math.max(result.shadowOpacity ?? 0, (effect.params.opacity ?? 70) / 100);
+      result.shadowOffsetX = (effect.params.distance ?? 10) * 0.5;
+      result.shadowOffsetY = effect.params.distance ?? 10;
+    } else if (effect.type === 'lensflare') {
+      result.lensFlareIntensity = Math.max(result.lensFlareIntensity ?? 0, (effect.params.brightness ?? 65) / 100);
+      result.lensFlareX = Math.max(0, Math.min(1, (effect.params.x ?? 50) / 100));
+      result.lensFlareY = Math.max(0, Math.min(1, (effect.params.y ?? 35) / 100));
     } else if (effect.type === 'halation') {
       result.halationIntensity = Math.max(result.halationIntensity ?? 0, (effect.params.intensity ?? 40) / 100);
       result.halationSpread = Math.max(result.halationSpread ?? 0, effect.params.spread ?? 24);
@@ -2166,7 +2177,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderCtx.filter = 'none';
     renderCtx.shadowBlur = 0;
     const gpuClipPass = Boolean(gpuLayers && gpuLayerOnly);
-    const gpuEffectTypes = ['blur', 'motionblur', 'color', 'hue_sat', 'chromatic', 'wavewarp', 'glitch', 'filmgrain', 'vignette', 'tint', 'pixelate', 'posterize', 'sharpen', 'halation'];
+    const gpuEffectTypes = ['blur', 'motionblur', 'color', 'hue_sat', 'chromatic', 'wavewarp', 'glitch', 'filmgrain', 'vignette', 'tint', 'pixelate', 'posterize', 'sharpen', 'halation', 'glow', 'dropshadow', 'lensflare'];
     const cpuFilterEffects = gpuClipPass
       ? evaluatedEffects.filter((effect) => !effect.enabled || !gpuEffectTypes.includes(effect.type))
       : evaluatedEffects;
@@ -2196,11 +2207,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     const glowFx = evaluatedEffects.find((f) => f.enabled && f.type === 'glow');
     const shadowFx = evaluatedEffects.find((f) => f.enabled && f.type === 'dropshadow');
-    if (glowFx) {
+    if (glowFx && !gpuClipPass) {
       renderCtx.shadowColor = 'rgba(96, 165, 250, 0.8)';
       renderCtx.shadowBlur =
         (glowFx.params.radius ?? 16) * ((glowFx.params.intensity ?? 50) / 50);
-    } else if (shadowFx) {
+    } else if (shadowFx && !gpuClipPass) {
       const op = (shadowFx.params.opacity ?? 70) / 100;
       renderCtx.shadowColor = `rgba(0, 0, 0, ${op})`;
       renderCtx.shadowBlur = shadowFx.params.blur ?? 16;
@@ -2896,7 +2907,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     renderCtx.restore();
 
-    const gpuPostFxTypes = ['vignette', 'tint', 'chromatic', 'glitch', 'wavewarp', 'filmgrain', 'halation', 'pixelate', 'posterize', 'sharpen'];
+    const gpuPostFxTypes = ['vignette', 'tint', 'chromatic', 'glitch', 'wavewarp', 'filmgrain', 'halation', 'pixelate', 'posterize', 'sharpen', 'lensflare'];
     const cpuPostEffects = gpuClipPass
       ? evaluatedEffects.filter((effect) => !effect.enabled || !gpuPostFxTypes.includes(effect.type))
       : evaluatedEffects;
