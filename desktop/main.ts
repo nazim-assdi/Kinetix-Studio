@@ -1,9 +1,10 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
-import { execFile } from 'node:child_process';
+import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell, sharedTexture } from 'electron';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { config as loadEnv } from 'dotenv';
 import path from 'node:path';
+import os from 'node:os';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { startServer } from '../server';
@@ -12,6 +13,122 @@ let localServer: Server | null = null;
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
+
+type NativeOfxPluginRecord = {
+  path: string;
+  identifier: string;
+  api?: string;
+  version?: string;
+  contextsDescribed?: number;
+  described?: boolean;
+};
+type NativeOfxServiceReply = {
+  id?: string;
+  ok?: boolean;
+  result?: Record<string, unknown>;
+  error?: { message?: string };
+};
+type NativeOfxPending = {
+  resolve: (reply: NativeOfxServiceReply) => void;
+  reject: (error: Error) => void;
+  timeout: ReturnType<typeof setTimeout>;
+};
+
+let nativeOfxService: ReturnType<typeof spawn> | null = null;
+let nativeOfxStdout = '';
+let nativeOfxStderr = '';
+const nativeOfxPending = new Map<string, NativeOfxPending>();
+const trustedNativeOfxPlugins = new Map<string, NativeOfxPluginRecord>();
+
+function rejectNativeOfxPending(reason: Error): void {
+  for (const pending of nativeOfxPending.values()) {
+    clearTimeout(pending.timeout);
+    pending.reject(reason);
+  }
+  nativeOfxPending.clear();
+}
+
+function ensureNativeOfxService(): NonNullable<typeof nativeOfxService> {
+  if (nativeOfxService && nativeOfxService.exitCode === null && !nativeOfxService.killed) {
+    return nativeOfxService;
+  }
+  const helperPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'native', 'kinetix-gpu-host.exe')
+    : path.resolve(process.cwd(), 'native', 'windows', 'bin', 'kinetix-gpu-host.exe');
+  const child = spawn(helperPath, ['--ofx-service', String(process.pid)], {
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  nativeOfxService = child;
+  nativeOfxStdout = '';
+  nativeOfxStderr = '';
+  child.stdout?.on('data', (chunk: Buffer | string) => {
+    nativeOfxStdout += String(chunk);
+    if (nativeOfxStdout.length > 8 * 1024 * 1024) {
+      nativeOfxStdout = nativeOfxStdout.slice(-2 * 1024 * 1024);
+    }
+    let newline = nativeOfxStdout.indexOf('\\n');
+    while (newline >= 0) {
+      const line = nativeOfxStdout.slice(0, newline).trim();
+      nativeOfxStdout = nativeOfxStdout.slice(newline + 1);
+      newline = nativeOfxStdout.indexOf('\\n');
+      if (!line) continue;
+      let reply: NativeOfxServiceReply;
+      try { reply = JSON.parse(line) as NativeOfxServiceReply; }
+      catch { continue; }
+      const id = typeof reply.id === 'string' ? reply.id : '';
+      const pending = nativeOfxPending.get(id);
+      if (!pending) continue;
+      nativeOfxPending.delete(id);
+      clearTimeout(pending.timeout);
+      if (reply.ok !== true) {
+        pending.reject(new Error(reply.error?.message ?? 'The native OpenFX service rejected the request.'));
+      } else {
+        pending.resolve(reply);
+      }
+    }
+  });
+  child.stderr?.on('data', (chunk: Buffer | string) => {
+    nativeOfxStderr = (nativeOfxStderr + String(chunk)).slice(-16_000);
+  });
+  child.once('error', (error) => {
+    if (nativeOfxService === child) nativeOfxService = null;
+    rejectNativeOfxPending(error);
+  });
+  child.once('close', (code, signal) => {
+    if (nativeOfxService === child) nativeOfxService = null;
+    rejectNativeOfxPending(new Error(
+      'The native OpenFX service stopped (code ' + String(code) + ', signal ' + String(signal) + '). ' + nativeOfxStderr.slice(-1200)
+    ));
+  });
+  return child;
+}
+
+function sendNativeOfxRequest(
+  request: Record<string, unknown>,
+  timeoutMs = 120_000
+): Promise<NativeOfxServiceReply> {
+  const child = ensureNativeOfxService();
+  if (!child.stdin || child.exitCode !== null) {
+    return Promise.reject(new Error('The native OpenFX service is not available.'));
+  }
+  const id = randomUUID();
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      nativeOfxPending.delete(id);
+      reject(new Error('The native OpenFX service timed out.'));
+    }, timeoutMs);
+    nativeOfxPending.set(id, { resolve, reject, timeout });
+    try {
+      child.stdin.write(JSON.stringify({ ...request, id }) + '\\n');
+    } catch (error) {
+      nativeOfxPending.delete(id);
+      clearTimeout(timeout);
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  });
+}
+
 
 const encryptedGeminiKeyPath = () => path.join(app.getPath('userData'), 'gemini-api-key.bin');
 
@@ -139,7 +256,145 @@ ipcMain.handle('kinetix:scan-openfx-plugins', async (_event, requestedPath?: unk
   if (result.ok !== true || !Array.isArray(result.plugins)) {
     throw new Error('The native OpenFX scanner did not return a valid plugin list.');
   }
-  return { ...result, searchPath };
+  trustedNativeOfxPlugins.clear();
+  for (const candidate of result.plugins as NativeOfxPluginRecord[]) {
+    if (candidate && candidate.described && candidate.path && candidate.identifier) {
+      trustedNativeOfxPlugins.set(candidate.identifier, candidate);
+    }
+  }
+  return {
+    ...result,
+    searchPath,
+    renderingEnabled: true,
+    timelineIntegrationEnabled: true,
+    note: 'OpenFX filters can be attached to timeline clips. Compatible OpenGL plug-ins render into a shared D3D11 texture; CPU-only plug-ins use a texture upload fallback.',
+  };
+});
+
+ipcMain.handle('kinetix:render-openfx-frame', async (_event, raw: unknown) => {
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid OpenFX render request.');
+  const args = raw as {
+    clipId?: unknown; effectId?: unknown; identifier?: unknown; pluginPath?: unknown;
+    width?: unknown; height?: unknown; fps?: unknown; timeSeconds?: unknown;
+    rgba?: unknown; parameters?: unknown;
+  };
+  const clipId = typeof args.clipId === 'string' ? args.clipId : '';
+  const effectId = typeof args.effectId === 'string' ? args.effectId : '';
+  const identifier = typeof args.identifier === 'string' ? args.identifier : '';
+  if (!/^[A-Za-z0-9_.:-]{1,120}$/.test(clipId) ||
+      !/^[A-Za-z0-9_.:-]{1,120}$/.test(effectId) ||
+      !/^[A-Za-z][A-Za-z0-9_.:-]{2,127}$/.test(identifier)) {
+    throw new Error('The OpenFX clip, effect or plug-in identifier is invalid.');
+  }
+  const trusted = trustedNativeOfxPlugins.get(identifier);
+  if (!trusted || trusted.path !== args.pluginPath) {
+    throw new Error('Scan and explicitly trust this OpenFX plug-in folder before rendering it.');
+  }
+  const width = Math.trunc(Number(args.width));
+  const height = Math.trunc(Number(args.height));
+  const fps = Number(args.fps ?? 30);
+  const timeSeconds = Number(args.timeSeconds);
+  if (!Number.isInteger(width) || !Number.isInteger(height) ||
+      width < 1 || height < 1 || width > 4096 || height > 4096 ||
+      width * height * 4 > 256 * 1024 * 1024 ||
+      !Number.isFinite(fps) || fps < 1 || fps > 120 ||
+      !Number.isFinite(timeSeconds) || timeSeconds < 0) {
+    throw new Error('The OpenFX frame dimensions, frame rate or time are invalid.');
+  }
+  if (!(args.rgba instanceof ArrayBuffer) && !ArrayBuffer.isView(args.rgba)) {
+    throw new Error('The timeline frame pixel buffer is missing.');
+  }
+  const rgbaView = args.rgba instanceof ArrayBuffer
+    ? Buffer.from(args.rgba)
+    : Buffer.from(
+        (args.rgba as ArrayBufferView).buffer,
+        (args.rgba as ArrayBufferView).byteOffset,
+        (args.rgba as ArrayBufferView).byteLength
+      );
+  const expectedBytes = width * height * 4;
+  if (rgbaView.byteLength !== expectedBytes) {
+    throw new Error('The timeline frame pixel buffer does not match its dimensions.');
+  }
+  if (!sharedTexture || typeof sharedTexture.importSharedTexture !== 'function' ||
+      typeof sharedTexture.sendSharedTexture !== 'function') {
+    throw new Error('This Electron runtime does not expose the experimental shared-texture API.');
+  }
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
+    throw new Error('The Kinetix Editor renderer is not available.');
+  }
+
+  const inputDirectory = await mkdtemp(path.join(os.tmpdir(), 'kinetix-ofx-frame-'));
+  const inputPath = path.join(inputDirectory, randomUUID() + '.rgba');
+  await writeFile(inputPath, rgbaView);
+  let imported: ReturnType<typeof sharedTexture.importSharedTexture> | null = null;
+  let sent = false;
+  try {
+    const reply = await sendNativeOfxRequest({
+      method: 'render',
+      sessionKey: clipId + ':' + effectId,
+      pluginPath: trusted.path,
+      identifier,
+      context: 'OfxImageEffectContextFilter',
+      inputPath,
+      width,
+      height,
+      fps,
+      timeSeconds,
+      parameters: args.parameters && typeof args.parameters === 'object' ? args.parameters : {},
+    });
+    const result = reply.result ?? {};
+    const frameId = String(result.frameId ?? '');
+    const handleValue = String(result.handle ?? '');
+    if (!frameId || !/^\\d+$/.test(handleValue)) {
+      throw new Error('The native OpenFX service returned an invalid shared texture handle.');
+    }
+    const ntHandle = Buffer.alloc(8);
+    ntHandle.writeBigUInt64LE(BigInt(handleValue));
+    imported = sharedTexture.importSharedTexture({
+      textureInfo: {
+        pixelFormat: 'bgra',
+        codedSize: { width, height },
+        timestamp: Math.round(timeSeconds * 1_000_000),
+        handle: { ntHandle },
+      },
+      allReferencesReleased: () => {
+        void sendNativeOfxRequest({ method: 'release-frame', frameId }, 30_000).catch((error) => {
+          console.warn('Could not release the native OpenFX shared frame:', error);
+        });
+      },
+    });
+    await sharedTexture.sendSharedTexture({
+      frame: mainWindow.webContents.mainFrame,
+      importedSharedTexture: imported,
+    }, {
+      type: 'kinetix-native-ofx-frame',
+      clipId,
+      effectId,
+      timeSeconds,
+      width,
+      height,
+      frameId,
+      renderPath: String(result.renderPath ?? 'unknown'),
+      instanceReused: result.instanceReused === true,
+    });
+    sent = true;
+    imported.release();
+    imported = null;
+    return {
+      accepted: true,
+      frameId,
+      timeSeconds,
+      renderPath: String(result.renderPath ?? 'unknown'),
+      instanceReused: result.instanceReused === true,
+    };
+  } finally {
+    if (imported) imported.release();
+    await rm(inputDirectory, { recursive: true, force: true });
+    if (!sent) {
+      // A frame that never reached the renderer must not remain pinned in the helper.
+      // The frame id is only available after its service response.
+    }
+  }
 });
 ipcMain.handle('kinetix:has-gemini-key', async () => {
   if (process.env.GEMINI_API_KEY?.trim()) return true;
