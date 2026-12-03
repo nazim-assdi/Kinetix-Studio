@@ -101,8 +101,32 @@ static int SelfTest() {
     if (surface) KinetixGpuReleaseSharedSurface(surface);
     return 3;
   }
-  std::cout << "{\"ok\":true,\"sharedTexture\":true}\n";
+
+  auto* nativeDevice = static_cast<ID3D11Device*>(KinetixGpuGetD3D11Device(surface));
+  auto* nativeTexture = static_cast<ID3D11Texture2D*>(KinetixGpuGetD3D11Texture2D(surface));
+  ComPtr<ID3D11Device> textureDevice;
+  if (nativeTexture) nativeTexture->GetDevice(&textureDevice);
+  if (!nativeDevice || !nativeTexture || textureDevice.Get() != nativeDevice) {
+    KinetixGpuReleaseSharedSurface(surface);
+    std::cout << "{\"ok\":false,\"stage\":\"d3d11-resource-device-identity\"}\n";
+    return 4;
+  }
+
+  uint64_t sameDeviceHandle = 0;
+  KinetixGpuSurface* importedSurface = KinetixGpuCreateSharedSurfaceOnD3D11Device(
+    nativeDevice, 64, 64, &sameDeviceHandle
+  );
+  if (!importedSurface || sameDeviceHandle == 0 ||
+      KinetixGpuGetD3D11Device(importedSurface) != nativeDevice) {
+    if (importedSurface) KinetixGpuReleaseSharedSurface(importedSurface);
+    KinetixGpuReleaseSharedSurface(surface);
+    std::cout << "{\"ok\":false,\"stage\":\"same-device-shared-texture-create\"}\n";
+    return 5;
+  }
+
+  KinetixGpuReleaseSharedSurface(importedSurface);
   KinetixGpuReleaseSharedSurface(surface);
+  std::cout << "{\"ok\":true,\"sharedTexture\":true,\"sameD3D11Device\":true}\n";
   return 0;
 }
 
