@@ -3300,7 +3300,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           const previewAspect = getText3DPreviewAspect(namedAnimator.variant, baseW, baseH);
           const previewWidth = Math.min(baseW, baseH * previewAspect);
           const previewHeight = previewWidth / previewAspect;
-          renderCtx.clearRect(-previewWidth / 2 - 36, -previewHeight / 2 - 36, previewWidth + 72, previewHeight + 72);
+          renderCtx.clearRect(-baseW / 2 - 36, -baseH / 2 - 36, baseW + 72, baseH + 72);
           renderCtx.save();
           renderCtx.drawImage(preview, -previewWidth / 2, -previewHeight / 2, previewWidth, previewHeight);
           renderCtx.restore();
