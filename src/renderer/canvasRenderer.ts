@@ -2981,9 +2981,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
                 timeSeconds: localFxTime,
                 rgba: rgba.buffer,
                 parameters: Object.fromEntries(
-                  Object.entries(nativeFx.params).filter((entry): entry is [string, number] =>
-                    typeof entry[1] === 'number' && Number.isFinite(entry[1])
-                  )
+                  Object.keys(nativeFx.params).map((key) => [key, evaluateEffectParamValue(nativeFx, key, localFxTime)])
+                    .filter((entry): entry is [string, number] => Number.isFinite(entry[1]))
                 ),
               });
             } else {
