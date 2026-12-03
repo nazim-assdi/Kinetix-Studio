@@ -62,6 +62,7 @@ import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { selectKeyframeAlignedSamples, type DemuxedVideoSample } from '../renderer/mp4Demuxer';
+import { buildGpuShapeOutline, sampleGpuPath, tessellateGpuStroke, triangulateGpuPolygon } from '../renderer/gpuVectorGeometry';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1066,4 +1067,32 @@ test('MP4 timeline seek rejects video streams without a random-access sample', (
     { type: 'delta', timestamp: 0, duration: 40_000, data: new Uint8Array([0]), presentationTimeUs: 0, decodeTimeUs: 0, sampleNumber: 1 },
   ];
   assert.throws(() => selectKeyframeAlignedSamples(samples, 0), /no random-access\/keyframe/);
+});
+
+
+test('GPU vector tessellation triangulates concave shapes without dropping their outline', () => {
+  const outline = buildGpuShapeOutline('arrow', 240, 120);
+  const triangles = triangulateGpuPolygon(outline);
+  assert.ok(outline.length >= 6);
+  assert.equal(triangles.length % 3, 0);
+  assert.ok(triangles.length >= (outline.length - 2) * 3);
+});
+
+test('GPU vector stroke tessellation emits triangle quads for open and closed paths', () => {
+  const line = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
+  const openStroke = tessellateGpuStroke(line, 8, false);
+  const closedStroke = tessellateGpuStroke(line, 8, true);
+  assert.equal(openStroke.length, 12);
+  assert.equal(closedStroke.length, 18);
+});
+
+test('GPU bezier path sampling preserves endpoints and generates intermediate curve points', () => {
+  const points = sampleGpuPath([
+    { x: 0, y: 0, handleOutX: 25, handleOutY: 80 },
+    { x: 100, y: 0, handleInX: 75, handleInY: 80 },
+  ], false, 8);
+  assert.equal(points.length, 9);
+  assert.deepEqual(points[0], { x: 0, y: 0 });
+  assert.deepEqual(points[points.length - 1], { x: 100, y: 0 });
+  assert.ok(points.some((point) => point.y > 0));
 });
