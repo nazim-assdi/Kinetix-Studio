@@ -1,0 +1,510 @@
+import * as THREE from 'three';
+
+export type VolumeEmitterMode = 'fire' | 'smoke' | 'explosion';
+
+export interface VolumeEmitterSettings {
+  mode: VolumeEmitterMode;
+  rise: number;
+  spread: number;
+  turbulence: number;
+  size: number;
+  density: number;
+  buoyancy: number;
+  dissipation: number;
+  vorticity: number;
+}
+
+export interface VolumeFluidRig {
+  settings: VolumeEmitterSettings;
+  step(deltaSeconds: number): void;
+  dispose(): void;
+}
+
+/**
+ * A bounded 3D stable-fluids solver for real-time fire and smoke previews.
+ * Velocities are stored in grid-cells per second; scalars use cell-centred
+ * samples. Semi-Lagrangian advection, pressure projection, buoyancy and
+ * vorticity confinement keep the simulation stable at interactive frame rates.
+ */
+export class StableFluidVolumeSimulation {
+  readonly nx: number;
+  readonly ny: number;
+  readonly nz: number;
+  readonly density: Float32Array;
+  readonly temperature: Float32Array;
+  readonly fuel: Float32Array;
+  readonly u: Float32Array;
+  readonly v: Float32Array;
+  readonly w: Float32Array;
+  private readonly pressure: Float32Array;
+  private readonly divergence: Float32Array;
+  private readonly u0: Float32Array;
+  private readonly v0: Float32Array;
+  private readonly w0: Float32Array;
+  private readonly density0: Float32Array;
+  private readonly temperature0: Float32Array;
+  private readonly fuel0: Float32Array;
+  private readonly scratchA: Float32Array;
+  private readonly curlX: Float32Array;
+  private readonly curlY: Float32Array;
+  private readonly curlZ: Float32Array;
+  private readonly curlMagnitude: Float32Array;
+  private elapsed = 0;
+  private explosionImpulseApplied = false;
+
+  constructor(nx = 18, ny = 32, nz = 18) {
+    this.nx = Math.max(10, Math.min(32, Math.round(nx)));
+    this.ny = Math.max(12, Math.min(48, Math.round(ny)));
+    this.nz = Math.max(10, Math.min(32, Math.round(nz)));
+    const count = this.nx * this.ny * this.nz;
+    const allocate = () => new Float32Array(count);
+    this.density = allocate();
+    this.temperature = allocate();
+    this.fuel = allocate();
+    this.u = allocate();
+    this.v = allocate();
+    this.w = allocate();
+    this.pressure = allocate();
+    this.divergence = allocate();
+    this.u0 = allocate();
+    this.v0 = allocate();
+    this.w0 = allocate();
+    this.density0 = allocate();
+    this.temperature0 = allocate();
+    this.fuel0 = allocate();
+    this.scratchA = allocate();
+    this.curlX = allocate();
+    this.curlY = allocate();
+    this.curlZ = allocate();
+    this.curlMagnitude = allocate();
+  }
+
+  private index(x: number, y: number, z: number): number {
+    return x + this.nx * (y + this.ny * z);
+  }
+
+  private sample(field: Float32Array, x: number, y: number, z: number): number {
+    const px = THREE.MathUtils.clamp(x, 1, this.nx - 2);
+    const py = THREE.MathUtils.clamp(y, 1, this.ny - 2);
+    const pz = THREE.MathUtils.clamp(z, 1, this.nz - 2);
+    const x0 = Math.floor(px), y0 = Math.floor(py), z0 = Math.floor(pz);
+    const x1 = Math.min(this.nx - 2, x0 + 1);
+    const y1 = Math.min(this.ny - 2, y0 + 1);
+    const z1 = Math.min(this.nz - 2, z0 + 1);
+    const tx = px - x0, ty = py - y0, tz = pz - z0;
+    const c00 = THREE.MathUtils.lerp(field[this.index(x0, y0, z0)], field[this.index(x1, y0, z0)], tx);
+    const c10 = THREE.MathUtils.lerp(field[this.index(x0, y1, z0)], field[this.index(x1, y1, z0)], tx);
+    const c01 = THREE.MathUtils.lerp(field[this.index(x0, y0, z1)], field[this.index(x1, y0, z1)], tx);
+    const c11 = THREE.MathUtils.lerp(field[this.index(x0, y1, z1)], field[this.index(x1, y1, z1)], tx);
+    return THREE.MathUtils.lerp(THREE.MathUtils.lerp(c00, c10, ty), THREE.MathUtils.lerp(c01, c11, ty), tz);
+  }
+
+  private advect(
+    destination: Float32Array,
+    source: Float32Array,
+    velocityU: Float32Array,
+    velocityV: Float32Array,
+    velocityW: Float32Array,
+    dt: number,
+  ): void {
+    destination.fill(0);
+    for (let z = 1; z < this.nz - 1; z++) {
+      for (let y = 1; y < this.ny - 1; y++) {
+        for (let x = 1; x < this.nx - 1; x++) {
+          const i = this.index(x, y, z);
+          destination[i] = this.sample(source,
+            x - velocityU[i] * dt,
+            y - velocityV[i] * dt,
+            z - velocityW[i] * dt);
+        }
+      }
+    }
+  }
+
+  private applyBoundaries(): void {
+    for (let z = 0; z < this.nz; z++) {
+      for (let y = 0; y < this.ny; y++) {
+        this.u[this.index(0, y, z)] = 0;
+        this.u[this.index(this.nx - 1, y, z)] = 0;
+        this.v[this.index(0, y, z)] = 0;
+        this.v[this.index(this.nx - 1, y, z)] = 0;
+        this.w[this.index(0, y, z)] = 0;
+        this.w[this.index(this.nx - 1, y, z)] = 0;
+      }
+    }
+    for (let z = 0; z < this.nz; z++) {
+      for (let x = 0; x < this.nx; x++) {
+        this.u[this.index(x, 0, z)] = 0;
+        this.u[this.index(x, this.ny - 1, z)] = 0;
+        this.v[this.index(x, 0, z)] = 0;
+        this.v[this.index(x, this.ny - 1, z)] = 0;
+        this.w[this.index(x, 0, z)] = 0;
+        this.w[this.index(x, this.ny - 1, z)] = 0;
+      }
+    }
+    for (let y = 0; y < this.ny; y++) {
+      for (let x = 0; x < this.nx; x++) {
+        this.u[this.index(x, y, 0)] = 0;
+        this.u[this.index(x, y, this.nz - 1)] = 0;
+        this.v[this.index(x, y, 0)] = 0;
+        this.v[this.index(x, y, this.nz - 1)] = 0;
+        this.w[this.index(x, y, 0)] = 0;
+        this.w[this.index(x, y, this.nz - 1)] = 0;
+      }
+    }
+  }
+
+  private injectSources(dt: number, settings: VolumeEmitterSettings): void {
+    const mode = settings.mode;
+    if (mode === 'explosion' && this.explosionImpulseApplied && this.elapsed > 0.28) return;
+    const cx = (this.nx - 1) * 0.5;
+    const cz = (this.nz - 1) * 0.5;
+    const cy = mode === 'explosion' ? this.ny * 0.36 : 1.7;
+    const spread = THREE.MathUtils.clamp(settings.spread, 0.1, 3.5);
+    const radiusX = Math.max(1.35, spread * this.nx * 0.12);
+    const radiusZ = Math.max(1.35, spread * this.nz * 0.12);
+    const radiusY = mode === 'explosion' ? radiusX : Math.max(1.5, spread * 1.25);
+    const pulse = mode === 'explosion' ? Math.max(0, 1 - this.elapsed / 0.28) : 1;
+    const wind = THREE.MathUtils.clamp(settings.turbulence, 0, 2);
+    for (let z = 1; z < this.nz - 1; z++) {
+      for (let y = 1; y < this.ny - 1; y++) {
+        for (let x = 1; x < this.nx - 1; x++) {
+          const dx = (x - cx) / radiusX;
+          const dy = (y - cy) / radiusY;
+          const dz = (z - cz) / radiusZ;
+          const r2 = dx * dx + dy * dy + dz * dz;
+          if (r2 > 5.5) continue;
+          const weight = Math.exp(-r2 * (mode === 'explosion' ? 1.2 : 1.7)) * pulse;
+          const i = this.index(x, y, z);
+          if (mode === 'smoke') {
+            this.density[i] = Math.min(1.6, this.density[i] + weight * dt * 3.4);
+            this.temperature[i] = Math.min(1.2, this.temperature[i] + weight * dt * 0.95);
+          } else if (mode === 'fire') {
+            this.fuel[i] = Math.min(1.6, this.fuel[i] + weight * dt * 4.8);
+            this.temperature[i] = Math.min(4.5, this.temperature[i] + weight * dt * 5.2);
+            this.density[i] = Math.min(1.5, this.density[i] + weight * dt * 0.8);
+          } else {
+            this.fuel[i] = Math.min(1.8, this.fuel[i] + weight * dt * 3.8);
+            this.temperature[i] = Math.min(5.0, this.temperature[i] + weight * dt * 9.0);
+            this.density[i] = Math.min(1.8, this.density[i] + weight * dt * 4.2);
+            const radius = Math.max(0.15, Math.sqrt(r2));
+            const impulse = weight * pulse * dt * 16 / radius;
+            this.u[i] += dx * impulse;
+            this.v[i] += dy * impulse;
+            this.w[i] += dz * impulse;
+          }
+          const phase = this.elapsed * 4.1 + x * 0.73 + y * 0.41 + z * 0.59;
+          this.u[i] += Math.sin(phase + z * 0.13) * wind * weight * dt * 1.7;
+          this.v[i] += (mode === 'smoke' ? 1.8 : 0.9) * weight * dt;
+          this.w[i] += Math.cos(phase * 0.91 + x * 0.17) * wind * weight * dt * 1.7;
+        }
+      }
+    }
+    if (mode === 'explosion' && this.elapsed + dt >= 0.28) this.explosionImpulseApplied = true;
+  }
+
+  private applyCombustion(dt: number, settings: VolumeEmitterSettings): void {
+    for (let i = 0; i < this.density.length; i++) {
+      const fuel = this.fuel[i];
+      if (fuel > 0.0001) {
+        const burn = Math.min(fuel, fuel * (0.28 + this.temperature[i] * 0.32) * dt);
+        this.fuel[i] = fuel - burn;
+        this.temperature[i] = Math.min(5, this.temperature[i] + burn * 4.6);
+        this.density[i] = Math.min(1.8, this.density[i] + burn * 0.48);
+      }
+      if (settings.mode === 'fire' || settings.mode === 'explosion') {
+        const buoyancy = (this.temperature[i] * settings.buoyancy - this.density[i] * 0.2) * 2.1;
+        this.v[i] += buoyancy * dt;
+      } else {
+        this.v[i] += (this.temperature[i] * settings.buoyancy - this.density[i] * 0.12) * dt * 1.4;
+      }
+    }
+  }
+
+  private applyVorticityConfinement(dt: number, strength: number): void {
+    const { nx, ny, nz } = this;
+    this.curlMagnitude.fill(0);
+    for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+      const i = this.index(x, y, z);
+      const wx = 0.5 * ((this.w[this.index(x, y + 1, z)] - this.w[this.index(x, y - 1, z)]) -
+        (this.v[this.index(x, y, z + 1)] - this.v[this.index(x, y, z - 1)]));
+      const wy = 0.5 * ((this.u[this.index(x, y, z + 1)] - this.u[this.index(x, y, z - 1)]) -
+        (this.w[this.index(x + 1, y, z)] - this.w[this.index(x - 1, y, z)]));
+      const wz = 0.5 * ((this.v[this.index(x + 1, y, z)] - this.v[this.index(x - 1, y, z)]) -
+        (this.u[this.index(x, y + 1, z)] - this.u[this.index(x, y - 1, z)]));
+      this.curlX[i] = wx;
+      this.curlY[i] = wy;
+      this.curlZ[i] = wz;
+      this.curlMagnitude[i] = Math.hypot(wx, wy, wz);
+    }
+    const epsilon = THREE.MathUtils.clamp(strength, 0, 2) * 0.65;
+    if (epsilon <= 0) return;
+    for (let z = 2; z < nz - 2; z++) for (let y = 2; y < ny - 2; y++) for (let x = 2; x < nx - 2; x++) {
+      const i = this.index(x, y, z);
+      let gx = this.curlMagnitude[this.index(x + 1, y, z)] - this.curlMagnitude[this.index(x - 1, y, z)];
+      let gy = this.curlMagnitude[this.index(x, y + 1, z)] - this.curlMagnitude[this.index(x, y - 1, z)];
+      let gz = this.curlMagnitude[this.index(x, y, z + 1)] - this.curlMagnitude[this.index(x, y, z - 1)];
+      const magnitude = Math.max(1e-5, Math.hypot(gx, gy, gz));
+      gx /= magnitude; gy /= magnitude; gz /= magnitude;
+      const fx = epsilon * (gy * this.curlZ[i] - gz * this.curlY[i]);
+      const fy = epsilon * (gz * this.curlX[i] - gx * this.curlZ[i]);
+      const fz = epsilon * (gx * this.curlY[i] - gy * this.curlX[i]);
+      this.u[i] += fx * dt;
+      this.v[i] += fy * dt;
+      this.w[i] += fz * dt;
+    }
+  }
+
+  private project(iterations = 14): void {
+    const { nx, ny, nz } = this;
+    this.pressure.fill(0);
+    this.divergence.fill(0);
+    for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+      const i = this.index(x, y, z);
+      this.divergence[i] = -0.5 * (
+        this.u[this.index(x + 1, y, z)] - this.u[this.index(x - 1, y, z)] +
+        this.v[this.index(x, y + 1, z)] - this.v[this.index(x, y - 1, z)] +
+        this.w[this.index(x, y, z + 1)] - this.w[this.index(x, y, z - 1)]
+      );
+    }
+    for (let iteration = 0; iteration < iterations; iteration++) {
+      for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+        const i = this.index(x, y, z);
+        this.scratchA[i] = (
+          this.pressure[this.index(x - 1, y, z)] + this.pressure[this.index(x + 1, y, z)] +
+          this.pressure[this.index(x, y - 1, z)] + this.pressure[this.index(x, y + 1, z)] +
+          this.pressure[this.index(x, y, z - 1)] + this.pressure[this.index(x, y, z + 1)] -
+          this.divergence[i]
+        ) / 6;
+      }
+      this.pressure.set(this.scratchA);
+    }
+    for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+      const i = this.index(x, y, z);
+      this.u[i] -= 0.5 * (this.pressure[this.index(x + 1, y, z)] - this.pressure[this.index(x - 1, y, z)]);
+      this.v[i] -= 0.5 * (this.pressure[this.index(x, y + 1, z)] - this.pressure[this.index(x, y - 1, z)]);
+      this.w[i] -= 0.5 * (this.pressure[this.index(x, y, z + 1)] - this.pressure[this.index(x, y, z - 1)]);
+    }
+    this.applyBoundaries();
+  }
+
+  private substep(dt: number, settings: VolumeEmitterSettings): void {
+    this.injectSources(dt, settings);
+    this.applyCombustion(dt, settings);
+
+    this.u0.set(this.u);
+    this.v0.set(this.v);
+    this.w0.set(this.w);
+    this.advect(this.u, this.u0, this.u0, this.v0, this.w0, dt);
+    this.advect(this.v, this.v0, this.u0, this.v0, this.w0, dt);
+    this.advect(this.w, this.w0, this.u0, this.v0, this.w0, dt);
+
+    this.density0.set(this.density);
+    this.temperature0.set(this.temperature);
+    this.fuel0.set(this.fuel);
+    this.advect(this.density, this.density0, this.u, this.v, this.w, dt);
+    this.advect(this.temperature, this.temperature0, this.u, this.v, this.w, dt);
+    this.advect(this.fuel, this.fuel0, this.u, this.v, this.w, dt);
+
+    this.applyVorticityConfinement(dt, settings.vorticity);
+    this.project(14);
+
+    const densityDecay = Math.exp(-THREE.MathUtils.clamp(settings.dissipation, 0.1, 4) * dt * 0.72);
+    const heatDecay = Math.exp(-dt * 1.55);
+    const fuelDecay = Math.exp(-dt * 0.6);
+    for (let i = 0; i < this.density.length; i++) {
+      this.density[i] = THREE.MathUtils.clamp(this.density[i] * densityDecay, 0, 1.8);
+      this.temperature[i] = THREE.MathUtils.clamp(this.temperature[i] * heatDecay, 0, 5);
+      this.fuel[i] = THREE.MathUtils.clamp(this.fuel[i] * fuelDecay, 0, 1.8);
+      this.u[i] = THREE.MathUtils.clamp(this.u[i], -26, 26);
+      this.v[i] = THREE.MathUtils.clamp(this.v[i], -26, 26);
+      this.w[i] = THREE.MathUtils.clamp(this.w[i], -26, 26);
+    }
+    this.applyBoundaries();
+    this.elapsed += dt;
+  }
+
+  step(deltaSeconds: number, settings: VolumeEmitterSettings): void {
+    const safeDelta = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
+    if (safeDelta <= 0) return;
+    const substeps = Math.max(1, Math.ceil(safeDelta / (1 / 60)));
+    const dt = safeDelta / substeps;
+    for (let i = 0; i < substeps; i++) this.substep(dt, settings);
+  }
+
+  writeTextureData(target: Float32Array): void {
+    if (target.length < this.density.length * 4) throw new RangeError('Volume texture buffer is too small.');
+    for (let i = 0; i < this.density.length; i++) {
+      const offset = i * 4;
+      target[offset] = Math.min(1.4, this.density[i]);
+      target[offset + 1] = this.temperature[i] / 5;
+      target[offset + 2] = this.fuel[i] / 1.8;
+      target[offset + 3] = 1;
+    }
+  }
+
+  getTotalDensity(): number {
+    let total = 0;
+    for (const value of this.density) total += value;
+    return total;
+  }
+
+  getMaxTemperature(): number {
+    let maximum = 0;
+    for (const value of this.temperature) maximum = Math.max(maximum, value);
+    return maximum;
+  }
+
+  isFinite(): boolean {
+    return [this.density, this.temperature, this.fuel, this.u, this.v, this.w]
+      .every((field) => Array.from(field).every(Number.isFinite));
+  }
+}
+
+const VOLUME_VERTEX_SHADER = [
+  'in vec3 position;',
+  'uniform mat4 modelViewMatrix;',
+  'uniform mat4 projectionMatrix;',
+  'out vec3 vLocalPosition;',
+  'void main() {',
+  '  vLocalPosition = position;',
+  '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+  '}',
+].join('\n');
+
+const VOLUME_FRAGMENT_SHADER = [
+  'precision highp float;',
+  'precision highp sampler3D;',
+  'uniform sampler3D uFluid;',
+  'uniform vec3 uCameraLocal;',
+  'uniform vec3 uHalfSize;',
+  'uniform float uMode;',
+  'uniform float uDensity;',
+  'out vec4 outColor;',
+  'in vec3 vLocalPosition;',
+  'vec3 firePalette(float heat) {',
+  '  float t = clamp(heat, 0.0, 1.0);',
+  '  vec3 color = mix(vec3(0.055, 0.003, 0.001), vec3(0.72, 0.035, 0.002), smoothstep(0.015, 0.32, t));',
+  '  color = mix(color, vec3(1.0, 0.25, 0.012), smoothstep(0.28, 0.62, t));',
+  '  color = mix(color, vec3(1.0, 0.72, 0.12), smoothstep(0.62, 0.9, t));',
+  '  return mix(color, vec3(1.0, 0.97, 0.78), smoothstep(0.92, 1.0, t));',
+  '}',
+  'void main() {',
+  '  vec3 rayDirection = normalize(vLocalPosition - uCameraLocal);',
+  '  vec3 safeDirection = sign(rayDirection) * max(abs(rayDirection), vec3(0.0001));',
+  '  vec3 edge = sign(rayDirection) * uHalfSize;',
+  '  vec3 edgeDistance = (edge - vLocalPosition) / safeDirection;',
+  '  float travel = max(0.0, min(edgeDistance.x, min(edgeDistance.y, edgeDistance.z)));',
+  '  if (travel <= 0.0001) discard;',
+  '  const int STEPS = 64;',
+  '  float stepLength = travel / float(STEPS);',
+  '  vec4 accumulated = vec4(0.0);',
+  '  for (int stepIndex = 0; stepIndex < STEPS; stepIndex++) {',
+  '    float distanceAlongRay = (float(stepIndex) + 0.5) * stepLength;',
+  '    vec3 localPoint = vLocalPosition + rayDirection * distanceAlongRay;',
+  '    vec3 uv = localPoint / (uHalfSize * 2.0) + 0.5;',
+  '    vec4 sampleValue = texture(uFluid, clamp(uv, 0.001, 0.999));',
+  '    float density = max(0.0, sampleValue.r) * uDensity;',
+  '    float heat = clamp(sampleValue.g, 0.0, 1.0);',
+  '    float fuel = clamp(sampleValue.b, 0.0, 1.0);',
+  '    vec3 sampleColor;',
+  '    float opacity;',
+  '    float emission;',
+  '    if (uMode < 0.5) {',
+  '      float flameDensity = max(density * 0.72, heat * 0.18 + fuel * 0.1);',
+  '      opacity = 1.0 - exp(-flameDensity * stepLength * 13.0);',
+  '      sampleColor = firePalette(clamp(heat * 0.9 + fuel * 0.18, 0.0, 1.0));',
+  '      emission = 0.55 + heat * 2.6;',
+  '    } else if (uMode < 1.5) {',
+  '      opacity = 1.0 - exp(-density * stepLength * 8.5);',
+  '      float soot = clamp(heat * 0.16 + 0.35, 0.0, 0.8);',
+  '      sampleColor = mix(vec3(0.12, 0.14, 0.17), vec3(0.62, 0.65, 0.69), soot);',
+  '      emission = 0.9;',
+  '    } else {',
+  '      float hotDensity = max(density * 0.55, heat * 0.16 + fuel * 0.14);',
+  '      opacity = 1.0 - exp(-hotDensity * stepLength * 11.0);',
+  '      sampleColor = mix(vec3(0.18, 0.19, 0.22), firePalette(heat * 0.9 + fuel * 0.1), clamp(heat * 1.25, 0.0, 1.0));',
+  '      emission = 0.7 + heat * 2.0;',
+  '    }',
+  '    opacity = clamp(opacity, 0.0, 0.24);',
+  '    float contribution = (1.0 - accumulated.a) * opacity;',
+  '    accumulated.rgb += sampleColor * emission * contribution;',
+  '    accumulated.a += contribution;',
+  '    if (accumulated.a > 0.965) break;',
+  '  }',
+  '  if (accumulated.a < 0.004) discard;',
+  '  outColor = vec4(accumulated.rgb, accumulated.a);',
+  '}',
+].join('\n');
+
+/** Creates a real 3D fluid volume mesh backed by a CPU stable-fluids solver. */
+export function createVolumetricFluidRig(
+  settings: VolumeEmitterSettings,
+  resolution: { x?: number; y?: number; z?: number } = {},
+): { root: THREE.Group; rig: VolumeFluidRig } {
+  const solver = new StableFluidVolumeSimulation(resolution.x ?? 18, resolution.y ?? 32, resolution.z ?? 18);
+  const pixelData = new Float32Array(solver.density.length * 4);
+  solver.writeTextureData(pixelData);
+  const texture = new THREE.Data3DTexture(pixelData, solver.nx, solver.ny, solver.nz);
+  texture.format = THREE.RGBAFormat;
+  texture.type = THREE.FloatType;
+  texture.minFilter = THREE.LinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.wrapR = THREE.ClampToEdgeWrapping;
+  texture.generateMipmaps = false;
+  texture.unpackAlignment = 1;
+  texture.needsUpdate = true;
+
+  const halfSize = new THREE.Vector3(0.65, 1.2, 0.65);
+  const material = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: {
+      uFluid: { value: texture },
+      uCameraLocal: { value: new THREE.Vector3(0, 0, 4) },
+      uHalfSize: { value: halfSize },
+      uMode: { value: settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2 },
+      uDensity: { value: settings.density },
+    },
+    vertexShader: VOLUME_VERTEX_SHADER,
+    fragmentShader: VOLUME_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.FrontSide,
+    blending: THREE.NormalBlending,
+    toneMapped: false,
+  });
+  const geometry = new THREE.BoxGeometry(halfSize.x * 2, halfSize.y * 2, halfSize.z * 2);
+  const volume = new THREE.Mesh(geometry, material);
+  volume.name = '3D Stable Fluid Volume';
+  volume.position.y = halfSize.y;
+  volume.frustumCulled = false;
+  volume.renderOrder = 2;
+  volume.onBeforeRender = (_renderer, _scene, camera) => {
+    const cameraLocal = (camera as THREE.Camera).position.clone();
+    volume.worldToLocal(cameraLocal);
+    material.uniforms.uCameraLocal.value.copy(cameraLocal);
+    material.uniforms.uMode.value = settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2;
+    material.uniforms.uDensity.value = THREE.MathUtils.clamp(settings.density, 0.05, 1.8);
+  };
+
+  const root = new THREE.Group();
+  root.name = settings.mode === 'fire' ? '3D Fire Volume' : settings.mode === 'smoke' ? '3D Smoke Volume' : '3D Explosion Burst';
+  root.add(volume);
+  const rig: VolumeFluidRig = {
+    settings,
+    step(deltaSeconds) {
+      solver.step(deltaSeconds, settings);
+      solver.writeTextureData(pixelData);
+      texture.needsUpdate = true;
+    },
+    dispose() {
+      geometry.dispose();
+      material.dispose();
+      texture.dispose();
+    },
+  };
+  return { root, rig };
+}
