@@ -13,7 +13,7 @@ interface GpuCompositorDevice {
     submit(commands: unknown[]): void;
   };
   createTexture(options: Record<string, unknown>): GpuTextureLike;
-  importExternalTexture(options: { source: VideoFrame }): unknown;
+  importExternalTexture?(options: { source: VideoFrame }): unknown;
   createSampler(options: Record<string, unknown>): unknown;
   createShaderModule(options: { code: string }): unknown;
   createRenderPipeline(options: Record<string, unknown>): { getBindGroupLayout(index: number): unknown };
@@ -303,7 +303,7 @@ fn hash21(p: vec2<f32>) -> f32 {
 // copying their pixels into an intermediate texture_2d resource.
 const EXTERNAL_VIDEO_COMPOSITOR_SHADER = COMPOSITOR_SHADER
   .replace('var sourceTexture: texture_2d<f32>;', 'var sourceTexture: texture_external;')
-  .replaceAll('textureSample(sourceTexture, linearSampler, ', 'textureSampleBaseClampToEdge(sourceTexture, ')
+  .replaceAll('textureSample(sourceTexture, linearSampler, ', 'textureSampleBaseClampToEdge(sourceTexture, linearSampler, ')
   .replaceAll('textureDimensions(sourceTexture)', 'params.sourceInfo.xy');
 
 function getSourceSize(source: CanvasImageSource): { width: number; height: number } {
@@ -365,7 +365,9 @@ export class WebGpuCompositor {
       const device = shared.device as GpuCompositorDevice;
       const format = shared.format;
       const module = device.createShaderModule({ code: COMPOSITOR_SHADER });
-      const externalVideoModule = device.createShaderModule({ code: EXTERNAL_VIDEO_COMPOSITOR_SHADER });
+      const externalVideoModule = typeof device.importExternalTexture === 'function'
+        ? device.createShaderModule({ code: EXTERNAL_VIDEO_COMPOSITOR_SHADER })
+        : null;
       type BlendFactor = 'src-alpha' | 'one-minus-src-alpha' | 'dst' | 'one' | 'one-minus-src';
       type BlendComponent = { srcFactor: BlendFactor; dstFactor: BlendFactor; operation: 'add' };
       const blendStates: Record<string, { color: BlendComponent; alpha: BlendComponent }> = {
@@ -404,23 +406,25 @@ export class WebGpuCompositor {
           primitive: { topology: 'triangle-list', cullMode: 'none' },
           depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
         }));
-        this.externalVideoPipelines.set(name, device.createRenderPipeline({
-          layout: 'auto',
-          vertex: {
-            module: externalVideoModule,
-            entryPoint: 'vertexMain',
-            buffers: [{
-              arrayStride: 20,
-              attributes: [
-                { shaderLocation: 0, offset: 0, format: 'float32x3' },
-                { shaderLocation: 1, offset: 12, format: 'float32x2' },
-              ],
-            }],
-          },
-          fragment: { module: externalVideoModule, entryPoint: 'fragmentMain', targets: [{ format, blend }] },
-          primitive: { topology: 'triangle-list', cullMode: 'none' },
-          depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
-        }));
+        if (externalVideoModule) {
+          this.externalVideoPipelines.set(name, device.createRenderPipeline({
+            layout: 'auto',
+            vertex: {
+              module: externalVideoModule,
+              entryPoint: 'vertexMain',
+              buffers: [{
+                arrayStride: 20,
+                attributes: [
+                  { shaderLocation: 0, offset: 0, format: 'float32x3' },
+                  { shaderLocation: 1, offset: 12, format: 'float32x2' },
+                ],
+              }],
+            },
+            fragment: { module: externalVideoModule, entryPoint: 'fragmentMain', targets: [{ format, blend }] },
+            primitive: { topology: 'triangle-list', cullMode: 'none' },
+            depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal' },
+          }));
+        }
       }
       this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
       this.whiteMatte = device.createTexture({
@@ -572,12 +576,14 @@ export class WebGpuCompositor {
     encoder: ReturnType<GpuCompositorDevice['createCommandEncoder']>,
   ): void {
     const device = this.device!;
-    const externalVideo = layer.sourceType === 'external-video-frame';
+    const externalVideo = layer.sourceType === 'external-video-frame' &&
+      typeof device.importExternalTexture === 'function' &&
+      this.externalVideoPipelines.has(normalizeBlendMode(layer.blendMode));
     const pipelineSet = externalVideo ? this.externalVideoPipelines : this.pipelines;
     const pipeline = pipelineSet.get(normalizeBlendMode(layer.blendMode))!;
     const resources = this.ensureLayerResources(layer.id, layer.source, layer.matte, externalVideo);
     const sourceResource = externalVideo
-      ? device.importExternalTexture({ source: layer.source as VideoFrame })
+      ? device.importExternalTexture!({ source: layer.source as VideoFrame })
       : resources.source.createView();
     if (!externalVideo) {
       device.queue.copyExternalImageToTexture(
