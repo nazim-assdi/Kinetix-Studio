@@ -248,8 +248,24 @@ KINETIX_GPU_API int KinetixGpuUploadRgbaToSurface(
   surface->device->GetImmediateContext(&context);
   if (!context) return 0;
   context->UpdateSubresource(surface->texture.Get(), 0, nullptr, bgra.data(), width * 4, 0);
+
+  // Complete the shared-resource write before Electron imports the NT handle.
+  D3D11_QUERY_DESC queryDescription{};
+  queryDescription.Query = D3D11_QUERY_EVENT;
+  ComPtr<ID3D11Query> completion;
+  if (FAILED(surface->device->CreateQuery(&queryDescription, &completion)) || !completion) {
+    context->Flush();
+    return 0;
+  }
+  context->End(completion.Get());
   context->Flush();
-  return 1;
+  for (int attempt = 0; attempt < 20000; ++attempt) {
+    const HRESULT status = context->GetData(completion.Get(), nullptr, 0, 0);
+    if (status == S_OK) return 1;
+    if (status != S_FALSE) return 0;
+    Sleep(0);
+  }
+  return 0;
 }
 
 KINETIX_GPU_API void KinetixGpuReleaseSharedSurface(KinetixGpuSurface* surface) {
