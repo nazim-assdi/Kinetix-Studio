@@ -273,7 +273,7 @@ export class StableFluidVolumeSimulation {
         this.scratchA[i] = (
           this.pressure[this.index(x - 1, y, z)] + this.pressure[this.index(x + 1, y, z)] +
           this.pressure[this.index(x, y - 1, z)] + this.pressure[this.index(x, y + 1, z)] +
-          this.pressure[this.index(x, y, z - 1)] + this.pressure[this.index(x, y, z + 1)] -
+          this.pressure[this.index(x, y, z - 1)] + this.pressure[this.index(x, y, z + 1)] +
           this.divergence[i]
         ) / 6;
       }
@@ -332,14 +332,14 @@ export class StableFluidVolumeSimulation {
     for (let i = 0; i < substeps; i++) this.substep(dt, settings);
   }
 
-  writeTextureData(target: Float32Array): void {
+  writeTextureData(target: Uint8Array): void {
     if (target.length < this.density.length * 4) throw new RangeError('Volume texture buffer is too small.');
     for (let i = 0; i < this.density.length; i++) {
       const offset = i * 4;
-      target[offset] = Math.min(1.4, this.density[i]);
-      target[offset + 1] = this.temperature[i] / 5;
-      target[offset + 2] = this.fuel[i] / 1.8;
-      target[offset + 3] = 1;
+      target[offset] = Math.round(THREE.MathUtils.clamp(this.density[i] / 1.4, 0, 1) * 255);
+      target[offset + 1] = Math.round(THREE.MathUtils.clamp(this.temperature[i] / 5, 0, 1) * 255);
+      target[offset + 2] = Math.round(THREE.MathUtils.clamp(this.fuel[i] / 1.8, 0, 1) * 255);
+      target[offset + 3] = 255;
     }
   }
 
@@ -391,9 +391,13 @@ const VOLUME_FRAGMENT_SHADER = [
   '}',
   'void main() {',
   '  vec3 rayDirection = normalize(vLocalPosition - uCameraLocal);',
-  '  vec3 safeDirection = sign(rayDirection) * max(abs(rayDirection), vec3(0.0001));',
-  '  vec3 edge = sign(rayDirection) * uHalfSize;',
-  '  vec3 edgeDistance = (edge - vLocalPosition) / safeDirection;',
+  '  vec3 edgeDistance = vec3(',
+  '    abs(rayDirection.x) < 0.0001 ? 1.0e6 : (sign(rayDirection.x) * uHalfSize.x - vLocalPosition.x) / rayDirection.x,',
+  '    abs(rayDirection.y) < 0.0001 ? 1.0e6 : (sign(rayDirection.y) * uHalfSize.y - vLocalPosition.y) / rayDirection.y,',
+  '    abs(rayDirection.z) < 0.0001 ? 1.0e6 : (sign(rayDirection.z) * uHalfSize.z - vLocalPosition.z) / rayDirection.z);',
+
+
+
   '  float travel = max(0.0, min(edgeDistance.x, min(edgeDistance.y, edgeDistance.z)));',
   '  if (travel <= 0.0001) discard;',
   '  const int STEPS = 64;',
@@ -404,7 +408,7 @@ const VOLUME_FRAGMENT_SHADER = [
   '    vec3 localPoint = vLocalPosition + rayDirection * distanceAlongRay;',
   '    vec3 uv = localPoint / (uHalfSize * 2.0) + 0.5;',
   '    vec4 sampleValue = texture(uFluid, clamp(uv, 0.001, 0.999));',
-  '    float density = max(0.0, sampleValue.r) * uDensity;',
+  '    float density = max(0.0, sampleValue.r * 1.4) * uDensity;'
   '    float heat = clamp(sampleValue.g, 0.0, 1.0);',
   '    float fuel = clamp(sampleValue.b, 0.0, 1.0);',
   '    vec3 sampleColor;',
@@ -443,11 +447,11 @@ export function createVolumetricFluidRig(
   resolution: { x?: number; y?: number; z?: number } = {},
 ): { root: THREE.Group; rig: VolumeFluidRig } {
   const solver = new StableFluidVolumeSimulation(resolution.x ?? 18, resolution.y ?? 32, resolution.z ?? 18);
-  const pixelData = new Float32Array(solver.density.length * 4);
+  const pixelData = new Uint8Array(solver.density.length * 4);
   solver.writeTextureData(pixelData);
   const texture = new THREE.Data3DTexture(pixelData, solver.nx, solver.ny, solver.nz);
   texture.format = THREE.RGBAFormat;
-  texture.type = THREE.FloatType;
+  texture.type = THREE.UnsignedByteType;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
   texture.wrapS = THREE.ClampToEdgeWrapping;
