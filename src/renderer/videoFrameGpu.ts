@@ -1,4 +1,5 @@
 type ExternalTextureLike = unknown;
+type GpuUniformBuffer = { getMappedRange(): ArrayBuffer; unmap(): void; destroy(): void };
 interface VideoFrameSource {
   timestamp?: number;
   close(): void;
@@ -80,7 +81,7 @@ export class VideoFrameGpuPresenter {
   private device: GpuDeviceWithExternalVideo | null = null;
   private context: GpuCanvasContextLike | null = null;
   private pipeline: { getBindGroupLayout(index: number): unknown } | null = null;
-  private uniformBuffer: { getMappedRange(): ArrayBuffer; unmap(): void; destroy(): void } | null = null;
+  private uniformBuffer: GpuUniformBuffer | null = null;
   private samplerBindGroupLayout: unknown;
   private disposed = false;
 
@@ -91,7 +92,7 @@ export class VideoFrameGpuPresenter {
     if (!context) return false;
     const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
     if (!adapter) return false;
-    const device = await adapter.requestDevice();
+    const device = (await adapter.requestDevice()) as unknown as GpuDeviceWithExternalVideo & {\n      createBuffer(options: { size: number; usage: number; mappedAtCreation: boolean }): GpuUniformBuffer;\n    };
     const module = device.createShaderModule({ code: VIDEO_SHADER });
     this.pipeline = device.createRenderPipeline({
       layout: 'auto',
