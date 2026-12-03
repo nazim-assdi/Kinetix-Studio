@@ -2175,7 +2175,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     const next = { ...selectedVolumeSettings, [field]: value } as VolumeEmitterSettings;
     selectedVolumeEmitter.userData.kinetixVolumeSettings = next;
     const rig = selectedVolumeEmitter.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
-    if (rig) Object.assign(rig.settings, next);
+    if (rig) {
+      Object.assign(rig.settings, next);
+      if (field === 'mode') rig.step(0);
+    }
     if (field === 'mode') {
       const label = value === 'fire' ? '3D Fire Volume' : value === 'smoke' ? '3D Smoke Volume' : '3D Explosion Burst';
       selectedVolumeEmitter.name = label;
