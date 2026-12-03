@@ -2385,6 +2385,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Scene Settings</div>
               <label className="flex items-center justify-between text-[11px] text-[#B5C4D7]">Viewport Background<input type="color" value={background} onChange={(event) => setBackground(event.target.value)} className="h-7 w-12 cursor-pointer rounded border border-[#34465B] bg-transparent" /></label>
               <label className="mt-2 flex items-center gap-2 text-[10px] text-[#A3B4C9]"><input type="checkbox" checked={shadows} onChange={(event) => setShadows(event.target.checked)} />Real-time shadows</label>
+              </div>
             </div>
           </div>
         </aside>
