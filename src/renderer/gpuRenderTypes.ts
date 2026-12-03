@@ -31,6 +31,14 @@ export interface GpuLayerGrade {
   halationIntensity?: number;
   halationSpread?: number;
   timeSeconds?: number;
+  glowIntensity?: number;
+  glowRadius?: number;
+  shadowOpacity?: number;
+  shadowOffsetX?: number;
+  shadowOffsetY?: number;
+  lensFlareIntensity?: number;
+  lensFlareX?: number;
+  lensFlareY?: number;
   /** Imported .cube data, sampled by a native 3D LUT texture in WGSL. */
   lutData?: CubeLut;
   rgbCurves?: LumetriRgbCurves;
