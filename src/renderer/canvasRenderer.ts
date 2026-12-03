@@ -2363,9 +2363,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         ) && !clip.colorGrade?.enabled && !clip.colorGrade?.lutData &&
           !(evaluatedMask?.enabled) && shading.tintAlpha <= 0.01;
         if (gpuClipPass && isDecodedVideoFrame && hasOnlyGpuCompatibleFx) {
-          // VideoFrame is a CanvasImageSource accepted by WebGPU external image
-          // uploads. Keep it native through the layer collection instead of
-          // drawing it into a CPU canvas and uploading that canvas afterwards.
+          // Keep the decoded VideoFrame native through the frame graph.
+          // WebGpuCompositor imports it as texture_external when the runtime
+          // supports importExternalTexture, otherwise it uses the normal upload path.
           gpuDirectVideoFrame = video as DecodedVideoFrameSource;
           gpuDirectVideoVertices = buildGpuFittedMediaVertices(
             renderCtx,
