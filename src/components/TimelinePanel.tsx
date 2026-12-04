@@ -239,6 +239,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      if ((event.key === 'Delete' || event.key === 'Backspace') && (selectedKfGroup.length > 0 || selectedKf)) {
+        event.preventDefault();
+        const targets = selectedKfGroup.length > 0 ? selectedKfGroup : [selectedKf!];
+        targets.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
+        setSelectedKf(null);
+        setSelectedKfGroup([]);
+        return;
+      }
       const modifier = event.ctrlKey || event.metaKey;
       if (!modifier) return;
       if (event.key.toLowerCase() === 'c') {
@@ -457,7 +465,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       item.clipId === clip.id && item.prop === prop && item.kfId === keyframe.id
     );
     const dragSelection = isInCurrentGroup && selectedKfGroup.length > 1
-      ? selectedKfGroup.filter((item) => item.clipId === clip.id)
+      ? selectedKfGroup
       : [descriptor];
     setSelectedKf(descriptor);
     if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !isInCurrentGroup) {
@@ -543,6 +551,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   };
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) ?? null;
+  const selectAllKeyframes = () => {
+    const unlockedTrackIds = new Set(tracks.filter((track) => !track.locked).map((track) => track.id));
+    const all = clips.flatMap((clip) => {
+      if (!unlockedTrackIds.has(clip.trackId)) return [];
+      return KEYFRAME_PROPERTY_ORDER.flatMap((prop) => (clip.keyframes[prop] ?? []).map((keyframe) => ({
+        clipId: clip.id, prop, kfId: keyframe.id, easing: keyframe.easing,
+      })));
+    });
+    setSelectedKfGroup(all);
+    setSelectedKf(all[0] ?? null);
+    if (all[0]) {
+      onSelectClip(all[0].clipId);
+      setExpandedKeyframeClipId(all[0].clipId);
+    }
+  };
 
   const selectedTransitionPair = selectedClip
     ? resolveTransitionPairForClip(clips, selectedClip, composition.fps)
@@ -731,6 +754,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
         {/* Draggable Keyframe FX + independent timeline zoom */}
         <div className="flex items-center gap-2">
+          <button type="button" onClick={selectAllKeyframes} disabled={!clips.some((clip) => Object.values(clip.keyframes ?? {}).some((frames) => Boolean(frames?.length)))} title="Select every transform and layer keyframe across unlocked tracks" className="rounded border border-[#39465A] bg-[#182231] px-2 py-1 text-[9px] font-semibold text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">All KF</button>
+          {selectedKfGroup.length > 0 && <span className="text-[9px] font-mono-tabular text-[#BDADE8]">{selectedKfGroup.length} selected</span>}
           {selectedKf && (
             <div className="flex items-center gap-1 rounded-lg border border-[#4A3C69] bg-gradient-to-r from-[#211B31] to-[#171923] px-2 py-1 shadow-[0_0_16px_rgba(139,92,246,0.08)]">
               <span className="text-[9px] font-bold tracking-[0.12em] text-[#C4B5FD] whitespace-nowrap">KEYFRAME</span>
@@ -763,8 +788,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 </button>
               ))}
               <button type="button" onClick={() => {
-                const targets = selectedKfGroup.filter((item) => item.clipId === selectedKf.clipId);
-                const keysToDelete = targets.length > 1 ? targets : [selectedKf];
+                const keysToDelete = selectedKfGroup.length > 0 ? selectedKfGroup : [selectedKf];
                 keysToDelete.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
                 setSelectedKf(null);
                 setSelectedKfGroup([]);
@@ -1360,10 +1384,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                               setSelectedKf(descriptor);
                               setSelectedKfGroup((previous) => {
                                 const exists = previous.some((item) => item.clipId === expandedClip.id && item.prop === property && item.kfId === kf.id);
-                                if (!event.ctrlKey && !event.metaKey && !event.shiftKey) return exists && previous.length > 1
-                                  ? previous.filter((item) => item.clipId === expandedClip.id) : [descriptor];
-                                return exists ? previous.filter((item) => !(item.clipId === expandedClip.id && item.prop === property && item.kfId === kf.id))
-                                  : [...previous.filter((item) => item.clipId === expandedClip.id), descriptor];
+                                if (!event.ctrlKey && !event.metaKey && !event.shiftKey) return exists && previous.length > 1 ? previous : [descriptor];
+                                return exists
+                                  ? previous.filter((item) => !(item.clipId === expandedClip.id && item.prop === property && item.kfId === kf.id))
+                                  : [...previous, descriptor];
                               });
                             }}
                             onContextMenu={(event) => {
@@ -1421,10 +1445,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           <div className="truncate px-2 py-1 text-[9px] font-bold uppercase tracking-[0.12em] text-[#BDADE8]">{keyframeContextMenu.prop} keyframe</div>
           <button type="button" role="menuitem" onClick={() => {
             const clip = clips.find((item) => item.id === keyframeContextMenu.clipId);
-            const matchingGroup = selectedKfGroup.filter((item) => item.clipId === keyframeContextMenu.clipId);
-            const sourceSelection = matchingGroup.length ? matchingGroup : [selectedKf ?? keyframeContextMenu];
+            const sourceSelection = selectedKfGroup.length ? selectedKfGroup : [selectedKf ?? keyframeContextMenu];
             const keyframes = sourceSelection.flatMap((item) => {
-              const keyframe = clip?.keyframes[item.prop]?.find((entry) => entry.id === item.kfId);
+              const sourceClip = clips.find((candidate) => candidate.id === item.clipId);
+              const keyframe = sourceClip?.keyframes[item.prop]?.find((entry) => entry.id === item.kfId);
               return keyframe ? [{ prop: item.prop, time: keyframe.time, value: keyframe.value, easing: keyframe.easing }] : [];
             });
             if (keyframes.length) setKeyframeClipboard(keyframes);
@@ -1437,10 +1461,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           }} className="flex w-full items-center rounded px-2 py-1.5 text-left text-[11px] text-[#E4E2EC] hover:bg-[#302A40] disabled:opacity-40">Paste at playhead ({keyframeClipboard?.length ?? 0}) <span className="ml-auto text-[9px] text-[#8C859F]">Ctrl+V</span></button>
           <div className="my-1 border-t border-[#343044]" />
           <button type="button" role="menuitem" onClick={() => {
-            onDeleteKeyframe(keyframeContextMenu.clipId, keyframeContextMenu.prop, keyframeContextMenu.kfId);
+            const targets = selectedKfGroup.length ? selectedKfGroup : [keyframeContextMenu];
+            targets.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
             setSelectedKf(null);
+            setSelectedKfGroup([]);
             setKeyframeContextMenu(null);
-          }} className="flex w-full items-center rounded px-2 py-1.5 text-left text-[11px] text-[#FCA5A5] hover:bg-[#3B2026]">Delete keyframe</button>
+          }} className="flex w-full items-center rounded px-2 py-1.5 text-left text-[11px] text-[#FCA5A5] hover:bg-[#3B2026]">Delete {selectedKfGroup.length > 1 ? `${selectedKfGroup.length} selected keyframes` : 'keyframe'}</button>
           <button type="button" role="menuitem" onClick={() => setKeyframeContextMenu(null)} className="w-full rounded px-2 py-1 text-left text-[10px] text-[#8C859F] hover:bg-[#302A40]">Cancel</button>
         </div>
       )}
