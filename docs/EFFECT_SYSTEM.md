@@ -14,10 +14,10 @@ The catalogue browser searches names, ids, categories and descriptions. Native a
 The Effect Controls inspector separates **2D Effects** from **3D Effects & Tools**:
 
 - **2D Effects** contains the current clip-effect catalogue. These processors render through the canvas-based clip pipeline, so every item added to a clip is labelled 2D. The `3D Channel` category means depth/channel-aware image processing; it does not mean a native 3D scene shader.
-- **3D Effects & Tools** is a capability browser for Kinetix 3D Studio. It distinguishes available, limited and not-yet-implemented scene features. Available/limited tools include PBR materials, real-time lights and shadows, camera lens controls, procedural geometry and Cloner, BVH sculpt brushes, and basic Rapier rigid-body simulation.
-- Soft-body/cloth, fluids, volumetric fire/smoke, hair/fur, 3D particle simulation, global illumination, ray/path tracing, dedicated 3D ambient occlusion, volumetric lighting, depth-buffer 3D DoF, and 3D motion blur are not currently implemented. They are shown as unavailable rather than exposed as non-working clip effects.
+- **3D Effects & Tools** is a capability browser for Kinetix 3D Studio. The current scene toolset includes PBR materials, lights/shadows, HDRI, gobo projection, camera/lens controls, procedural geometry and Cloner, BVH sculpt/masks, rigid bodies, cloth/soft bodies, SPH liquids, fire/smoke/explosion volumes, hair/fur guides, 3D particles, WebGPU path tracing, SSAO, light shafts, surface relief, mesh morphs, toon/low-poly shading and surface voxel mode.
+- The browser marks the implementation scope as **Available** or **Limited**. Limited means a real, usable feature exists but it is not a production-equivalent substitute for a dedicated solver or render system. Examples include position-based cloth/soft-body simulation, bounded SPH fluids, particle-based pyro, screen-space AO/light shafts, 2.5D depth of field and temporal-sample motion blur.
 
-The 3D tab is a status/reference view, not a native 3D effect-stack editor. Use **View → Open Kinetix 3D Studio** for the scene tools that are marked Available or Limited.
+The 3D tab is a status/reference view, not a native 3D effect-stack editor. Use **View → Open Kinetix 3D Studio** for scene tools. 3D viewport-only effects are separate from the 2D clip-effect stack and are not automatically baked into 2D clip exports.
 
 
 ## 3D viewport post-effects and mesh looks
