@@ -473,6 +473,34 @@ function drawPerspectiveLayerPlane(
   }
 }
 
+function createLayerGradient(
+  ctx: CanvasRenderingContext2D,
+  gradient: NonNullable<NonNullable<TimelineClip['shapeProps']>['fillGradient']>,
+  width: number,
+  height: number
+): CanvasGradient {
+  const stops = [...gradient.stops].sort((a, b) => a.offset - b.offset).slice(0, 8);
+  const first = stops[0] ?? { offset: 0, color: '#38BDF8' };
+  const last = stops[stops.length - 1] ?? { offset: 1, color: '#A78BFA' };
+  const result = gradient.type === 'radial'
+    ? ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(1, Math.hypot(width, height) * 0.52))
+    : (() => {
+        const angle = (Number.isFinite(gradient.angle) ? gradient.angle : 0) * Math.PI / 180;
+        const halfLength = Math.max(1, (Math.abs(width * Math.cos(angle)) + Math.abs(height * Math.sin(angle))) / 2);
+        return ctx.createLinearGradient(-Math.cos(angle) * halfLength, -Math.sin(angle) * halfLength, Math.cos(angle) * halfLength, Math.sin(angle) * halfLength);
+      })();
+  const normalized = stops.length >= 2 ? stops : [first, { ...first, offset: 0 }, { ...last, offset: 1 }];
+  for (const stop of normalized) {
+    const colorMatch = /^#([0-9a-f]{6})$/i.exec(stop.color);
+    const alpha = Math.max(0, Math.min(1, stop.opacity ?? 1));
+    const color = colorMatch && alpha < 0.999
+      ? `rgba(${parseInt(colorMatch[1].slice(0, 2), 16)}, ${parseInt(colorMatch[1].slice(2, 4), 16)}, ${parseInt(colorMatch[1].slice(4, 6), 16)}, ${alpha})`
+      : stop.color;
+    result.addColorStop(Math.max(0, Math.min(1, stop.offset)), color);
+  }
+  return result;
+}
+
 function shadeHexColor(color: string, factor: number): string {
   const match = /^#?([0-9a-f]{6})$/i.exec(color);
   if (!match) return color;
@@ -2525,7 +2553,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       : { brightnessFactor: 1, tintColor: '#ffffff', tintAlpha: 0 };
 
     const rotRad = projection?.rotationRad ?? (world.rotation * Math.PI) / 180;
-    const evaluatedEffects = evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
+    const clipLocalTime = getClipTimelineTime(clip, playheadTime);
+  const evaluatedEffects = evaluateEffectStackAtTime(clip.effects, clipLocalTime).filter((effect) =>
+    clipLocalTime >= Math.max(0, effect.startTime ?? 0) &&
+    clipLocalTime <= Math.min(clip.duration, effect.endTime ?? clip.duration)
+  );
 
     if (clip.kind === 'null') {
       if (drawGizmo && (clip.id === selectedClipId || showWireframes)) {
@@ -3066,7 +3098,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         renderCtx.restore();
       }
 
-      let fillStyle: string | CanvasGradient = tp.color;
+      let fillStyle: string | CanvasGradient = tp.fillGradient
+        ? createLayerGradient(renderCtx, tp.fillGradient, baseW, baseH)
+        : tp.color;
       if (animGradientPreset) {
         const gradient = renderCtx.createLinearGradient(-baseW / 2, -baseH / 2, baseW / 2, baseH / 2);
         if (animGradientPreset === 500) {
@@ -3125,7 +3159,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (outlineWidth > 0 || digitalOverlay === 19) {
         renderCtx.lineJoin = 'round';
         renderCtx.lineWidth = outlineWidth > 0 ? outlineWidth : 1.5;
-        renderCtx.strokeStyle = digitalOverlay === 19 ? '#38BDF8' : (tp.strokeColor ?? '#0F172A');
+        renderCtx.strokeStyle = digitalOverlay === 19 ? '#38BDF8' : tp.strokeGradient
+          ? createLayerGradient(renderCtx, tp.strokeGradient, baseW, baseH)
+          : (tp.strokeColor ?? '#0F172A');
         renderCtx.strokeText(renderText, 0, 0);
       }
 
@@ -3529,12 +3565,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       baseH = shapeHeight;
 
       traceVectorShape(renderCtx, sp.shapeType, shapeWidth, shapeHeight, sp.cornerRadius, sp.sides);
-      if (sp.shapeType !== 'ring' && sp.shapeType !== 'line' && sp.fillColor !== 'transparent') {
-        renderCtx.fillStyle = sp.fillColor;
+      if (sp.shapeType !== 'ring' && sp.shapeType !== 'line' && (sp.fillGradient || sp.fillColor !== 'transparent')) {
+        renderCtx.fillStyle = sp.fillGradient ? createLayerGradient(renderCtx, sp.fillGradient, shapeWidth, shapeHeight) : sp.fillColor;
         renderCtx.fill();
       }
       if (sp.strokeWidth > 0) {
-        renderCtx.strokeStyle = sp.strokeColor;
+        renderCtx.strokeStyle = sp.strokeGradient ? createLayerGradient(renderCtx, sp.strokeGradient, shapeWidth, shapeHeight) : sp.strokeColor;
         renderCtx.lineWidth = sp.strokeWidth;
         if (sp.shapeType === 'ring') renderCtx.setLineDash([28, 12, 8, 12]);
         if (sp.shapeType === 'line') renderCtx.lineCap = 'round';
@@ -3547,12 +3583,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       baseH = 260;
       if (pp.dashed) renderCtx.setLineDash([14, 10]);
       drawVectorPathPoints(renderCtx, pp.points, pp.closed, pp.trimStart, pp.trimEnd);
-      if (pp.closed && pp.fillColor !== 'transparent') {
-        renderCtx.fillStyle = pp.fillColor;
+      if (pp.closed && (pp.fillGradient || pp.fillColor !== 'transparent')) {
+        renderCtx.fillStyle = pp.fillGradient ? createLayerGradient(renderCtx, pp.fillGradient, baseW, baseH) : pp.fillColor;
         renderCtx.fill();
       }
       if (pp.strokeWidth > 0) {
-        renderCtx.strokeStyle = pp.strokeColor;
+        renderCtx.strokeStyle = pp.strokeGradient ? createLayerGradient(renderCtx, pp.strokeGradient, baseW, baseH) : pp.strokeColor;
         renderCtx.lineWidth = pp.strokeWidth;
         renderCtx.lineCap = 'round';
         renderCtx.lineJoin = 'round';
@@ -4066,7 +4102,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
 
       if (clip.kind === 'adjustment') {
-        const adjustmentEffects = evaluateEffectStackAtTime(clip.effects, getClipTimelineTime(clip, playheadTime));
+        const adjustmentLocalTime = getClipTimelineTime(clip, playheadTime);
+        const adjustmentEffects = evaluateEffectStackAtTime(clip.effects, adjustmentLocalTime).filter((effect) =>
+          adjustmentLocalTime >= Math.max(0, effect.startTime ?? 0) &&
+          adjustmentLocalTime <= Math.min(clip.duration, effect.endTime ?? clip.duration)
+        );
         const filterStr = buildFilterString(adjustmentEffects);
         if (filterStr !== 'none') {
           const temp = getScratchCanvas(mediaCache, 'adjustment_tmp', width, height);
