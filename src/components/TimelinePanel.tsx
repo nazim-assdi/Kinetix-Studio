@@ -245,6 +245,19 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   };
 
   const lanesScrollRef = useRef<HTMLDivElement>(null);
+  const trackHeadersScrollRef = useRef<HTMLDivElement>(null);
+  const syncHeaderScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    const lanes = lanesScrollRef.current;
+    if (lanes && Math.abs(lanes.scrollTop - event.currentTarget.scrollTop) > 1) {
+      lanes.scrollTop = event.currentTarget.scrollTop;
+    }
+  };
+  const syncLaneScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    const headers = trackHeadersScrollRef.current;
+    if (headers && Math.abs(headers.scrollTop - event.currentTarget.scrollTop) > 1) {
+      headers.scrollTop = event.currentTarget.scrollTop;
+    }
+  };
   useEffect(() => {
     try { window.localStorage.setItem('kinetix_timeline_track_header_width', String(trackHeaderWidth)); }
     catch { /* Session-only when storage is unavailable. */ }
@@ -906,7 +919,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             Tracks · Double-click to rename
           </div>
 
-          <div className="flex-1 overflow-y-auto divide-y divide-[#22262F]">
+          <div ref={trackHeadersScrollRef} onScroll={syncHeaderScroll} className="flex-1 overflow-y-auto divide-y divide-[#22262F]">
             {tracks.map((track) => {
               const trackClips = clips.filter((clip) => clip.trackId === track.id).sort((a, b) => a.start - b.start);
               const expandedClip = trackClips.find((clip) => clip.id === expandedKeyframeClipId) ?? null;
@@ -1076,6 +1089,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         <div
           ref={lanesScrollRef}
           onWheel={handleTimelineWheel}
+          onScroll={syncLaneScroll}
           className="flex-1 overflow-auto relative bg-[#111215]"
           onClick={() => setSelectedKf(null)}
         >
