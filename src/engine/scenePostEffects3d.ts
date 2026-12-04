@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 type ViewportFxOptions = {
   ambientOcclusion: boolean;
@@ -58,6 +59,7 @@ export class SceneViewportPostFX3D {
   private readonly composer: EffectComposer;
   private readonly ssao: SSAOPass;
   private readonly godRays: ShaderPass;
+  private readonly outputPass: OutputPass;
   private readonly renderPass: RenderPass;
   private readonly projectedLight = new THREE.Vector3();
   private disposed = false;
@@ -82,6 +84,8 @@ export class SceneViewportPostFX3D {
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.ssao);
     this.composer.addPass(this.godRays);
+    this.outputPass = new OutputPass();
+    this.composer.addPass(this.outputPass);
   }
 
   setSize(width: number, height: number): void {
