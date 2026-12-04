@@ -548,6 +548,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       baseHeight: number;
       projectedResizeHandle?: { x: number; y: number };
       projectedRotationHandle?: boolean;
+      projectedRotationCenter?: { x: number; y: number };
     } | null = null;
 
     for (const track of visibleTracks) {
@@ -649,11 +650,14 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           maskControlHit;
         let projectedResizeHandle: { x: number; y: number } | undefined;
         let projectedRotationHandle = false;
+        let projectedRotationCenter: { x: number; y: number } | undefined;
 
         if (c.is3D) {
           const anchorX = world.anchorX ?? 0;
           const anchorY = world.anchorY ?? 0;
-          const frontDepth = c.kind === 'shape' ? -(c.shapeProps?.depth ?? 0) : 0;
+          const frontDepth = c.kind === 'shape'
+            ? -(c.shapeProps?.depth ?? 0)
+            : c.kind === 'text' ? -(c.textProps?.extrusionDepth ?? 0) : 0;
           const localCorners = [
             { x: -baseW / 2 - anchorX, y: -baseH / 2 - anchorY },
             { x: baseW / 2 - anchorX, y: -baseH / 2 - anchorY },
@@ -685,6 +689,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               x: midpoint(projectedCorners[0].x, projectedCorners[1].x),
               y: midpoint(projectedCorners[0].y, projectedCorners[1].y),
             };
+            projectedRotationCenter = quadCenter;
             const outwardX = topCenter.x - quadCenter.x;
             const outwardY = topCenter.y - quadCenter.y;
             const outwardLength = Math.max(0.001, Math.hypot(outwardX, outwardY));
@@ -716,7 +721,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         }
 
         if (isInside) {
-          hitInfo = { clip: c, localX, localY, halfW, halfH, scaleX: effScaleX, scaleY: effScaleY, rotationRad, centerX: cx, centerY: cy, baseWidth: baseW, baseHeight: baseH, ...(projectedResizeHandle ? { projectedResizeHandle } : {}), ...(projectedRotationHandle ? { projectedRotationHandle: true } : {}) };
+          hitInfo = { clip: c, localX, localY, halfW, halfH, scaleX: effScaleX, scaleY: effScaleY, rotationRad, centerX: cx, centerY: cy, baseWidth: baseW, baseHeight: baseH, ...(projectedResizeHandle ? { projectedResizeHandle } : {}), ...(projectedRotationHandle ? { projectedRotationHandle: true } : {}), ...(projectedRotationCenter ? { projectedRotationCenter } : {}) };
           break;
         }
       }
@@ -826,9 +831,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }
 
     if (tool === 'select' && hitClip.id === selectedClipId && hitClip.is3D && hitInfo.projectedRotationHandle && (hitClip.kind === 'shape' || hitClip.kind === 'text')) {
+      const rotateCenter = hitInfo.projectedRotationCenter ?? { x: centerX, y: centerY };
       dragRef.current = {
-        mode: 'rotate', clipId: hitClip.id, centerX, centerY,
-        startAngle: Math.atan2(compY - centerY, compX - centerX),
+        mode: 'rotate', clipId: hitClip.id, centerX: rotateCenter.x, centerY: rotateCenter.y,
+        startAngle: Math.atan2(compY - rotateCenter.y, compX - rotateCenter.x),
         origRotation: transform.rotation,
       };
       canvas.setPointerCapture(e.pointerId);
