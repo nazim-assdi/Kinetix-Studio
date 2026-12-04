@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface RgbColorControlProps {
   label: string;
@@ -42,6 +42,8 @@ export const RgbColorControl: React.FC<RgbColorControlProps> = ({
   compact = false,
 }) => {
   const hex = normalizeHex(value);
+  const [hexDraft, setHexDraft] = useState(hex);
+  useEffect(() => setHexDraft(hex), [hex]);
   const channels = toChannels(hex);
   const updateChannel = (channel: 'r' | 'g' | 'b', nextValue: number) => {
     const next = { ...channels, [channel]: Math.max(0, Math.min(255, Math.round(nextValue))) };
@@ -64,14 +66,17 @@ export const RgbColorControl: React.FC<RgbColorControlProps> = ({
           <input
             type="text"
             aria-label={`${label} HEX color`}
-            value={hex}
+            value={hexDraft}
             disabled={disabled}
             maxLength={7}
             spellCheck={false}
             onChange={(event) => {
-              const next = event.target.value.trim();
-              if (/^#[0-9a-f]{6}$/i.test(next)) onChange(next.toUpperCase());
+              const next = event.target.value.trim().toUpperCase();
+              setHexDraft(next);
+              const candidate = next.startsWith('#') ? next : `#${next}`;
+              if (/^#[0-9A-F]{6}$/.test(candidate)) onChange(candidate);
             }}
+            onBlur={() => setHexDraft(hex)}
             className="w-[82px] min-w-0 rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 font-mono-tabular text-[9px] text-[#DCE6F3] disabled:cursor-not-allowed"
           />
         )}
