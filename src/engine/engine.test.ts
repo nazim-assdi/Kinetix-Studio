@@ -62,7 +62,7 @@ import { findStaleAudioClipIds, reverseAudioSamples } from '../audio/audioEngine
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
 import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
-import { evaluateEffectParamValue, evaluateEffectStackAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
+import { evaluateEffectParamValue, evaluateEffectStackAtTime, isEffectActiveAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
 import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffectStack, parseEffectStackTemplate } from './effectTemplates';
 import {
   parsePsdLayersFromBuffer,
@@ -1999,4 +1999,25 @@ test('3D viewport mesh effects apply and restore safely', () => {
   assert.equal(voxelizeMesh(mesh, false, 10), true);
   assert.equal(mesh.visible, true);
   assert.equal(group.children.length, 1);
+});
+
+
+test('effect In/Out ranges activate only inside clip-local time', () => {
+  const effect = {
+    id: 'timed-effect',
+    type: 'blur' as const,
+    name: 'Timed Blur',
+    enabled: true,
+    params: { radius: 12 },
+    startTime: 0.75,
+    endTime: 1.5,
+  };
+  assert.equal(isEffectActiveAtTime(effect, 0.74, 4), false);
+  assert.equal(isEffectActiveAtTime(effect, 0.75, 4), true);
+  assert.equal(isEffectActiveAtTime(effect, 1.1, 4), true);
+  assert.equal(isEffectActiveAtTime(effect, 1.51, 4), false);
+  assert.equal(isEffectActiveAtTime({ ...effect, startTime: 3, endTime: 2 }, 2.5, 4), false);
+  assert.equal(isEffectActiveAtTime({ ...effect, startTime: undefined, endTime: undefined }, 3.9, 4), true);
+  assert.equal(isEffectActiveAtTime(effect, 0.8, 1), true);
+  assert.equal(isEffectActiveAtTime(effect, 1.1, 1), false);
 });
