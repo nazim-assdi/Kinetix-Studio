@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Repeat,
   Grid,
+  Hand,
   Scan,
   Box,
   Columns2,
@@ -284,11 +285,18 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [viewportZooms, setViewportZooms] = useState<Record<ViewportCameraAngle, number>>({
     active: 100, top: 100, front: 100, right: 100, orbit: 100,
   });
+  const [viewportPans, setViewportPans] = useState<Record<ViewportCameraAngle, { x: number; y: number }>>({
+    active: { x: 0, y: 0 }, top: { x: 0, y: 0 }, front: { x: 0, y: 0 }, right: { x: 0, y: 0 }, orbit: { x: 0, y: 0 },
+  });
+  const [panToolActive, setPanToolActive] = useState(false);
+  const [panDraggingAngle, setPanDraggingAngle] = useState<ViewportCameraAngle | null>(null);
+  const panGestureRef = useRef<{ pointerId: number; angle: ViewportCameraAngle; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [activeZoomAngle, setActiveZoomAngle] = useState<ViewportCameraAngle>('active');
   const zoomLevel = viewportZooms[activeZoomAngle];
   const zoomMode = (zoomLevel === 100 ? 'fit' : String(zoomLevel)) as 'fit' | '50' | '75' | '100' | '125' | '150' | '200' | '250';
   const setZoomMode = (mode: 'fit' | '50' | '75' | '100' | '125' | '150' | '200' | '250') => {
     setViewportZooms((current) => ({ ...current, [activeZoomAngle]: mode === 'fit' ? 100 : Number(mode) }));
+    if (mode === 'fit') setViewportPans((current) => ({ ...current, [activeZoomAngle]: { x: 0, y: 0 } }));
   };
   const adjustZoom = (direction: -1 | 1) => {
     setViewportZooms((current) => ({
@@ -306,9 +314,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     : viewLayout === '4-views' ? 0.5
     : isPlaying ? 0.65 : 1;
   const handlePreviewWheel = (event: React.WheelEvent<HTMLDivElement>, angle: ViewportCameraAngle) => {
-    // Alt + wheel remains native panel scrolling. Normal wheel zooms only the
-    // hovered view, so all four cameras can be framed independently.
-    if (event.altKey || event.shiftKey) return;
+    // The preview never scrolls; the wheel is reserved for viewport zoom.
     event.preventDefault();
     if (angle === 'orbit') {
       const factor = event.deltaY < 0 ? 1.12 : 0.89;
@@ -321,6 +327,43 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }));
     setActiveZoomAngle(angle);
   };
+
+  const handleViewportPanStart = (event: React.PointerEvent<HTMLDivElement>, angle: ViewportCameraAngle) => {
+    if (!panToolActive || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const origin = viewportPans[angle];
+    panGestureRef.current = {
+      pointerId: event.pointerId,
+      angle,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: origin.x,
+      originY: origin.y,
+    };
+    setPanDraggingAngle(angle);
+    setActiveZoomAngle(angle);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const handleViewportPanMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const gesture = panGestureRef.current;
+    if (!gesture || gesture.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    setViewportPans((current) => ({
+      ...current,
+      [gesture.angle]: {
+        x: gesture.originX + event.clientX - gesture.startX,
+        y: gesture.originY + event.clientY - gesture.startY,
+      },
+    }));
+  };
+  const handleViewportPanEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (panGestureRef.current?.pointerId !== event.pointerId) return;
+    panGestureRef.current = null;
+    setPanDraggingAngle(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
   const [singleAngle, setSingleAngle] = useState<ViewportCameraAngle>('active');
   const [showSafeMargins, setShowSafeMargins] = useState(false);
   const [showTransparencyGrid, setShowTransparencyGrid] = useState(false);
@@ -1400,6 +1443,14 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <option value="100">100%</option><option value="125">125%</option><option value="150">150%</option>
             <option value="200">200%</option><option value="250">250%</option>
           </select>
+          <button
+            type="button"
+            onClick={() => setPanToolActive((active) => !active)}
+            title={panToolActive ? 'Exit Hand Tool' : 'Hand Tool · Drag the preview to pan'}
+            aria-label="Toggle Hand Tool"
+            aria-pressed={panToolActive}
+            className={`rounded p-1.5 transition-colors ${panToolActive ? 'bg-[#253B57] text-[#93C5FD]' : 'text-[#9BA1AD] hover:bg-[#232730] hover:text-white'}`}
+          ><Hand className="h-3.5 w-3.5" /></button>
           <button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
           <button type="button" onClick={() => selectedClipId && onRecordSelectedPose?.(selectedClipId)} disabled={!selectedClipId || !onRecordSelectedPose} title="Record transform keyframes at the current playhead" className="flex items-center gap-1 rounded-md border border-[#654B22] bg-[#2B2114] px-2 py-1 text-[10px] font-semibold text-[#FDE68A] hover:bg-[#423019] disabled:opacity-40"><Diamond className="h-3 w-3" /><span className="hidden 2xl:inline">Record Pose</span></button>
           <select
@@ -1574,16 +1625,22 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 </div>
               )}
               <div
-                className="absolute inset-0 overflow-auto"
+                className={`absolute inset-0 overflow-hidden touch-none ${panToolActive ? (panDraggingAngle === angle ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
                 data-testid={`viewport-scroll-${angle}`}
                 onWheel={(event) => handlePreviewWheel(event, angle)}
                 onMouseEnter={() => setActiveZoomAngle(angle)}
+                onPointerDown={(event) => handleViewportPanStart(event, angle)}
+                onPointerMove={handleViewportPanMove}
+                onPointerUp={handleViewportPanEnd}
+                onPointerCancel={handleViewportPanEnd}
               >
                 <div
                   className="min-w-full min-h-full flex items-center justify-center"
                   style={{
                     width: `${Math.max(100, viewportZooms[angle])}%`,
                     height: `${Math.max(100, viewportZooms[angle])}%`,
+                    transform: `translate3d(${viewportPans[angle].x}px, ${viewportPans[angle].y}px, 0)`,
+                    willChange: 'transform',
                   }}
                 >
               <ViewportCanvasSlot
@@ -1606,9 +1663,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
                 previewOverflow={angle === 'active' ? previewOverflow : 0}
-                onPointerDown={handleCanvasPointerDown}
-                onPointerMove={handleCanvasPointerMove}
-                onPointerUp={handleCanvasPointerUp}
+                onPointerDown={panToolActive ? undefined : handleCanvasPointerDown}
+                onPointerMove={panToolActive ? undefined : handleCanvasPointerMove}
+                onPointerUp={panToolActive ? undefined : handleCanvasPointerUp}
               />
                 </div>
               </div>
