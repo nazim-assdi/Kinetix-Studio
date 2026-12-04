@@ -28,6 +28,7 @@ import {
   BlendMode,
   EffectType,
   EffectItem,
+  GradientFill,
   LayerMask,
   MotionPathData,
   TextAnimatorPreset,
@@ -133,6 +134,7 @@ interface EffectControlsPanelProps {
     paramKey: string,
     value: number
   ) => void;
+  onUpdateEffectRange?: (clipId: string, effectId: string, startTime: number, endTime: number) => void;
   onToggleEffectParamKeyframing: (clipId: string, effectId: string, paramKey: string) => void;
   onToggleEffectParamKeyframeAtPlayhead: (clipId: string, effectId: string, paramKey: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
@@ -203,6 +205,71 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, un
       className={className} style={{ touchAction: 'none' }} />
     {unit && <span className="shrink-0 text-[9px] font-mono-tabular text-[#6C8DB8]">{unit}</span>}
   </div>;
+};
+
+interface GradientEditorProps {
+  label: string;
+  value?: GradientFill;
+  fallbackStart: string;
+  fallbackEnd: string;
+  onChange: (value: GradientFill | undefined) => void;
+}
+
+const GradientEditor: React.FC<GradientEditorProps> = ({ label, value, fallbackStart, fallbackEnd, onChange }) => {
+  const gradient: GradientFill = value ?? {
+    type: 'linear',
+    angle: 0,
+    stops: [{ offset: 0, color: fallbackStart }, { offset: 1, color: fallbackEnd }],
+  };
+  const stops = gradient.stops.length >= 2 ? gradient.stops : [
+    { offset: 0, color: fallbackStart },
+    { offset: 1, color: fallbackEnd },
+  ];
+  const updateStop = (index: number, color: string) => {
+    const next = [...stops];
+    next[index] = { ...next[index], offset: index === 0 ? 0 : 1, color };
+    onChange({ ...gradient, stops: next });
+  };
+  return (
+    <div className="rounded border border-[#303744] bg-[#11151C] p-2 space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold text-[#C8D5E6]">{label}</span>
+        <button type="button" onClick={() => onChange(value ? undefined : gradient)}
+          className={`rounded px-2 py-1 text-[9px] font-semibold ${value ? 'bg-[#3B294E] text-[#D9C4FF]' : 'bg-[#193A35] text-[#9FE6D3]'}`}>
+          {value ? 'Use Solid' : 'Use Gradient'}
+        </button>
+      </div>
+      {value && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-[9px] text-[#8794A6]">Start
+              <input type="color" aria-label={`${label} start color`} value={stops[0].color}
+                onChange={(event) => updateStop(0, event.target.value)}
+                className="mt-1 h-7 w-full rounded border border-[#344255] bg-transparent cursor-pointer" />
+            </label>
+            <label className="text-[9px] text-[#8794A6]">End
+              <input type="color" aria-label={`${label} end color`} value={stops[stops.length - 1].color}
+                onChange={(event) => updateStop(stops.length - 1, event.target.value)}
+                className="mt-1 h-7 w-full rounded border border-[#344255] bg-transparent cursor-pointer" />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2 items-end">
+            <label className="text-[9px] text-[#8794A6]">Gradient Type
+              <select value={gradient.type} onChange={(event) => onChange({ ...gradient, type: event.target.value as GradientFill['type'] })}
+                className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-2 py-1.5 text-[10px] text-white">
+                <option value="linear">Linear</option><option value="radial">Radial</option>
+              </select>
+            </label>
+            {gradient.type === 'linear' && <label className="text-[9px] text-[#8794A6]">Angle · {gradient.angle}°
+              <ScrubbyNumberInput ariaLabel={`${label} angle`} step={1} unit="°" value={gradient.angle}
+                onChange={(angle) => onChange({ ...gradient, angle })}
+                className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
+            </label>}
+          </div>
+        </>
+      )}
+    </div>
+  );
 };
 
 const BASE_ROWS: {
@@ -1542,6 +1609,16 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
               </label>
             </div>
+            <ColorPalettePicker onApply={(palette) => onUpdateTextProps(selectedClip.id, {
+              color: palette.colors[0], strokeColor: palette.colors[2], backgroundColor: palette.colors[1],
+              fillGradient: undefined, strokeGradient: undefined,
+            })} />
+            <GradientEditor label="Text Fill Gradient" value={selectedClip.textProps.fillGradient}
+              fallbackStart={selectedClip.textProps.color} fallbackEnd={selectedClip.textProps.strokeColor ?? '#38BDF8'}
+              onChange={(fillGradient) => onUpdateTextProps(selectedClip.id, { fillGradient })} />
+            <GradientEditor label="Text Outline Gradient" value={selectedClip.textProps.strokeGradient}
+              fallbackStart={selectedClip.textProps.strokeColor ?? '#0F172A'} fallbackEnd={selectedClip.textProps.color}
+              onChange={(strokeGradient) => onUpdateTextProps(selectedClip.id, { strokeGradient })} />
             <div className="flex items-center gap-2">
               <button type="button" onClick={() => onUpdateTextProps(selectedClip.id, { backgroundColor: undefined })}
                 className="px-2 py-1 rounded bg-[#232730] text-[10px] text-[#9BA1AD] hover:text-white">No Background</button>
@@ -1732,10 +1809,23 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             )}
             <ColorPalettePicker
               onApply={(palette) => onUpdateShapeProps(selectedClip.id, {
-                fillColor: palette.colors[0],
-                strokeColor: palette.colors[2],
+                fillColor: palette.colors[0], strokeColor: palette.colors[2],
+                fillGradient: undefined, strokeGradient: undefined,
               })}
             />
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[11px] text-[#C8CDD6]">Fill Color</label>
+              <input type="color" aria-label="Shape Fill Color" value={selectedClip.shapeProps.fillColor === 'transparent' ? '#FFFFFF' : selectedClip.shapeProps.fillColor}
+                onChange={(event) => onUpdateShapeProps(selectedClip.id, { fillColor: event.target.value, fillGradient: undefined })}
+                className="h-7 w-10 rounded border border-[#303744] bg-transparent cursor-pointer" />
+            </div>
+            <GradientEditor label="Shape Fill Gradient" value={selectedClip.shapeProps.fillGradient}
+              fallbackStart={selectedClip.shapeProps.fillColor === 'transparent' ? '#38BDF8' : selectedClip.shapeProps.fillColor}
+              fallbackEnd={selectedClip.shapeProps.strokeColor}
+              onChange={(fillGradient) => onUpdateShapeProps(selectedClip.id, { fillGradient })} />
+            <GradientEditor label="Shape Stroke Gradient" value={selectedClip.shapeProps.strokeGradient}
+              fallbackStart={selectedClip.shapeProps.strokeColor} fallbackEnd={selectedClip.shapeProps.fillColor}
+              onChange={(strokeGradient) => onUpdateShapeProps(selectedClip.id, { strokeGradient })} />
             <div className="flex items-center justify-between gap-2">
               <label className="text-[11px] text-[#C8CDD6]">Shape Style</label>
               <select
@@ -2228,6 +2318,34 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
                     {expanded && (
                     <>
+                      <div className="rounded border border-[#33435A] bg-[#101821] px-2.5 py-2 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#A8C7EC]">Effect Time Range</span>
+                          <span className="text-[9px] font-mono-tabular text-[#8DA7C8]">{Math.max(0, (fx.endTime ?? selectedClip.duration) - (fx.startTime ?? 0)).toFixed(2)}s active</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="text-[9px] text-[#8493A8]">In · seconds
+                            <ScrubbyNumberInput ariaLabel={`${fx.name} effect in time`} step={0.01} unit="s"
+                              value={fx.startTime ?? 0}
+                              onChange={(value) => {
+                                const start = Math.max(0, Math.min(selectedClip.duration - 0.01, value));
+                                const end = Math.max(start + 0.01, Math.min(selectedClip.duration, fx.endTime ?? selectedClip.duration));
+                                onUpdateEffectRange?.(selectedClip.id, fx.id, start, end);
+                              }}
+                              className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
+                          </label>
+                          <label className="text-[9px] text-[#8493A8]">Out · seconds
+                            <ScrubbyNumberInput ariaLabel={`${fx.name} effect out time`} step={0.01} unit="s"
+                              value={fx.endTime ?? selectedClip.duration}
+                              onChange={(value) => {
+                                const start = Math.max(0, Math.min(selectedClip.duration - 0.01, fx.startTime ?? 0));
+                                const end = Math.max(start + 0.01, Math.min(selectedClip.duration, value));
+                                onUpdateEffectRange?.(selectedClip.id, fx.id, start, end);
+                              }}
+                              className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
+                          </label>
+                        </div>
+                      </div>
                       <div className="rounded border border-[#39304C] bg-[#100F18] px-2.5 py-2">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#C4B5FD]">Live Effect Preview</span>
