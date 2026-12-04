@@ -19,6 +19,21 @@ The Effect Controls inspector separates **2D Effects** from **3D Effects & Tools
 
 The 3D tab is a status/reference view, not a native 3D effect-stack editor. Use **View → Open Kinetix 3D Studio** for the scene tools that are marked Available or Limited.
 
+
+## 3D viewport post-effects and mesh looks
+
+The Native 3D Studio viewport now includes optional GPU post-processing and selected-mesh looks:
+
+- **Screen-space ambient occlusion (SSAO):** Three.js SSAO pass for contact shading. This is a screen-space effect, not a ray-traced or multi-bounce AO solution.
+- **God Rays:** key-light-positioned radial light shafts composite. This is a screen-space scattering approximation, not a true participating-media volume.
+- **Procedural surface relief:** generated height texture drives bump and vertex displacement maps. Relief quality depends on the mesh UVs and tessellation density.
+- **Mesh morphing:** selected meshes can morph toward sphere, cube or cylinder targets using a generated morph attribute. It is not a general topology-aware blend-shape authoring system.
+- **Cel shading:** selected mesh materials can switch to a quantized toon-lighting ramp.
+- **Low-poly shading:** selected mesh materials can use faceted flat shading.
+- **Voxel surface mode:** a bounded sampler creates instanced cubes on sampled source triangles (up to 12,000 cells). It is surface sampling, not a watertight volumetric voxel remesher.
+
+These controls are kept optional so lower-memory machines can leave expensive viewport passes disabled. They live in the 3D viewport toolbar, not in the 2D clip-effect stack. The effect browser reports them as Limited because their scope is deliberately narrower than dedicated production tools.
+
 ## Bundled plug-in suites
 
 The original first-party suites remain available:
