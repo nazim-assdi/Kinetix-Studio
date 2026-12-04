@@ -1402,7 +1402,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             onKeyDown={(event) => {
                               if ((event.key === 'Delete' || event.key === 'Backspace') && isKfSelected) {
                                 event.preventDefault(); event.stopPropagation();
-                                onDeleteKeyframe(expandedClip.id, property, kf.id); setSelectedKf(null);
+                                const targets = selectedKfGroup.length ? selectedKfGroup : [{ clipId: expandedClip.id, prop: property, kfId: kf.id, easing: kf.easing }];
+                                targets.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
+                                setSelectedKf(null);
+                                setSelectedKfGroup([]);
                               }
                             }}
                             data-testid={`keyframe-${kf.id}`} data-keyframe="true"
