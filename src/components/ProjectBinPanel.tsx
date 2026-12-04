@@ -766,7 +766,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                       <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#A78BFA] transition-transform ${expanded ? 'rotate-180' : ''}`} />
                       <span className="min-w-0">
                         <span className="block text-xs font-medium text-[#E6E8EC]">{fx.name}</span>
-                        <span className="block text-[10px] text-[#7E8594] truncate">{fx.category} · {fx.description}</span>
+                        <span className="block text-[10px] text-[#7E8594] truncate">{fx.category}</span>
                       </span>
                     </button>
                     <button
@@ -782,22 +782,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   </div>
                   {expanded && (
                     <div className="space-y-2 border-t border-[#30283F] px-2.5 py-2">
-                      <div className="rounded-md border border-[#39304C] bg-[#100F18] p-2">
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                          <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#C4B5FD]">Live Effect Preview</span>
-                          <span className={`text-[8px] font-semibold ${disabled ? 'text-[#8792A3]' : 'text-[#5EEAD4]'}`}>{disabled ? 'SELECT A CLIP' : 'PROGRAM MONITOR'}</span>
-                        </div>
-                        <div className="relative flex h-16 items-center justify-center overflow-hidden rounded border border-[#38334A] bg-[radial-gradient(ellipse_at_50%_45%,rgba(139,92,246,0.34),transparent_58%),linear-gradient(135deg,#18253A,#12121C_52%,#2C1B32)]">
-                          <div className="absolute inset-x-0 top-1/2 h-px bg-white/35" />
-                          <div className="absolute left-[28%] top-[22%] h-7 w-7 rounded-full border border-white/70 bg-[#A78BFA]/50 shadow-[0_0_16px_rgba(167,139,250,0.85)]" />
-                          <div className="absolute right-[26%] bottom-[18%] h-6 w-12 -skew-x-12 rounded-sm border border-cyan-100/60 bg-cyan-300/20" />
-                          <span className="relative z-10 rounded bg-black/45 px-2 py-1 text-[9px] font-semibold tracking-wide text-white">KINETIX · {fx.name.toUpperCase()}</span>
-                        </div>
-                        <p className="mt-1.5 text-[9px] leading-4 text-[#8E9AAF]">
-                          {disabled ? 'This sample is a UI cue. Select a visual clip to render the real effect output in the Program Monitor.' : 'The actual processed footage is shown in the Program Monitor. Adjust parameters in Effect Controls after applying.'}
-                        </p>
-                      </div>
-                      <p className="text-[10px] leading-4 text-[#AAB5C5]">{fx.description}</p>
+                      
                       <button
                         type="button"
                         disabled={disabled}
@@ -837,7 +822,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     if (activeTab !== 'sfx' && !isAsset) onPreviewCatalogPreset(preset);
                   }}
                   onMouseLeave={() => { if (expandedPresetId !== preset.id) onPreviewCatalogPreset(null); }}
-                  title={activeTab === 'sfx' ? undefined : isAsset ? 'Drag to the timeline or add as a new editable layer' : activeTab === 'transitions' ? 'Drag onto the edit point between two adjacent clips' : 'Drag onto a timeline clip to apply'}
+                  title={activeTab === 'sfx' || activeTab === 'transitions' ? undefined : isAsset ? 'Drag to the timeline or add as a new editable layer' : 'Drag onto a timeline clip to apply'}
                   className={`rounded border transition-colors p-2 ${expandedPresetId === preset.id ? 'border-[#3B82F6]/70 bg-[#17202D]' : 'border-[#262B34] bg-[#14161A] hover:border-[#3B82F6]/60'}`}
                 >
                   <div className="flex items-start gap-2">
