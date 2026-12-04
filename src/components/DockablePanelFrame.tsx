@@ -72,15 +72,21 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
         return;
       }
 
-      const maxWidth = Math.max(240, window.innerWidth - origin.x - 8);
       if (mode === 'resize-width') {
+        const rightEdge = origin.x + origin.w;
+        const maxWidth = Math.max(240, rightEdge - 248);
+        const minDelta = origin.w - maxWidth;
+        const maxDelta = origin.w - 240;
+        const delta = Math.max(minDelta, Math.min(maxDelta, dx));
         finalRect = {
           ...origin,
-          w: Math.round(Math.max(240, Math.min(maxWidth, origin.w + dx))),
+          x: Math.round(origin.x + delta),
+          w: Math.round(origin.w - delta),
         };
         setPreviewRect(finalRect);
         return;
       }
+      const maxWidth = Math.max(240, window.innerWidth - origin.x - 8);
       const maxHeight = Math.max(170, window.innerHeight - origin.y - 62);
       finalRect = {
         ...origin,
@@ -141,7 +147,7 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
           aria-orientation="vertical"
           onPointerDown={(event) => startPointerAction(event, 'resize-width')}
           title="Drag to adjust the Effect Controls panel width"
-          className="absolute right-0 top-1/2 z-30 h-16 w-1.5 -translate-y-1/2 cursor-ew-resize touch-none rounded-l bg-[#66758B]/65 hover:bg-[#8FB6E9]"
+          className="absolute left-0 top-1/2 z-30 h-16 w-1.5 -translate-y-1/2 cursor-ew-resize touch-none rounded-r bg-[#66758B]/65 hover:bg-[#8FB6E9]"
         />
       )}
       <div
