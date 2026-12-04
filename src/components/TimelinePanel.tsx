@@ -902,8 +902,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         {/* Left Track Header Column */}
         <div style={{ width: trackHeaderWidth }} className="shrink-0 bg-[#181A1F] border-r border-[#2B303A] flex flex-col">
           {/* Ruler spacer */}
-          <div className="h-7 shrink-0 border-b border-[#2B303A] px-3 flex items-center text-[11px] font-medium text-[#7E8594]">
-            Tracks
+          <div title="Double-click a track name to rename it" className="h-7 shrink-0 border-b border-[#2B303A] px-3 flex items-center text-[11px] font-medium text-[#7E8594]">
+            Tracks · Double-click to rename
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-[#22262F]">
@@ -926,7 +926,43 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <span className={`w-1.5 h-7 rounded-sm shrink-0 ${track.kind === 'video' ? 'bg-[#3B82F6]' : 'bg-[#14B8A6]'}`} />
                   <div className="min-w-0 flex-1">
-                    <span className="block text-[11px] font-medium text-[#E6E8EC] truncate">{track.name}</span>
+                    {editingTrackId === track.id ? (
+                      <input
+                        autoFocus
+                        type="text"
+                        value={editingTrackName}
+                        maxLength={80}
+                        aria-label={`Rename ${track.name} track`}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => setEditingTrackName(event.target.value)}
+                        onBlur={() => commitTrackRename(track.id)}
+                        onKeyDown={(event) => {
+                          event.stopPropagation();
+                          if (event.key === 'Enter') {
+                            event.preventDefault();
+                            commitTrackRename(track.id);
+                          } else if (event.key === 'Escape') {
+                            event.preventDefault();
+                            trackRenameCancelledRef.current = true;
+                            setEditingTrackId(null);
+                          }
+                        }}
+                        className="w-full min-w-0 rounded border border-[#3B82F6] bg-[#0C1119] px-1.5 py-0.5 text-[11px] font-medium text-white outline-none"
+                      />
+                    ) : (
+                      <span
+                        className="block text-[11px] font-medium text-[#E6E8EC] truncate cursor-text"
+                        title="Double-click to rename this track/layer"
+                        onDoubleClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          trackRenameCancelledRef.current = false;
+                          setEditingTrackId(track.id);
+                          setEditingTrackName(track.name);
+                        }}
+                      >{track.name}</span>
+                    )}
                     {track.kind === 'audio' && (
                       <div className="flex items-center gap-1 mt-1" title={`Track gain ${(track.volumeDb ?? 0).toFixed(1)} dB`}>
                         <span className="w-7 text-[8px] font-mono-tabular text-[#71DCCB]">{(track.volumeDb ?? 0).toFixed(0)}dB</span>
@@ -1110,7 +1146,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             </div>
 
             {/* Track Lanes */}
-            <div className="divide-y divide-[#20242C]">
+            <div
+              className="divide-y divide-[#20242C]"
+              style={{
+                backgroundImage: framePixelWidth >= 5
+                  ? 'repeating-linear-gradient(to right, rgba(97, 116, 143, 0.18) 0 1px, transparent 1px ' + framePixelWidth + 'px)'
+                  : undefined,
+                backgroundSize: `${framePixelWidth}px 100%`,
+              }}
+            >
               {tracks.map((track) => {
                 const trackClips = clips.filter((c) => c.trackId === track.id).sort((a, b) => a.start - b.start);
                 const expandedClip = trackClips.find((clip) => clip.id === expandedKeyframeClipId) ?? null;
