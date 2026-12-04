@@ -26,6 +26,10 @@ The Native 3D Studio viewport now includes optional GPU post-processing and sele
 
 - **Screen-space ambient occlusion (SSAO):** Three.js SSAO pass for contact shading. This is a screen-space effect, not a ray-traced or multi-bounce AO solution.
 - **God Rays:** key-light-positioned radial light shafts composite. This is a screen-space scattering approximation, not a true participating-media volume.
+- **Bloom:** Unreal Bloom highlight extraction and soft glow with the Three.js post-processing pipeline.
+- **Vignette:** radial lens-edge falloff.
+- **Chromatic Aberration:** radial RGB channel separation.
+- **Color Grade:** exposure, contrast, saturation and temperature finishing pass.
 - **Procedural surface relief:** generated height texture drives bump and vertex displacement maps. Relief quality depends on the mesh UVs and tessellation density.
 - **Mesh morphing:** selected meshes can morph toward sphere, cube or cylinder targets using a generated morph attribute. It is not a general topology-aware blend-shape authoring system.
 - **Cel shading:** selected mesh materials can switch to a quantized toon-lighting ramp.
