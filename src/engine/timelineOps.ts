@@ -443,6 +443,57 @@ export function splitClipAtTime(
   const leftDuration = Number(offset.toFixed(3));
   const rightDuration = Number((clip.duration - leftDuration).toFixed(3));
 
+  const sliceEffects = (segmentStart: number, segmentDuration: number, suffix: 'l' | 'r') => {
+    const segmentEnd = segmentStart + segmentDuration;
+    return clip.effects.map((effect) => {
+      const hasRange = effect.startTime !== undefined || effect.endTime !== undefined;
+      const sourceIn = effect.startTime ?? 0;
+      const sourceOut = effect.endTime ?? clip.duration;
+      const rangeIn = Math.max(0, sourceIn - segmentStart);
+      const rangeOut = Math.min(segmentDuration, sourceOut - segmentStart);
+      const inactive = rangeOut < rangeIn;
+      const keyframes = effect.keyframes
+        ? Object.fromEntries(Object.entries(effect.keyframes).map(([paramKey, frames]) => {
+            const baseValue = effect.params[paramKey] ?? 0;
+            const startValue = interpolateKeyframes(frames, segmentStart, baseValue);
+            const endValue = interpolateKeyframes(frames, segmentEnd, baseValue);
+            const sliced = [
+              {
+                id: `${effect.id}_${suffix}_${paramKey}_in`,
+                time: 0,
+                value: startValue,
+                easing: 'linear' as const,
+              },
+              ...frames
+                .filter((frame) => frame.time > segmentStart + 0.001 && frame.time < segmentEnd - 0.001)
+                .map((frame) => ({
+                  ...frame,
+                  id: `${frame.id}_${suffix}`,
+                  time: Number((frame.time - segmentStart).toFixed(3)),
+                })),
+              {
+                id: `${effect.id}_${suffix}_${paramKey}_out`,
+                time: segmentDuration,
+                value: endValue,
+                easing: 'linear' as const,
+              },
+            ];
+            return [paramKey, sliced];
+          }))
+        : undefined;
+      return {
+        ...effect,
+        id: suffix === 'r' ? `${effect.id}_r` : effect.id,
+        params: { ...effect.params },
+        ...(hasRange ? {
+          startTime: inactive ? segmentDuration : Number(rangeIn.toFixed(3)),
+          endTime: inactive ? 0 : Number(Math.max(rangeIn, rangeOut).toFixed(3)),
+        } : {}),
+        ...(keyframes ? { keyframes } : {}),
+      };
+    });
+  };
+
   const leftKeyframes: KeyframeMap = {};
   const rightKeyframes: KeyframeMap = {};
 
@@ -504,6 +555,7 @@ export function splitClipAtTime(
     ...clip,
     duration: leftDuration,
     keyframes: leftKeyframes,
+    effects: sliceEffects(0, leftDuration, 'l'),
     fadeOut: Math.min(clip.fadeOut, leftDuration),
   };
 
@@ -514,11 +566,7 @@ export function splitClipAtTime(
     duration: rightDuration,
     sourceIn: Number((clip.sourceIn + leftDuration).toFixed(3)),
     keyframes: rightKeyframes,
-    effects: clip.effects.map((fx) => ({
-      ...fx,
-      id: `${fx.id}_r`,
-      params: { ...fx.params },
-    })),
+    effects: sliceEffects(leftDuration, rightDuration, 'r'),
     // A transition belongs to the clip's original incoming edge, not to a cut
     // introduced later inside that clip.
     transitionIn: undefined,
