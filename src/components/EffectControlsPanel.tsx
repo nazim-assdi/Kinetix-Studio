@@ -2320,9 +2320,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     {expanded && (
                     <>
                       <div className="rounded border border-[#33435A] bg-[#101821] px-2.5 py-2 space-y-2">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#A8C7EC]">Effect Time Range</span>
-                          <span className="text-[9px] font-mono-tabular text-[#8DA7C8]">{Math.max(0, (fx.endTime ?? selectedClip.duration) - (fx.startTime ?? 0)).toFixed(2)}s active</span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[9px] font-mono-tabular text-[#8DA7C8]">{Math.max(0, (fx.endTime ?? selectedClip.duration) - (fx.startTime ?? 0)).toFixed(2)}s active</span>
+                            <button type="button" onClick={() => onUpdateEffectRange?.(selectedClip.id, fx.id, 0, selectedClip.duration)}
+                              className="rounded px-1.5 py-0.5 text-[8px] font-semibold text-[#AFC8E8] hover:bg-[#253448]">Full Clip</button>
+                          </div>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <label className="text-[9px] text-[#8493A8]">In · seconds
