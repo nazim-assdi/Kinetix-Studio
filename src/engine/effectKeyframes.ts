@@ -3,6 +3,14 @@ import { interpolateKeyframes } from './keyframes';
 
 const KEYFRAME_EPSILON = 0.0005;
 
+/** Checks an effect's clip-local In/Out range. An inverted range is intentionally inactive. */
+export function isEffectActiveAtTime(effect: Pick<EffectItem, 'startTime' | 'endTime'>, localTime: number, clipDuration: number): boolean {
+  if (!Number.isFinite(localTime) || !Number.isFinite(clipDuration) || clipDuration < 0) return false;
+  const start = Math.max(0, effect.startTime ?? 0);
+  const end = Math.min(clipDuration, effect.endTime ?? clipDuration);
+  return end >= start && localTime >= start - KEYFRAME_EPSILON && localTime <= end + KEYFRAME_EPSILON;
+}
+
 export function evaluateEffectParamValue(effect: EffectItem, paramKey: string, localTime: number): number {
   return interpolateKeyframes(effect.keyframes?.[paramKey], localTime, effect.params[paramKey] ?? 0);
 }
