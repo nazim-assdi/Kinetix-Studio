@@ -41,7 +41,7 @@ import { evaluateEffectParamValue } from '../engine/effectKeyframes';
 import { EFFECT_LIBRARY, EFFECT_CATEGORY_ORDER } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
 import { LEGACY_TEXT_ANIMATORS, TEXT_ANIMATORS } from '../data/textAnimators';
-import { ColorPalettePicker } from './ColorPalettePicker';
+import { RgbColorControl } from './RgbColorControl';
 
 type LayerKeyframeDeleteTarget =
   | { kind: 'property'; property: AnimatableProperty; keyframeId: string }
@@ -242,16 +242,8 @@ const GradientEditor: React.FC<GradientEditorProps> = ({ label, value, fallbackS
       {value && (
         <>
           <div className="grid grid-cols-2 gap-2">
-            <label className="text-[9px] text-[#8794A6]">Start
-              <input type="color" aria-label={`${label} start color`} value={stops[0].color}
-                onChange={(event) => updateStop(0, event.target.value)}
-                className="mt-1 h-7 w-full rounded border border-[#344255] bg-transparent cursor-pointer" />
-            </label>
-            <label className="text-[9px] text-[#8794A6]">End
-              <input type="color" aria-label={`${label} end color`} value={stops[stops.length - 1].color}
-                onChange={(event) => updateStop(stops.length - 1, event.target.value)}
-                className="mt-1 h-7 w-full rounded border border-[#344255] bg-transparent cursor-pointer" />
-            </label>
+            <RgbColorControl compact label="Start" value={stops[0].color} onChange={(color) => updateStop(0, color)} />
+            <RgbColorControl compact label="End" value={stops[stops.length - 1].color} onChange={(color) => updateStop(stops.length - 1, color)} />
           </div>
           <div className="grid grid-cols-2 gap-2 items-end">
             <label className="text-[9px] text-[#8794A6]">Gradient Type
@@ -1320,12 +1312,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   onChange={(value) => onUpdateLightProps(selectedClip.id, { intensity: value })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
               </label>
-              <label className="block text-[10px] text-[#9BA1AD]">Light Color
-                <input type="color" aria-label="Light Color" value={selectedClip.lightProps.color}
-                  disabled={Boolean(selectedClip.lightProps.useTemperature)}
-                  onChange={(event) => onUpdateLightProps(selectedClip.id, { color: event.target.value })}
-                  className="mt-1 h-7 w-full rounded bg-transparent border border-[#2B303A] cursor-pointer disabled:opacity-40" />
-              </label>
+              <RgbColorControl compact label="Light Color" value={selectedClip.lightProps.color}
+                disabled={Boolean(selectedClip.lightProps.useTemperature)}
+                onChange={(color) => onUpdateLightProps(selectedClip.id, { color })} />
             </div>
 
             <div className="border-t border-[#2B303A] pt-3 space-y-2">
@@ -1456,21 +1445,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <span className="text-xs font-semibold text-[#E6E8EC] block">
               Solid Matte Settings
             </span>
-            <ColorPalettePicker
-              onApply={(palette) => onUpdateSolidProps(selectedClip.id, { color: palette.colors[1] })}
-            />
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] text-[#C8CDD6]">Solid Color</label>
-              <input
-                type="color"
-                aria-label="Solid Color"
-                value={selectedClip.solidProps.color}
-                onChange={(e) =>
-                  onUpdateSolidProps(selectedClip.id, { color: e.target.value })
-                }
-                className="w-8 h-6 rounded bg-transparent border border-[#2B303A] cursor-pointer"
-              />
-            </div>
+            <RgbColorControl label="Solid Fill" value={selectedClip.solidProps.color}
+              onChange={(color) => onUpdateSolidProps(selectedClip.id, { color })} />
           </div>
         )}
 
@@ -1498,20 +1474,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] text-[#C8CDD6]">Stroke Color</label>
-              <input
-                type="color"
-                aria-label="Path Stroke Color"
-                value={selectedClip.pathProps.strokeColor}
-                onChange={(e) =>
-                  onUpdatePathProps(selectedClip.id, {
-                    strokeColor: e.target.value,
-                  })
-                }
-                className="w-8 h-6 rounded bg-transparent border border-[#2B303A] cursor-pointer"
-              />
-            </div>
+            <RgbColorControl compact label="Path Stroke" value={selectedClip.pathProps.strokeColor}
+              onChange={(color) => onUpdatePathProps(selectedClip.id, { strokeColor: color })} />
           </div>
         )}
 
@@ -1593,27 +1557,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <label className="text-[10px] text-[#9BA1AD]">Fill
-                <input type="color" aria-label="Text Color" value={selectedClip.textProps.color}
-                  onChange={(e) => onUpdateTextProps(selectedClip.id, { color: e.target.value })}
-                  className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
-              </label>
-              <label className="text-[10px] text-[#9BA1AD]">Outline
-                <input type="color" aria-label="Text Outline Color" value={selectedClip.textProps.strokeColor ?? '#0F172A'}
-                  onChange={(e) => onUpdateTextProps(selectedClip.id, { strokeColor: e.target.value })}
-                  className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
-              </label>
-              <label className="text-[10px] text-[#9BA1AD]">Background
-                <input type="color" aria-label="Text Background Color" value={selectedClip.textProps.backgroundColor ?? '#111827'}
-                  onChange={(e) => onUpdateTextProps(selectedClip.id, { backgroundColor: e.target.value })}
-                  className="mt-1 w-full h-8 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
-              </label>
+            <div className="space-y-2">
+              <RgbColorControl label="Text Fill" value={selectedClip.textProps.color}
+                onChange={(color) => onUpdateTextProps(selectedClip.id, { color, fillGradient: undefined })} />
+              <RgbColorControl label="Text Outline" value={selectedClip.textProps.strokeColor ?? '#0F172A'}
+                onChange={(strokeColor) => onUpdateTextProps(selectedClip.id, { strokeColor, strokeGradient: undefined })} />
+              <RgbColorControl label="Text Background" value={selectedClip.textProps.backgroundColor ?? '#111827'}
+                onChange={(backgroundColor) => onUpdateTextProps(selectedClip.id, { backgroundColor })} />
             </div>
-            <ColorPalettePicker onApply={(palette) => onUpdateTextProps(selectedClip.id, {
-              color: palette.colors[0], strokeColor: palette.colors[2], backgroundColor: palette.colors[1],
-              fillGradient: undefined, strokeGradient: undefined,
-            })} />
             <GradientEditor label="Text Fill Gradient" value={selectedClip.textProps.fillGradient}
               fallbackStart={selectedClip.textProps.color} fallbackEnd={selectedClip.textProps.strokeColor ?? '#38BDF8'}
               onChange={(fillGradient) => onUpdateTextProps(selectedClip.id, { fillGradient })} />
@@ -1636,12 +1587,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <ScrubbyNumberInput ariaLabel="3D Text Extrusion Depth" step={1} unit="px" value={selectedClip.textProps.extrusionDepth ?? 24}
                   onChange={(value) => onUpdateTextProps(selectedClip.id, { extrusionDepth: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-[10px] text-[#9BA1AD]">Side Material</label>
-                  <input type="color" aria-label="3D Text Extrusion Color" value={selectedClip.textProps.extrusionColor ?? '#334155'}
-                    onChange={(e) => onUpdateTextProps(selectedClip.id, { extrusionColor: e.target.value })}
-                    className="w-10 h-7 rounded bg-transparent border border-[#2B303A] cursor-pointer" />
-                </div>
+                <RgbColorControl compact label="Side Material" value={selectedClip.textProps.extrusionColor ?? '#334155'}
+                  onChange={(extrusionColor) => onUpdateTextProps(selectedClip.id, { extrusionColor })} />
                 <span className="text-[9px] text-[#8B95A7]">Text is rasterized into the existing 3D camera plane; extrusion depth and material are editable per text layer.</span>
               </div>
             )}
@@ -1740,18 +1687,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] text-[#C8CDD6]">Particle Color</label>
-              <input
-                type="color"
-                aria-label="Particle Color"
-                value={selectedClip.particleProps.color}
-                onChange={(e) =>
-                  onUpdateParticleProps(selectedClip.id, { color: e.target.value })
-                }
-                className="w-8 h-6 rounded bg-transparent border border-[#2B303A] cursor-pointer"
-              />
-            </div>
+            <RgbColorControl compact label="Particle Color" value={selectedClip.particleProps.color}
+              onChange={(color) => onUpdateParticleProps(selectedClip.id, { color })} />
           </div>
         )}
 
@@ -1808,18 +1745,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             ) : (
               <div className="text-[10px] text-[#7E8594]">Enable the 3D switch above to extrude this shape</div>
             )}
-            <ColorPalettePicker
-              onApply={(palette) => onUpdateShapeProps(selectedClip.id, {
-                fillColor: palette.colors[0], strokeColor: palette.colors[2],
-                fillGradient: undefined, strokeGradient: undefined,
-              })}
-            />
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] text-[#C8CDD6]">Fill Color</label>
-              <input type="color" aria-label="Shape Fill Color" value={selectedClip.shapeProps.fillColor === 'transparent' ? '#FFFFFF' : selectedClip.shapeProps.fillColor}
-                onChange={(event) => onUpdateShapeProps(selectedClip.id, { fillColor: event.target.value, fillGradient: undefined })}
-                className="h-7 w-10 rounded border border-[#303744] bg-transparent cursor-pointer" />
-            </div>
+            <RgbColorControl label="Shape Fill" value={selectedClip.shapeProps.fillColor}
+              onChange={(fillColor) => onUpdateShapeProps(selectedClip.id, { fillColor, fillGradient: undefined })} />
             <GradientEditor label="Shape Fill Gradient" value={selectedClip.shapeProps.fillGradient}
               fallbackStart={selectedClip.shapeProps.fillColor === 'transparent' ? '#38BDF8' : selectedClip.shapeProps.fillColor}
               fallbackEnd={selectedClip.shapeProps.strokeColor}
@@ -1879,20 +1806,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </optgroup>
               </select>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-[11px] text-[#C8CDD6]">Stroke Color</label>
-              <input
-                type="color"
-                aria-label="Stroke Color"
-                value={selectedClip.shapeProps.strokeColor}
-                onChange={(e) =>
-                  onUpdateShapeProps(selectedClip.id, {
-                    strokeColor: e.target.value,
-                  })
-                }
-                className="w-8 h-6 rounded bg-transparent border border-[#2B303A] cursor-pointer"
-              />
-            </div>
+            <RgbColorControl compact label="Shape Stroke" value={selectedClip.shapeProps.strokeColor}
+              onChange={(strokeColor) => onUpdateShapeProps(selectedClip.id, { strokeColor, strokeGradient: undefined })} />
           </div>
         )}
 
@@ -2351,14 +2266,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           </label>
                         </div>
                       </div>
-                      <div className="rounded border border-[#39304C] bg-[#100F18] px-2.5 py-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#C4B5FD]">Live Effect Preview</span>
-                          <span className={`text-[8px] font-semibold ${fx.enabled ? 'text-[#5EEAD4]' : 'text-[#94A3B8]'}`}>{fx.enabled ? 'ACTIVE IN PROGRAM MONITOR' : 'BYPASSED'}</span>
-                        </div>
-                        <p className="mt-1 text-[9px] leading-4 text-[#98A5B8]">The Program Monitor renders the selected footage with this effect at the current playhead. Use the eye button to bypass or enable it.</p>
-                      </div>
-                    {Object.entries(fx.params).map(([key]) => {
+                      {Object.entries(fx.params).map(([key]) => {
                       const step = getParamStep(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
                       const keyframes = fx.keyframes?.[key] ?? [];
