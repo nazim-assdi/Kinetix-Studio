@@ -219,6 +219,9 @@ export interface EffectItem {
   name: string;
   enabled: boolean;
   params: Record<string, number>;
+  /** Optional clip-local time range in seconds. Omitted bounds use the full clip duration. */
+  startTime?: number;
+  endTime?: number;
   /** Per-parameter AE-style animation curves using clip-local timeline seconds. */
   keyframes?: Record<string, Keyframe[]>;
   /** Registry identity for a compiled Kinetix effect extension. */
@@ -359,11 +362,24 @@ export interface MotionTrackData {
   points: MotionTrackPoint[];
 }
 
+export interface GradientStop {
+  offset: number;
+  color: string;
+  opacity?: number;
+}
+
+export interface GradientFill {
+  type: 'linear' | 'radial';
+  angle: number;
+  stops: GradientStop[];
+}
+
 export interface TextLayerProps {
   text: string;
   fontSize: number;
   fontFamily?: string;
   color: string;
+  fillGradient?: GradientFill;
   fontWeight: number;
   letterSpacing: number;
   align: 'left' | 'center' | 'right';
@@ -372,6 +388,7 @@ export interface TextLayerProps {
   extrusionDepth?: number;
   extrusionColor?: string;
   strokeColor?: string;
+  strokeGradient?: GradientFill;
   strokeWidth?: number;
   animator?: TextAnimatorPreset;
   /** Overall animator strength from 0 to 200 percent. */
@@ -391,7 +408,9 @@ export interface ShapeLayerProps {
   width: number;
   height: number;
   fillColor: string;
+  fillGradient?: GradientFill;
   strokeColor: string;
+  strokeGradient?: GradientFill;
   strokeWidth: number;
   cornerRadius: number;
   sides?: number;
@@ -422,6 +441,8 @@ export interface PathLayerProps {
   strokeColor: string;
   strokeWidth: number;
   fillColor: string;
+  fillGradient?: GradientFill;
+  strokeGradient?: GradientFill;
   trimStart: number; // 0..100
   trimEnd: number; // 0..100
   dashed: boolean;
