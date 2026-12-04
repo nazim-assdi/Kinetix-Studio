@@ -4,11 +4,57 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 
 type ViewportFxOptions = {
   ambientOcclusion: boolean;
   godRays: boolean;
+  bloom: boolean;
+  vignette: boolean;
+  chromaticAberration: boolean;
+  colorGrade: boolean;
   lightWorldPosition?: THREE.Vector3;
+};
+
+const VignetteShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    offset: { value: 0.82 },
+    darkness: { value: 0.34 },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float offset; uniform float darkness; varying vec2 vUv;
+    void main(){ vec4 color=texture2D(tDiffuse,vUv); vec2 centered=(vUv-0.5)*vec2(1.0,0.86); float edge=smoothstep(offset,1.18,length(centered)*2.0); color.rgb*=1.0-edge*darkness; gl_FragColor=color; }
+  `,
+};
+
+const ChromaticShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    amount: { value: 0.0022 },
+    angle: { value: 0.0 },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float amount; uniform float angle; varying vec2 vUv;
+    void main(){ vec2 axis=normalize(vUv-0.5+vec2(cos(angle),sin(angle))*0.0001); vec2 shift=axis*amount; float r=texture2D(tDiffuse,vUv+shift).r; float g=texture2D(tDiffuse,vUv).g; float b=texture2D(tDiffuse,vUv-shift).b; float a=texture2D(tDiffuse,vUv).a; gl_FragColor=vec4(r,g,b,a); }
+  `,
+};
+
+const ColorGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    exposure: { value: 1.0 },
+    contrast: { value: 1.06 },
+    saturation: { value: 1.08 },
+    temperature: { value: 0.025 },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.0,1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float exposure; uniform float contrast; uniform float saturation; uniform float temperature; varying vec2 vUv;
+    void main(){ vec4 source=texture2D(tDiffuse,vUv); vec3 c=source.rgb*exposure; c=(c-0.5)*contrast+0.5; float y=dot(c,vec3(0.2126,0.7152,0.0722)); c=mix(vec3(y),c,saturation); c+=vec3(temperature,-temperature*0.18,-temperature); gl_FragColor=vec4(max(c,vec3(0.0)),source.a); }
+  `,
 };
 
 const GodRaysShader = {
@@ -59,6 +105,10 @@ export class SceneViewportPostFX3D {
   private readonly composer: EffectComposer;
   private readonly ssao: SSAOPass;
   private readonly godRays: ShaderPass;
+  private readonly bloom: UnrealBloomPass;
+  private readonly vignette: ShaderPass;
+  private readonly chromatic: ShaderPass;
+  private readonly colorGrade: ShaderPass;
   private readonly outputPass: OutputPass;
   private readonly renderPass: RenderPass;
   private readonly projectedLight = new THREE.Vector3();
@@ -81,9 +131,21 @@ export class SceneViewportPostFX3D {
     this.ssao.output = SSAOPass.OUTPUT.Default;
     this.godRays = new ShaderPass(GodRaysShader);
     this.godRays.enabled = false;
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(this.width, this.height), 0.55, 0.38, 0.82);
+    this.bloom.enabled = false;
+    this.vignette = new ShaderPass(VignetteShader);
+    this.vignette.enabled = false;
+    this.chromatic = new ShaderPass(ChromaticShader);
+    this.chromatic.enabled = false;
+    this.colorGrade = new ShaderPass(ColorGradeShader);
+    this.colorGrade.enabled = false;
     this.composer.addPass(this.renderPass);
     this.composer.addPass(this.ssao);
+    this.composer.addPass(this.bloom);
     this.composer.addPass(this.godRays);
+    this.composer.addPass(this.chromatic);
+    this.composer.addPass(this.vignette);
+    this.composer.addPass(this.colorGrade);
     this.outputPass = new OutputPass();
     this.composer.addPass(this.outputPass);
   }
@@ -104,6 +166,10 @@ export class SceneViewportPostFX3D {
     const useRays = options.godRays;
     this.ssao.enabled = useAo;
     this.godRays.enabled = useRays;
+    this.bloom.enabled = options.bloom;
+    this.vignette.enabled = options.vignette;
+    this.chromatic.enabled = options.chromaticAberration;
+    this.colorGrade.enabled = options.colorGrade;
     if (useRays && options.lightWorldPosition) {
       this.projectedLight.copy(options.lightWorldPosition).project(camera);
       const visible = this.projectedLight.z >= -1 && this.projectedLight.z <= 1;
