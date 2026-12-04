@@ -375,6 +375,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onAddEffect,
   onToggleEffect,
   onUpdateEffectParam,
+  onUpdateEffectRange,
   onToggleEffectParamKeyframing,
   onToggleEffectParamKeyframeAtPlayhead,
   onRemoveEffect,
