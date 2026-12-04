@@ -67,6 +67,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [qualityId, setQualityId] = useState<ExportQualityId>('compact');
+  const [motionBlurEnabled, setMotionBlurEnabled] = useState(false);
+  const [motionBlurAngle, setMotionBlurAngle] = useState(180);
+  const [motionBlurSamples, setMotionBlurSamples] = useState<2 | 4 | 8>(4);
   const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>(
     workArea?.enabled ? 'workArea' : 'full'
   );
@@ -216,27 +219,61 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         height: outH,
         fitMode: aspectId === 'sequence' ? composition.fitMode ?? 'contain' : 'cover',
       };
+      const temporalSampleCanvas = motionBlurEnabled ? document.createElement('canvas') : null;
+      if (temporalSampleCanvas) {
+        temporalSampleCanvas.width = outW;
+        temporalSampleCanvas.height = outH;
+      }
 
       for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
         if (abortRef.current) throw new Error('Render cancelled.');
         const time = Math.min(endSec, startSec + frameIndex / exportFps);
-        await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
+        if (motionBlurEnabled && temporalSampleCanvas) {
+          context.clearRect(0, 0, outW, outH);
+          context.globalCompositeOperation = 'lighter';
+          context.globalAlpha = 1 / motionBlurSamples;
+          const shutterSpan = (motionBlurAngle / 360) / exportFps;
+          for (let sampleIndex = 0; sampleIndex < motionBlurSamples; sampleIndex++) {
+            if (abortRef.current) throw new Error('Render cancelled.');
+            const sampleOffset = ((sampleIndex + 0.5) / motionBlurSamples - 0.5) * shutterSpan;
+            const sampleTime = Math.max(startSec, Math.min(Math.max(startSec, endSec - 0.0001), time + sampleOffset));
+            await awaitMediaReadyForFrame(mediaCache, clips, sampleTime, exportFps);
+            renderCompositionFrame({
+              canvas: temporalSampleCanvas,
+              composition: frameComposition,
+              tracks,
+              clips,
+              playheadTime: sampleTime,
+              selectedClipId: null,
+              showSafeMargins: false,
+              showTransparencyGrid: false,
+              cameraAngle: 'active',
+              isPlaying: false,
+              mediaCache,
+              drawGizmo: false,
+            });
+            context.drawImage(temporalSampleCanvas, 0, 0);
+          }
+          context.globalAlpha = 1;
+          context.globalCompositeOperation = 'source-over';
+        } else {
+          await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
+          renderCompositionFrame({
+            canvas,
+            composition: frameComposition,
+            tracks,
+            clips,
+            playheadTime: time,
+            selectedClipId: null,
+            showSafeMargins: false,
+            showTransparencyGrid: false,
+            cameraAngle: 'active',
+            isPlaying: false,
+            mediaCache,
+            drawGizmo: false,
+          });
+        }
         if (abortRef.current) throw new Error('Render cancelled.');
-
-        renderCompositionFrame({
-          canvas,
-          composition: frameComposition,
-          tracks,
-          clips,
-          playheadTime: time,
-          selectedClipId: null,
-          showSafeMargins: false,
-          showTransparencyGrid: false,
-          cameraAngle: 'active',
-          isPlaying: false,
-          mediaCache,
-          drawGizmo: false,
-        });
 
         const pixels = context.getImageData(0, 0, outW, outH);
         if (frameIndex === 0) {
@@ -437,6 +474,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="rounded border border-[#33445B] bg-[#101822] p-3 space-y-2">
+            <label className="flex items-center gap-2 text-[11px] font-semibold text-[#D4E4F8]">
+              <input type="checkbox" checked={motionBlurEnabled} disabled={status === 'rendering'}
+                onChange={(event) => setMotionBlurEnabled(event.target.checked)} />
+              Export Motion Blur · Temporal Samples
+            </label>
+            {motionBlurEnabled && (
+              <div className="grid grid-cols-2 gap-3">
+                <label className="text-[10px] text-[#8FA4BE]">Shutter Angle · {motionBlurAngle}°
+                  <input type="range" min={45} max={360} step={15} value={motionBlurAngle} disabled={status === 'rendering'}
+                    onChange={(event) => setMotionBlurAngle(Number(event.target.value))}
+                    className="mt-1 w-full accent-[#60A5FA]" />
+                </label>
+                <label className="text-[10px] text-[#8FA4BE]">Temporal Samples
+                  <select value={motionBlurSamples} disabled={status === 'rendering'}
+                    onChange={(event) => setMotionBlurSamples(Number(event.target.value) as 2 | 4 | 8)}
+                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-2 py-1.5 text-[10px] text-white">
+                    <option value={2}>2 · Faster</option><option value={4}>4 · Balanced</option><option value={8}>8 · Smoothest</option>
+                  </select>
+                </label>
+              </div>
+            )}
+            <p className="text-[9px] leading-4 text-[#7E91AA]">Each frame is rendered at multiple sub-frame times and blended. More samples improve blur smoothness but increase export time proportionally.</p>
           </div>
 
           <div className="rounded bg-[#111215] border border-[#262B34] p-3 text-xs text-[#9BA1AD] space-y-1">
