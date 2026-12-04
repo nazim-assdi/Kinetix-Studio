@@ -273,7 +273,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedKf, selectedKfGroup, keyframeClipboard, selectedClipId, clips, playheadTime, onPasteKeyframes]);
+  }, [selectedKf, selectedKfGroup, keyframeClipboard, selectedClipId, clips, playheadTime, onPasteKeyframes, onDeleteKeyframe]);
 
   const updateSelection = (ids: string[]) => {
     setSelectedClipIds(ids);
@@ -1444,7 +1444,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         >
           <div className="truncate px-2 py-1 text-[9px] font-bold uppercase tracking-[0.12em] text-[#BDADE8]">{keyframeContextMenu.prop} keyframe</div>
           <button type="button" role="menuitem" onClick={() => {
-            const clip = clips.find((item) => item.id === keyframeContextMenu.clipId);
             const sourceSelection = selectedKfGroup.length ? selectedKfGroup : [selectedKf ?? keyframeContextMenu];
             const keyframes = sourceSelection.flatMap((item) => {
               const sourceClip = clips.find((candidate) => candidate.id === item.clipId);
