@@ -83,6 +83,7 @@ import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFl
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
 import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
+import { applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from './scenePostEffects3d';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
@@ -1955,4 +1956,47 @@ test('WebGPU fluid backend can fall back cleanly when the runtime has no GPU ada
   }
   assert.equal(backend.isReady, true, 'WebGPU backend reports ready after successful adapter and pipeline setup');
   backend.dispose();
+});
+
+
+test('3D viewport mesh effects apply and restore safely', () => {
+  const group = new THREE.Group();
+  const originalMaterial = new THREE.MeshStandardMaterial({ color: '#9abbdc', roughness: 0.45 });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), originalMaterial);
+  group.add(mesh);
+
+  assert.equal(applyCelShading(mesh, true), 1);
+  assert.ok(mesh.material instanceof THREE.MeshToonMaterial);
+  assert.equal(applyCelShading(mesh, false), 1);
+  assert.equal(mesh.material, originalMaterial);
+
+  assert.equal(applyLowPolyShading(mesh, true), 1);
+  assert.equal((mesh.material as THREE.MeshStandardMaterial).flatShading, true);
+  assert.equal(applyLowPolyShading(mesh, false), 1);
+  assert.equal((mesh.material as THREE.MeshStandardMaterial).flatShading, false);
+
+  assert.equal(applyProceduralSurfaceRelief(mesh, 1), 1);
+  const reliefMaterial = mesh.material as THREE.MeshStandardMaterial;
+  assert.ok(reliefMaterial.bumpMap);
+  assert.ok(reliefMaterial.displacementMap);
+  assert.equal(applyProceduralSurfaceRelief(mesh, 0), 1);
+  assert.equal((mesh.material as THREE.MeshStandardMaterial).bumpMap, null);
+  assert.equal((mesh.material as THREE.MeshStandardMaterial).displacementMap, null);
+
+  assert.equal(applyMorphShape(mesh, 'cube', 0.7), 1);
+  assert.equal(mesh.morphTargetInfluences?.[0], 0.7);
+  assert.ok(mesh.geometry.morphAttributes.position?.length === 1);
+  assert.equal(applyMorphShape(mesh, 'sphere', 0), 1);
+  assert.equal(mesh.morphTargetInfluences?.[0], 0);
+
+  assert.equal(group.children.length, 1);
+  assert.equal(voxelizeMesh(mesh, true, 10), true);
+  assert.equal(mesh.visible, false);
+  assert.equal(group.children.length, 2);
+  const voxel = group.children.find((child) => child !== mesh);
+  assert.ok(voxel instanceof THREE.InstancedMesh);
+  assert.equal((voxel as THREE.InstancedMesh).count > 0, true);
+  assert.equal(voxelizeMesh(mesh, false, 10), true);
+  assert.equal(mesh.visible, true);
+  assert.equal(group.children.length, 1);
 });
