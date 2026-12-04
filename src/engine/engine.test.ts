@@ -2021,3 +2021,40 @@ test('effect In/Out ranges activate only inside clip-local time', () => {
   assert.equal(isEffectActiveAtTime(effect, 0.8, 1), true);
   assert.equal(isEffectActiveAtTime(effect, 1.1, 1), false);
 });
+
+
+test('splitting a clip slices timed effects and rebases effect parameter keyframes', () => {
+  const clip = makeClip({
+    start: 0,
+    duration: 4,
+    effects: [{
+      id: 'timed-glow',
+      type: 'glow',
+      name: 'Timed Glow',
+      enabled: true,
+      params: { intensity: 40 },
+      startTime: 1,
+      endTime: 3,
+      keyframes: {
+        intensity: [
+          { id: 'fx-kf-0', time: 0, value: 0, easing: 'linear' },
+          { id: 'fx-kf-1', time: 1, value: 10, easing: 'linear' },
+          { id: 'fx-kf-3', time: 3, value: 30, easing: 'linear' },
+          { id: 'fx-kf-4', time: 4, value: 40, easing: 'linear' },
+        ],
+      },
+    }],
+  });
+  const split = splitClipAtTime(clip, 2);
+  assert.ok(split);
+  const [left, right] = split!;
+  assert.equal(left.effects[0].startTime, 1);
+  assert.equal(left.effects[0].endTime, 2);
+  assert.equal(right.effects[0].startTime, 0);
+  assert.equal(right.effects[0].endTime, 1);
+  assert.equal(right.effects[0].id, 'timed-glow_r');
+  assert.deepEqual(left.effects[0].keyframes?.intensity?.map((frame) => frame.time), [0, 1, 2]);
+  assert.deepEqual(right.effects[0].keyframes?.intensity?.map((frame) => frame.time), [0, 1, 2]);
+  assert.ok(Math.abs((right.effects[0].keyframes?.intensity?.[0].value ?? 0) - 20) < 0.001);
+  assert.ok(Math.abs((right.effects[0].keyframes?.intensity?.[1].value ?? 0) - 30) < 0.001);
+});
