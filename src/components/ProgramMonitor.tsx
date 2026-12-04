@@ -16,8 +16,6 @@ import {
   Square,
   Check,
   X,
-  Expand,
-  Minimize2,
   Type,
   Diamond,
   ZoomIn,
@@ -300,10 +298,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   };
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
-  const [showOutsideFrame, setShowOutsideFrame] = useState(true);
-  const previewOverflow = showOutsideFrame
-    ? Math.round(Math.min(800, Math.max(240, Math.max(composition.width, composition.height) * 0.35)))
-    : 0;
+  const previewOverflow = Math.round(Math.min(800, Math.max(240, Math.max(composition.width, composition.height) * 0.35)));
   const previewRenderScale = previewQuality === 'draft' ? 0.5
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
@@ -551,6 +546,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       centerY: number;
       baseWidth: number;
       baseHeight: number;
+      projectedResizeHandle?: { x: number; y: number };
     } | null = null;
 
     for (const track of visibleTracks) {
@@ -650,6 +646,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           rotationHandleHit ||
           pivotHandleHit ||
           maskControlHit;
+        let projectedResizeHandle: { x: number; y: number } | undefined;
 
         if (c.is3D) {
           const anchorX = world.anchorX ?? 0;
@@ -675,14 +672,33 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               activeCameraView
             )
           );
-          isInside = maskControlHit || (
-            projectedCorners.every((point) => point.visible) &&
-            pointInProjectedQuad(compX, compY, projectedCorners)
+          const cornersVisible = projectedCorners.every((point) => point.visible);
+          if (cornersVisible && c.id === selectedClipId && tool === 'select' && (c.kind === 'shape' || c.kind === 'text')) {
+            const midpoint = (a: number, b: number) => (a + b) * 0.5;
+            const resizeHandles = [
+              { x: -1, y: -1, px: projectedCorners[0].x, py: projectedCorners[0].y },
+              { x: 0, y: -1, px: midpoint(projectedCorners[0].x, projectedCorners[1].x), py: midpoint(projectedCorners[0].y, projectedCorners[1].y) },
+              { x: 1, y: -1, px: projectedCorners[1].x, py: projectedCorners[1].y },
+              { x: 1, y: 0, px: midpoint(projectedCorners[1].x, projectedCorners[2].x), py: midpoint(projectedCorners[1].y, projectedCorners[2].y) },
+              { x: 1, y: 1, px: projectedCorners[2].x, py: projectedCorners[2].y },
+              { x: 0, y: 1, px: midpoint(projectedCorners[2].x, projectedCorners[3].x), py: midpoint(projectedCorners[2].y, projectedCorners[3].y) },
+              { x: -1, y: 1, px: projectedCorners[3].x, py: projectedCorners[3].y },
+              { x: -1, y: 0, px: midpoint(projectedCorners[3].x, projectedCorners[0].x), py: midpoint(projectedCorners[3].y, projectedCorners[0].y) },
+            ];
+            const closest = resizeHandles
+              .map((handle) => ({ ...handle, distance: Math.hypot(compX - handle.px, compY - handle.py) }))
+              .sort((a, b) => a.distance - b.distance)[0];
+            if (closest && closest.distance <= Math.max(12, 17 * geometry.scaleX)) {
+              projectedResizeHandle = { x: closest.x, y: closest.y };
+            }
+          }
+          isInside = Boolean(projectedResizeHandle) || maskControlHit || (
+            cornersVisible && pointInProjectedQuad(compX, compY, projectedCorners)
           );
         }
 
         if (isInside) {
-          hitInfo = { clip: c, localX, localY, halfW, halfH, scaleX: effScaleX, scaleY: effScaleY, rotationRad, centerX: cx, centerY: cy, baseWidth: baseW, baseHeight: baseH };
+          hitInfo = { clip: c, localX, localY, halfW, halfH, scaleX: effScaleX, scaleY: effScaleY, rotationRad, centerX: cx, centerY: cy, baseWidth: baseW, baseHeight: baseH, ...(projectedResizeHandle ? { projectedResizeHandle } : {}) };
           break;
         }
       }
@@ -787,6 +803,27 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         scaleX: layerScaleX,
         scaleY: layerScaleY,
       };
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (tool === 'select' && hitClip.id === selectedClipId && hitClip.is3D && hitInfo.projectedResizeHandle && (hitClip.kind === 'shape' || hitClip.kind === 'text')) {
+      const handle = hitInfo.projectedResizeHandle;
+      if (hitClip.kind === 'shape' && hitClip.shapeProps) {
+        const shapeTransform = evaluateClipTransform(hitClip, playheadTime);
+        dragRef.current = {
+          mode: 'resize-shape', clipId: hitClip.id, startClientX: e.clientX, startClientY: e.clientY,
+          origWidth: shapeTransform.shapeWidth ?? hitClip.shapeProps.width,
+          origHeight: shapeTransform.shapeHeight ?? hitClip.shapeProps.height,
+          signX: handle.x, signY: handle.y, rotationRad, scaleX: layerScaleX, scaleY: layerScaleY,
+        };
+      } else {
+        dragRef.current = {
+          mode: 'resize-text', clipId: hitClip.id, startClientX: e.clientX, startClientY: e.clientY,
+          origWidth: baseWidth, origHeight: baseHeight, origScale: transform.scale,
+          signX: handle.x, signY: handle.y, rotationRad, scaleX: layerScaleX, scaleY: layerScaleY,
+        };
+      }
       canvas.setPointerCapture(e.pointerId);
       return;
     }
@@ -1329,10 +1366,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <option value="100">100%</option><option value="125">125%</option><option value="150">150%</option>
             <option value="200">200%</option><option value="250">250%</option>
           </select>
-          <button type="button" onClick={() => setShowOutsideFrame((value) => !value)} aria-pressed={showOutsideFrame} title="Toggle editable workspace outside the sequence frame" className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${showOutsideFrame ? 'border-[#3B82F6]/60 bg-[#1B2A40] text-[#BFDBFE]' : 'border-[#343A46] bg-[#111215] text-[#9BA1AD] hover:text-white'}`}>
-            {showOutsideFrame ? <Minimize2 className="h-3 w-3" /> : <Expand className="h-3 w-3" />}
-            <span className="hidden 2xl:inline">Outside Frame</span>
-          </button>
           <button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
           <button type="button" onClick={() => selectedClipId && onRecordSelectedPose?.(selectedClipId)} disabled={!selectedClipId || !onRecordSelectedPose} title="Record transform keyframes at the current playhead" className="flex items-center gap-1 rounded-md border border-[#654B22] bg-[#2B2114] px-2 py-1 text-[10px] font-semibold text-[#FDE68A] hover:bg-[#423019] disabled:opacity-40"><Diamond className="h-3 w-3" /><span className="hidden 2xl:inline">Record Pose</span></button>
           <select
