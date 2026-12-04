@@ -37,7 +37,7 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
 
   const startPointerAction = (
     event: React.PointerEvent<HTMLElement>,
-    mode: 'move' | 'resize'
+    mode: 'move' | 'resize' | 'resize-width'
   ) => {
     if (event.button !== 0 || activePointer.current !== null) return;
     event.preventDefault();
@@ -73,6 +73,14 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
       }
 
       const maxWidth = Math.max(240, window.innerWidth - origin.x - 8);
+      if (mode === 'resize-width') {
+        finalRect = {
+          ...origin,
+          w: Math.round(Math.max(240, Math.min(maxWidth, origin.w + dx))),
+        };
+        setPreviewRect(finalRect);
+        return;
+      }
       const maxHeight = Math.max(170, window.innerHeight - origin.y - 62);
       finalRect = {
         ...origin,
@@ -126,6 +134,16 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
       <div className="min-h-0 min-w-0 flex flex-1 flex-col overflow-hidden bg-[#14161A]">
         {children}
       </div>
+      {panelId === 'controls' && (
+        <div
+          role="separator"
+          aria-label="Resize Effect Controls panel width"
+          aria-orientation="vertical"
+          onPointerDown={(event) => startPointerAction(event, 'resize-width')}
+          title="Drag to adjust the Effect Controls panel width"
+          className="absolute right-0 top-1/2 z-30 h-16 w-1.5 -translate-y-1/2 cursor-ew-resize touch-none rounded-l bg-[#66758B]/65 hover:bg-[#8FB6E9]"
+        />
+      )}
       <div
         role="separator"
         aria-label={`Resize ${title} panel`}
