@@ -251,8 +251,8 @@ const THREE_D_EFFECT_GROUPS: {
       { name: 'Layer Light Photometrics & Gobo', status: 'Available', detail: 'Timeline Spot Lights support procedural patterns and imported grayscale image cookies; Native 3D Studio projects user textures through up to two active Spot Lights.' },
       { name: 'Global Illumination', status: 'Limited', detail: 'Optional WebGPU Path Trace computes progressive multi-bounce indirect and environment lighting. Standard/Physical PBR materials pass through unchanged; other mesh materials are temporarily mapped to approximate PBR proxies and restored on exit. Line/point renderables remain excluded, and WebGPU is required.' },
       { name: 'Ray Tracing & Path Tracing', status: 'Limited', detail: 'A progressive WebGPU path tracer is available from the 3D Studio Path Trace toggle, with up to 8 bounces and 128 viewport samples. Unsupported mesh shaders are approximated with temporary PBR materials; line/point objects are omitted. WebGPU is required for this mode, while WebGL remains the normal viewport fallback.' },
-      { name: 'Ambient Occlusion', status: 'Not available', detail: 'A dedicated 3D screen-space or ray-traced AO pass is not wired in.' },
-      { name: 'Volumetric Lighting / God Rays', status: 'Not available', detail: 'True 3D participating-media light scattering is not implemented.' },
+      { name: 'Ambient Occlusion', status: 'Limited', detail: 'A toggleable Three.js SSAO viewport pass adds screen-space contact shading. It is a real-time screen-space approximation, not ray-traced or path-traced multi-bounce occlusion.' },
+      { name: 'Volumetric Lighting / God Rays', status: 'Limited', detail: 'A key-light-projected radial scattering pass adds animated-looking screen-space light shafts. It is not a full 3D participating-media volume or physically simulated scattering.' },
     ],
   },
   {
@@ -269,8 +269,8 @@ const THREE_D_EFFECT_GROUPS: {
     items: [
       { name: 'Procedural Nodes & Cloner', status: 'Limited', detail: 'Procedural geometry DAG and InstancedMesh cloner are available; effector transforms are CPU-generated.' },
       { name: 'BVH Sculpting & Multiresolution', status: 'Limited', detail: 'Inflate, Deflate, Smooth, Flatten and Grab brushes with manual subdivision levels.' },
-      { name: 'Displacement & Bump Mapping', status: 'Not available', detail: 'Dedicated texture-driven displacement and normal/bump mapping are not exposed yet.' },
-      { name: 'Morphing, Cel Shading & Voxel / Low Poly', status: 'Not available', detail: 'These are not currently implemented as 3D geometry or material effects.' },
+      { name: 'Displacement & Bump Mapping', status: 'Limited', detail: 'A procedural height texture drives material bump mapping and vertex displacement for selected meshes. Visible displacement quality depends on UVs and mesh tessellation.' },
+      { name: 'Morphing, Cel Shading & Voxel / Low Poly', status: 'Limited', detail: 'Selected meshes can morph toward sphere, cube or cylinder targets, use quantized toon lighting, switch to faceted flat shading, or convert sampled surface triangles into instanced voxels. This is not volumetric remeshing or a sculpting-grade retopology system.' },
     ],
   },
 ];
