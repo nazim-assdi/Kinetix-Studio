@@ -33,6 +33,7 @@ import {
 import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, type SceneSimulationRig } from '../engine/sceneSimulations3d';
 import { createVolumetricFluidRig, type VolumeEmitterMode, type VolumeEmitterSettings, type VolumeFluidRig } from '../engine/volumetricFluid3d';
+import { SceneViewportPostFX3D, applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from '../engine/scenePostEffects3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
 import {
@@ -360,6 +361,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const gizmoSceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const viewportPostFxRef = useRef<SceneViewportPostFX3D | null>(null);
+  const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const viewportFxConfigRef = useRef({ ambientOcclusion: false, godRays: false });
   const orbitRef = useRef<OrbitControls | null>(null);
   const transformRef = useRef<TransformControls | null>(null);
   const selectedRef = useRef<THREE.Object3D | null>(null);
@@ -403,6 +407,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [motionBlurEnabled, setMotionBlurEnabled] = useState(false);
   const [shutterAngle, setShutterAngle] = useState(180);
   const [motionBlurSamples, setMotionBlurSamples] = useState<4 | 8>(4);
+  const [ambientOcclusionEnabled, setAmbientOcclusionEnabled] = useState(false);
+  const [godRaysEnabled, setGodRaysEnabled] = useState(false);
+  const [celShadingEnabled, setCelShadingEnabled] = useState(false);
+  const [lowPolyEnabled, setLowPolyEnabled] = useState(false);
+  const [voxelEnabled, setVoxelEnabled] = useState(false);
+  const [surfaceReliefAmount, setSurfaceReliefAmount] = useState(0);
+  const [morphShape, setMorphShape] = useState<'sphere' | 'cube' | 'cylinder'>('sphere');
+  const [morphWeight, setMorphWeight] = useState(0);
   const [curveEditorOpen, setCurveEditorOpen] = useState(false);
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -449,6 +461,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const maskImageInputRef = useRef<HTMLInputElement>(null);
   const [sculptLevelInfo, setSculptLevelInfo] = useState({ current: 0, count: 1 });
   useEffect(() => { motionBlurConfigRef.current = { enabled: motionBlurEnabled, shutterAngle, samples: motionBlurSamples }; }, [motionBlurEnabled, shutterAngle, motionBlurSamples]);
+  useEffect(() => { viewportFxConfigRef.current = { ambientOcclusion: ambientOcclusionEnabled, godRays: godRaysEnabled }; }, [ambientOcclusionEnabled, godRaysEnabled]);
 
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
@@ -887,6 +900,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       keyLight.shadow.camera.top = 12;
       keyLight.shadow.camera.bottom = -12;
       scene.add(keyLight);
+      keyLightRef.current = keyLight;
 
       const ground = new THREE.Mesh(
         new THREE.PlaneGeometry(200, 200),
@@ -923,6 +937,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       gizmoSceneRef.current = gizmoScene;
       cameraRef.current = camera;
       rendererRef.current = activeRenderer;
+      try { viewportPostFxRef.current = new SceneViewportPostFX3D(activeRenderer, scene, camera); }
+      catch { viewportPostFxRef.current = null; }
       orbitRef.current = orbit;
       transformRef.current = transform;
       gridRef.current = grid;
@@ -935,6 +951,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         cameraRef.current.aspect = width / height;
         cameraRef.current.updateProjectionMatrix();
         rendererRef.current.setSize(width, height, false);
+        viewportPostFxRef.current?.setSize(width, height);
         const pathTrace = pathTracerRef.current;
         if (pathTrace) {
           pathTrace.renderer.setSize(width, height, false);
@@ -1050,11 +1067,19 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         if (playingRef.current && motionBlurConfigRef.current.enabled && frameDelta > 0) {
           renderTemporalBlur(activeRenderer, frameDelta);
         } else {
-          activeRenderer.autoClear = false;
-          activeRenderer.clear();
-          activeRenderer.render(helperScene, camera);
-          activeRenderer.render(scene, camera);
+          activeRenderer.autoClear = true;
+          activeRenderer.clear(true, true, true);
+          const postFx = viewportPostFxRef.current;
+          if (postFx) {
+            postFx.render(camera, {
+              ...viewportFxConfigRef.current,
+              lightWorldPosition: keyLightRef.current?.position,
+            });
+          } else {
+            activeRenderer.render(scene, camera);
+          }
           activeRenderer.clearDepth();
+          activeRenderer.render(helperScene, camera);
           activeRenderer.render(gizmoScene, camera);
           activeRenderer.autoClear = true;
         }
@@ -1088,6 +1113,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         pathTrace.hiddenObjects.forEach((visible, object) => { object.visible = visible; });
         pathTracerRef.current = null;
       }
+      viewportPostFxRef.current?.dispose();
+      viewportPostFxRef.current = null;
+      keyLightRef.current = null;
       const blurResources = temporalBlurRef.current;
       if (blurResources) {
         blurResources.targets.forEach((target) => target.dispose());
@@ -2436,6 +2464,14 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" onClick={() => setShowAxes((value) => !value)} title="Toggle axes" className={'rounded p-1.5 ' + (showAxes ? 'bg-[#2A4C70] text-white' : 'text-[#91A4BA]')}><Axis3D className="h-3.5 w-3.5" /></button>
             <button type="button" onClick={() => setWireframe((value) => !value)} title="Toggle wireframe" className={'rounded p-1.5 ' + (wireframe ? 'bg-[#2A4C70] text-white' : 'text-[#91A4BA]')}><Cuboid className="h-3.5 w-3.5" /></button>
             <button type="button" onClick={() => setShadows((value) => !value)} title="Toggle real-time shadows" className={'rounded p-1.5 ' + (shadows ? 'bg-[#2A4C70] text-white' : 'text-[#91A4BA]')}><Sun className="h-3.5 w-3.5" /></button>
+            <button type="button" onClick={() => setAmbientOcclusionEnabled((value) => !value)} title="Screen-space ambient occlusion" className={'rounded px-2 py-1.5 text-[9px] font-semibold ' + (ambientOcclusionEnabled ? 'bg-[#315A48] text-[#D5F5E6]' : 'text-[#91A4BA] hover:bg-[#253446]')}>AO</button>
+            <button type="button" onClick={() => setGodRaysEnabled((value) => !value)} title="Screen-space volumetric light shafts" className={'rounded px-2 py-1.5 text-[9px] font-semibold ' + (godRaysEnabled ? 'bg-[#65502E] text-[#FFE8BD]' : 'text-[#91A4BA] hover:bg-[#253446]')}>God Rays</button>
+            <button type="button" onClick={() => { const target = selectedRef.current; if (!target) return; const next = !celShadingEnabled; if (applyCelShading(target, next) > 0) setCelShadingEnabled(next); }} disabled={!selectedId} title="Toggle cel-shaded toon lighting on selected mesh" className={'rounded px-2 py-1.5 text-[9px] font-semibold disabled:opacity-35 ' + (celShadingEnabled ? 'bg-[#315A48] text-[#D5F5E6]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Cel</button>
+            <button type="button" onClick={() => { const target = selectedRef.current; if (!target) return; const next = !lowPolyEnabled; if (applyLowPolyShading(target, next) > 0) setLowPolyEnabled(next); }} disabled={!selectedId} title="Toggle faceted low-poly shading" className={'rounded px-2 py-1.5 text-[9px] font-semibold disabled:opacity-35 ' + (lowPolyEnabled ? 'bg-[#315A48] text-[#D5F5E6]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Low Poly</button>
+            <button type="button" onClick={() => { const target = selectedRef.current; if (!target) return; const next = surfaceReliefAmount > 0 ? 0 : 1.2; if (applyProceduralSurfaceRelief(target, next) > 0) setSurfaceReliefAmount(next); }} disabled={!selectedId} title="Apply procedural bump and vertex displacement maps to selected mesh" className={'rounded px-2 py-1.5 text-[9px] font-semibold disabled:opacity-35 ' + (surfaceReliefAmount > 0 ? 'bg-[#315A48] text-[#D5F5E6]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Relief</button>
+            <button type="button" onClick={() => { const target = selectedRef.current as THREE.Mesh | null; if (!target?.isMesh || target.isInstancedMesh) return; const next = !voxelEnabled; if (voxelizeMesh(target, next, 20)) setVoxelEnabled(next); }} disabled={!selectedId} title="Convert selected mesh surface to an instanced voxel style" className={'rounded px-2 py-1.5 text-[9px] font-semibold disabled:opacity-35 ' + (voxelEnabled ? 'bg-[#315A48] text-[#D5F5E6]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Voxel</button>
+            <select aria-label="3D morph target shape" value={morphShape} onChange={(event) => { const shape = event.target.value as 'sphere' | 'cube' | 'cylinder'; setMorphShape(shape); if (selectedRef.current) applyMorphShape(selectedRef.current, shape, morphWeight); }} disabled={!selectedId} className="max-w-[74px] rounded border border-[#344255] bg-[#111A26] px-1.5 py-1 text-[9px] text-[#B9C9DA] disabled:opacity-35"><option value="sphere">To Sphere</option><option value="cube">To Cube</option><option value="cylinder">To Cylinder</option></select>
+            <label className="flex items-center gap-1 rounded border border-[#344255] px-1.5 py-1 text-[9px] text-[#9FB2CA]" title="Morph selected mesh to target shape"><span>Morph</span><input aria-label="3D morph amount" type="range" min="0" max="1" step="0.01" value={morphWeight} disabled={!selectedId} onChange={(event) => { const value = Number(event.target.value); setMorphWeight(value); if (selectedRef.current) applyMorphShape(selectedRef.current, morphShape, value); }} className="w-14 accent-[#83B7EB] disabled:opacity-35" /></label>
             <button type="button" onClick={frameSelection} title="Frame selected object" className="rounded p-1.5 text-[#91A4BA] hover:bg-[#253446]"><Home className="h-3.5 w-3.5" /></button>
           </div>
 
