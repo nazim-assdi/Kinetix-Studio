@@ -261,7 +261,7 @@ const THREE_D_EFFECT_GROUPS: {
       { name: '3D Camera & Lens Controls', status: 'Available', detail: 'One-node and two-node aiming, linked Point of Interest, sensor formats, focal length/FOV, focus-target linking and camera shake.' },
       { name: '3D Depth of Field', status: 'Limited', detail: 'Depth-aware per-layer defocus with manual or linked focus, aperture, circle blur and 6/8/10/12-blade polygonal bokeh iris. It is a 2.5D layer-composite DOF, not a full physical camera sensor simulation.' },
       { name: '3D Motion Blur', status: 'Limited', detail: 'Scene Settings accumulates 4 or 8 full 3D temporal shutter samples across a configurable 45–360° shutter interval during playback. Eight samples improve temporal stability at higher GPU/memory cost. A depth-aware per-pixel velocity-buffer pass is still not implemented.' },
-      { name: 'Chromatic Aberration, Vignette & Color Grade', status: 'Limited', detail: 'These are available as 2D clip effects in the 2D Effects tab, not as 3D viewport post-processing.' },
+      { name: 'Chromatic Aberration, Vignette & Color Grade', status: 'Limited', detail: 'Native 3D Studio provides optional GPU passes for RGB chromatic aberration, lens vignette and basic cinematic color grading, alongside the matching 2D clip effects. They are screen-space finishing effects rather than physically based lens simulation.' },
     ],
   },
   {
