@@ -1321,7 +1321,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                               }
                             } catch { /* ignore invalid drag payload */ }
                           }}
-                          title={existing ? `${existing.name} · replace transition · ${existing.duration.toFixed(2)}s` : 'Insert a transition at this edit point'}
                           aria-label={existing
                             ? `Replace ${existing.name} transition`
                             : 'Insert a transition on this edit point'}
