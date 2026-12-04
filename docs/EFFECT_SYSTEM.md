@@ -38,6 +38,14 @@ The Native 3D Studio viewport now includes optional GPU post-processing and sele
 
 These controls are kept optional so lower-memory machines can leave expensive viewport passes disabled. They live in the 3D viewport toolbar, not in the 2D clip-effect stack. The effect browser reports them as Limited because their scope is deliberately narrower than dedicated production tools.
 
+## Timeline, gradients and export finishing
+
+The clip effect stack supports an optional **In / Out range** in clip-local seconds. If no range is set, the effect remains active for the whole clip. The renderer evaluates the effect only while the playhead is inside that range. Splitting a clip slices the In/Out range and rebases animated effect parameters on both resulting clips.
+
+Text and vector shape layers support solid colors plus **linear or radial two-stop gradients** for fill and outline. The palette picker can apply coordinated text/shape colors; selecting a palette returns those layers to solid fill so the chosen colors are immediately visible. Path layers can also carry gradient data in saved projects.
+
+The native video export dialog offers optional temporal **Export Motion Blur**. It renders 2, 4 or 8 sub-frame samples across the shutter interval and blends them into each output frame. More samples cost proportionally more render time. The preview workspace always retains the outside-frame pasteboard so off-frame layers stay visible; the frame boundary itself is still the export boundary.
+
 ## Bundled plug-in suites
 
 The original first-party suites remain available:
