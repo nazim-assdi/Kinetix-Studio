@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -124,6 +124,7 @@ interface TimelinePanelProps {
   onSeek: (time: number) => void;
   onSelectClip: (clipId: string | null) => void;
   onRenameClip?: (clipId: string, name: string) => void;
+  onRenameTrack?: (trackId: string, name: string) => void;
   onSelectionChange?: (clipIds: string[]) => void;
   onMoveClip: (clipId: string, newStart: number, newTrackId?: string) => void;
   onTrimClip: (clipId: string, edge: 'left' | 'right', newEdgeTime: number) => void;
@@ -182,6 +183,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSeek,
   onSelectClip,
   onRenameClip,
+  onRenameTrack,
   onSelectionChange,
   onMoveClip,
   onTrimClip,
@@ -208,6 +210,17 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   panelHeight = 300,
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
+  const [trackHeaderWidth, setTrackHeaderWidth] = useState(() => {
+    try {
+      const stored = Number(window.localStorage.getItem('kinetix_timeline_track_header_width'));
+      return Number.isFinite(stored) && stored >= 132 && stored <= 420 ? stored : 208;
+    } catch { return 208; }
+  });
+  const trackHeaderResizeRef = useRef<{ pointerId: number; startX: number; width: number } | null>(null);
+  const pendingZoomAnchorRef = useRef<{ time: number; viewportX: number } | null>(null);
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [editingTrackName, setEditingTrackName] = useState('');
+  const trackRenameCancelledRef = useRef(false);
   const [verticalZoom, setVerticalZoom] = useState(100);
   const [gainPenMode, setGainPenMode] = useState(false);
   const [expandedKeyframeClipId, setExpandedKeyframeClipId] = useState<string | null>(null);
@@ -232,6 +245,64 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   };
 
   const lanesScrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    try { window.localStorage.setItem('kinetix_timeline_track_header_width', String(trackHeaderWidth)); }
+    catch { /* Session-only when storage is unavailable. */ }
+  }, [trackHeaderWidth]);
+
+  useLayoutEffect(() => {
+    const anchor = pendingZoomAnchorRef.current;
+    const element = lanesScrollRef.current;
+    if (!anchor || !element) return;
+    element.scrollLeft = Math.max(0, anchor.time * pxPerSecond - anchor.viewportX);
+    pendingZoomAnchorRef.current = null;
+  }, [pxPerSecond]);
+
+  const handleTrackHeaderResizeStart = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || trackHeaderResizeRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    trackHeaderResizeRef.current = { pointerId: event.pointerId, startX: event.clientX, width: trackHeaderWidth };
+    const move = (pointerEvent: PointerEvent) => {
+      const origin = trackHeaderResizeRef.current;
+      if (!origin || pointerEvent.pointerId !== origin.pointerId) return;
+      setTrackHeaderWidth(Math.round(Math.max(132, Math.min(420, origin.width + pointerEvent.clientX - origin.startX))));
+    };
+    const finish = (pointerEvent: PointerEvent) => {
+      if (trackHeaderResizeRef.current?.pointerId !== pointerEvent.pointerId) return;
+      trackHeaderResizeRef.current = null;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  };
+
+  const handleTimelineWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    // Scroll = timeline zoom; Shift + scroll keeps normal vertical navigation.
+    if (event.shiftKey) return;
+    const element = lanesScrollRef.current;
+    if (!element) return;
+    event.preventDefault();
+    const rect = element.getBoundingClientRect();
+    const viewportX = Math.max(0, event.clientX - rect.left);
+    const anchorTime = (element.scrollLeft + viewportX) / pxPerSecond;
+    const factor = Math.pow(1.16, -event.deltaY / 100);
+    const nextZoom = Math.round(Math.max(18, Math.min(2400, pxPerSecond * factor)));
+    if (nextZoom === pxPerSecond) return;
+    pendingZoomAnchorRef.current = { time: anchorTime, viewportX };
+    setPxPerSecond(nextZoom);
+  };
+
+  const commitTrackRename = (trackId: string | null = editingTrackId) => {
+    if (!trackRenameCancelledRef.current && trackId && editingTrackName.trim()) {
+      onRenameTrack?.(trackId, editingTrackName.trim().slice(0, 80));
+    }
+    trackRenameCancelledRef.current = false;
+    setEditingTrackId(null);
+  };
   const keyframeDragDidMoveRef = useRef(false);
   const selectionAnchorRef = useRef<string | null>(selectedClipId);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>(selectedClipId ? [selectedClipId] : []);
@@ -578,9 +649,16 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   // Build tick marks every second
   const maxRulerSec = Math.ceil(totalWidth / pxPerSecond);
   const ticks: number[] = [];
-  for (let s = 0; s <= maxRulerSec; s++) {
-    ticks.push(s);
-  }
+  for (let s = 0; s <= maxRulerSec; s++) ticks.push(s);
+  const framePixelWidth = pxPerSecond / Math.max(1, composition.fps);
+  const totalFrameTicks = Math.ceil(maxRulerSec * composition.fps);
+  const frameTickStep = framePixelWidth >= 7
+    ? Math.max(1, Math.ceil(totalFrameTicks / 16000))
+    : framePixelWidth >= 3.5 ? Math.max(2, Math.ceil(totalFrameTicks / 16000)) : 0;
+  const frameTicks = frameTickStep > 0
+    ? Array.from({ length: Math.ceil(totalFrameTicks / frameTickStep) }, (_, index) => index * frameTickStep)
+      .filter((frame) => frame > 0 && frame % composition.fps !== 0)
+    : [];
 
   return (
     <section
@@ -800,11 +878,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           <div className="flex items-center gap-2 border-l border-[#2B303A] pl-2">
             <div className="flex items-center gap-1" title="Horizontal timeline zoom">
               <span className="text-[9px] text-[#7E8594]">H</span>
-              <button type="button" aria-label="Zoom Out Timeline Horizontally" onClick={() => setPxPerSecond((p) => Math.max(20, p - 16))} className="p-1 text-[#9BA1AD] hover:text-white">
+              <button type="button" aria-label="Zoom Out Timeline Horizontally" onClick={() => setPxPerSecond((p) => Math.max(18, Math.round(p / 1.2)))} className="p-1 text-[#9BA1AD] hover:text-white">
                 <ZoomOut className="w-3 h-3" />
               </button>
-              <input type="range" aria-label="Horizontal Timeline Zoom" min={20} max={300} value={pxPerSecond} onChange={(e) => setPxPerSecond(Number(e.target.value))} className="w-20 studio-slider" />
-              <button type="button" aria-label="Zoom In Timeline Horizontally" onClick={() => setPxPerSecond((p) => Math.min(300, p + 16))} className="p-1 text-[#9BA1AD] hover:text-white">
+              <input type="range" aria-label="Horizontal Timeline Zoom" min={18} max={2400} step={1} value={pxPerSecond} onChange={(e) => setPxPerSecond(Number(e.target.value))} className="w-20 studio-slider" />
+              <button type="button" aria-label="Zoom In Timeline Horizontally" onClick={() => setPxPerSecond((p) => Math.min(2400, Math.round(p * 1.2)))} className="p-1 text-[#9BA1AD] hover:text-white">
                 <ZoomIn className="w-3 h-3" />
               </button>
             </div>
@@ -822,7 +900,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       {/* Track Headers + Scrollable Lanes */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Left Track Header Column */}
-        <div className="w-52 shrink-0 bg-[#181A1F] border-r border-[#2B303A] flex flex-col">
+        <div style={{ width: trackHeaderWidth }} className="shrink-0 bg-[#181A1F] border-r border-[#2B303A] flex flex-col">
           {/* Ruler spacer */}
           <div className="h-7 shrink-0 border-b border-[#2B303A] px-3 flex items-center text-[11px] font-medium text-[#7E8594]">
             Tracks
@@ -947,9 +1025,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </div>
         </div>
 
+        <div
+          role="separator"
+          aria-label="Resize track lock panel"
+          aria-orientation="vertical"
+          onPointerDown={handleTrackHeaderResizeStart}
+          title="Drag left to shrink the track panel or right to widen it"
+          className="group relative z-30 w-1.5 shrink-0 cursor-col-resize touch-none bg-[#242A34] hover:bg-[#3B82F6]/50"
+        >
+          <span className="absolute left-0 top-1/2 h-12 w-full -translate-y-1/2 rounded-full bg-[#66758B] group-hover:bg-[#93C5FD]" />
+        </div>
+
         {/* Right Scrollable Ruler + Track Lanes */}
         <div
           ref={lanesScrollRef}
+          onWheel={handleTimelineWheel}
           className="flex-1 overflow-auto relative bg-[#111215]"
           onClick={() => setSelectedKf(null)}
         >
@@ -960,15 +1050,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               onPointerDown={handleRulerPointerDown}
               className="h-7 sticky top-0 z-20 bg-[#16181D] border-b border-[#2B303A] relative cursor-ew-resize"
             >
+              {frameTicks.map((frame) => {
+                const left = frame / composition.fps * pxPerSecond;
+                return (
+                  <div key={`frame-${frame}`} style={{ left }} className="absolute top-0 bottom-0 border-l border-[#27303D] pointer-events-none">
+                    {framePixelWidth >= 28 && (
+                      <span className="block pt-3 pl-0.5 font-mono-tabular text-[8px] text-[#66758A]">{String(frame % composition.fps).padStart(2, '0')}</span>
+                    )}
+                  </div>
+                );
+              })}
               {ticks.map((sec) => {
                 const left = sec * pxPerSecond;
                 return (
-                  <div
-                    key={sec}
-                    style={{ left }}
-                    className="absolute top-0 bottom-0 border-l border-[#2F3541] pointer-events-none"
-                  >
-                    <span className="font-mono-tabular text-[10px] text-[#7E8594] pl-1 leading-none block pt-1">
+                  <div key={sec} style={{ left }} className="absolute top-0 bottom-0 border-l border-[#465366] pointer-events-none">
+                    <span className="font-mono-tabular text-[10px] text-[#A7B1C1] pl-1 leading-none block pt-1">
                       {formatRulerTime(sec)}
                     </span>
                   </div>
