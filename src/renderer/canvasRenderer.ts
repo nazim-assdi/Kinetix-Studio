@@ -26,7 +26,7 @@ import {
   sampleGoboImageMask,
 } from '../engine/math3d';
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime, sampleMotionPath } from '../engine/keyframes';
-import { evaluateEffectStackAtTime } from '../engine/effectKeyframes';
+import { evaluateEffectStackAtTime, isEffectActiveAtTime } from '../engine/effectKeyframes';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
@@ -2555,8 +2555,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const rotRad = projection?.rotationRad ?? (world.rotation * Math.PI) / 180;
     const clipLocalTime = getClipTimelineTime(clip, playheadTime);
   const evaluatedEffects = evaluateEffectStackAtTime(clip.effects, clipLocalTime).filter((effect) =>
-    clipLocalTime >= Math.max(0, effect.startTime ?? 0) &&
-    clipLocalTime <= Math.min(clip.duration, effect.endTime ?? clip.duration)
+    isEffectActiveAtTime(effect, clipLocalTime, clip.duration)
   );
 
     if (clip.kind === 'null') {
@@ -4104,8 +4103,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (clip.kind === 'adjustment') {
         const adjustmentLocalTime = getClipTimelineTime(clip, playheadTime);
         const adjustmentEffects = evaluateEffectStackAtTime(clip.effects, adjustmentLocalTime).filter((effect) =>
-          adjustmentLocalTime >= Math.max(0, effect.startTime ?? 0) &&
-          adjustmentLocalTime <= Math.min(clip.duration, effect.endTime ?? clip.duration)
+          isEffectActiveAtTime(effect, adjustmentLocalTime, clip.duration)
         );
         const filterStr = buildFilterString(adjustmentEffects);
         if (filterStr !== 'none') {
