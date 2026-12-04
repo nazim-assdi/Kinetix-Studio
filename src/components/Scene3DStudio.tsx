@@ -363,7 +363,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const viewportPostFxRef = useRef<SceneViewportPostFX3D | null>(null);
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
-  const viewportFxConfigRef = useRef({ ambientOcclusion: false, godRays: false });
+  const viewportFxConfigRef = useRef({ ambientOcclusion: false, godRays: false, bloom: false, vignette: false, chromaticAberration: false, colorGrade: false });
   const orbitRef = useRef<OrbitControls | null>(null);
   const transformRef = useRef<TransformControls | null>(null);
   const selectedRef = useRef<THREE.Object3D | null>(null);
@@ -409,6 +409,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [motionBlurSamples, setMotionBlurSamples] = useState<4 | 8>(4);
   const [ambientOcclusionEnabled, setAmbientOcclusionEnabled] = useState(false);
   const [godRaysEnabled, setGodRaysEnabled] = useState(false);
+  const [bloomEnabled, setBloomEnabled] = useState(false);
+  const [vignetteEnabled, setVignetteEnabled] = useState(false);
+  const [chromaticAberrationEnabled, setChromaticAberrationEnabled] = useState(false);
+  const [colorGradeEnabled, setColorGradeEnabled] = useState(false);
   const [celShadingEnabled, setCelShadingEnabled] = useState(false);
   const [lowPolyEnabled, setLowPolyEnabled] = useState(false);
   const [voxelEnabled, setVoxelEnabled] = useState(false);
@@ -461,7 +465,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const maskImageInputRef = useRef<HTMLInputElement>(null);
   const [sculptLevelInfo, setSculptLevelInfo] = useState({ current: 0, count: 1 });
   useEffect(() => { motionBlurConfigRef.current = { enabled: motionBlurEnabled, shutterAngle, samples: motionBlurSamples }; }, [motionBlurEnabled, shutterAngle, motionBlurSamples]);
-  useEffect(() => { viewportFxConfigRef.current = { ambientOcclusion: ambientOcclusionEnabled, godRays: godRaysEnabled }; }, [ambientOcclusionEnabled, godRaysEnabled]);
+  useEffect(() => { viewportFxConfigRef.current = { ambientOcclusion: ambientOcclusionEnabled, godRays: godRaysEnabled, bloom: bloomEnabled, vignette: vignetteEnabled, chromaticAberration: chromaticAberrationEnabled, colorGrade: colorGradeEnabled }; }, [ambientOcclusionEnabled, godRaysEnabled, bloomEnabled, vignetteEnabled, chromaticAberrationEnabled, colorGradeEnabled]);
 
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
@@ -2466,6 +2470,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <button type="button" onClick={() => setShadows((value) => !value)} title="Toggle real-time shadows" className={'rounded p-1.5 ' + (shadows ? 'bg-[#2A4C70] text-white' : 'text-[#91A4BA]')}><Sun className="h-3.5 w-3.5" /></button>
             <button type="button" onClick={() => setAmbientOcclusionEnabled((value) => !value)} title="Screen-space ambient occlusion" className={'rounded px-2 py-1.5 text-[9px] font-semibold ' + (ambientOcclusionEnabled ? 'bg-[#315A48] text-[#D5F5E6]' : 'text-[#91A4BA] hover:bg-[#253446]')}>AO</button>
             <button type="button" onClick={() => setGodRaysEnabled((value) => !value)} title="Screen-space volumetric light shafts" className={'rounded px-2 py-1.5 text-[9px] font-semibold ' + (godRaysEnabled ? 'bg-[#65502E] text-[#FFE8BD]' : 'text-[#91A4BA] hover:bg-[#253446]')}>God Rays</button>
+            <button type="button" onClick={() => setBloomEnabled((value) => !value)} title="Cinematic highlight bloom" className={'rounded px-2 py-1.5 text-[9px] font-semibold ' + (bloomEnabled ? 'bg-[#65502E] text-[#FFE8BD]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Bloom</button>
+            <button type="button" onClick={() => setVignetteEnabled((value) => !value)} title="Lens vignette" className={'rounded px-2 py-1.5 text-[9px] font-semibold ' + (vignetteEnabled ? 'bg-[#65502E] text-[#FFE8BD]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Vignette</button>
+            <button type="button" onClick={() => setChromaticAberrationEnabled((value) => !value)} title="RGB chromatic aberration" className={'rounded px-2 py-1.5 text-[9px] font-semibold ' + (chromaticAberrationEnabled ? 'bg-[#65502E] text-[#FFE8BD]' : 'text-[#91A4BA] hover:bg-[#253446]')}>RGB</button>
+            <button type="button" onClick={() => setColorGradeEnabled((value) => !value)} title="Cinematic color grade" className={'rounded px-2 py-1.5 text-[9px] font-semibold ' + (colorGradeEnabled ? 'bg-[#65502E] text-[#FFE8BD]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Grade</button>
             <button type="button" onClick={() => { const target = selectedRef.current; if (!target) return; const next = !celShadingEnabled; if (applyCelShading(target, next) > 0) setCelShadingEnabled(next); }} disabled={!selectedId} title="Toggle cel-shaded toon lighting on selected mesh" className={'rounded px-2 py-1.5 text-[9px] font-semibold disabled:opacity-35 ' + (celShadingEnabled ? 'bg-[#315A48] text-[#D5F5E6]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Cel</button>
             <button type="button" onClick={() => { const target = selectedRef.current; if (!target) return; const next = !lowPolyEnabled; if (applyLowPolyShading(target, next) > 0) setLowPolyEnabled(next); }} disabled={!selectedId} title="Toggle faceted low-poly shading" className={'rounded px-2 py-1.5 text-[9px] font-semibold disabled:opacity-35 ' + (lowPolyEnabled ? 'bg-[#315A48] text-[#D5F5E6]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Low Poly</button>
             <button type="button" onClick={() => { const target = selectedRef.current; if (!target) return; const next = surfaceReliefAmount > 0 ? 0 : 1.2; if (applyProceduralSurfaceRelief(target, next) > 0) setSurfaceReliefAmount(next); }} disabled={!selectedId} title="Apply procedural bump and vertex displacement maps to selected mesh" className={'rounded px-2 py-1.5 text-[9px] font-semibold disabled:opacity-35 ' + (surfaceReliefAmount > 0 ? 'bg-[#315A48] text-[#D5F5E6]' : 'text-[#91A4BA] hover:bg-[#253446]')}>Relief</button>
