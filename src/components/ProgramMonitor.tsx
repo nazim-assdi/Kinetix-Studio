@@ -547,6 +547,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       baseWidth: number;
       baseHeight: number;
       projectedResizeHandle?: { x: number; y: number };
+      projectedRotationHandle?: boolean;
     } | null = null;
 
     for (const track of visibleTracks) {
@@ -647,6 +648,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           pivotHandleHit ||
           maskControlHit;
         let projectedResizeHandle: { x: number; y: number } | undefined;
+        let projectedRotationHandle = false;
 
         if (c.is3D) {
           const anchorX = world.anchorX ?? 0;
@@ -675,6 +677,22 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           const cornersVisible = projectedCorners.every((point) => point.visible);
           if (cornersVisible && c.id === selectedClipId && tool === 'select' && (c.kind === 'shape' || c.kind === 'text')) {
             const midpoint = (a: number, b: number) => (a + b) * 0.5;
+            const quadCenter = {
+              x: projectedCorners.reduce((sum, point) => sum + point.x, 0) / 4,
+              y: projectedCorners.reduce((sum, point) => sum + point.y, 0) / 4,
+            };
+            const topCenter = {
+              x: midpoint(projectedCorners[0].x, projectedCorners[1].x),
+              y: midpoint(projectedCorners[0].y, projectedCorners[1].y),
+            };
+            const outwardX = topCenter.x - quadCenter.x;
+            const outwardY = topCenter.y - quadCenter.y;
+            const outwardLength = Math.max(0.001, Math.hypot(outwardX, outwardY));
+            const rotateHandle = {
+              x: topCenter.x + outwardX / outwardLength * 34 * geometry.scaleX,
+              y: topCenter.y + outwardY / outwardLength * 34 * geometry.scaleX,
+            };
+            projectedRotationHandle = Math.hypot(compX - rotateHandle.x, compY - rotateHandle.y) <= Math.max(14, 17 * geometry.scaleX);
             const resizeHandles = [
               { x: -1, y: -1, px: projectedCorners[0].x, py: projectedCorners[0].y },
               { x: 0, y: -1, px: midpoint(projectedCorners[0].x, projectedCorners[1].x), py: midpoint(projectedCorners[0].y, projectedCorners[1].y) },
@@ -692,13 +710,13 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               projectedResizeHandle = { x: closest.x, y: closest.y };
             }
           }
-          isInside = Boolean(projectedResizeHandle) || maskControlHit || (
+          isInside = Boolean(projectedResizeHandle) || projectedRotationHandle || maskControlHit || (
             cornersVisible && pointInProjectedQuad(compX, compY, projectedCorners)
           );
         }
 
         if (isInside) {
-          hitInfo = { clip: c, localX, localY, halfW, halfH, scaleX: effScaleX, scaleY: effScaleY, rotationRad, centerX: cx, centerY: cy, baseWidth: baseW, baseHeight: baseH, ...(projectedResizeHandle ? { projectedResizeHandle } : {}) };
+          hitInfo = { clip: c, localX, localY, halfW, halfH, scaleX: effScaleX, scaleY: effScaleY, rotationRad, centerX: cx, centerY: cy, baseWidth: baseW, baseHeight: baseH, ...(projectedResizeHandle ? { projectedResizeHandle } : {}), ...(projectedRotationHandle ? { projectedRotationHandle: true } : {}) };
           break;
         }
       }
@@ -807,6 +825,16 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       return;
     }
 
+    if (tool === 'select' && hitClip.id === selectedClipId && hitClip.is3D && hitInfo.projectedRotationHandle && (hitClip.kind === 'shape' || hitClip.kind === 'text')) {
+      dragRef.current = {
+        mode: 'rotate', clipId: hitClip.id, centerX, centerY,
+        startAngle: Math.atan2(compY - centerY, compX - centerX),
+        origRotation: transform.rotation,
+      };
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+
     if (tool === 'select' && hitClip.id === selectedClipId && hitClip.is3D && hitInfo.projectedResizeHandle && (hitClip.kind === 'shape' || hitClip.kind === 'text')) {
       const handle = hitInfo.projectedResizeHandle;
       if (hitClip.kind === 'shape' && hitClip.shapeProps) {
@@ -828,7 +856,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       return;
     }
 
-    if (tool === 'select' && hitClip.id === selectedClipId && (hitClip.kind === 'shape' || hitClip.kind === 'text')) {
+    if (tool === 'select' && hitClip.id === selectedClipId && !hitClip.is3D && (hitClip.kind === 'shape' || hitClip.kind === 'text')) {
       const minScale = Math.max(0.01, Math.min(Math.abs(layerScaleX), Math.abs(layerScaleY)));
       const radius = 12 / minScale;
       const rotateDistance = 34 / Math.max(0.01, Math.abs(layerScaleY));
