@@ -3847,44 +3847,117 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       activeTool === 'select' &&
       world.opacity > 0.01
     ) {
-      targetCtx.save();
-      targetCtx.translate(cx, cy);
-      targetCtx.rotate(rotRad);
-      if (skewX !== 0) targetCtx.transform(1, 0, skewX, 1, 0, 0);
-      targetCtx.scale(effScaleX, effScaleY);
-      if (ax !== 0 || ay !== 0) targetCtx.translate(-ax, -ay);
-      const boxX = -baseW / 2;
-      const boxY = -baseH / 2;
-      targetCtx.strokeStyle = '#60A5FA';
-      targetCtx.lineWidth = 1.5 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
-      targetCtx.setLineDash([5, 4]);
-      targetCtx.strokeRect(boxX, boxY, baseW, baseH);
-      targetCtx.setLineDash([]);
-      const handleSize = 9 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
-      targetCtx.fillStyle = '#F8FAFC';
-      targetCtx.strokeStyle = '#2563EB';
-      targetCtx.lineWidth = 1.5 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
-      const handles: ShapePoint[] = [
-        { x: boxX, y: boxY }, { x: 0, y: boxY }, { x: -boxX, y: boxY },
-        { x: -boxX, y: 0 }, { x: -boxX, y: -boxY }, { x: 0, y: -boxY },
-        { x: boxX, y: -boxY }, { x: boxX, y: 0 },
-      ];
-      handles.forEach((point) => {
-        targetCtx.fillRect(point.x - handleSize / 2, point.y - handleSize / 2, handleSize, handleSize);
-        targetCtx.strokeRect(point.x - handleSize / 2, point.y - handleSize / 2, handleSize, handleSize);
-      });
-      const rotateY = boxY - 34 / Math.max(0.01, Math.abs(effScaleY));
-      targetCtx.strokeStyle = '#F59E0B';
-      targetCtx.beginPath();
-      targetCtx.moveTo(0, boxY);
-      targetCtx.lineTo(0, rotateY);
-      targetCtx.stroke();
-      targetCtx.beginPath();
-      targetCtx.arc(0, rotateY, 6 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY))), 0, Math.PI * 2);
-      targetCtx.fillStyle = '#FBBF24';
-      targetCtx.fill();
-      targetCtx.stroke();
-      targetCtx.restore();
+      if (clip.is3D) {
+        const frontDepth = clip.kind === 'shape'
+          ? -(clip.shapeProps?.depth ?? 0)
+          : -(clip.textProps?.extrusionDepth ?? 0);
+        const localCorners = [
+          { x: -baseW / 2 - ax, y: -baseH / 2 - ay },
+          { x: baseW / 2 - ax, y: -baseH / 2 - ay },
+          { x: baseW / 2 - ax, y: baseH / 2 - ay },
+          { x: -baseW / 2 - ax, y: baseH / 2 - ay },
+        ];
+        const projected = localCorners.map((point) =>
+          projectLayerPointThroughCamera(
+            world, activeCamera, clips, playheadTime, width, height,
+            point.x, point.y, frontDepth, activeCameraView
+          )
+        );
+        if (projected.every((point) => point.visible)) {
+          const mid = (a: number, b: number) => (a + b) * 0.5;
+          const handles = [
+            projected[0],
+            { x: mid(projected[0].x, projected[1].x), y: mid(projected[0].y, projected[1].y) },
+            projected[1],
+            { x: mid(projected[1].x, projected[2].x), y: mid(projected[1].y, projected[2].y) },
+            projected[2],
+            { x: mid(projected[2].x, projected[3].x), y: mid(projected[2].y, projected[3].y) },
+            projected[3],
+            { x: mid(projected[3].x, projected[0].x), y: mid(projected[3].y, projected[0].y) },
+          ];
+          const center = {
+            x: projected.reduce((sum, point) => sum + point.x, 0) / 4,
+            y: projected.reduce((sum, point) => sum + point.y, 0) / 4,
+          };
+          const topMid = handles[1];
+          const outwardX = topMid.x - center.x;
+          const outwardY = topMid.y - center.y;
+          const outwardLength = Math.max(0.001, Math.hypot(outwardX, outwardY));
+          const rotateDistance = 34 / Math.max(0.35, scaleX);
+          const rotatePoint = {
+            x: topMid.x + outwardX / outwardLength * rotateDistance,
+            y: topMid.y + outwardY / outwardLength * rotateDistance,
+          };
+          const handleSize = 9 / Math.max(0.35, scaleX);
+          targetCtx.save();
+          targetCtx.strokeStyle = '#60A5FA';
+          targetCtx.lineWidth = 1.5 / Math.max(0.35, scaleX);
+          targetCtx.setLineDash([5 / Math.max(0.35, scaleX), 4 / Math.max(0.35, scaleX)]);
+          targetCtx.beginPath();
+          targetCtx.moveTo(projected[0].x, projected[0].y);
+          for (let index = 1; index < projected.length; index++) targetCtx.lineTo(projected[index].x, projected[index].y);
+          targetCtx.closePath();
+          targetCtx.stroke();
+          targetCtx.setLineDash([]);
+          targetCtx.fillStyle = '#F8FAFC';
+          targetCtx.strokeStyle = '#2563EB';
+          targetCtx.lineWidth = 1.5 / Math.max(0.35, scaleX);
+          handles.forEach((point) => {
+            targetCtx.fillRect(point.x - handleSize / 2, point.y - handleSize / 2, handleSize, handleSize);
+            targetCtx.strokeRect(point.x - handleSize / 2, point.y - handleSize / 2, handleSize, handleSize);
+          });
+          targetCtx.strokeStyle = '#F59E0B';
+          targetCtx.beginPath();
+          targetCtx.moveTo(topMid.x, topMid.y);
+          targetCtx.lineTo(rotatePoint.x, rotatePoint.y);
+          targetCtx.stroke();
+          targetCtx.beginPath();
+          targetCtx.arc(rotatePoint.x, rotatePoint.y, 6 / Math.max(0.35, scaleX), 0, Math.PI * 2);
+          targetCtx.fillStyle = '#FBBF24';
+          targetCtx.fill();
+          targetCtx.stroke();
+          targetCtx.restore();
+        }
+      } else {
+        targetCtx.save();
+        targetCtx.translate(cx, cy);
+        targetCtx.rotate(rotRad);
+        if (skewX !== 0) targetCtx.transform(1, 0, skewX, 1, 0, 0);
+        targetCtx.scale(effScaleX, effScaleY);
+        if (ax !== 0 || ay !== 0) targetCtx.translate(-ax, -ay);
+        const boxX = -baseW / 2;
+        const boxY = -baseH / 2;
+        targetCtx.strokeStyle = '#60A5FA';
+        targetCtx.lineWidth = 1.5 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
+        targetCtx.setLineDash([5, 4]);
+        targetCtx.strokeRect(boxX, boxY, baseW, baseH);
+        targetCtx.setLineDash([]);
+        const handleSize = 9 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
+        targetCtx.fillStyle = '#F8FAFC';
+        targetCtx.strokeStyle = '#2563EB';
+        targetCtx.lineWidth = 1.5 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
+        const handles: ShapePoint[] = [
+          { x: boxX, y: boxY }, { x: 0, y: boxY }, { x: -boxX, y: boxY },
+          { x: -boxX, y: 0 }, { x: -boxX, y: -boxY }, { x: 0, y: -boxY },
+          { x: boxX, y: -boxY }, { x: boxX, y: 0 },
+        ];
+        handles.forEach((point) => {
+          targetCtx.fillRect(point.x - handleSize / 2, point.y - handleSize / 2, handleSize, handleSize);
+          targetCtx.strokeRect(point.x - handleSize / 2, point.y - handleSize / 2, handleSize, handleSize);
+        });
+        const rotateY = boxY - 34 / Math.max(0.01, Math.abs(effScaleY));
+        targetCtx.strokeStyle = '#F59E0B';
+        targetCtx.beginPath();
+        targetCtx.moveTo(0, boxY);
+        targetCtx.lineTo(0, rotateY);
+        targetCtx.stroke();
+        targetCtx.beginPath();
+        targetCtx.arc(0, rotateY, 6 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY))), 0, Math.PI * 2);
+        targetCtx.fillStyle = '#FBBF24';
+        targetCtx.fill();
+        targetCtx.stroke();
+        targetCtx.restore();
+      }
     }
 
     if (drawGizmo && clip.id === selectedClipId && clip.is3D && world.opacity > 0.01) {
