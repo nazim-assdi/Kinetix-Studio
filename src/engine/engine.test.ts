@@ -77,6 +77,7 @@ import { parseSrtSubtitles } from './srt';
 import { muxWebMVideo } from './webmMuxer';
 import { TimelineClip } from '../types/editor';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
+import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFluidSimulation } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
@@ -1262,6 +1263,16 @@ test('text animator catalogue has 200 named presets and preserves legacy IDs', (
   assert.equal(getTextAnimatorDefinition('animator-100')?.variant, 10);
   assert.equal(getTextAnimatorDefinition('textfx-200')?.variant, 25);
   assert.equal(getTextAnimatorDefinition('none'), undefined);
+});
+
+test('color palette data remains available to the preset catalog', () => {
+  assert.ok(COLOR_PALETTES.length >= 15);
+  assert.equal(new Set(COLOR_PALETTES.map((palette) => palette.id)).size, COLOR_PALETTES.length);
+  assert.ok(COLOR_PALETTES.every((palette) =>
+    palette.name.length > 0 &&
+    palette.colors.length === 5 &&
+    palette.colors.every((color) => /^#[0-9A-F]{6}$/i.test(color))
+  ));
 });
 
 test('WebM muxer writes an EBML document with VP9 video track, clusters and seek cues', () => {
