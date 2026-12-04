@@ -3273,6 +3273,12 @@ export default function App() {
                 )
               }
               onUpdateEffectParam={handleUpdateEffectParam}
+              onUpdateEffectRange={(clipId, effectId, startTime, endTime) => updateClipById(clipId, (clip) => ({
+                ...clip,
+                effects: clip.effects.map((effect) => effect.id === effectId
+                  ? { ...effect, startTime, endTime }
+                  : effect),
+              }), true)}
               onToggleEffectParamKeyframing={handleToggleEffectParamKeyframing}
               onToggleEffectParamKeyframeAtPlayhead={handleToggleEffectParamKeyframeAtPlayhead}
               onRemoveEffect={(clipId, effectId) =>
