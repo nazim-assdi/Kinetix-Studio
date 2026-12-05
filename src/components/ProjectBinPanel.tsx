@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FolderOpen,
+  Eraser,
+  HardDrive,
   Sparkles,
   Plus,
   Upload,
@@ -57,6 +59,8 @@ import { FairlightMixerPanel } from './FairlightMixerPanel';
 import { FusionNodesPanel } from './FusionNodesPanel';
 import { CaptionsPanel } from './CaptionsPanel';
 import { SourceMonitorPanel } from './SourceMonitorPanel';
+import { ContentAwareFillPanel } from './ContentAwareFillPanel';
+import type { ContentAwareFillSettings } from '../types/editor';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 
 export type { LeftDockTab } from '../types/editor';
@@ -76,6 +80,7 @@ interface ProjectBinPanelProps {
   onUpdateSelectedTextProps: (patch: Partial<TextLayerProps>) => void;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
   onInsertAssetRange: (asset: ProjectAsset, sourceIn: number, duration: number) => void;
+  onUpdateContentAwareFill: (clipId: string, settings: ContentAwareFillSettings) => void;
   onApplyEffectToSelected: (effectType: EffectType) => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
@@ -130,6 +135,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onUpdateSelectedTextProps,
   onAddAssetToTimeline,
   onInsertAssetRange,
+  onUpdateContentAwareFill,
   onApplyEffectToSelected,
   onToggleEffect,
   onRemoveEffect,
@@ -366,6 +372,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     { id: 'audio', label: 'Audio', icon: <Sliders className="w-3 h-3" /> },
     { id: 'fusion', label: 'Fusion', icon: <GitMerge className="w-3 h-3" /> },
     { id: 'tracker', label: 'Tracker', icon: <Crosshair className="w-3 h-3" /> },
+    { id: 'remove', label: 'Remove', icon: <Eraser className="w-3 h-3" /> },
+    { id: 'backup', label: 'Backup', icon: <HardDrive className="w-3 h-3" /> },
     { id: 'captions', label: 'Captions', icon: <Captions className="w-3 h-3" /> },
     { id: 'ai', label: 'AI', icon: <Wand2 className="w-3 h-3" /> },
   ];
@@ -553,6 +561,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       {/* Content Area */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0">
         {activeTab === 'source' && <SourceMonitorPanel assets={assets} fps={fps} onInsertAssetRange={onInsertAssetRange} />}
+        {activeTab === 'remove' && <ContentAwareFillPanel selectedClip={selectedClip} onUpdate={onUpdateContentAwareFill} />}
         {activeTab === 'bin' &&
           (filteredAssets.length === 0 ? (
             <p className="text-xs text-[#6E7685] text-center py-6">
