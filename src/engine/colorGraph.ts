@@ -12,12 +12,12 @@ const NODE_LAYOUT: Array<{ kind: ColorNodeKind; label: string; x: number; y: num
 const PRIMARY_KEYS: Array<keyof ColorWheelGrade> = [
   'lift', 'gamma', 'gain', 'offset', 'exposureStops', 'pivot', 'temp', 'tint',
   'contrast', 'saturation', 'shadows', 'highlights', 'blacks', 'whites', 'hue',
-  'vibrance', 'colorBoost', 'midtoneDetail',
+  'vibrance', 'colorBoost', 'midtoneDetail', 'inputLut', 'inputLutData',
 ];
-const CURVE_KEYS: Array<keyof ColorWheelGrade> = ['rgbCurves', 'lumetriCurves', 'sharpenAmount', 'clarity', 'dehaze'];
+const CURVE_KEYS: Array<keyof ColorWheelGrade> = ['rgbCurves', 'lumetriCurves', 'clarity', 'dehaze'];
 const SECONDARY_KEYS: Array<keyof ColorWheelGrade> = ['hslSecondary'];
 const LOOK_KEYS: Array<keyof ColorWheelGrade> = [
-  'lut', 'lutData', 'inputLut', 'inputLutData', 'look', 'lookLutData', 'lookIntensity',
+  'lut', 'lutData', 'look', 'lookLutData', 'lookIntensity', 'sharpenAmount',
   'fadedFilm', 'creativeSaturation', 'shadowTint', 'highlightTint',
   'vignetteAmount', 'vignetteMidpoint', 'vignetteFeather', 'vignetteRoundness',
   'curveBlacks', 'curveMidtones', 'curveWhites',
