@@ -17,6 +17,7 @@ import {
   Bookmark,
   Trash2,
   ArrowLeftRight,
+  Activity,
 } from 'lucide-react';
 import {
   AnimatableProperty,
@@ -171,6 +172,7 @@ interface TimelinePanelProps {
   onCreatePrecomp?: (clipIds: string[]) => void;
   onOpenPrecomp?: (clipId: string) => void;
   panelHeight?: number;
+  onOpenGraphEditor?: (clipId: string, property?: AnimatableProperty, keyframeId?: string) => void;
 }
 
 export const TimelinePanel: React.FC<TimelinePanelProps> = ({
@@ -221,6 +223,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onCreatePrecomp,
   onOpenPrecomp,
   panelHeight = 300,
+  onOpenGraphEditor,
+
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
   const [trackHeaderWidth, setTrackHeaderWidth] = useState(() => {
@@ -1034,6 +1038,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
         {/* Draggable Keyframe FX + independent timeline zoom */}
         <div className="flex items-center gap-2">
+          <button type="button" onClick={() => {
+            const target = selectedKf ?? selectedKfGroup[0];
+            const clipId = target?.clipId ?? selectedClipId;
+            if (clipId) onOpenGraphEditor?.(clipId, target?.prop, target?.kfId);
+          }} disabled={!selectedClipId} title="Open graph editor for the selected keyframe" aria-label="Open Graph Editor"
+            className="rounded border border-[#39465A] bg-[#182231] p-1.5 text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">
+            <Activity className="h-3.5 w-3.5" />
+          </button>
           <button type="button" onClick={selectAllKeyframes} disabled={!clips.some((clip) => Object.values(clip.keyframes ?? {}).some((frames) => Boolean(frames?.length)))} title="Select every transform and layer keyframe across unlocked tracks" className="rounded border border-[#39465A] bg-[#182231] px-2 py-1 text-[9px] font-semibold text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">All KF</button>
           {selectedKfGroup.length > 0 && <span className="text-[9px] font-mono-tabular text-[#BDADE8]">{selectedKfGroup.length} selected</span>}
           {selectedKf && (
@@ -2001,10 +2013,38 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           role="menu"
           aria-label="Keyframe actions"
           onPointerDown={(event) => event.stopPropagation()}
-          className="fixed z-[10000] w-44 overflow-hidden rounded-lg border border-[#45405D] bg-[#191722] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.55)]"
+          className="fixed z-[10000] w-56 overflow-hidden rounded-lg border border-[#45405D] bg-[#191722] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.55)]"
           style={{ left: keyframeContextMenu.x, top: keyframeContextMenu.y }}
         >
           <div className="truncate px-2 py-1 text-[9px] font-bold uppercase tracking-[0.12em] text-[#BDADE8]">{keyframeContextMenu.prop} keyframe</div>
+          <div className="px-2 pb-1 pt-1 text-[9px] font-semibold uppercase tracking-wide text-[#9386B6]">Interpolation / Easing</div>
+          {([
+            ['linear', 'Linear'],
+            ['ease-in', 'Ease In'],
+            ['ease-out', 'Ease Out'],
+            ['ease-in-out', 'Easy Ease'],
+            ['elastic', 'Elastic'],
+            ['overshoot', 'Overshoot / Back'],
+          ] as [EasingType, string][]).map(([easing, label]) => (
+            <button key={easing} type="button" role="menuitem" onClick={() => {
+              const targets = selectedKfGroup.length ? selectedKfGroup : [keyframeContextMenu];
+              targets.forEach((item) => onUpdateKeyframeEasing(item.clipId, item.prop, item.kfId, easing));
+              setSelectedKf((current) => current ? { ...current, easing } : current);
+              setSelectedKfGroup((current) => current.map((item) => ({ ...item, easing })));
+              setKeyframeContextMenu(null);
+            }} className="flex w-full items-center rounded px-2 py-1.5 text-left text-[10px] text-[#E4E2EC] hover:bg-[#302A40]">
+              <span>{label}</span>
+              <span className="ml-auto text-[8px] text-[#766D8F]">{selectedKf?.easing === easing ? 'ACTIVE' : ''}</span>
+            </button>
+          ))}
+          <button type="button" role="menuitem" onClick={() => {
+            const item = selectedKf ?? keyframeContextMenu;
+            onOpenGraphEditor?.(item.clipId, item.prop, item.kfId);
+            setKeyframeContextMenu(null);
+          }} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[10px] text-[#C4B5FD] hover:bg-[#302A40]">
+            <Activity className="h-3 w-3" /> Edit Graph Curve…
+          </button>
+          <div className="my-1 border-t border-[#343044]" />
           <button type="button" role="menuitem" onClick={() => {
             const sourceSelection = selectedKfGroup.length ? selectedKfGroup : [selectedKf ?? keyframeContextMenu];
             const keyframes = sourceSelection.flatMap((item) => {

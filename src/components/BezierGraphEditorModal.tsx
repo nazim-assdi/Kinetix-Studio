@@ -18,6 +18,8 @@ interface BezierGraphEditorModalProps {
     prop: AnimatableProperty,
     bezier: [number, number, number, number]
   ) => void;
+  initialProperty?: AnimatableProperty;
+  initialKeyframeId?: string;
 }
 
 const PROPERTY_LABELS: Record<AnimatableProperty, string> = {
@@ -46,11 +48,31 @@ const DEFAULT_CURVE: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
 const PRESET_CURVES: { label: string; bezier: [number, number, number, number] }[] = [
   { label: 'Linear', bezier: [0, 0, 1, 1] },
-  { label: 'Ease', bezier: [0.25, 0.1, 0.25, 1] },
+  { label: 'Easy Ease', bezier: [0.42, 0, 0.58, 1] },
   { label: 'Ease In', bezier: [0.42, 0, 1, 1] },
   { label: 'Ease Out', bezier: [0, 0, 0.58, 1] },
-  { label: 'Expo Snap', bezier: [0.16, 1, 0.3, 1] },
-  { label: 'Overshoot', bezier: [0.34, 1.4, 0.64, 1] },
+  { label: 'Ease In Out', bezier: [0.55, 0.06, 0.45, 0.94] },
+  { label: 'Sine In', bezier: [0.47, 0, 0.745, 0.715] },
+  { label: 'Sine Out', bezier: [0.39, 0.575, 0.565, 1] },
+  { label: 'Sine Smooth', bezier: [0.445, 0.05, 0.55, 0.95] },
+  { label: 'Quad In', bezier: [0.55, 0.085, 0.68, 0.53] },
+  { label: 'Quad Out', bezier: [0.25, 0.46, 0.45, 0.94] },
+  { label: 'Quad Smooth', bezier: [0.455, 0.03, 0.515, 0.955] },
+  { label: 'Cubic In', bezier: [0.55, 0.055, 0.675, 0.19] },
+  { label: 'Cubic Out', bezier: [0.215, 0.61, 0.355, 1] },
+  { label: 'Cubic Smooth', bezier: [0.645, 0.045, 0.355, 1] },
+  { label: 'Expo In', bezier: [0.95, 0.05, 0.795, 0.035] },
+  { label: 'Expo Out', bezier: [0.19, 1, 0.22, 1] },
+  { label: 'Expo In Out', bezier: [1, 0, 0, 1] },
+  { label: 'Back / Overshoot', bezier: [0.34, 1.4, 0.64, 1] },
+  { label: 'Anticipate', bezier: [0.68, -0.35, 0.265, 1.35] },
+  { label: 'Elastic Snap', bezier: [0.15, 1.65, 0.35, 1] },
+  { label: 'Fast Start', bezier: [0.08, 0.8, 0.18, 1] },
+  { label: 'Slow Start', bezier: [0.7, 0, 0.84, 0] },
+  { label: 'Soft Stop', bezier: [0.2, 0.9, 0.25, 1] },
+  { label: 'Sharp Stop', bezier: [0.75, 0, 0.9, 0.15] },
+  { label: 'Hold Then Go', bezier: [0.86, 0.04, 0.94, 0.24] },
+  { label: 'Quick Then Glide', bezier: [0.15, 0.8, 0.35, 1] },
 ];
 
 function curveForEasing(easing?: EasingType): [number, number, number, number] {
@@ -71,6 +93,8 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
   onClose,
   onApplyCurveToProperty,
   onCreateDefaultCurveKeyframes,
+  initialProperty,
+  initialKeyframeId,
 }) => {
   const [selectedProp, setSelectedProp] = useState<AnimatableProperty>('scale');
   const [segmentIdx, setSegmentIdx] = useState<number>(0);
@@ -78,7 +102,7 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
   const [draggingHandle, setDraggingHandle] = useState<'p1' | 'p2' | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [previewT, setPreviewT] = useState(0);
-  const [winPos, setWinPos] = useState<{ x: number; y: number }>({ x: 340, y: 92 });
+  const [winPos, setWinPos] = useState<{ x: number; y: number }>(() => ({ x: 24, y: typeof window === 'undefined' ? 90 : Math.max(48, window.innerHeight - 660) }));
   const dragWinRef = useRef<{
     startX: number;
     startY: number;
@@ -96,22 +120,30 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  // Sync selected property with first keyframed property on clip
+  // Open on the exact keyframe/property supplied by the timeline.
   useEffect(() => {
     if (!isOpen || !clip) return;
-    const keys = Object.keys(clip.keyframes) as AnimatableProperty[];
-    const firstWithKfs = keys.find((k) => (clip.keyframes[k]?.length ?? 0) >= 1);
+    const requested = initialProperty && (clip.keyframes[initialProperty]?.length ?? 0) > 0
+      ? initialProperty
+      : null;
+    const firstWithKfs = requested ?? (Object.keys(clip.keyframes) as AnimatableProperty[])
+      .find((property) => (clip.keyframes[property]?.length ?? 0) >= 1);
     if (firstWithKfs) {
+      const frames = clip.keyframes[firstWithKfs] ?? [];
+      const requestedIndex = initialKeyframeId
+        ? frames.findIndex((keyframe) => keyframe.id === initialKeyframeId)
+        : 0;
+      const index = Math.max(0, Math.min(Math.max(0, frames.length - 1), requestedIndex));
       setSelectedProp(firstWithKfs);
-      setSegmentIdx(0);
-      const kf = clip.keyframes[firstWithKfs]?.[0];
-      setCurve(kf?.bezier ?? curveForEasing(kf?.easing));
+      setSegmentIdx(index);
+      const keyframe = frames[index];
+      setCurve(keyframe?.bezier ?? curveForEasing(keyframe?.easing));
     } else {
       setSelectedProp('scale');
       setSegmentIdx(0);
       setCurve(DEFAULT_CURVE);
     }
-  }, [isOpen, clip?.id]);
+  }, [isOpen, clip?.id, initialProperty, initialKeyframeId]);
 
   // Sync curve from selected keyframe segment
   useEffect(() => {
@@ -513,13 +545,15 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
         </div>
 
         {/* Presets */}
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-4 gap-1.5">
           {PRESET_CURVES.map((p) => (
             <button
               key={p.label}
               type="button"
               onClick={() => {
                 setCurve(p.bezier);
+                if (hasSegments) onApplyCurveToProperty(clip.id, selectedProp, segmentIdx, p.bezier);
+                else onCreateDefaultCurveKeyframes(clip.id, selectedProp, p.bezier);
               }}
               className="py-1 px-2 rounded bg-[#232730] hover:bg-[#2C313D] text-[11px] text-[#E6E8EC] transition-colors"
             >
