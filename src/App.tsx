@@ -1322,6 +1322,11 @@ export default function App() {
   const handleSetClipsSpeed = useCallback(
     (clipIds: string[], speed: number) => {
       const ids = new Set(clipIds);
+      clipIds.forEach((id) => {
+        const selected = clips.find((clip) => clip.id === id);
+        if (selected?.kind === 'video') ids.add(`${id}_audio`);
+        if (selected?.kind === 'audio' && id.endsWith('_audio')) ids.add(id.slice(0, -6));
+      });
       const boundedSpeed = Math.max(0.01, Math.min(100, speed));
       const next = clips.map((clip) => {
         if (!ids.has(clip.id) || tracks.find((track) => track.id === clip.trackId)?.locked) return clip;
@@ -3254,8 +3259,9 @@ export default function App() {
               onUpdateTrackMatte={(clipId, trackMatte: TrackMatteMode) =>
                 updateClipById(clipId, (c) => ({ ...c, trackMatte }), true)
               }
-              onUpdateSpeed={(clipId, patch) =>
-                updateClipById(clipId, (c) => ({ ...c, ...patch }), true)
+              onUpdateSpeed={(clipId, patch) => {
+                if (patch.speed !== undefined) handleSetClipsSpeed([clipId], patch.speed);
+                if (patch.reversed !== undefined) updateClipById(clipId, (clip) => ({ ...clip, reversed: patch.reversed }), true);
               }
               onUpdateSpeedRamp={(clipId, points) =>
                 updateClipById(
