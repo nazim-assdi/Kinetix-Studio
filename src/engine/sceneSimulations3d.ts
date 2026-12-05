@@ -782,7 +782,7 @@ export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimu
 
 export function createFEMSoftBody(): { root: THREE.Group; rig: SceneSimulationRig } {
   const created = createFEMSoftBodyRig();
-  return { root: created.root, rig: created.rig as SceneSimulationRig };
+  return { root: created.root, rig: created.rig as unknown as SceneSimulationRig };
 }
 
 export function createHairRig(strandCount = 420, segments = 7): { root: THREE.Group; rig: SceneSimulationRig } {
