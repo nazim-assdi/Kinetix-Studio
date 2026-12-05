@@ -1298,15 +1298,28 @@ export default function App() {
   const handleSetClipsSpeed = useCallback(
     (clipIds: string[], speed: number) => {
       const ids = new Set(clipIds);
-      const boundedSpeed = Math.max(0.1, Math.min(8, speed));
-      const next = clips.map((clip) => ids.has(clip.id) && !tracks.find((track) => track.id === clip.trackId)?.locked
-        ? { ...clip, speed: boundedSpeed }
-        : clip);
+      const boundedSpeed = Math.max(0.01, Math.min(100, speed));
+      const next = clips.map((clip) => {
+        if (!ids.has(clip.id) || tracks.find((track) => track.id === clip.trackId)?.locked) return clip;
+        if (clip.kind !== 'video' && clip.kind !== 'audio') return { ...clip, speed: boundedSpeed, speedRamp: undefined };
+        const asset = assets.find((item) => item.id === clip.assetId);
+        const elapsedSource = getClipSourceElapsedTime(clip, clip.duration);
+        const availableSource = Math.max(0.01, (asset?.duration ?? (clip.sourceIn + elapsedSource)) - clip.sourceIn);
+        const sourceSpan = Math.max(0.01, Math.min(elapsedSource, availableSource));
+        const stretchedDuration = sourceSpan / boundedSpeed;
+        const timeScale = stretchedDuration / Math.max(0.001, clip.duration);
+        const keyframes = Object.fromEntries(Object.entries(clip.keyframes).map(([property, frames]) => [
+          property, frames?.map((frame) => ({ ...frame, time: frame.time * timeScale })) ?? frames,
+        ])) as typeof clip.keyframes;
+        return { ...clip, speed: boundedSpeed, duration: stretchedDuration, speedRamp: undefined, keyframes };
+      });
+      const newEnd = next.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
+      if (newEnd > composition.duration) setComposition((current) => ({ ...current, duration: Math.ceil(newEnd) }));
       commitHistory(tracks, next);
       setSaveBadgeText(`Speed set to ${boundedSpeed}×`);
       window.setTimeout(() => setSaveBadgeText(null), 1600);
     },
-    [clips, tracks, commitHistory]
+    [clips, tracks, assets, composition.duration, commitHistory]
   );
 
   const handleTrimClip = useCallback(
