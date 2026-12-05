@@ -31,7 +31,7 @@ export function inpaintRgba(
 
   const radius = quality === 'high' ? 5 : quality === 'fast' ? 2 : 3;
   const maxPasses = Math.min(Math.max(width, height), quality === 'high' ? 640 : quality === 'fast' ? 160 : 320);
-  const nextFrontier = new Int32Array(frontier.length);
+  const nextFrontier = new Int32Array(width * height);
 
   const read = (index: number, channel: number) => output[index * 4 + channel];
   for (let pass = 0; pass < maxPasses && remaining > 0; pass++) {
