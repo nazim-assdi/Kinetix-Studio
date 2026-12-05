@@ -3218,8 +3218,6 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           else renderCtx.fillText(line, x, y);
         });
       };
-      }
-
       if (animRevealMode === 1 || animRevealMode === 2 || animRevealMode === 3 || animRevealMode === 4) {
         const reveal = animRevealMode === 1 ? eased : characterProgress;
         renderCtx.beginPath();
@@ -3317,7 +3315,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           renderCtx.globalAlpha = 0.7;
           renderCtx.translate(Math.sin(localT * 35 + band * 4) * (digitalOverlay === 22 ? 9 : 5), 0);
           renderCtx.fillStyle = '#D9F99D';
-        drawTextLines('fill');
+          renderCtx.fillText(renderText, 0, 0);
           renderCtx.restore();
         }
         renderCtx.restore();
@@ -3404,7 +3402,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
         renderCtx.textAlign = tp.align === 'justify' ? 'left' : tp.align;
       } else {
-        renderCtx.fillText(renderText, 0, 0);
+        drawTextLines('fill');
       }
 
       renderCtx.shadowColor = 'rgba(0,0,0,0)';
