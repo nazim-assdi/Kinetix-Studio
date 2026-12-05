@@ -4,6 +4,13 @@ import { createFEMSoftBodyRig } from './femTetrahedral3d';
 import { WebGpuSPHComputeBackend, type WebGpuSPHResult } from './webgpuSphCompute';
 
 export type SceneSimulationType = 'cloth' | 'soft-body' | 'fem-soft-body' | 'fluid' | 'hair';
+export type HairGroomBrushMode = 'comb' | 'length' | 'curl' | 'cut';
+export interface HairGroomController {
+  readonly guideCount: number;
+  readonly segmentsPerGuide: number;
+  readonly strandLengths: Float32Array;
+  applyBrush(point: THREE.Vector3, direction: THREE.Vector3, radius: number, strength: number, mode: HairGroomBrushMode): number;
+}
 export interface SimulationControls {
   gravity: number;
   wind: number;
@@ -823,6 +830,105 @@ export function createHairRig(strandCount = 420, segments = 7): { root: THREE.Gr
   }
   const clumpConstraints = buildConstraints(positions, clumpPairs);
   system.constraints.push(...clumpConstraints);
+  const strandLengths = new Float32Array(strandCount).fill(segments);
+  const groom: HairGroomController = {
+    guideCount: strandCount,
+    segmentsPerGuide: segments,
+    strandLengths,
+    applyBrush(point, direction, radius, strength, mode) {
+      const safeRadius = THREE.MathUtils.clamp(radius, 0.03, 2.5);
+      const amount = THREE.MathUtils.clamp(strength, 0.01, 1);
+      const radiusSq = safeRadius * safeRadius;
+      const normalizedDirection = direction.clone();
+      if (normalizedDirection.lengthSq() < 1e-6) normalizedDirection.set(1, 0, 0);
+      normalizedDirection.normalize();
+      let changed = 0;
+      const touched = new Set<number>();
+      for (let strand = 0; strand < strandCount; strand++) {
+        const strandStart = strand * (segments + 1);
+        let nearest = Infinity;
+        let nearestSegment = 1;
+        for (let segment = 1; segment <= segments; segment++) {
+          const p = (strandStart + segment) * 3;
+          const dx = system.positions[p] - point.x;
+          const dy = system.positions[p + 1] - point.y;
+          const dz = system.positions[p + 2] - point.z;
+          const distanceSq = dx * dx + dy * dy + dz * dz;
+          if (distanceSq < nearest) { nearest = distanceSq; nearestSegment = segment; }
+        }
+        if (nearest > radiusSq) continue;
+        const falloff = Math.pow(1 - Math.sqrt(nearest) / safeRadius, 2) * amount;
+        const currentLength = strandLengths[strand];
+        if (mode === 'cut') {
+          const nextLength = Math.max(1, Math.min(currentLength, nearestSegment - falloff * Math.max(1, segments * 0.42)));
+          if (nextLength >= currentLength - 0.001) continue;
+          strandLengths[strand] = nextLength;
+          const lastKept = Math.max(1, Math.floor(nextLength));
+          const endOffset = (strandStart + lastKept) * 3;
+          const endpoint = new THREE.Vector3(system.positions[endOffset], system.positions[endOffset + 1], system.positions[endOffset + 2]);
+          for (let segment = lastKept + 1; segment <= segments; segment++) {
+            const vertex = strandStart + segment;
+            const p = vertex * 3;
+            system.inverseMass[vertex] = 0;
+            system.positions[p] = endpoint.x; system.positions[p + 1] = endpoint.y; system.positions[p + 2] = endpoint.z;
+            system.previous[p] = endpoint.x; system.previous[p + 1] = endpoint.y; system.previous[p + 2] = endpoint.z;
+            system.restPositions[p] = endpoint.x; system.restPositions[p + 1] = endpoint.y; system.restPositions[p + 2] = endpoint.z;
+          }
+          touched.add(strand);
+          changed++;
+          continue;
+        }
+        const rootOffset = strandStart * 3;
+        const root = new THREE.Vector3(system.positions[rootOffset], system.positions[rootOffset + 1], system.positions[rootOffset + 2]);
+        const radial = root.clone().normalize();
+        const side = new THREE.Vector3(-radial.z, 0, radial.x);
+        if (side.lengthSq() < 1e-5) side.set(1, 0, 0);
+        side.normalize();
+        for (let segment = 1; segment <= Math.floor(currentLength); segment++) {
+          const vertex = strandStart + segment;
+          if (system.inverseMass[vertex] <= 0) continue;
+          const p = vertex * 3;
+          const current = new THREE.Vector3(system.positions[p], system.positions[p + 1], system.positions[p + 2]);
+          const distanceSq = current.distanceToSquared(point);
+          if (distanceSq > radiusSq) continue;
+          const localFalloff = Math.pow(1 - Math.sqrt(distanceSq) / safeRadius, 2) * amount;
+          const along = segment / segments;
+          let delta = new THREE.Vector3();
+          if (mode === 'comb') {
+            delta.copy(normalizedDirection).multiplyScalar(localFalloff * (0.12 + along * 0.28));
+          } else if (mode === 'length') {
+            delta.copy(current).sub(root).multiplyScalar(localFalloff * 0.38);
+          } else if (mode === 'curl') {
+            const phase = segment * 0.95 + strand * 0.37;
+            delta.copy(side).multiplyScalar(Math.sin(phase) * localFalloff * 0.07);
+          }
+          if (delta.lengthSq() < 1e-10) continue;
+          system.positions[p] += delta.x; system.positions[p + 1] += delta.y; system.positions[p + 2] += delta.z;
+          system.previous[p] += delta.x; system.previous[p + 1] += delta.y; system.previous[p + 2] += delta.z;
+          system.restPositions[p] += delta.x; system.restPositions[p + 1] += delta.y; system.restPositions[p + 2] += delta.z;
+          touched.add(strand);
+          changed++;
+        }
+      }
+      if (touched.size) {
+        for (const constraint of system.constraints) {
+          const strandA = Math.floor(constraint.a / (segments + 1));
+          const strandB = Math.floor(constraint.b / (segments + 1));
+          if (strandA !== strandB || !touched.has(strandA)) continue;
+          const localA = constraint.a - strandA * (segments + 1);
+          const localB = constraint.b - strandB * (segments + 1);
+          if (localA > strandLengths[strandA] || localB > strandLengths[strandA]) { constraint.rest = 0; continue; }
+          const a = constraint.a * 3, b = constraint.b * 3;
+          constraint.rest = Math.hypot(
+            system.restPositions[a] - system.restPositions[b],
+            system.restPositions[a + 1] - system.restPositions[b + 1],
+            system.restPositions[a + 2] - system.restPositions[b + 2],
+          );
+        }
+      }
+      return changed;
+    },
+  };
   const forces = new Float32Array(total * 3);
   const cardPositions = new Float32Array(strandCount * segments * 4 * 3);
   const cardIndices: number[] = [];
@@ -861,6 +967,8 @@ export function createHairRig(strandCount = 420, segments = 7): { root: THREE.Gr
   baseMesh.castShadow = true;
   const rootGroup = new THREE.Group();
   rootGroup.add(baseMesh, strandsMesh);
+  rootGroup.userData.kinetixHairGroom = groom;
+  rootGroup.userData.kinetixHairGuideCount = strandCount;
   let elapsed = 0;
   const rig: SceneSimulationRig = {
     type: 'hair', settings: baseSettings,
@@ -881,6 +989,17 @@ export function createHairRig(strandCount = 420, segments = 7): { root: THREE.Gr
       }
       for (const constraint of clumpConstraints) constraint.stiffness = THREE.MathUtils.clamp(baseSettings.clump, 0, 1) * 0.18;
       system.step(dt, baseSettings, 0, forces);
+      for (let strand = 0; strand < strandCount; strand++) {
+        const strandStart = strand * (segments + 1);
+        const keepThrough = Math.max(1, Math.floor(strandLengths[strand]));
+        const endpoint = (strandStart + keepThrough) * 3;
+        for (let segment = keepThrough + 1; segment <= segments; segment++) {
+          const p = (strandStart + segment) * 3;
+          system.positions[p] = system.restPositions[endpoint];
+          system.positions[p + 1] = system.restPositions[endpoint + 1];
+          system.positions[p + 2] = system.restPositions[endpoint + 2];
+        }
+      }
       let target = 0;
       const side = new THREE.Vector3();
       const tangent = new THREE.Vector3();
