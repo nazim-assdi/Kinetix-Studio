@@ -1349,9 +1349,31 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     key={track.id}
                     data-track-id={track.id}
                     style={{ height: expandedHeight }}
-                    onDragOver={(e) => e.preventDefault()}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      const hasPreset = Array.from(e.dataTransfer.types).includes('application/x-kinetix-preset');
+                      if (!hasPreset || track.locked) {
+                        setTransitionDropPreview(null);
+                        return;
+                      }
+                      e.dataTransfer.dropEffect = 'copy';
+                      const dropTime = timeFromClientX(e.clientX);
+                      const pair = findNearestTransitionPair(
+                        clips,
+                        track.id,
+                        dropTime,
+                        composition.fps,
+                        Math.max(0.4, 34 / pxPerSecond)
+                      );
+                      setTransitionDropPreview(pair ? { trackId: track.id, incomingClipId: pair.incoming.id } : null);
+                    }}
+                    onDragLeave={(e) => {
+                      const nextTarget = e.relatedTarget as Node | null;
+                      if (!nextTarget || !e.currentTarget.contains(nextTarget)) setTransitionDropPreview(null);
+                    }}
                     onDrop={(e) => {
                       e.preventDefault();
+                      setTransitionDropPreview(null);
                       const dropTime = timeFromClientX(e.clientX);
                       const presetRaw = e.dataTransfer.getData('application/x-kinetix-preset');
                       if (presetRaw) {
@@ -1367,7 +1389,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                   composition.fps,
                                   Math.max(0.4, 34 / pxPerSecond)
                                 );
-                            if (pair) onDropTransitionAtEditPoint?.(pair.incoming.id, item);
+                            if (pair) {
+                              setSelectedTransitionIncomingId(pair.incoming.id);
+                              onDropTransitionAtEditPoint?.(pair.incoming.id, item);
+                            }
                             return;
                           }
                         } catch {
