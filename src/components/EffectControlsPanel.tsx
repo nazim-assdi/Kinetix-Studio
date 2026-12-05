@@ -36,6 +36,7 @@ import {
   TimelineClip,
   TrackMatteMode,
   SpeedRampPoint,
+  RotoBrushData,
 } from '../types/editor';
 import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
@@ -142,6 +143,8 @@ interface EffectControlsPanelProps {
   onResetEffect: (clipId: string, effectId: string) => void;
   onResetEffectParam: (clipId: string, effectId: string, paramKey: string) => void;
   onUpdateMask: (clipId: string, mask: LayerMask) => void;
+  onClearRotoBrush?: (clipId: string) => void;
+  onUpdateRotoBrush?: (clipId: string, patch: Partial<Pick<RotoBrushData, 'feather' | 'choke' | 'edgeContrast'>>) => void;
   onApplyMotionPath?: (targetClipId: string, sourcePathClipId: string) => void;
   onClearMotionPath?: (targetClipId: string) => void;
   onSetMotionPathAutoOrient?: (targetClipId: string, enabled: boolean) => void;
@@ -377,6 +380,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onResetEffect,
   onResetEffectParam,
   onUpdateMask,
+  onClearRotoBrush,
+  onUpdateRotoBrush,
   onApplyMotionPath,
   onClearMotionPath,
   onSetMotionPathAutoOrient,
@@ -2226,6 +2231,38 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
         {/* Applied Effects Stack */}
         {isVisual && selectedClip.kind !== 'null' && (
           <div className="p-3 space-y-2.5">
+            {selectedClip.rotoBrush?.enabled && selectedClip.rotoBrush.frames.length > 0 && (
+              <div className="rounded border border-[#31534A] bg-[#101B19] p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-[#A7F3D0]">Roto Brush · Subject Matte</div>
+                    <div className="text-[9px] text-[#86A99A]">{selectedClip.rotoBrush.frames.length} saved matte frame(s) · click another frame to add a manual roto key</div>
+                  </div>
+                  <button type="button" onClick={() => onClearRotoBrush?.(selectedClip.id)}
+                    className="shrink-0 rounded border border-[#69404B] bg-[#2A1820] px-2 py-1 text-[9px] font-semibold text-[#FDA4AF] hover:bg-[#3A1D27]">
+                    Clear
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  {([
+                    ['feather', 'Edge Feather', 0, 16, 0.1, 'px'],
+                    ['choke', 'Matte Choke', -12, 12, 0.1, 'px'],
+                    ['edgeContrast', 'Edge Contrast', 0.5, 3, 0.05, '×'],
+                  ] as const).map(([key, label, min, max, step, unit]) => {
+                    const value = selectedClip.rotoBrush?.[key] ?? 1;
+                    return (
+                      <label key={key} className="block text-[9px] text-[#A8C7BA]">
+                        <span className="flex items-center justify-between"><span>{label}</span><span className="font-mono-tabular">{value.toFixed(2)}{unit}</span></span>
+                        <input type="range" min={min} max={max} step={step} value={value}
+                          onChange={(event) => onUpdateRotoBrush?.(selectedClip.id, { [key]: Number(event.target.value) })}
+                          className="mt-1 w-full studio-slider" />
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-[9px] leading-4 text-[#86A99A]">Shift-click adds missing subject areas. Alt-click marks unwanted background. Masks are stored per source time; add more clicks on moving footage to create manual roto keys.</p>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#E6E8EC]">
                 Applied 2D Effects ({selectedClip.effects.length})
