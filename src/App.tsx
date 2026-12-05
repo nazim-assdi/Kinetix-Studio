@@ -726,7 +726,7 @@ export default function App() {
               cues: asset.defaultCaption.cues.map((c) => ({ ...c })),
             }
           : undefined,
-        precompData: asset.defaultPrecomp ? JSON.parse(JSON.stringify(asset.defaultPrecomp)) as NestedCompositionData : undefined,
+        precompData: asset.defaultPrecomp ? structuredClone(asset.defaultPrecomp) as NestedCompositionData : undefined,
         waveform: asset.waveform,
         synthPreset: asset.synthPreset,
         colorLabel: colorMap[asset.kind],
