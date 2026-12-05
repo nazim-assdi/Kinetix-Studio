@@ -52,6 +52,14 @@ const ASPECT_PRESETS = [
   { id: '2.39:1', label: 'Cinema · 2.39:1', ratio: 2.39 },
 ] as const;
 
+function getDefaultResolutionId(width: number, height: number): string {
+  const longSide = Math.max(width, height);
+  if (longSide >= 3840) return '4k';
+  if (longSide >= 2560) return '2k';
+  if (longSide >= 1920) return '1080p';
+  return '720p';
+}
+
 export const ExportModal: React.FC<ExportModalProps> = ({
   isOpen,
   onClose,
@@ -63,7 +71,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   workArea,
   onRenderAdded,
 }) => {
-  const [resId, setResId] = useState<string>('1080p');
+  const [resId, setResId] = useState<string>(() => getDefaultResolutionId(composition.width, composition.height));
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [qualityId, setQualityId] = useState<ExportQualityId>('master');
@@ -86,6 +94,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   useEffect(() => {
     setExportFps(composition.fps);
   }, [composition.fps]);
+
+  useEffect(() => {
+    setResId(getDefaultResolutionId(composition.width, composition.height));
+  }, [composition.width, composition.height]);
 
   useEffect(() => {
     return () => {
