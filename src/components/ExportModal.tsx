@@ -149,6 +149,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         isPlaying: false,
         mediaCache,
         drawGizmo: false,
+        quality: 'final',
       });
       const url = offscreen.toDataURL('image/png');
       const a = document.createElement('a');
@@ -263,6 +264,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               isPlaying: false,
               mediaCache,
               drawGizmo: false,
+              quality: 'final',
             });
             context.drawImage(temporalSampleCanvas, 0, 0);
           }
@@ -283,6 +285,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             isPlaying: false,
             mediaCache,
             drawGizmo: false,
+            quality: 'final',
           });
         }
         if (abortRef.current) throw new Error('Render cancelled.');
