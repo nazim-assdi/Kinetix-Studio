@@ -14,6 +14,8 @@ export interface Text3DRenderOptions {
   intensity: number;
   width: number;
   height: number;
+  /** Effective canvas pixel scale (1 for full-resolution export). */
+  outputScale?: number;
   fontSize: number;
   fontFamily?: string;
   color: string;
@@ -93,8 +95,11 @@ function fontSupportsText(font: Font, text: string): boolean {
 
 function createRasterTextMaterial(options: Text3DRenderOptions, base: THREE.MeshPhysicalMaterial): THREE.MeshPhysicalMaterial {
   const canvas = document.createElement('canvas');
-  canvas.width = 1536;
-  canvas.height = 512;
+  const aspect = getText3DPreviewAspect(options.variant, options.width, options.height);
+  const outputScale = Math.max(0.5, Math.min(2, options.outputScale ?? 1));
+  const visibleWidth = Math.max(1, Math.min(options.width, options.height * aspect));
+  canvas.width = Math.max(1536, Math.min(4096, Math.ceil((visibleWidth * outputScale * 2) / 64) * 64));
+  canvas.height = Math.max(512, Math.min(2048, Math.round(canvas.width / aspect)));
   const context = canvas.getContext('2d');
   if (!context) throw new Error('Unable to create 3D text texture canvas.');
   context.clearRect(0, 0, canvas.width, canvas.height);
@@ -115,7 +120,7 @@ function createRasterTextMaterial(options: Text3DRenderOptions, base: THREE.Mesh
   context.textBaseline = 'middle';
   context.fillStyle = options.color;
   context.shadowColor = 'rgba(0,0,0,.38)';
-  context.shadowBlur = 8;
+  context.shadowBlur = 3;
   context.lineJoin = 'round';
   context.strokeStyle = 'rgba(3,10,20,.48)';
   context.lineWidth = Math.max(2, fontPx * 0.025);
@@ -206,7 +211,7 @@ export class Text3DAnimatorRenderer {
   private bokehComposer: EffectComposer | null = null;
   private bokehRenderPass: RenderPass | null = null;
   private bokehPass: BokehPass | null = null;
-  private readonly outputWidth = 768;
+  private outputWidth = 768;
   private outputHeight = 384;
   private activeAspect = 2;
 
@@ -426,7 +431,12 @@ export class Text3DAnimatorRenderer {
   render(options: Text3DRenderOptions): HTMLCanvasElement | null {
     this.onFontReady = options.onReady ?? this.onFontReady;
     this.activeAspect = getText3DPreviewAspect(options.variant, options.width, options.height);
-    this.outputHeight = Math.max(124, Math.min(768, Math.round(this.outputWidth / this.activeAspect)));
+    const outputScale = Math.max(0.5, Math.min(2, options.outputScale ?? 1));
+    const visibleWidth = Math.max(1, Math.min(options.width, options.height * this.activeAspect));
+    const requestedWidth = Math.ceil((visibleWidth * outputScale * 2) / 64) * 64;
+    // Render 3D text at up to 4K texture width instead of stretching a fixed 768px canvas.
+    this.outputWidth = Math.max(768, Math.min(4096, requestedWidth));
+    this.outputHeight = Math.max(124, Math.min(2048, Math.round(this.outputWidth / this.activeAspect)));
     this.loadFont();
     if (!this.ensureRenderer() || !this.font) return null;
     this.renderer!.setSize(this.outputWidth, this.outputHeight, false);
