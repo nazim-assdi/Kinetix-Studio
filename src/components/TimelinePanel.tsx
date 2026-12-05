@@ -434,6 +434,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     track: TimelineTrack
   ) => {
     e.stopPropagation();
+    if (e.button !== 0) return;
     const clickTime = timeFromClientX(e.clientX);
 
     if (tool === 'razor') {
@@ -755,6 +756,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     className="bg-[#111215] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] text-[#C8CDD6]"
                   >
                     <option value="">Set Speed</option>
+                    <option value="0.01">0.01× Very Slow</option>
+                    <option value="0.05">0.05× Very Slow</option>
+                    <option value="0.1">0.1× Slow</option>
                     <option value="0.25">0.25× Slow</option>
                     <option value="0.5">0.5× Half</option>
                     <option value="1">1× Normal</option>
