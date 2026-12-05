@@ -12,8 +12,6 @@ export interface TimelineTransitionPair {
   incoming: TimelineClip;
 }
 
-export type TimelineClipEdge = 'in' | 'out';
-
 /** A safe, predictable default for one-click edit-point transitions. */
 export const DEFAULT_TIMELINE_TRANSITION: MotionPresetItem = {
   id: 'default-cross-dissolve',
@@ -156,42 +154,6 @@ export function createTimelineTransition(
     duration,
     intensity,
   };
-}
-
-/** Create a one-sided clip-edge dissolve. Edge transitions always resolve to black. */
-export function createTimelineEdgeTransition(
-  item: MotionPresetItem,
-  fps: number,
-  edge: TimelineClipEdge
-): TimelineTransition {
-  const base = createTimelineTransition(item, fps);
-  return {
-    ...base,
-    style: 'dip-black',
-    name: `Fade ${edge === 'in' ? 'In' : 'Out'} · ${item.name}`,
-  };
-}
-
-/** Black overlay amount for a one-sided clip-edge fade (0 = clear, 1 = black). */
-export function getEdgeTransitionBlackAlpha(
-  transition: TimelineTransition,
-  clipStart: number,
-  clipDuration: number,
-  playheadTime: number,
-  edge: TimelineClipEdge
-): number {
-  const duration = Math.min(Math.max(0, transition.duration), Math.max(0, clipDuration));
-  if (duration <= 0) return 0;
-  const clipEnd = clipStart + clipDuration;
-  if (edge === 'in') {
-    const progress = (playheadTime - clipStart) / duration;
-    if (progress < 0 || progress > 1) return 0;
-    return Math.max(0, Math.min(1, 1 - progress));
-  }
-  const transitionStart = clipEnd - duration;
-  const progress = (playheadTime - transitionStart) / duration;
-  if (progress < 0 || progress > 1) return 0;
-  return Math.max(0, Math.min(1, progress));
 }
 
 /** Progress from 0 (before the cut) to 1 (after the cut), centered on the edit point. */
