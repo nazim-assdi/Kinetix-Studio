@@ -5,6 +5,7 @@ import {
   ColorWheelGrade,
   CompositionSettings,
   CompositionStackEntry,
+  ContentAwareFillSettings,
   NestedCompositionData,
   EasingType,
   EffectType,
@@ -3182,6 +3183,7 @@ export default function App() {
               }}
               onAddAssetToTimeline={(asset) => insertAssetToTimeline(asset)}
               onInsertAssetRange={(asset, sourceIn, duration) => insertAssetToTimeline(asset, undefined, playheadRef.current, sourceIn, duration)}
+              onUpdateContentAwareFill={(clipId, settings: ContentAwareFillSettings) => updateClipById(clipId, (clip) => ({ ...clip, contentAwareFill: settings }), true)}
               onApplyEffectToSelected={(fxType) => {
                 const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
                 if (targets.length) {
