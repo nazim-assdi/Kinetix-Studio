@@ -5,6 +5,7 @@ import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
 import { resolveGeminiApiKey } from './aiConfig';
 import { applyCubeLutToCanvas, parseCubeLut, sampleCubeLut } from './lut';
 import { applyKeyingToPixels, applySpillSuppressToPixels } from './keying';
+import { decodeRotoAlpha, encodeRotoAlpha, processRotoAlpha, segmentRotoSubject } from './rotoBrush';
 import {
   applyHslSecondaryToPixels,
   applyLumetriBuiltInLookToPixels,
@@ -2265,4 +2266,61 @@ test('Keylight matte choke performs spatial erosion and expansion', () => {
   const neighbourIndex = (2 * 5 + 1) * 4 + 3;
   assert.ok(positive[centerIndex] < 255, 'positive choke should erode an isolated matte feature');
   assert.ok(negative[neighbourIndex] > 0, 'negative choke should expand matte coverage to nearby pixels');
+});
+
+
+test('Roto Brush isolates a clicked subject from a contrastive background', () => {
+  const width = 80, height = 60;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = (y * width + x) * 4;
+    const inside = x >= 22 && x <= 58 && y >= 11 && y <= 49;
+    const innerPatch = inside && x >= 35 && x <= 45 && y >= 20 && y <= 40;
+    const color = innerPatch ? [28, 78, 188] : inside ? [190, 58, 38] : [35, 205, 52];
+    rgba[i] = color[0]; rgba[i + 1] = color[1]; rgba[i + 2] = color[2]; rgba[i + 3] = 255;
+  }
+  const matte = segmentRotoSubject(rgba, width, height, {
+    foregroundSeeds: [{ x: 0.5, y: 0.5 }],
+    maxDimension: 128,
+    iterations: 2,
+  });
+  assert.equal(matte.length, width * height);
+  assert.ok(matte[30 * width + 40] > 200, 'clicked foreground seed should remain opaque');
+  assert.ok(matte[14 * width + 28] > 160, 'connected subject body should be included');
+  assert.ok(matte[30 * width + 3] < 40, 'distant background should be removed');
+  assert.ok(matte[4 * width + 4] < 40, 'image-corner background should be removed');
+});
+
+test('Roto Brush negative seeds carve unwanted background and alpha matte data round-trips', () => {
+  const width = 64, height = 48;
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = (y * width + x) * 4;
+    const inside = x >= 16 && x <= 48 && y >= 9 && y <= 39;
+    const color = inside ? [175, 58, 42] : [30, 200, 58];
+    rgba[i] = color[0]; rgba[i + 1] = color[1]; rgba[i + 2] = color[2]; rgba[i + 3] = 255;
+  }
+  const matte = segmentRotoSubject(rgba, width, height, {
+    foregroundSeeds: [{ x: 0.5, y: 0.5 }],
+    backgroundSeeds: [{ x: 0.5, y: 0.5 + 0.16 }],
+    maxDimension: 128,
+    iterations: 2,
+  });
+  assert.ok(matte[24 * width + 32] > 200, 'foreground seed remains selected');
+  assert.ok(matte[32 * width + 32] < 20, 'negative seed is cut out');
+  const encoded = encodeRotoAlpha(matte);
+  assert.deepEqual(decodeRotoAlpha(encoded), matte);
+});
+
+test('Roto Brush matte controls feather and choke without changing mask dimensions', () => {
+  const width = 9, height = 9;
+  const mask = new Uint8Array(width * height);
+  for (let y = 2; y <= 6; y++) for (let x = 2; x <= 6; x++) mask[y * width + x] = 255;
+  const choked = processRotoAlpha(mask, width, height, { choke: 3, feather: 0, edgeContrast: 1 });
+  const softened = processRotoAlpha(mask, width, height, { choke: 0, feather: 4, edgeContrast: 1 });
+  assert.equal(choked.length, mask.length);
+  assert.equal(softened.length, mask.length);
+  assert.ok(choked[4 * width + 4] > 200, 'solid subject centre remains opaque');
+  assert.ok(choked[2 * width + 4] < 200, 'positive choke contracts the matte');
+  assert.ok(softened[1 * width + 4] > 0, 'feather softens the silhouette boundary');
 });

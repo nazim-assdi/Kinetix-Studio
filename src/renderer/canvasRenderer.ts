@@ -67,7 +67,7 @@ export interface MediaCache {
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
   textFluidPreviews: Map<string, TextFluidPreviewCache>;
-  rotoBrushMasks: Map<string, { signature: string; canvas: HTMLCanvasElement }>;
+  rotoBrushMasks: Map<string, { signature: string; alpha: string; canvas: HTMLCanvasElement }>;
   text3DRenderer: Text3DAnimatorRenderer;
 }
 
@@ -918,7 +918,7 @@ function applyRotoBrushMask(
     roto.feather, roto.choke, roto.edgeContrast,
   ].join('|');
   let cached = cache.rotoBrushMasks.get(clip.id);
-  if (!cached || cached.signature !== signature) {
+  if (!cached || cached.signature !== signature || cached.alpha !== selected.alpha) {
     const decoded = decodeRotoAlpha(selected.alpha);
     const expected = selected.width * selected.height;
     if (decoded.length < expected) return;
@@ -942,7 +942,7 @@ function applyRotoBrushMask(
       image.data[pixel + 3] = alpha[index];
     }
     maskContext.putImageData(image, 0, 0);
-    cached = { signature, canvas: maskCanvas };
+    cached = { signature, alpha: selected.alpha, canvas: maskCanvas };
     cache.rotoBrushMasks.set(clip.id, cached);
   }
   const context = layerTexture.getContext('2d');
