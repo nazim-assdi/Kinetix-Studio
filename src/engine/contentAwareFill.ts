@@ -34,26 +34,10 @@ export function inpaintRgba(
   const capacity = width * height;
   let frontier = new Int32Array(capacity);
   let frontierCount = 0;
-  const queued = new Uint8Array(capacity);
   let nextFrontier = new Int32Array(capacity);
   const read = (index: number, channel: number) => output[index * 4 + channel];
-
-  // Seed only masked pixels touching existing image data; each wave visits its
-  // immediate masked neighbours instead of rescanning the entire bitmap.
   for (let index = 0; index < mask.length; index++) {
-    if (!mask[index]) continue;
-    const x = index % width, y = Math.floor(index / width);
-    let touchesKnown = false;
-    for (let oy = -radius; oy <= radius && !touchesKnown; oy++) {
-      const sy = y + oy;
-      if (sy < 0 || sy >= height) continue;
-      for (let ox = -radius; ox <= radius; ox++) {
-        const sx = x + ox;
-        if (sx < 0 || sx >= width || (!ox && !oy)) continue;
-        if (known[sy * width + sx]) { touchesKnown = true; break; }
-      }
-    }
-    if (touchesKnown) { frontier[frontierCount++] = index; queued[index] = 1; }
+    if (mask[index]) frontier[frontierCount++] = index;
   }
 
   for (let pass = 0; pass < maxPasses && remaining > 0 && frontierCount > 0; pass++) {
@@ -81,12 +65,16 @@ export function inpaintRgba(
           samples++;
         }
       }
-      if (samples < 2 || sumWeight <= 0) continue;
+      if (samples < 2 || sumWeight <= 0) {
+        nextFrontier[nextCount++] = index;
+        continue;
+      }
       const base = index * 4;
       for (let channel = 0; channel < 4; channel++) output[base + channel] = Math.round(sums[channel] / sumWeight);
       completed[completedCount++] = index;
     }
 
+    if (completedCount === 0) break;
     // Commit the complete wave together so estimates do not depend on scan order.
     for (let item = 0; item < completedCount; item++) {
       const index = completed[item];
@@ -100,10 +88,7 @@ export function inpaintRgba(
           const sx = x + ox;
           if (sx < 0 || sx >= width) continue;
           const neighbor = sy * width + sx;
-          if (mask[neighbor] && !known[neighbor] && !queued[neighbor]) {
-            queued[neighbor] = 1;
-            nextFrontier[nextCount++] = neighbor;
-          }
+          // Every masked pixel is already queued; unresolved samples are retried next wave.
         }
       }
     }
