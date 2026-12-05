@@ -3,10 +3,11 @@ import {
   AnimatableProperty,
   BlendMode,
   ColorWheelGrade,
+  CameraTrackSolution,
+  ColorNodeGraph,
   CompositionSettings,
   CompositionStackEntry,
   ContentAwareFillSettings,
-  NestedCompositionData,
   EasingType,
   EffectType,
   EffectItem,
@@ -3054,6 +3055,10 @@ export default function App() {
     handleSaveProject,
   ]);
 
+  const handleUpdateColorGraph = useCallback((clipId: string, colorGraph: ColorNodeGraph) => {
+    updateClipById(clipId, (clip) => ({ ...clip, colorGraph }), true);
+  }, [updateClipById]);
+
   const handleUpdateFusionGraph = useCallback(
     (clipId: string, graph: import('./types/editor').FusionGraph) => {
       const effectOrder = orderFusionEffectIds(graph);
@@ -3354,6 +3359,7 @@ export default function App() {
               onUpdateColorGrade={(clipId, colorGrade: ColorWheelGrade) =>
                 updateClipById(clipId, (c) => ({ ...c, colorGrade }))
               }
+              onUpdateColorGraph={handleUpdateColorGraph}
               onUpdateTrackData={(clipId, trackData: MotionTrackData) =>
                 updateClipById(clipId, (c) => ({ ...c, trackData }))
               }
