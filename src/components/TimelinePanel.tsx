@@ -1896,6 +1896,60 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </div>
         </div>
       </div>
+      {transitionContextMenu && (() => {
+        const targetClip = clips.find((clip) => clip.id === transitionContextMenu.incomingClipId);
+        const existing = targetClip?.transitionIn ?? null;
+        const outgoing = targetClip ? findAdjacentOutgoingClip(clips, targetClip, composition.fps) : null;
+        const targetLocked = Boolean(targetClip && tracks.find((item) => item.id === targetClip.trackId)?.locked);
+        const menuAction = (label: string, callback: () => void, disabled = false) => (
+          <button
+            key={label}
+            type="button"
+            role="menuitem"
+            disabled={disabled}
+            onClick={callback}
+            className="w-full rounded px-2.5 py-1.5 text-left text-[11px] text-[#E4E8F0] hover:bg-[#30334B] disabled:cursor-not-allowed disabled:opacity-35"
+          >
+            {label}
+          </button>
+        );
+        const pasteTransition = () => {
+          if (!targetClip || !outgoing || !transitionClipboard || targetLocked) return;
+          const transition = {
+            ...transitionClipboard,
+            id: `transition_copy_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            duration: Math.min(transitionClipboard.duration, 3.5, outgoing.duration * 2, targetClip.duration * 2),
+          };
+          onSetTransitionAtEditPoint?.(targetClip.id, transition);
+          setSelectedTransitionIncomingId(targetClip.id);
+          setTransitionContextMenu(null);
+        };
+        return (
+          <div
+            data-kinetix-transition-menu
+            role="menu"
+            aria-label="Transition actions"
+            onPointerDown={(event) => event.stopPropagation()}
+            className="fixed z-[10002] w-48 overflow-hidden rounded-lg border border-[#5B4A84] bg-[#181526] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.65)]"
+            style={{ left: transitionContextMenu.x, top: transitionContextMenu.y }}
+          >
+            <div className="truncate px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#C4B5FD]">
+              {existing?.name ?? 'Edit Point'}
+            </div>
+            {menuAction('Copy Transition  ·  Ctrl+C', () => {
+              if (existing) setTransitionClipboard({ ...existing });
+              setTransitionContextMenu(null);
+            }, !existing)}
+            {menuAction('Paste Transition  ·  Ctrl+V', pasteTransition, !transitionClipboard || !outgoing || targetLocked)}
+            {menuAction('Delete Transition  ·  Del', () => {
+              if (targetClip && existing) onSetTransitionAtEditPoint?.(targetClip.id, null);
+              setTransitionContextMenu(null);
+            }, !existing || targetLocked)}
+            <div className="my-1 border-t border-[#38334B]" />
+            {menuAction('Close', () => setTransitionContextMenu(null))}
+          </div>
+        );
+      })()}
       {layerContextMenu && (() => {
         const targetClip = clips.find((clip) => clip.id === layerContextMenu.clipId);
         const targetIds = selectedClipIds.includes(layerContextMenu.clipId) && selectedClipIds.length > 0 ? selectedClipIds : [layerContextMenu.clipId];
