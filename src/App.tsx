@@ -1112,9 +1112,18 @@ export default function App() {
     const stack = compositionStack;
     const current = stack[stack.length - 1];
     if (!current) return;
-    const restoredClips = current.clips.map((clip) => clip.id === current.parentClipId && clip.precompData
-      ? { ...clip, precompData: { ...clip.precompData, composition, tracks, clips } }
+    const parentPrecomp = current.clips.find((clip) => clip.id === current.parentClipId && clip.precompData);
+    const updatedNestedData = parentPrecomp?.precompData
+      ? { ...parentPrecomp.precompData, composition, tracks, clips }
+      : undefined;
+    const restoredClips = current.clips.map((clip) => clip.id === current.parentClipId && updatedNestedData
+      ? { ...clip, precompData: updatedNestedData }
       : clip);
+    if (parentPrecomp && updatedNestedData) {
+      setAssets((previous) => previous.map((asset) => asset.id === parentPrecomp.assetId
+        ? { ...asset, defaultPrecomp: updatedNestedData, duration: composition.duration, name: composition.name }
+        : asset));
+    }
     setComposition(current.composition);
     setTracks(current.tracks);
     setClips(restoredClips);
