@@ -1,15 +1,19 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Palette, Upload, Pipette, Camera, Eye, EyeOff, SlidersHorizontal } from 'lucide-react';
 import type { ColorWheelChannel, ColorWheelGrade, HslSecondaryGrade, LumetriRgbCurves, LumetriSecondaryCurves, TimelineClip } from '../types/editor';
 import { DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
 import { VideoScopesPanel } from './VideoScopesPanel';
 import { parseCubeLut } from '../engine/lut';
+import { createDefaultColorNodeGraph, updateColorNodeGrade } from '../engine/colorGraph';
+import { ColorNodeGraphEditor } from './ColorNodeGraphEditor';
+import type { ColorNodeGraph } from '../types/editor';
 
 interface DaVinciColorPanelProps {
   selectedClip: TimelineClip | null;
   playheadTime?: number;
   scopeRefreshKey?: string;
   onUpdateColorGrade: (clipId: string, grade: ColorWheelGrade) => void;
+  onUpdateColorGraph: (clipId: string, graph: ColorNodeGraph) => void;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -242,12 +246,23 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   playheadTime = 0,
   scopeRefreshKey = '',
   onUpdateColorGrade,
+  onUpdateColorGraph,
 }) => {
   const inputLutRef = useRef<HTMLInputElement>(null);
   const lookLutRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [referenceFrame, setReferenceFrame] = useState<string | null>(null);
   const [comparisonFrame, setComparisonFrame] = useState<string | null>(null);
+  const [selectedColorNodeId, setSelectedColorNodeId] = useState('color-primary');
+  const colorGraph = useMemo(
+    () => selectedClip?.colorGraph ?? createDefaultColorNodeGraph(selectedClip?.colorGrade),
+    [selectedClip?.id, selectedClip?.colorGraph, selectedClip?.colorGrade]
+  );
+  useEffect(() => {
+    if (!selectedClip) return;
+    setSelectedColorNodeId('color-primary');
+    if (!selectedClip.colorGraph) onUpdateColorGraph(selectedClip.id, createDefaultColorNodeGraph(selectedClip.colorGrade));
+  }, [selectedClip?.id]);
 
   if (!selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light' || selectedClip.kind === 'null') {
     return (
@@ -262,8 +277,15 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
     );
   }
 
-  const grade: ColorWheelGrade = selectedClip.colorGrade ?? { ...DEFAULT_COLOR_GRADE, enabled: true };
-  const patchGrade = (patch: Partial<ColorWheelGrade>) => onUpdateColorGrade(selectedClip.id, { ...grade, ...patch, enabled: true });
+  const activeColorNode = colorGraph.nodes.find((node) => node.id === selectedColorNodeId && node.kind !== 'input' && node.kind !== 'output')
+    ?? colorGraph.nodes.find((node) => node.kind === 'primary')!;
+  const grade: ColorWheelGrade = { ...DEFAULT_COLOR_GRADE, ...(activeColorNode.grade ?? {}), enabled: true };
+  const patchGrade = (patch: Partial<ColorWheelGrade>) => {
+    const nodeGrade = { ...(activeColorNode.grade ?? {}), ...patch, enabled: true };
+    const nextGraph = updateColorNodeGrade(colorGraph, activeColorNode.id, nodeGrade as ColorWheelGrade);
+    onUpdateColorGraph(selectedClip.id, nextGraph);
+    onUpdateColorGrade(selectedClip.id, { ...grade, ...patch, enabled: true });
+  };
   const secondary = { ...DEFAULT_HSL_SECONDARY, ...(grade.hslSecondary ?? {}) };
   const rgbCurves = grade.rgbCurves ?? DEFAULT_RGB_CURVES;
   const secondaryCurves = grade.lumetriCurves ?? DEFAULT_SECONDARY_CURVES;
@@ -364,15 +386,16 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
 
   return (
     <div className="space-y-2.5 p-1" data-testid="davinci-color-panel">
+      <ColorNodeGraphEditor graph={colorGraph} selectedNodeId={activeColorNode.id} onSelectNode={setSelectedColorNodeId} onChange={(nextGraph) => onUpdateColorGraph(selectedClip.id, nextGraph)} />
       <VideoScopesPanel playheadTime={playheadTime} gradeSignature={gradeSignature} scopeRefreshKey={scopeRefreshKey} />
 
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <Palette className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
-          <span className="truncate text-xs font-semibold text-[#E6E8EC]">Lumetri Color</span>
+          <span className="truncate text-xs font-semibold text-[#E6E8EC]">Node Color Grading</span>
           <span className="rounded bg-[#243246] px-1.5 py-0.5 text-[8px] font-semibold text-[#B9D5F7]">6 SECTIONS</span>
         </div>
-        <button type="button" onClick={() => { onUpdateColorGrade(selectedClip.id, { ...DEFAULT_COLOR_GRADE, enabled: false }); setStatus('Lumetri Color reset.'); }}
+        <button type="button" onClick={() => { const resetGraph = createDefaultColorNodeGraph({ ...DEFAULT_COLOR_GRADE, enabled: false }); onUpdateColorGraph(selectedClip.id, resetGraph); onUpdateColorGrade(selectedClip.id, { ...DEFAULT_COLOR_GRADE, enabled: false }); setStatus('Color graph reset.'); }}
           className="flex shrink-0 items-center gap-1 text-[10px] text-[#9BA1AD] hover:text-white"><RotateCcw className="h-3 w-3" />Reset</button>
       </div>
 
