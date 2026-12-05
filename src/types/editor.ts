@@ -52,6 +52,7 @@ export type ToolMode = 'select' | 'razor' | 'pen' | 'pin' | 'mask' | 'text' | 's
 
 export type LeftDockTab =
   | 'bin'
+  | 'source'
   | 'fonts'
   | 'effects'
   | 'packs'
@@ -66,6 +67,8 @@ export type LeftDockTab =
 
 export type WorkspacePreset =
   | 'compositing'
+  | 'media'
+  | 'cut'
   | 'editing'
   | 'color'
   | 'motion3d'
@@ -594,7 +597,7 @@ export interface TimelineClip {
   parentId?: string | null;
   blendMode: BlendMode;
   trackMatte?: TrackMatteMode;
-  speed?: number; // 0.25 .. 4.0 (default 1)
+  speed?: number; // 0.01 .. 100 (default 1)
   speedRamp?: SpeedRampPoint[];
   reversed?: boolean;
   /** Marks a recorded/dialogue clip as a voiceover source for automatic music ducking. */
