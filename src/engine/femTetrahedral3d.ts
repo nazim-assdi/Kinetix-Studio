@@ -116,23 +116,44 @@ export function createFEMSoftBodyRig(
 ): { root: THREE.Group; rig: { type: 'fem-soft-body'; settings: FEMSoftBodySettings; backend: string; step(dt: number, colliders?: readonly THREE.Box3[]): void; dispose(): void } } {
   const source = new THREE.IcosahedronGeometry(radius, THREE.MathUtils.clamp(Math.round(detail), 1, 3));
   const sourcePositions = source.getAttribute('position');
-  const sourceIndex = source.index;
-  if (!sourceIndex) {
-    source.dispose();
-    throw new Error('The FEM starter mesh requires indexed surface triangles.');
+  // PolyhedronGeometry may be indexed or expanded (non-indexed) depending on
+  // the Three.js primitive implementation. Weld coincident face vertices so
+  // neighbouring tetrahedra share nodes and the outer shell has no cracks.
+  const sourceIndices = source.index?.array ?? Uint32Array.from(
+    { length: sourcePositions.count }, (_, index) => index,
+  );
+  const vertexByPosition = new Map<string, number>();
+  const weldedPositions: number[] = [];
+  const remap = new Uint32Array(sourcePositions.count);
+  for (let vertex = 0; vertex < sourcePositions.count; vertex++) {
+    const x = sourcePositions.getX(vertex);
+    const y = sourcePositions.getY(vertex);
+    const z = sourcePositions.getZ(vertex);
+    const key = x.toFixed(6) + ',' + y.toFixed(6) + ',' + z.toFixed(6);
+    let target = vertexByPosition.get(key);
+    if (target === undefined) {
+      target = weldedPositions.length / 3;
+      vertexByPosition.set(key, target);
+      weldedPositions.push(x, y, z);
+    }
+    remap[vertex] = target;
   }
-  const surfaceCount = sourcePositions.count;
+  const surfaceCount = weldedPositions.length / 3;
   const positions = new Float32Array((surfaceCount + 1) * 3);
   positions[2] = 0.2;
-  for (let i = 0; i < surfaceCount; i++) {
-    positions[(i + 1) * 3] = sourcePositions.getX(i);
-    positions[(i + 1) * 3 + 1] = sourcePositions.getY(i);
-    positions[(i + 1) * 3 + 2] = sourcePositions.getZ(i) + 0.2;
+  for (let vertex = 0; vertex < surfaceCount; vertex++) {
+    positions[(vertex + 1) * 3] = weldedPositions[vertex * 3];
+    positions[(vertex + 1) * 3 + 1] = weldedPositions[vertex * 3 + 1];
+    positions[(vertex + 1) * 3 + 2] = weldedPositions[vertex * 3 + 2] + 0.2;
   }
+  const surfaceIndices = new Uint32Array(sourceIndices.length);
+  for (let index = 0; index < sourceIndices.length; index++) {
+    surfaceIndices[index] = remap[Number(sourceIndices[index])];
+  }
+  const indices = surfaceIndices;
   const initialCentre = new THREE.Vector3(0, 0, 0.2);
   const tetrahedra: Tetrahedron[] = [];
   const mass = new Float64Array(surfaceCount + 1);
-  const indices = sourceIndex.array;
   let minRestEdge = Infinity;
   const readPoint = (index: number) => new THREE.Vector3(
     positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2],
@@ -147,7 +168,6 @@ export function createFEMSoftBodyRig(
     if (volume < 0) {
       [c, d] = [d, c];
       volume = -volume;
-    } else {
     }
     const rest = makeRestMatrix(positions, 0, b, c, d);
     const inverseRest = inverse3(rest);
@@ -165,8 +185,6 @@ export function createFEMSoftBodyRig(
       pb.distanceTo(pc), pb.distanceTo(pd), pc.distanceTo(pd),
     );
   }
-  const surfaceIndices = new Uint32Array(indices.length);
-  for (let i = 0; i < indices.length; i++) surfaceIndices[i] = Number(indices[i]);
   source.dispose();
   if (!tetrahedra.length) throw new Error('Could not build a valid tetrahedral FEM volume.');
 
