@@ -70,6 +70,154 @@ interface SceneState {
   cubeEdges: THREE.LineSegments | null;
   lastUsed: number;
 }
+
+interface EditableGeometryState {
+  signature: string;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  root: THREE.Group;
+  lastUsed: number;
+}
+
+export interface Editable3DTextOptions {
+  clipId: string;
+  text: string;
+  fontSize: number;
+  lineHeight?: number;
+  color: string;
+  sideColor: string;
+  extrusionDepth: number;
+  bevelSize: number;
+  bevelSegments: number;
+  width: number;
+  height: number;
+  onReady?: () => void;
+}
+
+export interface Editable3DShapeOptions {
+  clipId: string;
+  shapeType: string;
+  width: number;
+  height: number;
+  depth: number;
+  cornerRadius?: number;
+  sides?: number;
+  fillColor: string;
+  sideColor: string;
+  bevelColor: string;
+  bevelSize: number;
+  bevelSegments: number;
+  strokeColor: string;
+  strokeWidth: number;
+  onReady?: () => void;
+}
+
+function makeEditableScene(aspect: number): EditableGeometryState {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, aspect, 0.05, 100);
+  camera.position.set(0, 0, 8);
+  camera.lookAt(0, 0, 0);
+  scene.add(new THREE.HemisphereLight(0xE8F2FF, 0x253247, 2));
+  const key = new THREE.DirectionalLight(0xFFFFFF, 3.5);
+  key.position.set(-3, 5, 7);
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0x8BCBFF, 1.25);
+  fill.position.set(4, 1, 3);
+  scene.add(fill);
+  const rim = new THREE.PointLight(0x8B5CF6, 20, 18, 2);
+  rim.position.set(2, -2, -3);
+  scene.add(rim);
+  const root = new THREE.Group();
+  scene.add(root);
+  return { signature: '', scene, camera, root, lastUsed: 0 };
+}
+
+function makePolygon(points: Array<[number, number]>): THREE.Shape {
+  const shape = new THREE.Shape();
+  if (!points.length) return shape;
+  shape.moveTo(points[0][0], points[0][1]);
+  for (let i = 1; i < points.length; i++) shape.lineTo(points[i][0], points[i][1]);
+  shape.closePath();
+  return shape;
+}
+
+function makeEditableShape(options: Editable3DShapeOptions): THREE.Shape {
+  const halfW = Math.max(0.05, options.width / 2);
+  const halfH = Math.max(0.05, options.height / 2);
+  const regular = (count: number, inner = 1): Array<[number, number]> =>
+    Array.from({ length: count }, (_, index) => {
+      const radius = index % 2 === 0 ? 1 : inner;
+      const angle = index / count * Math.PI * 2 - Math.PI / 2;
+      return [Math.cos(angle) * Math.min(halfW, halfH) * radius, Math.sin(angle) * Math.min(halfW, halfH) * radius];
+    });
+  const rectangle = () => makePolygon([[-halfW,-halfH],[halfW,-halfH],[halfW,halfH],[-halfW,halfH]]);
+  switch (options.shapeType) {
+    case 'circle':
+    case 'ring': {
+      const radius = Math.min(halfW, halfH);
+      const shape = new THREE.Shape();
+      shape.absarc(0,0,radius,0,Math.PI*2,false);
+      if (options.shapeType === 'ring') {
+        const hole = new THREE.Path();
+        hole.absarc(0,0,radius*0.58,0,Math.PI*2,true);
+        shape.holes.push(hole);
+      }
+      return shape;
+    }
+    case 'ellipse': {
+      const shape = new THREE.Shape();
+      shape.absellipse(0,0,halfW,halfH,0,Math.PI*2,false,0);
+      return shape;
+    }
+    case 'triangle': return makePolygon([[0,halfH],[halfW,-halfH],[-halfW,-halfH]]);
+    case 'diamond': return makePolygon([[0,halfH],[halfW,0],[0,-halfH],[-halfW,0]]);
+    case 'pentagon': return makePolygon(regular(5));
+    case 'hexagon': return makePolygon(regular(6));
+    case 'heptagon': return makePolygon(regular(7));
+    case 'octagon': return makePolygon(regular(8));
+    case 'polygon': return makePolygon(regular(Math.max(3,Math.min(32,Math.round(options.sides ?? 6)))));
+    case 'star': return makePolygon(regular(10,0.43));
+    case 'star-6': return makePolygon(regular(12,0.48));
+    case 'burst': return makePolygon(regular(24,0.55));
+    case 'arrow': return makePolygon([[-halfW,-halfH*.28],[halfW*.1,-halfH*.28],[halfW*.1,-halfH],[halfW,0],[halfW*.1,halfH], [halfW*.1,halfH*.28],[-halfW,halfH*.28]]);
+    case 'chevron': return makePolygon([[-halfW,-halfH],[-halfW*.12,-halfH],[halfW,0],[-halfW*.12,halfH],[-halfW,halfH],[halfW*.05,0]]);
+    case 'plus':
+    case 'cross': {
+      const arm = options.shapeType === 'cross' ? 0.2 : 0.16;
+      return makePolygon([[-halfW*arm,-halfH],[halfW*arm,-halfH],[halfW*arm,-halfH*arm],[halfW,-halfH*arm],[halfW,halfH*arm],[halfW*arm,halfH*arm],[halfW*arm,halfH],[-halfW*arm,halfH],[-halfW*arm,halfH*arm],[-halfW,halfH*arm],[-halfW,-halfH*arm],[-halfW*arm,-halfH*arm]]);
+    }
+    case 'minus': return makePolygon([[-halfW,-halfH*.16],[halfW,-halfH*.16],[halfW,halfH*.16],[-halfW,halfH*.16]]);
+    case 'trapezoid': return makePolygon([[-halfW*.65,halfH],[halfW*.65,halfH],[halfW,-halfH],[-halfW,-halfH]]);
+    case 'parallelogram': return makePolygon([[-halfW*.65,halfH],[halfW,halfH],[halfW*.65,-halfH],[-halfW,-halfH]]);
+    case 'speech-bubble': return makePolygon([[-halfW,-halfH],[halfW,-halfH],[halfW,halfH*.45],[halfW*.12,halfH*.45],[-halfW*.12,halfH],[-halfW*.08,halfH*.45],[-halfW,halfH*.45]]);
+    case 'lightning': return makePolygon([[halfW*.12,halfH],[-halfW*.25,halfH*.1],[-halfW*.01,halfH*.1],[-halfW*.18,-halfH],[halfW*.34,-halfH*.12],[halfW*.05,-halfH*.12]]);
+    case 'heart': {
+      const shape = new THREE.Shape();
+      shape.moveTo(0,-halfH*.82);
+      shape.bezierCurveTo(-halfW*.12,-halfH*.55,-halfW,-halfH*.08,-halfW*.9,halfH*.3);
+      shape.bezierCurveTo(-halfW*.78,halfH*.9,-halfW*.12,halfH*.86,0,halfH*.42);
+      shape.bezierCurveTo(halfW*.12,halfH*.86,halfW*.78,halfH*.9,halfW*.9,halfH*.3);
+      shape.bezierCurveTo(halfW,-halfH*.08,halfW*.12,-halfH*.55,0,-halfH*.82);
+      return shape;
+    }
+    case 'rounded-rect': {
+      const radius = Math.min(Math.max(0, options.cornerRadius ?? 28), halfW, halfH);
+      const shape = new THREE.Shape();
+      shape.moveTo(-halfW+radius,-halfH);
+      shape.lineTo(halfW-radius,-halfH);
+      shape.quadraticCurveTo(halfW,-halfH,halfW,-halfH+radius);
+      shape.lineTo(halfW,halfH-radius);
+      shape.quadraticCurveTo(halfW,halfH,halfW-radius,halfH);
+      shape.lineTo(-halfW+radius,halfH);
+      shape.quadraticCurveTo(-halfW,halfH,-halfW,halfH-radius);
+      shape.lineTo(-halfW,-halfH+radius);
+      shape.quadraticCurveTo(-halfW,-halfH,-halfW+radius,-halfH);
+      return shape;
+    }
+    default: return rectangle();
+  }
+}
+
 const easeOutCubic = (value: number) => 1 - (1 - THREE.MathUtils.clamp(value, 0, 1)) ** 3;
 
 function createMaterial(variant: number, color: string): THREE.MeshPhysicalMaterial {
