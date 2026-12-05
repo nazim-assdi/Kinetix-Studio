@@ -8,6 +8,7 @@ import {
   CompositionSettings,
   CompositionStackEntry,
   ContentAwareFillSettings,
+  NestedCompositionData,
   EasingType,
   EffectType,
   EffectItem,
@@ -717,6 +718,7 @@ export default function App() {
               cues: asset.defaultCaption.cues.map((c) => ({ ...c })),
             }
           : undefined,
+        precompData: asset.defaultPrecomp ? JSON.parse(JSON.stringify(asset.defaultPrecomp)) as NestedCompositionData : undefined,
         waveform: asset.waveform,
         synthPreset: asset.synthPreset,
         colorLabel: colorMap[asset.kind],
@@ -1147,6 +1149,13 @@ export default function App() {
       duration: nestedDuration,
     };
     const children = nestedClips.map((clip) => ({ ...clip, start: Number((clip.start - start).toFixed(4)) }));
+    const nestedData: NestedCompositionData = {
+      id: `precomp_${Date.now()}`,
+      name: nestedComposition.name,
+      composition: nestedComposition,
+      tracks: nestedTracks,
+      clips: children,
+    };
     const asset: ProjectAsset = {
       id: `asset_precomp_${Date.now()}`,
       name: nestedComposition.name,
@@ -1154,6 +1163,7 @@ export default function App() {
       duration: nestedDuration,
       width: composition.width,
       height: composition.height,
+      defaultPrecomp: nestedData,
     };
     const hostTrackId = tracks.find((track) => track.kind === 'video' && !track.locked)?.id;
     const parent = buildClipFromAsset(asset, hostTrackId, start);
@@ -1165,13 +1175,7 @@ export default function App() {
       ...parent,
       name: asset.name,
       duration: nestedDuration,
-      precompData: {
-        id: `precomp_${Date.now()}`,
-        name: asset.name,
-        composition: nestedComposition,
-        tracks: nestedTracks,
-        clips: children,
-      },
+      precompData: nestedData,
     };
     const remaining = clips.filter((clip) => !selectedIds.has(clip.id));
     const parentSequence: CompositionStackEntry = {
