@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { parse, type Font, type FontPathCommand } from 'opentype.js';
+import opentype, { type Font, type FontPathCommand } from 'opentype.js';
 
 export interface OpenTypeExtrusionOptions {
   fontSize: number;
@@ -36,7 +36,7 @@ function getParsedFont(dataUrl: string): Font {
   const key = getOpenTypeFontFingerprint(dataUrl);
   const existing = parsedFonts.get(key);
   if (existing) return existing;
-  const font = parse(fontBytesFromDataUrl(dataUrl));
+  const font = opentype.parse(fontBytesFromDataUrl(dataUrl));
   parsedFonts.set(key, font);
   while (parsedFonts.size > 8) {
     const oldest = parsedFonts.keys().next().value;

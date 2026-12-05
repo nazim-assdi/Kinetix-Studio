@@ -27,5 +27,8 @@ declare module 'opentype.js' {
       options?: { kerning?: boolean; features?: Record<string, boolean> }
     ): FontPath;
   }
-  export function parse(buffer: ArrayBuffer): Font;
+  const opentype: {
+    parse(buffer: ArrayBuffer): Font;
+  };
+  export default opentype;
 }
