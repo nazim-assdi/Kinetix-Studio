@@ -1116,19 +1116,37 @@ export default function App() {
     const updatedNestedData = parentPrecomp?.precompData
       ? { ...parentPrecomp.precompData, composition, tracks, clips }
       : undefined;
-    const restoredClips = current.clips.map((clip) => clip.id === current.parentClipId && updatedNestedData
-      ? { ...clip, precompData: updatedNestedData }
-      : clip);
+    const originalChildAudioIds = new Set(parentPrecomp?.precompData?.clips.filter((clip) => clip.kind === 'audio').map((clip) => clip.id) ?? []);
+    const childAudioInParentTime = parentPrecomp
+      ? clips.filter((clip) => clip.kind === 'audio').map((clip) => ({
+          ...clip,
+          start: Number((parentPrecomp.start + clip.start).toFixed(4)),
+        }))
+      : [];
+    const restoredParentComposition = parentPrecomp && composition.duration + parentPrecomp.start > current.composition.duration
+      ? { ...current.composition, duration: Math.ceil(composition.duration + parentPrecomp.start) }
+      : current.composition;
+    const restoredParentTracks = [
+      ...current.tracks,
+      ...tracks.filter((track) => track.kind === 'audio' && !current.tracks.some((parentTrack) => parentTrack.id === track.id)),
+    ];
+    const restoredClips = parentPrecomp && updatedNestedData
+      ? [
+          ...current.clips.filter((clip) => clip.id !== current.parentClipId && !originalChildAudioIds.has(clip.id)),
+          { ...parentPrecomp, duration: Math.max(parentPrecomp.duration, composition.duration), precompData: updatedNestedData },
+          ...childAudioInParentTime,
+        ]
+      : current.clips;
     if (parentPrecomp && updatedNestedData) {
       setAssets((previous) => previous.map((asset) => asset.id === parentPrecomp.assetId
         ? { ...asset, defaultPrecomp: updatedNestedData, duration: composition.duration, name: composition.name }
         : asset));
     }
-    setComposition(current.composition);
-    setTracks(current.tracks);
+    setComposition(restoredParentComposition);
+    setTracks(restoredParentTracks);
     setClips(restoredClips);
     setMarkers(current.markers ?? []);
-    setWorkArea(current.workArea ?? { enabled: false, inTime: 0, outTime: current.composition.duration });
+    setWorkArea(current.workArea ? { ...current.workArea, outTime: Math.max(current.workArea.outTime, restoredParentComposition.duration) } : { enabled: false, inTime: 0, outTime: restoredParentComposition.duration });
     setCompositionStack(stack.slice(0, -1));
     setSelectedClipId(current.parentClipId);
     setSelectedClipIds([current.parentClipId]);
