@@ -142,8 +142,10 @@ function makePolygon(points: Array<[number, number]>): THREE.Shape {
 }
 
 function makeEditableShape(options: Editable3DShapeOptions): THREE.Shape {
-  const halfW = Math.max(0.05, options.width / 2);
-  const halfH = Math.max(0.05, options.height / 2);
+  // Timeline geometry is stored in composition pixels; normalize it to the same
+  // world-space scale as the 3D text mesh before building the vector outline.
+  const halfW = Math.max(0.05, options.width / 200);
+  const halfH = Math.max(0.05, options.height / 200);
   const regular = (count: number, inner = 1): Array<[number, number]> =>
     Array.from({ length: count }, (_, index) => {
       const radius = index % 2 === 0 ? 1 : inner;
@@ -201,7 +203,7 @@ function makeEditableShape(options: Editable3DShapeOptions): THREE.Shape {
       return shape;
     }
     case 'rounded-rect': {
-      const radius = Math.min(Math.max(0, options.cornerRadius ?? 28), halfW, halfH);
+      const radius = Math.min(Math.max(0, (options.cornerRadius ?? 28) / 200), halfW, halfH);
       const shape = new THREE.Shape();
       shape.moveTo(-halfW+radius,-halfH);
       shape.lineTo(halfW-radius,-halfH);
@@ -705,8 +707,9 @@ export class Text3DAnimatorRenderer {
     this.outputWidth = Math.max(480, Math.min(1280, Math.ceil(options.width)));
     this.outputHeight = Math.max(270, Math.min(720, Math.ceil(this.outputWidth / this.activeAspect)));
     this.renderer!.setSize(this.outputWidth, this.outputHeight, false);
-    const depth = Math.max(0.015, Math.min(3, options.depth / 120));
-    const bevelSize = Math.max(0, Math.min(0.34, options.bevelSize / 120));
+    // Match the 1/200 composition-pixel scale used by the vector outline.
+    const depth = Math.max(0.015, Math.min(3, options.depth / 100));
+    const bevelSize = Math.max(0, Math.min(0.34, options.bevelSize / 100));
     const signature = [
       options.shapeType, options.width, options.height, depth, options.cornerRadius ?? 0,
       options.sides ?? 0, options.fillColor, options.sideColor, options.bevelColor,
