@@ -2833,6 +2833,7 @@ export default function App() {
         setSelectedClipId(primaryClip?.id ?? null);
       } else if (modifier && e.shiftKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
+        setSequenceSetupMode('create');
         setSequenceSetupOpen(true);
       } else if (modifier && e.shiftKey && e.key.toLowerCase() === 'e') {
         e.preventDefault();
