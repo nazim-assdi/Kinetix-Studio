@@ -60,6 +60,7 @@ import { FusionNodesPanel } from './FusionNodesPanel';
 import { CaptionsPanel } from './CaptionsPanel';
 import { SourceMonitorPanel } from './SourceMonitorPanel';
 import { ContentAwareFillPanel } from './ContentAwareFillPanel';
+import { MediaBackupPanel } from './MediaBackupPanel';
 import type { ContentAwareFillSettings } from '../types/editor';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 
@@ -81,6 +82,7 @@ interface ProjectBinPanelProps {
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
   onInsertAssetRange: (asset: ProjectAsset, sourceIn: number, duration: number) => void;
   onUpdateContentAwareFill: (clipId: string, settings: ContentAwareFillSettings) => void;
+  onCreateProjectBackup: () => Promise<Blob>;
   onApplyEffectToSelected: (effectType: EffectType) => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
@@ -136,6 +138,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onAddAssetToTimeline,
   onInsertAssetRange,
   onUpdateContentAwareFill,
+  onCreateProjectBackup,
   onApplyEffectToSelected,
   onToggleEffect,
   onRemoveEffect,
@@ -562,6 +565,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0">
         {activeTab === 'source' && <SourceMonitorPanel assets={assets} fps={fps} onInsertAssetRange={onInsertAssetRange} />}
         {activeTab === 'remove' && <ContentAwareFillPanel selectedClip={selectedClip} onUpdate={onUpdateContentAwareFill} />}
+        {activeTab === 'backup' && <MediaBackupPanel projectName={assets[0]?.name ? assets[0].name.replace(/\.[^.]+$/, '') : 'Kinetix-Project'} createProjectBackup={onCreateProjectBackup} />}
         {activeTab === 'bin' &&
           (filteredAssets.length === 0 ? (
             <p className="text-xs text-[#6E7685] text-center py-6">
