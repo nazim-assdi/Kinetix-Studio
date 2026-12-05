@@ -86,7 +86,9 @@ export interface Editable3DTextOptions {
   lineHeight?: number;
   color: string;
   sideColor: string;
+  bevelColor: string;
   extrusionDepth: number;
+  extrusionAngle?: number;
   bevelSize: number;
   bevelSegments: number;
   width: number;
@@ -639,8 +641,8 @@ export class Text3DAnimatorRenderer {
     const depth = Math.max(0.015, Math.min(2.2, options.extrusionDepth / Math.max(32, options.fontSize) * 0.72));
     const bevelSize = Math.max(0, Math.min(0.32, options.bevelSize / Math.max(32, options.fontSize) * 0.72));
     const signature = [
-      options.text, options.fontSize, options.lineHeight ?? 0, options.color, options.sideColor,
-      depth, bevelSize, options.bevelSegments, this.activeAspect,
+      options.text, options.fontSize, options.lineHeight ?? 0, options.color, options.sideColor, options.bevelColor,
+      depth, options.extrusionAngle ?? 60, bevelSize, options.bevelSegments, this.activeAspect,
     ].join("|");
     const state = this.cacheEditableState(options.clipId, signature, () => {
       const built = makeEditableScene(this.activeAspect);
@@ -674,12 +676,35 @@ export class Text3DAnimatorRenderer {
         });
         geometry.computeBoundingBox();
         const box = geometry.boundingBox;
-        if (box) {
-          const centerX = (box.min.x + box.max.x) * 0.5;
-          const centerY = (box.min.y + box.max.y) * 0.5;
+        // Shear the actual extruded mesh so the back face follows the editable
+        // local-plane direction while the front glyph remains in place.
+        const angle = ((options.extrusionAngle ?? 60) * Math.PI) / 180;
+        const shearX = Math.cos(angle) * 0.42;
+        const shearY = Math.sin(angle) * 0.42;
+        const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let vertex = 0; vertex < positions.count; vertex++) {
+          const x = positions.getX(vertex);
+          const y = positions.getY(vertex);
+          const z = positions.getZ(vertex);
+          positions.setXYZ(vertex, x + z * shearX, y + z * shearY, z);
+        }
+        positions.needsUpdate = true;
+        geometry.computeVertexNormals();
+        geometry.computeBoundingBox();
+        const centeredBox = geometry.boundingBox;
+        if (centeredBox) {
+          const centerX = (centeredBox.min.x + centeredBox.max.x) * 0.5;
+          const centerY = (centeredBox.min.y + centeredBox.max.y) * 0.5;
           geometry.translate(-centerX, -centerY, 0);
         }
         const mesh = new THREE.Mesh(geometry, [face, sides]);
+        const bevelEdges = new THREE.EdgesGeometry(geometry, 28);
+        const bevelAccent = new THREE.LineSegments(bevelEdges, new THREE.LineBasicMaterial({
+          color: options.bevelColor || '#F8FAFC',
+          transparent: true,
+          opacity: 0.42,
+        }));
+        mesh.add(bevelAccent);
         mesh.position.y = ((lines.length - 1) * 0.5 - index) * gap;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -753,6 +778,13 @@ export class Text3DAnimatorRenderer {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       built.root.add(mesh);
+      const bevelAccentEdges = new THREE.EdgesGeometry(geometry, 28);
+      const bevelAccent = new THREE.LineSegments(bevelAccentEdges, new THREE.LineBasicMaterial({
+        color: options.bevelColor || '#F8FAFC',
+        transparent: true,
+        opacity: 0.42,
+      }));
+      mesh.add(bevelAccent);
       if (options.strokeWidth > 0) {
         const edges = new THREE.EdgesGeometry(geometry, 36);
         const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({

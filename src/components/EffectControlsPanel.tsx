@@ -1686,7 +1686,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   onChange={(extrusionColor) => onUpdateTextProps(selectedClip.id, { extrusionColor })} />
                 <RgbColorControl compact label="Bevel Highlight" value={selectedClip.textProps.bevelColor ?? '#F8FAFC'}
                   onChange={(bevelColor) => onUpdateTextProps(selectedClip.id, { bevelColor })} />
-                <span className="text-[9px] text-[#8B95A7]">3D text uses the existing camera-projected layer with adjustable depth direction, side material and multi-pass edge highlights.</span>
+                <span className="text-[9px] text-[#8B95A7]">Text geometry uses true extruded glyph meshes with an adjustable extrusion direction, physical bevel segments, side material and bevel-edge accent; unsupported glyphs or WebGL failures keep the normal text fallback.</span>
               </div>
             )}
 
@@ -1853,7 +1853,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   onChange={(sideColor) => onUpdateShapeProps(selectedClip.id, { sideColor })} />
                 <RgbColorControl compact label="Bevel Highlight" value={selectedClip.shapeProps.bevelColor ?? '#F8FAFC'}
                   onChange={(bevelColor) => onUpdateShapeProps(selectedClip.id, { bevelColor })} />
-                <span className="text-[9px] text-[#7E8594] block">Depth builds the side walls; bevel controls add editable edge highlights to the selected vector geometry.</span>
+                <span className="text-[9px] text-[#7E8594] block">Shape layers use editable vector outlines extruded into real beveled geometry; side material, bevel segments and bevel-edge accent remain independently adjustable.</span>
               </div>
             ) : (
               <div className="text-[10px] text-[#7E8594]">Enable the 3D switch above to extrude this shape</div>
