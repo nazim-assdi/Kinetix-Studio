@@ -2242,3 +2242,27 @@ test('Keylight spill balance scales decontamination without changing matte alpha
   assert.ok(fullSpill[1] < source[1], 'full spill balance should decontaminate green');
   assert.equal(fullSpill[3], source[3], 'spill balance should not alter the alpha channel');
 });
+
+
+test('Keylight matte choke performs spatial erosion and expansion', () => {
+  const makeMask = () => {
+    const pixels = new Uint8ClampedArray(5 * 5 * 4);
+    const center = (2 * 5 + 2) * 4;
+    pixels[center] = 255; pixels[center + 1] = 255; pixels[center + 2] = 255; pixels[center + 3] = 255;
+    return pixels;
+  };
+  const positive = makeMask();
+  const negative = makeMask();
+  const base = {
+    hueTarget: 240, tolerance: 0, softness: 1, alphaContrast: 100, alphaGamma: 1,
+    blackClip: 0, whiteClip: 100, edgeFeather: 0,
+  };
+  // A green-free subject remains opaque, so use the full matte array through a white hue key
+  // with a key tolerance that leaves achromatic pixels in the foreground.
+  applyKeyingToPixels(positive, 5, 5, { ...base, matteChoke: 40 }, 'chroma');
+  applyKeyingToPixels(negative, 5, 5, { ...base, matteChoke: -10 }, 'chroma');
+  const centerIndex = (2 * 5 + 2) * 4 + 3;
+  const neighbourIndex = (2 * 5 + 1) * 4 + 3;
+  assert.ok(positive[centerIndex] < 255, 'positive choke should erode an isolated matte feature');
+  assert.ok(negative[neighbourIndex] > 0, 'negative choke should expand matte coverage to nearby pixels');
+});

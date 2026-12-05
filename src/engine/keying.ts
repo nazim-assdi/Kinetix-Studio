@@ -56,8 +56,6 @@ function getKeyColor(params: Record<string, number>): [number, number, number] {
 
 function shapeAlpha(alpha: number, params: Record<string, number>): number {
   let result = clamp01(alpha);
-  const choke = clamp(params.matteChoke ?? 0, -40, 40) / 100;
-  result = clamp01(result - choke * 0.18);
   const blackClip = clamp(params.blackClip ?? 0, 0, 99.5) / 100;
   const whiteClip = clamp(params.whiteClip ?? 100, blackClip + 0.5, 100) / 100;
   if (result <= blackClip) result = 0;
@@ -140,6 +138,42 @@ export function applyKeyingToPixels(
       const edgeWeight = clamp01((1 - shapedAlpha) * 0.72 + (edgeDecontaminate / 100) * 0.28);
       const [nr, ng, nb] = despillPixel(r, g, b, keyHsv.hue, spillAmount, edgeWeight);
       data[i] = nr; data[i + 1] = ng; data[i + 2] = nb;
+    }
+  }
+
+  // Real spatial matte choke: repeated 3x3 erosion (positive) or dilation (negative).
+  // Radius is capped at four pixels to keep CPU cost predictable on long-form footage.
+  const choke = clamp(params.matteChoke ?? 0, -40, 40);
+  if (Math.abs(choke) > 0.01 && width > 1 && height > 1) {
+    const passes = Math.max(1, Math.min(4, Math.ceil(Math.abs(choke) / 10)));
+    const influence = Math.abs(choke) / 40;
+    const dilate = choke < 0;
+    const originalAlpha = new Float32Array(alpha);
+    let current = new Float32Array(alpha);
+    let next = new Float32Array(pixelCount);
+    for (let pass = 0; pass < passes; pass++) {
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const pixel = y * width + x;
+          if (pixel >= pixelCount) continue;
+          let value = dilate ? 0 : 1;
+          for (let oy = -1; oy <= 1; oy++) {
+            const sy = clamp(y + oy, 0, height - 1);
+            for (let ox = -1; ox <= 1; ox++) {
+              const sx = clamp(x + ox, 0, width - 1);
+              const sample = current[sy * width + sx];
+              value = dilate ? Math.max(value, sample) : Math.min(value, sample);
+            }
+          }
+          next[pixel] = value;
+        }
+      }
+      const swap = current;
+      current = next;
+      next = swap;
+    }
+    for (let pixel = 0; pixel < pixelCount; pixel++) {
+      alpha[pixel] = originalAlpha[pixel] * (1 - influence) + current[pixel] * influence;
     }
   }
 
