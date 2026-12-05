@@ -110,6 +110,8 @@ export type EffectType =
   | 'wavewarp'
   | 'posterize'
   | 'chromakey'
+  | 'lumakey'
+  | 'spill_suppress'
   | 'sharpen'
   | 'pixelate'
   | 'halation'

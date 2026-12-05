@@ -121,10 +121,35 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
   },
   {
     type: 'chromakey',
-    name: 'Ultra Chroma Key',
+    name: 'Keylight Advanced',
     category: 'Keying',
-    description: 'Green/Blue screen color keyer with spill suppression.',
-    defaultParams: { hueTarget: 120, tolerance: 42, softness: 16 },
+    description: 'Screen-color keyer with chroma or RGB matching, custom RGB sampling, matte clipping, alpha shaping, edge feathering, matte choke, spill suppression and edge decontamination.',
+    defaultParams: {
+      hueTarget: 120, tolerance: 42, softness: 16, mode: 0,
+      customColor: 0, keyRed: 0, keyGreen: 255, keyBlue: 0,
+      matteChoke: 0, edgeFeather: 12, blackClip: 0, whiteClip: 100,
+      alphaContrast: 100, alphaGamma: 1, alphaBias: 0,
+      spillSuppression: 68, spillBalance: 50, edgeDecontaminate: 35,
+      preBlur: 0,
+    },
+  },
+  {
+    type: 'lumakey',
+    name: 'Luma Key',
+    category: 'Keying',
+    description: 'Key dark or bright regions by luminance with adjustable threshold, softness, matte clipping, alpha contrast, choke and edge feather.',
+    defaultParams: {
+      threshold: 32, keySide: 0, softness: 24, matteChoke: 0,
+      edgeFeather: 10, blackClip: 0, whiteClip: 100,
+      alphaContrast: 100, alphaGamma: 1, alphaBias: 0,
+    },
+  },
+  {
+    type: 'spill_suppress',
+    name: 'Advanced Spill Suppressor',
+    category: 'Keying',
+    description: 'Reduce green or blue color contamination while preserving luminance and source alpha.',
+    defaultParams: { hueTarget: 120, amount: 70, threshold: 18, edgeProtect: 55 },
   },
   {
     type: 'sharpen',

@@ -2345,7 +2345,53 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           </label>
                         </div>
                       </div>
-                      {Object.entries(fx.params).map(([key]) => {
+                      {fx.type === 'chromakey' && (
+                        <div className="rounded border border-[#31534A] bg-[#101B19] p-2.5 space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="text-[9px] text-[#A6C7B9]">Key Method
+                              <select aria-label="Keylight matching method"
+                                value={Math.round(fx.params.mode ?? 0)}
+                                onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, 'mode', Number(event.target.value))}
+                                className="mt-1 w-full rounded border border-[#31534A] bg-[#0A1311] px-2 py-1.5 text-[10px] text-white">
+                                <option value={0}>Chroma / Hue</option>
+                                <option value={1}>RGB Distance</option>
+                              </select>
+                            </label>
+                            <div className="flex flex-col justify-end">
+                              <button type="button"
+                                onClick={() => onUpdateEffectParam(selectedClip.id, fx.id, 'customColor', (fx.params.customColor ?? 0) >= 0.5 ? 0 : 1)}
+                                className="rounded border border-[#31534A] bg-[#172823] px-2 py-2 text-[9px] font-semibold text-[#A7F3D0] hover:bg-[#1D382F]">
+                                {(fx.params.customColor ?? 0) >= 0.5 ? 'Use Hue Target' : 'Use Custom RGB'}
+                              </button>
+                            </div>
+                          </div>
+                          <RgbColorControl compact label="Screen / Key Color"
+                            value={'#' + [fx.params.keyRed ?? 0, fx.params.keyGreen ?? 255, fx.params.keyBlue ?? 0]
+                              .map((channel) => Math.round(Math.max(0, Math.min(255, channel))).toString(16).padStart(2, '0')).join('')}
+                            disabled={(fx.params.customColor ?? 0) < 0.5}
+                            onChange={(hex) => {
+                              onUpdateEffectParam(selectedClip.id, fx.id, 'keyRed', Number.parseInt(hex.slice(1, 3), 16));
+                              onUpdateEffectParam(selectedClip.id, fx.id, 'keyGreen', Number.parseInt(hex.slice(3, 5), 16));
+                              onUpdateEffectParam(selectedClip.id, fx.id, 'keyBlue', Number.parseInt(hex.slice(5, 7), 16));
+                              onUpdateEffectParam(selectedClip.id, fx.id, 'customColor', 1);
+                            }} />
+                          <p className="text-[9px] leading-4 text-[#89A99B]">Enable custom RGB to sample an exact screen color. Hue Target remains available for automatic green/blue screen matching.</p>
+                        </div>
+                      )}
+                      {fx.type === 'lumakey' && (
+                        <label className="block rounded border border-[#3C4658] bg-[#101821] p-2 text-[9px] text-[#A8B8CC]">Key Side
+                          <select aria-label="Luma key side" value={Math.round(fx.params.keySide ?? 0)}
+                            onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, 'keySide', Number(event.target.value))}
+                            className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-2 py-1.5 text-[10px] text-white">
+                            <option value={0}>Remove Dark Areas</option>
+                            <option value={1}>Remove Bright Areas</option>
+                          </select>
+                        </label>
+                      )}
+                      {Object.entries(fx.params).filter(([key]) =>
+                        !(fx.type === 'chromakey' && ['keyRed', 'keyGreen', 'keyBlue', 'customColor', 'mode'].includes(key)) &&
+                        !(fx.type === 'lumakey' && key === 'keySide')
+                      ).map(([key]) => {
                       const step = getParamStep(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
                       const keyframes = fx.keyframes?.[key] ?? [];
@@ -2433,7 +2479,26 @@ function getParamStep(
     lensflare: { brightness: { min: 0, max: 200, step: 0.1 }, x: { min: 0, max: 100, step: 0.1 }, y: { min: 0, max: 100, step: 0.1 } },
     wavewarp: { height: { min: 0, max: 100, step: 0.1 }, width: { min: 1, max: 200, step: 0.1 }, speed: { min: 0, max: 20, step: 0.1 } },
     posterize: { levels: { min: 2, max: 64, step: 1 } },
-    chromakey: { hueTarget: { min: 0, max: 360, step: 1 }, tolerance: { min: 0, max: 180, step: 0.1 }, softness: { min: 0, max: 100, step: 0.1 } },
+    chromakey: {
+      hueTarget: { min: 0, max: 360, step: 1 }, tolerance: { min: 0, max: 180, step: 0.1 }, softness: { min: 0, max: 100, step: 0.1 },
+      matteChoke: { min: -40, max: 40, step: 0.1 }, edgeFeather: { min: 0, max: 100, step: 0.1 },
+      blackClip: { min: 0, max: 100, step: 0.1 }, whiteClip: { min: 0, max: 100, step: 0.1 },
+      alphaContrast: { min: 0, max: 300, step: 0.1 }, alphaGamma: { min: 0.1, max: 4, step: 0.01 },
+      alphaBias: { min: -100, max: 100, step: 0.1 }, spillSuppression: { min: 0, max: 100, step: 0.1 },
+      spillBalance: { min: 0, max: 100, step: 0.1 }, edgeDecontaminate: { min: 0, max: 100, step: 0.1 },
+      preBlur: { min: 0, max: 8, step: 0.1 },
+    },
+    lumakey: {
+      threshold: { min: 0, max: 255, step: 1 }, softness: { min: 0, max: 255, step: 0.1 },
+      matteChoke: { min: -40, max: 40, step: 0.1 }, edgeFeather: { min: 0, max: 100, step: 0.1 },
+      blackClip: { min: 0, max: 100, step: 0.1 }, whiteClip: { min: 0, max: 100, step: 0.1 },
+      alphaContrast: { min: 0, max: 300, step: 0.1 }, alphaGamma: { min: 0.1, max: 4, step: 0.01 },
+      alphaBias: { min: -100, max: 100, step: 0.1 },
+    },
+    spill_suppress: {
+      hueTarget: { min: 0, max: 360, step: 1 }, amount: { min: 0, max: 100, step: 0.1 },
+      threshold: { min: 0, max: 100, step: 0.1 }, edgeProtect: { min: 0, max: 100, step: 0.1 },
+    },
     sharpen: { amount: { min: 0, max: 200, step: 0.1 } },
     pixelate: { size: { min: 2, max: 100, step: 1 } },
     halation: { intensity: { min: 0, max: 150, step: 0.1 }, spread: { min: 0, max: 100, step: 0.1 } },

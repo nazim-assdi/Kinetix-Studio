@@ -41,6 +41,7 @@ import {
   resolveActiveColorGrade,
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
+import { applyKeyingToPixels, applySpillSuppressToPixels } from '../engine/keying';
 import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engine/volumetricFluid3d';
 import { getText3DPreviewAspect, Text3DAnimatorRenderer } from '../engine/text3dAnimatorRenderer';
 import { applyContentAwareFill } from '../engine/contentAwareFill';
@@ -1256,7 +1257,8 @@ type AdvancedEffectType =
   | 'bulge' | 'spherize' | 'twirl' | 'ripple' | 'offset' | 'kaleidoscope'
   | 'turbulentdisplace' | 'fourcolorgradient' | 'checkerboard' | 'grid' | 'lightsweep'
   | 'edgeglow' | 'noise' | 'fractalnoise' | 'scanlines' | 'halftone'
-  | 'filmdamage' | 'vhs' | 'lensdistortion' | 'bevelalpha' | 'channelshift' | 'mattechoker';
+  | 'filmdamage' | 'vhs' | 'lensdistortion' | 'bevelalpha' | 'channelshift' | 'mattechoker'
+  | 'spill_suppress';
 
 function renderAdvancedPixelEffect(
   ctx: CanvasRenderingContext2D,
@@ -1269,7 +1271,7 @@ function renderAdvancedPixelEffect(
 ): boolean {
   const supported: AdvancedEffectType[] = [
     'blackwhite', 'exposure', 'vibrance', 'duotone', 'channelmixer',
-    'noise', 'scanlines', 'halftone', 'channelshift', 'bevelalpha', 'mattechoker',
+    'noise', 'scanlines', 'halftone', 'channelshift', 'bevelalpha', 'mattechoker', 'spill_suppress',
   ];
   if (!supported.includes(fx.type as AdvancedEffectType)) return false;
   const scale = quality === 'final' ? 1 : Math.min(1, 960 / Math.max(1, width), 540 / Math.max(1, height));
@@ -1284,6 +1286,15 @@ function renderAdvancedPixelEffect(
   const data = image.data;
   const p = fx.params;
   const luma = (i: number) => source[i] * 0.2126 + source[i + 1] * 0.7152 + source[i + 2] * 0.0722;
+  if (fx.type === 'spill_suppress') {
+    applySpillSuppressToPixels(data, source, p);
+    work.putImageData(image, 0, 0);
+    ctx.save();
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(scratch, 0, 0, width, height);
+    ctx.restore();
+    return true;
+  }
   const hueColor = (hue: number): number[] => {
     const h = ((hue % 360) + 360) % 360 / 60;
     const x = 1 - Math.abs(h % 2 - 1);
@@ -1837,44 +1848,38 @@ function applyPostOverlays(
   }
 }
 
-function applyChromaKeyToSource(
+function applyKeyingToSource(
   cache: MediaCache,
   source: HTMLImageElement | HTMLVideoElement,
   w: number,
   h: number,
-  hueTargetDeg: number,
-  tolerance: number,
-  softness: number
+  effect: EffectItem,
+  quality: 'preview' | 'final'
 ): HTMLCanvasElement {
-  const bw = Math.max(1, Math.min(640, Math.round(w)));
-  const bh = Math.max(1, Math.min(360, Math.round(h)));
-  const buf = getScratchCanvas(cache, 'chromakey_tmp', bw, bh);
-  const bctx = buf.getContext('2d');
-  if (!bctx) return buf;
-  bctx.drawImage(source, 0, 0, bw, bh);
-  const imgData = bctx.getImageData(0, 0, bw, bh);
-  const d = imgData.data;
-  const targetIsGreen = hueTargetDeg >= 75 && hueTargetDeg <= 170;
-  const tol = Math.max(8, tolerance);
-  const soft = Math.max(4, softness);
-
-  for (let i = 0; i < d.length; i += 4) {
-    const r = d[i];
-    const g = d[i + 1];
-    const b = d[i + 2];
-    const diff = targetIsGreen
-      ? g - Math.max(r, b)
-      : b - Math.max(r, g);
-    if (diff > tol) {
-      d[i + 3] = 0;
-    } else if (diff > tol - soft) {
-      const alpha = Math.max(0, Math.min(1, (tol - diff) / soft));
-      d[i + 3] = Math.round(d[i + 3] * alpha);
-      if (targetIsGreen) d[i + 1] = Math.min(d[i + 1], Math.max(r, b) + 6);
-    }
+  const maxPixels = quality === 'final' ? 8_388_608 : 1_048_576;
+  const scale = Math.min(1, Math.sqrt(maxPixels / Math.max(1, w * h)));
+  const bw = Math.max(1, Math.round(w * scale));
+  const bh = Math.max(1, Math.round(h * scale));
+  const workCanvas = getScratchCanvas(cache, 'keying-process-' + effect.type, bw, bh);
+  const work = workCanvas.getContext('2d', { willReadFrequently: true });
+  if (!work) return workCanvas;
+  const preBlur = Math.max(0, Math.min(8, effect.params.preBlur ?? 0));
+  work.filter = preBlur > 0 ? 'blur(' + (preBlur * scale).toFixed(2) + 'px)' : 'none';
+  work.drawImage(source, 0, 0, bw, bh);
+  work.filter = 'none';
+  const image = work.getImageData(0, 0, bw, bh);
+  applyKeyingToPixels(image.data, bw, bh, effect.params, effect.type === 'lumakey' ? 'luma' : 'chroma');
+  work.putImageData(image, 0, 0);
+  if (bw === Math.round(w) && bh === Math.round(h)) return workCanvas;
+  const output = getScratchCanvas(cache, 'keying-output-' + effect.type, Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+  const outputContext = output.getContext('2d');
+  if (outputContext) {
+    outputContext.clearRect(0, 0, output.width, output.height);
+    outputContext.imageSmoothingEnabled = true;
+    outputContext.imageSmoothingQuality = quality === 'final' ? 'high' : 'medium';
+    outputContext.drawImage(workCanvas, 0, 0, output.width, output.height);
   }
-  bctx.putImageData(imgData, 0, 0);
-  return buf;
+  return output;
 }
 
 function drawVectorPathPoints(
@@ -2791,7 +2796,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     let baseW = width;
     let baseH = height;
     let renderedEditableMesh3D = false;
-    const chromaFx = evaluatedEffects.find((f) => f.enabled && f.type === 'chromakey');
+    const keyingFx = evaluatedEffects.find((f) => f.enabled && (f.type === 'chromakey' || f.type === 'lumakey'));
     const localPlayT = getClipLocalTime(clip, playheadTime);
 
     if (clip.kind === 'precomp' && clip.precompData && recursionDepth < 6) {
@@ -2848,15 +2853,14 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           height,
           fitMode
         );
-        if (chromaFx) {
-          const keyed = applyChromaKeyToSource(
+        if (keyingFx) {
+          const keyed = applyKeyingToSource(
             mediaCache,
             img,
             mediaSize.width,
             mediaSize.height,
-            chromaFx.params.hueTarget ?? 120,
-            chromaFx.params.tolerance ?? 42,
-            chromaFx.params.softness ?? 16
+            keyingFx,
+            renderQuality
           );
           const fitted = drawFittedMedia(
             renderCtx,
@@ -2909,15 +2913,14 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           height,
           fitMode
         );
-        if (chromaFx) {
-          const keyed = applyChromaKeyToSource(
+        if (keyingFx) {
+          const keyed = applyKeyingToSource(
             mediaCache,
             video,
             mediaSize.width,
             mediaSize.height,
-            chromaFx.params.hueTarget ?? 120,
-            chromaFx.params.tolerance ?? 42,
-            chromaFx.params.softness ?? 16
+            keyingFx,
+            renderQuality
           );
           const fitted = drawFittedMedia(
             renderCtx,

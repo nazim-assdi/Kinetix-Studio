@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
 import { resolveGeminiApiKey } from './aiConfig';
 import { applyCubeLutToCanvas, parseCubeLut, sampleCubeLut } from './lut';
+import { applyKeyingToPixels, applySpillSuppressToPixels } from './keying';
 import {
   applyHslSecondaryToPixels,
   applyLumetriBuiltInLookToPixels,
@@ -2170,4 +2171,58 @@ test('splitting a clip slices timed effects and rebases effect parameter keyfram
   assert.deepEqual(right.effects[0].keyframes?.intensity?.map((frame) => frame.time), [0, 1, 2]);
   assert.ok(Math.abs((right.effects[0].keyframes?.intensity?.[0].value ?? 0) - 20) < 0.001);
   assert.ok(Math.abs((right.effects[0].keyframes?.intensity?.[1].value ?? 0) - 30) < 0.001);
+});
+
+
+test('advanced Keylight keys green screen, retains foreground and shapes a clean alpha matte', () => {
+  const pixels = new Uint8ClampedArray([
+    0, 255, 0, 255,
+    190, 92, 58, 255,
+  ]);
+  applyKeyingToPixels(pixels, 2, 1, {
+    hueTarget: 120, tolerance: 42, softness: 16, matteChoke: 0,
+    edgeFeather: 0, blackClip: 0, whiteClip: 100, alphaContrast: 100, alphaGamma: 1,
+  }, 'chroma');
+  assert.ok(pixels[3] <= 8, 'pure green screen should become transparent');
+  assert.ok(pixels[7] >= 245, 'foreground subject should remain opaque');
+});
+
+test('Keylight supports custom RGB color and RGB-distance matching', () => {
+  const pixels = new Uint8ClampedArray([
+    0, 0, 255, 255,
+    210, 130, 75, 255,
+  ]);
+  applyKeyingToPixels(pixels, 2, 1, {
+    customColor: 1, keyRed: 0, keyGreen: 0, keyBlue: 255,
+    mode: 1, tolerance: 30, softness: 18, edgeFeather: 0,
+  }, 'chroma');
+  assert.ok(pixels[3] <= 8, 'sampled blue screen should become transparent');
+  assert.ok(pixels[7] >= 245, 'non-key foreground should remain opaque');
+});
+
+test('Luma Key removes selected dark regions and keeps bright foreground', () => {
+  const pixels = new Uint8ClampedArray([
+    12, 12, 12, 255,
+    220, 220, 220, 255,
+  ]);
+  applyKeyingToPixels(pixels, 2, 1, {
+    threshold: 35, keySide: 0, softness: 18, edgeFeather: 0,
+    blackClip: 0, whiteClip: 100, alphaContrast: 100, alphaGamma: 1,
+  }, 'luma');
+  assert.ok(pixels[3] <= 8, 'dark pixels should be removed');
+  assert.ok(pixels[7] >= 245, 'bright pixels should remain');
+});
+
+test('spill suppression reduces green contamination without changing alpha', () => {
+  const source = new Uint8ClampedArray([80, 190, 82, 177]);
+  const output = new Uint8ClampedArray(source);
+  applySpillSuppressToPixels(output, source, { hueTarget: 120, amount: 100, threshold: 10, edgeProtect: 0 });
+  assert.ok(output[1] < source[1], 'green spill should be reduced');
+  assert.equal(output[3], source[3], 'source alpha must be preserved');
+});
+
+test('Keying effects are exposed in the native Keying category', () => {
+  assert.ok(EFFECT_LIBRARY.some((effect) => effect.type === 'chromakey' && effect.category === 'Keying'));
+  assert.ok(EFFECT_LIBRARY.some((effect) => effect.type === 'lumakey' && effect.category === 'Keying'));
+  assert.ok(EFFECT_LIBRARY.some((effect) => effect.type === 'spill_suppress' && effect.category === 'Keying'));
 });
