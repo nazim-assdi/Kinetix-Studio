@@ -56,6 +56,7 @@ import { MotionTrackerPanel } from './MotionTrackerPanel';
 import { FairlightMixerPanel } from './FairlightMixerPanel';
 import { FusionNodesPanel } from './FusionNodesPanel';
 import { CaptionsPanel } from './CaptionsPanel';
+import { SourceMonitorPanel } from './SourceMonitorPanel';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 
 export type { LeftDockTab } from '../types/editor';
@@ -74,6 +75,7 @@ interface ProjectBinPanelProps {
   onRemoveAsset: (assetId: string) => void;
   onUpdateSelectedTextProps: (patch: Partial<TextLayerProps>) => void;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
+  onInsertAssetRange: (asset: ProjectAsset, sourceIn: number, duration: number) => void;
   onApplyEffectToSelected: (effectType: EffectType) => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
@@ -127,6 +129,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onRemoveAsset,
   onUpdateSelectedTextProps,
   onAddAssetToTimeline,
+  onInsertAssetRange,
   onApplyEffectToSelected,
   onToggleEffect,
   onRemoveEffect,
@@ -353,6 +356,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
   const tabs: { id: LeftDockTab; label: string; icon: React.ReactNode }[] = [
     { id: 'bin', label: 'Project', icon: <FolderOpen className="w-3 h-3" /> },
+    { id: 'source', label: 'Source', icon: <Film className="w-3 h-3" /> },
     { id: 'fonts', label: 'Fonts', icon: <Type className="w-3 h-3" /> },
     { id: 'effects', label: 'Effects', icon: <Sparkles className="w-3 h-3" /> },
     { id: 'packs', label: 'Library', icon: <Package className="w-3 h-3" /> },
@@ -548,6 +552,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
       {/* Content Area */}
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0">
+        {activeTab === 'source' && <SourceMonitorPanel assets={assets} fps={fps} onInsertAssetRange={onInsertAssetRange} />}
         {activeTab === 'bin' &&
           (filteredAssets.length === 0 ? (
             <p className="text-xs text-[#6E7685] text-center py-6">
