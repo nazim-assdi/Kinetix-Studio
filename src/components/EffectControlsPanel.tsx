@@ -2280,7 +2280,21 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     );
                   })}
                 </div>
-                <p className="text-[9px] leading-4 text-[#86A99A]">Shift-click adds missing subject areas. Alt-click marks unwanted background. Masks are stored per source time; add more clicks on moving footage to create manual roto keys.</p>
+                {selectedClip.kind === 'video' && (
+                  <div className="space-y-2 border-t border-[#31534A] pt-2">
+                    <button type="button" disabled={rotoPropagationBusy || !onPropagateRotoBrush}
+                      onClick={() => void runRotoPropagation()}
+                      className="flex w-full items-center justify-center gap-2 rounded bg-[#0F766E] px-2 py-2 text-[10px] font-semibold text-white hover:bg-[#0D9488] disabled:cursor-not-allowed disabled:opacity-45">
+                      <Activity className={rotoPropagationBusy ? 'h-3.5 w-3.5 animate-pulse' : 'h-3.5 w-3.5'} />
+                      {rotoPropagationBusy ? 'Tracking subject · ' + Math.round(rotoPropagationProgress * 100) + '%' : 'Track + Propagate Matte · Full Clip'}
+                    </button>
+                    {rotoPropagationBusy && <div className="h-1 overflow-hidden rounded-full bg-[#263B36]"><div className="h-full bg-[#5EEAD4] transition-[width]" style={{ width: (rotoPropagationProgress * 100) + '%' }} /></div>}
+                    {rotoPropagationNotice && <div role="status" className="text-[9px] leading-4 text-[#99F6C5]">{rotoPropagationNotice}</div>}
+                    {rotoPropagationError && <div role="alert" className="text-[9px] leading-4 text-[#FCA5A5]">{rotoPropagationError}</div>}
+                    <p className="text-[9px] leading-4 text-[#86A99A]">Create one clean matte at the playhead, then run tracking. Optical flow follows the subject forward and backward; low-confidence frames are selectively refined. Keep adding manual correction keys for occlusions or major scene changes.</p>
+                  </div>
+                )}
+                <p className="text-[9px] leading-4 text-[#86A99A]">Shift-click adds missing subject areas. Alt-click marks unwanted background. Edge Feather, Matte Choke and Edge Contrast remain non-destructive.</p>
               </div>
             )}
             <div className="flex items-center justify-between gap-2">
