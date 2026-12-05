@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Film, MonitorPlay } from 'lucide-react';
 import { CompositionSettings } from '../types/editor';
 
@@ -6,6 +6,7 @@ interface SequenceSetupModalProps {
   isOpen: boolean;
   initialValue: CompositionSettings;
   onCreate: (settings: CompositionSettings) => void;
+  mode?: 'create' | 'edit';
 }
 
 const SEQUENCE_PRESETS = [
@@ -21,6 +22,7 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
   isOpen,
   initialValue,
   onCreate,
+  mode = 'create',
 }) => {
   const [presetId, setPresetId] = useState('1080p');
   const [name, setName] = useState('Untitled Sequence');
@@ -28,6 +30,17 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
   const [height, setHeight] = useState(1080);
   const [fps, setFps] = useState(30);
   const [duration, setDuration] = useState(30);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setName(initialValue.name || 'Untitled Sequence');
+    setWidth(initialValue.width);
+    setHeight(initialValue.height);
+    setFps(initialValue.fps);
+    setDuration(initialValue.duration);
+    const matching = SEQUENCE_PRESETS.find((item) => item.width === initialValue.width && item.height === initialValue.height && item.fps === initialValue.fps);
+    setPresetId(matching?.id ?? 'custom');
+  }, [isOpen, initialValue, mode]);
 
   if (!isOpen) return null;
 
@@ -71,8 +84,8 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
               <Film className="h-5 w-5" />
             </div>
             <div>
-              <h2 id="sequence-setup-title" className="text-base font-semibold text-white">Create a Sequence</h2>
-              <p className="text-xs text-[#8D95A5]">Set your frame size, frame rate and timeline length before editing</p>
+              <h2 id="sequence-setup-title" className="text-base font-semibold text-white">{mode === 'edit' ? 'Sequence Settings' : 'Create a Sequence'}</h2>
+              <p className="text-xs text-[#8D95A5]">{mode === 'edit' ? 'Update the active sequence without removing your timeline clips.' : 'Set your frame size, frame rate and timeline length before editing'}</p>
             </div>
           </div>
         </div>
@@ -148,7 +161,7 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
           <button type="button" onClick={create}
             disabled={!Number.isFinite(width) || !Number.isFinite(height) || !Number.isFinite(duration) || duration <= 0}
             className="rounded-md bg-[#2563EB] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40">
-            Create Sequence
+            {mode === 'edit' ? 'Apply Settings' : 'Create Sequence'}
           </button>
         </div>
       </div>
