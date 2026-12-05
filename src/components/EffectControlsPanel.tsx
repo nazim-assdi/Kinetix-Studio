@@ -1,5 +1,6 @@
 import React from 'react';
 import { EffectTemplateShelf } from './EffectTemplateShelf';
+import { TextDesignShelf } from './TextDesignShelf';
 import {
   Clock,
   Diamond,
@@ -2231,6 +2232,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             />
             {effectMode === '2D' ? (
               <>
+              {selectedClip.kind === 'text' && selectedClip.textProps && (
+                <TextDesignShelf onApply={(preset) => {
+                  if (preset.enable3D && !selectedClip.is3D) onToggle3D(selectedClip.id);
+                  onUpdateTextProps(selectedClip.id, preset.props);
+                }} />
+              )}
               <div className="flex items-center gap-2">
                 <select
                   aria-label="Add Effect"

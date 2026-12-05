@@ -77,6 +77,7 @@ import { parseSrtSubtitles } from './srt';
 import { muxWebMVideo } from './webmMuxer';
 import { TimelineClip } from '../types/editor';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
+import { TEXT_DESIGNS } from '../data/textDesigns';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFluidSimulation } from './sceneSimulations3d';
@@ -2002,6 +2003,15 @@ test('text fire and smoke presets seed and project a real 3D fluid field', () =>
   assert.ok(smokePixels.some((value, index) => index % 4 === 3 && value > 0), 'smoke field projects visible alpha');
 });
 
+
+test('ready-made text design shelf contains 200 unique editable presets', () => {
+  assert.equal(TEXT_DESIGNS.length, 200);
+  assert.equal(new Set(TEXT_DESIGNS.map((item) => item.id)).size, 200);
+  assert.ok(TEXT_DESIGNS.some((item) => item.category === 'Carousel & Slides'));
+  assert.ok(TEXT_DESIGNS.some((item) => item.category === 'Chat & Messages'));
+  assert.ok(TEXT_DESIGNS.some((item) => item.enable3D));
+  assert.ok(TEXT_DESIGNS.every((item) => typeof item.props.fontSize === 'number'));
+});
 
 test('dimensional text presets resolve to real 3D mesh and camera animation modes', () => {
   assert.equal(resolveText3DMode(3), 'cube');
