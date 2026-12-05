@@ -204,51 +204,46 @@ async function makePortableMediaUrl(
   return dataUrl;
 }
 
+function stripClipSource(clip: TimelineClip): TimelineClip {
+  const { src: _src, ...rest } = clip;
+  return {
+    ...rest,
+    precompData: clip.precompData ? { ...clip.precompData, clips: clip.precompData.clips.map(stripClipSource) } : undefined,
+  };
+}
+
+function restoreClipSource(clip: TimelineClip, assetById: Map<string, ProjectAsset>): TimelineClip {
+  return {
+    ...clip,
+    effects: dedupeEffectStack(clip.effects ?? []),
+    src: assetById.get(clip.assetId)?.src ?? clip.src,
+    precompData: clip.precompData ? { ...clip.precompData, clips: clip.precompData.clips.map((child) => restoreClipSource(child, assetById)) } : undefined,
+  };
+}
+
 async function createPortableProjectPayload(
-  project: Omit<SavedProjectPayload, 'version' | 'savedAt' | 'assets'> & {
-    assets: ProjectAsset[];
-  },
+  project: Omit<SavedProjectPayload, 'version' | 'savedAt' | 'assets'> & { assets: ProjectAsset[] },
   mediaCache: Map<string, string> = new Map()
 ): Promise<SavedProjectPayload> {
-  const savedAssets = await Promise.all(
-    project.assets.map(async (asset) => {
-      const src = await makePortableMediaUrl(asset.src, mediaCache);
-      const thumbnail =
-        asset.thumbnail === asset.src
-          ? undefined
-          : await makePortableMediaUrl(asset.thumbnail, mediaCache);
-      return { ...asset, src, thumbnail };
-    })
-  );
-
-  // The media bytes are stored once in the asset bin. Clips reconnect through assetId.
-  const savedClips = project.clips.map(({ src: _src, ...clip }) => clip);
+  const savedAssets = await Promise.all(project.assets.map(async (asset) => {
+    const src = await makePortableMediaUrl(asset.src, mediaCache);
+    const thumbnail = asset.thumbnail === asset.src ? undefined : await makePortableMediaUrl(asset.thumbnail, mediaCache);
+    return { ...asset, src, thumbnail };
+  }));
+  const savedStack = project.compositionStack?.map((entry) => ({ ...entry, clips: entry.clips.map(stripClipSource) }));
   return {
-    version: 2,
-    savedAt: new Date().toISOString(),
-    composition: project.composition,
-    tracks: project.tracks,
-    clips: savedClips,
-    assets: savedAssets,
-    markers: project.markers,
-    workArea: project.workArea,
+    version: 2, savedAt: new Date().toISOString(), composition: project.composition, tracks: project.tracks,
+    clips: project.clips.map(stripClipSource), assets: savedAssets, markers: project.markers, workArea: project.workArea,
+    compositionStack: savedStack,
   };
 }
 
 function restoreProjectMedia(payload: SavedProjectPayload): SavedProjectPayload {
-  const assets = (payload.assets ?? []).map((asset) => ({
-    ...asset,
-    thumbnail: asset.thumbnail ?? asset.src,
-  }));
+  const assets = (payload.assets ?? []).map((asset) => ({ ...asset, thumbnail: asset.thumbnail ?? asset.src }));
   const assetById = new Map(assets.map((asset) => [asset.id, asset]));
   return {
-    ...payload,
-    assets,
-    clips: payload.clips.map((clip) => ({
-      ...clip,
-      effects: dedupeEffectStack(clip.effects ?? []),
-      src: assetById.get(clip.assetId)?.src ?? clip.src,
-    })),
+    ...payload, assets, clips: payload.clips.map((clip) => restoreClipSource(clip, assetById)),
+    compositionStack: payload.compositionStack?.map((entry) => ({ ...entry, clips: entry.clips.map((clip) => restoreClipSource(clip, assetById)) })),
   };
 }
 
@@ -256,7 +251,8 @@ function createCompactAutosave(payload: SavedProjectPayload): SavedProjectPayloa
   return {
     ...payload,
     assets: payload.assets?.map(({ src: _src, thumbnail: _thumbnail, ...asset }) => asset),
-    clips: payload.clips.map(({ src: _src, ...clip }) => clip),
+    clips: payload.clips.map(stripClipSource),
+    compositionStack: payload.compositionStack?.map((entry) => ({ ...entry, clips: entry.clips.map(stripClipSource) })),
   };
 }
 
