@@ -3991,6 +3991,7 @@ export default function App() {
               onUpdateMask={handleUpdateMaskCanvas}
               onClearRotoBrush={handleClearRotoBrush}
               onUpdateRotoBrush={handleUpdateRotoBrush}
+              onPropagateRotoBrush={handlePropagateRotoBrush}
               onOpenGraphEditor={() => { setGraphEditorTarget(null); setGraphEditorOpen(true); }}
               onDeleteClip={handleDeleteClip}
               panelWidth={panelLayout.controls.w}
