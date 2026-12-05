@@ -13,6 +13,8 @@ import {
   EffectType,
   EffectItem,
   LayerMask,
+  RotoBrushData,
+  RotoBrushFrame,
   MediaKind,
   MotionPresetItem,
   MotionTrackData,
@@ -75,7 +77,8 @@ import { reparentClipPreservingWorldTransform } from './engine/math3d';
 import { clamp, snapToFrame } from './engine/timecode';
 import { parseSrtSubtitles } from './engine/srt';
 import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './engine/effectKeyframes';
-import { createMediaCache } from './renderer/canvasRenderer';
+import { captureClipFrameForRotoBrush, createMediaCache } from './renderer/canvasRenderer';
+import { encodeRotoAlpha, segmentRotoSubject } from './engine/rotoBrush';
 import { loadNamedProject, loadProjectFromIndexedDb, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
 import { orderFusionEffectIds } from './engine/fusionGraph';
 import { createTimelineTransition, findAdjacentOutgoingClip, resolveTransitionPairForClip } from './engine/transitions';
@@ -1730,6 +1733,83 @@ export default function App() {
       updateClipById(clipId, (clip) => updateMaskAtTime(clip, mask, playheadRef.current)),
     [updateClipById]
   );
+
+  const handleRotoBrushSelect = useCallback((
+    clipId: string,
+    x: number,
+    y: number,
+    action: 'new' | 'add' | 'subtract',
+    globalTime: number
+  ) => {
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip || !clip.src || (clip.kind !== 'image' && clip.kind !== 'video')) return;
+    const frameCanvas = captureClipFrameForRotoBrush(mediaCache, clip, composition, globalTime);
+    if (!frameCanvas) return;
+    const context = frameCanvas.getContext('2d', { willReadFrequently: true });
+    if (!context) return;
+
+    try {
+      const image = context.getImageData(0, 0, frameCanvas.width, frameCanvas.height);
+      const sourceTime = clip.sourceIn + Math.max(0, Math.min(clip.duration, globalTime - clip.start));
+      const existing = clip.rotoBrush;
+      const tolerance = Math.max(0.001, 0.5 / Math.max(1, composition.fps));
+      const currentFrame = existing?.frames
+        .filter((frame) => Math.abs(frame.time - sourceTime) <= tolerance)
+        .sort((a, b) => Math.abs(a.time - sourceTime) - Math.abs(b.time - sourceTime))[0];
+      const inheritedFrame = currentFrame ?? (action === 'new'
+        ? undefined
+        : [...(existing?.frames ?? [])].filter((frame) => frame.time <= sourceTime)
+          .sort((a, b) => b.time - a.time)[0]);
+      const foregroundSeeds = action === 'new' || !inheritedFrame
+        ? [{ x, y }]
+        : [...inheritedFrame.foregroundSeeds, ...(action === 'add' ? [{ x, y }] : [])];
+      const backgroundSeeds = action === 'new' || !inheritedFrame
+        ? []
+        : [...inheritedFrame.backgroundSeeds, ...(action === 'subtract' ? [{ x, y }] : [])];
+      const alpha = segmentRotoSubject(image.data, frameCanvas.width, frameCanvas.height, {
+        foregroundSeeds,
+        backgroundSeeds,
+        maxDimension: 192,
+        maxPixels: 18000,
+        iterations: 2,
+      });
+      const nextFrame: RotoBrushFrame = {
+        time: sourceTime,
+        width: frameCanvas.width,
+        height: frameCanvas.height,
+        alpha: encodeRotoAlpha(alpha),
+        foregroundSeeds,
+        backgroundSeeds,
+      };
+      const frames = (existing?.frames ?? []).filter((frame) => Math.abs(frame.time - sourceTime) > tolerance);
+      frames.push(nextFrame);
+      frames.sort((a, b) => a.time - b.time);
+      if (frames.length > 120) frames.splice(0, frames.length - 120);
+      const nextRotoBrush: RotoBrushData = {
+        enabled: true,
+        frames,
+        feather: existing?.feather ?? 1.2,
+        choke: existing?.choke ?? 0,
+        edgeContrast: existing?.edgeContrast ?? 1.25,
+      };
+      updateClipById(clipId, (current) => ({ ...current, rotoBrush: nextRotoBrush }), true);
+    } catch (error) {
+      console.warn('Roto Brush could not read or process this frame:', error);
+    }
+  }, [clips, composition, mediaCache, updateClipById]);
+
+  const handleClearRotoBrush = useCallback((clipId: string) => {
+    updateClipById(clipId, (clip) => ({ ...clip, rotoBrush: undefined }), true);
+  }, [updateClipById]);
+
+  const handleUpdateRotoBrush = useCallback((
+    clipId: string,
+    patch: Partial<Pick<RotoBrushData, 'feather' | 'choke' | 'edgeContrast'>>
+  ) => {
+    updateClipById(clipId, (clip) => clip.rotoBrush
+      ? { ...clip, rotoBrush: { ...clip.rotoBrush, ...patch } }
+      : clip);
+  }, [updateClipById]);
 
   const handleMoveClipCanvas = useCallback(
     (clipId: string, x: number, y: number, z?: number) => {
@@ -3727,6 +3807,8 @@ export default function App() {
               onResetEffect={handleResetEffect}
               onResetEffectParam={handleResetEffectParam}
               onUpdateMask={handleUpdateMaskCanvas}
+              onClearRotoBrush={handleClearRotoBrush}
+              onUpdateRotoBrush={handleUpdateRotoBrush}
               onOpenGraphEditor={() => { setGraphEditorTarget(null); setGraphEditorOpen(true); }}
               onDeleteClip={handleDeleteClip}
               panelWidth={panelLayout.controls.w}
@@ -3778,6 +3860,7 @@ export default function App() {
                 onSetClip3D={(clipId, enabled) => updateClipById(clipId, (clip) => ({ ...clip, is3D: enabled }), true)}
                 onSetAnchorCanvas={handleSetAnchorCanvas} onTransformClipCanvas={handleUpdateClipTransform}
                 onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
+                onRotoBrushSelect={handleRotoBrushSelect}
                 onCreatePathClip={handleCreatePathClip}
                 onBeginMotionPathEdit={() => {
                   setPast((previous) => [...previous.slice(-29), { tracks, clips }]);
