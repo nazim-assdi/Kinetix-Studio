@@ -27,6 +27,7 @@ import {
 } from '../engine/math3d';
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime, sampleMotionPath } from '../engine/keyframes';
 import { evaluateEffectStackAtTime, isEffectActiveAtTime } from '../engine/effectKeyframes';
+import { evaluateColorNodeGraph } from '../engine/colorGraph';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
@@ -3754,7 +3755,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     // One master switch controls the complete Lumetri stack. A disabled grade
     // must bypass imported LUTs and pixel-level passes as well as Basic Correction.
-    const activeColorGrade = resolveActiveColorGrade(clip.colorGrade);
+    const activeColorGrade = resolveActiveColorGrade(clip.colorGraph ? evaluateColorNodeGraph(clip.colorGraph, clip.colorGrade) : clip.colorGrade);
     if (activeColorGrade?.inputLutData) {
       // Camera/input transform is applied before the creative grade controls.
       applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.inputLutData);
