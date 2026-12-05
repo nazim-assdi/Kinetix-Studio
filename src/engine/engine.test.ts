@@ -1242,6 +1242,15 @@ test('smooth speed ramps integrate source time and expose varying playback rates
   assert.ok(Math.abs(getClipLocalTime(reversed, 12) - 1) < 0.0001);
 });
 
+test('playback speed is clamped to the extended 0.01x–100x range', () => {
+  const slow = makeClip({ speed: 0.001 });
+  const fast = makeClip({ speed: 250 });
+  assert.equal(getClipSpeedAtLocalTime(slow, 0), 0.01);
+  assert.equal(getClipSpeedAtLocalTime(fast, 0), 100);
+  assert.equal(getClipSourceElapsedTime(slow, 2), 0.02);
+  assert.equal(getClipSourceElapsedTime(fast, 2), 200);
+});
+
 test('volume keyframes evaluate independently from transform properties', () => {
   const clip = makeClip({ volume: 80 });
   const keyed = upsertKeyframe(clip, 'volume', 0, 20, 'linear');
