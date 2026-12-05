@@ -377,6 +377,7 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [shortcutBindings, setShortcutBindings] = useState<ShortcutBindings>(() => readShortcutBindings());
   const [graphEditorOpen, setGraphEditorOpen] = useState(false);
+  const [graphEditorTarget, setGraphEditorTarget] = useState<{ property?: AnimatableProperty; keyframeId?: string } | null>(null);
   const [saveBadgeText, setSaveBadgeText] = useState<string | null>(null);
   const handleChangeShortcutBinding = useCallback((action: ShortcutAction, binding: string) => {
     setShortcutBindings((current) => {
@@ -3699,7 +3700,7 @@ export default function App() {
               onResetEffect={handleResetEffect}
               onResetEffectParam={handleResetEffectParam}
               onUpdateMask={handleUpdateMaskCanvas}
-              onOpenGraphEditor={() => setGraphEditorOpen(true)}
+              onOpenGraphEditor={() => { setGraphEditorTarget(null); setGraphEditorOpen(true); }}
               onDeleteClip={handleDeleteClip}
               panelWidth={panelLayout.controls.w}
               onSwapDockPanels={undefined}
@@ -3839,6 +3840,13 @@ export default function App() {
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}
           onDeleteKeyframe={handleDeleteKeyframe}
+          onOpenGraphEditor={(clipId, property, keyframeId) => {
+            if (!clips.some((clip) => clip.id === clipId)) return;
+            setSelectedClipId(clipId);
+            setSelectedClipIds([clipId]);
+            setGraphEditorTarget({ property, keyframeId });
+            setGraphEditorOpen(true);
+          }}
           onPasteKeyframes={handlePasteTimelineKeyframes}
           onAddVoiceover={handleAddVoiceoverFile}
           onUpdateKeyframeEasing={(clipId, prop, kfId, easing: EasingType) =>
@@ -3869,7 +3877,9 @@ export default function App() {
       <BezierGraphEditorModal
         isOpen={graphEditorOpen}
         clip={selectedClip}
-        onClose={() => setGraphEditorOpen(false)}
+        initialProperty={graphEditorTarget?.property}
+        initialKeyframeId={graphEditorTarget?.keyframeId}
+        onClose={() => { setGraphEditorOpen(false); setGraphEditorTarget(null); }}
         onApplyCurveToProperty={handleApplyCurveToProperty}
         onCreateDefaultCurveKeyframes={handleCreateDefaultCurveKeyframes}
       />
