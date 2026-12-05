@@ -123,6 +123,7 @@ export function createFEMSoftBodyRig(
   }
   const surfaceCount = sourcePositions.count;
   const positions = new Float32Array((surfaceCount + 1) * 3);
+  positions[2] = 0.2;
   for (let i = 0; i < surfaceCount; i++) {
     positions[(i + 1) * 3] = sourcePositions.getX(i);
     positions[(i + 1) * 3 + 1] = sourcePositions.getY(i);
@@ -131,7 +132,6 @@ export function createFEMSoftBodyRig(
   const initialCentre = new THREE.Vector3(0, 0, 0.2);
   const tetrahedra: Tetrahedron[] = [];
   const mass = new Float64Array(surfaceCount + 1);
-  const triangles: number[] = [];
   const indices = sourceIndex.array;
   let minRestEdge = Infinity;
   const readPoint = (index: number) => new THREE.Vector3(
@@ -147,9 +147,7 @@ export function createFEMSoftBodyRig(
     if (volume < 0) {
       [c, d] = [d, c];
       volume = -volume;
-      triangles.push(0, Number(indices[offset + 2]) + 1, Number(indices[offset + 1]) + 1);
     } else {
-      triangles.push(0, b, c);
     }
     const rest = makeRestMatrix(positions, 0, b, c, d);
     const inverseRest = inverse3(rest);
@@ -200,7 +198,7 @@ export function createFEMSoftBodyRig(
   const worldPoint = new THREE.Vector3();
   const localPoint = new THREE.Vector3();
 
-  const evaluateElement = (tet: Tetrahedron, young: number, lambda: number, mu: number) => {
+  const evaluateElement = (tet: Tetrahedron, lambda: number, mu: number) => {
     const [a, b, c, d] = tet.nodes;
     const ia = a * 3, ib = b * 3, ic = c * 3, id = d * 3;
     const ds = new Float64Array([
@@ -242,7 +240,6 @@ export function createFEMSoftBodyRig(
     force[ia] -= elementForces[3] + elementForces[6] + elementForces[9];
     force[ia + 1] -= elementForces[4] + elementForces[7] + elementForces[10];
     force[ia + 2] -= elementForces[5] + elementForces[8] + elementForces[11];
-    void young;
   };
 
   const collide = (colliders: readonly THREE.Box3[] | undefined) => {
@@ -286,7 +283,7 @@ export function createFEMSoftBodyRig(
     const poisson = THREE.MathUtils.clamp(settings.poissonRatio, 0.05, 0.45);
     const mu = young / (2 * (1 + poisson));
     const lambda = young * poisson / ((1 + poisson) * (1 - 2 * poisson));
-    for (const tet of tetrahedra) evaluateElement(tet, young, lambda, mu);
+    for (const tet of tetrahedra) evaluateElement(tet, lambda, mu);
     const gravity = THREE.MathUtils.clamp(settings.gravity, -30, 30);
     const wind = THREE.MathUtils.clamp(settings.wind, -20, 20);
     const damping = Math.exp(-THREE.MathUtils.clamp(settings.damping, 0.8, 0.9999) * dt);

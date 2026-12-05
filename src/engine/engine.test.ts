@@ -80,7 +80,7 @@ import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators
 import { TEXT_DESIGNS } from '../data/textDesigns';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
-import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFluidSimulation } from './sceneSimulations3d';
+import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, SPHFluidSimulation, type HairGroomController } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
 import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
@@ -1899,6 +1899,35 @@ test('SPH fluid emits live secondary foam particles after a high-energy boundary
   assert.ok(solver.foamLifetimes.some((life) => life > 0), 'impact should emit secondary foam');
   assert.ok(Array.from(solver.foamPositions).every(Number.isFinite));
   assert.ok(Array.from(solver.foamVelocities).every(Number.isFinite));
+});
+
+
+test('corotational tetrahedral FEM deforms a volumetric mesh and stays finite', () => {
+  const { root, rig } = createFEMSoftBody();
+  const mesh = root.children[0] as THREE.Mesh;
+  const positions = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const before = Array.from(positions.array);
+  for (let frame = 0; frame < 90; frame++) rig.step(1 / 60);
+  assert.ok(Array.from(positions.array).every(Number.isFinite), 'FEM surface vertices remain finite');
+  assert.notDeepEqual(Array.from(positions.array), before, 'FEM applies elastic and gravity forces to the solid');
+  assert.ok(mesh.geometry.index && mesh.geometry.index.count > 0, 'FEM renders the closed triangulated exterior');
+  rig.dispose();
+});
+
+test('hair groom brushes comb, curl and trim real physical guides', () => {
+  const { root, rig } = createHairRig(48, 5);
+  const groom = root.userData.kinetixHairGroom as HairGroomController;
+  assert.equal(groom.guideCount, 48);
+  const centre = new THREE.Vector3(0.75, 0, 0);
+  const combed = groom.applyBrush(centre, new THREE.Vector3(0, 0, 1), 1.25, 0.9, 'comb');
+  const curled = groom.applyBrush(centre, new THREE.Vector3(1, 0, 0), 1.25, 0.8, 'curl');
+  const trimmed = groom.applyBrush(centre, new THREE.Vector3(1, 0, 0), 1.25, 1, 'cut');
+  assert.ok(combed > 0 && curled > 0 && trimmed > 0, 'each groom brush modifies nearby guide points');
+  assert.ok(Array.from(groom.strandLengths).some((length) => length < groom.segmentsPerGuide), 'cut brush shortens strands');
+  for (let frame = 0; frame < 12; frame++) rig.step(1 / 60);
+  const cards = root.children.find((child) => child.name === 'Groom Strand Cards') as THREE.Mesh;
+  assert.ok(Array.from(cards.geometry.getAttribute('position').array).every(Number.isFinite));
+  rig.dispose();
 });
 
 test('hair groom builds tapered ribbon cards and responds to grooming controls', () => {

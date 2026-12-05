@@ -725,14 +725,18 @@ export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimu
       else {
         gpuBackend?.dispose();
         gpuBackend = null;
-        solver.step(dt, snapshot, lastColliders, root);
+        const fallbackDt = Math.min(0.12, dt + pendingDelta);
+        pendingDelta = 0;
+        solver.step(fallbackDt, snapshot, lastColliders, root);
       }
       updateSurface();
     } catch {
       gpuBackend?.dispose();
       gpuBackend = null;
       if (!disposed) {
-        solver.step(dt, snapshot, lastColliders, root);
+        const fallbackDt = Math.min(0.12, dt + pendingDelta);
+        pendingDelta = 0;
+        solver.step(fallbackDt, snapshot, lastColliders, root);
         updateSurface();
       }
     } finally {
