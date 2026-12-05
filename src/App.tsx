@@ -1152,8 +1152,8 @@ export default function App() {
       width: composition.width,
       height: composition.height,
     };
-    const trackId = nestedTracks.find((track) => track.kind === 'video')?.id;
-    const parent = buildClipFromAsset(asset, trackId, start);
+    const hostTrackId = tracks.find((track) => track.kind === 'video' && !track.locked)?.id;
+    const parent = buildClipFromAsset(asset, hostTrackId, start);
     if (!parent) {
       window.alert('A video track is required to create a pre-comp.');
       return;
@@ -1170,10 +1170,10 @@ export default function App() {
         clips: children,
       },
     };
-    const parentSequence: CompositionStackEntry = {
-      composition, tracks, clips, markers, workArea, parentClipId: precompParent.id,
-    };
     const remaining = clips.filter((clip) => !selectedIds.has(clip.id));
+    const parentSequence: CompositionStackEntry = {
+      composition, tracks, clips: [...remaining, precompParent], markers, workArea, parentClipId: precompParent.id,
+    };
     setCompositionStack((stack) => [...stack, parentSequence]);
     setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
     setComposition(nestedComposition);
