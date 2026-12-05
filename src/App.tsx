@@ -1049,6 +1049,30 @@ export default function App() {
     [insertAssetToTimeline]
   );
 
+  const handleNestClips = useCallback((clipIds: string[]) => {
+    const selected = clips.filter((clip) => clipIds.includes(clip.id) && clip.kind !== 'camera' && clip.kind !== 'light');
+    if (selected.length === 0) return;
+    const start = Math.min(...selected.map((clip) => clip.start));
+    const end = Math.max(...selected.map((clip) => clip.start + clip.duration));
+    const asset: ProjectAsset = { id: `asset_nest_${Date.now()}`, name: `Nest · ${selected.length} Layers`, kind: 'null', duration: Math.max(0.1, end - start) };
+    const firstVideoTrack = tracks.find((track) => track.id === selected[0].trackId && track.kind === 'video')?.id;
+    const parent = buildClipFromAsset(asset, firstVideoTrack, start);
+    if (!parent) return;
+    const withParent = [...clips, parent];
+    const ids = new Set(selected.map((clip) => clip.id));
+    try {
+      const next = withParent.map((clip) => ids.has(clip.id)
+        ? reparentClipPreservingWorldTransform(clip, parent.id, withParent, clamp(playheadRef.current, clip.start, clip.start + clip.duration))
+        : clip);
+      commitHistory(tracks, next);
+      setSelectedClipId(parent.id);
+      setSelectedClipIds([parent.id]);
+      setSaveBadgeText(`Nested ${selected.length} layers under a Null parent`);
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Could not nest the selected layers.');
+    }
+  }, [clips, tracks, buildClipFromAsset, commitHistory]);
   const handleCreatePathClip = useCallback(
     (points: PathPoint[], closed: boolean) => {
       if (points.length < 2) return;
