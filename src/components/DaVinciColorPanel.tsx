@@ -399,6 +399,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
           className="flex shrink-0 items-center gap-1 text-[10px] text-[#9BA1AD] hover:text-white"><RotateCcw className="h-3 w-3" />Reset</button>
       </div>
 
+      {activeColorNode.kind === 'primary' && (
       <details open className="rounded border border-[#303744] bg-[#12151A]">
         <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">1 · Basic Correction</summary>
         <div className="space-y-3 border-t border-[#272E39] p-2.5">
@@ -432,7 +433,13 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
           </div>
         </div>
       </details>
+      )}
 
+      {activeColorNode.kind === 'look' && (
+      {activeColorNode.kind === 'curves' && (
+      {activeColorNode.kind === 'primary' && (
+      {activeColorNode.kind === 'secondary' && (
+      {activeColorNode.kind === 'look' && (
       <details className="rounded border border-[#303744] bg-[#12151A]">
         <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">2 · Creative</summary>
         <div className="space-y-3 border-t border-[#272E39] p-2.5">
@@ -467,6 +474,11 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
           </div>
         </div>
       </details>
+      )}
+      )}
+      )}
+      )}
+      )}
 
       <details className="rounded border border-[#303744] bg-[#12151A]">
         <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">3 · Curves</summary>
