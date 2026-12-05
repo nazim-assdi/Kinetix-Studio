@@ -1045,6 +1045,7 @@ export default function App() {
         image: { id: 'img', name: 'Image', kind: 'image', duration: 5 },
         video: { id: 'vid', name: 'Video', kind: 'video', duration: 5 },
         audio: { id: 'aud', name: 'Audio', kind: 'audio', duration: 5 },
+        precomp: { id: `asset_precomp_${Date.now()}`, name: 'Nested Composition', kind: 'precomp', duration: 4 },
       };
 
       insertAssetToTimeline(defaults[kind]);
