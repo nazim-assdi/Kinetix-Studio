@@ -1485,7 +1485,15 @@ export default function App() {
         const keyframes = Object.fromEntries(Object.entries(clip.keyframes).map(([property, frames]) => [
           property, frames?.map((frame) => ({ ...frame, time: frame.time * timeScale })) ?? frames,
         ])) as typeof clip.keyframes;
-        return { ...clip, speed: boundedSpeed, duration: stretchedDuration, speedRamp: undefined, keyframes };
+        const effects = clip.effects.map((effect) => ({
+          ...effect,
+          keyframes: effect.keyframes
+            ? Object.fromEntries(Object.entries(effect.keyframes).map(([property, frames]) => [
+                property, frames.map((frame) => ({ ...frame, time: frame.time * timeScale })),
+              ]))
+            : undefined,
+        }));
+        return { ...clip, speed: boundedSpeed, duration: stretchedDuration, speedRamp: undefined, keyframes, effects };
       });
       const newEnd = next.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
       if (newEnd > composition.duration) setComposition((current) => ({ ...current, duration: Math.ceil(newEnd) }));
