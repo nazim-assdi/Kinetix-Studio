@@ -145,6 +145,7 @@ interface EffectControlsPanelProps {
   onUpdateMask: (clipId: string, mask: LayerMask) => void;
   onClearRotoBrush?: (clipId: string) => void;
   onUpdateRotoBrush?: (clipId: string, patch: Partial<Pick<RotoBrushData, 'feather' | 'choke' | 'edgeContrast'>>) => void;
+  onPropagateRotoBrush?: (clipId: string, onProgress: (value: number) => void) => Promise<number>;
   onApplyMotionPath?: (targetClipId: string, sourcePathClipId: string) => void;
   onClearMotionPath?: (targetClipId: string) => void;
   onSetMotionPathAutoOrient?: (targetClipId: string, enabled: boolean) => void;
