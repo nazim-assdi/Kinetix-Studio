@@ -112,7 +112,7 @@ export function evaluateColorNodeGraph(graph: ColorNodeGraph | undefined, fallba
   if (fallback && fallback.enabled === false) return { ...fallback, enabled: false };
   const activeIds = activePipelineNodeIds(graph);
   const pipeline = graph.nodes.filter((node) => activeIds.has(node.id));
-  if (!pipeline.some((node) => node.kind === 'output')) return fallback;
+  if (!pipeline.some((node) => node.kind === 'output')) return fallback ? { ...fallback, enabled: false } : undefined;
   const indegree = new Map(pipeline.map((node) => [node.id, 0]));
   const outgoing = new Map<string, string[]>();
   graph.connections.filter((edge) => activeIds.has(edge.from) && activeIds.has(edge.to)).forEach((edge) => {
@@ -170,7 +170,7 @@ export function updateColorNodeGrade(graph: ColorNodeGraph, nodeId: string, grad
 
 export function removeColorNode(graph: ColorNodeGraph, nodeId: string): ColorNodeGraph {
   const node = graph.nodes.find((item) => item.id === nodeId);
-  if (!node || node.kind === 'input' || node.kind === 'output') return graph;
+  if (!node || node.kind === 'input' || node.kind === 'output' || node.kind === 'primary') return graph;
   return {
     nodes: graph.nodes.filter((item) => item.id !== nodeId),
     connections: graph.connections.filter((edge) => edge.from !== nodeId && edge.to !== nodeId),
