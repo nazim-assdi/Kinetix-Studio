@@ -35,11 +35,26 @@ export function inpaintRgba(
   let frontier = new Int32Array(capacity);
   let frontierCount = 0;
   let nextFrontier = new Int32Array(capacity);
+  const queued = new Uint8Array(capacity);
   const read = (index: number, channel: number) => output[index * 4 + channel];
+  const enqueue = (target: number, writeTo: Int32Array, count: number) => {
+    if (mask[target] && !known[target] && !queued[target]) { queued[target] = 1; writeTo[count++] = target; }
+    return count;
+  };
+  // Start at the mask boundary, then visit only pixels adjacent to the latest filled wave.
   for (let index = 0; index < mask.length; index++) {
-    if (mask[index]) frontier[frontierCount++] = index;
+    if (!mask[index]) continue;
+    const x = index % width, y = Math.floor(index / width);
+    let touchesKnown = false;
+    for (let oy = -radius; oy <= radius && !touchesKnown; oy++) {
+      const sy = y + oy; if (sy < 0 || sy >= height) continue;
+      for (let ox = -radius; ox <= radius; ox++) {
+        const sx = x + ox; if (sx < 0 || sx >= width || (!ox && !oy)) continue;
+        if (known[sy * width + sx]) { touchesKnown = true; break; }
+      }
+    }
+    if (touchesKnown) frontierCount = enqueue(index, frontier, frontierCount);
   }
-
   for (let pass = 0; pass < maxPasses && remaining > 0 && frontierCount > 0; pass++) {
     let nextCount = 0;
     const completed = new Int32Array(frontierCount);
@@ -51,12 +66,10 @@ export function inpaintRgba(
       let sumWeight = 0, samples = 0;
       const sums = [0, 0, 0, 0];
       for (let oy = -radius; oy <= radius; oy++) {
-        const sy = y + oy;
-        if (sy < 0 || sy >= height) continue;
+        const sy = y + oy; if (sy < 0 || sy >= height) continue;
         for (let ox = -radius; ox <= radius; ox++) {
           if (!ox && !oy) continue;
-          const sx = x + ox;
-          if (sx < 0 || sx >= width) continue;
+          const sx = x + ox; if (sx < 0 || sx >= width) continue;
           const neighbor = sy * width + sx;
           if (!known[neighbor]) continue;
           const weight = 1 / (ox * ox + oy * oy + 0.65);
@@ -65,37 +78,32 @@ export function inpaintRgba(
           samples++;
         }
       }
-      if (samples < 2 || sumWeight <= 0) {
-        nextFrontier[nextCount++] = index;
-        continue;
-      }
+      if (samples < 2 || sumWeight <= 0) { queued[index] = 0; continue; }
       const base = index * 4;
       for (let channel = 0; channel < 4; channel++) output[base + channel] = Math.round(sums[channel] / sumWeight);
       completed[completedCount++] = index;
     }
-
     if (completedCount === 0) break;
-    // Commit the complete wave together so estimates do not depend on scan order.
+    // Commit this wave together, then enqueue the next ring of masked pixels.
     for (let item = 0; item < completedCount; item++) {
       const index = completed[item];
       known[index] = 1;
+      queued[index] = 0;
       remaining--;
+    }
+    for (let item = 0; item < completedCount; item++) {
+      const index = completed[item];
       const x = index % width, y = Math.floor(index / width);
       for (let oy = -radius; oy <= radius; oy++) {
-        const sy = y + oy;
-        if (sy < 0 || sy >= height) continue;
+        const sy = y + oy; if (sy < 0 || sy >= height) continue;
         for (let ox = -radius; ox <= radius; ox++) {
-          const sx = x + ox;
-          if (sx < 0 || sx >= width) continue;
-          const neighbor = sy * width + sx;
-          // Every masked pixel is already queued; unresolved samples are retried next wave.
+          if (!ox && !oy) continue;
+          const sx = x + ox; if (sx < 0 || sx >= width) continue;
+          nextCount = enqueue(sy * width + sx, nextFrontier, nextCount);
         }
       }
     }
-    const swap = frontier;
-    frontier = nextFrontier;
-    nextFrontier = swap;
-    frontierCount = nextCount;
+    const swap = frontier; frontier = nextFrontier; nextFrontier = swap; frontierCount = nextCount;
   }
   return output;
 }
