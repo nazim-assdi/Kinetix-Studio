@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Archive, CheckCircle2, FolderOpen, HardDrive, Loader2, XCircle } from 'lucide-react';
 
 type DirectoryHandleLike = FileSystemDirectoryHandle & {
   values(): AsyncIterable<FileSystemHandle>;
+  resolve?(possibleChild: FileSystemHandle): Promise<string[] | null>;
   getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<DirectoryHandleLike>;
   getFileHandle(name: string, options?: { create?: boolean }): Promise<FileSystemFileHandle>;
 };
@@ -47,7 +48,7 @@ export const MediaBackupPanel: React.FC<MediaBackupPanelProps> = ({ projectName,
   const [progress, setProgress] = useState({ count: 0, total: 0, bytes: 0, totalBytes: 0 });
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [cancelRequested, setCancelRequested] = useState(false);
+  const cancelRequestedRef = useRef(false);
 
   const supportsDirectoryPicker = typeof (window as DirectoryPickerWindow).showDirectoryPicker === 'function';
   const pickDirectory = async (mode: 'read' | 'readwrite') => {
@@ -94,15 +95,18 @@ export const MediaBackupPanel: React.FC<MediaBackupPanelProps> = ({ projectName,
 
   const clone = async () => {
     if (!source || !destination || copying) return;
-    setError(null); setStatus(null); setCancelRequested(false); setCopying(true);
+    setError(null); setStatus(null); cancelRequestedRef.current = false; setCopying(true);
     let completed = 0, completedBytes = 0;
     const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
     setProgress({ count: 0, total: files.length, bytes: 0, totalBytes });
     try {
       if (await source.isSameEntry(destination)) throw new Error('Source and destination are the same folder. Choose another drive or folder.');
+      const sourceContainsDestination = await source.resolve?.(destination);
+      const destinationContainsSource = await destination.resolve?.(source);
+      if (sourceContainsDestination || destinationContainsSource) throw new Error('Choose a backup destination outside the source folder tree to prevent recursive or self-copy operations.');
       const root = await destination.getDirectoryHandle(source.name, { create: true });
       for (const item of files) {
-        if (cancelRequested) break;
+        if (cancelRequestedRef.current) break;
         const segments = item.path.split('/');
         const filename = segments.pop();
         if (!filename) continue;
@@ -121,7 +125,7 @@ export const MediaBackupPanel: React.FC<MediaBackupPanelProps> = ({ projectName,
         completedBytes += sourceFile.size;
         setProgress({ count: completed, total: files.length, bytes: completedBytes, totalBytes });
       }
-      if (cancelRequested) {
+      if (cancelRequestedRef.current) {
         setStatus(`Copy cancelled · ${completed} of ${files.length} files copied`);
         return;
       }
@@ -186,7 +190,7 @@ export const MediaBackupPanel: React.FC<MediaBackupPanelProps> = ({ projectName,
       <div className="flex items-center justify-between text-[10px]"><span className="flex items-center gap-1.5 text-[#C8D9EE]"><Loader2 className="h-3 w-3 animate-spin" />Copying media…</span><span className="font-mono text-[#93C5FD]">{progress.count}/{progress.total}</span></div>
       <div className="h-1.5 overflow-hidden rounded-full bg-[#283548]"><div className="h-full bg-[#3B82F6] transition-all" style={{ width: `${progress.total ? progress.count / progress.total * 100 : 0}%` }} /></div>
       <div className="text-[9px] text-[#8291A4]">{formatBytes(progress.bytes)} / {formatBytes(progress.totalBytes)}</div>
-      <button type="button" onClick={() => setCancelRequested(true)} className="flex items-center gap-1 text-[10px] text-[#FCA5A5] hover:text-white"><XCircle className="h-3 w-3" />Cancel after current file</button>
+      <button type="button" onClick={() => { cancelRequestedRef.current = true; }} className="flex items-center gap-1 text-[10px] text-[#FCA5A5] hover:text-white"><XCircle className="h-3 w-3" />Cancel after current file</button>
     </div>}
     {!copying && <button type="button" disabled={!source || !destination || files.length === 0 || !supportsDirectoryPicker} onClick={() => void clone()} className="flex w-full items-center justify-center gap-2 rounded bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40"><Archive className="h-3.5 w-3.5" />Clone Media & Create Backup</button>}
     {status && <div role="status" className="flex items-start gap-1.5 rounded border border-[#235948] bg-[#14261F] p-2 text-[10px] text-[#9AE6C5]"><CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0" />{status}</div>}
