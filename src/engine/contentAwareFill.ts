@@ -136,7 +136,14 @@ export function applyContentAwareFill(
   workContext.imageSmoothingEnabled = true;
   workContext.drawImage(canvas, left, top, cropWidth, cropHeight, 0, 0, width, height);
 
-  const image = workContext.getImageData(0, 0, width, height);
+  let image: ImageData;
+  try {
+    image = workContext.getImageData(0, 0, width, height);
+  } catch {
+    // A cross-origin source without CORS permission taints the canvas. Keep the
+    // original frame intact instead of breaking the Program Monitor render loop.
+    return;
+  }
   const mask = new Uint8Array(width * height);
   const x1 = clamp((centerX - regionWidth / 2 - left) / cropWidth, 0, 1) * width;
   const x2 = clamp((centerX + regionWidth / 2 - left) / cropWidth, 0, 1) * width;
