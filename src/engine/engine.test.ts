@@ -84,7 +84,7 @@ import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitter
 import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
 import { inpaintRgba } from './contentAwareFill';
-import { connectColorNodes, createDefaultColorNodeGraph, evaluateColorNodeGraph, updateColorNode } from './colorGraph';
+import { connectColorNodes, createDefaultColorNodeGraph, disconnectColorNodeConnection, evaluateColorNodeGraph, updateColorNode } from './colorGraph';
 import { DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
 import { applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from './scenePostEffects3d';
 
@@ -1302,6 +1302,15 @@ test('color graph connections reject feedback cycles', () => {
   const graph = createDefaultColorNodeGraph(DEFAULT_COLOR_GRADE);
   assert.throws(() => connectColorNodes(graph, 'color-output', 'color-input'), /feedback loop/);
   assert.equal(connectColorNodes(graph, 'color-input', 'color-primary').connections.length, graph.connections.length);
+});
+
+test('color graph disconnect removes only the selected cable', () => {
+  const graph = createDefaultColorNodeGraph(DEFAULT_COLOR_GRADE);
+  const removedId = graph.connections[1].id;
+  const disconnected = disconnectColorNodeConnection(graph, removedId);
+  assert.equal(disconnected.connections.length, graph.connections.length - 1);
+  assert.ok(disconnected.nodes.some((node) => node.id === 'color-curves'));
+  assert.ok(graph.connections.some((connection) => connection.id === removedId));
 });
 
 test('volume keyframes evaluate independently from transform properties', () => {
