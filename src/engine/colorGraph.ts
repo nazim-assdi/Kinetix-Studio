@@ -160,6 +160,10 @@ export function evaluateColorNodeGraph(graph: ColorNodeGraph | undefined, fallba
   return result;
 }
 
+export function disconnectColorNodeConnection(graph: ColorNodeGraph, connectionId: string): ColorNodeGraph {
+  return { ...graph, connections: graph.connections.filter((connection) => connection.id !== connectionId) };
+}
+
 export function updateColorNode(graph: ColorNodeGraph, nodeId: string, patch: Partial<ColorNode>): ColorNodeGraph {
   return { ...graph, nodes: graph.nodes.map((node) => node.id === nodeId ? { ...node, ...patch } : node) };
 }
