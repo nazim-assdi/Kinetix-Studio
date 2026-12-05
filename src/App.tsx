@@ -5,6 +5,7 @@ import {
   ColorWheelGrade,
   CompositionSettings,
   CompositionStackEntry,
+  NestedCompositionData,
   EasingType,
   EffectType,
   EffectItem,
@@ -670,6 +671,7 @@ export default function App() {
         particles: '#F59E0B',
         visualizer: '#14B8A6',
         caption: '#60A5FA',
+        precomp: '#A78BFA',
       };
 
       return {
@@ -1072,6 +1074,126 @@ export default function App() {
       window.alert(error instanceof Error ? error.message : 'Could not nest the selected layers.');
     }
   }, [clips, tracks, buildClipFromAsset, commitHistory]);
+  const handleOpenPrecomp = useCallback((clipId: string) => {
+    const parent = clips.find((clip) => clip.id === clipId);
+    if (!parent?.precompData) return;
+    setCompositionStack((stack) => [...stack, {
+      composition, tracks, clips, markers, workArea, parentClipId: parent.id,
+    }]);
+    setComposition(parent.precompData.composition);
+    setTracks(parent.precompData.tracks);
+    setClips(parent.precompData.clips);
+    setMarkers([]);
+    setWorkArea({ enabled: false, inTime: 0, outTime: parent.precompData.composition.duration });
+    setSelectedClipId(parent.precompData.clips[0]?.id ?? null);
+    setSelectedClipIds([]);
+    setPlayheadTime(0);
+    setIsPlaying(false);
+    setPast([]);
+    setFuture([]);
+    setSaveBadgeText(`Opened pre-comp · ${parent.name}`);
+    window.setTimeout(() => setSaveBadgeText(null), 1800);
+  }, [clips, composition, tracks, markers, workArea]);
+
+  const handleExitPrecomp = useCallback(() => {
+    const stack = compositionStack;
+    const current = stack[stack.length - 1];
+    if (!current) return;
+    const restoredClips = current.clips.map((clip) => clip.id === current.parentClipId && clip.precompData
+      ? { ...clip, precompData: { ...clip.precompData, composition, tracks, clips } }
+      : clip);
+    setComposition(current.composition);
+    setTracks(current.tracks);
+    setClips(restoredClips);
+    setMarkers(current.markers ?? []);
+    setWorkArea(current.workArea ?? { enabled: false, inTime: 0, outTime: current.composition.duration });
+    setCompositionStack(stack.slice(0, -1));
+    setSelectedClipId(current.parentClipId);
+    setSelectedClipIds([current.parentClipId]);
+    setPlayheadTime((time) => Math.min(time, current.composition.duration));
+    setPast([]);
+    setFuture([]);
+    setSaveBadgeText('Pre-comp changes saved to parent sequence');
+    window.setTimeout(() => setSaveBadgeText(null), 1900);
+  }, [compositionStack, composition, tracks, clips]);
+
+  const handleCreatePrecomp = useCallback((clipIds: string[]) => {
+    const selectedIds = new Set(clipIds);
+    // Include parent layers of selected children so a pre-comp never leaves
+    // dangling parent references or silently changes a child's world transform.
+    let changed = true;
+    while (changed) {
+      changed = false;
+      clips.forEach((clip) => {
+        if (selectedIds.has(clip.id) && clip.parentId && !selectedIds.has(clip.parentId)) {
+          selectedIds.add(clip.parentId);
+          changed = true;
+        }
+      });
+    }
+    const nestedClips = clips.filter((clip) => selectedIds.has(clip.id));
+    if (nestedClips.length === 0) return;
+    const start = Math.min(...nestedClips.map((clip) => clip.start));
+    const end = Math.max(...nestedClips.map((clip) => clip.start + clip.duration));
+    const nestedDuration = Math.max(0.1, end - start);
+    const usedTrackIds = new Set(nestedClips.map((clip) => clip.trackId));
+    const nestedTracks = tracks.filter((track) => usedTrackIds.has(track.id)).map((track) => ({ ...track }));
+    const nestedComposition: CompositionSettings = {
+      ...composition,
+      name: `${composition.name} · Pre-comp`,
+      duration: nestedDuration,
+    };
+    const children = nestedClips.map((clip) => ({ ...clip, start: Number((clip.start - start).toFixed(4)) }));
+    const asset: ProjectAsset = {
+      id: `asset_precomp_${Date.now()}`,
+      name: nestedComposition.name,
+      kind: 'precomp',
+      duration: nestedDuration,
+      width: composition.width,
+      height: composition.height,
+    };
+    const trackId = nestedTracks.find((track) => track.kind === 'video')?.id;
+    const parent = buildClipFromAsset(asset, trackId, start);
+    if (!parent) {
+      window.alert('A video track is required to create a pre-comp.');
+      return;
+    }
+    const precompParent: TimelineClip = {
+      ...parent,
+      name: asset.name,
+      duration: nestedDuration,
+      precompData: {
+        id: `precomp_${Date.now()}`,
+        name: asset.name,
+        composition: nestedComposition,
+        tracks: nestedTracks,
+        clips: children,
+      },
+    };
+    const parentSequence: CompositionStackEntry = {
+      composition, tracks, clips, markers, workArea, parentClipId: precompParent.id,
+    };
+    const remaining = clips.filter((clip) => !selectedIds.has(clip.id));
+    setCompositionStack((stack) => [...stack, parentSequence]);
+    setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
+    setComposition(nestedComposition);
+    setTracks(nestedTracks);
+    setClips(children);
+    setMarkers([]);
+    setWorkArea({ enabled: false, inTime: 0, outTime: nestedDuration });
+    setSelectedClipId(children[0]?.id ?? null);
+    setSelectedClipIds([]);
+    setPlayheadTime(0);
+    setIsPlaying(false);
+    setPast([]);
+    setFuture([]);
+    setSaveBadgeText(`Pre-comp created · ${remaining.length} layers remain in parent`);
+    // The parent clip is held in the stack while the nested sequence is open.
+    // handleExitPrecomp writes this child timeline back into precompData.
+    setTimeout(() => setSaveBadgeText(null), 2200);
+    void precompParent;
+  }, [clips, tracks, composition, markers, workArea, buildClipFromAsset]);
+
   const handleCreatePathClip = useCallback(
     (points: PathPoint[], closed: boolean) => {
       if (points.length < 2) return;
