@@ -31,7 +31,6 @@ export function inpaintRgba(
 
   const radius = quality === 'high' ? 5 : quality === 'fast' ? 2 : 3;
   const maxPasses = Math.min(Math.max(width, height), quality === 'high' ? 640 : quality === 'fast' ? 160 : 320);
-  let frontier = new Int32Array(Math.min(remaining, width * height));
   const nextFrontier = new Int32Array(frontier.length);
 
   const read = (index: number, channel: number) => output[index * 4 + channel];
@@ -77,7 +76,6 @@ export function inpaintRgba(
       known[index] = 1;
       remaining--;
     }
-    frontier = nextFrontier;
   }
   return output;
 }
@@ -117,16 +115,27 @@ export function applyContentAwareFill(
   const y1 = clamp((centerY - regionHeight / 2 - top) / cropHeight, 0, 1) * height;
   const y2 = clamp((centerY + regionHeight / 2 - top) / cropHeight, 0, 1) * height;
   const feather = clamp(settings.feather, 0, 80) / 100;
+  const featherPixels = Math.max(0, feather * Math.min(x2 - x1, y2 - y1) * 0.22);
   for (let y = Math.floor(y1); y < Math.ceil(y2); y++) {
     for (let x = Math.floor(x1); x < Math.ceil(x2); x++) {
       if (x >= 0 && x < width && y >= 0 && y < height) mask[y * width + x] = 1;
     }
   }
+  const original = new Uint8ClampedArray(image.data);
   const filled = inpaintRgba(image.data, width, height, mask, settings.quality);
-  image.data.set(filled);
+  for (let y = Math.floor(y1); y < Math.ceil(y2); y++) {
+    for (let x = Math.floor(x1); x < Math.ceil(x2); x++) {
+      const index = y * width + x;
+      if (!mask[index]) continue;
+      const edgeDistance = Math.min(x - x1, x2 - x, y - y1, y2 - y);
+      const alpha = featherPixels > 0 ? clamp(edgeDistance / featherPixels, 0, 1) : 1;
+      for (let channel = 0; channel < 4; channel++) {
+        image.data[index * 4 + channel] = Math.round(original[index * 4 + channel] * (1 - alpha) + filled[index * 4 + channel] * alpha);
+      }
+    }
+  }
   workContext.putImageData(image, 0, 0);
 
-  canvas.getContext('2d')?.save();
   const destination = canvas.getContext('2d');
   if (!destination) return;
   destination.save();
