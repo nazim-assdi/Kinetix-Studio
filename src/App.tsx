@@ -3099,6 +3099,73 @@ export default function App() {
     window.setTimeout(() => setSaveBadgeText(null), 1800);
   };
 
+  const handleApplyCameraTrack = useCallback((
+    targetCameraId: string | null,
+    sourceClipId: string,
+    solution: CameraTrackSolution
+  ) => {
+    const source = clips.find((clip) => clip.id === sourceClipId);
+    if (!source) return;
+    let camera = targetCameraId ? clips.find((clip) => clip.id === targetCameraId && clip.kind === 'camera') : undefined;
+    let nextAssets = assets;
+    let nextClips = [...clips];
+    if (!camera) {
+      const cameraAsset: ProjectAsset = {
+        id: `asset_camera_solve_${Date.now()}`,
+        name: `Tracked Camera · ${source.name}`,
+        kind: 'camera',
+        duration: Math.max(0.1, source.duration),
+        defaultCamera: {
+          fov: 54,
+          focalLength: solution.focalLength,
+          lookAtX: 0,
+          lookAtY: 0,
+          lookAtZ: 0,
+          depthOfField: false,
+          aperture: 2.8,
+        },
+      };
+      camera = buildClipFromAsset(cameraAsset, undefined, source.start) ?? undefined;
+      if (!camera) {
+        window.alert('Could not create a camera layer for this solve.');
+        return;
+      }
+      nextAssets = [cameraAsset, ...assets];
+      nextClips.push(camera);
+    }
+    const cameraStart = Math.min(camera.start, source.start);
+    const cameraDuration = Math.max(camera.duration + camera.start - cameraStart, source.start + source.duration - cameraStart);
+    const toFrames = (property: 'x' | 'y' | 'z' | 'rotationX' | 'rotationY' | 'rotation', value: (point: CameraTrackSolution['points'][number]) => number) =>
+      solution.points.map((point, index) => ({
+        id: `camera-track-${camera!.id}-${property}-${index}-${Date.now()}`,
+        time: clamp(source.start + point.time - cameraStart, 0, cameraDuration),
+        value: value(point),
+        easing: 'linear' as const,
+      }));
+    const trackedCamera: TimelineClip = {
+      ...camera,
+      start: cameraStart,
+      duration: cameraDuration,
+      cameraTrackSolution: solution,
+      keyframes: {
+        ...camera.keyframes,
+        x: toFrames('x', (point) => point.x),
+        y: toFrames('y', (point) => point.y),
+        z: toFrames('z', (point) => point.z),
+        rotationX: toFrames('rotationX', (point) => point.rotationX),
+        rotationY: toFrames('rotationY', (point) => point.rotationY),
+        rotation: toFrames('rotation', (point) => point.rotation),
+      },
+    };
+    nextClips = nextClips.map((clip) => clip.id === trackedCamera.id ? trackedCamera : clip);
+    setAssets(nextAssets);
+    commitHistory(tracks, nextClips);
+    setSelectedClipId(trackedCamera.id);
+    setSelectedClipIds([trackedCamera.id]);
+    setSaveBadgeText(`3D camera motion applied · ${solution.points.length} samples`);
+    window.setTimeout(() => setSaveBadgeText(null), 2200);
+  }, [clips, tracks, assets, buildClipFromAsset, commitHistory]);
+
   const handleRecordSelectedPose = useCallback((clipId: string) => {
     updateClipById(clipId, (clip) => {
       if (clip.kind === 'audio') return clip;
@@ -3180,6 +3247,8 @@ export default function App() {
               selectedClip={selectedClip}
               playheadTime={playheadTime}
               fps={composition.fps}
+              compositionWidth={composition.width}
+              compositionHeight={composition.height}
               activeTab={leftTab}
               onChangeTab={setLeftTab}
               onImportFiles={handleImportFiles}
@@ -3288,6 +3357,7 @@ export default function App() {
               onUpdateTrackData={(clipId, trackData: MotionTrackData) =>
                 updateClipById(clipId, (c) => ({ ...c, trackData }))
               }
+              onApplyCameraTrack={handleApplyCameraTrack}
               onApplyTrackToLayer={(sourceClipId, targetClipId) => {
                 const src = clips.find((c) => c.id === sourceClipId);
                 if (!src?.trackData) return;
