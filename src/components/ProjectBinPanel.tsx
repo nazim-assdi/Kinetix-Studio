@@ -372,6 +372,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         return <BarChart2 className="w-3.5 h-3.5 text-[#14B8A6]" />;
       case 'caption':
         return <Captions className="w-3.5 h-3.5 text-[#3B82F6]" />;
+      case 'precomp':
+        return <Layers className="w-3.5 h-3.5 text-[#C4B5FD]" />;
     }
   };
 
