@@ -12,7 +12,8 @@ export type MediaKind =
   | 'light'
   | 'particles'
   | 'visualizer'
-  | 'caption';
+  | 'caption'
+  | 'precomp';
 
 export type TrackKind = 'video' | 'audio';
 
@@ -583,6 +584,58 @@ export interface FusionGraph {
   connections: FusionConnection[];
 }
 
+export interface ContentAwareFillSettings {
+  enabled: boolean;
+  /** Region center in normalized layer coordinates, 0..100. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  feather: number;
+  quality: 'fast' | 'standard' | 'high';
+  /** When enabled, the tracked point moves the removal region through the clip. */
+  followMotionTrack?: boolean;
+}
+
+export type ColorNodeKind = 'input' | 'primary' | 'curves' | 'secondary' | 'look' | 'output';
+export interface ColorNode {
+  id: string;
+  kind: ColorNodeKind;
+  label: string;
+  x: number;
+  y: number;
+  enabled: boolean;
+  grade?: Partial<ColorWheelGrade>;
+}
+export interface ColorNodeConnection { id: string; from: string; to: string; }
+export interface ColorNodeGraph { nodes: ColorNode[]; connections: ColorNodeConnection[]; }
+
+export interface CameraTrackPoint {
+  time: number;
+  x: number;
+  y: number;
+  z: number;
+  rotationX: number;
+  rotationY: number;
+  rotation: number;
+  confidence: number;
+}
+export interface CameraTrackSolution {
+  points: CameraTrackPoint[];
+  sourceWidth: number;
+  sourceHeight: number;
+  focalLength: number;
+  solvedAt: string;
+}
+
+export interface NestedCompositionData {
+  id: string;
+  name: string;
+  composition: CompositionSettings;
+  tracks: TimelineTrack[];
+  clips: TimelineClip[];
+}
+
 export interface TimelineClip {
   id: string;
   assetId: string;
@@ -610,6 +663,10 @@ export interface TimelineClip {
   expressions?: ExpressionMap;
   effects: EffectItem[];
   fusionGraph?: FusionGraph;
+  colorGraph?: ColorNodeGraph;
+  precompData?: NestedCompositionData;
+  contentAwareFill?: ContentAwareFillSettings;
+  cameraTrackSolution?: CameraTrackSolution;
   mask?: LayerMask;
   colorGrade?: ColorWheelGrade;
   trackData?: MotionTrackData;
@@ -809,4 +866,14 @@ export interface SavedProjectPayload {
   assets?: ProjectAsset[];
   markers?: TimelineMarker[];
   workArea?: WorkAreaRange;
+  compositionStack?: CompositionStackEntry[];
+}
+
+export interface CompositionStackEntry {
+  composition: CompositionSettings;
+  tracks: TimelineTrack[];
+  clips: TimelineClip[];
+  markers?: TimelineMarker[];
+  workArea?: WorkAreaRange;
+  parentClipId: string;
 }
