@@ -28,7 +28,7 @@ export const MotionTrackerPanel: React.FC<MotionTrackerPanelProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [targetLayerId, setTargetLayerId] = useState('');
-  const [targetCameraId, setTargetCameraId] = useState('');
+  const [targetCameraId, setTargetCameraId] = useState<string | null>(null);
   const [appliedMsg, setAppliedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyMode, setBusyMode] = useState<'point' | 'camera' | null>(null);
@@ -41,7 +41,7 @@ export const MotionTrackerPanel: React.FC<MotionTrackerPanelProps> = ({
   const targetCandidates = allClips.filter((clip) => clip.id !== selectedClip?.id && clip.kind !== 'audio' && clip.kind !== 'camera' && clip.kind !== 'light');
   const cameraCandidates = allClips.filter((clip) => clip.kind === 'camera');
   const chosenTarget = targetLayerId || targetCandidates[0]?.id || '';
-  const chosenCamera = targetCameraId || cameraCandidates[0]?.id || '';
+  const chosenCamera = targetCameraId === null ? (cameraCandidates[0]?.id ?? '') : targetCameraId;
   const canTrackVideo = Boolean(selectedClip?.kind === 'video' && sourceUrl);
 
   if (!selectedClip || selectedClip.kind === 'audio') {
