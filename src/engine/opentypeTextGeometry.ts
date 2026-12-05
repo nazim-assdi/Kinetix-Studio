@@ -8,6 +8,7 @@ export interface OpenTypeExtrusionOptions {
   bevelSize?: number;
   bevelSegments?: number;
   lineHeight?: number;
+  extrusionAngle?: number;
 }
 
 const parsedFonts = new Map<string, Font>();
@@ -88,7 +89,7 @@ function createGlyphShapes(font: Font, text: string, size: number): THREE.Shape[
     }
   }
   if (hasContour) path.currentPath?.closePath();
-  return path.toShapes(true);
+  return path.toShapes();
 }
 
 /**
@@ -139,6 +140,17 @@ export function createOpenTypeTextGeometry(
       geometries.forEach((geometry) => geometry.dispose());
     }
     if (!merged) return null;
+    const angle = (options.extrusionAngle ?? 60) * Math.PI / 180;
+    const shearX = Math.cos(angle) * 0.42;
+    const shearY = Math.sin(angle) * 0.42;
+    const positions = merged.getAttribute('position') as THREE.BufferAttribute;
+    for (let vertex = 0; vertex < positions.count; vertex++) {
+      const x = positions.getX(vertex);
+      const y = positions.getY(vertex);
+      const z = positions.getZ(vertex);
+      positions.setXYZ(vertex, x + z * shearX, y + z * shearY, z);
+    }
+    positions.needsUpdate = true;
     merged.computeVertexNormals();
     merged.computeBoundingBox();
     const bounds = merged.boundingBox;

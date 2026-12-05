@@ -724,6 +724,7 @@ export class Text3DAnimatorRenderer {
         depth: Math.max(0.015, Math.min(2.2, options.extrusionDepth / Math.max(32, options.fontSize) * 0.72)),
         bevelSize: Math.max(0, Math.min(0.32, options.bevelSize / Math.max(32, options.fontSize) * 0.72)),
         bevelSegments: options.bevelSegments,
+        extrusionAngle: options.extrusionAngle,
       });
       if (!customGeometry) return createCpuExtrudedTextFallback(options);
     } else if (!this.font || !fontSupportsText(this.font, options.text)) {
