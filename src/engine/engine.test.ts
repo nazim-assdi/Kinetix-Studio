@@ -610,12 +610,22 @@ test('splitting a clip keeps its incoming transition only on the original left s
     duration: 0.6,
     intensity: 1,
   };
-  const clip = makeClip({ start: 2, duration: 6, transitionIn: incomingTransition });
+  const clip = makeClip({
+    start: 2,
+    duration: 6,
+    transitionIn: incomingTransition,
+    edgeTransitionIn: { ...incomingTransition, id: 'edge_in_existing' },
+    edgeTransitionOut: { ...incomingTransition, id: 'edge_out_existing' },
+  });
   const result = splitClipAtTime(clip, 5);
   assert.ok(result);
   const [left, right] = result;
   assert.equal(left.transitionIn?.id, 'transition_existing');
   assert.equal(right.transitionIn, undefined);
+  assert.equal(left.edgeTransitionIn?.id, 'edge_in_existing');
+  assert.equal(left.edgeTransitionOut, undefined);
+  assert.equal(right.edgeTransitionIn, undefined);
+  assert.equal(right.edgeTransitionOut?.id, 'edge_out_existing');
 });
 
 test('trimClipEdge adjusts right and left edges while shifting keyframes', () => {
