@@ -536,7 +536,6 @@ export class SPHFluidSimulation {
       const viscosity = 0.24;
       const gravity = THREE.MathUtils.clamp(controls.gravity ?? 9.81, -30, 30);
       const wind = THREE.MathUtils.clamp(controls.wind ?? 0, -20, 20);
-      const acceleration = new Float32Array(this.count * 3);
       for (let i = 0; i < this.count; i++) {
         const p = i * 3;
         let ax = wind * 0.015;
