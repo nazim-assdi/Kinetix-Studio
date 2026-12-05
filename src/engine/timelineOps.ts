@@ -557,6 +557,7 @@ export function splitClipAtTime(
     keyframes: leftKeyframes,
     effects: sliceEffects(0, leftDuration, 'l'),
     fadeOut: Math.min(clip.fadeOut, leftDuration),
+    edgeTransitionOut: undefined,
   };
 
   const rightClip: TimelineClip = {
@@ -567,9 +568,10 @@ export function splitClipAtTime(
     sourceIn: Number((clip.sourceIn + leftDuration).toFixed(3)),
     keyframes: rightKeyframes,
     effects: sliceEffects(leftDuration, rightDuration, 'r'),
-    // A transition belongs to the clip's original incoming edge, not to a cut
-    // introduced later inside that clip.
+    // Incoming edge transitions remain on the original left segment; outgoing
+    // edge transitions move with the original media end to the right segment.
     transitionIn: undefined,
+    edgeTransitionIn: undefined,
     fadeIn: Math.min(clip.fadeIn, rightDuration),
   };
 
