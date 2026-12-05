@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { GitBranch, Plus, Trash2, X } from 'lucide-react';
 import type { ColorNodeGraph, ColorNodeKind } from '../types/editor';
-import { COLOR_NODE_KINDS, connectColorNodes, removeColorNode, updateColorNode } from '../engine/colorGraph';
+import { COLOR_NODE_KINDS, connectColorNodes, disconnectColorNodeConnection, removeColorNode, updateColorNode } from '../engine/colorGraph';
 
 interface Props { graph: ColorNodeGraph; selectedNodeId: string; onSelectNode: (id: string) => void; onChange: (graph: ColorNodeGraph) => void; }
 const NODE_WIDTH = 150;
@@ -67,6 +67,7 @@ export const ColorNodeGraphEditor: React.FC<Props> = ({ graph, selectedNodeId, o
         </div>)}
       </div>
     </div>
+    {graph.connections.length > 0 && <div className="flex gap-1 overflow-x-auto pb-1">{graph.connections.map((edge) => <button key={edge.id} type="button" onClick={() => onChange(disconnectColorNodeConnection(graph, edge.id))} title="Disconnect cable" className="flex shrink-0 items-center gap-1 rounded border border-[#34344A] bg-[#171725] px-1.5 py-1 text-[8px] text-[#C6BCD9] hover:border-[#8A5264] hover:text-[#FCA5A5]">{graph.nodes.find((node) => node.id === edge.from)?.label} → {graph.nodes.find((node) => node.id === edge.to)?.label}<X className="h-2.5 w-2.5" /></button>)}</div>}
     <div className="flex items-center justify-between text-[9px] text-[#7E8CA0]"><span>{graph.nodes.length} nodes · {graph.connections.length} cables</span><span>Drag nodes · Output → Input · Select a node to edit</span></div>
   </div>;
 };
