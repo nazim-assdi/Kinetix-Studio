@@ -1803,6 +1803,183 @@ export default function App() {
     }
   }, [clips, composition, mediaCache, updateClipById]);
 
+  const handlePropagateRotoBrush = useCallback(async (
+    clipId: string,
+    onProgress: (value: number) => void
+  ): Promise<number> => {
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip || clip.kind !== 'video' || !clip.src || !clip.rotoBrush?.enabled || clip.rotoBrush.frames.length === 0) {
+      throw new Error('Select a video layer with at least one Roto Brush seed frame.');
+    }
+
+    const fps = clamp(composition.fps || 30, 1, 60);
+    const totalFrames = Math.max(2, Math.floor(clip.duration * fps) + 1);
+    if (totalFrames > 1800) {
+      throw new Error('This clip exceeds the 1,800-frame safety limit. Trim the clip or split it into shorter sections before propagation.');
+    }
+
+    let cachedVideo = mediaCache.videos.get(clip.src);
+    if (!cachedVideo) {
+      cachedVideo = document.createElement('video');
+      cachedVideo.crossOrigin = 'anonymous';
+      cachedVideo.preload = 'auto';
+      cachedVideo.muted = true;
+      cachedVideo.playsInline = true;
+      cachedVideo.src = clip.src;
+      mediaCache.videos.set(clip.src, cachedVideo);
+    }
+    const video = cachedVideo;
+    if (video.readyState < 1 || !video.videoWidth) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => { cleanup(); reject(new Error('Timed out while loading the source video.')); }, 15000);
+        const ready = () => { cleanup(); resolve(); };
+        const failed = () => { cleanup(); reject(new Error('The source video could not be decoded.')); };
+        const cleanup = () => {
+          window.clearTimeout(timer);
+          video.removeEventListener('loadedmetadata', ready);
+          video.removeEventListener('error', failed);
+        };
+        video.addEventListener('loadedmetadata', ready, { once: true });
+        video.addEventListener('error', failed, { once: true });
+        video.load();
+      });
+    }
+    if (!video.videoWidth || !video.videoHeight || !Number.isFinite(video.duration)) {
+      throw new Error('The source video has no readable frame dimensions or duration.');
+    }
+
+    const originalTime = video.currentTime;
+    const seekTo = async (time: number) => {
+      const target = clamp(time, 0, Math.max(0, video.duration - 0.001));
+      if (Math.abs(video.currentTime - target) < 0.006 && video.readyState >= 2) return;
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (error?: Error) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          video.removeEventListener('seeked', onSeeked);
+          video.removeEventListener('loadeddata', onReady);
+          video.removeEventListener('error', onError);
+          if (error) reject(error); else resolve();
+        };
+        const onSeeked = () => { if (video.readyState >= 2) finish(); };
+        const onReady = () => finish();
+        const onError = () => finish(new Error('A source frame could not be decoded during tracking.'));
+        const timer = window.setTimeout(() => finish(new Error('Timed out while seeking a source frame.')), 7000);
+        video.addEventListener('seeked', onSeeked, { once: true });
+        video.addEventListener('loadeddata', onReady, { once: true });
+        video.addEventListener('error', onError, { once: true });
+        video.pause();
+        video.currentTime = target;
+      });
+    };
+
+    const sourceTimeAt = (frameIndex: number) => {
+      const timelineLocal = Math.min(clip.duration, frameIndex / fps);
+      const elapsed = getClipSourceElapsedTime(clip, timelineLocal);
+      return clip.sourceIn + (clip.reversed ? Math.max(0, clip.duration - elapsed) : elapsed);
+    };
+    const captureFrame = async (frameIndex: number) => {
+      const timelineLocal = Math.min(clip.duration, frameIndex / fps);
+      const sourceTime = sourceTimeAt(frameIndex);
+      await seekTo(sourceTime);
+      const canvas = captureClipFrameForRotoBrush(mediaCache, clip, composition, clip.start + timelineLocal);
+      if (!canvas) throw new Error('Could not capture a decoded frame for the Roto Brush tracker.');
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('Could not read the captured source frame.');
+      const image = context.getImageData(0, 0, canvas.width, canvas.height);
+      return { sourceTime, width: canvas.width, height: canvas.height, rgba: new Uint8ClampedArray(image.data) };
+    };
+
+    const originalFrames = [...clip.rotoBrush.frames];
+    const desiredFrameIndex = Math.round(clamp(playheadRef.current - clip.start, 0, clip.duration) * fps);
+    const desiredSourceTime = sourceTimeAt(desiredFrameIndex);
+    const seedFrame = [...originalFrames].sort((a, b) =>
+      Math.abs(a.time - desiredSourceTime) - Math.abs(b.time - desiredSourceTime)
+    )[0];
+    if (!seedFrame) throw new Error('No source matte key is available to start tracking.');
+
+    const frameTimes = Array.from({ length: totalFrames }, (_, index) => sourceTimeAt(index));
+    let startIndex = 0;
+    for (let index = 1; index < frameTimes.length; index++) {
+      if (Math.abs(frameTimes[index] - seedFrame.time) < Math.abs(frameTimes[startIndex] - seedFrame.time)) startIndex = index;
+    }
+
+    const retainedManualFrames = originalFrames.filter((frame) => !frame.propagated);
+    const generatedFrames: RotoBrushFrame[] = seedFrame.propagated ? [{ ...seedFrame }] : [];
+    let processed = 0;
+    const workTotal = Math.max(1, totalFrames - 1);
+
+    try {
+      const startFrame = await captureFrame(startIndex);
+      for (const direction of [1, -1] as const) {
+        let previousPixels = startFrame.rgba;
+        let previousAlpha = decodeRotoAlpha(seedFrame.alpha);
+        let previousMaskWidth = seedFrame.width;
+        let previousMaskHeight = seedFrame.height;
+        let previousFrameIndex = startIndex;
+
+        for (let frameIndex = startIndex + direction; frameIndex >= 0 && frameIndex < totalFrames; frameIndex += direction) {
+          const current = await captureFrame(frameIndex);
+          const localSourceDelta = Math.abs(current.sourceTime - sourceTimeAt(previousFrameIndex));
+          const tolerance = Math.max(0.001, localSourceDelta * 0.58);
+          const manualAnchor = retainedManualFrames
+            .filter((frame) => Math.abs(frame.time - current.sourceTime) <= tolerance)
+            .sort((a, b) => Math.abs(a.time - current.sourceTime) - Math.abs(b.time - current.sourceTime))[0];
+
+          if (manualAnchor) {
+            previousAlpha = decodeRotoAlpha(manualAnchor.alpha);
+            previousMaskWidth = manualAnchor.width;
+            previousMaskHeight = manualAnchor.height;
+          } else {
+            const propagated = propagateRotoMatteFrame(
+              previousPixels,
+              current.rgba,
+              current.width,
+              current.height,
+              previousAlpha,
+              previousMaskWidth,
+              previousMaskHeight,
+              192
+            );
+            generatedFrames.push({
+              time: current.sourceTime,
+              width: propagated.width,
+              height: propagated.height,
+              alpha: encodeRotoAlpha(propagated.alpha),
+              foregroundSeeds: propagated.foregroundSeeds,
+              backgroundSeeds: propagated.backgroundSeeds,
+              propagated: true,
+              confidence: Number(propagated.confidence.toFixed(3)),
+            });
+            previousAlpha = propagated.alpha;
+            previousMaskWidth = propagated.width;
+            previousMaskHeight = propagated.height;
+          }
+
+          previousPixels = current.rgba;
+          previousFrameIndex = frameIndex;
+          processed++;
+          onProgress(processed / workTotal);
+        }
+      }
+    } finally {
+      await seekTo(originalTime).catch(() => undefined);
+    }
+
+    const merged = [...retainedManualFrames, ...generatedFrames]
+      .sort((a, b) => a.time - b.time)
+      .filter((frame, index, all) => index === 0 || Math.abs(frame.time - all[index - 1].time) > 0.0005);
+    const nextRotoBrush: RotoBrushData = {
+      ...clip.rotoBrush,
+      enabled: true,
+      frames: merged,
+    };
+    updateClipById(clipId, (current) => ({ ...current, rotoBrush: nextRotoBrush }), true);
+    return generatedFrames.filter((frame) => frame.propagated).length;
+  }, [clips, composition, mediaCache, updateClipById]);
+
   const handleClearRotoBrush = useCallback((clipId: string) => {
     updateClipById(clipId, (clip) => ({ ...clip, rotoBrush: undefined }), true);
   }, [updateClipById]);
