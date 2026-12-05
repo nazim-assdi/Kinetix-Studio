@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
+import { createFEMSoftBodyRig } from './femTetrahedral3d';
+import { WebGpuSPHComputeBackend, type WebGpuSPHResult } from './webgpuSphCompute';
 
-export type SceneSimulationType = 'cloth' | 'soft-body' | 'fluid' | 'hair';
+export type SceneSimulationType = 'cloth' | 'soft-body' | 'fem-soft-body' | 'fluid' | 'hair';
 export interface SimulationControls {
   gravity: number;
   wind: number;
@@ -12,6 +14,7 @@ export interface SimulationControls {
 export interface SceneSimulationRig {
   type: SceneSimulationType;
   settings: SimulationControls;
+  readonly backend?: string;
   step(deltaSeconds: number, colliders?: readonly THREE.Box3[]): void;
   dispose(): void;
 }
@@ -479,76 +482,87 @@ export class SPHFluidSimulation {
     this.foamVelocities[f + 2] = this.velocities[p + 2] * 0.32 + (this.random() - 0.5) * 1.4;
     this.foamLifetimes[slot] = 1.2 + this.random() * 1.8;
   }
-  step(deltaSeconds: number, controls: SimulationControls, colliders: readonly THREE.Box3[] = [], root?: THREE.Object3D): void {
+  step(deltaSeconds: number, controls: SimulationControls, colliders: readonly THREE.Box3[] = [], root?: THREE.Object3D, gpuForces?: WebGpuSPHResult): void {
     const dt = Math.min(1 / 60, Math.max(0, deltaSeconds));
     if (!dt) return;
-    const h = this.smoothingLength, h2 = h * h;
-    const poly6 = 315 / (64 * Math.PI * Math.pow(h, 9));
-    const spikyGrad = -45 / (Math.PI * Math.pow(h, 6));
-    const viscosityLap = 45 / (Math.PI * Math.pow(h, 6));
-    const cells = new Map<string, number[]>();
-    const cell = (v: number) => Math.floor(v / h);
-    for (let i = 0; i < this.count; i++) {
-      const p = i * 3;
-      const key = this.cellKey(cell(this.positions[p]), cell(this.positions[p + 1]), cell(this.positions[p + 2]));
-      const list = cells.get(key);
-      if (list) list.push(i); else cells.set(key, [i]);
-    }
-    const restDensity = 3.2;
-    const pressureStiffness = 14;
-    for (let i = 0; i < this.count; i++) {
-      const p = i * 3;
-      let density = this.particleMass * poly6 * Math.pow(h2 * 0.2, 3);
-      const cx = cell(this.positions[p]), cy = cell(this.positions[p + 1]), cz = cell(this.positions[p + 2]);
-      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
-        for (const j of cells.get(this.cellKey(cx + ox, cy + oy, cz + oz)) ?? []) {
-          const q = j * 3;
-          const dx = this.positions[p] - this.positions[q];
-          const dy = this.positions[p + 1] - this.positions[q + 1];
-          const dz = this.positions[p + 2] - this.positions[q + 2];
-          const r2 = dx * dx + dy * dy + dz * dz;
-          if (r2 < h2) density += this.particleMass * poly6 * Math.pow(h2 - r2, 3);
-        }
-      }
-      this.densities[i] = Math.max(restDensity * 0.2, density);
-      this.pressures[i] = pressureStiffness * Math.max(-0.15, density - restDensity);
-    }
-    const viscosity = 0.24;
-    const gravity = THREE.MathUtils.clamp(controls.gravity ?? 9.81, -30, 30);
-    const wind = THREE.MathUtils.clamp(controls.wind ?? 0, -20, 20);
     const acceleration = new Float32Array(this.count * 3);
-    for (let i = 0; i < this.count; i++) {
-      const p = i * 3;
-      let ax = wind * 0.015;
-      let ay = -gravity;
-      let az = Math.sin(i * 0.73) * wind * 0.004;
-      const cx = cell(this.positions[p]), cy = cell(this.positions[p + 1]), cz = cell(this.positions[p + 2]);
-      const rhoI = Math.max(0.01, this.densities[i]);
-      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
-        for (const j of cells.get(this.cellKey(cx + ox, cy + oy, cz + oz)) ?? []) {
-          if (j === i) continue;
-          const q = j * 3;
-          const dx = this.positions[p] - this.positions[q];
-          const dy = this.positions[p + 1] - this.positions[q + 1];
-          const dz = this.positions[p + 2] - this.positions[q + 2];
-          const r2 = dx * dx + dy * dy + dz * dz;
-          const r = Math.sqrt(r2);
-          if (r <= 1e-5 || r >= h) continue;
-          const pressure = -this.particleMass * (this.pressures[i] + this.pressures[j]) / (2 * Math.max(0.01, this.densities[j]));
-          const grad = spikyGrad * Math.pow(h - r, 2) / r;
-          ax += pressure * grad * dx / rhoI;
-          ay += pressure * grad * dy / rhoI;
-          az += pressure * grad * dz / rhoI;
-          const lap = viscosityLap * (h - r);
-          const visc = viscosity * this.particleMass * lap / Math.max(0.01, this.densities[j] * rhoI);
-          ax += visc * (this.velocities[q] - this.velocities[p]);
-          ay += visc * (this.velocities[q + 1] - this.velocities[p + 1]);
-          az += visc * (this.velocities[q + 2] - this.velocities[p + 2]);
-        }
+    if (gpuForces && gpuForces.density.length === this.count && gpuForces.acceleration.length === this.count * 4) {
+      for (let i = 0; i < this.count; i++) {
+        this.densities[i] = Math.max(0.64, gpuForces.density[i]);
+        this.pressures[i] = 14 * THREE.MathUtils.clamp(controls.stiffness ?? 0.8, 0.05, 1.5) * Math.max(-0.15, this.densities[i] - 3.2);
+        acceleration[i * 3] = gpuForces.acceleration[i * 4];
+        acceleration[i * 3 + 1] = gpuForces.acceleration[i * 4 + 1];
+        acceleration[i * 3 + 2] = gpuForces.acceleration[i * 4 + 2];
       }
-      acceleration[p] = THREE.MathUtils.clamp(ax, -80, 80);
-      acceleration[p + 1] = THREE.MathUtils.clamp(ay, -80, 80);
-      acceleration[p + 2] = THREE.MathUtils.clamp(az, -80, 80);
+    } else {
+      const h = this.smoothingLength, h2 = h * h;
+      const poly6 = 315 / (64 * Math.PI * Math.pow(h, 9));
+      const spikyGrad = -45 / (Math.PI * Math.pow(h, 6));
+      const viscosityLap = 45 / (Math.PI * Math.pow(h, 6));
+      const cells = new Map<string, number[]>();
+      const cell = (v: number) => Math.floor(v / h);
+      for (let i = 0; i < this.count; i++) {
+        const p = i * 3;
+        const key = this.cellKey(cell(this.positions[p]), cell(this.positions[p + 1]), cell(this.positions[p + 2]));
+        const list = cells.get(key);
+        if (list) list.push(i); else cells.set(key, [i]);
+      }
+      const restDensity = 3.2;
+      const pressureStiffness = 14;
+      for (let i = 0; i < this.count; i++) {
+        const p = i * 3;
+        let density = this.particleMass * poly6 * Math.pow(h2 * 0.2, 3);
+        const cx = cell(this.positions[p]), cy = cell(this.positions[p + 1]), cz = cell(this.positions[p + 2]);
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
+          for (const j of cells.get(this.cellKey(cx + ox, cy + oy, cz + oz)) ?? []) {
+            const q = j * 3;
+            const dx = this.positions[p] - this.positions[q];
+            const dy = this.positions[p + 1] - this.positions[q + 1];
+            const dz = this.positions[p + 2] - this.positions[q + 2];
+            const r2 = dx * dx + dy * dy + dz * dz;
+            if (r2 < h2) density += this.particleMass * poly6 * Math.pow(h2 - r2, 3);
+          }
+        }
+        this.densities[i] = Math.max(restDensity * 0.2, density);
+        this.pressures[i] = pressureStiffness * Math.max(-0.15, density - restDensity);
+      }
+      const viscosity = 0.24;
+      const gravity = THREE.MathUtils.clamp(controls.gravity ?? 9.81, -30, 30);
+      const wind = THREE.MathUtils.clamp(controls.wind ?? 0, -20, 20);
+      const acceleration = new Float32Array(this.count * 3);
+      for (let i = 0; i < this.count; i++) {
+        const p = i * 3;
+        let ax = wind * 0.015;
+        let ay = -gravity;
+        let az = Math.sin(i * 0.73) * wind * 0.004;
+        const cx = cell(this.positions[p]), cy = cell(this.positions[p + 1]), cz = cell(this.positions[p + 2]);
+        const rhoI = Math.max(0.01, this.densities[i]);
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
+          for (const j of cells.get(this.cellKey(cx + ox, cy + oy, cz + oz)) ?? []) {
+            if (j === i) continue;
+            const q = j * 3;
+            const dx = this.positions[p] - this.positions[q];
+            const dy = this.positions[p + 1] - this.positions[q + 1];
+            const dz = this.positions[p + 2] - this.positions[q + 2];
+            const r2 = dx * dx + dy * dy + dz * dz;
+            const r = Math.sqrt(r2);
+            if (r <= 1e-5 || r >= h) continue;
+            const pressure = -this.particleMass * (this.pressures[i] + this.pressures[j]) / (2 * Math.max(0.01, this.densities[j]));
+            const grad = spikyGrad * Math.pow(h - r, 2) / r;
+            ax += pressure * grad * dx / rhoI;
+            ay += pressure * grad * dy / rhoI;
+            az += pressure * grad * dz / rhoI;
+            const lap = viscosityLap * (h - r);
+            const visc = viscosity * this.particleMass * lap / Math.max(0.01, this.densities[j] * rhoI);
+            ax += visc * (this.velocities[q] - this.velocities[p]);
+            ay += visc * (this.velocities[q + 1] - this.velocities[p + 1]);
+            az += visc * (this.velocities[q + 2] - this.velocities[p + 2]);
+          }
+        }
+        acceleration[p] = THREE.MathUtils.clamp(ax, -80, 80);
+        acceleration[p + 1] = THREE.MathUtils.clamp(ay, -80, 80);
+        acceleration[p + 2] = THREE.MathUtils.clamp(az, -80, 80);
+      }
     }
     root?.updateWorldMatrix(true, false);
     const inverseRoot = root ? root.matrixWorld.clone().invert() : null;
@@ -641,8 +655,6 @@ export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimu
     color: '#65B6E8', roughness: 0.12, metalness: 0, clearcoat: 0.95,
     transparent: true, opacity: 0.94,
   });
-  // Marching Cubes reconstructs a continuous liquid surface from the SPH particles.
-  // Resolution 26 keeps the live CPU surface pass practical on integrated GPUs.
   const surfaceMaterial = new THREE.MeshPhysicalMaterial({
     color: '#65B6E8', roughness: 0.075, metalness: 0.0, clearcoat: 1.0,
     clearcoatRoughness: 0.035, side: THREE.DoubleSide,
@@ -653,7 +665,6 @@ export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimu
   surface.scale.set(1.65, 2.59, 1.65);
   surface.castShadow = true;
   surface.receiveShadow = true;
-
   const particles = new THREE.InstancedMesh(particleGeometry, particleMaterial, count);
   particles.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   particles.visible = false;
@@ -665,34 +676,89 @@ export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimu
   const root = new THREE.Group();
   root.add(surface, particles, foam);
   const settings: SimulationControls = { gravity: 9.81, wind: 0.5, stiffness: 0.8, damping: 0.995, foam: 0.65 };
+  let gpuBackend: WebGpuSPHComputeBackend | null = null;
+  let gpuPending = false;
+  let pendingDelta = 0;
+  let disposed = false;
+  let lastColliders: readonly THREE.Box3[] = [];
+  const updateSurface = () => {
+    surface.reset();
+    for (let i = 0; i < count; i++) {
+      const p = i * 3;
+      matrix.makeTranslation(solver.positions[p], solver.positions[p + 1], solver.positions[p + 2]);
+      particles.setMatrixAt(i, matrix);
+      const x = THREE.MathUtils.clamp((solver.positions[p] + 1.65) / 3.3, 0.005, 0.995);
+      const y = THREE.MathUtils.clamp((solver.positions[p + 1] + 0.98) / 5.18, 0.005, 0.995);
+      const z = THREE.MathUtils.clamp((solver.positions[p + 2] + 1.65) / 3.3, 0.005, 0.995);
+      surface.addBall(x, y, z, 0.19, 12);
+    }
+    surface.update();
+    particles.instanceMatrix.needsUpdate = true;
+    particles.computeBoundingSphere();
+    for (let i = 0; i < solver.foamCount; i++) {
+      const p = i * 3;
+      const life = solver.foamLifetimes[i];
+      const scale = life > 0 ? Math.max(0.01, life / 2.5) : 0;
+      matrix.makeScale(scale, scale, scale);
+      matrix.setPosition(solver.foamPositions[p], solver.foamPositions[p + 1], solver.foamPositions[p + 2]);
+      foam.setMatrixAt(i, matrix);
+    }
+    foam.instanceMatrix.needsUpdate = true;
+    foam.computeBoundingSphere();
+  };
+  const runGpu = async () => {
+    if (disposed || gpuPending || !gpuBackend?.isReady || pendingDelta <= 1e-5) return;
+    gpuPending = true;
+    const dt = Math.min(1 / 60, pendingDelta);
+    pendingDelta -= dt;
+    const snapshot = { ...settings };
+    try {
+      const result = await gpuBackend.compute(solver.positions, solver.velocities, dt, snapshot);
+      if (disposed) return;
+      if (result) solver.step(dt, snapshot, lastColliders, root, result);
+      else {
+        gpuBackend?.dispose();
+        gpuBackend = null;
+        solver.step(dt, snapshot, lastColliders, root);
+      }
+      updateSurface();
+    } catch {
+      gpuBackend?.dispose();
+      gpuBackend = null;
+      if (!disposed) {
+        solver.step(dt, snapshot, lastColliders, root);
+        updateSurface();
+      }
+    } finally {
+      gpuPending = false;
+      if (!disposed && pendingDelta > 1e-5) void runGpu();
+    }
+  };
+  void WebGpuSPHComputeBackend.create(count).then((backend) => {
+    if (disposed) backend?.dispose();
+    else gpuBackend = backend;
+  }).catch(() => { gpuBackend = null; });
+
   const rig: SceneSimulationRig = {
-    type: 'fluid', settings,
+    type: 'fluid',
+    settings,
+    get backend() { return gpuBackend?.isReady ? 'WebGPU SPH · density / pressure / viscosity' : 'CPU SPH fallback'; },
     step(dt, colliders) {
-      solver.step(dt, settings, colliders, root);
-      surface.reset();
-      for (let i = 0; i < count; i++) {
-        const p = i * 3;
-        matrix.makeTranslation(solver.positions[p], solver.positions[p + 1], solver.positions[p + 2]);
-        particles.setMatrixAt(i, matrix);
-        const x = THREE.MathUtils.clamp((solver.positions[p] + 1.65) / 3.3, 0.005, 0.995);
-        const y = THREE.MathUtils.clamp((solver.positions[p + 1] + 0.98) / 5.18, 0.005, 0.995);
-        const z = THREE.MathUtils.clamp((solver.positions[p + 2] + 1.65) / 3.3, 0.005, 0.995);
-        surface.addBall(x, y, z, 0.19, 12);
+      if (disposed) return;
+      lastColliders = colliders ?? [];
+      const delta = THREE.MathUtils.clamp(Number.isFinite(dt) ? dt : 0, 0, 0.06);
+      if (gpuBackend?.isReady) {
+        pendingDelta = Math.min(0.12, pendingDelta + delta);
+        void runGpu();
+      } else {
+        solver.step(delta, settings, lastColliders, root);
+        updateSurface();
       }
-      surface.update();
-      particles.instanceMatrix.needsUpdate = true;
-      particles.computeBoundingSphere();
-      for (let i = 0; i < solver.foamCount; i++) {
-        const p = i * 3;
-        const life = solver.foamLifetimes[i];
-        matrix.makeScale(life > 0 ? Math.max(0.01, life / 2.5) : 0, life > 0 ? Math.max(0.01, life / 2.5) : 0, life > 0 ? Math.max(0.01, life / 2.5) : 0);
-        matrix.setPosition(solver.foamPositions[p], solver.foamPositions[p + 1], solver.foamPositions[p + 2]);
-        foam.setMatrixAt(i, matrix);
-      }
-      foam.instanceMatrix.needsUpdate = true;
-      foam.computeBoundingSphere();
     },
     dispose() {
+      disposed = true;
+      gpuBackend?.dispose();
+      gpuBackend = null;
       surface.geometry.dispose();
       surfaceMaterial.dispose();
       particleGeometry.dispose();
@@ -702,6 +768,11 @@ export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimu
     },
   };
   return { root, rig, solver };
+}
+
+export function createFEMSoftBody(): { root: THREE.Group; rig: SceneSimulationRig } {
+  const created = createFEMSoftBodyRig();
+  return { root: created.root, rig: created.rig as SceneSimulationRig };
 }
 
 export function createHairRig(strandCount = 420, segments = 7): { root: THREE.Group; rig: SceneSimulationRig } {
