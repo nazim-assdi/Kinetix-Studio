@@ -22,8 +22,6 @@ const LOOK_KEYS: Array<keyof ColorWheelGrade> = [
   'vignetteAmount', 'vignetteMidpoint', 'vignetteFeather', 'vignetteRoundness',
   'curveBlacks', 'curveMidtones', 'curveWhites',
 ];
-const ALL_GRADE_KEYS = new Set<keyof ColorWheelGrade>([...PRIMARY_KEYS, ...CURVE_KEYS, ...SECONDARY_KEYS, ...LOOK_KEYS, 'enabled']);
-
 function subset(source: ColorWheelGrade | Partial<ColorWheelGrade> | undefined, keys: Array<keyof ColorWheelGrade>): Partial<ColorWheelGrade> {
   const result: Partial<ColorWheelGrade> = {};
   if (!source) return result;
@@ -111,6 +109,7 @@ function activePipelineNodeIds(graph: ColorNodeGraph): Set<string> {
 /** Evaluates the connected input-to-output colour path into the renderer's clip-grade schema. */
 export function evaluateColorNodeGraph(graph: ColorNodeGraph | undefined, fallback?: ColorWheelGrade): ColorWheelGrade | undefined {
   if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.connections)) return fallback;
+  if (fallback && fallback.enabled === false) return { ...fallback, enabled: false };
   const activeIds = activePipelineNodeIds(graph);
   const pipeline = graph.nodes.filter((node) => activeIds.has(node.id));
   if (!pipeline.some((node) => node.kind === 'output')) return fallback;
