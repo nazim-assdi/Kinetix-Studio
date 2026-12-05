@@ -453,7 +453,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           event.preventDefault();
           const transition = {
             ...transitionClipboard,
-            id: \`transition_copy_\${Date.now()}_\${Math.random().toString(36).slice(2, 7)}\`,
+            id: `transition_copy_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
             duration: Math.min(
               transitionClipboard.duration,
               3.5,
