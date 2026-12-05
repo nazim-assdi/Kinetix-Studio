@@ -2790,6 +2790,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     let baseW = width;
     let baseH = height;
+    let renderedEditableMesh3D = false;
     const chromaFx = evaluatedEffects.find((f) => f.enabled && f.type === 'chromakey');
     const localPlayT = getClipLocalTime(clip, playheadTime);
 
@@ -3593,6 +3594,35 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           renderCtx.restore();
         }
       }
+      if (clip.is3D && (tp.animator ?? 'none') === 'none') {
+        const editableText = mediaCache.text3DRenderer.renderEditableText({
+          clipId: clip.id,
+          text: tp.text,
+          fontSize: tp.fontSize,
+          lineHeight: tp.lineHeight,
+          color: tp.color,
+          sideColor: tp.extrusionColor ?? '#334155',
+          extrusionDepth: tp.extrusionDepth ?? 24,
+          bevelSize: tp.bevelSize ?? 0,
+          bevelSegments: tp.bevelSegments ?? 3,
+          width: baseW,
+          height: baseH,
+          onReady: onMediaLoaded,
+        });
+        if (editableText) {
+          renderCtx.save();
+          renderCtx.clearRect(-baseW / 2 - 24, -baseH / 2 - 24, baseW + 48, baseH + 48);
+          if (tp.backgroundEnabled !== false && tp.backgroundColor) {
+            renderCtx.fillStyle = tp.backgroundColor;
+            renderCtx.beginPath();
+            renderCtx.roundRect(-baseW / 2, -baseH / 2, baseW, baseH, Math.max(0, Math.min(200, tp.backgroundRadius ?? 6)));
+            renderCtx.fill();
+          }
+          renderCtx.drawImage(editableText, -baseW / 2, -baseH / 2, baseW, baseH);
+          renderCtx.restore();
+          renderedEditableMesh3D = true;
+        }
+      }
       renderCtx.restore();
     } else if (clip.kind === 'particles' && clip.particleProps) {
       const pp = clip.particleProps;
@@ -3812,6 +3842,32 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         renderCtx.stroke();
         renderCtx.setLineDash([]);
       }
+      if (clip.is3D && (sp.depth ?? 0) > 0.01) {
+        const editableShape = mediaCache.text3DRenderer.renderEditableShape({
+          clipId: clip.id,
+          shapeType: sp.shapeType,
+          width: shapeWidth,
+          height: shapeHeight,
+          depth: sp.depth ?? 0,
+          cornerRadius: sp.cornerRadius,
+          sides: sp.sides,
+          fillColor: sp.fillGradient ? sp.fillColor : sp.fillColor,
+          sideColor: sp.sideColor ?? '#334155',
+          bevelColor: sp.bevelColor ?? '#F8FAFC',
+          bevelSize: sp.bevelSize ?? 0,
+          bevelSegments: sp.bevelSegments ?? 3,
+          strokeColor: sp.strokeColor,
+          strokeWidth: sp.strokeWidth,
+          onReady: onMediaLoaded,
+        });
+        if (editableShape) {
+          renderCtx.save();
+          renderCtx.clearRect(-shapeWidth / 2 - 24, -shapeHeight / 2 - 24, shapeWidth + 48, shapeHeight + 48);
+          renderCtx.drawImage(editableShape, -shapeWidth / 2, -shapeHeight / 2, shapeWidth, shapeHeight);
+          renderCtx.restore();
+          renderedEditableMesh3D = true;
+        }
+      }
     } else if (clip.kind === 'path' && clip.pathProps) {
       const pp = clip.pathProps;
       baseW = 360;
@@ -3953,10 +4009,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
       // Camera sits on negative Z and looks toward +Z; negative local depth extends
       // the front surface toward the camera. Side faces use a positive depth magnitude.
-      const shapeExtrusion = clip.kind === 'shape'
+      const shapeExtrusion = clip.kind === 'shape' && !renderedEditableMesh3D
         ? Math.max(0, Math.min(2000, clip.shapeProps?.depth ?? 0))
         : 0;
-      const textExtrusion = clip.kind === 'text'
+      const textExtrusion = clip.kind === 'text' && !renderedEditableMesh3D
         ? Math.max(0, Math.min(2000, clip.textProps?.extrusionDepth ?? 0))
         : 0;
       const planeDepth = -(shapeExtrusion || textExtrusion);
