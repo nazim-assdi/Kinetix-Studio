@@ -436,11 +436,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
       )}
 
       {activeColorNode.kind === 'look' && (
-      {activeColorNode.kind === 'curves' && (
-      {activeColorNode.kind === 'primary' && (
-      {activeColorNode.kind === 'secondary' && (
-      {activeColorNode.kind === 'look' && (
-      <details className="rounded border border-[#303744] bg-[#12151A]">
+<details className="rounded border border-[#303744] bg-[#12151A]">
         <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">2 · Creative</summary>
         <div className="space-y-3 border-t border-[#272E39] p-2.5">
           <div className="space-y-2 rounded border border-[#2B303A] bg-[#0E1013] p-2">
@@ -475,12 +471,9 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
         </div>
       </details>
       )}
-      )}
-      )}
-      )}
-      )}
 
-      <details className="rounded border border-[#303744] bg-[#12151A]">
+      {activeColorNode.kind === 'curves' && (
+<details className="rounded border border-[#303744] bg-[#12151A]">
         <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">3 · Curves</summary>
         <div className="space-y-2.5 border-t border-[#272E39] p-2.5">
           <div className="text-[9px] font-semibold uppercase tracking-wider text-[#9EADC0]">RGB Curves · Master / Red / Green / Blue</div>
@@ -509,8 +502,10 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
           </div>
         </div>
       </details>
+      )}
 
-      <details className="rounded border border-[#303744] bg-[#12151A]">
+      {activeColorNode.kind === 'primary' && (
+<details className="rounded border border-[#303744] bg-[#12151A]">
         <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">4 · Color Wheels &amp; Match</summary>
         <div className="space-y-3 border-t border-[#272E39] p-2.5">
           <div className="rounded border border-[#2B303A] bg-[#0E1013] p-2">
@@ -538,8 +533,10 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
           </div>
         </div>
       </details>
+      )}
 
-      <details className="rounded border border-[#303744] bg-[#12151A]">
+      {activeColorNode.kind === 'secondary' && (
+<details className="rounded border border-[#303744] bg-[#12151A]">
         <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">5 · HSL Secondary</summary>
         <div className="space-y-3 border-t border-[#272E39] p-2.5">
           <label className="flex items-center justify-between text-[10px] text-[#D6DDE8]">
@@ -586,8 +583,10 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
           </div>
         </div>
       </details>
+      )}
 
-      <details className="rounded border border-[#303744] bg-[#12151A]">
+      {activeColorNode.kind === 'look' && (
+<details className="rounded border border-[#303744] bg-[#12151A]">
         <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">6 · Vignette</summary>
         <div className="grid grid-cols-2 gap-3 border-t border-[#272E39] p-2.5">
           <GradeSlider label="Amount" value={grade.vignetteAmount ?? 0} min={-100} max={100} onChange={(vignetteAmount) => patchGrade({ vignetteAmount })} />
@@ -596,6 +595,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
           <GradeSlider label="Feather" value={grade.vignetteFeather ?? 70} min={0} max={100} onChange={(vignetteFeather) => patchGrade({ vignetteFeather })} />
         </div>
       </details>
+      )}
 
       {status && <div role="status" className="rounded border border-[#2D3D50] bg-[#121D29] px-2.5 py-2 text-[9px] leading-4 text-[#A9BDD5]">{status}</div>}
       <div className="flex items-center gap-1 text-[9px] text-[#778496]"><SlidersHorizontal className="h-3 w-3" />Lumetri grades are clip-based and saved with the project.</div>
