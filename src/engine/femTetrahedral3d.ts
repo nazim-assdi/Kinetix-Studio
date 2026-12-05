@@ -186,7 +186,7 @@ export function createFEMSoftBodyRig(
   const geometry = new THREE.BufferGeometry();
   const surfaceView = positions.subarray(3);
   geometry.setAttribute('position', new THREE.BufferAttribute(surfaceView, 3).setUsage(THREE.DynamicDrawUsage));
-  geometry.setIndex(surfaceIndices);
+  geometry.setIndex(new THREE.BufferAttribute(surfaceIndices, 1));
   geometry.computeVertexNormals();
   const material = new THREE.MeshPhysicalMaterial({
     color: '#9A9FD1', roughness: 0.34, metalness: 0.05, clearcoat: 0.28,
