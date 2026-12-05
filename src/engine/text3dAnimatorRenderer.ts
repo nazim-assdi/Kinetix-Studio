@@ -354,6 +354,7 @@ export class Text3DAnimatorRenderer {
   private fontPromise: Promise<Font | null> | null = null;
   private renderer: THREE.WebGLRenderer | null = null;
   private readonly states = new Map<string, SceneState>();
+  private readonly editableStates = new Map<string, EditableGeometryState>();
   private useClock = 0;
   private onFontReady: (() => void) | null = null;
   private bokehComposer: EffectComposer | null = null;
@@ -576,6 +577,202 @@ export class Text3DAnimatorRenderer {
     });
   }
 
+
+  private disposeEditableState(state: EditableGeometryState): void {
+    state.scene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      mesh.geometry?.dispose?.();
+      const material = mesh.material;
+      if (Array.isArray(material)) material.forEach((item) => item.dispose());
+      else material?.dispose();
+    });
+  }
+
+  private cacheEditableState(clipId: string, signature: string, build: () => EditableGeometryState): EditableGeometryState {
+    let state = this.editableStates.get(clipId);
+    if (!state || state.signature !== signature) {
+      if (state) this.disposeEditableState(state);
+      state = build();
+      state.signature = signature;
+      this.editableStates.set(clipId, state);
+    }
+    state.lastUsed = ++this.useClock;
+    while (this.editableStates.size > 48) {
+      const oldest = [...this.editableStates.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+      if (!oldest) break;
+      this.disposeEditableState(oldest[1]);
+      this.editableStates.delete(oldest[0]);
+    }
+    return state;
+  }
+
+  private fitEditableGeometry(state: EditableGeometryState, aspect: number): void {
+    state.root.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(state.root);
+    const size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    state.root.position.sub(center);
+    const viewHeight = 2 * 8 * Math.tan(16 * Math.PI / 180);
+    const viewWidth = viewHeight * aspect;
+    const fit = Math.min(
+      viewWidth * 0.84 / Math.max(0.001, size.x),
+      viewHeight * 0.72 / Math.max(0.001, size.y),
+      1
+    );
+    state.root.scale.setScalar(fit);
+    state.camera.aspect = aspect;
+    state.camera.position.set(0, 0, 8);
+    state.camera.lookAt(0, 0, 0);
+    state.camera.updateProjectionMatrix();
+  }
+
+  renderEditableText(options: Editable3DTextOptions): HTMLCanvasElement | null {
+    this.onFontReady = options.onReady ?? this.onFontReady;
+    this.loadFont();
+    if (!this.ensureRenderer() || !this.font || !fontSupportsText(this.font, options.text)) return null;
+    this.activeAspect = Math.max(0.6, Math.min(4, options.width / Math.max(1, options.height)));
+    this.outputWidth = Math.max(480, Math.min(1280, Math.ceil(options.width)));
+    this.outputHeight = Math.max(270, Math.min(720, Math.ceil(this.outputWidth / this.activeAspect)));
+    this.renderer!.setSize(this.outputWidth, this.outputHeight, false);
+    const depth = Math.max(0.015, Math.min(2.2, options.extrusionDepth / Math.max(32, options.fontSize) * 0.72));
+    const bevelSize = Math.max(0, Math.min(0.32, options.bevelSize / Math.max(32, options.fontSize) * 0.72));
+    const signature = [
+      options.text, options.fontSize, options.lineHeight ?? 0, options.color, options.sideColor,
+      depth, bevelSize, options.bevelSegments, this.activeAspect,
+    ].join("|");
+    const state = this.cacheEditableState(options.clipId, signature, () => {
+      const built = makeEditableScene(this.activeAspect);
+      const group = new THREE.Group();
+      const lines = options.text.split(/\r?\n/);
+      const fontSize = Math.max(0.16, Math.min(7.5, options.fontSize / 64));
+      const gap = Math.max(fontSize * 0.86, (options.lineHeight ?? options.fontSize * 1.18) / 64);
+      const face = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(options.color),
+        metalness: 0.24,
+        roughness: 0.28,
+        clearcoat: 0.82,
+        clearcoatRoughness: 0.16,
+      });
+      const sides = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(options.sideColor || "#334155"),
+        metalness: 0.34,
+        roughness: 0.34,
+        clearcoat: 0.55,
+      });
+      lines.forEach((line, index) => {
+        const geometry = new TextGeometry(line || " ", {
+          font: this.font!,
+          size: fontSize,
+          depth,
+          curveSegments: 10,
+          bevelEnabled: bevelSize > 0,
+          bevelThickness: Math.min(depth * 0.38, bevelSize * 0.8),
+          bevelSize,
+          bevelSegments: Math.max(1, Math.min(8, Math.round(options.bevelSegments || 3))),
+        });
+        geometry.computeBoundingBox();
+        const box = geometry.boundingBox;
+        if (box) {
+          const centerX = (box.min.x + box.max.x) * 0.5;
+          const centerY = (box.min.y + box.max.y) * 0.5;
+          geometry.translate(-centerX, -centerY, 0);
+        }
+        const mesh = new THREE.Mesh(geometry, [face, sides]);
+        mesh.position.y = ((lines.length - 1) * 0.5 - index) * gap;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      });
+      built.root.add(group);
+      this.fitEditableGeometry(built, this.activeAspect);
+      return built;
+    });
+    state.camera.aspect = this.activeAspect;
+    state.camera.updateProjectionMatrix();
+    try {
+      this.renderer!.setClearColor(0x000000, 0);
+      this.renderer!.render(state.scene, state.camera);
+      return this.renderer!.domElement;
+    } catch {
+      return null;
+    }
+  }
+
+  renderEditableShape(options: Editable3DShapeOptions): HTMLCanvasElement | null {
+    this.onFontReady = options.onReady ?? this.onFontReady;
+    if (!this.ensureRenderer()) return null;
+    this.activeAspect = Math.max(0.6, Math.min(4, options.width / Math.max(1, options.height)));
+    this.outputWidth = Math.max(480, Math.min(1280, Math.ceil(options.width)));
+    this.outputHeight = Math.max(270, Math.min(720, Math.ceil(this.outputWidth / this.activeAspect)));
+    this.renderer!.setSize(this.outputWidth, this.outputHeight, false);
+    const depth = Math.max(0.015, Math.min(3, options.depth / 120));
+    const bevelSize = Math.max(0, Math.min(0.34, options.bevelSize / 120));
+    const signature = [
+      options.shapeType, options.width, options.height, depth, options.cornerRadius ?? 0,
+      options.sides ?? 0, options.fillColor, options.sideColor, options.bevelColor,
+      bevelSize, options.bevelSegments, options.strokeColor, options.strokeWidth, this.activeAspect,
+    ].join("|");
+    const state = this.cacheEditableState(options.clipId, signature, () => {
+      const built = makeEditableScene(this.activeAspect);
+      const shape = makeEditableShape(options);
+      const geometry = new THREE.ExtrudeGeometry(shape, {
+        depth,
+        steps: 1,
+        bevelEnabled: bevelSize > 0,
+        bevelSegments: Math.max(1, Math.min(8, Math.round(options.bevelSegments || 3))),
+        bevelThickness: Math.min(depth * 0.35, bevelSize * 0.75),
+        bevelSize,
+        curveSegments: 12,
+      });
+      geometry.computeVertexNormals();
+      geometry.computeBoundingBox();
+      const box = geometry.boundingBox;
+      if (box) geometry.translate(
+        -(box.min.x + box.max.x) * 0.5,
+        -(box.min.y + box.max.y) * 0.5,
+        -box.min.z
+      );
+      const face = new THREE.MeshPhysicalMaterial({
+        color: options.fillColor === "transparent" ? "#64748B" : options.fillColor,
+        transparent: options.fillColor === "transparent",
+        opacity: options.fillColor === "transparent" ? 0 : 1,
+        metalness: 0.18,
+        roughness: 0.31,
+        clearcoat: 0.7,
+      });
+      const side = new THREE.MeshPhysicalMaterial({
+        color: options.sideColor || options.bevelColor || "#334155",
+        metalness: 0.32,
+        roughness: 0.34,
+        clearcoat: 0.48,
+      });
+      const mesh = new THREE.Mesh(geometry, [face, side]);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      built.root.add(mesh);
+      if (options.strokeWidth > 0) {
+        const edges = new THREE.EdgesGeometry(geometry, 36);
+        const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({
+          color: options.strokeColor || "#0F172A",
+          transparent: true,
+          opacity: Math.min(1, options.strokeWidth / 3),
+        }));
+        built.root.add(line);
+      }
+      this.fitEditableGeometry(built, this.activeAspect);
+      return built;
+    });
+    state.camera.aspect = this.activeAspect;
+    state.camera.updateProjectionMatrix();
+    try {
+      this.renderer!.setClearColor(0x000000, 0);
+      this.renderer!.render(state.scene, state.camera);
+      return this.renderer!.domElement;
+    } catch {
+      return null;
+    }
+  }
+
   render(options: Text3DRenderOptions): HTMLCanvasElement | null {
     this.onFontReady = options.onReady ?? this.onFontReady;
     this.activeAspect = getText3DPreviewAspect(options.variant, options.width, options.height);
@@ -728,6 +925,8 @@ export class Text3DAnimatorRenderer {
   dispose(): void {
     for (const state of this.states.values()) this.disposeState(state);
     this.states.clear();
+    for (const state of this.editableStates.values()) this.disposeEditableState(state);
+    this.editableStates.clear();
     this.bokehComposer?.dispose();
     this.bokehComposer = null;
     this.bokehRenderPass = null;
