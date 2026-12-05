@@ -2436,6 +2436,14 @@ export default function App() {
     window.setTimeout(() => setSaveBadgeText(null), 2500);
   };
 
+  const handleCreateProjectBackup = async (): Promise<Blob> => {
+    const payload = await createPortableProjectPayload(
+      { composition, tracks, clips, assets, markers, workArea, compositionStack },
+      portableMediaCacheRef.current
+    );
+    return new Blob([JSON.stringify(payload)], { type: 'application/json' });
+  };
+
   const handleLoadProjectFile = (file: File) => {
     void file.text().then(async (raw) => {
       try {
@@ -3166,6 +3174,7 @@ export default function App() {
             <ProjectBinPanel
               key="dock-panel"
               assets={assets}
+              projectName={composition.name}
               tracks={tracks}
               allClips={clips}
               selectedClip={selectedClip}
@@ -3184,6 +3193,7 @@ export default function App() {
               onAddAssetToTimeline={(asset) => insertAssetToTimeline(asset)}
               onInsertAssetRange={(asset, sourceIn, duration) => insertAssetToTimeline(asset, undefined, playheadRef.current, sourceIn, duration)}
               onUpdateContentAwareFill={(clipId, settings: ContentAwareFillSettings) => updateClipById(clipId, (clip) => ({ ...clip, contentAwareFill: settings }), true)}
+              onCreateProjectBackup={handleCreateProjectBackup}
               onApplyEffectToSelected={(fxType) => {
                 const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
                 if (targets.length) {
