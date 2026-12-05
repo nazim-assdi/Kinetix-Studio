@@ -717,23 +717,10 @@ export class Text3DAnimatorRenderer {
     if (!hasCustomFont) this.loadFont();
     this.activeAspect = Math.max(0.6, Math.min(4, options.width / Math.max(1, options.height)));
     let customGeometry: THREE.BufferGeometry | null = null;
-    if (hasCustomFont) {
-      customGeometry = createOpenTypeTextGeometry(options.text, options.fontAssetData!, {
-        fontSize: Math.max(0.16, Math.min(7.5, options.fontSize / 64)),
-        lineHeight: Math.max(0.16, Math.min(7.5, (options.lineHeight ?? options.fontSize * 1.18) / 64)),
-        depth: Math.max(0.015, Math.min(2.2, options.extrusionDepth / Math.max(32, options.fontSize) * 0.72)),
-        bevelSize: Math.max(0, Math.min(0.32, options.bevelSize / Math.max(32, options.fontSize) * 0.72)),
-        bevelSegments: options.bevelSegments,
-        extrusionAngle: options.extrusionAngle,
-      });
-      if (!customGeometry) return createCpuExtrudedTextFallback(options);
-    } else if (!this.font || !fontSupportsText(this.font, options.text)) {
+    if (!hasCustomFont && (!this.font || !fontSupportsText(this.font, options.text))) {
       return createCpuExtrudedTextFallback(options);
     }
-    if (!this.ensureRenderer()) {
-      customGeometry?.dispose();
-      return createCpuExtrudedTextFallback(options);
-    }
+    if (!this.ensureRenderer()) return createCpuExtrudedTextFallback(options);
     this.outputWidth = Math.max(480, Math.min(1280, Math.ceil(options.width)));
     this.outputHeight = Math.max(270, Math.min(720, Math.ceil(this.outputWidth / this.activeAspect)));
     this.renderer!.setSize(this.outputWidth, this.outputHeight, false);
@@ -745,6 +732,18 @@ export class Text3DAnimatorRenderer {
       getOpenTypeFontFingerprint(options.fontAssetData), depth, options.extrusionAngle ?? 60,
       bevelSize, options.bevelSegments, this.activeAspect,
     ].join("|");
+    const cached = this.editableStates.get(options.clipId);
+    if (hasCustomFont && (!cached || cached.signature !== signature)) {
+      customGeometry = createOpenTypeTextGeometry(options.text, options.fontAssetData!, {
+        fontSize: Math.max(0.16, Math.min(7.5, options.fontSize / 64)),
+        lineHeight: Math.max(0.16, Math.min(7.5, (options.lineHeight ?? options.fontSize * 1.18) / 64)),
+        depth,
+        bevelSize,
+        bevelSegments: options.bevelSegments,
+        extrusionAngle: options.extrusionAngle,
+      });
+      if (!customGeometry) return createCpuExtrudedTextFallback(options);
+    }
     const state = this.cacheEditableState(options.clipId, signature, () => {
       const built = makeEditableScene(this.activeAspect);
       const group = new THREE.Group();
