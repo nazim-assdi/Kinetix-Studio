@@ -134,12 +134,12 @@ export function getClipSpeedAtLocalTime(clip: TimelineClip, localTime: number): 
     .map((point) => ({
       ...point,
       time: clamp(point.time, 0, clip.duration),
-      speed: clamp(point.speed, 0.1, 8),
+      speed: clamp(point.speed, 0.01, 100),
     }))
     .sort((a, b) => a.time - b.time);
-  if (points.length === 0) return clamp(clip.speed ?? 1, 0.1, 8);
+  if (points.length === 0) return clamp(clip.speed ?? 1, 0.01, 100);
 
-  const baseSpeed = clamp(clip.speed ?? 1, 0.1, 8);
+  const baseSpeed = clamp(clip.speed ?? 1, 0.01, 100);
   const byTime = new Map<number, number>([[0, baseSpeed], [clip.duration, baseSpeed]]);
   points.forEach((point) => byTime.set(point.time, point.speed));
   const anchors = [...byTime.entries()]
@@ -168,10 +168,10 @@ export function getClipSourceElapsedTime(clip: TimelineClip, timelineTime: numbe
     .map((point) => ({
       ...point,
       time: clamp(point.time, 0, clip.duration),
-      speed: clamp(point.speed, 0.1, 8),
+      speed: clamp(point.speed, 0.01, 100),
     }))
     .sort((a, b) => a.time - b.time);
-  const baseSpeed = clamp(clip.speed ?? 1, 0.1, 8);
+  const baseSpeed = clamp(clip.speed ?? 1, 0.01, 100);
   if (points.length === 0) return t * baseSpeed;
 
   const byTime = new Map<number, number>([[0, baseSpeed], [clip.duration, baseSpeed]]);
