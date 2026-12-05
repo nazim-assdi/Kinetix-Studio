@@ -3154,6 +3154,8 @@ export default function App() {
         viewLayout={viewLayout}
         onChangeViewLayout={setViewLayout}
         onOpen3DStudio={() => { setIsPlaying(false); setThreeDStudioOpen(true); }}
+        isPrecompEditing={compositionStack.length > 0}
+        onExitPrecomp={handleExitPrecomp}
         onExportProjectFile={handleExportProjectFile}
         />
 
