@@ -392,6 +392,25 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onSwapDockPanels,
 }) => {
   const [expandedAppliedEffectIds, setExpandedAppliedEffectIds] = React.useState<string[]>([]);
+  const [rotoPropagationBusy, setRotoPropagationBusy] = React.useState(false);
+  const [rotoPropagationProgress, setRotoPropagationProgress] = React.useState(0);
+  const [rotoPropagationNotice, setRotoPropagationNotice] = React.useState('');
+  const [rotoPropagationError, setRotoPropagationError] = React.useState('');
+  const runRotoPropagation = async () => {
+    if (!selectedClip || selectedClip.kind !== 'video' || !onPropagateRotoBrush || rotoPropagationBusy) return;
+    setRotoPropagationBusy(true);
+    setRotoPropagationProgress(0);
+    setRotoPropagationNotice('');
+    setRotoPropagationError('');
+    try {
+      const count = await onPropagateRotoBrush(selectedClip.id, setRotoPropagationProgress);
+      setRotoPropagationNotice('Generated ' + count + ' tracked matte frame(s) across the clip.');
+    } catch (cause) {
+      setRotoPropagationError(cause instanceof Error ? cause.message : 'Subject tracking could not complete.');
+    } finally {
+      setRotoPropagationBusy(false);
+    }
+  };
   const [keyframePaneOpen, setKeyframePaneOpen] = React.useState(false);
   const [selectedLayerKeyframeIds, setSelectedLayerKeyframeIds] = React.useState<string[]>([]);
   const [motionPathSourceId, setMotionPathSourceId] = React.useState('');
