@@ -383,6 +383,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onUpdateMask,
   onClearRotoBrush,
   onUpdateRotoBrush,
+  onPropagateRotoBrush,
   onApplyMotionPath,
   onClearMotionPath,
   onSetMotionPathAutoOrient,
