@@ -4,6 +4,7 @@ import {
   BlendMode,
   ColorWheelGrade,
   CompositionSettings,
+  CompositionStackEntry,
   EasingType,
   EffectType,
   EffectItem,
@@ -308,6 +309,7 @@ export default function App() {
   const [composition, setComposition] = useState<CompositionSettings>(
     initialSave?.composition ?? INITIAL_COMPOSITION
   );
+  const [compositionStack, setCompositionStack] = useState<CompositionStackEntry[]>(initialSave?.compositionStack ?? []);
   const [assets, setAssets] = useState<ProjectAsset[]>(initialSave?.assets ?? INITIAL_ASSETS);
   const [tracks, setTracks] = useState<TimelineTrack[]>(
     initialSave?.tracks ?? INITIAL_TRACKS
@@ -420,6 +422,7 @@ export default function App() {
         restoredExistingProject = true;
         const restored = restoreProjectMedia(stored);
         setComposition(restored.composition);
+        setCompositionStack(restored.compositionStack ?? []);
         setAssets(restored.assets ?? INITIAL_ASSETS);
         setTracks(restored.tracks);
         setClips(restored.clips);
@@ -470,7 +473,7 @@ export default function App() {
         if (revision !== autosaveRevisionRef.current) return;
         try {
           const payload = await createPortableProjectPayload({
-            composition, tracks, clips, assets, markers, workArea,
+            composition, tracks, clips, assets, markers, workArea, compositionStack,
           }, portableMediaCacheRef.current);
           if (revision !== autosaveRevisionRef.current) return;
           await saveProjectToIndexedDb(payload);
@@ -495,7 +498,7 @@ export default function App() {
     }, 1200);
     return () => window.clearTimeout(timer);
   }, [
-    projectStorageReady, autoSaveEnabled, sequenceSetupOpen, composition, tracks, clips, assets, markers, workArea,
+    projectStorageReady, autoSaveEnabled, sequenceSetupOpen, composition, tracks, clips, assets, markers, workArea, compositionStack,
     currentProjectId, currentProjectName, currentProjectFolder,
   ]);
 
@@ -2217,7 +2220,7 @@ export default function App() {
   // Project Save & Load: portable project files plus durable IndexedDB autosave.
   const handleSaveProject = async () => {
     try {
-      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea }, portableMediaCacheRef.current);
+      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current);
       const projectId = currentProjectId ?? `project_${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now().toString(36)}`;
       const projectName = currentProjectName || composition.name;
       await saveProjectToIndexedDb(payload);
@@ -2239,7 +2242,7 @@ export default function App() {
   };
 
   const handleSaveProjectAs = async (name: string, folder: string) => {
-    const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea }, portableMediaCacheRef.current);
+    const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current);
     const projectId = `project_${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now().toString(36)}`;
     await saveNamedProject(payload, { id: projectId, name, folder });
     await saveProjectToIndexedDb(payload);
@@ -2276,6 +2279,7 @@ export default function App() {
     const name = 'Untitled Project';
     setIsPlaying(false);
     setComposition({ ...INITIAL_COMPOSITION, name });
+    setCompositionStack([]);
     setAssets([]);
     setTracks(INITIAL_TRACKS);
     setClips([]);
@@ -2293,7 +2297,7 @@ export default function App() {
 
   const handleExportProjectFile = async () => {
     try {
-      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea }, portableMediaCacheRef.current);
+      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current);
       const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -2322,6 +2326,7 @@ export default function App() {
         setCurrentProjectFolder('My Projects');
         try { window.localStorage.removeItem('kinetix_current_project_id_v1'); } catch { /* optional */ }
         setComposition(restored.composition);
+        setCompositionStack(restored.compositionStack ?? []);
         setAssets(restored.assets ?? INITIAL_ASSETS);
         commitHistory(restored.tracks, restored.clips);
         if (Array.isArray(restored.markers)) setMarkers(restored.markers);
@@ -2944,6 +2949,7 @@ export default function App() {
 
   const handleCreateSequence = (settings: CompositionSettings) => {
     setComposition(settings);
+    setCompositionStack([]);
     setAssets([]);
     setTracks(INITIAL_TRACKS.map((track) => ({ ...track })));
     setClips([]);
