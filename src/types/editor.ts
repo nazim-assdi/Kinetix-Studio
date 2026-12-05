@@ -63,6 +63,8 @@ export type LeftDockTab =
   | 'audio'
   | 'fusion'
   | 'tracker'
+  | 'remove'
+  | 'backup'
   | 'captions'
   | 'ai';
 
