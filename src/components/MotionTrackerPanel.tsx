@@ -73,6 +73,18 @@ export const MotionTrackerPanel: React.FC<MotionTrackerPanelProps> = ({
     return video;
   };
 
+  const handleSelectFeature = (event: React.MouseEvent<HTMLVideoElement>) => {
+    if (!selectedClip || !event.currentTarget.videoWidth || !event.currentTarget.videoHeight) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const xRatio = clamp((event.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+    const yRatio = clamp((event.clientY - rect.top) / Math.max(1, rect.height), 0, 1);
+    const targetX = Math.round((xRatio - 0.5) * compositionWidth);
+    const targetY = Math.round((yRatio - 0.5) * compositionHeight);
+    onUpdateTrackData(selectedClip.id, { ...trackData, targetX, targetY, points: [] });
+    setAppliedMsg('Tracking feature selected · click Analyze Video Feature to follow it');
+    setError(null);
+  };
+
   const handleAnalyzePoint = async () => {
     if (!selectedClip || !canTrackVideo || busyMode) return;
     setError(null); setAppliedMsg(null); setProgress(0); setBusyMode('point');
@@ -137,7 +149,19 @@ export const MotionTrackerPanel: React.FC<MotionTrackerPanelProps> = ({
   };
 
   return <div className="space-y-3 p-1" data-testid="motion-tracker-panel">
-    {sourceUrl && selectedClip.kind === 'video' && <video ref={videoRef} src={sourceUrl} preload="metadata" muted playsInline className="hidden" />}
+    {sourceUrl && selectedClip.kind === 'video' && <div className="rounded border border-[#2B303A] bg-black p-2">
+      <div className="mb-1.5 flex items-center justify-between text-[9px] text-[#9BA1AD]"><span>Click the frame to choose a tracking feature</span><span className="font-mono text-[#7DD3C7]">{trackData.targetX}, {trackData.targetY}</span></div>
+      <div className="flex min-h-[92px] items-center justify-center">
+        <div className="relative inline-flex max-h-36 max-w-full">
+          <video ref={videoRef} src={sourceUrl} preload="metadata" muted playsInline onLoadedMetadata={(event) => {
+            const sourceTime = Math.max(0, Math.min(selectedClip.sourceIn, Math.max(0, event.currentTarget.duration - 0.001)));
+            if (sourceTime > 0) event.currentTarget.currentTime = sourceTime;
+          }} onClick={handleSelectFeature} className="block max-h-36 max-w-full w-auto h-auto cursor-crosshair object-contain" />
+          <div className="pointer-events-none absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#5EEAD4] shadow-[0_0_0_2px_rgba(0,0,0,0.55)]"
+            style={{ left: (50 + trackData.targetX / Math.max(1, compositionWidth) * 100) + '%', top: (50 + trackData.targetY / Math.max(1, compositionHeight) * 100) + '%' }} />
+        </div>
+      </div>
+    </div>}
     <div className="flex items-center gap-1.5">
       <Crosshair className="h-3.5 w-3.5 text-[#14B8A6]" />
       <span className="text-xs font-semibold text-[#E6E8EC]">Motion & Camera Tracking</span>
@@ -146,11 +170,11 @@ export const MotionTrackerPanel: React.FC<MotionTrackerPanelProps> = ({
       <div className="text-[10px] font-semibold text-[#C7D5E6]">2D Feature Track</div>
       <div>
         <div className="mb-1 flex justify-between text-[10px]"><span className="text-[#9BA1AD]">Initial Feature Offset X</span><span className="font-mono text-[#14B8A6]">{trackData.targetX}px</span></div>
-        <input type="range" aria-label="Track Target X" min={-800} max={800} value={trackData.targetX} onChange={(event) => onUpdateTrackData(selectedClip.id, { ...trackData, targetX: Number(event.target.value) })} className="w-full studio-slider" />
+        <input type="range" aria-label="Track Target X" min={-Math.round(compositionWidth / 2)} max={Math.round(compositionWidth / 2)} value={trackData.targetX} onChange={(event) => onUpdateTrackData(selectedClip.id, { ...trackData, targetX: Number(event.target.value) })} className="w-full studio-slider" />
       </div>
       <div>
         <div className="mb-1 flex justify-between text-[10px]"><span className="text-[#9BA1AD]">Initial Feature Offset Y</span><span className="font-mono text-[#14B8A6]">{trackData.targetY}px</span></div>
-        <input type="range" aria-label="Track Target Y" min={-450} max={450} value={trackData.targetY} onChange={(event) => onUpdateTrackData(selectedClip.id, { ...trackData, targetY: Number(event.target.value) })} className="w-full studio-slider" />
+        <input type="range" aria-label="Track Target Y" min={-Math.round(compositionHeight / 2)} max={Math.round(compositionHeight / 2)} value={trackData.targetY} onChange={(event) => onUpdateTrackData(selectedClip.id, { ...trackData, targetY: Number(event.target.value) })} className="w-full studio-slider" />
       </div>
       <button type="button" disabled={!canTrackVideo || Boolean(busyMode)} onClick={() => void handleAnalyzePoint()} className="flex w-full items-center justify-center gap-1.5 rounded bg-[#0F766E] py-1.5 text-xs font-semibold text-white hover:bg-[#0D9488] disabled:opacity-40">
         {busyMode === 'point' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />} Analyze Video Feature
