@@ -1751,7 +1751,9 @@ export default function App() {
 
     try {
       const image = context.getImageData(0, 0, frameCanvas.width, frameCanvas.height);
-      const sourceTime = clip.sourceIn + Math.max(0, Math.min(clip.duration, globalTime - clip.start));
+      const timelineLocal = clamp(globalTime - clip.start, 0, clip.duration);
+    const sourceElapsed = getClipSourceElapsedTime(clip, timelineLocal);
+    const sourceTime = clip.sourceIn + (clip.reversed ? Math.max(0, clip.duration - sourceElapsed) : sourceElapsed);
       const existing = clip.rotoBrush;
       const tolerance = Math.max(0.001, 0.5 / Math.max(1, composition.fps));
       const currentFrame = existing?.frames
