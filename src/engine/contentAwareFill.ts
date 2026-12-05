@@ -167,10 +167,12 @@ export function applyContentAwareFill(
   const destination = canvas.getContext('2d');
   if (!destination) return;
   destination.save();
-  if (feather > 0) {
-    destination.globalAlpha = 1;
-    destination.globalCompositeOperation = 'source-over';
-  }
+  // Preserve all source pixels outside the selected removal rectangle.
+  destination.beginPath();
+  destination.rect(centerX - regionWidth / 2, centerY - regionHeight / 2, regionWidth, regionHeight);
+  destination.clip();
+  destination.globalCompositeOperation = 'source-over';
+  destination.globalAlpha = 1;
   destination.drawImage(work, left, top, cropWidth, cropHeight);
   destination.restore();
 }
