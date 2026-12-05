@@ -533,30 +533,118 @@ function drawExtrudedShapeSides(
   const shapeHeight = Math.max(1, shapeTransform.shapeHeight ?? props.height);
   const halfW = shapeWidth / 2;
   const halfH = shapeHeight / 2;
+  const left = -halfW, right = halfW, top = -halfH, bottom = halfH;
   const outline: ScreenPoint2D[] = [];
-
-  if (props.shapeType === 'circle' || props.shapeType === 'ring') {
-    const count = 48;
-    const radiusX = halfW;
-    const radiusY = halfH;
-    for (let index = 0; index < count; index++) {
-      const angle = (index / count) * Math.PI * 2;
-      outline.push({ x: Math.cos(angle) * radiusX, y: Math.sin(angle) * radiusY });
+  const addPolygon = (points: ScreenPoint2D[]) => outline.push(...points);
+  const regularPolygon = (count: number, innerRatio = 1) => {
+    const radius = Math.min(halfW, halfH);
+    return Array.from({ length: count }, (_, index) => {
+      const angle = (index / count) * Math.PI * 2 - Math.PI / 2;
+      const radial = innerRatio === 1 || index % 2 === 0 ? 1 : innerRatio;
+      return { x: Math.cos(angle) * radius * radial, y: Math.sin(angle) * radius * radial };
+    });
+  };
+  const cubic = (p0: ScreenPoint2D, p1: ScreenPoint2D, p2: ScreenPoint2D, p3: ScreenPoint2D, samples = 10) => {
+    for (let index = 0; index <= samples; index++) {
+      const t = index / samples, u = 1 - t;
+      outline.push({
+        x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+        y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
+      });
     }
-  } else if (props.shapeType === 'polygon') {
-    const sides = Math.max(3, Math.min(32, Math.round(props.sides ?? 6)));
-    for (let index = 0; index < sides; index++) {
-      const angle = (index / sides) * Math.PI * 2 - Math.PI / 2;
-      outline.push({ x: Math.cos(angle) * halfW, y: Math.sin(angle) * halfH });
+  };
+  switch (props.shapeType) {
+    case 'circle':
+    case 'ring':
+    case 'ellipse': {
+      const rx = props.shapeType === 'ellipse' ? halfW : Math.min(halfW, halfH);
+      const ry = props.shapeType === 'ellipse' ? halfH : Math.min(halfW, halfH);
+      for (let index = 0; index < 48; index++) {
+        const angle = (index / 48) * Math.PI * 2;
+        outline.push({ x: Math.cos(angle) * rx, y: Math.sin(angle) * ry });
+      }
+      break;
     }
-  } else {
-    outline.push(
-      { x: -halfW, y: -halfH },
-      { x: halfW, y: -halfH },
-      { x: halfW, y: halfH },
-      { x: -halfW, y: halfH }
-    );
+    case 'polygon': addPolygon(regularPolygon(Math.max(3, Math.min(32, Math.round(props.sides ?? 6))))); break;
+    case 'triangle': addPolygon([{ x: 0, y: top }, { x: right, y: bottom }, { x: left, y: bottom }]); break;
+    case 'diamond': addPolygon([{ x: 0, y: top }, { x: right, y: 0 }, { x: 0, y: bottom }, { x: left, y: 0 }]); break;
+    case 'pentagon': addPolygon(regularPolygon(5)); break;
+    case 'hexagon': addPolygon(regularPolygon(6)); break;
+    case 'heptagon': addPolygon(regularPolygon(7)); break;
+    case 'octagon': addPolygon(regularPolygon(8)); break;
+    case 'star': addPolygon(regularPolygon(10, 0.43)); break;
+    case 'star-6': addPolygon(regularPolygon(12, 0.48)); break;
+    case 'burst': addPolygon(regularPolygon(24, 0.55)); break;
+    case 'arrow': addPolygon([
+      { x: left, y: -shapeHeight * 0.18 }, { x: shapeWidth * 0.08, y: -shapeHeight * 0.18 },
+      { x: shapeWidth * 0.08, y: -shapeHeight * 0.42 }, { x: right, y: 0 },
+      { x: shapeWidth * 0.08, y: shapeHeight * 0.42 }, { x: shapeWidth * 0.08, y: shapeHeight * 0.18 },
+      { x: left, y: shapeHeight * 0.18 },
+    ]); break;
+    case 'chevron': addPolygon([
+      { x: left, y: top }, { x: -shapeWidth * 0.12, y: top }, { x: right, y: 0 },
+      { x: -shapeWidth * 0.12, y: bottom }, { x: left, y: bottom }, { x: shapeWidth * 0.05, y: 0 },
+    ]); break;
+    case 'cross':
+    case 'plus': {
+      const arm = props.shapeType === 'cross' ? 0.18 : 0.16;
+      addPolygon([
+        { x: -shapeWidth * arm, y: top }, { x: shapeWidth * arm, y: top },
+        { x: shapeWidth * arm, y: -shapeHeight * arm }, { x: right, y: -shapeHeight * arm },
+        { x: right, y: shapeHeight * arm }, { x: shapeWidth * arm, y: shapeHeight * arm },
+        { x: shapeWidth * arm, y: bottom }, { x: -shapeWidth * arm, y: bottom },
+        { x: -shapeWidth * arm, y: shapeHeight * arm }, { x: left, y: shapeHeight * arm },
+        { x: left, y: -shapeHeight * arm }, { x: -shapeWidth * arm, y: -shapeHeight * arm },
+      ]); break;
+    }
+    case 'minus': addPolygon([{ x: left, y: -shapeHeight * 0.16 }, { x: right, y: -shapeHeight * 0.16 }, { x: right, y: shapeHeight * 0.16 }, { x: left, y: shapeHeight * 0.16 }]); break;
+    case 'trapezoid': addPolygon([{ x: -shapeWidth * 0.32, y: top }, { x: shapeWidth * 0.32, y: top }, { x: right, y: bottom }, { x: left, y: bottom }]); break;
+    case 'parallelogram': addPolygon([{ x: -shapeWidth * 0.28, y: top }, { x: right, y: top }, { x: shapeWidth * 0.28, y: bottom }, { x: left, y: bottom }]); break;
+    case 'speech-bubble': addPolygon([
+      { x: left, y: top }, { x: right, y: top }, { x: right, y: shapeHeight * 0.24 },
+      { x: shapeWidth * 0.12, y: shapeHeight * 0.24 }, { x: -shapeWidth * 0.04, y: bottom },
+      { x: -shapeWidth * 0.08, y: shapeHeight * 0.24 }, { x: left, y: shapeHeight * 0.24 },
+    ]); break;
+    case 'lightning': addPolygon([
+      { x: shapeWidth * 0.08, y: top }, { x: -shapeWidth * 0.28, y: shapeHeight * 0.08 },
+      { x: -shapeWidth * 0.02, y: shapeHeight * 0.08 }, { x: -shapeWidth * 0.16, y: bottom },
+      { x: shapeWidth * 0.3, y: -shapeHeight * 0.12 }, { x: shapeWidth * 0.04, y: -shapeHeight * 0.12 },
+    ]); break;
+    case 'heart':
+      cubic({ x: 0, y: shapeHeight * 0.42 }, { x: -shapeWidth * 0.12, y: shapeHeight * 0.28 }, { x: -shapeWidth * 0.5, y: -shapeHeight * 0.02 }, { x: -shapeWidth * 0.46, y: -shapeHeight * 0.24 }, 8);
+      cubic({ x: -shapeWidth * 0.46, y: -shapeHeight * 0.24 }, { x: -shapeWidth * 0.42, y: -shapeHeight * 0.54 }, { x: -shapeWidth * 0.08, y: -shapeHeight * 0.53 }, { x: 0, y: -shapeHeight * 0.28 }, 8);
+      cubic({ x: 0, y: -shapeHeight * 0.28 }, { x: shapeWidth * 0.08, y: -shapeHeight * 0.53 }, { x: shapeWidth * 0.42, y: -shapeHeight * 0.54 }, { x: shapeWidth * 0.46, y: -shapeHeight * 0.24 }, 8);
+      cubic({ x: shapeWidth * 0.46, y: -shapeHeight * 0.24 }, { x: shapeWidth * 0.5, y: -shapeHeight * 0.02 }, { x: shapeWidth * 0.12, y: shapeHeight * 0.28 }, { x: 0, y: shapeHeight * 0.42 }, 8);
+      break;
+    case 'cloud':
+      cubic({ x: -shapeWidth * 0.38, y: shapeHeight * 0.22 }, { x: -shapeWidth * 0.57, y: shapeHeight * 0.08 }, { x: -shapeWidth * 0.49, y: -shapeHeight * 0.19 }, { x: -shapeWidth * 0.25, y: -shapeHeight * 0.2 }, 8);
+      cubic({ x: -shapeWidth * 0.25, y: -shapeHeight * 0.2 }, { x: -shapeWidth * 0.18, y: -shapeHeight * 0.49 }, { x: shapeWidth * 0.2, y: -shapeHeight * 0.5 }, { x: shapeWidth * 0.28, y: -shapeHeight * 0.2 }, 8);
+      cubic({ x: shapeWidth * 0.28, y: -shapeHeight * 0.2 }, { x: shapeWidth * 0.57, y: -shapeHeight * 0.22 }, { x: shapeWidth * 0.59, y: shapeHeight * 0.16 }, { x: shapeWidth * 0.34, y: shapeHeight * 0.25 }, 8);
+      cubic({ x: shapeWidth * 0.34, y: shapeHeight * 0.25 }, { x: shapeWidth * 0.27, y: shapeHeight * 0.49 }, { x: -shapeWidth * 0.12, y: shapeHeight * 0.47 }, { x: -shapeWidth * 0.2, y: shapeHeight * 0.25 }, 8);
+      cubic({ x: -shapeWidth * 0.2, y: shapeHeight * 0.25 }, { x: -shapeWidth * 0.28, y: shapeHeight * 0.28 }, { x: -shapeWidth * 0.34, y: shapeHeight * 0.27 }, { x: -shapeWidth * 0.38, y: shapeHeight * 0.22 }, 5);
+      break;
+    case 'rounded-rect': {
+      const radius = Math.max(0, Math.min(props.cornerRadius || 28, Math.min(shapeWidth, shapeHeight) / 2));
+      const corners: Array<{ cx: number; cy: number; start: number }> = [
+        { cx: right - radius, cy: top + radius, start: -Math.PI / 2 },
+        { cx: right - radius, cy: bottom - radius, start: 0 },
+        { cx: left + radius, cy: bottom - radius, start: Math.PI / 2 },
+        { cx: left + radius, cy: top + radius, start: Math.PI },
+      ];
+      corners.forEach((corner) => {
+        for (let index = 0; index <= 6; index++) {
+          const angle = corner.start + (index / 6) * Math.PI / 2;
+          outline.push({ x: corner.cx + Math.cos(angle) * radius, y: corner.cy + Math.sin(angle) * radius });
+        }
+      });
+      break;
+    }
+    case 'line': return;
+    case 'rect':
+    case 'lower-third':
+    default: addPolygon([{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }]);
   }
+  if (outline.length < 3) return;
 
   const project = (point: ScreenPoint2D, z: number) =>
     projectLayerPointThroughCamera(
