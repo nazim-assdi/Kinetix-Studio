@@ -14,7 +14,8 @@ export const SourceMonitorPanel: React.FC<SourceMonitorPanelProps> = ({ assets, 
   const [currentTime, setCurrentTime] = useState(0);
   const [inPoint, setInPoint] = useState(0);
   const [outPoint, setOutPoint] = useState(0);
-  const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
   const selectedAsset = useMemo(() => assets.find((asset) => asset.id === assetId) ?? assets[0] ?? null, [assets, assetId]);
 
   useEffect(() => {
@@ -35,11 +36,11 @@ export const SourceMonitorPanel: React.FC<SourceMonitorPanelProps> = ({ assets, 
 
   const step = 1 / Math.max(1, fps);
   const setMarkIn = () => {
-    const time = mediaRef.current?.currentTime ?? currentTime;
+    const time = videoRef.current?.currentTime ?? audioRef.current?.currentTime ?? currentTime;
     setInPoint(Math.max(0, Math.min(time, Math.max(0, outPoint - step))));
   };
   const setMarkOut = () => {
-    const time = mediaRef.current?.currentTime ?? currentTime;
+    const time = videoRef.current?.currentTime ?? audioRef.current?.currentTime ?? currentTime;
     setOutPoint(Math.max(inPoint + step, Math.min(duration || time, time)));
   };
   const handleMetadata = (event: React.SyntheticEvent<HTMLVideoElement | HTMLAudioElement>) => {
@@ -70,11 +71,11 @@ export const SourceMonitorPanel: React.FC<SourceMonitorPanelProps> = ({ assets, 
       </div>
     </div>
     <div className="flex min-h-[110px] flex-1 items-center justify-center overflow-hidden rounded-lg border border-[#303744] bg-black">
-      {selectedAsset.kind === 'video' && selectedAsset.src ? <video key={selectedAsset.id} ref={mediaRef as React.RefObject<HTMLVideoElement>} src={selectedAsset.src} controls preload="metadata"
+      {selectedAsset.kind === 'video' && selectedAsset.src ? <video key={selectedAsset.id} ref={videoRef} src={selectedAsset.src} controls preload="metadata"
         onLoadedMetadata={handleMetadata} onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)} className="max-h-full max-w-full" /> :
        selectedAsset.kind === 'audio' && selectedAsset.src ? <div className="w-full p-4 text-center">
         <Music className="mx-auto mb-3 h-9 w-9 text-[#42C6B6]" />
-        <audio key={selectedAsset.id} ref={mediaRef as React.RefObject<HTMLAudioElement>} src={selectedAsset.src} controls preload="metadata"
+        <audio key={selectedAsset.id} ref={audioRef} src={selectedAsset.src} controls preload="metadata"
           onLoadedMetadata={handleMetadata} onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)} className="w-full" />
        </div> :
        selectedAsset.kind === 'image' && (selectedAsset.src || selectedAsset.thumbnail) ? <img src={selectedAsset.src ?? selectedAsset.thumbnail} alt={selectedAsset.name} className="max-h-full max-w-full object-contain" /> :
@@ -84,7 +85,7 @@ export const SourceMonitorPanel: React.FC<SourceMonitorPanelProps> = ({ assets, 
       <span>PLAYHEAD {currentTime.toFixed(3)}s</span><span>DURATION {duration.toFixed(3)}s</span>
     </div>
     {supportsTimecode && <input aria-label="Source playback position" type="range" min={0} max={Math.max(duration, 0.001)} step={step}
-      value={Math.min(currentTime, duration)} onChange={(event) => { const next = Number(event.target.value); setCurrentTime(next); if (mediaRef.current) mediaRef.current.currentTime = next; }}
+      value={Math.min(currentTime, duration)} onChange={(event) => { const next = Number(event.target.value); setCurrentTime(next); if (videoRef.current) videoRef.current.currentTime = next; else if (audioRef.current) audioRef.current.currentTime = next; }}
       className="w-full accent-[#60A5FA]" />}
     <div className="grid grid-cols-2 gap-2">
       <label className="rounded border border-[#2B303A] bg-[#11161E] px-2 py-1.5">
