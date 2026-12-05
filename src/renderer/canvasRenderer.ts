@@ -3456,6 +3456,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           intensity: animatorStrength,
           width: baseW,
           height: baseH,
+          outputScale: Math.max(scaleX, scaleY) * Math.max(0.5, Math.min(2, world.scale / 100)),
           fontSize: tp.fontSize,
           fontFamily: tp.fontFamily ?? 'Plus Jakarta Sans',
           color: tp.color,
