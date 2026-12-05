@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Camera, CheckCircle2, Crosshair, Link2, Loader2, Play, ScanLine } from 'lucide-react';
 import type { CameraTrackSolution, MotionTrackData, TimelineClip, ProjectAsset } from '../types/editor';
 import { trackVideoPoint, solveVideoCameraMotion } from '../engine/cameraTracking';
+import { clamp } from '../engine/timecode';
 
 interface MotionTrackerPanelProps {
   selectedClip: TimelineClip | null;
