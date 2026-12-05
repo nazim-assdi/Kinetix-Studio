@@ -1494,8 +1494,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       const existing = clip.edgeTransitionIn;
                       return (
                         <div
-                          key={\`transition-in-drop-\${clip.id}\`}
-                          data-testid={\`transition-in-drop-\${clip.id}\`}
+                          key={`transition-in-drop-${clip.id}`}
+                          data-testid={`transition-in-drop-${clip.id}`}
                           data-transition-name={existing?.name ?? ''}
                           onDragOver={(event) => {
                             if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-preset')) {
@@ -1513,10 +1513,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                               if (item.category === 'Transition' && !track.locked) onDropTransitionAtClipEdge?.(clip.id, 'in', item);
                             } catch { /* ignore invalid drag payload */ }
                           }}
-                          aria-label={existing ? \`Replace \${existing.name}\` : \`Fade \${clip.name} in from black\`}
+                          aria-label={existing ? `Replace ${existing.name}` : `Fade ${clip.name} in from black`}
                           title={existing?.name ?? 'Drop a transition here to fade in from black'}
                           style={{ left: clip.start * pxPerSecond - 15, top: baseHeight / 2, transform: 'translateY(-50%)' }}
-                          className={\`absolute z-30 w-[30px] h-7 rounded-md border shadow-lg flex items-center justify-center cursor-copy transition-colors \${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#172033]/95 border-[#60A5FA]/80 text-[#BFDBFE] hover:bg-[#1D4ED8] hover:text-white'} \${track.locked ? 'opacity-40 pointer-events-none' : ''}\`}
+                          className={`absolute z-30 w-[30px] h-7 rounded-md border shadow-lg flex items-center justify-center cursor-copy transition-colors ${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#172033]/95 border-[#60A5FA]/80 text-[#BFDBFE] hover:bg-[#1D4ED8] hover:text-white'} ${track.locked ? 'opacity-40 pointer-events-none' : ''}`}
                           role="group"
                         >
                           <span className="text-[8px] font-bold tracking-wide">{existing ? '✓ IN' : 'IN'}</span>
@@ -1527,8 +1527,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       const existing = clip.edgeTransitionOut;
                       return (
                         <div
-                          key={\`transition-out-drop-\${clip.id}\`}
-                          data-testid={\`transition-out-drop-\${clip.id}\`}
+                          key={`transition-out-drop-${clip.id}`}
+                          data-testid={`transition-out-drop-${clip.id}`}
                           data-transition-name={existing?.name ?? ''}
                           onDragOver={(event) => {
                             if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-preset')) {
@@ -1546,10 +1546,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                               if (item.category === 'Transition' && !track.locked) onDropTransitionAtClipEdge?.(clip.id, 'out', item);
                             } catch { /* ignore invalid drag payload */ }
                           }}
-                          aria-label={existing ? \`Replace \${existing.name}\` : \`Fade \${clip.name} out to black\`}
+                          aria-label={existing ? `Replace ${existing.name}` : `Fade ${clip.name} out to black`}
                           title={existing?.name ?? 'Drop a transition here to fade out to black'}
                           style={{ left: (clip.start + clip.duration) * pxPerSecond - 15, top: baseHeight / 2, transform: 'translateY(-50%)' }}
-                          className={\`absolute z-30 w-[30px] h-7 rounded-md border shadow-lg flex items-center justify-center cursor-copy transition-colors \${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#172033]/95 border-[#F59E0B]/80 text-[#FDE68A] hover:bg-[#B45309] hover:text-white'} \${track.locked ? 'opacity-40 pointer-events-none' : ''}\`}
+                          className={`absolute z-30 w-[30px] h-7 rounded-md border shadow-lg flex items-center justify-center cursor-copy transition-colors ${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#172033]/95 border-[#F59E0B]/80 text-[#FDE68A] hover:bg-[#B45309] hover:text-white'} ${track.locked ? 'opacity-40 pointer-events-none' : ''}`}
                           role="group"
                         >
                           <span className="text-[8px] font-bold tracking-wide">{existing ? '✓ OUT' : 'OUT'}</span>
