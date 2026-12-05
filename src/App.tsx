@@ -3602,6 +3602,8 @@ export default function App() {
           onSetClipSpeed={handleSetClipsSpeed}
           onAddLayer={handleQuickAddLayer}
           onNestSelection={handleNestClips}
+          onCreatePrecomp={handleCreatePrecomp}
+          onOpenPrecomp={handleOpenPrecomp}
           onTrimClip={handleTrimClip}
           onSplitClip={handleSplitClip}
           onRippleDeleteClip={handleRippleDeleteClip}
