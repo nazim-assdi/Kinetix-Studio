@@ -2,7 +2,9 @@ export type ShortcutAction =
   | 'playPause' | 'save' | 'openProject' | 'newSequence' | 'exportVideo' | 'exportProject'
   | 'selectAll' | 'selectTool' | 'razorTool' | 'penTool' | 'pinTool' | 'maskTool'
   | 'textLayer' | 'shapeLayer' | 'toggleSnapping' | 'addMarker' | 'workAreaIn' | 'workAreaOut'
-  | 'previousFrame' | 'nextFrame' | 'duplicate' | 'rippleDelete' | 'delete' | 'undo' | 'redo';
+  | 'previousFrame' | 'nextFrame' | 'duplicate' | 'rippleDelete' | 'delete' | 'undo' | 'redo'
+  | 'openGraphEditor' | 'open3DStudio' | 'openEffectsLibrary' | 'openTransitionsLibrary'
+  | 'openPresetsLibrary' | 'openSfxLibrary' | 'openColorLibrary' | 'openAudioLibrary';
 
 export type ShortcutBindings = Record<ShortcutAction, string>;
 
@@ -13,6 +15,10 @@ export const DEFAULT_SHORTCUT_BINDINGS: ShortcutBindings = {
   maskTool: 'M', textLayer: 'T', shapeLayer: 'R', toggleSnapping: 'S', addMarker: 'Alt+M',
   workAreaIn: 'I', workAreaOut: 'O', previousFrame: 'ArrowLeft', nextFrame: 'ArrowRight',
   duplicate: 'Ctrl+D', rippleDelete: 'Shift+Delete', delete: 'Delete', undo: 'Ctrl+Z', redo: 'Ctrl+Y',
+  openGraphEditor: 'Ctrl+Shift+G', open3DStudio: 'Ctrl+Shift+3',
+  openEffectsLibrary: 'Ctrl+Alt+E', openTransitionsLibrary: 'Ctrl+Alt+T',
+  openPresetsLibrary: 'Ctrl+Alt+P', openSfxLibrary: 'Ctrl+Alt+S',
+  openColorLibrary: 'Ctrl+Alt+C', openAudioLibrary: 'Ctrl+Alt+A',
 };
 
 export const SHORTCUT_DESCRIPTIONS: Record<ShortcutAction, string> = {
@@ -27,6 +33,10 @@ export const SHORTCUT_DESCRIPTIONS: Record<ShortcutAction, string> = {
   previousFrame: 'Step one frame backward', nextFrame: 'Step one frame forward',
   duplicate: 'Duplicate selected clip', rippleDelete: 'Ripple-delete selected clip',
   delete: 'Delete selected clip', undo: 'Undo last edit', redo: 'Redo last edit',
+  openGraphEditor: 'Open Graph Editor for selected layer', open3DStudio: 'Open Kinetix 3D Studio',
+  openEffectsLibrary: 'Open Effects library', openTransitionsLibrary: 'Open Transitions library',
+  openPresetsLibrary: 'Open Presets library', openSfxLibrary: 'Open SFX library',
+  openColorLibrary: 'Open Color tools', openAudioLibrary: 'Open Audio tools',
 };
 
 export const SHORTCUT_ACTIONS = Object.keys(DEFAULT_SHORTCUT_BINDINGS) as ShortcutAction[];

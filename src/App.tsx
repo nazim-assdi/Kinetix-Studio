@@ -3123,7 +3123,7 @@ export default function App() {
       } else if (matches('rippleDelete')) {
         e.preventDefault();
         if (selectedClipId) handleRippleDeleteClip(selectedClipId);
-      } else if (matches('delete') || e.key === 'Backspace') {
+      } else if (matches('delete')) {
         const selectedIds = selectedClipIds.length > 0
           ? selectedClipIds
           : selectedClipId ? [selectedClipId] : [];
@@ -3143,6 +3143,33 @@ export default function App() {
       } else if (matches('redo')) {
         e.preventDefault();
         handleRedo();
+      } else if (matches('openGraphEditor')) {
+        if (selectedClipId) {
+          e.preventDefault();
+          setGraphEditorTarget(null);
+          setGraphEditorOpen(true);
+        }
+      } else if (matches('open3DStudio')) {
+        e.preventDefault();
+        setThreeDStudioOpen(true);
+      } else if (matches('openEffectsLibrary')) {
+        e.preventDefault();
+        setLeftTab('effects');
+      } else if (matches('openTransitionsLibrary')) {
+        e.preventDefault();
+        setLeftTab('transitions');
+      } else if (matches('openPresetsLibrary')) {
+        e.preventDefault();
+        setLeftTab('packs');
+      } else if (matches('openSfxLibrary')) {
+        e.preventDefault();
+        setLeftTab('sfx');
+      } else if (matches('openColorLibrary')) {
+        e.preventDefault();
+        setLeftTab('color');
+      } else if (matches('openAudioLibrary')) {
+        e.preventDefault();
+        setLeftTab('audio');
       }
     };
 
