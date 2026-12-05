@@ -3263,7 +3263,7 @@ export default function App() {
               onUpdateSpeed={(clipId, patch) => {
                 if (patch.speed !== undefined) handleSetClipsSpeed([clipId], patch.speed);
                 if (patch.reversed !== undefined) updateClipById(clipId, (clip) => ({ ...clip, reversed: patch.reversed }), true);
-              }
+              }}
               onUpdateSpeedRamp={(clipId, points) =>
                 updateClipById(
                   clipId,
