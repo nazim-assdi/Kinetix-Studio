@@ -66,6 +66,7 @@ import { ContentAwareFillPanel } from './ContentAwareFillPanel';
 import { MediaBackupPanel } from './MediaBackupPanel';
 import type { ContentAwareFillSettings } from '../types/editor';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
+import { THREE_D_EFFECT_GROUPS } from './EffectControlsPanel';
 import { EffectTemplateShelf } from './EffectTemplateShelf';
 import { TextDesignShelf } from './TextDesignShelf';
 import { TEXT_DESIGNS } from '../data/textDesigns';
@@ -269,6 +270,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const filteredEffectPresets = SHADER_EFFECT_PRESET_ITEMS.filter((item) =>
     !q || [item.name, item.description, item.effectType ?? ''].join(' ').toLowerCase().includes(q)
   );
+  const filteredThreeDEffectGroups = THREE_D_EFFECT_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => !q || [item.name, item.detail, group.category].join(' ').toLowerCase().includes(q)),
+  })).filter((group) => group.items.length > 0);
 
   const toggleFavorite = (id: string) => {
     setFavoriteIds((previous) => {
@@ -906,6 +911,40 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 })}
               </section>
             )}
+            <section className="space-y-2 border-t border-[#2A323E] pt-3">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[#B9D4F3]">3D Scene Effects &amp; Tools</span>
+                <span className="text-[9px] text-[#8792A4]">{filteredThreeDEffectGroups.reduce((total, group) => total + group.items.length, 0)} tools</span>
+              </div>
+              <p className="px-0.5 text-[9px] leading-4 text-[#8192A9]">Available and limited 3D scene tools are opened in Kinetix 3D Studio. Support status is shown per feature.</p>
+              {filteredThreeDEffectGroups.length === 0 ? (
+                <div className="rounded border border-dashed border-[#343A46] p-3 text-center text-[10px] text-[#818B9B]">No matching 3D tools.</div>
+              ) : filteredThreeDEffectGroups.map((group) => (
+                <details key={group.category} className="group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#192231] px-2.5 py-2 text-[10px] font-semibold text-[#C7D7EA] hover:bg-[#202D3E]">
+                    <span>{group.category}<span className="ml-1.5 text-[9px] font-normal text-[#72839A]">{group.items.length}</span></span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FA7C5] transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="divide-y divide-[#252B35]">
+                    {group.items.map((item) => (
+                      <details key={item.name} className="px-2.5 py-2">
+                        <summary className="flex cursor-pointer list-none items-center gap-2">
+                          <span className={item.status === 'Available' ? 'shrink-0 rounded bg-[#15372B] px-1.5 py-0.5 text-[8px] font-semibold uppercase text-[#9AE6C1]' : item.status === 'Limited' ? 'shrink-0 rounded bg-[#3A3020] px-1.5 py-0.5 text-[8px] font-semibold uppercase text-[#F0D19A]' : 'shrink-0 rounded bg-[#252A33] px-1.5 py-0.5 text-[8px] font-semibold uppercase text-[#9AA4B2]'}>
+                            {item.status}
+                          </span>
+                          <span className="min-w-0 flex-1 text-[10px] font-medium text-[#E0E6EF]">{item.name}</span>
+                          <ChevronDown className="h-3 w-3 shrink-0 text-[#718096]" />
+                        </summary>
+                        <p className="mt-2 pl-1 text-[9px] leading-4 text-[#8491A3]">{item.detail}</p>
+                        {item.status !== 'Not available' && (
+                          <p className="mt-1 pl-1 text-[9px] font-medium text-[#A9C5E7]">Open View → Kinetix 3D Studio to use this scene tool.</p>
+                        )}
+                      </details>
+                    ))}
+                  </div>
+                </details>
+              ))}
+            </section>
           </div>
         )}
 

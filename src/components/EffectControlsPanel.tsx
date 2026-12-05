@@ -284,7 +284,7 @@ const BASE_ROWS: {
 ];
 
 
-const THREE_D_EFFECT_GROUPS: {
+export const THREE_D_EFFECT_GROUPS: {
   category: string;
   items: { name: string; status: 'Available' | 'Limited' | 'Not available'; detail: string }[];
 }[] = [
@@ -379,8 +379,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   panelWidth = 320,
   onSwapDockPanels,
 }) => {
-  const [effectSearch, setEffectSearch] = React.useState('');
-  const [effectMode, setEffectMode] = React.useState<'2D' | '3D'>('2D');
   const [expandedAppliedEffectIds, setExpandedAppliedEffectIds] = React.useState<string[]>([]);
   const [keyframePaneOpen, setKeyframePaneOpen] = React.useState(false);
   const [selectedLayerKeyframeIds, setSelectedLayerKeyframeIds] = React.useState<string[]>([]);
@@ -497,16 +495,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     ? motionPathSourceId
     : motionPathSources[0]?.id ?? '';
   const speedRampPoints = selectedClip.speedRamp ?? [];
-  const effectSearchText = effectSearch.trim().toLowerCase();
-  const visibleThreeDEffectGroups = THREE_D_EFFECT_GROUPS
-    .map((group) => ({
-      ...group,
-      items: group.items.filter((item) =>
-        !effectSearchText ||
-        [item.name, item.detail, group.category].join(' ').toLowerCase().includes(effectSearchText)
-      ),
-    }))
-    .filter((group) => group.items.length > 0);
   const updateSpeedRampPoint = (pointId: string, patch: Partial<SpeedRampPoint>) => {
     onUpdateSpeedRamp(
       selectedClip.id,
@@ -2186,81 +2174,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </span>
               <span className="text-[10px] text-[#8D97A8]">{EFFECT_LIBRARY.length} 2D effects · {new Set(EFFECT_LIBRARY.map((effect) => effect.pluginId).filter(Boolean)).size} plug-in suites</span>
             </div>
-            <div className="grid grid-cols-2 gap-1 rounded-md border border-[#2B303A] bg-[#11151B] p-1">
-              <button
-                type="button"
-                onClick={() => { setEffectMode('2D'); setEffectSearch(''); }}
-                aria-pressed={effectMode === '2D'}
-                className={`rounded px-2.5 py-2 text-[11px] font-semibold transition-colors ${effectMode === '2D' ? 'bg-[#24456A] text-white shadow-sm' : 'text-[#9BA6B6] hover:bg-[#202833] hover:text-white'}`}
-              >
-                2D Effects
-              </button>
-              <button
-                type="button"
-                onClick={() => { setEffectMode('3D'); setEffectSearch(''); }}
-                aria-pressed={effectMode === '3D'}
-                className={`rounded px-2.5 py-2 text-[11px] font-semibold transition-colors ${effectMode === '3D' ? 'bg-[#24456A] text-white shadow-sm' : 'text-[#9BA6B6] hover:bg-[#202833] hover:text-white'}`}
-              >
-                3D Effects & Tools
-              </button>
+            <div className="rounded border border-[#34445A] bg-[#131D29] p-3">
+              <div className="flex items-center gap-2 text-[11px] font-semibold text-[#E4EDF8]">
+                <Sliders className="h-3.5 w-3.5 text-[#A78BFA]" />
+                Effect libraries are separate
+              </div>
+              <p className="mt-1.5 text-[10px] leading-4 text-[#94A6BC]">Browse native 2D effects, 3D scene tools and shader looks in the Project dock's Effects tab. This inspector only edits effects already applied to the selected layer.</p>
             </div>
-            {effectMode === '3D' && (
-              <input
-                type="search"
-                aria-label="Search 3D effects and tools"
-                placeholder="Search 3D tools and features…"
-                value={effectSearch}
-                onChange={(event) => setEffectSearch(event.target.value)}
-                className="w-full bg-[#11151B] border border-[#303744] rounded px-2.5 py-2 text-[11px] text-[#E6E8EC] placeholder:text-[#687181] focus:border-[#4B75B5] focus:outline-none"
-              />
-            )}
-            {effectMode === '2D' ? (
-              <div className="rounded border border-[#34445A] bg-[#131D29] p-3">
-                <div className="text-[11px] font-semibold text-[#E4EDF8]">Browse the separate Effects Library</div>
-                <p className="mt-1.5 text-[10px] leading-4 text-[#94A6BC]">Native 2D effects and shader looks are grouped in the Effects tab of the Project dock. Reusable effect stacks and text, carousel or message designs are in the Presets tab.</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="rounded border border-[#34445A] bg-[#131D29] p-3">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-[#E4EDF8]">3D Scene Effects & Tools</span>
-                    <span className="rounded bg-[#26384C] px-1.5 py-0.5 text-[9px] font-semibold text-[#BFD7F4]">3D STUDIO</span>
-                  </div>
-                  <p className="text-[10px] leading-4 text-[#94A6BC]">Expand each group and feature to inspect its support. Available and limited scene tools open in Kinetix 3D Studio.</p>
-                  <p className="mt-1.5 border-t border-[#2D4054] pt-1.5 text-[9px] leading-4 text-[#9DB4D0]">Time-based (“4D-style”) effects and 360° tools are live timeline effects. Search <span className="font-semibold text-[#D8E8FA]">Time</span>, <span className="font-semibold text-[#D8E8FA]">Depth</span> or <span className="font-semibold text-[#D8E8FA]">360</span> in the 2D Effects catalog to preview them on footage.</p>
-                </div>
-                {visibleThreeDEffectGroups.length === 0 ? (
-                  <div className="rounded border border-[#2B303A] bg-[#14161A] p-3 text-[10px] text-[#8993A3]">No matching 3D tools.</div>
-                ) : visibleThreeDEffectGroups.map((group) => (
-                  <details key={group.category} className="group overflow-hidden rounded border border-[#2B303A] bg-[#14161A]">
-                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#171C24] px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wide text-[#AEBBCB] hover:bg-[#202936]">
-                      <span>{group.category} <span className="ml-1 text-[9px] font-normal normal-case text-[#718096]">{group.items.length} tools</span></span>
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-180" />
-                    </summary>
-                    <div className="divide-y divide-[#242831]">
-                      {group.items.map((item) => (
-                        <details key={item.name} className="group px-2.5 py-2">
-                          <summary className="flex cursor-pointer list-none items-center gap-2">
-                            <span className={item.status === 'Available' ? 'shrink-0 rounded bg-[#15372B] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AE6C1]' : item.status === 'Limited' ? 'shrink-0 rounded bg-[#3A3020] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#F0D19A]' : 'shrink-0 rounded bg-[#252A33] px-1.5 py-0.5 text-[8px] font-semibold uppercase tracking-wide text-[#9AA4B2]'}>
-                              {item.status}
-                            </span>
-                            <span className="min-w-0 flex-1 text-[10px] font-medium text-[#E0E6EF]">{item.name}</span>
-                            <ChevronDown className="h-3 w-3 shrink-0 text-[#718096] transition-transform group-open:rotate-180" />
-                          </summary>
-                          <p className="mt-2 pl-1 text-[9px] leading-4 text-[#8491A3]">{item.detail}</p>
-                          {item.status !== 'Not available' && (
-                            <p className="mt-1 pl-1 text-[9px] font-medium text-[#A9C5E7]">Open Kinetix 3D Studio to use this scene tool.</p>
-                          )}
-                        </details>
-                      ))}
-                    </div>
-                  </details>
-                ))}
-                <div className="rounded border border-[#2B303A] bg-[#11151B] p-2.5 text-[9px] leading-4 text-[#7F8B9C]">
-                  Open the 3D workspace from <span className="font-semibold text-[#B8C9DE]">View → Open Kinetix 3D Studio</span> to use the tools marked Available or Limited. Items marked Not available are not yet implemented.
-                </div>
-              </div>
-            )}
 
             {selectedClip.effects.length === 0 ? (
               <div className="p-2.5 rounded bg-[#14161A] border border-[#242831] text-[11px] text-[#7E8594] flex items-center gap-2">
