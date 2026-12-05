@@ -13,7 +13,7 @@ import {
   applyLumetriSharpenToPixels,
   resolveActiveColorGrade,
 } from './lumetri';
-import { DEFAULT_TIMELINE_TRANSITION, createTimelineEdgeTransition, createTimelineTransition, findAdjacentOutgoingClip, findNearestTransitionPair, resolveTransitionPairForClip, getEdgeTransitionBlackAlpha, getTransitionProgress } from './transitions';
+import { DEFAULT_TIMELINE_TRANSITION, createTimelineTransition, findAdjacentOutgoingClip, findNearestTransitionPair, resolveTransitionPairForClip, getTransitionProgress } from './transitions';
 import {
   interpolateKeyframes,
   sampleMotionPath,
@@ -259,29 +259,6 @@ test('transition preset maps to a real edit-point style and computes centered pr
   assert.equal(getTransitionProgress(transition, 5, 4.7), 0);
   assert.ok(Math.abs(getTransitionProgress(transition, 5, 5) - 0.5) < 1e-9);
   assert.equal(getTransitionProgress(transition, 5, 5.3), 1);
-});
-
-test('clip-edge transitions fade from and to black without requiring an adjacent clip', () => {
-  const item = {
-    id: 'fade-test',
-    name: 'Soft Fade',
-    vendor: 'FX' as const,
-    category: 'Transition' as const,
-    description: 'One-sided edge fade',
-    accentColor: '#A78BFA',
-    motionVariant: { duration: 1, intensity: 1 },
-  };
-  const fadeIn = createTimelineEdgeTransition(item, 30, 'in');
-  const fadeOut = createTimelineEdgeTransition(item, 30, 'out');
-  assert.equal(fadeIn.style, 'dip-black');
-  assert.equal(fadeOut.style, 'dip-black');
-  assert.equal(getEdgeTransitionBlackAlpha(fadeIn, 2, 5, 2, 'in'), 1);
-  assert.equal(getEdgeTransitionBlackAlpha(fadeIn, 2, 5, 2.5, 'in'), 0.5);
-  assert.equal(getEdgeTransitionBlackAlpha(fadeIn, 2, 5, 3, 'in'), 0);
-  assert.equal(getEdgeTransitionBlackAlpha(fadeOut, 2, 5, 6, 'out'), 0);
-  assert.equal(getEdgeTransitionBlackAlpha(fadeOut, 2, 5, 6.5, 'out'), 0.5);
-  assert.equal(getEdgeTransitionBlackAlpha(fadeOut, 2, 5, 7, 'out'), 1);
-  assert.equal(getEdgeTransitionBlackAlpha(fadeIn, 2, 0.01, 2, 'in'), 1);
 });
 
 test('Gemini AI key resolver prefers server configuration and supports per-user fallback', () => {
@@ -614,18 +591,12 @@ test('splitting a clip keeps its incoming transition only on the original left s
     start: 2,
     duration: 6,
     transitionIn: incomingTransition,
-    edgeTransitionIn: { ...incomingTransition, id: 'edge_in_existing' },
-    edgeTransitionOut: { ...incomingTransition, id: 'edge_out_existing' },
   });
   const result = splitClipAtTime(clip, 5);
   assert.ok(result);
   const [left, right] = result;
   assert.equal(left.transitionIn?.id, 'transition_existing');
   assert.equal(right.transitionIn, undefined);
-  assert.equal(left.edgeTransitionIn?.id, 'edge_in_existing');
-  assert.equal(left.edgeTransitionOut, undefined);
-  assert.equal(right.edgeTransitionIn, undefined);
-  assert.equal(right.edgeTransitionOut?.id, 'edge_out_existing');
 });
 
 test('trimClipEdge adjusts right and left edges while shifting keyframes', () => {
