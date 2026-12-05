@@ -2241,7 +2241,7 @@ test('Keylight spill balance scales decontamination without changing matte alpha
   applyKeyingToPixels(fullSpill, 1, 1, { ...params, spillBalance: 100 }, 'chroma');
   assert.equal(noSpill[1], source[1], 'zero spill balance should leave green unchanged');
   assert.ok(fullSpill[1] < source[1], 'full spill balance should decontaminate green');
-  assert.equal(fullSpill[3], source[3], 'spill balance should not alter the alpha channel');
+  assert.equal(fullSpill[3], noSpill[3], 'spill balance must not change the alpha result of the keyer');
 });
 
 

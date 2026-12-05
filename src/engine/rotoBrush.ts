@@ -225,6 +225,9 @@ export function segmentRotoSubject(
   }
 
   const foregroundSeeds = sampleSeedMask(options.foregroundSeeds, sw, sh, 4);
+  // A wider colour-only sample captures nearby hair/skin/clothing tones without
+  // forcing that entire patch to foreground in the graph-cut constraints.
+  const foregroundModelSeeds = sampleSeedMask(options.foregroundSeeds, sw, sh, 12);
   const backgroundSeeds = sampleSeedMask(options.backgroundSeeds ?? [], sw, sh, 4);
   const borderSeeds = new Uint8Array(count);
   const borderWidth = Math.max(2, Math.round(Math.min(sw, sh) * 0.018));
@@ -254,7 +257,7 @@ export function segmentRotoSubject(
   const fgSamples: number[][] = [];
   const bgSamples: number[][] = [];
   for (let i = 0; i < count; i++) {
-    if (foregroundSeeds[i] && valid[i]) fgSamples.push(labs[i]);
+    if (foregroundModelSeeds[i] && valid[i]) fgSamples.push(labs[i]);
     if (bgLabels[i] && valid[i]) bgSamples.push(labs[i]);
   }
   if (fgSamples.length === 0) throw new Error('The clicked point is outside the visible foreground layer.');
@@ -285,8 +288,8 @@ export function segmentRotoSubject(
       const df = minimumModelDistance(point, fgModels);
       const db = minimumModelDistance(point, bgModels);
       fgDistance[i] = df; bgDistance[i] = db;
-      const fgCost = !valid[i] ? hard : Math.min(90, df / 34);
-      const bgCost = !valid[i] ? 0 : Math.min(90, db / 34);
+      const fgCost = !valid[i] ? hard : Math.min(500, df / 110);
+      const bgCost = !valid[i] ? 0 : Math.min(500, db / 110);
       const fgHard = foregroundSeeds[i] ? 0 : Math.round(fgCost * 10);
       const bgHard = (borderSeeds[i] || backgroundSeeds[i]) ? 0 : Math.round(bgCost * 10);
       graph.addDirected(source, i, foregroundSeeds[i] ? hard : bgHard);
