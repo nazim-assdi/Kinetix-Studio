@@ -1783,11 +1783,13 @@ export default function App() {
         alpha: encodeRotoAlpha(alpha),
         foregroundSeeds,
         backgroundSeeds,
+        propagated: false,
+        confidence: 1,
       };
       const frames = (existing?.frames ?? []).filter((frame) => Math.abs(frame.time - sourceTime) > tolerance);
       frames.push(nextFrame);
       frames.sort((a, b) => a.time - b.time);
-      if (frames.length > 120) frames.splice(0, frames.length - 120);
+      if (frames.length > 2400) frames.splice(0, frames.length - 2400);
       const nextRotoBrush: RotoBrushData = {
         enabled: true,
         frames,
