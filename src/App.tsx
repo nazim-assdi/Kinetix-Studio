@@ -2931,6 +2931,15 @@ export default function App() {
     [updateClipById]
   );
 
+  const handleUpdateSequenceSettings = (settings: CompositionSettings) => {
+    setComposition(settings);
+    setWorkArea((previous) => ({ ...previous, outTime: settings.duration, inTime: Math.min(previous.inTime, settings.duration) }));
+    setPlayheadTime((previous) => Math.min(previous, settings.duration));
+    setSequenceSetupOpen(false);
+    setSaveBadgeText('Sequence Settings Updated');
+    window.setTimeout(() => setSaveBadgeText(null), 1800);
+  };
+
   const handleCreateSequence = (settings: CompositionSettings) => {
     setComposition(settings);
     setAssets([]);
@@ -2998,7 +3007,8 @@ export default function App() {
         onQuickAddLayer={handleQuickAddLayer}
         onSaveProject={handleSaveProject}
         onOpenProjectManager={() => setProjectManagerOpen(true)}
-        onNewSequence={() => setSequenceSetupOpen(true)}
+        onNewSequence={() => { setSequenceSetupMode('create'); setSequenceSetupOpen(true); }}
+        onEditSequence={() => { setSequenceSetupMode('edit'); setSequenceSetupOpen(true); }}
         onLoadProjectFile={handleLoadProjectFile}
         saveBadgeText={saveBadgeText}
         onOpenExport={() => {
@@ -3039,6 +3049,7 @@ export default function App() {
                   : clip, true);
               }}
               onAddAssetToTimeline={(asset) => insertAssetToTimeline(asset)}
+              onInsertAssetRange={(asset, sourceIn, duration) => insertAssetToTimeline(asset, undefined, playheadRef.current, sourceIn, duration)}
               onApplyEffectToSelected={(fxType) => {
                 const targets = selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : [];
                 if (targets.length) {
@@ -3453,6 +3464,8 @@ export default function App() {
           onMoveClips={handleMoveClips}
           onDeleteClips={handleDeleteClips}
           onSetClipSpeed={handleSetClipsSpeed}
+          onAddLayer={handleQuickAddLayer}
+          onNestSelection={handleNestClips}
           onTrimClip={handleTrimClip}
           onSplitClip={handleSplitClip}
           onRippleDeleteClip={handleRippleDeleteClip}
@@ -3505,7 +3518,8 @@ export default function App() {
       <SequenceSetupModal
         isOpen={sequenceSetupOpen}
         initialValue={composition}
-        onCreate={handleCreateSequence}
+        mode={sequenceSetupMode}
+        onCreate={sequenceSetupMode === 'edit' ? handleUpdateSequenceSettings : handleCreateSequence}
       />
 
       <BezierGraphEditorModal
