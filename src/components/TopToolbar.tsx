@@ -62,6 +62,8 @@ interface TopToolbarProps {
   viewLayout: ViewLayoutMode;
   onChangeViewLayout: (layout: ViewLayoutMode) => void;
   onOpen3DStudio: () => void;
+  isPrecompEditing?: boolean;
+  onExitPrecomp?: () => void;
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
@@ -93,6 +95,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   viewLayout,
   onChangeViewLayout,
   onOpen3DStudio,
+  isPrecompEditing = false,
+  onExitPrecomp,
 }) => {
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [selectedShapeType, setSelectedShapeType] = useState<ShapeLayerProps['shapeType']>('rect');
@@ -278,6 +282,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             </button>
           ))}
         </nav>
+        {isPrecompEditing && <button type="button" onClick={onExitPrecomp} title="Save nested composition changes and return to the parent sequence" className="shrink-0 rounded border border-[#3B82F6]/50 bg-[#172A42] px-2 py-1 text-[10px] font-semibold text-[#C4DEFF] hover:bg-[#203B5E]">← Parent Sequence</button>}
       </div>
 
       {/* Center: Primary Tools + New AE Layer Menu */}
