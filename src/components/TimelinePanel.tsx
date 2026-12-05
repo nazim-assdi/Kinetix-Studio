@@ -1353,8 +1353,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     style={{ height: expandedHeight }}
                     onDragOver={(e) => {
                       e.preventDefault();
-                      const hasPreset = Array.from(e.dataTransfer.types).includes('application/x-kinetix-preset');
-                      if (!hasPreset || track.locked) {
+                      const hasTransitionPreset = Array.from(e.dataTransfer.types).includes('application/x-kinetix-transition');
+                      if (!hasTransitionPreset || track.locked) {
                         setTransitionDropPreview(null);
                         return;
                       }
@@ -1664,7 +1664,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       const blockLeft = incoming.start * pxPerSecond - blockWidth / 2;
                       const transitionDropEvents = {
                         onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
-                          if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-preset')) {
+                          if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-transition')) {
                             event.preventDefault();
                             event.dataTransfer.dropEffect = 'copy';
                             setTransitionDropPreview({ trackId: track.id, incomingClipId: incoming.id });
