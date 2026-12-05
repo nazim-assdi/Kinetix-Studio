@@ -20,6 +20,7 @@ import {
   ProjectAsset,
   SavedProjectPayload,
   TimelineClip,
+  TimelineTransition,
   TimelineMarker,
   TimelineTrack,
   SpeedRampPoint,
@@ -77,7 +78,7 @@ import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectPar
 import { createMediaCache } from './renderer/canvasRenderer';
 import { loadNamedProject, loadProjectFromIndexedDb, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
 import { orderFusionEffectIds } from './engine/fusionGraph';
-import { createTimelineEdgeTransition, createTimelineTransition, isTransitionableClip, resolveTransitionPairForClip, type TimelineClipEdge } from './engine/transitions';
+import { createTimelineTransition, findAdjacentOutgoingClip, resolveTransitionPairForClip } from './engine/transitions';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { audioEngine } from './audio/audioEngine';
 import { TopToolbar } from './components/TopToolbar';
@@ -2150,33 +2151,6 @@ export default function App() {
   };
 
 
-  const handleAttachTransitionAtClipEdge = (clipId: string, edge: TimelineClipEdge, item: MotionPresetItem) => {
-    if (item.category !== 'Transition') return;
-    const clip = clips.find((candidate) => candidate.id === clipId);
-    const track = clip ? tracks.find((candidate) => candidate.id === clip.trackId) : null;
-    if (!clip || !track || track.kind !== 'video' || track.locked || !isTransitionableClip(clip)) return;
-
-    const baseTransition = createTimelineEdgeTransition(item, composition.fps, edge);
-    const duration = Math.min(baseTransition.duration, clip.duration);
-    if (duration < 2 / Math.max(1, composition.fps) - 0.0001) {
-      setSaveBadgeText('Clip is too short for a transition');
-      window.setTimeout(() => setSaveBadgeText(null), 2000);
-      return;
-    }
-
-    const transition = { ...baseTransition, duration };
-    const nextClips = clips.map((candidate) => {
-      if (candidate.id !== clipId) return candidate;
-      return edge === 'in'
-        ? { ...candidate, edgeTransitionIn: transition }
-        : { ...candidate, edgeTransitionOut: transition };
-    });
-    commitHistory(tracks, nextClips);
-    setSelectedClipId(clipId);
-    setSaveBadgeText(edge === 'in' ? 'Fade from black added' : 'Fade to black added');
-    window.setTimeout(() => setSaveBadgeText(null), 1800);
-  };
-
   const handleAttachTransitionsAtEditPoint = (anchorClipIds: string[], item: MotionPresetItem) => {
     if (item.category !== 'Transition') return;
     let nextClips = [...clips];
@@ -2197,7 +2171,8 @@ export default function App() {
       if (tracks.find((candidate) => candidate.id === pair.incoming.trackId)?.locked) continue;
 
       const baseTransition = createTimelineTransition(item, composition.fps);
-      const duration = Math.min(baseTransition.duration, pair.outgoing.duration, pair.incoming.duration);
+      const maxDuration = Math.min(3.5, pair.outgoing.duration * 2, pair.incoming.duration * 2);
+      const duration = Math.min(baseTransition.duration, maxDuration);
       if (duration < 2 / Math.max(1, composition.fps) - 0.0001) continue;
 
       const transition = { ...baseTransition, duration };
@@ -2245,6 +2220,32 @@ export default function App() {
     setSelectedClipId(firstIncomingId);
     setSaveBadgeText(appliedCount === 1 ? 'Transition added at edit point' : `${appliedCount} edit-point transitions added`);
     window.setTimeout(() => setSaveBadgeText(null), 1800);
+  };
+
+  const handleSetTransitionAtEditPoint = (
+    incomingClipId: string,
+    transition: TimelineTransition | null
+  ) => {
+    const incoming = clips.find((clip) => clip.id === incomingClipId);
+    if (!incoming) return;
+    const track = tracks.find((candidate) => candidate.id === incoming.trackId);
+    if (!track || track.kind !== 'video' || track.locked) return;
+    if (transition) {
+      const outgoing = findAdjacentOutgoingClip(clips, incoming, composition.fps);
+      if (!outgoing) return;
+      const minimum = 2 / Math.max(1, composition.fps);
+      const maximum = Math.max(minimum, Math.min(3.5, outgoing.duration * 2, incoming.duration * 2));
+      const duration = Math.max(minimum, Math.min(maximum, transition.duration));
+      const nextTransition = { ...transition, duration };
+      commitHistory(tracks, clips.map((clip) =>
+        clip.id === incomingClipId ? { ...clip, transitionIn: nextTransition } : clip
+      ));
+    } else {
+      commitHistory(tracks, clips.map((clip) =>
+        clip.id === incomingClipId ? { ...clip, transitionIn: undefined } : clip
+      ));
+    }
+    setSelectedClipId(incomingClipId);
   };
 
   // Apply any item from 1000+ Mega Catalog (Presets, Transitions w/ SFX, Live Shaders, DaVinci LUTs)
@@ -3795,7 +3796,7 @@ export default function App() {
           onDropPreset={(clipId, item) => handleApplyCatalogPreset(item, clipId)}
           onDropPresetToSelection={handleApplyCatalogPresetToClips}
           onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
-          onDropTransitionAtClipEdge={handleAttachTransitionAtClipEdge}
+          onSetTransitionAtEditPoint={handleSetTransitionAtEditPoint}
           onMoveKeyframe={handleMoveKeyframe}
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}
