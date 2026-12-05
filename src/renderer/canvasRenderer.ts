@@ -4,6 +4,7 @@ import {
   CompositionSettings,
   EffectItem,
   LayerMask,
+  RotoBrushFrame,
   PathPoint,
   TimelineClip,
   TimelineTrack,
@@ -42,6 +43,7 @@ import {
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 import { applyKeyingToPixels, applySpillSuppressToPixels } from '../engine/keying';
+import { decodeRotoAlpha, processRotoAlpha } from '../engine/rotoBrush';
 import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engine/volumetricFluid3d';
 import { getText3DPreviewAspect, Text3DAnimatorRenderer } from '../engine/text3dAnimatorRenderer';
 import { applyContentAwareFill } from '../engine/contentAwareFill';
@@ -65,6 +67,7 @@ export interface MediaCache {
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
   textFluidPreviews: Map<string, TextFluidPreviewCache>;
+  rotoBrushMasks: Map<string, { signature: string; canvas: HTMLCanvasElement }>;
   text3DRenderer: Text3DAnimatorRenderer;
 }
 
@@ -74,6 +77,7 @@ export function createMediaCache(): MediaCache {
     videos: new Map(),
     scratch: new Map(),
     textFluidPreviews: new Map(),
+    rotoBrushMasks: new Map(),
     text3DRenderer: new Text3DAnimatorRenderer(),
   };
 }
@@ -828,6 +832,129 @@ function getOrLoadVideo(
     return video;
   }
   return null;
+}
+
+/**
+ * Captures the selected image/video as it appears inside its local composition frame.
+ * The bounded 512px analysis surface keeps interactive Roto Brush selection practical.
+ */
+export function captureClipFrameForRotoBrush(
+  cache: MediaCache,
+  clip: TimelineClip,
+  composition: CompositionSettings,
+  playheadTime: number,
+  onMediaLoaded?: () => void
+): HTMLCanvasElement | null {
+  if (!clip.src || (clip.kind !== 'image' && clip.kind !== 'video')) return null;
+  const localTime = getClipLocalTime(clip, playheadTime);
+  let source: HTMLImageElement | HTMLVideoElement | null = null;
+  let sourceWidth = 0, sourceHeight = 0;
+  if (clip.kind === 'image') {
+    const image = getOrLoadImage(cache, clip.src, onMediaLoaded);
+    if (!image) return null;
+    source = image;
+    sourceWidth = image.naturalWidth;
+    sourceHeight = image.naturalHeight;
+  } else {
+    const timelineLocal = Math.max(0, Math.min(clip.duration, playheadTime - clip.start));
+    const video = getOrLoadVideo(
+      cache,
+      clip.src,
+      clip.sourceIn + localTime,
+      false,
+      onMediaLoaded,
+      getClipSpeedAtLocalTime(clip, timelineLocal),
+      Boolean(clip.reversed)
+    );
+    if (!video || video.readyState < 2) return null;
+    source = video;
+    sourceWidth = video.videoWidth;
+    sourceHeight = video.videoHeight;
+  }
+  if (!source || sourceWidth < 2 || sourceHeight < 2) return null;
+  const analysisScale = Math.min(1, 512 / Math.max(composition.width, composition.height));
+  const width = Math.max(2, Math.round(composition.width * analysisScale));
+  const height = Math.max(2, Math.round(composition.height * analysisScale));
+  const frame = getScratchCanvas(cache, 'roto-source-' + clip.id, width, height);
+  const context = frame.getContext('2d', { willReadFrequently: true });
+  if (!context) return null;
+  const fitMode = composition.fitMode ?? 'contain';
+  const fitted = getFittedMediaSize(sourceWidth, sourceHeight, width, height, fitMode);
+  context.save();
+  context.translate(width / 2, height / 2);
+  drawFittedMedia(
+    context,
+    source,
+    fitted.width,
+    fitted.height,
+    width,
+    height,
+    fitMode,
+    composition.fitPositionX ?? 50,
+    composition.fitPositionY ?? 50
+  );
+  context.restore();
+  return frame;
+}
+
+function applyRotoBrushMask(
+  layerTexture: HTMLCanvasElement,
+  cache: MediaCache,
+  clip: TimelineClip,
+  sourceTime: number,
+  width: number,
+  height: number
+): void {
+  const roto = clip.rotoBrush;
+  if (!roto?.enabled || roto.frames.length === 0) return;
+  const frames = [...roto.frames].sort((a, b) => a.time - b.time);
+  let selected: RotoBrushFrame = frames[0];
+  for (const frame of frames) {
+    if (frame.time <= sourceTime + 0.0001) selected = frame;
+    else break;
+  }
+  const signature = [
+    selected.time, selected.width, selected.height, selected.alpha.length,
+    roto.feather, roto.choke, roto.edgeContrast,
+  ].join('|');
+  let cached = cache.rotoBrushMasks.get(clip.id);
+  if (!cached || cached.signature !== signature) {
+    const decoded = decodeRotoAlpha(selected.alpha);
+    const expected = selected.width * selected.height;
+    if (decoded.length < expected) return;
+    const alpha = processRotoAlpha(
+      decoded.subarray(0, expected),
+      selected.width,
+      selected.height,
+      { feather: roto.feather, choke: roto.choke, edgeContrast: roto.edgeContrast }
+    );
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = selected.width;
+    maskCanvas.height = selected.height;
+    const maskContext = maskCanvas.getContext('2d');
+    if (!maskContext) return;
+    const image = maskContext.createImageData(selected.width, selected.height);
+    for (let index = 0; index < alpha.length; index++) {
+      const pixel = index * 4;
+      image.data[pixel] = 255;
+      image.data[pixel + 1] = 255;
+      image.data[pixel + 2] = 255;
+      image.data[pixel + 3] = alpha[index];
+    }
+    maskContext.putImageData(image, 0, 0);
+    cached = { signature, canvas: maskCanvas };
+    cache.rotoBrushMasks.set(clip.id, cached);
+  }
+  const context = layerTexture.getContext('2d');
+  if (!context) return;
+  context.save();
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.globalAlpha = 1;
+  context.globalCompositeOperation = 'destination-in';
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(cached.canvas, 0, 0, width, height);
+  context.restore();
 }
 
 /**
@@ -4004,6 +4131,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     if (evaluatedEffects.some((effect) => effect.enabled)) {
       // The renderer owns both legacy post effects and the extensible native plug-in stack.
       applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache, renderQuality);
+    }
+
+    if (clip.rotoBrush?.enabled) {
+      applyRotoBrushMask(layerTexture, mediaCache, clip, clip.sourceIn + localPlayT, width, height);
     }
 
     if (evaluatedMask?.enabled && maskTransform) {
