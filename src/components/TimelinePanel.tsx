@@ -429,6 +429,43 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
+      const selectedTransitionClip = selectedTransitionIncomingId
+        ? clips.find((item) => item.id === selectedTransitionIncomingId) ?? null
+        : null;
+      const hasSelectedTransition = Boolean(selectedTransitionClip?.transitionIn);
+      if ((event.key === 'Delete' || event.key === 'Backspace') && hasSelectedTransition && selectedTransitionClip) {
+        event.preventDefault();
+        onSetTransitionAtEditPoint?.(selectedTransitionClip.id, null);
+        setTransitionContextMenu(null);
+        setTransitionResizePreview(null);
+        return;
+      }
+      const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && event.key.toLowerCase() === 'c' && hasSelectedTransition && selectedTransitionClip?.transitionIn) {
+        event.preventDefault();
+        setTransitionClipboard({ ...selectedTransitionClip.transitionIn });
+        return;
+      }
+      if (modifier && event.key.toLowerCase() === 'v' && transitionClipboard && selectedTransitionIncomingId) {
+        const targetClip = clips.find((item) => item.id === selectedTransitionIncomingId);
+        const outgoing = targetClip ? findAdjacentOutgoingClip(clips, targetClip, composition.fps) : null;
+        if (targetClip && outgoing && !tracks.find((item) => item.id === targetClip.trackId)?.locked) {
+          event.preventDefault();
+          const transition = {
+            ...transitionClipboard,
+            id: \`transition_copy_\${Date.now()}_\${Math.random().toString(36).slice(2, 7)}\`,
+            duration: Math.min(
+              transitionClipboard.duration,
+              3.5,
+              outgoing.duration * 2,
+              targetClip.duration * 2
+            ),
+          };
+          onSetTransitionAtEditPoint?.(targetClip.id, transition);
+          setTransitionContextMenu(null);
+          return;
+        }
+      }
       if ((event.key === 'Delete' || event.key === 'Backspace') && (selectedKfGroup.length > 0 || selectedKf)) {
         event.preventDefault();
         const targets = selectedKfGroup.length > 0 ? selectedKfGroup : [selectedKf!];
@@ -437,7 +474,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         setSelectedKfGroup([]);
         return;
       }
-      const modifier = event.ctrlKey || event.metaKey;
       if (!modifier) return;
       if (event.key.toLowerCase() === 'c') {
         const sourceSelection = selectedKfGroup.length ? selectedKfGroup : selectedKf ? [selectedKf] : [];
@@ -463,7 +499,27 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedKf, selectedKfGroup, keyframeClipboard, selectedClipId, clips, playheadTime, onPasteKeyframes, onDeleteKeyframe]);
+  }, [
+    selectedTransitionIncomingId, transitionClipboard, composition.fps, tracks, clips, onSetTransitionAtEditPoint,
+    selectedKf, selectedKfGroup, keyframeClipboard, selectedClipId, playheadTime, onPasteKeyframes, onDeleteKeyframe,
+  ]);
+
+  useEffect(() => {
+    if (!transitionContextMenu) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('[data-kinetix-transition-menu]')) setTransitionContextMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setTransitionContextMenu(null);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [transitionContextMenu]);
 
   const updateSelection = (ids: string[]) => {
     setSelectedClipIds(ids);
