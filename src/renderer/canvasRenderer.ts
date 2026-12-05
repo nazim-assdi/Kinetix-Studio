@@ -28,7 +28,7 @@ import {
 import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime, getClipTimelineTime, sampleMotionPath } from '../engine/keyframes';
 import { evaluateEffectStackAtTime, isEffectActiveAtTime } from '../engine/effectKeyframes';
 import { evaluateColorNodeGraph } from '../engine/colorGraph';
-import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
+import { findAdjacentOutgoingClip, getEdgeTransitionBlackAlpha, getTransitionProgress } from '../engine/transitions';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import {
@@ -2556,6 +2556,22 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     transitionClipIds.add(pair.incoming.id);
   });
 
+  // Edge fades are one-sided black veils; they do not need a second clip to exist.
+  let edgeFadeBlackAlpha = 0;
+  for (const clip of clips) {
+    if (!visibleTrackIds.has(clip.trackId)) continue;
+    if (clip.edgeTransitionIn) {
+      edgeFadeBlackAlpha = Math.max(edgeFadeBlackAlpha, getEdgeTransitionBlackAlpha(
+        clip.edgeTransitionIn, clip.start, clip.duration, playheadTime, 'in'
+      ));
+    }
+    if (clip.edgeTransitionOut) {
+      edgeFadeBlackAlpha = Math.max(edgeFadeBlackAlpha, getEdgeTransitionBlackAlpha(
+        clip.edgeTransitionOut, clip.start, clip.duration, playheadTime, 'out'
+      ));
+    }
+  }
+
   const activeCameraView = resolveCameraViewState(activeCamera, clips, playheadTime, width, height);
 
   let selectedBox: BoundingBox | null = null;
@@ -4392,6 +4408,15 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const box = drawSingleClipToContext(ctx, clip, false);
       if (box) selectedBox = box;
     }
+  }
+
+  // Apply one-sided edge fades over the completed composition so the result truly reaches black.
+  if (edgeFadeBlackAlpha > 0.0001) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, edgeFadeBlackAlpha));
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
   }
 
   // Dim the pasteboard outside the export frame without hiding off-frame layers.
