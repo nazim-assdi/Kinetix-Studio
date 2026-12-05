@@ -864,9 +864,9 @@ test('audio backwards helper reverses decoded samples without mutating the sourc
   reversed.forEach((value, index) => assert.ok(Math.abs(value - expectedReverse[index]) < 1e-6));
   source.forEach((value, index) => assert.ok(Math.abs(value - expectedSource[index]) < 1e-6));
 });
-test('EFFECT_LIBRARY exposes 57 native effects and 196 bundled plug-in effects', () => {
-  assert.equal(EFFECT_LIBRARY.length, 253);
-  assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 57);
+test('EFFECT_LIBRARY exposes 59 native effects and 196 bundled plug-in effects', () => {
+  assert.equal(EFFECT_LIBRARY.length, 255);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 59);
   assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 196);
   const categoryEffects = EFFECT_LIBRARY.filter((effect) =>
     ['kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion'].includes(effect.pluginId ?? '')
@@ -2225,4 +2225,20 @@ test('Keying effects are exposed in the native Keying category', () => {
   assert.ok(EFFECT_LIBRARY.some((effect) => effect.type === 'chromakey' && effect.category === 'Keying'));
   assert.ok(EFFECT_LIBRARY.some((effect) => effect.type === 'lumakey' && effect.category === 'Keying'));
   assert.ok(EFFECT_LIBRARY.some((effect) => effect.type === 'spill_suppress' && effect.category === 'Keying'));
+});
+
+
+test('Keylight spill balance scales decontamination without changing matte alpha', () => {
+  const source = new Uint8ClampedArray([70, 190, 72, 255]);
+  const noSpill = new Uint8ClampedArray(source);
+  const fullSpill = new Uint8ClampedArray(source);
+  const params = {
+    hueTarget: 120, tolerance: 42, softness: 16, edgeFeather: 0,
+    spillSuppression: 100, edgeDecontaminate: 100, alphaContrast: 100, alphaGamma: 1,
+  };
+  applyKeyingToPixels(noSpill, 1, 1, { ...params, spillBalance: 0 }, 'chroma');
+  applyKeyingToPixels(fullSpill, 1, 1, { ...params, spillBalance: 100 }, 'chroma');
+  assert.equal(noSpill[1], source[1], 'zero spill balance should leave green unchanged');
+  assert.ok(fullSpill[1] < source[1], 'full spill balance should decontaminate green');
+  assert.equal(fullSpill[3], source[3], 'spill balance should not alter the alpha channel');
 });

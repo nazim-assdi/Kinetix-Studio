@@ -108,7 +108,9 @@ export function applyKeyingToPixels(
   const mode = Math.round(params.mode ?? 0);
   const similarity = clamp(params.tolerance ?? 42, 0, kind === 'luma' ? 255 : mode === 1 ? 441 : 180);
   const softness = Math.max(0.1, clamp(params.softness ?? 16, 0, kind === 'luma' ? 255 : 100));
-  const spillAmount = kind === 'luma' ? 0 : clamp(params.spillSuppression ?? 68, 0, 100);
+  // Balance controls how much of the selected screen-colour spill amount is applied.
+  const spillBalance = clamp(params.spillBalance ?? 50, 0, 100) / 100;
+  const spillAmount = kind === 'luma' ? 0 : clamp(params.spillSuppression ?? 68, 0, 100) * spillBalance;
   const edgeDecontaminate = kind === 'luma' ? 0 : clamp(params.edgeDecontaminate ?? 35, 0, 100);
   const threshold = clamp(params.threshold ?? 32, 0, 255);
   const keySide = Math.round(params.keySide ?? 0);
