@@ -30,6 +30,8 @@ import {
   Upload,
   FileText,
   Cuboid,
+  ChevronDown,
+  Shapes,
 } from 'lucide-react';
 import { LeftDockTab, MediaKind, ShapeLayerProps, ToolMode, ViewLayoutMode, WorkspacePreset } from '../types/editor';
 
@@ -101,7 +103,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const [layerMenuOpen, setLayerMenuOpen] = useState(false);
   const [selectedShapeType, setSelectedShapeType] = useState<ShapeLayerProps['shapeType']>('rect');
   const [shapeMode, setShapeMode] = useState<'shape' | 'mask'>('shape');
-  const [openMenu, setOpenMenu] = useState<'file' | 'effect' | 'view' | null>(null);
+  const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<'file' | 'edit' | 'effect' | 'view' | null>(null);
   const loadInputRef = React.useRef<HTMLInputElement>(null);
   const mediaInputRef = React.useRef<HTMLInputElement>(null);
   const subtitleInputRef = React.useRef<HTMLInputElement>(null);
@@ -231,7 +234,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             )}
           </div>
           <div className="relative">
-            <button type="button" onClick={() => setOpenMenu((m) => m === 'effect' ? null : 'effect')} aria-expanded={openMenu === 'effect'} className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${openMenu === 'effect' ? 'bg-[#303642] text-white' : 'text-[#C8CDD6] hover:bg-[#252932] hover:text-white'}`}>FX / SFX</button>
+            <button type="button" onClick={() => setOpenMenu((m) => m === 'edit' ? null : 'edit')} aria-expanded={openMenu === 'edit'} className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${openMenu === 'edit' ? 'bg-[#303642] text-white' : 'text-[#C8CDD6] hover:bg-[#252932] hover:text-white'}`}>Edit</button>
+            {openMenu === 'edit' && (
+              <div role="menu" aria-label="Edit Menu" className="absolute left-0 top-full mt-1 w-56 rounded-md border border-[#303744] bg-[#181A1F] p-1.5 shadow-2xl z-[100]">
+                <button type="button" role="menuitem" disabled={!canUndo} onClick={() => { onUndo(); setOpenMenu(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35] disabled:opacity-35"><Undo2 className="h-3.5 w-3.5 text-[#93C5FD]" />Undo <span className="ml-auto text-[9px] text-[#8290A3]">Ctrl+Z</span></button>
+                <button type="button" role="menuitem" disabled={!canRedo} onClick={() => { onRedo(); setOpenMenu(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35] disabled:opacity-35"><Redo2 className="h-3.5 w-3.5 text-[#93C5FD]" />Redo <span className="ml-auto text-[9px] text-[#8290A3]">Ctrl+Y</span></button>
+                <div className="my-1 border-t border-[#2B303A]" />
+                <button type="button" role="menuitem" onClick={() => { onOpenShortcuts(); setOpenMenu(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35]"><HelpCircle className="h-3.5 w-3.5 text-[#A78BFA]" />Keyboard Shortcuts…</button>
+              </div>
+            )}
+          </div>
+          <div className="relative">
+            <button type="button" onClick={() => setOpenMenu((m) => m === 'effect' ? null : 'effect') aria-expanded={openMenu === 'effect'} className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${openMenu === 'effect' ? 'bg-[#303642] text-white' : 'text-[#C8CDD6] hover:bg-[#252932] hover:text-white'}`}>FX / SFX</button>
             {openMenu === 'effect' && (
               <div role="menu" aria-label="Effect Menu" className="absolute left-0 top-full mt-1 w-48 rounded-md border border-[#303744] bg-[#181A1F] p-1 shadow-2xl z-[80]">
                 {([
@@ -314,35 +328,50 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 }`}
               >
                 {t.icon}
-                <span className="hidden lg:inline">{t.shortcut}</span>
               </button>
             );
           })}
-          <select
-            aria-label="Shape Tool Mode"
-            title="Choose whether the R tool creates a shape or draws a mask"
-            value={shapeMode}
-            onChange={(event) => {
-              const mode = event.target.value as 'shape' | 'mask';
-              setShapeMode(mode);
-              onChangeTool(mode === 'mask' ? 'mask' : 'shape');
-            }}
-            className="max-w-[74px] bg-[#111215] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] text-[#C8CDD6] focus:outline-none"
-          >
-            <option value="shape">Shape</option>
-            <option value="mask">Mask</option>
-          </select>
-          <select aria-label="New Shape Type" title="Choose the vector shape to add" value={selectedShapeType}
-            onChange={(event) => setSelectedShapeType(event.target.value as ShapeLayerProps['shapeType'])}
-            className="max-w-[118px] bg-[#111215] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] text-[#C8CDD6] focus:outline-none">
-            <option value="rect">Rectangle</option><option value="rounded-rect">Rounded rectangle</option><option value="circle">Circle</option><option value="ellipse">Ellipse</option>
-            <option value="triangle">Triangle</option><option value="diamond">Diamond</option><option value="pentagon">Pentagon</option><option value="hexagon">Hexagon</option>
-            <option value="heptagon">Heptagon</option><option value="octagon">Octagon</option><option value="star">Star</option><option value="star-6">Six-point star</option>
-            <option value="burst">Burst</option><option value="heart">Heart</option><option value="arrow">Arrow</option><option value="chevron">Chevron</option>
-            <option value="cross">Cross</option><option value="plus">Plus</option><option value="minus">Minus</option><option value="trapezoid">Trapezoid</option>
-            <option value="parallelogram">Parallelogram</option><option value="speech-bubble">Speech bubble</option><option value="cloud">Cloud</option><option value="lightning">Lightning</option>
-            <option value="line">Line</option><option value="lower-third">Lower third</option><option value="ring">Ring</option><option value="polygon">Polygon</option>
-          </select>
+          <div className="relative">
+            <button type="button" onClick={() => setShapeMenuOpen((open) => !open)}
+              aria-label="Shape and mask tools" aria-expanded={shapeMenuOpen}
+              title="Shape / mask mode and vector shape library"
+              className="flex items-center gap-1 rounded border border-[#2B303A] bg-[#111215] px-2 py-1 text-[#C8CDD6] hover:bg-[#202833] hover:text-white">
+              <Shapes className="h-3.5 w-3.5" /><ChevronDown className="h-3 w-3" />
+            </button>
+            {shapeMenuOpen && (
+              <div role="menu" aria-label="Shape and mask options" className="absolute right-0 top-full z-[200] mt-1 w-56 max-h-[62vh] overflow-y-auto rounded-lg border border-[#303744] bg-[#181A1F] p-2 shadow-2xl">
+                <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[#7F8FA5]">Tool mode</div>
+                <div className="grid grid-cols-2 gap-1">
+                  <button type="button" role="menuitemradio" aria-checked={shapeMode === 'shape'} onClick={() => { setShapeMode('shape'); onChangeTool('shape'); }}
+                    className={`flex items-center justify-center gap-1 rounded px-2 py-1.5 text-[10px] ${shapeMode === 'shape' ? 'bg-[#28466A] text-white' : 'bg-[#222833] text-[#AEBBCD]'}`}>
+                    <Square className="h-3 w-3" /> Shape
+                  </button>
+                  <button type="button" role="menuitemradio" aria-checked={shapeMode === 'mask'} onClick={() => { setShapeMode('mask'); onChangeTool('mask'); }}
+                    className={`flex items-center justify-center gap-1 rounded px-2 py-1.5 text-[10px] ${shapeMode === 'mask' ? 'bg-[#28466A] text-white' : 'bg-[#222833] text-[#AEBBCD]'}`}>
+                    <Scan className="h-3 w-3" /> Mask
+                  </button>
+                </div>
+                <div className="px-2 pb-1 pt-3 text-[9px] font-bold uppercase tracking-wide text-[#7F8FA5]">Vector shape</div>
+                <div className="grid grid-cols-2 gap-1">
+                  {([
+                    ['rect','Rectangle'],['rounded-rect','Rounded rectangle'],['circle','Circle'],['ellipse','Ellipse'],
+                    ['triangle','Triangle'],['diamond','Diamond'],['pentagon','Pentagon'],['hexagon','Hexagon'],
+                    ['heptagon','Heptagon'],['octagon','Octagon'],['star','Star'],['star-6','Six-point star'],
+                    ['burst','Burst'],['heart','Heart'],['arrow','Arrow'],['chevron','Chevron'],
+                    ['cross','Cross'],['plus','Plus'],['minus','Minus'],['trapezoid','Trapezoid'],
+                    ['parallelogram','Parallelogram'],['speech-bubble','Speech bubble'],['cloud','Cloud'],['lightning','Lightning'],
+                    ['line','Line'],['lower-third','Lower third'],['ring','Ring'],['polygon','Polygon'],
+                  ] as [ShapeLayerProps['shapeType'], string][]).map(([value,label]) => (
+                    <button key={value} type="button" role="menuitemradio" aria-checked={selectedShapeType === value}
+                      onClick={() => { setSelectedShapeType(value); setShapeMode('shape'); onChangeTool('shape'); setShapeMenuOpen(false); }}
+                      className={`flex items-center gap-1.5 rounded px-2 py-1.5 text-left text-[9px] ${selectedShapeType === value ? 'bg-[#28466A] text-white' : 'text-[#B9C5D5] hover:bg-[#252F3C]'}`}>
+                      <Shapes className="h-3 w-3 shrink-0" /><span className="truncate">{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* + New Layer Dropdown */}
@@ -350,11 +379,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <button
             type="button"
             onClick={() => setLayerMenuOpen((o) => !o)}
+            aria-label="Add layer"
+            title="Add layer"
             aria-expanded={layerMenuOpen}
             className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#232730] hover:bg-[#2C313D] border border-[#323845] text-xs font-medium text-[#E6E8EC] whitespace-nowrap shrink-0"
           >
             <Layers className="w-3.5 h-3.5 text-[#8B5CF6]" />
-            <span>+ Layer</span>
           </button>
 
           {layerMenuOpen && (
@@ -417,7 +447,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             }`}
           >
             <Magnet className="w-3.5 h-3.5" />
-            <span className="hidden xl:inline">Snap</span>
           </button>
         </div>
       </div>
