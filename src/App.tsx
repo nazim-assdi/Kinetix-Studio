@@ -1212,7 +1212,8 @@ export default function App() {
       duration: nestedDuration,
       precompData: nestedData,
     };
-    const remaining = clips.filter((clip) => !selectedIds.has(clip.id));
+    // Keep audio edits in the parent composition as linked timeline audio while also including them in the nested editor.
+    const remaining = clips.filter((clip) => !selectedIds.has(clip.id) || clip.kind === 'audio');
     const parentSequence: CompositionStackEntry = {
       composition, tracks, clips: [...remaining, precompParent], markers, workArea, parentClipId: precompParent.id,
     };
