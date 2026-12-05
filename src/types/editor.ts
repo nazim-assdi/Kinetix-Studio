@@ -49,7 +49,7 @@ export type AnimatableProperty =
   | 'maskFeather'
   | 'maskOpacity';
 
-export type ToolMode = 'select' | 'razor' | 'pen' | 'pin' | 'mask' | 'text' | 'shape' | 'hand';
+export type ToolMode = 'select' | 'razor' | 'pen' | 'pin' | 'mask' | 'roto' | 'text' | 'shape' | 'hand';
 
 export type LeftDockTab =
   | 'bin'
@@ -235,6 +235,31 @@ export interface EffectItem {
   /** Registry identity for a compiled Kinetix effect extension. */
   pluginId?: string;
   pluginEffectId?: string;
+}
+
+export interface RotoBrushSeed {
+  /** Normalised source-layer coordinates from 0 to 1. */
+  x: number;
+  y: number;
+}
+
+export interface RotoBrushFrame {
+  /** Source-media time in seconds. */
+  time: number;
+  width: number;
+  height: number;
+  /** Base64-encoded 8-bit alpha matte. */
+  alpha: string;
+  foregroundSeeds: RotoBrushSeed[];
+  backgroundSeeds: RotoBrushSeed[];
+}
+
+export interface RotoBrushData {
+  enabled: boolean;
+  frames: RotoBrushFrame[];
+  feather: number;
+  choke: number;
+  edgeContrast: number;
 }
 
 export interface LayerMask {
@@ -709,6 +734,8 @@ export interface TimelineClip {
   contentAwareFill?: ContentAwareFillSettings;
   cameraTrackSolution?: CameraTrackSolution;
   mask?: LayerMask;
+  /** Click-to-isolate Roto Brush alpha frames, persisted with the clip. */
+  rotoBrush?: RotoBrushData;
   colorGrade?: ColorWheelGrade;
   trackData?: MotionTrackData;
   /** Optional Pen/Vector path that drives this layer's position over its timeline duration. */
