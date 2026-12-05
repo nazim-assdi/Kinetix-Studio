@@ -558,6 +558,8 @@ export interface ProjectAsset {
   defaultParticles?: ParticleLayerProps;
   defaultVisualizer?: VisualizerLayerProps;
   defaultCaption?: CaptionLayerProps;
+  /** Reusable child sequence payload when this asset is a nested composition. */
+  defaultPrecomp?: NestedCompositionData;
 }
 
 export type FusionNodeType =
