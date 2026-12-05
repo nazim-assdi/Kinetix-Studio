@@ -32,7 +32,7 @@ import {
   type SculptMaskOperation,
 } from '../engine/sculptMasks3d';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
-import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, type SceneSimulationRig } from '../engine/sceneSimulations3d';
+import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, type SceneSimulationRig, type HairGroomController, type HairGroomBrushMode } from '../engine/sceneSimulations3d';
 import { createVolumetricFluidRig, type VolumeEmitterMode, type VolumeEmitterSettings, type VolumeFluidRig } from '../engine/volumetricFluid3d';
 import { SceneViewportPostFX3D, applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from '../engine/scenePostEffects3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
@@ -407,6 +407,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const sculptDragRef = useRef(false);
   const previousSculptPointRef = useRef<THREE.Vector3 | null>(null);
+  const hairGroomDragRef = useRef(false);
+  const previousHairGroomPointRef = useRef<THREE.Vector3 | null>(null);
   const sculptLevelsRef = useRef<WeakMap<THREE.Mesh, THREE.BufferGeometry[]>>(new WeakMap());
   const physicsWorldRef = useRef<RAPIER.World | null>(null);
   const physicsBodiesRef = useRef<Map<THREE.Object3D, RAPIER.RigidBody>>(new Map());
@@ -461,6 +463,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [sculptBrushMode, setSculptBrushMode] = useState<SculptBrushMode>('inflate');
   const [sculptRadius, setSculptRadius] = useState(0.35);
   const [sculptStrength, setSculptStrength] = useState(0.25);
+  const [hairGroomMode, setHairGroomMode] = useState(false);
+  const [hairGroomTool, setHairGroomTool] = useState<HairGroomBrushMode>('comb');
+  const [hairGroomRadius, setHairGroomRadius] = useState(0.42);
+  const [hairGroomStrength, setHairGroomStrength] = useState(0.65);
   const [maskMode, setMaskMode] = useState(false);
   const [maskTool, setMaskTool] = useState<SculptMaskTool>('brush');
   const [maskPaintMode, setMaskPaintMode] = useState<MaskPaintMode>('add');
@@ -717,14 +723,15 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setShowAddMenu(false);
   }, [markObject, selectObject]);
 
-  const addSceneSimulation = useCallback((type: 'cloth' | 'soft-body' | 'fluid' | 'hair') => {
+  const addSceneSimulation = useCallback((type: 'cloth' | 'soft-body' | 'fem' | 'fluid' | 'hair') => {
     const scene = sceneRef.current;
     if (!scene) return;
     const result = type === 'cloth' ? createClothRig()
       : type === 'soft-body' ? createSoftBodyRig()
+      : type === 'fem' ? createFEMSoftBody()
       : type === 'fluid' ? createFluidRig()
       : createHairRig();
-    const names = { cloth: '3D Cloth', 'soft-body': 'Soft Body', fluid: 'SPH Liquid', hair: 'Hair / Fur Groom' };
+    const names = { cloth: '3D Cloth', 'soft-body': 'PBD Soft Body', fem: 'Tetrahedral FEM Soft Body', fluid: 'SPH Liquid', hair: 'Physical Hair Groom' };
     markObject(result.root, 'simulation', names[type]);
     result.root.userData.kinetixSimulation = result.rig;
     result.root.traverse((object) => {
@@ -2176,6 +2183,29 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   }, [sculptBrushMode, sculptRadius, sculptStrength]);
 
+  const applyHairGroomAtPointer = useCallback((clientX: number, clientY: number) => {
+    const mount = mountRef.current;
+    const camera = cameraRef.current;
+    const selected = selectedRef.current;
+    const groom = selected?.userData.kinetixHairGroom as HairGroomController | undefined;
+    if (!mount || !camera || !selected || !groom) return;
+    const rect = mount.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    pointerRef.current.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    raycasterRef.current.setFromCamera(pointerRef.current, camera);
+    selected.updateWorldMatrix(true, true);
+    const hit = raycasterRef.current.intersectObject(selected, true).find((entry) => entry.object.visible);
+    if (!hit) return;
+    const localPoint = selected.worldToLocal(hit.point.clone());
+    const previous = previousHairGroomPointRef.current;
+    const direction = previous ? localPoint.clone().sub(previous) : new THREE.Vector3(0, 0, -1);
+    const changed = groom.applyBrush(localPoint, direction, hairGroomRadius, hairGroomStrength, hairGroomTool);
+    previousHairGroomPointRef.current = localPoint;
+    if (changed > 0) {
+      setStatus(`Hair groom · ${hairGroomTool} · ${changed.toLocaleString()} guide points · ${groom.guideCount} physical guides`);
+    }
+  }, [hairGroomRadius, hairGroomStrength, hairGroomTool]);
+
   const subdivideSelectedMesh = useCallback(() => {
     const selected = selectedRef.current as THREE.Mesh | null;
     if (!selected?.isMesh || (selected as THREE.InstancedMesh).isInstancedMesh) return;
@@ -2321,6 +2351,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     refreshScene();
   };
   const selectedSimulation = selectedRef.current?.userData.kinetixSimulation as SceneSimulationRig | undefined;
+  const selectedHairGroom = selectedRef.current?.userData.kinetixHairGroom as HairGroomController | undefined;
   const updateSimulationSetting = (field: keyof SceneSimulationRig['settings'], value: number) => {
     if (!selectedSimulation) return;
     selectedSimulation.settings[field] = value;
@@ -2416,7 +2447,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           <button type="button" onClick={() => void importAlembic()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import ABC</button>
           <button type="button" onClick={() => void startPhysics()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (physicsActive ? 'border-[#9A5A5A] bg-[#351D24] text-[#FFD0D0]' : 'border-[#3B7961] bg-[#173329] text-[#C6F2DF] hover:bg-[#204A3A]')}><Activity className="h-3.5 w-3.5" />{physicsActive ? 'Stop Physics' : 'Simulate Physics'}</button>
           <span className="rounded border border-[#3B4A61] bg-[#121D29] px-2 py-1 text-[9px] text-[#9FB2CA]">{isPathTracing ? 'Path samples ' + pathTraceSamples : motionBlurEnabled ? '3D shutter blur ON' : 'Real-time PBR'}</span>
-          <button type="button" onClick={() => { setMaskMode(false); setSculptMode((enabled) => !enabled); transformRef.current?.detach(); previousSculptPointRef.current = null; }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
+          <button type="button" onClick={() => { setMaskMode(false); setHairGroomMode(false); setSculptMode((enabled) => !enabled); transformRef.current?.detach(); previousSculptPointRef.current = null; }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
+          <button type="button" onClick={() => { setMaskMode(false); setSculptMode(false); const next = !hairGroomMode; setHairGroomMode(next); hairGroomDragRef.current = false; previousHairGroomPointRef.current = null; if (next) transformRef.current?.detach(); else transformRef.current?.attach(selectedRef.current ?? new THREE.Object3D()); }} disabled={!selectedHairGroom} title="Comb, curl, lengthen or cut editable hair guides" className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (hairGroomMode ? 'border-[#4C8C78] bg-[#17372F] text-[#C5F3E5]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Waves className="h-3.5 w-3.5" />{hairGroomMode ? 'Exit Groom' : 'Groom Hair'}</button>
           <button type="button" onClick={() => { const next = !maskMode; setMaskMode(next); setSculptMode(false); maskDragRef.current = false; maskShapeStartRef.current = null; transformRef.current?.detach(); }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (maskMode ? 'border-[#A34E58] bg-[#3C2028] text-[#FFD9DE]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{maskMode ? 'Exit Mask' : 'Mask'}</button>
           <button type="button" onClick={subdivideSelectedMesh} disabled={!selectedId} title="Add one subdivision level to selected mesh" className="rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D] disabled:opacity-40">Subdivide</button>
           <div className="flex items-center gap-1 rounded border border-[#34445A] bg-[#121D29] px-1 py-0.5">
@@ -2424,6 +2456,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
             <span className="min-w-[48px] text-center font-mono text-[9px] text-[#A9BED5]">LOD {sculptLevelInfo.current + 1}/{sculptLevelInfo.count}</span>
             <button type="button" onClick={() => changeSculptLevel(1)} disabled={!selectedId || sculptLevelInfo.current >= sculptLevelInfo.count - 1} className="rounded px-1.5 py-1 text-[10px] text-[#B8C9DC] hover:bg-[#26384C] disabled:opacity-35">+</button>
           </div>
+          {hairGroomMode && <>
+            <select aria-label="Hair grooming brush" value={hairGroomTool} onChange={(event) => setHairGroomTool(event.target.value as HairGroomBrushMode)} className="max-w-[100px] rounded border border-[#3B7467] bg-[#142B26] px-2 py-1.5 text-[10px] text-[#CBF2E5]">
+              <option value="comb">Comb Guides</option><option value="length">Lengthen / Shape</option><option value="curl">Curl / Wave</option><option value="cut">Cut / Trim</option>
+            </select>
+            <label className="flex items-center gap-1 text-[9px] text-[#BCE5D8]">Radius <input aria-label="Hair groom brush radius" type="range" min="0.08" max="1.4" step="0.02" value={hairGroomRadius} onChange={(event) => setHairGroomRadius(Number(event.target.value))} className="w-14 accent-[#68BFA0]" /></label>
+            <label className="flex items-center gap-1 text-[9px] text-[#BCE5D8]">Strength <input aria-label="Hair groom brush strength" type="range" min="0.05" max="1" step="0.01" value={hairGroomStrength} onChange={(event) => setHairGroomStrength(Number(event.target.value))} className="w-14 accent-[#68BFA0]" /></label>
+          </>}
           {sculptMode && <>
             <select value={sculptBrushMode} onChange={(event) => setSculptBrushMode(event.target.value as SculptBrushMode)} className="max-w-[105px] rounded border border-[#5E4B35] bg-[#251D15] px-2 py-1.5 text-[10px] text-[#F4D8B2]">
               <option value="inflate">Inflate</option><option value="deflate">Deflate</option><option value="smooth">Smooth</option><option value="flatten">Flatten</option><option value="grab">Grab</option>
@@ -2541,7 +2580,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 ))}
                 <div className="col-span-2 my-1 border-t border-[#2D3A4B]" />
                 {([
-                  ['cloth', 'Cloth / Fabric'], ['soft-body', 'Soft Body Mesh'], ['fluid', '3D Fluid / Liquid'], ['hair', 'Hair / Fur Groom'],
+                  ['cloth', 'Cloth / Fabric'], ['soft-body', 'PBD Soft Body'], ['fem', 'FEM Soft Body'], ['fluid', '3D Fluid / Liquid'], ['hair', 'Hair / Fur Groom'],
                 ] as const).map(([type, label]) => (
                   <button key={type} type="button" onClick={() => addSceneSimulation(type)} className="rounded px-2 py-1.5 text-left text-[11px] text-[#BBDCF2] hover:bg-[#203D54]">{label}</button>
                 ))}
@@ -2604,6 +2643,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 }
                 return;
               }
+              if (hairGroomMode) {
+                hairGroomDragRef.current = true;
+                previousHairGroomPointRef.current = null;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                applyHairGroomAtPointer(event.clientX, event.clientY);
+                return;
+              }
               if (sculptMode) {
                 sculptDragRef.current = true;
                 previousSculptPointRef.current = null;
@@ -2617,7 +2663,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 const points = maskShapePointsRef.current;
                 const last = points[points.length - 1];
                 if (!last || Math.hypot(event.clientX - last.x, event.clientY - last.y) >= 4) points.push({ x: event.clientX, y: event.clientY });
-              } else if (sculptDragRef.current) applySculptAtPointer(event.clientX, event.clientY);
+              } else if (hairGroomDragRef.current) applyHairGroomAtPointer(event.clientX, event.clientY);
+              else if (sculptDragRef.current) applySculptAtPointer(event.clientX, event.clientY);
             }}
             onPointerUp={(event) => {
               if (maskDragRef.current) {
@@ -2636,6 +2683,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 if (maskTool !== 'face-set' && Math.hypot(end.x - start.x, end.y - start.y) > 4) {
                   applyMaskShapeFromPointer(start, end, [...pathPoints, end]);
                 }
+                return;
+              }
+              if (hairGroomDragRef.current) {
+                hairGroomDragRef.current = false;
+                previousHairGroomPointRef.current = null;
+                pointerDownRef.current = null;
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
                 return;
               }
               if (sculptDragRef.current) {
@@ -2664,6 +2718,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               }
             }} />
           {sculptMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A3D] bg-[#2A2118]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9B6]">Sculpt: {sculptBrushMode} · drag on the selected mesh · BVH accelerated</div>}
+          {hairGroomMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#3B7467] bg-[#142B26]/95 px-2.5 py-1.5 text-[10px] text-[#C7F0E2]">Hair Groom: {hairGroomTool} · drag over the strands · {selectedHairGroom?.guideCount ?? 0} editable guides</div>}
           {maskMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A5D] bg-[#2A1C25]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9E1]">Mask: {maskTool} · {maskPaintMode} · red overlay = masked · drag on selected mesh</div>}
           {error && <div className="absolute bottom-3 left-3 right-3 z-20 rounded border border-[#8D4A4A] bg-[#381D22]/95 px-3 py-2 text-[11px] text-[#FFC5C5]">{error}</div>}
           {!error && <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-[#2D3B4C] bg-[#101925]/85 px-2.5 py-1.5 text-[10px] text-[#8DA1BA]">{status} · Drag orbit · Scroll zoom · Right-drag pan</div>}
@@ -2757,18 +2812,38 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
               </div>}
 
               {selectedSimulation && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
-                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#B7D5F2]">{selectedSimulation.type === 'cloth' ? 'Cloth / Fabric Solver' : selectedSimulation.type === 'soft-body' ? 'Soft Body Solver' : selectedSimulation.type === 'fluid' ? '3D SPH Fluid Solver' : 'Hair / Fur Groom Solver'}</div>
+                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#B7D5F2]">{selectedSimulation.type === 'cloth' ? 'Cloth / Fabric Solver' : selectedSimulation.type === 'soft-body' ? 'PBD Soft Body Solver' : selectedSimulation.type === 'fem-soft-body' ? 'Corotational Tetrahedral FEM Solver' : selectedSimulation.type === 'fluid' ? '3D SPH Liquid Solver' : 'Physical Hair / Fur Groom Solver'}</div>
                 {([
                   ['gravity', 'Gravity', 0, 25, 0.1],
                   ['wind', 'Wind Force', -12, 12, 0.1],
-                  ['stiffness', selectedSimulation.type === 'fluid' ? 'Pressure Stiffness' : 'Spring Stiffness', 0.05, 1.5, 0.01],
+                  ['stiffness', selectedSimulation.type === 'fluid' ? 'Pressure Stiffness' : selectedSimulation.type === 'fem-soft-body' ? 'Elastic Stiffness Multiplier' : 'Spring Stiffness', 0.05, 1.5, 0.01],
                   ['damping', 'Damping', 0.9, 0.999, 0.001],
                 ] as const).map(([field, label, min, max, step]) => (
                   <label key={field} className="block text-[9px] text-[#A3B4C9]">{label} · {selectedSimulation.settings[field].toFixed(3)}
                     <input type="range" min={min} max={max} step={step} value={selectedSimulation.settings[field]} onChange={(event) => updateSimulationSetting(field, Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
                   </label>
                 ))}
-                <p className="text-[9px] leading-4 text-[#8E9AAF]">{selectedSimulation.type === 'fluid' ? '3D Smoothed Particle Hydrodynamics (SPH): density, pressure, viscosity, gravity and collisions. Press Play to run.' : selectedSimulation.type === 'cloth' ? 'Pinned fabric grid with structural, shear and bend constraints, Verlet integration and floor collision.' : selectedSimulation.type === 'soft-body' ? 'Deformable triangular spring mesh with edge and long-range brace constraints plus floor collision.' : 'Animated multi-segment strands with pinned roots, spring constraints, gravity and wind.'}</p>
+                {selectedSimulation.type === 'fem-soft-body' && <div className="space-y-2">
+                  <label className="block text-[9px] text-[#A3B4C9]">Young's Modulus · {Math.round(selectedSimulation.settings.youngsModulus ?? 1800)} Pa
+                    <input type="range" min="100" max="12000" step="100" value={selectedSimulation.settings.youngsModulus ?? 1800} onChange={(event) => updateSimulationSetting('youngsModulus', Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+                  </label>
+                  <label className="block text-[9px] text-[#A3B4C9]">Poisson Ratio · {(selectedSimulation.settings.poissonRatio ?? 0.34).toFixed(2)}
+                    <input type="range" min="0.05" max="0.45" step="0.01" value={selectedSimulation.settings.poissonRatio ?? 0.34} onChange={(event) => updateSimulationSetting('poissonRatio', Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+                  </label>
+                  <label className="block text-[9px] text-[#A3B4C9]">Material Density · {(selectedSimulation.settings.density ?? 1.1).toFixed(2)}
+                    <input type="range" min="0.2" max="5" step="0.1" value={selectedSimulation.settings.density ?? 1.1} onChange={(event) => updateSimulationSetting('density', Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+                  </label>
+                </div>}
+                {selectedSimulation.type === 'hair' && <div className="space-y-2">
+                  <label className="block text-[9px] text-[#A3B4C9]">Guide Clumping · {Number(selectedSimulation.settings.clump ?? 0.22).toFixed(2)}
+                    <input type="range" min="0" max="1" step="0.01" value={selectedSimulation.settings.clump ?? 0.22} onChange={(event) => updateSimulationSetting('clump', Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+                  </label>
+                  <label className="block text-[9px] text-[#A3B4C9]">Curl · {Number(selectedSimulation.settings.curl ?? 0.32).toFixed(2)}
+                    <input type="range" min="0" max="1.5" step="0.01" value={selectedSimulation.settings.curl ?? 0.32} onChange={(event) => updateSimulationSetting('curl', Number(event.target.value))} className="mt-1 w-full accent-[#72A9EE]" />
+                  </label>
+                  <div className="text-[9px] text-[#9CB4CB]">{selectedHairGroom?.guideCount ?? 0} physical guides · {selectedHairGroom?.segmentsPerGuide ?? 0} segments per guide</div>
+                </div>}
+                <p className="text-[9px] leading-4 text-[#8E9AAF]">{selectedSimulation.backend ? `Compute backend: ${selectedSimulation.backend}. ` : ''}{selectedSimulation.type === 'fluid' ? '3D SPH liquid: GPU density, pressure and viscosity compute with CPU contact/foam and surface reconstruction; automatic CPU solver fallback. Press Play to run.' : selectedSimulation.type === 'cloth' ? 'Pinned fabric grid with structural, shear and bend constraints, Verlet integration and floor collision.' : selectedSimulation.type === 'soft-body' ? 'Deformable triangular spring mesh with edge and long-range brace constraints plus floor collision.' : selectedSimulation.type === 'fem-soft-body' ? 'Corotational linear-elastic tetrahedra, polar rotation removal, lumped nodal mass, gravity, adaptive explicit substeps and AABB contact. This is a real FEM solver, but it is not an implicit Newton/Krylov or fracture-capable production solver.' : 'Pinned multi-segment physical guides with spring/bend constraints, clumping, gravity, wind and interactive comb, length, curl and cut brushes.'}</p>
               </div>}
 
               {selectedMesh && <>
