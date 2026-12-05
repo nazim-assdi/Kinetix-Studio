@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import {
   ColorWheelGrade,
+  CameraTrackSolution,
   EffectType,
   FusionGraph,
   LeftDockTab,
@@ -75,6 +76,8 @@ interface ProjectBinPanelProps {
   selectedClipIds?: string[];
   playheadTime: number;
   fps: number;
+  compositionWidth: number;
+  compositionHeight: number;
   activeTab: LeftDockTab;
   onChangeTab: (tab: LeftDockTab) => void;
   onImportFiles: (files: FileList) => void;
@@ -97,6 +100,7 @@ interface ProjectBinPanelProps {
   onUpdateColorGrade: (clipId: string, grade: ColorWheelGrade) => void;
   onUpdateTrackData: (clipId: string, data: MotionTrackData) => void;
   onApplyTrackToLayer: (sourceClipId: string, targetClipId: string) => void;
+  onApplyCameraTrack: (targetCameraId: string | null, sourceClipId: string, solution: CameraTrackSolution) => void;
   onUpdateTrackAudio: (
     trackId: string,
     patch: Partial<
@@ -132,6 +136,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   selectedClipIds = [],
   playheadTime,
   fps,
+  compositionWidth,
+  compositionHeight,
   activeTab,
   onChangeTab,
   onImportFiles,
@@ -154,6 +160,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onUpdateColorGrade,
   onUpdateTrackData,
   onApplyTrackToLayer,
+  onApplyCameraTrack,
   onUpdateTrackAudio,
   onToggleTrackFlag,
   onCreateCaptionClip,
@@ -1004,9 +1011,13 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <MotionTrackerPanel
             selectedClip={selectedClip}
             allClips={allClips}
+            assets={assets}
             fps={fps}
+            compositionWidth={compositionWidth}
+            compositionHeight={compositionHeight}
             onUpdateTrackData={onUpdateTrackData}
             onApplyTrackToLayer={onApplyTrackToLayer}
+            onApplyCameraTrack={onApplyCameraTrack}
           />
         )}
 
