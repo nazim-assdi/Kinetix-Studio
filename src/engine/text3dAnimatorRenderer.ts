@@ -204,6 +204,20 @@ function makeEditableShape(options: Editable3DShapeOptions): THREE.Shape {
       shape.bezierCurveTo(halfW,-halfH*.08,halfW*.12,-halfH*.55,0,-halfH*.82);
       return shape;
     }
+    case 'cloud': {
+      const shape = new THREE.Shape();
+      shape.moveTo(-halfW*.78,-halfH*.1);
+      shape.bezierCurveTo(-halfW*1.05,-halfH*.58,-halfW*.4,-halfH*.9,-halfW*.12,-halfH*.58);
+      shape.bezierCurveTo(halfW*.04,-halfH*1.05,halfW*.72,-halfH*.82,halfW*.68,-halfH*.32);
+      shape.bezierCurveTo(halfW*1.12,-halfH*.22,halfW*1.05,halfH*.48,halfW*.58,halfH*.48);
+      shape.bezierCurveTo(halfW*.2,halfH*.95,-halfW*.58,halfH*.88,-halfW*.78,halfH*.34);
+      shape.bezierCurveTo(-halfW*1.02,halfH*.2,-halfW*1.03,-halfH*.06,-halfW*.78,-halfH*.1);
+      return shape;
+    }
+    case 'lower-third':
+      return makePolygon([[-halfW,-halfH],[halfW*.92,-halfH],[halfW,halfH*.55],[halfW*.78,halfH],[ -halfW,halfH]]);
+    case 'line':
+      return makePolygon([[-halfW,-Math.max(0.015,halfH*.12)],[halfW,-Math.max(0.015,halfH*.12)],[halfW,Math.max(0.015,halfH*.12)],[-halfW,Math.max(0.015,halfH*.12)]]);
     case 'rounded-rect': {
       const radius = Math.min(Math.max(0, (options.cornerRadius ?? 28) / 200), halfW, halfH);
       const shape = new THREE.Shape();
