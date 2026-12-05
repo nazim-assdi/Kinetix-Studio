@@ -29,16 +29,15 @@ import {
   TimelineClip,
   TimelineMarker,
   TimelineTrack,
+  TimelineTransition,
   ToolMode,
   WorkAreaRange,
 } from '../types/editor';
 import { clamp, findSnapTime, formatRulerTime, formatTimecode } from '../engine/timecode';
 import {
   DEFAULT_TIMELINE_TRANSITION,
-  findAdjacentIncomingClip,
   findAdjacentOutgoingClip,
   findNearestTransitionPair,
-  isTransitionableClip,
   resolveTransitionPairForClip,
 } from '../engine/transitions';
 import { VoiceoverRecorder } from './VoiceoverRecorder';
@@ -163,7 +162,7 @@ interface TimelinePanelProps {
   onDropPreset?: (clipId: string, item: MotionPresetItem) => void;
   onDropPresetToSelection?: (clipIds: string[], item: MotionPresetItem) => void;
   onDropTransitionAtEditPoint?: (incomingClipId: string, item: MotionPresetItem) => void;
-  onDropTransitionAtClipEdge?: (clipId: string, edge: 'in' | 'out', item: MotionPresetItem) => void;
+  onSetTransitionAtEditPoint?: (incomingClipId: string, transition: TimelineTransition | null) => void;
   onMoveClips?: (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => void;
   onDeleteClips?: (clipIds: string[]) => void;
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
@@ -213,7 +212,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onDropPreset,
   onDropPresetToSelection,
   onDropTransitionAtEditPoint,
-  onDropTransitionAtClipEdge,
+  onSetTransitionAtEditPoint,
   onMoveClips,
   onDeleteClips,
   onSetClipSpeed,
@@ -248,6 +247,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [keyframeClipboard, setKeyframeClipboard] = useState<{ prop: AnimatableProperty; time: number; value: number; easing: EasingType }[] | null>(null);
   const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
   const [layerContextMenu, setLayerContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
+  const [selectedTransitionIncomingId, setSelectedTransitionIncomingId] = useState<string | null>(null);
+  const [transitionClipboard, setTransitionClipboard] = useState<TimelineTransition | null>(null);
+  const [transitionContextMenu, setTransitionContextMenu] = useState<{ x: number; y: number; incomingClipId: string } | null>(null);
+  const [transitionDropPreview, setTransitionDropPreview] = useState<{ trackId: string; incomingClipId: string } | null>(null);
+  const [transitionResizePreview, setTransitionResizePreview] = useState<{ incomingClipId: string; duration: number } | null>(null);
+  const transitionResizeRef = useRef<{ pointerId: number; incomingClipId: string; edge: 'left' | 'right'; startX: number; startDuration: number; lastDuration: number } | null>(null);
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [editingClipName, setEditingClipName] = useState('');
   const renameCancelledRef = useRef(false);
@@ -257,6 +262,80 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     }
     renameCancelledRef.current = false;
     setEditingClipId(null);
+  };
+
+  const getTransitionDurationLimits = (incoming: TimelineClip) => {
+    const outgoing = findAdjacentOutgoingClip(clips, incoming, composition.fps);
+    const minimum = 2 / Math.max(1, composition.fps);
+    const maximum = outgoing
+      ? Math.max(minimum, Math.min(3.5, outgoing.duration * 2, incoming.duration * 2))
+      : minimum;
+    return { minimum, maximum };
+  };
+
+  const startTransitionResize = (
+    event: React.PointerEvent<HTMLDivElement>,
+    incoming: TimelineClip,
+    edge: 'left' | 'right'
+  ) => {
+    if (event.button !== 0 || !incoming.transitionIn || transitionResizeRef.current) return;
+    const track = tracks.find((item) => item.id === incoming.trackId);
+    if (track?.locked) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const duration = transitionResizePreview?.incomingClipId === incoming.id
+      ? transitionResizePreview.duration
+      : incoming.transitionIn.duration;
+    transitionResizeRef.current = {
+      pointerId: event.pointerId,
+      incomingClipId: incoming.id,
+      edge,
+      startX: event.clientX,
+      startDuration: duration,
+      lastDuration: duration,
+    };
+    setSelectedTransitionIncomingId(incoming.id);
+    setTransitionResizePreview({ incomingClipId: incoming.id, duration });
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const moveTransitionResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = transitionResizeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const incoming = clips.find((item) => item.id === drag.incomingClipId);
+    if (!incoming) return;
+    const limits = getTransitionDurationLimits(incoming);
+    const direction = drag.edge === 'right' ? 1 : -1;
+    const deltaSeconds = ((event.clientX - drag.startX) / Math.max(1, pxPerSecond)) * direction * 2;
+    const duration = clamp(drag.startDuration + deltaSeconds, limits.minimum, limits.maximum);
+    drag.lastDuration = duration;
+    setTransitionResizePreview({ incomingClipId: drag.incomingClipId, duration });
+  };
+
+  const finishTransitionResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = transitionResizeRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const incoming = clips.find((item) => item.id === drag.incomingClipId);
+    if (incoming?.transitionIn && Math.abs(incoming.transitionIn.duration - drag.lastDuration) > 0.001) {
+      onSetTransitionAtEditPoint?.(incoming.id, { ...incoming.transitionIn, duration: drag.lastDuration });
+    }
+    transitionResizeRef.current = null;
+    setTransitionResizePreview(null);
+  };
+
+  const showTransitionContextMenu = (event: React.MouseEvent, incomingClipId: string) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectedTransitionIncomingId(incomingClipId);
+    setTransitionContextMenu({
+      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 190)),
+      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 150)),
+      incomingClipId,
+    });
   };
 
   const lanesScrollRef = useRef<HTMLDivElement>(null);
