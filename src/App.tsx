@@ -754,7 +754,15 @@ export default function App() {
           waveform: asset.waveform ?? generateWaveformPeaks(seed, 120),
         };
         const audioEnd = audioOnlyClip.start + audioOnlyClip.duration;
-        if (audioEnd > composition.duration) setComposition((current) => ({ ...current, duration: Math.ceil(audioEnd) }));
+        if (audioEnd > composition.duration) {
+          const nextDuration = Math.ceil(audioEnd);
+          setComposition((current) => ({ ...current, duration: Math.max(current.duration, nextDuration) }));
+          if (!workArea.enabled && workArea.outTime >= composition.duration - 0.01) {
+            setWorkArea((current) => !current.enabled && current.outTime >= composition.duration - 0.01
+              ? { ...current, outTime: Math.max(current.outTime, nextDuration) }
+              : current);
+          }
+        }
         commitHistory(tracks, [...clips, audioOnlyClip]);
         setSelectedClipId(audioOnlyClip.id);
         setTool('select');
@@ -870,14 +878,20 @@ export default function App() {
 
       const clipEnd = newClip.start + newClip.duration;
       if (clipEnd > composition.duration) {
-        setComposition((c) => ({ ...c, duration: Math.ceil(clipEnd) }));
+        const nextDuration = Math.ceil(clipEnd);
+        setComposition((c) => ({ ...c, duration: Math.max(c.duration, nextDuration) }));
+        if (!workArea.enabled && workArea.outTime >= composition.duration - 0.01) {
+          setWorkArea((current) => !current.enabled && current.outTime >= composition.duration - 0.01
+            ? { ...current, outTime: Math.max(current.outTime, nextDuration) }
+            : current);
+        }
       }
 
       commitHistory(nextTracks, [...clips, newClip, ...companionAudio]);
       setSelectedClipId(newClip.id);
       setTool('select');
     },
-    [buildClipFromAsset, composition.duration, tracks, clips, commitHistory]
+    [buildClipFromAsset, composition.duration, tracks, clips, workArea, commitHistory]
   );
 
   const handleAddVoiceoverFile = useCallback(

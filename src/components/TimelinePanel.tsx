@@ -555,6 +555,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     return Math.max(0, Number((x / pxPerSecond).toFixed(3)));
   };
 
+  const handleWorkAreaHandlePointerDown = (edge: 'in' | 'out', event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0 || !onSetWorkArea) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const onMove = (moveEvent: PointerEvent) => onSetWorkArea(edge, timeFromClientX(moveEvent.clientX));
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp, { once: true });
+    window.addEventListener('pointercancel', onUp, { once: true });
+  };
+
   // Ruler Scrubbing
   const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -1010,6 +1025,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               >
                 WA
               </button>
+              <span className="px-1.5 text-[9px] font-mono-tabular text-[#9BA1AD]" title="Selected preview work-area duration">
+                {formatRulerTime(workArea.inTime)} – {formatRulerTime(workArea.outTime)} · {(workArea.outTime - workArea.inTime).toFixed(2)}s
+              </span>
             </div>
           )}
         </div>
@@ -1292,19 +1310,22 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 );
               })}
 
-              {/* Work Area In/Out Highlight Bracket */}
+              {/* Work Area range — drag either end to trim the preview loop. */}
               {workArea && workArea.outTime > workArea.inTime && (
-                <div
-                  style={{
-                    left: workArea.inTime * pxPerSecond,
-                    width: (workArea.outTime - workArea.inTime) * pxPerSecond,
-                  }}
-                  className={`absolute bottom-0 h-1.5 pointer-events-none border-x ${
-                    workArea.enabled
-                      ? 'bg-[#3B82F6]/60 border-[#93C5FD]'
-                      : 'bg-[#3B82F6]/20 border-[#4B5563]'
-                  }`}
-                />
+                <>
+                  <div
+                    style={{ left: workArea.inTime * pxPerSecond, width: (workArea.outTime - workArea.inTime) * pxPerSecond }}
+                    className={workArea.enabled ? 'absolute bottom-0 h-1.5 pointer-events-none border-x bg-[#3B82F6]/60 border-[#93C5FD]' : 'absolute bottom-0 h-1.5 pointer-events-none border-x bg-[#3B82F6]/20 border-[#4B5563]'}
+                  />
+                  <button type="button" aria-label="Resize Work Area In Point" title="Drag to change Work Area start"
+                    onPointerDown={(event) => handleWorkAreaHandlePointerDown('in', event)}
+                    style={{ left: workArea.inTime * pxPerSecond - 5 }}
+                    className="absolute top-0 z-30 h-4 w-2.5 -translate-x-1/2 cursor-ew-resize rounded-sm border border-[#DBEAFE] bg-[#60A5FA] shadow-[0_0_0_2px_rgba(59,130,246,.22)]" />
+                  <button type="button" aria-label="Resize Work Area Out Point" title="Drag to change Work Area end"
+                    onPointerDown={(event) => handleWorkAreaHandlePointerDown('out', event)}
+                    style={{ left: workArea.outTime * pxPerSecond - 5 }}
+                    className="absolute top-0 z-30 h-4 w-2.5 -translate-x-1/2 cursor-ew-resize rounded-sm border border-[#DBEAFE] bg-[#60A5FA] shadow-[0_0_0_2px_rgba(59,130,246,.22)]" />
+                </>
               )}
 
               {/* Timeline Markers */}

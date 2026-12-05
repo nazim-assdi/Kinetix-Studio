@@ -1502,33 +1502,43 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             />
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Font Family
-                <select
-                  aria-label="Text Font Family"
+                <input type="text" list="kinetix-system-fonts" aria-label="Text Font Family"
                   value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { fontFamily: e.target.value })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
-                >
-                  <option>Plus Jakarta Sans</option>
-                  <option>Arial</option>
-                  <option>Arial Black</option>
-                  <option>Impact</option>
-                  <option>Georgia</option>
-                  <option>Times New Roman</option>
-                  <option>Trebuchet MS</option>
-                  <option>Courier New</option>
-                  <option>Verdana</option>
-                  <option>Tahoma</option>
-                </select>
+                  placeholder="Type an installed font name" />
+                <datalist id="kinetix-system-fonts">
+                  {['Arial','Arial Black','Arial Narrow','Aptos','Calibri','Cambria','Candara','Comic Sans MS','Consolas','Courier New','Georgia','Impact','Inter','Montserrat','Nirmala UI','Noto Sans Bengali','Noto Serif Bengali','Plus Jakarta Sans','Roboto','Segoe UI','SolaimanLipi','Kalpurush','Siyam Rupali','Nikosh','SutonnyMJ','Tahoma','Times New Roman','Trebuchet MS','Verdana'].map((font) => <option key={font} value={font} />)}
+                </datalist>
               </label>
               <label className="text-[10px] text-[#9BA1AD]">Alignment
-                <select
-                  aria-label="Text Alignment"
-                  value={selectedClip.textProps.align}
-                  onChange={(e) => onUpdateTextProps(selectedClip.id, { align: e.target.value as 'left' | 'center' | 'right' })}
-                  className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
-                >
-                  <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+                <select aria-label="Text Alignment" value={selectedClip.textProps.align}
+                  onChange={(e) => onUpdateTextProps(selectedClip.id, { align: e.target.value as 'left' | 'center' | 'right' | 'justify' })}
+                  className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white">
+                  <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option>
                 </select>
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="text-[10px] text-[#9BA1AD]">Font Style
+                <select aria-label="Text Font Style"
+                  value={selectedClip.textProps.fontStyle === 'italic' ? (selectedClip.textProps.fontWeight >= 600 ? 'bold-italic' : 'italic') : (selectedClip.textProps.fontWeight >= 600 ? 'bold' : 'regular')}
+                  onChange={(e) => {
+                    const style = e.target.value;
+                    onUpdateTextProps(selectedClip.id, {
+                      fontStyle: style === 'italic' || style === 'bold-italic' ? 'italic' : 'normal',
+                      fontWeight: style === 'bold' || style === 'bold-italic' ? 700 : 400,
+                    });
+                  }}
+                  className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white">
+                  <option value="regular">Regular</option><option value="bold">Bold</option><option value="italic">Italic</option><option value="bold-italic">Bold Italic</option>
+                </select>
+              </label>
+              <label className="block text-[10px] text-[#9BA1AD]">
+                Font Weight · {selectedClip.textProps.fontWeight}
+                <ScrubbyNumberInput ariaLabel="Font Weight" step={100} value={selectedClip.textProps.fontWeight}
+                  onChange={(value) => onUpdateTextProps(selectedClip.id, { fontWeight: value })}
+                  className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -1539,15 +1549,21 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
-                Font Weight · {selectedClip.textProps.fontWeight}
-                <ScrubbyNumberInput ariaLabel="Font Weight" step={100} value={selectedClip.textProps.fontWeight}
-                  onChange={(value) => onUpdateTextProps(selectedClip.id, { fontWeight: value })}
-                  className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
-              </label>
-              <label className="block text-[10px] text-[#9BA1AD]">
                 Tracking · {selectedClip.textProps.letterSpacing}px
                 <ScrubbyNumberInput ariaLabel="Letter Spacing" step={1} unit="px" value={selectedClip.textProps.letterSpacing}
                   onChange={(value) => onUpdateTextProps(selectedClip.id, { letterSpacing: value })}
+                  className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+              </label>
+              <label className="block text-[10px] text-[#9BA1AD]">
+                Line Height · {Math.round(selectedClip.textProps.lineHeight ?? selectedClip.textProps.fontSize * 1.22)}px
+                <ScrubbyNumberInput ariaLabel="Line Height" step={1} unit="px" value={selectedClip.textProps.lineHeight ?? Math.round(selectedClip.textProps.fontSize * 1.22)}
+                  onChange={(value) => onUpdateTextProps(selectedClip.id, { lineHeight: value })}
+                  className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+              </label>
+              <label className="block text-[10px] text-[#9BA1AD]">
+                Baseline Shift · {selectedClip.textProps.baselineShift ?? 0}px
+                <ScrubbyNumberInput ariaLabel="Baseline Shift" step={1} unit="px" value={selectedClip.textProps.baselineShift ?? 0}
+                  onChange={(value) => onUpdateTextProps(selectedClip.id, { baselineShift: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
@@ -1565,12 +1581,66 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <RgbColorControl label="Text Background" value={selectedClip.textProps.backgroundColor ?? '#111827'}
                 onChange={(backgroundColor) => onUpdateTextProps(selectedClip.id, { backgroundColor })} />
             </div>
-            <GradientEditor label="Text Fill Gradient" value={selectedClip.textProps.fillGradient}
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-[10px] text-[#9BA1AD]">
+                Background Padding · {selectedClip.textProps.backgroundPadding ?? 16}px
+                <ScrubbyNumberInput ariaLabel="Text Background Padding" step={1} unit="px" value={selectedClip.textProps.backgroundPadding ?? 16}
+                  onChange={(value) => onUpdateTextProps(selectedClip.id, { backgroundPadding: value })}
+                  className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+              </label>
+              <label className="block text-[10px] text-[#9BA1AD]">
+                Corner Radius · {selectedClip.textProps.backgroundRadius ?? 6}px
+                <ScrubbyNumberInput ariaLabel="Text Background Corner Radius" step={1} unit="px" value={selectedClip.textProps.backgroundRadius ?? 6}
+                  onChange={(value) => onUpdateTextProps(selectedClip.id, { backgroundRadius: value })}
+                  className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+              </label>
+            </div>
+            <GradientEditor label="Text Fill Gradient · Linear / Radial" value={selectedClip.textProps.fillGradient}
               fallbackStart={selectedClip.textProps.color} fallbackEnd={selectedClip.textProps.strokeColor ?? '#38BDF8'}
               onChange={(fillGradient) => onUpdateTextProps(selectedClip.id, { fillGradient })} />
             <GradientEditor label="Text Outline Gradient" value={selectedClip.textProps.strokeGradient}
               fallbackStart={selectedClip.textProps.strokeColor ?? '#0F172A'} fallbackEnd={selectedClip.textProps.color}
               onChange={(strokeGradient) => onUpdateTextProps(selectedClip.id, { strokeGradient })} />
+            <div className="rounded-md border border-[#303744] bg-[#11151B] p-2.5 space-y-2">
+              <label className="flex items-center gap-2 text-[11px] font-semibold text-[#D4E4F8]">
+                <input type="checkbox" checked={Boolean(selectedClip.textProps.shadowEnabled)}
+                  onChange={(e) => onUpdateTextProps(selectedClip.id, { shadowEnabled: e.target.checked })}
+                  className="accent-[#60A5FA]" />
+                Drop Shadow
+              </label>
+              {selectedClip.textProps.shadowEnabled && (
+                <>
+                  <RgbColorControl compact label="Shadow Color" value={selectedClip.textProps.shadowColor ?? '#000000'}
+                    onChange={(shadowColor) => onUpdateTextProps(selectedClip.id, { shadowColor })} />
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block text-[10px] text-[#9BA1AD]">
+                      Distance · {selectedClip.textProps.shadowDistance ?? 6}px
+                      <ScrubbyNumberInput ariaLabel="Shadow Distance" step={1} unit="px" value={selectedClip.textProps.shadowDistance ?? 6}
+                        onChange={(value) => onUpdateTextProps(selectedClip.id, { shadowDistance: value })}
+                        className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                    </label>
+                    <label className="block text-[10px] text-[#9BA1AD]">
+                      Blur · {selectedClip.textProps.shadowBlur ?? 12}px
+                      <ScrubbyNumberInput ariaLabel="Shadow Blur" step={1} unit="px" value={selectedClip.textProps.shadowBlur ?? 12}
+                        onChange={(value) => onUpdateTextProps(selectedClip.id, { shadowBlur: value })}
+                        className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                    </label>
+                    <label className="block text-[10px] text-[#9BA1AD]">
+                      Opacity · {selectedClip.textProps.shadowOpacity ?? 70}%
+                      <ScrubbyNumberInput ariaLabel="Shadow Opacity" step={1} unit="%" value={selectedClip.textProps.shadowOpacity ?? 70}
+                        onChange={(value) => onUpdateTextProps(selectedClip.id, { shadowOpacity: value })}
+                        className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                    </label>
+                    <label className="block text-[10px] text-[#9BA1AD]">
+                      Angle · {selectedClip.textProps.shadowAngle ?? 45}°
+                      <ScrubbyNumberInput ariaLabel="Shadow Angle" step={1} unit="°" value={selectedClip.textProps.shadowAngle ?? 45}
+                        onChange={(value) => onUpdateTextProps(selectedClip.id, { shadowAngle: value })}
+                        className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                    </label>
+                  </div>
+                </>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               <button type="button" onClick={() => onUpdateTextProps(selectedClip.id, { backgroundColor: undefined })}
                 className="px-2 py-1 rounded bg-[#232730] text-[10px] text-[#9BA1AD] hover:text-white">No Background</button>

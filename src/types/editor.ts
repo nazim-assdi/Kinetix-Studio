@@ -383,13 +383,26 @@ export interface GradientFill {
 export interface TextLayerProps {
   text: string;
   fontSize: number;
+  /** Any installed system font family; users may type a family name directly. */
   fontFamily?: string;
+  fontStyle?: 'normal' | 'italic';
   color: string;
   fillGradient?: GradientFill;
   fontWeight: number;
   letterSpacing: number;
-  align: 'left' | 'center' | 'right';
+  lineHeight?: number;
+  /** Positive values raise the text relative to its baseline. */
+  baselineShift?: number;
+  align: 'left' | 'center' | 'right' | 'justify';
   backgroundColor?: string;
+  backgroundPadding?: number;
+  backgroundRadius?: number;
+  shadowEnabled?: boolean;
+  shadowColor?: string;
+  shadowDistance?: number;
+  shadowBlur?: number;
+  shadowOpacity?: number;
+  shadowAngle?: number;
   /** Depth of the text extrusion in local layer pixels; used when the layer's 3D switch is enabled. */
   extrusionDepth?: number;
   extrusionColor?: string;

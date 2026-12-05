@@ -118,11 +118,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  const timelineEndTime = clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
-  const startSec = rangeMode === 'workArea' && workArea ? Math.max(0, workArea.inTime) : 0;
+  const contentEndTime = clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0);
+  const renderEndLimit = Math.max(0.2, contentEndTime);
+  const startSec = rangeMode === 'workArea' && workArea
+    ? Math.min(Math.max(0, workArea.inTime), Math.max(0, renderEndLimit - 0.2))
+    : 0;
   const endSec = rangeMode === 'workArea' && workArea
-    ? Math.max(startSec + 0.2, Math.min(timelineEndTime, workArea.outTime))
-    : timelineEndTime;
+    ? Math.min(renderEndLimit, Math.max(startSec + 0.2, workArea.outTime))
+    : renderEndLimit;
   const exportDuration = Number((endSec - startSec).toFixed(2));
 
   const handleSnapshotPng = async () => {
@@ -466,7 +469,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 onChange={(e) => setRangeMode(e.target.value as 'full' | 'workArea')}
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
               >
-                <option value="full">Entire Timeline (0.0s – {timelineEndTime.toFixed(1)}s)</option>
+                <option value="full">All Layers (0.0s – {contentEndTime.toFixed(1)}s)</option>
                 {workArea && (
                   <option value="workArea">
                     Work Area ({workArea.inTime.toFixed(1)}s – {workArea.outTime.toFixed(1)}s)
