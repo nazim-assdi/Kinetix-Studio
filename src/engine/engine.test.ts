@@ -83,6 +83,9 @@ import { createClothRig, createSoftBodyRig, createFluidRig, createHairRig, SPHFl
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
 import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
+import { inpaintRgba } from './contentAwareFill';
+import { connectColorNodes, createDefaultColorNodeGraph, evaluateColorNodeGraph, updateColorNode } from './colorGraph';
+import { DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
 import { applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from './scenePostEffects3d';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
@@ -1249,6 +1252,56 @@ test('playback speed is clamped to the extended 0.01x–100x range', () => {
   assert.equal(getClipSpeedAtLocalTime(fast, 0), 100);
   assert.equal(getClipSourceElapsedTime(slow, 2), 0.02);
   assert.equal(getClipSourceElapsedTime(fast, 2), 200);
+});
+
+test('content-aware inpainting reconstructs a masked patch from surrounding pixels', () => {
+  const width = 11, height = 11;
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  const mask = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const index = (y * width + x) * 4;
+    pixels[index] = 72;
+    pixels[index + 1] = 128;
+    pixels[index + 2] = 184;
+    pixels[index + 3] = 255;
+    if (x >= 4 && x <= 6 && y >= 4 && y <= 6) {
+      mask[y * width + x] = 1;
+      pixels[index] = 240;
+      pixels[index + 1] = 16;
+      pixels[index + 2] = 16;
+    }
+  }
+  const filled = inpaintRgba(pixels, width, height, mask, 'standard');
+  const center = (5 * width + 5) * 4;
+  assert.ok(Math.abs(filled[center] - 72) <= 1);
+  assert.ok(Math.abs(filled[center + 1] - 128) <= 1);
+  assert.ok(Math.abs(filled[center + 2] - 184) <= 1);
+  assert.equal(filled[center + 3], 255);
+});
+
+test('color node graph evaluates only nodes connected from Media In to Media Out', () => {
+  const grade = { ...DEFAULT_COLOR_GRADE, enabled: true, contrast: 154, saturation: 132 };
+  const graph = createDefaultColorNodeGraph(grade);
+  const evaluated = evaluateColorNodeGraph(graph, grade);
+  assert.equal(evaluated?.contrast, 154);
+  assert.equal(evaluated?.saturation, 132);
+
+  const bypassPrimary = updateColorNode(graph, 'color-primary', { enabled: false });
+  const bypassed = evaluateColorNodeGraph(bypassPrimary, grade);
+  assert.equal(bypassed?.contrast, 100);
+
+  const disconnected = {
+    ...graph,
+    connections: graph.connections.filter((edge) => edge.from !== 'color-primary' && edge.to !== 'color-primary'),
+  };
+  const withoutPrimary = evaluateColorNodeGraph(disconnected, grade);
+  assert.equal(withoutPrimary?.contrast, 100);
+});
+
+test('color graph connections reject feedback cycles', () => {
+  const graph = createDefaultColorNodeGraph(DEFAULT_COLOR_GRADE);
+  assert.throws(() => connectColorNodes(graph, 'color-output', 'color-input'), /feedback loop/);
+  assert.equal(connectColorNodes(graph, 'color-input', 'color-primary').connections.length, graph.connections.length);
 });
 
 test('volume keyframes evaluate independently from transform properties', () => {
