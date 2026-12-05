@@ -848,6 +848,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   onDragStart={(event) => {
                     if (activeTab === 'sfx') return;
                     event.dataTransfer.setData('application/x-kinetix-preset', JSON.stringify(preset));
+                    if (preset.category === 'Transition') {
+                      event.dataTransfer.setData('application/x-kinetix-transition', 'true');
+                    }
                     event.dataTransfer.effectAllowed = 'copy';
                   }}
                   onMouseEnter={() => {
