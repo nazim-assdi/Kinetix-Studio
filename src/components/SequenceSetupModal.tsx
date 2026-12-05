@@ -33,13 +33,22 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
-    setName(initialValue.name || 'Untitled Sequence');
-    setWidth(initialValue.width);
-    setHeight(initialValue.height);
-    setFps(initialValue.fps);
-    setDuration(initialValue.duration);
-    const matching = SEQUENCE_PRESETS.find((item) => item.width === initialValue.width && item.height === initialValue.height && item.fps === initialValue.fps);
-    setPresetId(matching?.id ?? 'custom');
+    if (mode === 'edit') {
+      setName(initialValue.name || 'Untitled Sequence');
+      setWidth(initialValue.width);
+      setHeight(initialValue.height);
+      setFps(initialValue.fps);
+      setDuration(initialValue.duration);
+      const matching = SEQUENCE_PRESETS.find((item) => item.width === initialValue.width && item.height === initialValue.height && item.fps === initialValue.fps);
+      setPresetId(matching?.id ?? 'custom');
+    } else {
+      setName('Untitled Sequence');
+      setWidth(1920);
+      setHeight(1080);
+      setFps(30);
+      setDuration(30);
+      setPresetId('1080p');
+    }
   }, [isOpen, initialValue, mode]);
 
   if (!isOpen) return null;
