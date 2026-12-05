@@ -1244,14 +1244,15 @@ function renderAdvancedPixelEffect(
   width: number,
   height: number,
   fx: EffectItem,
-  time: number
+  time: number,
+  quality: 'preview' | 'final'
 ): boolean {
   const supported: AdvancedEffectType[] = [
     'blackwhite', 'exposure', 'vibrance', 'duotone', 'channelmixer',
     'noise', 'scanlines', 'halftone', 'channelshift', 'bevelalpha', 'mattechoker',
   ];
   if (!supported.includes(fx.type as AdvancedEffectType)) return false;
-  const scale = Math.min(1, 960 / Math.max(1, width), 540 / Math.max(1, height));
+  const scale = quality === 'final' ? 1 : Math.min(1, 960 / Math.max(1, width), 540 / Math.max(1, height));
   const sw = Math.max(1, Math.round(width * scale));
   const sh = Math.max(1, Math.round(height * scale));
   const scratch = getScratchCanvas(mediaCache, 'advanced-pixels-' + fx.type, sw, sh);
@@ -1373,11 +1374,12 @@ function renderAdvancedWarpEffect(
   width: number,
   height: number,
   fx: EffectItem,
-  time: number
+  time: number,
+  quality: 'preview' | 'final'
 ): boolean {
   const supported: AdvancedEffectType[] = ['bulge', 'spherize', 'twirl', 'ripple', 'offset', 'kaleidoscope', 'turbulentdisplace', 'lensdistortion'];
   if (!supported.includes(fx.type as AdvancedEffectType)) return false;
-  const scale = Math.min(1, 800 / Math.max(1, width), 450 / Math.max(1, height));
+  const scale = quality === 'final' ? 1 : Math.min(1, 800 / Math.max(1, width), 450 / Math.max(1, height));
   const sw = Math.max(1, Math.round(width * scale));
   const sh = Math.max(1, Math.round(height * scale));
   const scratch = getScratchCanvas(mediaCache, 'advanced-warp-' + fx.type, sw, sh);
@@ -1455,7 +1457,8 @@ function applyAdvancedPostEffect(
   height: number,
   fx: EffectItem,
   time: number,
-  mediaCache: MediaCache
+  mediaCache: MediaCache,
+  quality: 'preview' | 'final'
 ): boolean {
   const type = fx.type as AdvancedEffectType;
   if (fx.pluginId && fx.pluginEffectId) {
@@ -1469,13 +1472,13 @@ function applyAdvancedPostEffect(
     ctx.globalCompositeOperation = 'source-over';
     ctx.filter = 'none';
     ctx.clearRect(0, 0, width, height);
-    const rendered = renderRegisteredPluginEffect(fx, input, ctx, { width, height, time, quality: 'preview' });
+    const rendered = renderRegisteredPluginEffect(fx, input, ctx, { width, height, time, quality });
     if (!rendered) ctx.drawImage(input, 0, 0, width, height);
     ctx.restore();
     return true;
   }
-  if (renderAdvancedPixelEffect(ctx, mediaCache, width, height, fx, time)) return true;
-  if (renderAdvancedWarpEffect(ctx, mediaCache, width, height, fx, time)) return true;
+  if (renderAdvancedPixelEffect(ctx, mediaCache, width, height, fx, time, quality)) return true;
+  if (renderAdvancedWarpEffect(ctx, mediaCache, width, height, fx, time, quality)) return true;
   const p = fx.params;
   const sourceCanvas = (key: string) => {
     const canvas = getScratchCanvas(mediaCache, key, width, height);
@@ -1624,11 +1627,12 @@ function applyPostOverlays(
   height: number,
   effects: EffectItem[],
   time: number,
-  mediaCache: MediaCache
+  mediaCache: MediaCache,
+  quality: 'preview' | 'final' = 'preview'
 ) {
   for (const fx of effects) {
     if (!fx.enabled) continue;
-    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache)) continue;
+    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache, quality)) continue;
 
     if (fx.type === 'invert') {
       applyPixelPostEffect(ctx, mediaCache, width, height, 'invert', fx.params);
@@ -2086,6 +2090,8 @@ export interface RenderOptions {
   activeTool?: ToolMode;
   /** Preview backing-store scale; capped to avoid excessive GPU/CPU memory use. */
   renderScale?: number;
+  /** Final export keeps spatial effects at full output resolution; preview stays CPU-friendly. */
+  quality?: 'preview' | 'final';
   viewportOrbit?: ViewportOrbitState;
   /** Extra editable stage around the sequence frame, in composition pixels. Preview only. */
   previewOverflow?: number;
@@ -2428,6 +2434,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     drawGizmo = true,
     activeTool = 'select',
     renderScale = 1,
+    quality: renderQuality = 'preview',
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
     recursionDepth = 0,
@@ -2781,6 +2788,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         drawGizmo: false,
         activeTool: 'select',
         renderScale: 1,
+        quality: renderQuality,
         recursionDepth: recursionDepth + 1,
       });
       renderCtx.drawImage(nestedCanvas, -baseW / 2, -baseH / 2, baseW, baseH);
@@ -3832,7 +3840,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     if (evaluatedEffects.some((effect) => effect.enabled)) {
       // The renderer owns both legacy post effects and the extensible native plug-in stack.
-      applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache);
+      applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache, renderQuality);
     }
 
     if (evaluatedMask?.enabled && maskTransform) {
@@ -4341,7 +4349,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             ctx.drawImage(temp, 0, 0);
           }
         }
-        applyPostOverlays(ctx, width, height, adjustmentEffects, playheadTime, mediaCache);
+        applyPostOverlays(ctx, width, height, adjustmentEffects, playheadTime, mediaCache, renderQuality);
         continue;
       }
 
