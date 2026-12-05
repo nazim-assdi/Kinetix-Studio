@@ -577,6 +577,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     track: TimelineTrack
   ) => {
     e.stopPropagation();
+    setSelectedTransitionIncomingId(null);
+    setTransitionContextMenu(null);
     if (e.button !== 0) return;
     const clickTime = timeFromClientX(e.clientX);
 
