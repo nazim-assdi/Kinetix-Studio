@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import {
   ColorWheelGrade,
+  ColorNodeGraph,
   CameraTrackSolution,
   EffectType,
   FusionGraph,
@@ -98,6 +99,7 @@ interface ProjectBinPanelProps {
   onPreviewSfx: (preset: NonNullable<MotionPresetItem['sfxPreset']>) => void;
   onAddSfxToTimeline: (preset: NonNullable<MotionPresetItem['sfxPreset']>) => void;
   onUpdateColorGrade: (clipId: string, grade: ColorWheelGrade) => void;
+  onUpdateColorGraph: (clipId: string, graph: ColorNodeGraph) => void;
   onUpdateTrackData: (clipId: string, data: MotionTrackData) => void;
   onApplyTrackToLayer: (sourceClipId: string, targetClipId: string) => void;
   onApplyCameraTrack: (targetCameraId: string | null, sourceClipId: string, solution: CameraTrackSolution) => void;
@@ -158,6 +160,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onPreviewSfx,
   onAddSfxToTimeline,
   onUpdateColorGrade,
+  onUpdateColorGraph,
   onUpdateTrackData,
   onApplyTrackToLayer,
   onApplyCameraTrack,
@@ -978,6 +981,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
               )
               .join('|')}`}
             onUpdateColorGrade={onUpdateColorGrade}
+            onUpdateColorGraph={onUpdateColorGraph}
           />
         )}
 
