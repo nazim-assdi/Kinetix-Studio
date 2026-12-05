@@ -77,7 +77,7 @@ import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectPar
 import { createMediaCache } from './renderer/canvasRenderer';
 import { loadNamedProject, loadProjectFromIndexedDb, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
 import { orderFusionEffectIds } from './engine/fusionGraph';
-import { createTimelineTransition, resolveTransitionPairForClip } from './engine/transitions';
+import { createTimelineEdgeTransition, createTimelineTransition, isTransitionableClip, resolveTransitionPairForClip, type TimelineClipEdge } from './engine/transitions';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { audioEngine } from './audio/audioEngine';
 import { TopToolbar } from './components/TopToolbar';
@@ -2150,6 +2150,33 @@ export default function App() {
   };
 
 
+  const handleAttachTransitionAtClipEdge = (clipId: string, edge: TimelineClipEdge, item: MotionPresetItem) => {
+    if (item.category !== 'Transition') return;
+    const clip = clips.find((candidate) => candidate.id === clipId);
+    const track = clip ? tracks.find((candidate) => candidate.id === clip.trackId) : null;
+    if (!clip || !track || track.kind !== 'video' || track.locked || !isTransitionableClip(clip)) return;
+
+    const baseTransition = createTimelineEdgeTransition(item, composition.fps, edge);
+    const duration = Math.min(baseTransition.duration, clip.duration);
+    if (duration < 2 / Math.max(1, composition.fps) - 0.0001) {
+      setSaveBadgeText('Clip is too short for a transition');
+      window.setTimeout(() => setSaveBadgeText(null), 2000);
+      return;
+    }
+
+    const transition = { ...baseTransition, duration };
+    const nextClips = clips.map((candidate) => {
+      if (candidate.id !== clipId) return candidate;
+      return edge === 'in'
+        ? { ...candidate, edgeTransitionIn: transition }
+        : { ...candidate, edgeTransitionOut: transition };
+    });
+    commitHistory(tracks, nextClips);
+    setSelectedClipId(clipId);
+    setSaveBadgeText(edge === 'in' ? 'Fade from black added' : 'Fade to black added');
+    window.setTimeout(() => setSaveBadgeText(null), 1800);
+  };
+
   const handleAttachTransitionsAtEditPoint = (anchorClipIds: string[], item: MotionPresetItem) => {
     if (item.category !== 'Transition') return;
     let nextClips = [...clips];
@@ -3768,6 +3795,7 @@ export default function App() {
           onDropPreset={(clipId, item) => handleApplyCatalogPreset(item, clipId)}
           onDropPresetToSelection={handleApplyCatalogPresetToClips}
           onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
+          onDropTransitionAtClipEdge={handleAttachTransitionAtClipEdge}
           onMoveKeyframe={handleMoveKeyframe}
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}
