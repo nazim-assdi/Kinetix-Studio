@@ -434,7 +434,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           }
         }}
         title="Drag tab bar to swap panel side"
-        className="grid grid-cols-5 border-b border-[#2B303A] px-1 pt-1 pb-0.5 gap-0.5 bg-[#14161A] cursor-grab"
+        className="grid grid-cols-6 border-b border-[#2B303A] px-1 pt-1 pb-0.5 gap-0.5 bg-[#14161A] cursor-grab"
       >
         {tabs.map((tab) => (
           <button
@@ -442,14 +442,14 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             type="button"
             onClick={() => onChangeTab(tab.id)}
             title={tab.label}
-            className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-[9px] font-medium rounded border-b-2 transition-colors whitespace-nowrap ${
+            aria-label={tab.label}
+            className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[9px] font-medium rounded border-b-2 transition-colors whitespace-nowrap ${
               activeTab === tab.id
                 ? 'border-[#3B82F6] text-white bg-[#181A1F]'
                 : 'border-transparent text-[#9BA1AD] hover:text-white'
             }`}
           >
             {tab.icon}
-            <span>{tab.label}</span>
           </button>
         ))}
       </div>

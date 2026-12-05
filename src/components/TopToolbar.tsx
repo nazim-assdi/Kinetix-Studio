@@ -109,15 +109,15 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const mediaInputRef = React.useRef<HTMLInputElement>(null);
   const subtitleInputRef = React.useRef<HTMLInputElement>(null);
 
-  const workspaces: { id: WorkspacePreset; label: string }[] = [
-    { id: 'compositing', label: 'Compositing' },
-    { id: 'media', label: 'Media' },
-    { id: 'cut', label: 'Cut' },
-    { id: 'editing', label: 'Editing' },
-    { id: 'color', label: 'Color & FX' },
-    { id: 'fusion', label: 'Fusion' },
-    { id: 'fairlight', label: 'Fairlight' },
-    { id: 'motion3d', label: '3D & Cam' },
+  const workspaces: { id: WorkspacePreset; label: string; icon: React.ReactNode }[] = [
+    { id: 'compositing', label: 'Compositing', icon: <Layers className="h-3.5 w-3.5" /> },
+    { id: 'media', label: 'Media', icon: <Film className="h-3.5 w-3.5" /> },
+    { id: 'cut', label: 'Cut', icon: <Scissors className="h-3.5 w-3.5" /> },
+    { id: 'editing', label: 'Editing', icon: <MousePointer2 className="h-3.5 w-3.5" /> },
+    { id: 'color', label: 'Color & FX', icon: <Sun className="h-3.5 w-3.5" /> },
+    { id: 'fusion', label: 'Fusion', icon: <Box className="h-3.5 w-3.5" /> },
+    { id: 'fairlight', label: 'Fairlight', icon: <BarChart2 className="h-3.5 w-3.5" /> },
+    { id: 'motion3d', label: '3D & Cam', icon: <Cuboid className="h-3.5 w-3.5" /> },
   ];
 
   const tools: {
@@ -286,13 +286,16 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               key={ws.id}
               type="button"
               onClick={() => onChangeWorkspace(ws.id)}
-              className={`px-1.5 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+              title={ws.label}
+              aria-label={ws.label}
+              aria-pressed={workspace === ws.id}
+              className={`flex items-center justify-center rounded p-1.5 transition-colors shrink-0 ${
                 workspace === ws.id
                   ? 'bg-[#282D37] text-white'
-                  : 'text-[#9BA1AD] hover:text-[#E6E8EC]'
+                  : 'text-[#9BA1AD] hover:text-[#E6E8EC] hover:bg-[#202329]'
               }`}
             >
-              {ws.label}
+              {ws.icon}
             </button>
           ))}
         </nav>

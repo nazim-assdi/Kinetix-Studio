@@ -133,7 +133,8 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
       const requestedIndex = initialKeyframeId
         ? frames.findIndex((keyframe) => keyframe.id === initialKeyframeId)
         : 0;
-      const index = Math.max(0, Math.min(Math.max(0, frames.length - 1), requestedIndex));
+      const maxSegmentIndex = frames.length >= 2 ? frames.length - 2 : 0;
+      const index = Math.max(0, Math.min(maxSegmentIndex, requestedIndex));
       setSelectedProp(firstWithKfs);
       setSegmentIdx(index);
       const keyframe = frames[index];
