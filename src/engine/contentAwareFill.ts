@@ -35,7 +35,7 @@ export function inpaintRgba(
   let frontier = new Int32Array(capacity);
   let frontierCount = 0;
   const queued = new Uint8Array(capacity);
-  const nextFrontier = new Int32Array(capacity);
+  let nextFrontier = new Int32Array(capacity);
   const read = (index: number, channel: number) => output[index * 4 + channel];
 
   // Seed only masked pixels touching existing image data; each wave visits its
@@ -109,7 +109,7 @@ export function inpaintRgba(
     }
     const swap = frontier;
     frontier = nextFrontier;
-    nextFrontier.set(swap.subarray(0, nextCount), 0);
+    nextFrontier = swap;
     frontierCount = nextCount;
   }
   return output;
