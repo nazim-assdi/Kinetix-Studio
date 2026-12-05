@@ -68,6 +68,7 @@ export type { LeftDockTab } from '../types/editor';
 
 interface ProjectBinPanelProps {
   assets: ProjectAsset[];
+  projectName: string;
   tracks: TimelineTrack[];
   allClips: TimelineClip[];
   selectedClip: TimelineClip | null;
@@ -124,6 +125,7 @@ interface ProjectBinPanelProps {
 
 export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   assets,
+  projectName,
   tracks,
   allClips,
   selectedClip,
@@ -565,7 +567,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       <div className="flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0">
         {activeTab === 'source' && <SourceMonitorPanel assets={assets} fps={fps} onInsertAssetRange={onInsertAssetRange} />}
         {activeTab === 'remove' && <ContentAwareFillPanel selectedClip={selectedClip} onUpdate={onUpdateContentAwareFill} />}
-        {activeTab === 'backup' && <MediaBackupPanel projectName={assets[0]?.name ? assets[0].name.replace(/\.[^.]+$/, '') : 'Kinetix-Project'} createProjectBackup={onCreateProjectBackup} />}
+        {activeTab === 'backup' && <MediaBackupPanel projectName={projectName} createProjectBackup={onCreateProjectBackup} />}
         {activeTab === 'bin' &&
           (filteredAssets.length === 0 ? (
             <p className="text-xs text-[#6E7685] text-center py-6">
