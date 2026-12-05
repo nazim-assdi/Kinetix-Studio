@@ -39,6 +39,7 @@ import { DAVINCI_LUTS, DEFAULT_COLOR_GRADE } from './data/megaCatalog';
 import {
   evaluateAnimatableValue,
   evaluateClipTransform,
+  getClipSourceElapsedTime,
   moveKeyframe,
   removeKeyframeAtTime,
   togglePropertyKeyframing,
@@ -349,6 +350,7 @@ export default function App() {
   });
   const [projectStorageReady, setProjectStorageReady] = useState(false);
   const [sequenceSetupOpen, setSequenceSetupOpen] = useState(false);
+  const [sequenceSetupMode, setSequenceSetupMode] = useState<'create' | 'edit'>('create');
   const [tool, setTool] = useState<ToolMode>('select');
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [loopEnabled, setLoopEnabled] = useState(true);
@@ -535,7 +537,9 @@ export default function App() {
 
   const handleChangeWorkspace = (w: WorkspacePreset) => {
     setWorkspace(w);
-    if (w === 'color') setLeftTab('color');
+    if (w === 'media') setLeftTab('bin');
+    else if (w === 'cut') setLeftTab('transitions');
+    else if (w === 'color') setLeftTab('color');
     else if (w === 'fusion') setLeftTab('fusion');
     else if (w === 'fairlight') setLeftTab('audio');
     else if (w === 'editing') setLeftTab('bin');
@@ -719,7 +723,7 @@ export default function App() {
   );
 
   const insertAssetToTimeline = useCallback(
-    (asset: ProjectAsset, targetTrackId?: string, startTime?: number) => {
+    (asset: ProjectAsset, targetTrackId?: string, startTime?: number, sourceIn = 0, sourceDuration?: number) => {
       const targetTrack = targetTrackId ? tracks.find((track) => track.id === targetTrackId) : undefined;
 
       // Dropping a video asset onto an audio lane extracts only its audio edit.
@@ -730,6 +734,8 @@ export default function App() {
         const seed = asset.name.split('').reduce((sum, character) => sum + character.charCodeAt(0), 0);
         const audioOnlyClip = {
           ...audioClip,
+          sourceIn: Math.max(0, sourceIn),
+          duration: Math.max(0.05, Math.min(sourceDuration ?? audioClip.duration, asset.duration - Math.max(0, sourceIn))),
           name: `${asset.name} · Audio`,
           waveform: asset.waveform ?? generateWaveformPeaks(seed, 120),
         };
@@ -743,7 +749,7 @@ export default function App() {
 
       const builtClip = buildClipFromAsset(asset, targetTrackId, startTime);
       if (!builtClip) return;
-      let newClip = builtClip;
+      let newClip = { ...builtClip, sourceIn: Math.max(0, sourceIn), duration: Math.max(0.05, Math.min(sourceDuration ?? builtClip.duration, asset.duration - Math.max(0, sourceIn))) };
 
       let nextTracks = tracks;
       const companionAudio: TimelineClip[] = [];
