@@ -1,6 +1,4 @@
 import React from 'react';
-import { EffectTemplateShelf } from './EffectTemplateShelf';
-import { TextDesignShelf } from './TextDesignShelf';
 import {
   Clock,
   Diamond,
@@ -39,7 +37,7 @@ import {
 } from '../types/editor';
 import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
-import { EFFECT_LIBRARY, EFFECT_CATEGORY_ORDER } from '../engine/timelineOps';
+import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
 import { LEGACY_TEXT_ANIMATORS, TEXT_ANIMATORS } from '../data/textAnimators';
 import { RgbColorControl } from './RgbColorControl';
@@ -127,7 +125,6 @@ interface EffectControlsPanelProps {
       duckingAmount?: number;
     }
   ) => void;
-  onAddEffect: (clipId: string, type: EffectType) => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onUpdateEffectParam: (
     clipId: string,
@@ -142,7 +139,6 @@ interface EffectControlsPanelProps {
   onMoveEffect: (clipId: string, effectId: string, direction: 'up' | 'down') => void;
   onResetEffect: (clipId: string, effectId: string) => void;
   onResetEffectParam: (clipId: string, effectId: string, paramKey: string) => void;
-  onApplyEffectStack: (clipId: string, effects: EffectItem[], mode: 'replace' | 'merge') => void;
   onUpdateMask: (clipId: string, mask: LayerMask) => void;
   onApplyMotionPath?: (targetClipId: string, sourcePathClipId: string) => void;
   onClearMotionPath?: (targetClipId: string) => void;
@@ -365,7 +361,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onUpdateParticleProps,
   onUpdateVisualizerProps,
   onUpdateAudioProps,
-  onAddEffect,
   onToggleEffect,
   onUpdateEffectParam,
   onUpdateEffectRange,
@@ -375,7 +370,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onMoveEffect,
   onResetEffect,
   onResetEffectParam,
-  onApplyEffectStack,
   onUpdateMask,
   onApplyMotionPath,
   onClearMotionPath,
@@ -513,18 +507,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       ),
     }))
     .filter((group) => group.items.length > 0);
-  const availableEffects = EFFECT_LIBRARY
-    .filter((effect) => {
-      if (selectedClip.effects.some((applied) => applied.type === effect.type)) return false;
-      if (!effectSearchText) return true;
-      const haystack = [effect.name, effect.category, effect.description, effect.type].join(' ').toLowerCase();
-      return haystack.includes(effectSearchText);
-    })
-    .sort((a, b) => {
-      const ai = (EFFECT_CATEGORY_ORDER as readonly string[]).indexOf(a.category);
-      const bi = (EFFECT_CATEGORY_ORDER as readonly string[]).indexOf(b.category);
-      return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi);
-    });
   const updateSpeedRampPoint = (pointId: string, patch: Partial<SpeedRampPoint>) => {
     onUpdateSpeedRamp(
       selectedClip.id,
@@ -2222,51 +2204,21 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 3D Effects & Tools
               </button>
             </div>
-            <input
-              type="search"
-              aria-label={effectMode === '2D' ? 'Search 2D effects' : 'Search 3D effects and tools'}
-              placeholder={effectMode === '2D' ? 'Search 2D effects, categories or tools…' : 'Search 3D tools and features…'}
-              value={effectSearch}
-              onChange={(event) => setEffectSearch(event.target.value)}
-              className="w-full bg-[#11151B] border border-[#303744] rounded px-2.5 py-2 text-[11px] text-[#E6E8EC] placeholder:text-[#687181] focus:border-[#4B75B5] focus:outline-none"
-            />
-            {effectMode === '2D' ? (
-              <>
-              {selectedClip.kind === 'text' && selectedClip.textProps && (
-                <TextDesignShelf onApply={(preset) => {
-                  if (preset.enable3D && !selectedClip.is3D) onToggle3D(selectedClip.id);
-                  onUpdateTextProps(selectedClip.id, preset.props);
-                }} />
-              )}
-              <div className="flex items-center gap-2">
-                <select
-                  aria-label="Add Effect"
-                  value=""
-                  onChange={(e) => {
-                    if (e.target.value) {
-                      onAddEffect(selectedClip.id, e.target.value as EffectType);
-                      setEffectSearch('');
-                    }
-                  }}
-                  className="flex-1 min-w-0 bg-[#232730] hover:bg-[#2B303A] border border-[#323845] rounded px-2 py-1.5 text-[11px] font-medium text-[#E6E8EC] focus:outline-none cursor-pointer"
-                >
-                  <option value="">{availableEffects.length ? '+ Add matching effect' : 'No matching effects'}</option>
-                  {[...new Set(availableEffects.map((fx) => fx.category))].map((category) => (
-                    <optgroup key={category} label={`2D · ${category}`}>
-                      {availableEffects.filter((fx) => fx.category === category).map((fx) => (
-                        <option key={fx.type} value={fx.type}>2D · {fx.name}</option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-              </div>
-  
-              <EffectTemplateShelf
-                effects={selectedClip.effects}
-                disabled={false}
-                onApply={(effects, mode) => onApplyEffectStack(selectedClip.id, effects, mode)}
+            {effectMode === '3D' && (
+              <input
+                type="search"
+                aria-label="Search 3D effects and tools"
+                placeholder="Search 3D tools and features…"
+                value={effectSearch}
+                onChange={(event) => setEffectSearch(event.target.value)}
+                className="w-full bg-[#11151B] border border-[#303744] rounded px-2.5 py-2 text-[11px] text-[#E6E8EC] placeholder:text-[#687181] focus:border-[#4B75B5] focus:outline-none"
               />
-              </>
+            )}
+            {effectMode === '2D' ? (
+              <div className="rounded border border-[#34445A] bg-[#131D29] p-3">
+                <div className="text-[11px] font-semibold text-[#E4EDF8]">Browse the separate Effects Library</div>
+                <p className="mt-1.5 text-[10px] leading-4 text-[#94A6BC]">Native 2D effects and shader looks are grouped in the Effects tab of the Project dock. Reusable effect stacks and text, carousel or message designs are in the Presets tab.</p>
+              </div>
             ) : (
               <div className="space-y-3">
                 <div className="rounded border border-[#34445A] bg-[#131D29] p-3">
@@ -2313,7 +2265,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             {selectedClip.effects.length === 0 ? (
               <div className="p-2.5 rounded bg-[#14161A] border border-[#242831] text-[11px] text-[#7E8594] flex items-center gap-2">
                 <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Add from {EFFECT_LIBRARY.length} native and plug-in effects or Packs tab.</span>
+                <span>Browse the Effects library to add effects. Open Presets for reusable effect stacks and text designs.</span>
               </div>
             ) : (
               <div className="space-y-2">

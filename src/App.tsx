@@ -3366,6 +3366,7 @@ export default function App() {
                   focusControlsPanel();
                 }
               }}
+              onApplyEffectStack={handleApplyEffectStack}
               selectedClipIds={selectedClipIds}
               onUpdateFusionGraph={handleUpdateFusionGraph}
               onAdd3DLayer={(kind) => handleQuickAddLayer(kind)}
@@ -3642,7 +3643,6 @@ export default function App() {
               onUpdateAudioProps={(clipId, patch) =>
                 updateClipById(clipId, (c) => ({ ...c, ...patch }))
               }
-              onAddEffect={handleAddEffect}
               onToggleEffect={(clipId, effectId) =>
                 updateClipById(
                   clipId,
@@ -3677,7 +3677,6 @@ export default function App() {
               onMoveEffect={handleMoveEffect}
               onResetEffect={handleResetEffect}
               onResetEffectParam={handleResetEffectParam}
-              onApplyEffectStack={handleApplyEffectStack}
               onUpdateMask={handleUpdateMaskCanvas}
               onOpenGraphEditor={() => setGraphEditorOpen(true)}
               onDeleteClip={handleDeleteClip}
