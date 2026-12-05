@@ -2256,7 +2256,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold text-[#A7F3D0]">Roto Brush · Subject Matte</div>
-                    <div className="text-[9px] text-[#86A99A]">{selectedClip.rotoBrush.frames.length} saved matte frame(s) · click another frame to add a manual roto key</div>
+                    <div className="text-[9px] text-[#86A99A]">{selectedClip.rotoBrush.frames.length} matte frame(s) · manual correction keys + propagated frames</div>
                   </div>
                   <button type="button" onClick={() => onClearRotoBrush?.(selectedClip.id)}
                     className="shrink-0 rounded border border-[#69404B] bg-[#2A1820] px-2 py-1 text-[9px] font-semibold text-[#FDA4AF] hover:bg-[#3A1D27]">
