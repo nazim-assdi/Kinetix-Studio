@@ -31,51 +31,86 @@ export function inpaintRgba(
 
   const radius = quality === 'high' ? 5 : quality === 'fast' ? 2 : 3;
   const maxPasses = Math.min(Math.max(width, height), quality === 'high' ? 640 : quality === 'fast' ? 160 : 320);
-  const nextFrontier = new Int32Array(width * height);
-
+  const capacity = width * height;
+  let frontier = new Int32Array(capacity);
+  let frontierCount = 0;
+  const queued = new Uint8Array(capacity);
+  const nextFrontier = new Int32Array(capacity);
   const read = (index: number, channel: number) => output[index * 4 + channel];
-  for (let pass = 0; pass < maxPasses && remaining > 0; pass++) {
-    let frontierCount = 0;
-    const yStart = Math.max(0, 0);
-    for (let y = yStart; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const index = y * width + x;
-        if (known[index]) continue;
-        let sumWeight = 0;
-        const sums = [0, 0, 0, 0];
-        let samples = 0;
-        for (let oy = -radius; oy <= radius; oy++) {
-          const sy = y + oy;
-          if (sy < 0 || sy >= height) continue;
-          for (let ox = -radius; ox <= radius; ox++) {
-            if (!ox && !oy) continue;
-            const sx = x + ox;
-            if (sx < 0 || sx >= width) continue;
-            const neighbor = sy * width + sx;
-            if (!known[neighbor]) continue;
-            const distance = Math.hypot(ox, oy);
-            const weight = 1 / (distance * distance + 0.65);
-            sumWeight += weight;
-            for (let channel = 0; channel < 4; channel++) sums[channel] += read(neighbor, channel) * weight;
-            samples++;
-          }
+
+  // Seed only masked pixels touching existing image data; each wave visits its
+  // immediate masked neighbours instead of rescanning the entire bitmap.
+  for (let index = 0; index < mask.length; index++) {
+    if (!mask[index]) continue;
+    const x = index % width, y = Math.floor(index / width);
+    let touchesKnown = false;
+    for (let oy = -radius; oy <= radius && !touchesKnown; oy++) {
+      const sy = y + oy;
+      if (sy < 0 || sy >= height) continue;
+      for (let ox = -radius; ox <= radius; ox++) {
+        const sx = x + ox;
+        if (sx < 0 || sx >= width || (!ox && !oy)) continue;
+        if (known[sy * width + sx]) { touchesKnown = true; break; }
+      }
+    }
+    if (touchesKnown) { frontier[frontierCount++] = index; queued[index] = 1; }
+  }
+
+  for (let pass = 0; pass < maxPasses && remaining > 0 && frontierCount > 0; pass++) {
+    let nextCount = 0;
+    const completed = new Int32Array(frontierCount);
+    let completedCount = 0;
+    for (let cursor = 0; cursor < frontierCount; cursor++) {
+      const index = frontier[cursor];
+      if (known[index]) continue;
+      const x = index % width, y = Math.floor(index / width);
+      let sumWeight = 0, samples = 0;
+      const sums = [0, 0, 0, 0];
+      for (let oy = -radius; oy <= radius; oy++) {
+        const sy = y + oy;
+        if (sy < 0 || sy >= height) continue;
+        for (let ox = -radius; ox <= radius; ox++) {
+          if (!ox && !oy) continue;
+          const sx = x + ox;
+          if (sx < 0 || sx >= width) continue;
+          const neighbor = sy * width + sx;
+          if (!known[neighbor]) continue;
+          const weight = 1 / (ox * ox + oy * oy + 0.65);
+          sumWeight += weight;
+          for (let channel = 0; channel < 4; channel++) sums[channel] += read(neighbor, channel) * weight;
+          samples++;
         }
-        if (samples < 2 || sumWeight <= 0) continue;
-        if (frontierCount < nextFrontier.length) nextFrontier[frontierCount++] = index;
-        // Temporarily store the estimated value. It is committed after the scan
-        // so pixels in the same wave do not bias their neighbours.
-        const base = index * 4;
-        for (let channel = 0; channel < 4; channel++) {
-          output[base + channel] = Math.round(sums[channel] / sumWeight);
+      }
+      if (samples < 2 || sumWeight <= 0) continue;
+      const base = index * 4;
+      for (let channel = 0; channel < 4; channel++) output[base + channel] = Math.round(sums[channel] / sumWeight);
+      completed[completedCount++] = index;
+    }
+
+    // Commit the complete wave together so estimates do not depend on scan order.
+    for (let item = 0; item < completedCount; item++) {
+      const index = completed[item];
+      known[index] = 1;
+      remaining--;
+      const x = index % width, y = Math.floor(index / width);
+      for (let oy = -radius; oy <= radius; oy++) {
+        const sy = y + oy;
+        if (sy < 0 || sy >= height) continue;
+        for (let ox = -radius; ox <= radius; ox++) {
+          const sx = x + ox;
+          if (sx < 0 || sx >= width) continue;
+          const neighbor = sy * width + sx;
+          if (mask[neighbor] && !known[neighbor] && !queued[neighbor]) {
+            queued[neighbor] = 1;
+            nextFrontier[nextCount++] = neighbor;
+          }
         }
       }
     }
-    if (!frontierCount) break;
-    for (let i = 0; i < frontierCount; i++) {
-      const index = nextFrontier[i];
-      known[index] = 1;
-      remaining--;
-    }
+    const swap = frontier;
+    frontier = nextFrontier;
+    nextFrontier.set(swap.subarray(0, nextCount), 0);
+    frontierCount = nextCount;
   }
   return output;
 }
