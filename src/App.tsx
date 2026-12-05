@@ -3267,7 +3267,12 @@ export default function App() {
               onUpdateSpeedRamp={(clipId, points) =>
                 updateClipById(
                   clipId,
-                  (clip) => ({ ...clip, speedRamp: [...points].sort((a, b) => a.time - b.time) }),
+                  (clip) => ({
+                    ...clip,
+                    speedRamp: [...points]
+                      .map((point) => ({ ...point, time: clamp(point.time, 0, clip.duration), speed: clamp(point.speed, 0.01, 100) }))
+                      .sort((a, b) => a.time - b.time),
+                  }),
                   true
                 )
               }
