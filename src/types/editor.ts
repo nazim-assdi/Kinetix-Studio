@@ -694,6 +694,10 @@ export interface TimelineClip {
   appliedPresetIds?: string[];
   /** Edit-point transition attached to this clip's incoming cut. */
   transitionIn?: TimelineTransition;
+  /** One-sided fade from black at the start of this clip. */
+  edgeTransitionIn?: TimelineTransition;
+  /** One-sided fade to black at the end of this clip. */
+  edgeTransitionOut?: TimelineTransition;
   colorLabel: string;
 }
 
