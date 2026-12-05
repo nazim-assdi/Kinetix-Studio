@@ -1649,117 +1649,154 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         </div>
                       );
                     })}
-                    {/* One-sided fade targets live on unpaired clip edges; edit-point cuts keep their own centered target. */}
-                    {trackClips.filter((clip) => isTransitionableClip(clip) && !findAdjacentOutgoingClip(clips, clip, composition.fps)).map((clip) => {
-                      const existing = clip.edgeTransitionIn;
-                      return (
-                        <div
-                          key={`transition-in-drop-${clip.id}`}
-                          data-testid={`transition-in-drop-${clip.id}`}
-                          data-transition-name={existing?.name ?? ''}
-                          onDragOver={(event) => {
-                            if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-preset')) {
-                              event.preventDefault();
-                              event.dataTransfer.dropEffect = 'copy';
-                            }
-                          }}
-                          onDrop={(event) => {
-                            const raw = event.dataTransfer.getData('application/x-kinetix-preset');
-                            if (!raw) return;
-                            event.preventDefault();
-                            event.stopPropagation();
-                            try {
-                              const item = JSON.parse(raw) as MotionPresetItem;
-                              if (item.category === 'Transition' && !track.locked) onDropTransitionAtClipEdge?.(clip.id, 'in', item);
-                            } catch { /* ignore invalid drag payload */ }
-                          }}
-                          aria-label={existing ? `Replace ${existing.name}` : `Fade ${clip.name} in from black`}
-                          title={existing?.name ?? 'Drop a transition here to fade in from black'}
-                          style={{ left: clip.start * pxPerSecond - 15, top: baseHeight / 2, transform: 'translateY(-50%)' }}
-                          className={`absolute z-30 w-[30px] h-7 rounded-md border shadow-lg flex items-center justify-center cursor-copy transition-colors ${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#172033]/95 border-[#60A5FA]/80 text-[#BFDBFE] hover:bg-[#1D4ED8] hover:text-white'} ${track.locked ? 'opacity-40 pointer-events-none' : ''}`}
-                          role="group"
-                        >
-                          <span className="text-[8px] font-bold tracking-wide">{existing ? '✓ IN' : 'IN'}</span>
-                        </div>
-                      );
-                    })}
-                    {trackClips.filter((clip) => isTransitionableClip(clip) && !findAdjacentIncomingClip(clips, clip, composition.fps)).map((clip) => {
-                      const existing = clip.edgeTransitionOut;
-                      return (
-                        <div
-                          key={`transition-out-drop-${clip.id}`}
-                          data-testid={`transition-out-drop-${clip.id}`}
-                          data-transition-name={existing?.name ?? ''}
-                          onDragOver={(event) => {
-                            if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-preset')) {
-                              event.preventDefault();
-                              event.dataTransfer.dropEffect = 'copy';
-                            }
-                          }}
-                          onDrop={(event) => {
-                            const raw = event.dataTransfer.getData('application/x-kinetix-preset');
-                            if (!raw) return;
-                            event.preventDefault();
-                            event.stopPropagation();
-                            try {
-                              const item = JSON.parse(raw) as MotionPresetItem;
-                              if (item.category === 'Transition' && !track.locked) onDropTransitionAtClipEdge?.(clip.id, 'out', item);
-                            } catch { /* ignore invalid drag payload */ }
-                          }}
-                          aria-label={existing ? `Replace ${existing.name}` : `Fade ${clip.name} out to black`}
-                          title={existing?.name ?? 'Drop a transition here to fade out to black'}
-                          style={{ left: (clip.start + clip.duration) * pxPerSecond - 15, top: baseHeight / 2, transform: 'translateY(-50%)' }}
-                          className={`absolute z-30 w-[30px] h-7 rounded-md border shadow-lg flex items-center justify-center cursor-copy transition-colors ${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#172033]/95 border-[#F59E0B]/80 text-[#FDE68A] hover:bg-[#B45309] hover:text-white'} ${track.locked ? 'opacity-40 pointer-events-none' : ''}`}
-                          role="group"
-                        >
-                          <span className="text-[8px] font-bold tracking-wide">{existing ? '✓ OUT' : 'OUT'}</span>
-                        </div>
-                      );
-                    })}
-                    {/* A dedicated edit-point target, like an NLE transition handle. */}
+                    {/* Premiere-style transition objects sit centred on the cut and span their real duration. */}
                     {trackClips.map((incoming) => {
                       const outgoing = findAdjacentOutgoingClip(clips, incoming, composition.fps);
                       if (!outgoing) return null;
                       const existing = incoming.transitionIn;
+                      const selected = selectedTransitionIncomingId === incoming.id;
+                      const resizingDuration = transitionResizePreview?.incomingClipId === incoming.id
+                        ? transitionResizePreview.duration
+                        : existing?.duration ?? (DEFAULT_TIMELINE_TRANSITION.motionVariant?.duration ?? 0.75);
+                      const blockWidth = Math.max(24, resizingDuration * pxPerSecond);
+                      const blockLeft = incoming.start * pxPerSecond - blockWidth / 2;
+                      const transitionDropEvents = {
+                        onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
+                          if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-preset')) {
+                            event.preventDefault();
+                            event.dataTransfer.dropEffect = 'copy';
+                            setTransitionDropPreview({ trackId: track.id, incomingClipId: incoming.id });
+                          }
+                        },
+                        onDrop: (event: React.DragEvent<HTMLDivElement>) => {
+                          const raw = event.dataTransfer.getData('application/x-kinetix-preset');
+                          if (!raw) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setTransitionDropPreview(null);
+                          try {
+                            const item = JSON.parse(raw) as MotionPresetItem;
+                            if (item.category === 'Transition' && !track.locked) {
+                              setSelectedTransitionIncomingId(incoming.id);
+                              onDropTransitionAtEditPoint?.(incoming.id, item);
+                            }
+                          } catch { /* ignore invalid drag payload */ }
+                        },
+                      };
+                      if (!existing) {
+                        return (
+                          <div
+                            key={`transition-cut-${incoming.id}`}
+                            data-testid={`transition-drop-${incoming.id}`}
+                            aria-label="Transition drop point at edit cut"
+                            title="Drop a transition at this cut · right-click to paste"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelectedTransitionIncomingId(incoming.id);
+                            }}
+                            onContextMenu={(event) => showTransitionContextMenu(event, incoming.id)}
+                            {...transitionDropEvents}
+                            style={{
+                              position: 'absolute',
+                              left: incoming.start * pxPerSecond - 9,
+                              top: baseHeight / 2,
+                              transform: 'translateY(-50%)',
+                              touchAction: 'none',
+                            }}
+                            className={`z-30 w-[18px] h-7 rounded border border-dashed flex items-center justify-center cursor-copy transition-colors ${selected ? 'bg-[#1E3A5F] border-[#93C5FD] text-white' : 'bg-[#141B29]/95 border-[#71809A] text-[#9FB0C7] hover:border-[#A78BFA] hover:text-[#DDD6FE]'} ${track.locked ? 'opacity-40 pointer-events-none' : ''}`}
+                            role="button"
+                            tabIndex={0}
+                          >
+                            <span className="text-[10px] font-bold">+</span>
+                          </div>
+                        );
+                      }
                       return (
                         <div
-                          key={`transition-drop-${incoming.id}`}
+                          key={`transition-block-${incoming.id}`}
                           data-testid={`transition-drop-${incoming.id}`}
-                          data-transition-name={existing?.name ?? ''}
-                          onDragOver={(event) => {
-                            if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-preset')) {
-                              event.preventDefault();
-                              event.dataTransfer.dropEffect = 'copy';
-                            }
-                          }}
-                          onDrop={(event) => {
-                            const raw = event.dataTransfer.getData('application/x-kinetix-preset');
-                            if (!raw) return;
-                            event.preventDefault();
+                          data-transition-name={existing.name}
+                          data-transition-duration={resizingDuration.toFixed(3)}
+                          aria-label={`${existing.name}, ${resizingDuration.toFixed(2)} seconds`}
+                          title={`${existing.name} · ${resizingDuration.toFixed(2)}s · drag either edge to resize`}
+                          onPointerDown={(event) => {
                             event.stopPropagation();
-                            try {
-                              const item = JSON.parse(raw) as MotionPresetItem;
-                              if (item.category === 'Transition' && !track.locked) {
-                                onDropTransitionAtEditPoint?.(incoming.id, item);
-                              }
-                            } catch { /* ignore invalid drag payload */ }
+                            if (event.button === 0) setSelectedTransitionIncomingId(incoming.id);
                           }}
-                          aria-label={existing
-                            ? `Replace ${existing.name} transition`
-                            : 'Insert a transition on this edit point'}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedTransitionIncomingId(incoming.id);
+                          }}
+                          onContextMenu={(event) => showTransitionContextMenu(event, incoming.id)}
+                          {...transitionDropEvents}
                           style={{
-                            left: incoming.start * pxPerSecond - 27,
+                            position: 'absolute',
+                            left: blockLeft,
+                            width: blockWidth,
                             top: baseHeight / 2,
+                            height: 30,
                             transform: 'translateY(-50%)',
+                            touchAction: 'none',
                           }}
-                          className={`absolute z-30 w-[54px] h-8 rounded-md border shadow-lg flex items-center justify-center gap-1 cursor-copy transition-colors ${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#25203A]/95 border-[#A78BFA]/80 text-[#DDD6FE] hover:bg-[#7C3AED] hover:text-white'} ${track.locked ? 'opacity-40 pointer-events-none' : ''}`}
-                          role="group"
+                          className={`z-30 rounded-md border shadow-[0_3px_12px_rgba(0,0,0,0.35)] flex items-center justify-center gap-1 overflow-visible cursor-pointer select-none transition-colors ${selected ? 'bg-[#5B3AAE] border-[#E9D5FF] ring-2 ring-[#A78BFA]/70 text-white' : 'bg-[#35265E] border-[#A78BFA] text-[#F0E7FF] hover:bg-[#49337D] hover:border-[#D8B4FE]'} ${track.locked ? 'opacity-40 pointer-events-none' : ''}`}
+                          role="button"
+                          tabIndex={0}
+                          aria-pressed={selected}
                         >
-                          <ArrowLeftRight className="w-3.5 h-3.5" />
-                          <span className="text-[8px] font-bold tracking-wide">{existing ? `${existing.duration.toFixed(1)}s` : ''}</span>
+                          <div
+                            data-transition-resize="left"
+                            onPointerDown={(event) => startTransitionResize(event, incoming, 'left')}
+                            onPointerMove={moveTransitionResize}
+                            onPointerUp={finishTransitionResize}
+                            onPointerCancel={finishTransitionResize}
+                            title="Drag to change transition duration"
+                            className="absolute -left-1 top-0 bottom-0 z-40 w-2.5 cursor-ew-resize rounded-l bg-[#D8B4FE] hover:bg-white"
+                          />
+                          <ArrowLeftRight className="shrink-0 w-3.5 h-3.5" />
+                          <span className="min-w-0 truncate text-[9px] font-semibold">{existing.name}</span>
+                          <span className="shrink-0 text-[8px] font-mono text-[#E9D5FF]">{resizingDuration.toFixed(2)}s</span>
+                          <div
+                            data-transition-resize="right"
+                            onPointerDown={(event) => startTransitionResize(event, incoming, 'right')}
+                            onPointerMove={moveTransitionResize}
+                            onPointerUp={finishTransitionResize}
+                            onPointerCancel={finishTransitionResize}
+                            title="Drag to change transition duration"
+                            className="absolute -right-1 top-0 bottom-0 z-40 w-2.5 cursor-ew-resize rounded-r bg-[#D8B4FE] hover:bg-white"
+                          />
                         </div>
                       );
                     })}
+                    {transitionDropPreview?.trackId === track.id && (() => {
+                      const incoming = trackClips.find((clip) => clip.id === transitionDropPreview.incomingClipId);
+                      const outgoing = incoming ? findAdjacentOutgoingClip(clips, incoming, composition.fps) : null;
+                      if (!incoming || !outgoing) return null;
+                      const duration = Math.min(
+                        DEFAULT_TIMELINE_TRANSITION.motionVariant?.duration ?? 0.75,
+                        outgoing.duration * 2,
+                        incoming.duration * 2
+                      );
+                      const ghostWidth = Math.max(24, duration * pxPerSecond);
+                      return (
+                        <div
+                          data-testid="transition-drag-ghost"
+                          aria-hidden="true"
+                          style={{
+                            position: 'absolute',
+                            left: incoming.start * pxPerSecond - ghostWidth / 2,
+                            width: ghostWidth,
+                            top: baseHeight / 2,
+                            height: 30,
+                            transform: 'translateY(-50%)',
+                            pointerEvents: 'none',
+                          }}
+                          className="z-40 rounded-md border-2 border-dashed border-[#C4B5FD] bg-[#A78BFA]/35 shadow-[0_0_18px_rgba(167,139,250,0.35)] flex items-center justify-center gap-1 text-[#F5F3FF] opacity-80"
+                        >
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
+                          <span className="text-[9px] font-bold">Transition preview · {duration.toFixed(2)}s</span>
+                        </div>
+                      );
+                    })()}
                     {expandedClip && <div style={{ position: 'absolute', left: 0, right: 0, top: baseHeight, height: KEYFRAME_HEADER_HEIGHT }}
                       className="flex items-center gap-2 border-t border-[#354154] bg-[#111925]/95 px-3 text-[9px] font-semibold text-[#9BB9E1] pointer-events-none">
                       <ChevronDown className="h-3 w-3" />
