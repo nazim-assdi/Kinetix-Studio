@@ -42,6 +42,7 @@ import {
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
 import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engine/volumetricFluid3d';
 import { getText3DPreviewAspect, Text3DAnimatorRenderer } from '../engine/text3dAnimatorRenderer';
+import { applyContentAwareFill } from '../engine/contentAwareFill';
 
 interface TextFluidPreviewCache {
   signature: string;
@@ -2087,6 +2088,8 @@ export interface RenderOptions {
   viewportOrbit?: ViewportOrbitState;
   /** Extra editable stage around the sequence frame, in composition pixels. Preview only. */
   previewOverflow?: number;
+  /** Internal recursion guard for nested compositions. */
+  recursionDepth?: number;
 }
 
 export interface BoundingBox {
@@ -2426,6 +2429,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     renderScale = 1,
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
+    recursionDepth = 0,
   } = options;
 
   const ctx = canvas.getContext('2d');
@@ -2751,7 +2755,44 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const chromaFx = evaluatedEffects.find((f) => f.enabled && f.type === 'chromakey');
     const localPlayT = getClipLocalTime(clip, playheadTime);
 
-    if (clip.kind === 'solid' && clip.solidProps) {
+    if (clip.kind === 'precomp' && clip.precompData && recursionDepth < 6) {
+      const nested = clip.precompData;
+      baseW = nested.composition.width;
+      baseH = nested.composition.height;
+      const nestedCanvas = getScratchCanvas(
+        mediaCache,
+        `precomp-render-${clip.id}`,
+        nested.composition.width,
+        nested.composition.height
+      );
+      renderCompositionFrame({
+        canvas: nestedCanvas,
+        composition: nested.composition,
+        tracks: nested.tracks,
+        clips: nested.clips,
+        playheadTime: Math.max(0, Math.min(nested.composition.duration, localPlayT)),
+        selectedClipId: null,
+        showSafeMargins: false,
+        showTransparencyGrid: false,
+        isPlaying,
+        mediaCache,
+        onMediaLoaded,
+        drawGizmo: false,
+        activeTool: 'select',
+        renderScale: 1,
+        recursionDepth: recursionDepth + 1,
+      });
+      renderCtx.drawImage(nestedCanvas, -baseW / 2, -baseH / 2, baseW, baseH);
+    } else if (clip.kind === 'precomp' && clip.precompData) {
+      baseW = 360;
+      baseH = 200;
+      renderCtx.fillStyle = '#1E293B';
+      renderCtx.fillRect(-baseW / 2, -baseH / 2, baseW, baseH);
+      renderCtx.fillStyle = '#FCA5A5';
+      renderCtx.font = '12px sans-serif';
+      renderCtx.textAlign = 'center';
+      renderCtx.fillText('Nested composition depth limit reached', 0, 0);
+    } else if (clip.kind === 'solid' && clip.solidProps) {
       baseW = clip.solidProps.width;
       baseH = clip.solidProps.height;
       renderCtx.fillStyle = clip.solidProps.color;
@@ -3682,6 +3723,26 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         renderCtx.stroke();
       }
       renderCtx.setLineDash([]);
+    }
+
+    // Object removal is applied to the layer image before its Lumetri grade.
+    if (clip.contentAwareFill?.enabled) {
+      const fill = { ...clip.contentAwareFill };
+      if (fill.followMotionTrack && clip.trackData?.points.length) {
+        const trackPoints = [...clip.trackData.points].sort((a, b) => a.time - b.time);
+        const localTime = getClipTimelineTime(clip, playheadTime);
+        let before = trackPoints[0], after = trackPoints[trackPoints.length - 1];
+        for (let index = 0; index < trackPoints.length - 1; index++) {
+          if (localTime >= trackPoints[index].time && localTime <= trackPoints[index + 1].time) {
+            before = trackPoints[index]; after = trackPoints[index + 1]; break;
+          }
+        }
+        const span = Math.max(0.0001, after.time - before.time);
+        const amount = Math.max(0, Math.min(1, (localTime - before.time) / span));
+        fill.x += ((before.x + (after.x - before.x) * amount) - trackPoints[0].x) / Math.max(1, width) * 100;
+        fill.y += ((before.y + (after.y - before.y) * amount) - trackPoints[0].y) / Math.max(1, height) * 100;
+      }
+      applyContentAwareFill(layerTexture, fill);
     }
 
     // Clear shadow & filter before DaVinci color wash and 3D light tint so halos never bleed
