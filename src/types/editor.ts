@@ -385,6 +385,10 @@ export interface TextLayerProps {
   fontSize: number;
   /** Any installed system font family; users may type a family name directly. */
   fontFamily?: string;
+  /** Optional embedded TTF/OTF/WOFF data URL used to create true vector 3D glyph geometry. */
+  fontAssetData?: string;
+  /** Original uploaded font filename, for the inspector and project portability. */
+  fontAssetName?: string;
   fontStyle?: 'normal' | 'italic';
   color: string;
   fillGradient?: GradientFill;

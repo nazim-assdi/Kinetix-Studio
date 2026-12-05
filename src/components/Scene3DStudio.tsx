@@ -9,6 +9,7 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+import { createOpenTypeTextGeometry, getOpenTypeFontName } from '../engine/opentypeTextGeometry';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
@@ -76,6 +77,15 @@ type InspectorSnapshot = {
   cameraFar: number;
 };
 type MeshGeometryParams = { width: number; height: number; depth: number; radius: number; segments: number };
+type StudioTextSettings = {
+  text: string;
+  size: number;
+  depth: number;
+  bevelSize: number;
+  bevelSegments: number;
+  fontData?: string;
+  fontFamily?: string;
+};
 
 const DEFAULT_GEOMETRY: MeshGeometryParams = { width: 1.5, height: 1.5, depth: 1.5, radius: 0.72, segments: 48 };
 
@@ -422,6 +432,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const [curveEditorOpen, setCurveEditorOpen] = useState(false);
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textFontInputRef = useRef<HTMLInputElement>(null);
+  const custom3DFontRef = useRef<{ data: string; family: string; fileName: string } | null>(null);
   const fontRef = useRef<Font | null>(null);
   const [entries, setEntries] = useState<SceneEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -815,31 +827,46 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     const scene = sceneRef.current;
     if (!scene) return;
     try {
-      if (!fontRef.current) {
-        setStatus('Loading bundled 3D font...');
-        const response = await fetch('/fonts/helvetiker_regular.typeface.json');
-        if (!response.ok) throw new Error('The bundled 3D font could not be loaded.');
-        const data = await response.json();
-        fontRef.current = new FontLoader().parse(data);
+      const settings: StudioTextSettings = {
+        text: 'Kinetix 3D', size: 0.72, depth: 0.22, bevelSize: 0.012, bevelSegments: 3,
+        ...(custom3DFontRef.current ? { fontData: custom3DFontRef.current.data, fontFamily: custom3DFontRef.current.family } : {}),
+      };
+      let geometry = settings.fontData
+        ? createOpenTypeTextGeometry(settings.text, settings.fontData, {
+            fontSize: settings.size, depth: settings.depth, bevelSize: settings.bevelSize,
+            bevelSegments: settings.bevelSegments, lineHeight: settings.size * 1.18,
+          })
+        : null;
+      if (!geometry) {
+        if (settings.fontData) throw new Error('The imported font does not contain every glyph in “Kinetix 3D”. Choose another font or clear the custom font.');
+        if (!fontRef.current) {
+          setStatus('Loading default 3D font...');
+          const response = await fetch('/fonts/helvetiker_regular.typeface.json');
+          if (!response.ok) throw new Error('The default 3D fallback font could not be loaded.');
+          const data = await response.json();
+          fontRef.current = new FontLoader().parse(data);
+        }
+        geometry = new TextGeometry(settings.text, {
+          font: fontRef.current, size: settings.size, depth: settings.depth, curveSegments: 12,
+          bevelEnabled: true, bevelThickness: 0.025, bevelSize: settings.bevelSize, bevelSegments: settings.bevelSegments,
+        });
+        geometry.computeBoundingBox();
+        const bounds = geometry.boundingBox;
+        if (bounds) geometry.translate(-(bounds.min.x + bounds.max.x) * 0.5, -(bounds.min.y + bounds.max.y) * 0.5, 0);
       }
-      const geometry = new TextGeometry('Kinetix 3D', {
-        font: fontRef.current, size: 0.72, depth: 0.22, curveSegments: 12,
-        bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.012, bevelSegments: 3,
-      });
-      geometry.computeBoundingBox();
-      const width = geometry.boundingBox ? geometry.boundingBox.max.x - geometry.boundingBox.min.x : 0;
-      geometry.translate(-width / 2, 0, 0);
       const textMaterial = new THREE.MeshPhysicalMaterial({
         color: '#c1d8ff', metalness: 0.48, roughness: 0.24, clearcoat: 0.45,
       });
       ensureGoboMaterial(textMaterial);
       const mesh = new THREE.Mesh(geometry, textMaterial);
       markObject(mesh, 'text', '3D Text');
+      mesh.userData.kinetixTextSettings = settings;
       mesh.castShadow = true;
+      mesh.receiveShadow = true;
       mesh.position.y = 0.1;
       scene.add(mesh);
       selectObject(mesh);
-      setStatus('Added editable 3D text');
+      setStatus(settings.fontFamily ? `Editable OpenType text mesh created · ${settings.fontFamily}` : 'Editable 3D text mesh created');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not create 3D text.');
     }
@@ -2189,6 +2216,76 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     setStatus('Switched to sculpt resolution level ' + nextIndex);
   }, [refreshScene]);
 
+  const updateSelectedTextGeometry = useCallback((patch: Partial<StudioTextSettings>) => {
+    const object = selectedRef.current as THREE.Mesh | null;
+    const current = object?.userData.kinetixTextSettings as StudioTextSettings | undefined;
+    if (!object?.isMesh || !current) return;
+    const next = { ...current, ...patch };
+    let geometry = next.fontData
+      ? createOpenTypeTextGeometry(next.text, next.fontData, {
+          fontSize: next.size, depth: next.depth, bevelSize: next.bevelSize,
+          bevelSegments: next.bevelSegments, lineHeight: next.size * 1.18,
+        })
+      : null;
+    if (!geometry) {
+      if (next.fontData) {
+        setError('This font does not contain all characters in the text. The previous mesh has been kept.');
+        return;
+      }
+      if (!fontRef.current) {
+        setError('The default 3D font has not loaded. Create a new text object first.');
+        return;
+      }
+      geometry = new TextGeometry(next.text || ' ', {
+        font: fontRef.current, size: next.size, depth: next.depth, curveSegments: 12,
+        bevelEnabled: next.bevelSize > 0, bevelThickness: Math.min(next.depth * 0.35, next.bevelSize * 0.8),
+        bevelSize: next.bevelSize, bevelSegments: next.bevelSegments,
+      });
+      geometry.computeBoundingBox();
+      const bounds = geometry.boundingBox;
+      if (bounds) geometry.translate(-(bounds.min.x + bounds.max.x) * 0.5, -(bounds.min.y + bounds.max.y) * 0.5, -bounds.min.z);
+    }
+    const previous = object.geometry;
+    object.geometry = geometry;
+    object.userData.kinetixTextSettings = next;
+    previous.dispose();
+    object.updateMatrixWorld(true);
+    if (selectionHelperRef.current) selectionHelperRef.current.update();
+    setError('');
+    setStatus('3D text geometry rebuilt · mesh remains sculptable');
+    refreshScene();
+  }, [refreshScene]);
+
+  const importStudioTextFont = useCallback(async (file: File) => {
+    try {
+      if (file.size > 12 * 1024 * 1024) throw new Error('Font files must be 12 MB or smaller.');
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 0x8000)));
+      }
+      const extension = file.name.toLowerCase().split('.').pop();
+      if (!['ttf', 'otf', 'woff'].includes(extension ?? '')) throw new Error('Choose a TTF, OTF or WOFF font file.');
+      const mime = extension === 'woff' ? 'font/woff' : extension === 'otf' ? 'font/otf' : 'font/ttf';
+      const data = `data:${mime};base64,${btoa(binary)}`;
+      const parsedName = getOpenTypeFontName(data);
+      const family = `Kinetix3D_${parsedName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${file.size}`;
+      if (typeof FontFace !== 'undefined' && document.fonts) {
+        const face = await new FontFace(family, `url(${data})`).load();
+        document.fonts.add(face);
+      }
+      custom3DFontRef.current = { data, family, fileName: file.name };
+      const selected = selectedRef.current as THREE.Mesh | null;
+      if (selected?.userData.kinetixTextSettings) {
+        updateSelectedTextGeometry({ fontData: data, fontFamily: family });
+      }
+      setError('');
+      setStatus(`Font imported · ${file.name} · subsequent text uses real vector outlines`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not import this font file.');
+    }
+  }, [updateSelectedTextGeometry]);
+
   const exportSceneObj = useCallback(() => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -2203,7 +2300,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     }
   }, []);
 
-  const selectedMesh = inspector?.kind === 'mesh' || inspector?.kind === 'model';
+  const selectedMesh = inspector?.kind === 'mesh' || inspector?.kind === 'model' || inspector?.kind === 'text';
+  const selectedTextSettings = selectedRef.current?.userData.kinetixTextSettings as StudioTextSettings | undefined;
   const selectedVolumeEmitter = selectedRef.current?.userData.kinetixParticleEmitter ? selectedRef.current : null;
   const selectedVolumeSettings = (selectedVolumeEmitter?.userData.kinetixVolumeSettings as VolumeEmitterSettings | undefined) ?? null;
   const selectedVolumeBackend = (selectedVolumeEmitter?.userData.kinetixVolumeRig as VolumeFluidRig | undefined)?.backend ?? 'CPU stable-fluids';
@@ -2309,6 +2407,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
           <button type="button" onClick={() => isPathTracing ? stopPathTracing() : void startPathTracing()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (isPathTracing ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#5D4F83] bg-[#211C35] text-[#D8D0FF] hover:bg-[#30264D]')}><Sparkles className="h-3.5 w-3.5" />{isPathTracing ? 'Stop Path Trace' : 'Path Trace'}</button>
+          <button type="button" onClick={() => textFontInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]" title={custom3DFontRef.current?.fileName ?? 'Import a TTF, OTF or WOFF font for editable 3D text'}><Type className="h-3.5 w-3.5" />{custom3DFontRef.current ? 'Replace Text Font' : 'Import Text Font'}</button>
+          <input ref={textFontInputRef} type="file" accept=".ttf,.otf,.woff,font/ttf,font/otf,font/woff" className="hidden" onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void importStudioTextFont(file);
+          }} />
           <button type="button" onClick={() => void importAlembic()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import ABC</button>
           <button type="button" onClick={() => void startPhysics()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (physicsActive ? 'border-[#9A5A5A] bg-[#351D24] text-[#FFD0D0]' : 'border-[#3B7961] bg-[#173329] text-[#C6F2DF] hover:bg-[#204A3A]')}><Activity className="h-3.5 w-3.5" />{physicsActive ? 'Stop Physics' : 'Simulate Physics'}</button>
           <span className="rounded border border-[#3B4A61] bg-[#121D29] px-2 py-1 text-[9px] text-[#9FB2CA]">{isPathTracing ? 'Path samples ' + pathTraceSamples : motionBlurEnabled ? '3D shutter blur ON' : 'Real-time PBR'}</span>
@@ -2583,6 +2687,38 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
                 </div>
               </div>
 
+              {selectedTextSettings && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#BFD8F4]">Editable 3D Text Mesh</div>
+                <label className="block text-[10px] text-[#A3B4C9]">Text Content
+                  <input key={selectedId} type="text" defaultValue={selectedTextSettings.text}
+                    onBlur={(event) => { if (event.target.value !== selectedTextSettings.text) updateSelectedTextGeometry({ text: event.target.value }); }}
+                    onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
+                    className="mt-1 w-full rounded border border-[#34445A] bg-[#111821] px-2 py-1.5 text-[11px] text-white" />
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block text-[9px] text-[#A3B4C9]">Font Size · {selectedTextSettings.size.toFixed(2)}
+                    <input type="number" min="0.08" max="8" step="0.02" defaultValue={selectedTextSettings.size}
+                      onBlur={(event) => { const value = Number(event.target.value); if (Number.isFinite(value) && value > 0 && value !== selectedTextSettings.size) updateSelectedTextGeometry({ size: value }); }}
+                      className="mt-1 w-full rounded border border-[#34445A] bg-[#111821] px-2 py-1.5 text-[10px] text-white" />
+                  </label>
+                  <label className="block text-[9px] text-[#A3B4C9]">Extrusion · {selectedTextSettings.depth.toFixed(2)}
+                    <input type="number" min="0.01" max="3" step="0.01" defaultValue={selectedTextSettings.depth}
+                      onBlur={(event) => { const value = Number(event.target.value); if (Number.isFinite(value) && value > 0 && value !== selectedTextSettings.depth) updateSelectedTextGeometry({ depth: value }); }}
+                      className="mt-1 w-full rounded border border-[#34445A] bg-[#111821] px-2 py-1.5 text-[10px] text-white" />
+                  </label>
+                  <label className="block text-[9px] text-[#A3B4C9]">Bevel · {selectedTextSettings.bevelSize.toFixed(3)}
+                    <input type="number" min="0" max="0.35" step="0.005" defaultValue={selectedTextSettings.bevelSize}
+                      onBlur={(event) => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= 0 && value !== selectedTextSettings.bevelSize) updateSelectedTextGeometry({ bevelSize: value }); }}
+                      className="mt-1 w-full rounded border border-[#34445A] bg-[#111821] px-2 py-1.5 text-[10px] text-white" />
+                  </label>
+                  <label className="block text-[9px] text-[#A3B4C9]">Bevel Segments
+                    <input type="number" min="1" max="8" step="1" defaultValue={selectedTextSettings.bevelSegments}
+                      onBlur={(event) => { const value = Math.round(Number(event.target.value)); if (Number.isFinite(value) && value >= 1 && value <= 8 && value !== selectedTextSettings.bevelSegments) updateSelectedTextGeometry({ bevelSegments: value }); }}
+                      className="mt-1 w-full rounded border border-[#34445A] bg-[#111821] px-2 py-1.5 text-[10px] text-white" />
+                  </label>
+                </div>
+                <div className="text-[9px] leading-4 text-[#7F93AB]">{selectedTextSettings.fontFamily ? `OpenType vector mesh · ${custom3DFontRef.current?.fileName ?? 'embedded font'}` : 'Default 3D font mesh'} · Select Sculpt to deform the generated mesh, or export it as GLB/OBJ.</div>
+              </div>}
               <div className="border-t border-[#2A3747] pt-3">
                 <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Transform · Position</div>
                 {axisFields('position', inspector.position)}

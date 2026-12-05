@@ -21,7 +21,9 @@ import {
   ArrowUp,
   ArrowDown,
   Route,
+  Upload,
 } from 'lucide-react';
+import { getOpenTypeFontName } from '../engine/opentypeTextGeometry';
 import {
   AnimatableProperty,
   BlendMode,
@@ -324,7 +326,10 @@ export const THREE_D_EFFECT_GROUPS: {
     category: 'MoGraph, Geometry & Surface',
     items: [
       { name: 'Procedural Nodes & Cloner', status: 'Limited', detail: 'Procedural geometry DAG and InstancedMesh cloner are available; effector transforms are CPU-generated.' },
-      { name: 'BVH Sculpting & Multiresolution', status: 'Limited', detail: 'Inflate, Deflate, Smooth, Flatten and Grab brushes with manual subdivision levels.' },
+            { name: 'Independent 3D Mesh Editing Workspace', status: 'Available', detail: 'Kinetix 3D Studio provides an independent real-time scene viewport, mesh/model import, object selection, local/world transforms, PBR material editing, GLB/OBJ export, editable extruded text meshes and direct mesh sculpting.' },
+      { name: 'BVH Sculpt Brushes', status: 'Available', detail: 'Inflate, Deflate, Smooth, Flatten and Grab directly deform selected mesh vertices with BVH-accelerated brush queries; sculpted text meshes are supported.' },
+      { name: 'Multiresolution Sculpt Levels', status: 'Limited', detail: 'Manual subdivision levels can be created and switched while retaining the earlier geometry levels. This is not yet a complete non-destructive multiresolution displacement stack with automatic detail transfer.' },
+      { name: 'OpenType 3D Text Geometry', status: 'Available', detail: 'Import TTF, OTF or WOFF fonts and generate true extruded glyph-outline meshes. Text content, size, extrusion and bevel are editable in 3D Studio; the mesh can also be sculpted and exported.' },
       { name: 'Displacement & Bump Mapping', status: 'Limited', detail: 'A procedural height texture drives material bump mapping and vertex displacement for selected meshes. Visible displacement quality depends on UVs and mesh tessellation.' },
       { name: 'Morphing, Cel Shading & Voxel / Low Poly', status: 'Limited', detail: 'Selected meshes can morph toward sphere, cube or cylinder targets, use quantized toon lighting, switch to faceted flat shading, or convert sampled surface triangles into instanced voxels. This is not volumetric remeshing or a sculpting-grade retopology system.' },
     ],
@@ -383,6 +388,44 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const [keyframePaneOpen, setKeyframePaneOpen] = React.useState(false);
   const [selectedLayerKeyframeIds, setSelectedLayerKeyframeIds] = React.useState<string[]>([]);
   const [motionPathSourceId, setMotionPathSourceId] = React.useState('');
+  const [textFontError, setTextFontError] = React.useState('');
+  const importTextFont = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !selectedClip?.textProps) return;
+    setTextFontError('');
+    const extension = file.name.toLowerCase().split('.').pop();
+    if (!['ttf', 'otf', 'woff'].includes(extension ?? '')) {
+      setTextFontError('Choose a TTF, OTF or WOFF font file.');
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      setTextFontError('Font files must be 12 MB or smaller to keep project files responsive.');
+      return;
+    }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 0x8000)));
+      }
+      const mime = extension === 'woff' ? 'font/woff' : extension === 'otf' ? 'font/otf' : 'font/ttf';
+      const dataUrl = `data:${mime};base64,${btoa(binary)}`;
+      const parsedName = getOpenTypeFontName(dataUrl);
+      const family = `Kinetix_${parsedName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${file.size}`;
+      if (typeof FontFace !== 'undefined' && document.fonts) {
+        const loadedFace = await new FontFace(family, `url(${dataUrl})`).load();
+        document.fonts.add(loadedFace);
+      }
+      onUpdateTextProps(selectedClip.id, {
+        fontFamily: family,
+        fontAssetData: dataUrl,
+        fontAssetName: file.name,
+      });
+    } catch (cause) {
+      setTextFontError(cause instanceof Error ? `Font import failed: ${cause.message}` : 'The selected file is not a supported OpenType font.');
+    }
+  };
   React.useEffect(() => {
     if (selectedClip?.id) onRequestFocus?.();
     setSelectedLayerKeyframeIds([]);
@@ -1506,13 +1549,27 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <label className="text-[10px] text-[#9BA1AD]">Font Family
                 <input type="text" list="kinetix-system-fonts" aria-label="Text Font Family"
                   value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}
-                  onChange={(e) => onUpdateTextProps(selectedClip.id, { fontFamily: e.target.value })}
+                  onChange={(e) => onUpdateTextProps(selectedClip.id, { fontFamily: e.target.value, fontAssetData: undefined, fontAssetName: undefined })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
                   placeholder="Type an installed font name" />
                 <datalist id="kinetix-system-fonts">
                   {['Arial','Arial Black','Arial Narrow','Aptos','Calibri','Cambria','Candara','Comic Sans MS','Consolas','Courier New','Georgia','Impact','Inter','Montserrat','Nirmala UI','Noto Sans Bengali','Noto Serif Bengali','Plus Jakarta Sans','Roboto','Segoe UI','SolaimanLipi','Kalpurush','Siyam Rupali','Nikosh','SutonnyMJ','Tahoma','Times New Roman','Trebuchet MS','Verdana'].map((font) => <option key={font} value={font} />)}
                 </datalist>
               </label>
+              <div className="col-span-2 space-y-1.5">
+                <input type="file" accept=".ttf,.otf,.woff,font/ttf,font/otf,font/woff" aria-label="Import custom 3D font"
+                  onChange={importTextFont} className="hidden" id="kinetix-text-font-upload" />
+                <label htmlFor="kinetix-text-font-upload" className="flex cursor-pointer items-center justify-center gap-2 rounded border border-[#3D5574] bg-[#17263A] px-2 py-2 text-[10px] font-semibold text-[#C9DFFF] hover:border-[#73A9E8]">
+                  <Upload className="h-3.5 w-3.5" />
+                  {selectedClip.textProps.fontAssetName ? `Replace Font · ${selectedClip.textProps.fontAssetName}` : 'Import TTF / OTF / WOFF for 3D Geometry'}
+                </label>
+                {selectedClip.textProps.fontAssetName && (
+                  <button type="button" onClick={() => onUpdateTextProps(selectedClip.id, { fontAssetData: undefined, fontAssetName: undefined, fontFamily: 'Plus Jakarta Sans' })}
+                    className="text-[9px] text-[#A9B6C8] underline decoration-[#52677F] underline-offset-2">Remove embedded font</button>
+                )}
+                {textFontError && <p role="alert" className="text-[9px] leading-4 text-[#F3A5A5]">{textFontError}</p>}
+                <p className="text-[9px] leading-4 text-[#74859B]">The font file is embedded in this text layer. Its vector outlines create real extruded glyph meshes; a CPU depth fallback preserves the chosen font when WebGL is unavailable.</p>
+              </div>
               <label className="text-[10px] text-[#9BA1AD]">Alignment
                 <select aria-label="Text Alignment" value={selectedClip.textProps.align}
                   onChange={(e) => onUpdateTextProps(selectedClip.id, { align: e.target.value as 'left' | 'center' | 'right' | 'justify' })}
@@ -1686,7 +1743,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   onChange={(extrusionColor) => onUpdateTextProps(selectedClip.id, { extrusionColor })} />
                 <RgbColorControl compact label="Bevel Highlight" value={selectedClip.textProps.bevelColor ?? '#F8FAFC'}
                   onChange={(bevelColor) => onUpdateTextProps(selectedClip.id, { bevelColor })} />
-                <span className="text-[9px] text-[#8B95A7]">Text geometry uses true extruded glyph meshes with an adjustable extrusion direction, physical bevel segments, side material and bevel-edge accent; unsupported glyphs or WebGL failures keep the normal text fallback.</span>
+                <span className="text-[9px] text-[#8B95A7]">Uploaded OpenType fonts are converted from their actual vector contours into editable extruded geometry. Without an uploaded font, the bundled mesh font remains the compact default; missing glyphs and WebGL loss use the selected font's CPU depth-render fallback.</span>
               </div>
             )}
 

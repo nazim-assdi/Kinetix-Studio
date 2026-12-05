@@ -4,6 +4,7 @@ import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
+import { createOpenTypeTextGeometry, getOpenTypeFontFingerprint } from './opentypeTextGeometry';
 
 export interface Text3DRenderOptions {
   clipId: string;
@@ -84,6 +85,11 @@ export interface Editable3DTextOptions {
   text: string;
   fontSize: number;
   lineHeight?: number;
+  fontFamily?: string;
+  fontWeight?: number;
+  fontStyle?: 'normal' | 'italic';
+  fontAssetData?: string;
+  fontAssetName?: string;
   color: string;
   sideColor: string;
   bevelColor: string;
@@ -305,6 +311,67 @@ function createRasterTextMaterial(options: Text3DRenderOptions, base: THREE.Mesh
   base.side = THREE.DoubleSide;
   base.needsUpdate = true;
   return base;
+}
+
+
+function createCpuExtrudedTextFallback(options: Editable3DTextOptions): HTMLCanvasElement | null {
+  try {
+    const canvas = document.createElement('canvas');
+    const width = Math.max(480, Math.min(2048, Math.ceil(options.width * 1.5)));
+    const height = Math.max(270, Math.min(1280, Math.ceil(options.height * 1.5)));
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    const lines = options.text.split(/\r?\n/);
+    const family = (options.fontFamily ?? 'Arial').replace(/["\\]/g, '');
+    let fontSize = THREE.MathUtils.clamp(options.fontSize * 1.45, 26, 190);
+    const weight = Math.round(THREE.MathUtils.clamp(options.fontWeight ?? 700, 100, 900));
+    const style = options.fontStyle === 'italic' ? 'italic' : 'normal';
+    const maxWidth = width - 72;
+    const setFont = () => { context.font = `${style} ${weight} ${fontSize}px "${family}", Arial, sans-serif`; };
+    setFont();
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const widest = Math.max(0, ...lines.map((line) => context.measureText(line).width));
+      if (widest <= maxWidth && lines.length * fontSize * 1.2 <= height - 48) break;
+      fontSize *= 0.88;
+      setFont();
+    }
+    const lineHeight = Math.max(fontSize, (options.lineHeight ?? options.fontSize * 1.18) * 1.5);
+    const firstY = height * 0.5 - (lines.length - 1) * lineHeight * 0.5;
+    const extrusion = THREE.MathUtils.clamp(options.extrusionDepth * 1.35, 1, 54);
+    const angle = (options.extrusionAngle ?? 60) * Math.PI / 180;
+    const stepCount = Math.round(THREE.MathUtils.clamp(extrusion / 2, 2, 28));
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.lineJoin = 'round';
+    context.shadowBlur = 0;
+    // CPU fallback keeps the selected system/imported font and visible depth when
+    // WebGL is unavailable; the normal path above remains real editable mesh geometry.
+    for (let step = stepCount; step >= 1; step--) {
+      const amount = step / stepCount;
+      context.fillStyle = options.sideColor || '#334155';
+      context.strokeStyle = options.sideColor || '#334155';
+      context.lineWidth = Math.max(1, fontSize * 0.015);
+      lines.forEach((line, index) => {
+        const x = width * 0.5 + Math.cos(angle) * extrusion * amount;
+        const y = firstY + index * lineHeight - Math.sin(angle) * extrusion * amount;
+        context.strokeText(line, x, y, maxWidth);
+        context.fillText(line, x, y, maxWidth);
+      });
+    }
+    context.fillStyle = options.color;
+    context.strokeStyle = options.color;
+    context.lineWidth = Math.max(1, fontSize * 0.012);
+    lines.forEach((line, index) => {
+      const y = firstY + index * lineHeight;
+      context.strokeText(line, width * 0.5, y, maxWidth);
+      context.fillText(line, width * 0.5, y, maxWidth);
+    });
+    return canvas;
+  } catch {
+    return null;
+  }
 }
 
 function textGeometry(text: string, font: Font, depth = 0.18): TextGeometry {
@@ -646,9 +713,26 @@ export class Text3DAnimatorRenderer {
 
   renderEditableText(options: Editable3DTextOptions): HTMLCanvasElement | null {
     this.onFontReady = options.onReady ?? this.onFontReady;
-    this.loadFont();
-    if (!this.ensureRenderer() || !this.font || !fontSupportsText(this.font, options.text)) return null;
+    const hasCustomFont = Boolean(options.fontAssetData);
+    if (!hasCustomFont) this.loadFont();
     this.activeAspect = Math.max(0.6, Math.min(4, options.width / Math.max(1, options.height)));
+    let customGeometry: THREE.BufferGeometry | null = null;
+    if (hasCustomFont) {
+      customGeometry = createOpenTypeTextGeometry(options.text, options.fontAssetData!, {
+        fontSize: Math.max(0.16, Math.min(7.5, options.fontSize / 64)),
+        lineHeight: Math.max(0.16, Math.min(7.5, (options.lineHeight ?? options.fontSize * 1.18) / 64)),
+        depth: Math.max(0.015, Math.min(2.2, options.extrusionDepth / Math.max(32, options.fontSize) * 0.72)),
+        bevelSize: Math.max(0, Math.min(0.32, options.bevelSize / Math.max(32, options.fontSize) * 0.72)),
+        bevelSegments: options.bevelSegments,
+      });
+      if (!customGeometry) return createCpuExtrudedTextFallback(options);
+    } else if (!this.font || !fontSupportsText(this.font, options.text)) {
+      return createCpuExtrudedTextFallback(options);
+    }
+    if (!this.ensureRenderer()) {
+      customGeometry?.dispose();
+      return createCpuExtrudedTextFallback(options);
+    }
     this.outputWidth = Math.max(480, Math.min(1280, Math.ceil(options.width)));
     this.outputHeight = Math.max(270, Math.min(720, Math.ceil(this.outputWidth / this.activeAspect)));
     this.renderer!.setSize(this.outputWidth, this.outputHeight, false);
@@ -656,7 +740,9 @@ export class Text3DAnimatorRenderer {
     const bevelSize = Math.max(0, Math.min(0.32, options.bevelSize / Math.max(32, options.fontSize) * 0.72));
     const signature = [
       options.text, options.fontSize, options.lineHeight ?? 0, options.color, options.sideColor, options.bevelColor,
-      depth, options.extrusionAngle ?? 60, bevelSize, options.bevelSegments, this.activeAspect,
+      options.fontFamily ?? '', options.fontWeight ?? 700, options.fontStyle ?? 'normal',
+      getOpenTypeFontFingerprint(options.fontAssetData), depth, options.extrusionAngle ?? 60,
+      bevelSize, options.bevelSegments, this.activeAspect,
     ].join("|");
     const state = this.cacheEditableState(options.clipId, signature, () => {
       const built = makeEditableScene(this.activeAspect);
@@ -677,39 +763,29 @@ export class Text3DAnimatorRenderer {
         roughness: 0.34,
         clearcoat: 0.55,
       });
-      lines.forEach((line, index) => {
-        const geometry = new TextGeometry(line || " ", {
-          font: this.font!,
-          size: fontSize,
-          depth,
-          curveSegments: 10,
-          bevelEnabled: bevelSize > 0,
-          bevelThickness: Math.min(depth * 0.38, bevelSize * 0.8),
-          bevelSize,
-          bevelSegments: Math.max(1, Math.min(8, Math.round(options.bevelSegments || 3))),
-        });
-        geometry.computeBoundingBox();
-        const box = geometry.boundingBox;
+      const addTextMesh = (geometry: THREE.BufferGeometry, y = 0) => {
         // Shear the actual extruded mesh so the back face follows the editable
         // local-plane direction while the front glyph remains in place.
-        const angle = ((options.extrusionAngle ?? 60) * Math.PI) / 180;
-        const shearX = Math.cos(angle) * 0.42;
-        const shearY = Math.sin(angle) * 0.42;
-        const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
-        for (let vertex = 0; vertex < positions.count; vertex++) {
-          const x = positions.getX(vertex);
-          const y = positions.getY(vertex);
-          const z = positions.getZ(vertex);
-          positions.setXYZ(vertex, x + z * shearX, y + z * shearY, z);
-        }
-        positions.needsUpdate = true;
-        geometry.computeVertexNormals();
-        geometry.computeBoundingBox();
-        const centeredBox = geometry.boundingBox;
-        if (centeredBox) {
-          const centerX = (centeredBox.min.x + centeredBox.max.x) * 0.5;
-          const centerY = (centeredBox.min.y + centeredBox.max.y) * 0.5;
-          geometry.translate(-centerX, -centerY, 0);
+        if (!customGeometry) {
+          const angle = ((options.extrusionAngle ?? 60) * Math.PI) / 180;
+          const shearX = Math.cos(angle) * 0.42;
+          const shearY = Math.sin(angle) * 0.42;
+          const positions = geometry.getAttribute('position') as THREE.BufferAttribute;
+          for (let vertex = 0; vertex < positions.count; vertex++) {
+            const x = positions.getX(vertex);
+            const py = positions.getY(vertex);
+            const z = positions.getZ(vertex);
+            positions.setXYZ(vertex, x + z * shearX, py + z * shearY, z);
+          }
+          positions.needsUpdate = true;
+          geometry.computeVertexNormals();
+          geometry.computeBoundingBox();
+          const centeredBox = geometry.boundingBox;
+          if (centeredBox) {
+            const centerX = (centeredBox.min.x + centeredBox.max.x) * 0.5;
+            const centerY = (centeredBox.min.y + centeredBox.max.y) * 0.5;
+            geometry.translate(-centerX, -centerY, 0);
+          }
         }
         const mesh = new THREE.Mesh(geometry, [face, sides]);
         const bevelEdges = new THREE.EdgesGeometry(geometry, 28);
@@ -719,11 +795,28 @@ export class Text3DAnimatorRenderer {
           opacity: 0.42,
         }));
         mesh.add(bevelAccent);
-        mesh.position.y = ((lines.length - 1) * 0.5 - index) * gap;
+        mesh.position.y = y;
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         group.add(mesh);
-      });
+      };
+      if (customGeometry) {
+        addTextMesh(customGeometry);
+      } else {
+        lines.forEach((line, index) => {
+          const geometry = new TextGeometry(line || " ", {
+            font: this.font!,
+            size: fontSize,
+            depth,
+            curveSegments: 10,
+            bevelEnabled: bevelSize > 0,
+            bevelThickness: Math.min(depth * 0.38, bevelSize * 0.8),
+            bevelSize,
+            bevelSegments: Math.max(1, Math.min(8, Math.round(options.bevelSegments || 3))),
+          });
+          addTextMesh(geometry, ((lines.length - 1) * 0.5 - index) * gap);
+        });
+      }
       built.root.add(group);
       this.fitEditableGeometry(built, this.activeAspect);
       return built;
@@ -735,7 +828,7 @@ export class Text3DAnimatorRenderer {
       this.renderer!.render(state.scene, state.camera);
       return this.renderer!.domElement;
     } catch {
-      return null;
+      return createCpuExtrudedTextFallback(options);
     }
   }
 
