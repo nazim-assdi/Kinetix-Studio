@@ -3562,8 +3562,12 @@ export default function App() {
               onUpdateBlendMode={(clipId, blendMode: BlendMode) =>
                 updateClipById(clipId, (c) => ({ ...c, blendMode }), true)
               }
-              onUpdateTrackMatte={(clipId, trackMatte: TrackMatteMode) =>
-                updateClipById(clipId, (c) => ({ ...c, trackMatte }), true)
+              onUpdateTrackMatte={(clipId, trackMatte: TrackMatteMode, sourceClipId) =>
+                updateClipById(clipId, (c) => ({
+                  ...c,
+                  trackMatte,
+                  trackMatteSourceId: trackMatte === 'none' ? undefined : sourceClipId ?? undefined,
+                }), true)
               }
               onUpdateSpeed={(clipId, patch) => {
                 if (patch.speed !== undefined) handleSetClipsSpeed([clipId], patch.speed);

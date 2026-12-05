@@ -76,7 +76,7 @@ interface EffectControlsPanelProps {
   onSetParent: (clipId: string, parentId: string | null) => void;
   onResetTransform: (clipId: string) => void;
   onUpdateBlendMode: (clipId: string, mode: BlendMode) => void;
-  onUpdateTrackMatte: (clipId: string, mode: TrackMatteMode) => void;
+  onUpdateTrackMatte: (clipId: string, mode: TrackMatteMode, sourceClipId?: string | null) => void;
   onUpdateSpeed: (clipId: string, patch: { speed?: number; reversed?: boolean }) => void;
   onUpdateSpeedRamp: (clipId: string, points: SpeedRampPoint[]) => void;
   onFreezeFrame: (clipId: string) => void;
@@ -492,6 +492,11 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   );
   const motionPathSources = allClips.filter(
     (clip) => clip.id !== selectedClip.id && clip.kind === 'path' && (clip.pathProps?.points.length ?? 0) >= 2
+  );
+  const matteSources = allClips.filter((clip) =>
+    clip.id !== selectedClip.id &&
+    clip.kind !== 'audio' && clip.kind !== 'camera' && clip.kind !== 'light' &&
+    clip.kind !== 'adjustment' && clip.kind !== 'null'
   );
   const activeMotionPathSourceId = motionPathSources.some((clip) => clip.id === motionPathSourceId)
     ? motionPathSourceId
@@ -969,7 +974,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       onChange={(e) =>
                         onUpdateTrackMatte(
                           selectedClip.id,
-                          e.target.value as TrackMatteMode
+                          e.target.value as TrackMatteMode,
+                          selectedClip.trackMatteSourceId
                         )
                       }
                       className="w-40 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC] focus:outline-none"
@@ -980,6 +986,31 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       <option value="luma">Luma Matte</option>
                     </select>
                   </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="track-matte-source-select" className="text-[11px] text-[#C8CDD6]">
+                      Matte Source
+                    </label>
+                    <select
+                      id="track-matte-source-select"
+                      aria-label="Track Matte Source Layer"
+                      value={selectedClip.trackMatteSourceId ?? ''}
+                      onChange={(e) => onUpdateTrackMatte(
+                        selectedClip.id,
+                        selectedClip.trackMatte && selectedClip.trackMatte !== 'none' ? selectedClip.trackMatte : 'alpha',
+                        e.target.value || null
+                      )}
+                      className="w-40 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC] focus:outline-none"
+                    >
+                      <option value="">Nearest visible track above</option>
+                      {matteSources.map((source) => (
+                        <option key={source.id} value={source.id}>{source.name} · {source.kind}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <p className="text-[9px] leading-relaxed text-[#7E8594]">
+                    Put an image/video on this layer and choose a Text or Shape layer as its Alpha Matte source. The link follows the source layer even if tracks are rearranged.
+                  </p>
 
                   {/* Speed / Reverse / Freeze Frame */}
                   <div className="bg-[#14161A] border border-[#262B34] rounded p-2 space-y-1.5">
@@ -1660,9 +1691,31 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <ScrubbyNumberInput ariaLabel="3D Text Extrusion Depth" step={1} unit="px" value={selectedClip.textProps.extrusionDepth ?? 24}
                   onChange={(value) => onUpdateTextProps(selectedClip.id, { extrusionDepth: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[10px] text-[#9BA1AD]">Extrusion Angle · {selectedClip.textProps.extrusionAngle ?? 60}°
+                    <ScrubbyNumberInput ariaLabel="3D Text Extrusion Angle" step={1} unit="°" value={selectedClip.textProps.extrusionAngle ?? 60}
+                      onChange={(value) => onUpdateTextProps(selectedClip.id, { extrusionAngle: value })}
+                      className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                  </label>
+                  <label className="text-[10px] text-[#9BA1AD]">Bevel Size · {selectedClip.textProps.bevelSize ?? 0}px
+                    <ScrubbyNumberInput ariaLabel="3D Text Bevel Size" step={0.5} unit="px" value={selectedClip.textProps.bevelSize ?? 0}
+                      onChange={(value) => onUpdateTextProps(selectedClip.id, { bevelSize: value })}
+                      className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                  </label>
+                </div>
+                <div className="grid grid-cols-2 gap-2 items-end">
+                  <label className="text-[10px] text-[#9BA1AD]">Bevel Passes
+                    <ScrubbyNumberInput ariaLabel="3D Text Bevel Passes" step={1} value={selectedClip.textProps.bevelSegments ?? 3}
+                      onChange={(value) => onUpdateTextProps(selectedClip.id, { bevelSegments: Math.round(value) })}
+                      className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                  </label>
+                  <span className="text-[9px] text-[#7E8594] pb-1">Face fill remains editable above</span>
+                </div>
                 <RgbColorControl compact label="Side Material" value={selectedClip.textProps.extrusionColor ?? '#334155'}
                   onChange={(extrusionColor) => onUpdateTextProps(selectedClip.id, { extrusionColor })} />
-                <span className="text-[9px] text-[#8B95A7]">Text is rasterized into the existing 3D camera plane; extrusion depth and material are editable per text layer.</span>
+                <RgbColorControl compact label="Bevel Highlight" value={selectedClip.textProps.bevelColor ?? '#F8FAFC'}
+                  onChange={(bevelColor) => onUpdateTextProps(selectedClip.id, { bevelColor })} />
+                <span className="text-[9px] text-[#8B95A7]">3D text uses the existing camera-projected layer with adjustable depth direction, side material and multi-pass edge highlights.</span>
               </div>
             )}
 
@@ -1812,8 +1865,24 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </div>
                 <ScrubbyNumberInput ariaLabel="3D Shape Extrusion Depth" step={1} unit="px" value={selectedClip.shapeProps.depth ?? 0}
                   onChange={(value) => onUpdateShapeProps(selectedClip.id, { depth: value })}
-                  className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
-                <span className="text-[9px] text-[#7E8594] block">0 = flat plane · Increase to create visible 3D side faces</span>
+                  className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-[10px] text-[#9BA1AD]">Bevel Size · {selectedClip.shapeProps.bevelSize ?? 0}px
+                    <ScrubbyNumberInput ariaLabel="3D Shape Bevel Size" step={0.5} unit="px" value={selectedClip.shapeProps.bevelSize ?? 0}
+                      onChange={(value) => onUpdateShapeProps(selectedClip.id, { bevelSize: value })}
+                      className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                  </label>
+                  <label className="text-[10px] text-[#9BA1AD]">Bevel Passes
+                    <ScrubbyNumberInput ariaLabel="3D Shape Bevel Passes" step={1} value={selectedClip.shapeProps.bevelSegments ?? 3}
+                      onChange={(value) => onUpdateShapeProps(selectedClip.id, { bevelSegments: Math.round(value) })}
+                      className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                  </label>
+                </div>
+                <RgbColorControl compact label="Side Material" value={selectedClip.shapeProps.sideColor ?? '#334155'}
+                  onChange={(sideColor) => onUpdateShapeProps(selectedClip.id, { sideColor })} />
+                <RgbColorControl compact label="Bevel Highlight" value={selectedClip.shapeProps.bevelColor ?? '#F8FAFC'}
+                  onChange={(bevelColor) => onUpdateShapeProps(selectedClip.id, { bevelColor })} />
+                <span className="text-[9px] text-[#7E8594] block">Depth builds the side walls; bevel controls add editable edge highlights to the selected vector geometry.</span>
               </div>
             ) : (
               <div className="text-[10px] text-[#7E8594]">Enable the 3D switch above to extrude this shape</div>

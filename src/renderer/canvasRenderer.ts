@@ -677,7 +677,7 @@ function drawExtrudedShapeSides(
     if (!backA.visible || !backB.visible || !frontA.visible || !frontB.visible) continue;
 
     const shade = 0.48 + (index % 5) * 0.065;
-    ctx.fillStyle = shadeHexColor(props.fillColor, shade);
+    ctx.fillStyle = props.sideColor ?? shadeHexColor(props.fillColor, shade);
     ctx.strokeStyle = shadeHexColor(props.strokeColor, 0.72);
     ctx.beginPath();
     ctx.moveTo(backA.x, backA.y);
@@ -687,6 +687,26 @@ function drawExtrudedShapeSides(
     ctx.closePath();
     ctx.fill();
     if (props.strokeWidth > 0) ctx.stroke();
+  }
+
+  const bevelSize = Math.max(0, Math.min(40, props.bevelSize ?? 0));
+  if (bevelSize > 0) {
+    const bevelPasses = Math.max(1, Math.min(8, Math.round(props.bevelSegments ?? 3)));
+    const frontOutline = outline.map((point) => project(point, depth));
+    if (frontOutline.every((point) => point.visible)) {
+      for (let pass = bevelPasses; pass >= 1; pass--) {
+        ctx.save();
+        ctx.globalAlpha *= 0.14 + (pass / bevelPasses) * 0.28;
+        ctx.strokeStyle = props.bevelColor ?? '#F8FAFC';
+        ctx.lineWidth = Math.max(0.5, bevelSize * 2 * (pass / bevelPasses));
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        frontOutline.forEach((point, index) => index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y));
+        ctx.closePath();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
   }
   ctx.restore();
 }
@@ -2585,29 +2605,39 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     );
     for (const target of targets) {
       let selectedSource: TimelineClip | undefined;
-      // Start at the nearest visual track above and walk upward until one has
-      // an active matte clip. Prefer the source whose edit range best aligns
-      // with this target when several clips overlap.
-      for (let sourceTrackIndex = targetTrackIndex - 1; sourceTrackIndex >= 0; sourceTrackIndex--) {
-        const sourceTrack = trackOrderTopToBottom[sourceTrackIndex];
-        if (!visibleTrackIds.has(sourceTrack.id)) continue;
-        const candidates = clips.filter((candidate) =>
-          candidate.trackId === sourceTrack.id &&
+      if (target.trackMatteSourceId) {
+        const linkedSource = clips.find((candidate) =>
+          candidate.id === target.trackMatteSourceId &&
+          candidate.id !== target.id &&
+          visibleTrackIds.has(candidate.trackId) &&
           isMatteRenderable(candidate) &&
           playheadTime >= candidate.start &&
           playheadTime <= candidate.start + candidate.duration
         );
-        if (candidates.length === 0) continue;
-        candidates.sort((a, b) => {
-          const overlap = (candidate: TimelineClip) =>
-            Math.max(0, Math.min(candidate.start + candidate.duration, target.start + target.duration) -
-              Math.max(candidate.start, target.start));
-          const overlapDelta = overlap(b) - overlap(a);
-          if (Math.abs(overlapDelta) > 0.0001) return overlapDelta;
-          return Math.abs(a.start - target.start) - Math.abs(b.start - target.start);
-        });
-        selectedSource = candidates[0];
-        break;
+        if (linkedSource) selectedSource = linkedSource;
+      } else {
+        // Automatic mode keeps the classic nearest-visual-track-above workflow.
+        for (let sourceTrackIndex = targetTrackIndex - 1; sourceTrackIndex >= 0; sourceTrackIndex--) {
+          const sourceTrack = trackOrderTopToBottom[sourceTrackIndex];
+          if (!visibleTrackIds.has(sourceTrack.id)) continue;
+          const candidates = clips.filter((candidate) =>
+            candidate.trackId === sourceTrack.id &&
+            isMatteRenderable(candidate) &&
+            playheadTime >= candidate.start &&
+            playheadTime <= candidate.start + candidate.duration
+          );
+          if (candidates.length === 0) continue;
+          candidates.sort((a, b) => {
+            const overlap = (candidate: TimelineClip) =>
+              Math.max(0, Math.min(candidate.start + candidate.duration, target.start + target.duration) -
+                Math.max(candidate.start, target.start));
+            const overlapDelta = overlap(b) - overlap(a);
+            if (Math.abs(overlapDelta) > 0.0001) return overlapDelta;
+            return Math.abs(a.start - target.start) - Math.abs(b.start - target.start);
+          });
+          selectedSource = candidates[0];
+          break;
+        }
       }
       if (selectedSource) {
         matteSourceByTargetId.set(target.id, selectedSource);
@@ -3286,13 +3316,14 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
 
       const extrusionDepth = Math.max(0, Math.min(2000, clip.is3D ? (tp.extrusionDepth ?? 24) : animExtrusionDepth));
+      const extrusionAngle = (tp.extrusionAngle ?? 60) * Math.PI / 180;
       if (extrusionDepth > 0) {
         const steps = Math.min(72, Math.max(1, Math.ceil(extrusionDepth / 8)));
         renderCtx.fillStyle = animExtrusionColor || tp.extrusionColor || '#334155';
         renderCtx.shadowBlur = 0;
         for (let step = steps; step >= 1; step--) {
           const amount = extrusionDepth * (step / steps);
-          drawTextLines('fill', amount * 0.34, amount * 0.58);
+          drawTextLines('fill', amount * Math.cos(extrusionAngle), amount * Math.sin(extrusionAngle));
         }
       }
 
@@ -3329,6 +3360,20 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           ? createLayerGradient(renderCtx, tp.strokeGradient, baseW, baseH)
           : (tp.strokeColor ?? '#0F172A');
         drawTextLines('stroke');
+      }
+
+      const textBevelSize = clip.is3D ? Math.max(0, Math.min(24, tp.bevelSize ?? 0)) : 0;
+      if (textBevelSize > 0) {
+        const bevelPasses = Math.max(1, Math.min(8, Math.round(tp.bevelSegments ?? 3)));
+        for (let pass = bevelPasses; pass >= 1; pass--) {
+          renderCtx.save();
+          renderCtx.globalAlpha *= 0.12 + (pass / bevelPasses) * 0.24;
+          renderCtx.lineJoin = 'round';
+          renderCtx.lineWidth = Math.max(0.5, textBevelSize * 2 * (pass / bevelPasses));
+          renderCtx.strokeStyle = tp.bevelColor ?? '#F8FAFC';
+          drawTextLines('stroke', -Math.cos(extrusionAngle) * textBevelSize * 0.25, -Math.sin(extrusionAngle) * textBevelSize * 0.25);
+          renderCtx.restore();
+        }
       }
 
       const userShadowActive = Boolean(tp.shadowEnabled) && (tp.shadowOpacity ?? 70) > 0;
@@ -4439,6 +4484,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             continue;
           }
         }
+        if (clip.trackMatteSourceId) continue;
       }
 
       const box = drawSingleClipToContext(ctx, clip, false);

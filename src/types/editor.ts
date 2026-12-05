@@ -407,7 +407,13 @@ export interface TextLayerProps {
   shadowAngle?: number;
   /** Depth of the text extrusion in local layer pixels; used when the layer's 3D switch is enabled. */
   extrusionDepth?: number;
+  /** Direction of the 2D glyph extrusion on the local text plane, in degrees. */
+  extrusionAngle?: number;
   extrusionColor?: string;
+  /** Stylized edge bevel controls for the rasterized 3D text face. */
+  bevelSize?: number;
+  bevelSegments?: number;
+  bevelColor?: string;
   strokeColor?: string;
   strokeGradient?: GradientFill;
   strokeWidth?: number;
@@ -439,6 +445,12 @@ export interface ShapeLayerProps {
   sides?: number;
   /** Extrusion distance along local Z, in scene units. Used by 3D shape layers. */
   depth?: number;
+  /** Optional side-wall material; omitted uses a shaded version of the face fill. */
+  sideColor?: string;
+  /** Stylized front-edge bevel controls for extruded vector shapes. */
+  bevelSize?: number;
+  bevelSegments?: number;
+  bevelColor?: string;
 }
 
 export interface PathPoint {
@@ -671,6 +683,8 @@ export interface TimelineClip {
   parentId?: string | null;
   blendMode: BlendMode;
   trackMatte?: TrackMatteMode;
+  /** Explicit visual layer used as this clip's alpha/luma matte. Omitted = nearest visible track above. */
+  trackMatteSourceId?: string;
   speed?: number; // 0.01 .. 100 (default 1)
   speedRamp?: SpeedRampPoint[];
   reversed?: boolean;
