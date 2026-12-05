@@ -233,7 +233,8 @@ async function createPortableProjectPayload(
   const savedAssets = await Promise.all(project.assets.map(async (asset) => {
     const src = await makePortableMediaUrl(asset.src, mediaCache);
     const thumbnail = asset.thumbnail === asset.src ? undefined : await makePortableMediaUrl(asset.thumbnail, mediaCache);
-    return { ...asset, src, thumbnail };
+    const defaultPrecomp = asset.defaultPrecomp ? { ...asset.defaultPrecomp, clips: asset.defaultPrecomp.clips.map(stripClipSource) } : undefined;
+    return { ...asset, src, thumbnail, defaultPrecomp };
   }));
   const savedStack = project.compositionStack?.map((entry) => ({ ...entry, clips: entry.clips.map(stripClipSource) }));
   return {
@@ -244,8 +245,12 @@ async function createPortableProjectPayload(
 }
 
 function restoreProjectMedia(payload: SavedProjectPayload): SavedProjectPayload {
-  const assets = (payload.assets ?? []).map((asset) => ({ ...asset, thumbnail: asset.thumbnail ?? asset.src }));
-  const assetById = new Map(assets.map((asset) => [asset.id, asset]));
+  const baseAssets = (payload.assets ?? []).map((asset) => ({ ...asset, thumbnail: asset.thumbnail ?? asset.src }));
+  const assetById = new Map(baseAssets.map((asset) => [asset.id, asset]));
+  const assets = baseAssets.map((asset) => ({
+    ...asset,
+    defaultPrecomp: asset.defaultPrecomp ? { ...asset.defaultPrecomp, clips: asset.defaultPrecomp.clips.map((clip) => restoreClipSource(clip, assetById)) } : undefined,
+  }));
   return {
     ...payload, assets, clips: payload.clips.map((clip) => restoreClipSource(clip, assetById)),
     compositionStack: payload.compositionStack?.map((entry) => ({ ...entry, clips: entry.clips.map((clip) => restoreClipSource(clip, assetById)) })),
@@ -255,7 +260,10 @@ function restoreProjectMedia(payload: SavedProjectPayload): SavedProjectPayload 
 function createCompactAutosave(payload: SavedProjectPayload): SavedProjectPayload {
   return {
     ...payload,
-    assets: payload.assets?.map(({ src: _src, thumbnail: _thumbnail, ...asset }) => asset),
+    assets: payload.assets?.map(({ src: _src, thumbnail: _thumbnail, ...asset }) => ({
+      ...asset,
+      defaultPrecomp: asset.defaultPrecomp ? { ...asset.defaultPrecomp, clips: asset.defaultPrecomp.clips.map(stripClipSource) } : undefined,
+    })),
     clips: payload.clips.map(stripClipSource),
     compositionStack: payload.compositionStack?.map((entry) => ({ ...entry, clips: entry.clips.map(stripClipSource) })),
   };
