@@ -24,6 +24,8 @@ import {
   EasingType,
   EffectType,
   MotionPresetItem,
+  MediaKind,
+  ShapeLayerProps,
   TimelineClip,
   TimelineMarker,
   TimelineTrack,
@@ -162,6 +164,8 @@ interface TimelinePanelProps {
   onMoveClips?: (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => void;
   onDeleteClips?: (clipIds: string[]) => void;
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
+  onAddLayer?: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType']) => void;
+  onNestSelection?: (clipIds: string[]) => void;
   panelHeight?: number;
 }
 
@@ -207,6 +211,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onMoveClips,
   onDeleteClips,
   onSetClipSpeed,
+  onAddLayer,
+  onNestSelection,
   panelHeight = 300,
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
@@ -233,6 +239,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [selectedKfGroup, setSelectedKfGroup] = useState<{ clipId: string; prop: AnimatableProperty; kfId: string; easing: EasingType }[]>([]);
   const [keyframeClipboard, setKeyframeClipboard] = useState<{ prop: AnimatableProperty; time: number; value: number; easing: EasingType }[] | null>(null);
   const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
+  const [layerContextMenu, setLayerContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
   const [editingClipId, setEditingClipId] = useState<string | null>(null);
   const [editingClipName, setEditingClipName] = useState('');
   const renameCancelledRef = useRef(false);
@@ -292,6 +299,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
   };
+
+  useEffect(() => {
+    if (!layerContextMenu) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('[data-kinetix-layer-context-menu]')) setLayerContextMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setLayerContextMenu(null); };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKeyDown);
+    return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', onKeyDown); };
+  }, [layerContextMenu]);
 
   const handleTimelineWheel = (event: React.WheelEvent<HTMLDivElement>) => {
     // Scroll = timeline zoom; Shift + scroll keeps normal vertical navigation.
@@ -742,6 +761,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     <option value="2">2× Fast</option>
                     <option value="4">4× Fast</option>
                     <option value="8">8× Fast</option>
+                    <option value="16">16× Fast</option>
+                    <option value="32">32× Fast</option>
+                    <option value="100">100× Fast</option>
                   </select>
                   {onDeleteClips && (
                     <button type="button" onClick={() => {
@@ -1230,6 +1252,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           key={clip.id}
                           data-testid={`timeline-clip-${clip.id}`}
                           onPointerDown={(e) => handleClipPointerDown(e, clip, track)}
+                          onContextMenu={(event) => {
+                            if (track.locked) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            if (!selectedClipIds.includes(clip.id)) updateSelection([clip.id]);
+                            onSelectClip(clip.id);
+                            setLayerContextMenu({ x: Math.max(8, Math.min(event.clientX, window.innerWidth - 245)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 430)), clipId: clip.id });
+                          }}
                           onDragOver={(e) => {
                             if (Array.from(e.dataTransfer.types).some((type) => type === 'application/x-kinetix-effect' || type === 'application/x-kinetix-preset')) e.preventDefault();
                           }}
@@ -1590,6 +1620,27 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </div>
         </div>
       </div>
+      {layerContextMenu && (() => {
+        const targetClip = clips.find((clip) => clip.id === layerContextMenu.clipId);
+        const targetIds = selectedClipIds.includes(layerContextMenu.clipId) && selectedClipIds.length > 0 ? selectedClipIds : [layerContextMenu.clipId];
+        const applySpeed = (value: number) => {
+          if (!Number.isFinite(value) || value <= 0) return;
+          onSetClipSpeed?.(targetIds, clamp(value, 0.01, 100));
+          setLayerContextMenu(null);
+        };
+        const menuAction = (label: string, callback: () => void, disabled = false) => <button key={label} type="button" role="menuitem" disabled={disabled} onClick={callback} className="w-full rounded px-2.5 py-1.5 text-left text-[11px] text-[#D9E2EE] hover:bg-[#27354A] disabled:cursor-not-allowed disabled:opacity-35">{label}</button>;
+        return <div data-kinetix-layer-context-menu role="menu" aria-label="Timeline layer actions" onPointerDown={(event) => event.stopPropagation()} className="fixed z-[10001] w-56 overflow-hidden rounded-lg border border-[#3A4B62] bg-[#151B25] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.6)]" style={{ left: layerContextMenu.x, top: layerContextMenu.y }}>
+          <div className="truncate px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#8DBBFA]">{targetClip?.name ?? 'Timeline Layer'}</div>
+          {menuAction(`Nest / Parent Group (${targetIds.length})`, () => { onNestSelection?.(targetIds); setLayerContextMenu(null); }, !onNestSelection)}
+          <div className="my-1 border-t border-[#2C394B]" />
+          <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#7F91A8]">Set Speed</div>
+          <div className="grid grid-cols-3 gap-1 p-1">{[0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 100].map((speed) => <button key={speed} type="button" onClick={() => applySpeed(speed)} className={`rounded border border-[#34465D] px-1 py-1 text-[9px] font-mono text-[#C9DDF7] hover:bg-[#263B55] ${(targetClip?.speed ?? 1) === speed ? 'bg-[#25446A]' : 'bg-[#1B2431]'}`}>{speed}×</button>)}</div>
+          {menuAction('Custom Speed…', () => { const raw = window.prompt('Enter playback speed (0.01×–100×)', String(targetClip?.speed ?? 1)); if (raw !== null) applySpeed(Number(raw)); else setLayerContextMenu(null); }, !onSetClipSpeed)}
+          <div className="my-1 border-t border-[#2C394B]" /><div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#7F91A8]">Create Layer</div>
+          {([['Text Layer', 'text'], ['Shape Layer', 'shape'], ['Null Object', 'null'], ['Adjustment Layer', 'adjustment'], ['3D Camera', 'camera'], ['3D Light', 'light'], ['Solid Matte', 'solid']] as [string, MediaKind][]).map(([label, kind]) => menuAction(label, () => { onAddLayer?.(kind, kind === 'shape' ? 'rect' : undefined); setLayerContextMenu(null); }, !onAddLayer))}
+          <div className="my-1 border-t border-[#2C394B]" />{menuAction('Close', () => setLayerContextMenu(null))}
+        </div>;
+      })()}
       {keyframeContextMenu && (
         <div
           role="menu"
