@@ -1295,7 +1295,7 @@ test('color node graph evaluates only nodes connected from Media In to Media Out
     connections: graph.connections.filter((edge) => edge.from !== 'color-primary' && edge.to !== 'color-primary'),
   };
   const withoutPrimary = evaluateColorNodeGraph(disconnected, grade);
-  assert.equal(withoutPrimary?.contrast, 100);
+  assert.equal(withoutPrimary?.enabled, false);
 });
 
 test('color graph connections reject feedback cycles', () => {
