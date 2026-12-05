@@ -35,8 +35,10 @@ import {
 import { clamp, findSnapTime, formatRulerTime, formatTimecode } from '../engine/timecode';
 import {
   DEFAULT_TIMELINE_TRANSITION,
+  findAdjacentIncomingClip,
   findAdjacentOutgoingClip,
   findNearestTransitionPair,
+  isTransitionableClip,
   resolveTransitionPairForClip,
 } from '../engine/transitions';
 import { VoiceoverRecorder } from './VoiceoverRecorder';
@@ -161,6 +163,7 @@ interface TimelinePanelProps {
   onDropPreset?: (clipId: string, item: MotionPresetItem) => void;
   onDropPresetToSelection?: (clipIds: string[], item: MotionPresetItem) => void;
   onDropTransitionAtEditPoint?: (incomingClipId: string, item: MotionPresetItem) => void;
+  onDropTransitionAtClipEdge?: (clipId: string, edge: 'in' | 'out', item: MotionPresetItem) => void;
   onMoveClips?: (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => void;
   onDeleteClips?: (clipIds: string[]) => void;
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
@@ -210,6 +213,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onDropPreset,
   onDropPresetToSelection,
   onDropTransitionAtEditPoint,
+  onDropTransitionAtClipEdge,
   onMoveClips,
   onDeleteClips,
   onSetClipSpeed,
@@ -1482,6 +1486,73 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             title="Trim Clip Out"
                             className="absolute right-0 top-0 bottom-0 w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/40 transition-colors"
                           />
+                        </div>
+                      );
+                    })}
+                    {/* One-sided fade targets live on unpaired clip edges; edit-point cuts keep their own centered target. */}
+                    {trackClips.filter((clip) => isTransitionableClip(clip) && !findAdjacentOutgoingClip(clips, clip, composition.fps)).map((clip) => {
+                      const existing = clip.edgeTransitionIn;
+                      return (
+                        <div
+                          key={\`transition-in-drop-\${clip.id}\`}
+                          data-testid={\`transition-in-drop-\${clip.id}\`}
+                          data-transition-name={existing?.name ?? ''}
+                          onDragOver={(event) => {
+                            if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-preset')) {
+                              event.preventDefault();
+                              event.dataTransfer.dropEffect = 'copy';
+                            }
+                          }}
+                          onDrop={(event) => {
+                            const raw = event.dataTransfer.getData('application/x-kinetix-preset');
+                            if (!raw) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            try {
+                              const item = JSON.parse(raw) as MotionPresetItem;
+                              if (item.category === 'Transition' && !track.locked) onDropTransitionAtClipEdge?.(clip.id, 'in', item);
+                            } catch { /* ignore invalid drag payload */ }
+                          }}
+                          aria-label={existing ? \`Replace \${existing.name}\` : \`Fade \${clip.name} in from black\`}
+                          title={existing?.name ?? 'Drop a transition here to fade in from black'}
+                          style={{ left: clip.start * pxPerSecond - 15, top: baseHeight / 2, transform: 'translateY(-50%)' }}
+                          className={\`absolute z-30 w-[30px] h-7 rounded-md border shadow-lg flex items-center justify-center cursor-copy transition-colors \${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#172033]/95 border-[#60A5FA]/80 text-[#BFDBFE] hover:bg-[#1D4ED8] hover:text-white'} \${track.locked ? 'opacity-40 pointer-events-none' : ''}\`}
+                          role="group"
+                        >
+                          <span className="text-[8px] font-bold tracking-wide">{existing ? '✓ IN' : 'IN'}</span>
+                        </div>
+                      );
+                    })}
+                    {trackClips.filter((clip) => isTransitionableClip(clip) && !findAdjacentIncomingClip(clips, clip, composition.fps)).map((clip) => {
+                      const existing = clip.edgeTransitionOut;
+                      return (
+                        <div
+                          key={\`transition-out-drop-\${clip.id}\`}
+                          data-testid={\`transition-out-drop-\${clip.id}\`}
+                          data-transition-name={existing?.name ?? ''}
+                          onDragOver={(event) => {
+                            if (Array.from(event.dataTransfer.types).includes('application/x-kinetix-preset')) {
+                              event.preventDefault();
+                              event.dataTransfer.dropEffect = 'copy';
+                            }
+                          }}
+                          onDrop={(event) => {
+                            const raw = event.dataTransfer.getData('application/x-kinetix-preset');
+                            if (!raw) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            try {
+                              const item = JSON.parse(raw) as MotionPresetItem;
+                              if (item.category === 'Transition' && !track.locked) onDropTransitionAtClipEdge?.(clip.id, 'out', item);
+                            } catch { /* ignore invalid drag payload */ }
+                          }}
+                          aria-label={existing ? \`Replace \${existing.name}\` : \`Fade \${clip.name} out to black\`}
+                          title={existing?.name ?? 'Drop a transition here to fade out to black'}
+                          style={{ left: (clip.start + clip.duration) * pxPerSecond - 15, top: baseHeight / 2, transform: 'translateY(-50%)' }}
+                          className={\`absolute z-30 w-[30px] h-7 rounded-md border shadow-lg flex items-center justify-center cursor-copy transition-colors \${existing ? 'bg-[#7C3AED] border-[#C4B5FD] text-white' : 'bg-[#172033]/95 border-[#F59E0B]/80 text-[#FDE68A] hover:bg-[#B45309] hover:text-white'} \${track.locked ? 'opacity-40 pointer-events-none' : ''}\`}
+                          role="group"
+                        >
+                          <span className="text-[8px] font-bold tracking-wide">{existing ? '✓ OUT' : 'OUT'}</span>
                         </div>
                       );
                     })}
