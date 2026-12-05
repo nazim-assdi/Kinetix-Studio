@@ -90,6 +90,7 @@ import { TimelinePanel } from './components/TimelinePanel';
 import { ExportModal } from './components/ExportModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { BezierGraphEditorModal } from './components/BezierGraphEditorModal';
+import { matchesShortcut, readShortcutBindings, writeShortcutBindings, DEFAULT_SHORTCUT_BINDINGS, type ShortcutAction, type ShortcutBindings } from './data/keyboardShortcuts';
 import { SequenceSetupModal } from './components/SequenceSetupModal';
 import { DockablePanelFrame, type PanelRect, type StudioPanelId } from './components/DockablePanelFrame';
 
@@ -374,8 +375,24 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [threeDStudioOpen, setThreeDStudioOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shortcutBindings, setShortcutBindings] = useState<ShortcutBindings>(() => readShortcutBindings());
   const [graphEditorOpen, setGraphEditorOpen] = useState(false);
   const [saveBadgeText, setSaveBadgeText] = useState<string | null>(null);
+  const handleChangeShortcutBinding = useCallback((action: ShortcutAction, binding: string) => {
+    setShortcutBindings((current) => {
+      const next = { ...current, [action]: binding };
+      writeShortcutBindings(next);
+      return next;
+    });
+  }, []);
+
+  const handleResetShortcutBindings = useCallback(() => {
+    const defaults = { ...DEFAULT_SHORTCUT_BINDINGS };
+    setShortcutBindings(defaults);
+    writeShortcutBindings(defaults);
+  }, []);
+
+
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
   const [currentProjectId, setCurrentProjectId] = useState<string | null>(() => {
     try { return window.localStorage.getItem('kinetix_current_project_id_v1'); } catch { return null; }
@@ -3035,6 +3052,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (shortcutsOpen || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -3042,12 +3060,10 @@ export default function App() {
           target.tagName === 'TEXTAREA' ||
           target.tagName === 'SELECT' ||
           target.isContentEditable)
-      ) {
-        return;
-      }
+      ) return;
 
-      const modifier = e.ctrlKey || e.metaKey;
-      if (modifier && !e.shiftKey && e.key.toLowerCase() === 'a') {
+      const matches = (action: ShortcutAction) => matchesShortcut(e, shortcutBindings[action]);
+      if (matches('selectAll')) {
         e.preventDefault();
         const allClipIds = clips.map((clip) => clip.id);
         const primaryClip = [...clips].reverse().find((clip) =>
@@ -3055,55 +3071,58 @@ export default function App() {
         ) ?? clips[clips.length - 1];
         setSelectedClipIds(allClipIds);
         setSelectedClipId(primaryClip?.id ?? null);
-      } else if (modifier && e.shiftKey && e.key.toLowerCase() === 'n') {
+      } else if (matches('newSequence')) {
         e.preventDefault();
         setSequenceSetupMode('create');
         setSequenceSetupOpen(true);
-      } else if (modifier && e.shiftKey && e.key.toLowerCase() === 'e') {
+      } else if (matches('exportVideo')) {
         e.preventDefault();
         setExportOpen(true);
-      } else if (modifier && e.shiftKey && e.key.toLowerCase() === 's') {
+      } else if (matches('exportProject')) {
         e.preventDefault();
         void handleExportProjectFile();
-      } else if (modifier && !e.shiftKey && e.key.toLowerCase() === 's') {
+      } else if (matches('save')) {
         e.preventDefault();
         void handleSaveProject();
-      } else if (modifier && !e.shiftKey && e.key.toLowerCase() === 'o') {
+      } else if (matches('openProject')) {
         e.preventDefault();
         setProjectManagerOpen(true);
-      } else if (e.code === 'Space') {
+      } else if (matches('playPause')) {
         e.preventDefault();
-        setIsPlaying((p) => !p);
-      } else if (e.key === 'v' || e.key === 'V') {
+        setIsPlaying((playing) => !playing);
+      } else if (matches('selectTool')) {
         setTool('select');
-      } else if (e.key === 'c' || e.key === 'C') {
+      } else if (matches('razorTool')) {
         setTool('razor');
-      } else if (e.key === 'g' || e.key === 'G') {
+      } else if (matches('penTool')) {
         setTool('pen');
-      } else if (e.key === 't' || e.key === 'T') {
+      } else if (matches('textLayer')) {
         handleQuickAddLayer('text');
-      } else if (e.key === 'r' || e.key === 'R') {
+      } else if (matches('shapeLayer')) {
         handleQuickAddLayer('shape');
-      } else if (e.key === 's' || e.key === 'S') {
-        setSnapEnabled((s) => !s);
-      } else if (e.key === 'y' || e.key === 'Y') {
+      } else if (matches('toggleSnapping')) {
+        setSnapEnabled((enabled) => !enabled);
+      } else if (matches('pinTool')) {
         setTool('pin');
-      } else if (e.key === 'm' || e.key === 'M') {
-        if (e.altKey) handleAddMarker(playheadRef.current);
-        else setTool('mask');
-      } else if (e.key === 'i' || e.key === 'I') {
+      } else if (matches('maskTool')) {
+        setTool('mask');
+      } else if (matches('addMarker')) {
+        e.preventDefault();
+        handleAddMarker(playheadRef.current);
+      } else if (matches('workAreaIn')) {
         handleSetWorkArea('in', playheadRef.current);
-      } else if (e.key === 'o' || e.key === 'O') {
+      } else if (matches('workAreaOut')) {
         handleSetWorkArea('out', playheadRef.current);
-      } else if (e.key === 'ArrowLeft') {
+      } else if (matches('previousFrame')) {
         e.preventDefault();
         handleStepFrame(-1);
-      } else if (e.key === 'ArrowRight') {
+      } else if (matches('nextFrame')) {
         e.preventDefault();
         handleStepFrame(1);
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && e.shiftKey) {
+      } else if (matches('rippleDelete')) {
+        e.preventDefault();
         if (selectedClipId) handleRippleDeleteClip(selectedClipId);
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      } else if (matches('delete') || e.key === 'Backspace') {
         const selectedIds = selectedClipIds.length > 0
           ? selectedClipIds
           : selectedClipId ? [selectedClipId] : [];
@@ -3114,14 +3133,13 @@ export default function App() {
           e.preventDefault();
           handleDeleteClip(selectedIds[0]);
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      } else if (matches('duplicate')) {
         e.preventDefault();
         if (selectedClipId) handleDuplicateClip(selectedClipId);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      } else if (matches('undo')) {
         e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        handleUndo();
+      } else if (matches('redo')) {
         e.preventDefault();
         handleRedo();
       }
@@ -3130,6 +3148,8 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    shortcutsOpen,
+    shortcutBindings,
     selectedClipId,
     selectedClipIds,
     clips,
@@ -3144,6 +3164,7 @@ export default function App() {
     handleAddMarker,
     handleSetWorkArea,
     handleSaveProject,
+    handleExportProjectFile,
   ]);
 
   const handleUpdateColorGraph = useCallback((clipId: string, colorGraph: ColorNodeGraph) => {
@@ -3884,6 +3905,9 @@ export default function App() {
 
       <ShortcutsModal
         isOpen={shortcutsOpen}
+        bindings={shortcutBindings}
+        onChangeBinding={handleChangeShortcutBinding}
+        onResetBindings={handleResetShortcutBindings}
         onClose={() => setShortcutsOpen(false)}
       />
     </div>
