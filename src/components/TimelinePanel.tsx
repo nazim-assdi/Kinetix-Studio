@@ -166,6 +166,8 @@ interface TimelinePanelProps {
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
   onAddLayer?: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType']) => void;
   onNestSelection?: (clipIds: string[]) => void;
+  onCreatePrecomp?: (clipIds: string[]) => void;
+  onOpenPrecomp?: (clipId: string) => void;
   panelHeight?: number;
 }
 
@@ -213,6 +215,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSetClipSpeed,
   onAddLayer,
   onNestSelection,
+  onCreatePrecomp,
+  onOpenPrecomp,
   panelHeight = 300,
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
@@ -1636,6 +1640,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         return <div data-kinetix-layer-context-menu role="menu" aria-label="Timeline layer actions" onPointerDown={(event) => event.stopPropagation()} className="fixed z-[10001] w-56 overflow-hidden rounded-lg border border-[#3A4B62] bg-[#151B25] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.6)]" style={{ left: layerContextMenu.x, top: layerContextMenu.y }}>
           <div className="truncate px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#8DBBFA]">{targetClip?.name ?? 'Timeline Layer'}</div>
           {menuAction(`Nest / Parent Group (${targetIds.length})`, () => { onNestSelection?.(targetIds); setLayerContextMenu(null); }, !onNestSelection)}
+          {menuAction(`Create Pre-comp (${targetIds.length} layers)`, () => { onCreatePrecomp?.(targetIds); setLayerContextMenu(null); }, !onCreatePrecomp)}
+          {targetClip?.kind === 'precomp' && targetClip.precompData && menuAction('Open Pre-comp Editor', () => { onOpenPrecomp?.(targetClip.id); setLayerContextMenu(null); }, !onOpenPrecomp)}
           <div className="my-1 border-t border-[#2C394B]" />
           <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#7F91A8]">Set Speed</div>
           <div className="grid grid-cols-3 gap-1 p-1">{[0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 100].map((speed) => <button key={speed} type="button" onClick={() => applySpeed(speed)} className={`rounded border border-[#34465D] px-1 py-1 text-[9px] font-mono text-[#C9DDF7] hover:bg-[#263B55] ${(targetClip?.speed ?? 1) === speed ? 'bg-[#25446A]' : 'bg-[#1B2431]'}`}>{speed}×</button>)}</div>
