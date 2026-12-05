@@ -3236,7 +3236,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         renderCtx.clip();
       }
 
-      if (tp.backgroundColor || socialStyle > 0) {
+      if (tp.backgroundEnabled !== false && (tp.backgroundColor || socialStyle > 0)) {
         let bg = tp.backgroundColor ?? 'rgba(30, 41, 59, .86)';
         if (socialStyle === 9) bg = 'rgba(175, 225, 255, .30)';
         if (socialStyle === 10) bg = 'rgba(100, 116, 139, .18)';
@@ -3322,7 +3322,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
 
       const outlineWidth = Math.max(0, Math.min(24, (tp.strokeWidth ?? 0) + animStrokeWidth));
-      if (outlineWidth > 0 || digitalOverlay === 19) {
+      if (tp.strokeEnabled !== false && (outlineWidth > 0 || digitalOverlay === 19)) {
         renderCtx.lineJoin = 'round';
         renderCtx.lineWidth = outlineWidth > 0 ? outlineWidth : 1.5;
         renderCtx.strokeStyle = digitalOverlay === 19 ? '#38BDF8' : tp.strokeGradient

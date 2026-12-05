@@ -395,6 +395,8 @@ export interface TextLayerProps {
   baselineShift?: number;
   align: 'left' | 'center' | 'right' | 'justify';
   backgroundColor?: string;
+  /** false explicitly removes both manual and preset-generated text backplates. */
+  backgroundEnabled?: boolean;
   backgroundPadding?: number;
   backgroundRadius?: number;
   shadowEnabled?: boolean;
@@ -409,6 +411,8 @@ export interface TextLayerProps {
   strokeColor?: string;
   strokeGradient?: GradientFill;
   strokeWidth?: number;
+  /** false explicitly suppresses text outlines, including animated preset outlines. */
+  strokeEnabled?: boolean;
   animator?: TextAnimatorPreset;
   /** Overall animator strength from 0 to 200 percent. */
   animatorIntensity?: number;

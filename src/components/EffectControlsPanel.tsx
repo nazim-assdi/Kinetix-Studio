@@ -1569,7 +1569,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <label className="block text-[10px] text-[#9BA1AD]">
                 Outline · {selectedClip.textProps.strokeWidth ?? 0}px
                 <ScrubbyNumberInput ariaLabel="Text Outline Width" step={0.5} unit="px" value={selectedClip.textProps.strokeWidth ?? 0}
-                  onChange={(value) => onUpdateTextProps(selectedClip.id, { strokeWidth: value })}
+                  onChange={(value) => onUpdateTextProps(selectedClip.id, { strokeWidth: value, strokeEnabled: value > 0 })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
             </div>
@@ -1577,9 +1577,19 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <RgbColorControl label="Text Fill" value={selectedClip.textProps.color}
                 onChange={(color) => onUpdateTextProps(selectedClip.id, { color, fillGradient: undefined })} />
               <RgbColorControl label="Text Outline" value={selectedClip.textProps.strokeColor ?? '#0F172A'}
-                onChange={(strokeColor) => onUpdateTextProps(selectedClip.id, { strokeColor, strokeGradient: undefined })} />
+                onChange={(strokeColor) => onUpdateTextProps(selectedClip.id, { strokeColor, strokeGradient: undefined, strokeEnabled: true })} />
+              <div className="flex justify-end -mt-1">
+                <button type="button" aria-label="Remove text outline" title="Remove text border"
+                  onClick={() => onUpdateTextProps(selectedClip.id, { strokeEnabled: false, strokeWidth: 0, strokeColor: undefined, strokeGradient: undefined })}
+                  className="rounded px-2 py-0.5 text-[10px] font-semibold text-[#9BA1AD] border border-[#303744] bg-[#11151B] hover:border-[#60A5FA] hover:text-white">None</button>
+              </div>
               <RgbColorControl label="Text Background" value={selectedClip.textProps.backgroundColor ?? '#111827'}
-                onChange={(backgroundColor) => onUpdateTextProps(selectedClip.id, { backgroundColor })} />
+                onChange={(backgroundColor) => onUpdateTextProps(selectedClip.id, { backgroundColor, backgroundEnabled: true })} />
+              <div className="flex justify-end -mt-1">
+                <button type="button" aria-label="Remove text background" title="Remove text background box"
+                  onClick={() => onUpdateTextProps(selectedClip.id, { backgroundEnabled: false, backgroundColor: undefined })}
+                  className="rounded px-2 py-0.5 text-[10px] font-semibold text-[#9BA1AD] border border-[#303744] bg-[#11151B] hover:border-[#60A5FA] hover:text-white">None</button>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-[10px] text-[#9BA1AD]">
@@ -1600,7 +1610,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               onChange={(fillGradient) => onUpdateTextProps(selectedClip.id, { fillGradient })} />
             <GradientEditor label="Text Outline Gradient" value={selectedClip.textProps.strokeGradient}
               fallbackStart={selectedClip.textProps.strokeColor ?? '#0F172A'} fallbackEnd={selectedClip.textProps.color}
-              onChange={(strokeGradient) => onUpdateTextProps(selectedClip.id, { strokeGradient })} />
+              onChange={(strokeGradient) => onUpdateTextProps(selectedClip.id, { strokeGradient, strokeEnabled: true })} />
             <div className="rounded-md border border-[#303744] bg-[#11151B] p-2.5 space-y-2">
               <label className="flex items-center gap-2 text-[11px] font-semibold text-[#D4E4F8]">
                 <input type="checkbox" checked={Boolean(selectedClip.textProps.shadowEnabled)}
@@ -1641,13 +1651,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </>
               )}
             </div>
-            <div className="flex items-center gap-2">
-              <button type="button" onClick={() => onUpdateTextProps(selectedClip.id, { backgroundColor: undefined })}
-                className="px-2 py-1 rounded bg-[#232730] text-[10px] text-[#9BA1AD] hover:text-white">No Background</button>
-              <button type="button" onClick={() => onUpdateTextProps(selectedClip.id, { strokeWidth: 0 })}
-                className="px-2 py-1 rounded bg-[#232730] text-[10px] text-[#9BA1AD] hover:text-white">No Outline</button>
-            </div>
-
             {selectedClip.is3D && (
               <div className="rounded border border-[#8B5CF6]/40 bg-[#171422] p-2.5 space-y-2">
                 <div className="flex items-center justify-between">
