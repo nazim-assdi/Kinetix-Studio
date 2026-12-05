@@ -158,6 +158,12 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       icon: <Scan className="w-3.5 h-3.5" />,
     },
     {
+      id: 'roto',
+      label: 'Roto Brush · Click subject (Shift add / Alt subtract)',
+      shortcut: 'B',
+      icon: <Scan className="w-3.5 h-3.5" />,
+    },
+    {
       id: 'text',
       label: 'Add Kinetic Text Layer (T)',
       shortcut: 'T',

@@ -127,6 +127,7 @@ interface ProgramMonitorProps {
   onTransformClipCanvas: (clipId: string, patch: { scale?: number; rotation?: number; rotationX?: number; rotationY?: number }) => void;
   onResizeShapeCanvas: (clipId: string, width: number, height: number) => void;
   onUpdateMaskCanvas: (clipId: string, mask: LayerMask) => void;
+  onRotoBrushSelect?: (clipId: string, x: number, y: number, action: 'new' | 'add' | 'subtract', playheadTime: number) => void;
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
   onBeginMotionPathEdit?: (clipId: string) => void;
   onUpdateMotionPath?: (clipId: string, points: PathPoint[]) => void;
@@ -246,7 +247,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         flex: 'none',
         objectFit: 'contain',
       }}
-      className={`object-contain block max-w-none max-h-none ${angle === 'orbit' || tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' ? 'cursor-crosshair' : 'cursor-default'}`}
+      className={`object-contain block max-w-none max-h-none ${angle === 'orbit' || tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' || tool === 'roto' ? 'cursor-crosshair' : 'cursor-default'}`}
     />
   );
 };
@@ -275,6 +276,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onTransformClipCanvas,
   onResizeShapeCanvas,
   onUpdateMaskCanvas,
+  onRotoBrushSelect,
   onCreatePathClip,
   onBeginMotionPathEdit,
   onUpdateMotionPath,
@@ -780,6 +782,18 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     onSelectClip(hitClip.id);
     const transform = evaluateClipTransform(hitClip, playheadTime);
 
+    if (tool === 'roto') {
+      if ((hitClip.kind === 'image' || hitClip.kind === 'video') && onRotoBrushSelect) {
+        const layerX = localX / (layerScaleX || 1);
+        const layerY = localY / (layerScaleY || 1);
+        const normalX = Math.max(0, Math.min(1, (layerX + baseWidth / 2) / Math.max(1, baseWidth)));
+        const normalY = Math.max(0, Math.min(1, (layerY + baseHeight / 2) / Math.max(1, baseHeight)));
+        const action = e.altKey ? 'subtract' : e.shiftKey ? 'add' : 'new';
+        onRotoBrushSelect(hitClip.id, normalX, normalY, action, playheadTime);
+      }
+      return;
+    }
+
     // Select, Mask and Pin tools can all grab an enabled mask directly in the preview.
     // Mask handles take priority over the pivot so a mask never becomes unreachable.
     const evaluatedMask = evaluateClipMask(hitClip, playheadTime);
@@ -1181,6 +1195,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           <span className="text-xs font-semibold text-[#E6E8EC] truncate">
             {composition.name}
           </span>
+          {tool === 'roto' && (
+            <span className="rounded border border-[#31534A] bg-[#101B19] px-2 py-0.5 text-[9px] font-semibold text-[#9FE6D3] whitespace-nowrap">
+              Click subject · Shift + add · Alt + remove
+            </span>
+          )}
           {onUpdateComposition ? (
             <select
               aria-label="Sequence Aspect & Resolution Preset"
