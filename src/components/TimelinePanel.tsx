@@ -411,6 +411,29 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', onKeyDown); };
   }, [layerContextMenu]);
 
+  const beginTimelinePan = (event: React.PointerEvent<HTMLElement>): boolean => {
+    if (tool !== 'hand' || event.button !== 0) return false;
+    const element = lanesScrollRef.current;
+    if (!element) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX, startY = event.clientY;
+    const originLeft = element.scrollLeft, originTop = element.scrollTop;
+    const onMove = (moveEvent: PointerEvent) => {
+      element.scrollLeft = Math.max(0, originLeft - (moveEvent.clientX - startX));
+      element.scrollTop = Math.max(0, originTop - (moveEvent.clientY - startY));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return true;
+  };
+
   const handleTimelineWheel = (event: React.WheelEvent<HTMLDivElement>) => {
     // Scroll = timeline zoom; Shift + scroll keeps normal vertical navigation.
     if (event.shiftKey) return;
@@ -584,6 +607,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
   // Ruler Scrubbing
   const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (beginTimelinePan(e)) return;
     e.preventDefault();
     onSeek(timeFromClientX(e.clientX));
     const onMove = (ev: PointerEvent) => {
@@ -1377,6 +1401,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         <div
           ref={lanesScrollRef}
           onWheel={handleTimelineWheel}
+          onPointerDown={(event) => { if (event.target === event.currentTarget) beginTimelinePan(event); }}
           onScroll={syncLaneScroll}
           className="flex-1 overflow-auto relative bg-[#111215]"
           onClick={() => setSelectedKf(null)}
