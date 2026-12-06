@@ -306,8 +306,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
     : previewQuality === 'ultra' ? 1.25
-    : (viewLayout === '4-views' || viewLayout === '3-views') ? 0.5
-    : isPlaying ? 0.65 : 1;
+    : (viewLayout === '4-views' || viewLayout === '3-views') ? 0.35
+    : isPlaying ? 0.5 : 1;
   const handlePreviewWheel = (event: React.WheelEvent<HTMLDivElement>, angle: ViewportCameraAngle) => {
     // The preview never scrolls; the wheel is reserved for viewport zoom.
     event.preventDefault();
@@ -365,6 +365,28 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [showWireframes, setShowWireframes] = useState(false);
   const [penDraftPoints, setPenDraftPoints] = useState<PathPoint[]>([]);
   const [renderTick, setRenderTick] = useState(0);
+  const [editingTimecode, setEditingTimecode] = useState(false);
+  const [timecodeDraft, setTimecodeDraft] = useState(() => formatTimecode(playheadTime, composition.fps));
+  const handleMediaLoaded = React.useCallback(() => setRenderTick((value) => value + 1), []);
+
+  useEffect(() => {
+    if (!editingTimecode) setTimecodeDraft(formatTimecode(playheadTime, composition.fps));
+  }, [editingTimecode, playheadTime, composition.fps]);
+
+  const commitTimecode = () => {
+    const parts = timecodeDraft.trim().split(/[:;]/).map((part) => Number(part));
+    let seconds = Number.NaN;
+    if (parts.length === 4 && parts.every(Number.isFinite)) {
+      seconds = parts[0] * 3600 + parts[1] * 60 + parts[2] + parts[3] / composition.fps;
+    } else if (parts.length === 3 && parts.every(Number.isFinite)) {
+      seconds = parts[0] * 3600 + parts[1] * 60 + parts[2];
+    } else if (parts.length === 1) {
+      seconds = Number(timecodeDraft);
+    }
+    const timelineLimit = Math.max(composition.duration, ...clips.map((clip) => clip.start + clip.duration));
+    if (Number.isFinite(seconds)) onSeek(Math.max(0, Math.min(timelineLimit, seconds)));
+    setEditingTimecode(false);
+  };
 
   const previewClips = React.useMemo(() => {
     if (!previewPreset || !selectedClipId) return clips;
@@ -1593,7 +1615,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 isPlaying={isPlaying}
                 mediaCache={mediaCache}
                 renderTick={renderTick}
-                onMediaLoaded={() => setRenderTick((v) => v + 1)}
+                onMediaLoaded={handleMediaLoaded}
                 zoomLevel={viewportZooms[angle]}
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
@@ -1611,11 +1633,36 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
       {/* Transport Controls Bar */}
       <div className="h-10 shrink-0 px-4 bg-[#16181D] border-t border-[#2B303A] flex items-center justify-between gap-4">
-        <div
-          data-testid="program-timecode"
-          className="font-mono-tabular text-xs font-semibold text-[#60A5FA] min-w-[92px]"
-        >
-          {formatTimecode(playheadTime, composition.fps)}
+        <div data-testid="program-timecode" className="min-w-[116px]">
+          {editingTimecode ? (
+            <input
+              autoFocus
+              aria-label="Enter playhead timecode"
+              value={timecodeDraft}
+              onChange={(event) => setTimecodeDraft(event.target.value)}
+              onBlur={commitTimecode}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
+              className="w-[116px] rounded border border-[#3B82F6] bg-[#0C1119] px-1.5 py-1 font-mono-tabular text-xs font-semibold text-[#93C5FD] outline-none"
+            />
+          ) : (
+            <button
+              type="button"
+              title="Click to type a timecode and jump to that frame"
+              aria-label="Edit current playhead timecode"
+              onClick={() => {
+                setTimecodeDraft(formatTimecode(playheadTime, composition.fps));
+                setEditingTimecode(true);
+              }}
+              className="rounded px-1 py-1 font-mono-tabular text-xs font-semibold text-[#60A5FA] hover:bg-[#232730] hover:text-white"
+            >
+              {formatTimecode(playheadTime, composition.fps)}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1">
