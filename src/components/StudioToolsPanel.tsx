@@ -287,7 +287,7 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
 
 export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   assets, tracks, selectedClip, playheadTime, onAddAssetToTimeline, onCreateMultiCamera,
-  onActivateMultiCameraAngle, onApplyMotionPreset, onPreviewMotionPreset, onApplyEssentialGraphic, onChangeDockTab,
+  onActivateMultiCameraAngle, onApplyMotionPreset, onPreviewMotionPreset, onApplyUserMotionTemplate, onApplyEssentialGraphic, onChangeDockTab,
 }) => {
   const [section, setSection] = useState<StudioSection>('templates');
   const [templateSearch, setTemplateSearch] = useState('');
