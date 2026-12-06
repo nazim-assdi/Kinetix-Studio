@@ -7,6 +7,20 @@ declare global {
       saveGeminiApiKey: (key: string) => Promise<boolean>;
       removeGeminiApiKey: () => Promise<boolean>;
       listSystemFonts: () => Promise<string[]>;
+      scanOpenFxPlugins: () => Promise<{
+        scanOnly: true;
+        plugins: Array<{
+          library: string;
+          api: string;
+          identifier: string;
+          apiVersion: number;
+          versionMajor: number;
+          versionMinor: number;
+        }>;
+        errors: string[];
+        candidateCount: number;
+        warning: string;
+      } | null>;
       importAlembic: () => Promise<{
         fileName: string;
         info: { appName: string; objectCount: number; hasAnimation: boolean; fps: number; startTime: number; endTime: number };
