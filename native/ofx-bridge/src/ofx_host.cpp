@@ -6,6 +6,9 @@
 #include <cstring>
 #include <iostream>
 #include <memory>
+#include <map>
+#include <cmath>
+#include <cstdio>
 #include <sstream>
 #include <string>
 #include <vector>
