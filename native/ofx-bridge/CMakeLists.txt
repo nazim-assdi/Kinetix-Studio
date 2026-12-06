@@ -20,3 +20,16 @@ else()
     target_link_libraries(kinetix-ofx-scan PRIVATE dl)
   endif()
 endif()
+
+add_library(kinetix-ofx-fixture SHARED tests/ofx_fixture.cpp)
+target_compile_features(kinetix-ofx-fixture PRIVATE cxx_std_17)
+set_target_properties(kinetix-ofx-fixture PROPERTIES
+  PREFIX ""
+  SUFFIX ".ofx"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qa-plugins"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qa-plugins"
+  LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/qa-plugins"
+  LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/qa-plugins"
+  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/qa-plugins"
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/qa-plugins"
+)
