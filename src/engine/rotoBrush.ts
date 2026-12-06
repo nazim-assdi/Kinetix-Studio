@@ -353,7 +353,7 @@ export function encodeRotoAlpha(alpha: Uint8Array): string {
       let nextRun = 1;
       while (index + nextRun < alpha.length && alpha[index + nextRun] === alpha[index] && nextRun < 3) nextRun++;
       if (nextRun >= 3) break;
-      index += nextRun;
+      index += Math.min(nextRun, 128 - (index - start));
     }
     const length = index - start;
     packed.push(length - 1);
@@ -379,23 +379,35 @@ export function decodeRotoAlpha(encoded: string): Uint8Array {
   const binary = atob(encoded.slice(3));
   const packed = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index++) packed[index] = binary.charCodeAt(index);
-  const output = new Uint8Array(Math.min(100_000_000, packed.length * 128));
-  let read = 0, write = 0;
+  let read = 0, outputLength = 0;
   while (read < packed.length) {
     const control = packed[read++];
     const length = (control & 0x7f) + 1;
     if ((control & 0x80) !== 0) {
-      if (read >= packed.length || write + length > output.length) throw new Error('Invalid compressed Roto Brush matte.');
-      output.fill(packed[read++], write, write + length);
-      write += length;
+      if (read >= packed.length) throw new Error('Invalid compressed Roto Brush matte.');
+      read++;
     } else {
-      if (read + length > packed.length || write + length > output.length) throw new Error('Invalid compressed Roto Brush matte.');
+      if (read + length > packed.length) throw new Error('Invalid compressed Roto Brush matte.');
+      read += length;
+    }
+    outputLength += length;
+    if (outputLength > 100_000_000) throw new Error('Compressed Roto Brush matte is too large.');
+  }
+  const output = new Uint8Array(outputLength);
+  read = 0;
+  let write = 0;
+  while (read < packed.length) {
+    const control = packed[read++];
+    const length = (control & 0x7f) + 1;
+    if ((control & 0x80) !== 0) {
+      output.fill(packed[read++], write, write + length);
+    } else {
       output.set(packed.subarray(read, read + length), write);
       read += length;
-      write += length;
     }
+    write += length;
   }
-  return output.slice(0, write);
+  return output;
 }
 
 /** Applies non-destructive matte choke, feather and edge-contrast controls. */
