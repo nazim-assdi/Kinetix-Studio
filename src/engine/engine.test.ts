@@ -1020,7 +1020,7 @@ test('creative library exposes thousands of unique catalog entries with expanded
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'UI Elements').length, 240);
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Decorative').length, 480);
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Backgrounds').length, 340);
-  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Textures').length, 192);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Textures').length, 1192);
   assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Icons').every((item) => item.assetTemplates?.some((layer) => layer.kind === 'path')));
   assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Captions').every((item) => item.assetTemplates?.some((layer) => layer.kind === 'caption')));
   assert.ok(MEGA_CATALOG.filter((item) => item.assetTemplates && item.assetTemplates.length > 1).length > 2500);
