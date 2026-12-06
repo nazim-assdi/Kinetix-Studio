@@ -3496,16 +3496,17 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           case 'dimensional': {
             animGradientPreset = v;
             animExtrusionDepth = v === 1 ? 32 : v === 10 ? 18 : 12;
-            animExtrusionColor = v === 13 ? '#8B5A13' : v === 12 ? '#64748B' : v === 76 ? '#263548' : '#172554';
+            // The animator definition exposes a family-local variant (1–25), not its global ID.
+            animExtrusionColor = v === 13 ? '#8B5A13' : v === 12 ? '#64748B' : v === 1 ? '#263548' : '#172554';
             if (v === 3 || v === 6) { animScaleX = 0.05 + 0.95 * eased; animRotation = (1 - eased) * Math.PI * 0.8; renderCtx.globalAlpha *= eased; }
             if (v === 7) { animScale = 1.5 - 0.5 * eased; renderCtx.globalAlpha *= eased; }
             if (v === 8) animBlur = (1 - eased) * 9;
             if (v === 14) { animShadowColor = '#BDEBFF'; animShadowBlur = 12; }
             if (v === 11 || v === 12) { animShadowColor = '#35E8FF'; animShadowBlur = 14; }
-            if (v === 90) { animRotation = Math.sin(localT * 9) * 0.06; }
+            if (v === 15) { animRotation = Math.sin(localT * 9) * 0.06; }
             if (v === 17 || v === 20 || v === 21 || v === 22) characterMode = 7;
-            if (v === 18 || v === 93) { animScale = 1.45 - 0.45 * eased; renderCtx.globalAlpha *= eased; }
-            if (v === 19 || v === 94) { animRotation = Math.sin(localT * 2.3) * 0.08; }
+            if (v === 18) { animScale = 1.45 - 0.45 * eased; renderCtx.globalAlpha *= eased; }
+            if (v === 19) { animRotation = Math.sin(localT * 2.3) * 0.08; }
             if (v === 25) { animShadowColor = '#91F5FF'; animShadowBlur = 18; }
             break;
           }
