@@ -21,6 +21,7 @@ const RENDER_QUALITY = {
   compact: { preset: 'slow', crf: 22, audioBitrate: '160k' },
   balanced: { preset: 'medium', crf: 20, audioBitrate: '192k' },
   master: { preset: 'slow', crf: 16, audioBitrate: '256k' },
+  max: { preset: 'veryslow', crf: 12, audioBitrate: '320k' },
   fast: { preset: 'veryfast', crf: 21, audioBitrate: '160k' },
 } as const;
 
