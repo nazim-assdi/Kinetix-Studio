@@ -632,7 +632,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     }}
                   />
                 </section>
-              </div>
               <div className="flex items-center justify-between text-[10px] text-[#8D95A5]">
                 <span>
                   Showing {Math.min(packLimit, filteredPacks.length).toLocaleString()} of{' '}
