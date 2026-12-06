@@ -1,0 +1,515 @@
+#include <algorithm>
+#include <array>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "ofxCore.h"
+#include "ofxImageEffect.h"
+#include "ofxParam.h"
+#include "ofxPixels.h"
+#include "ofxhClip.h"
+#include "ofxhHost.h"
+#include "ofxhImageEffect.h"
+#include "ofxhImageEffectAPI.h"
+#include "ofxhMemory.h"
+#include "ofxhParam.h"
+#include "ofxhPluginAPICache.h"
+#include "ofxhPluginCache.h"
+#include "ofxhPropertySuite.h"
+
+namespace {
+struct RenderContext {
+  int width = 0;
+  int height = 0;
+  double fps = 30.0;
+  double duration = 1.0;
+  double time = 0.0;
+  std::vector<unsigned char> input;
+  std::vector<unsigned char> output;
+  std::map<std::string, std::vector<double>> overrides;
+  std::map<std::string, std::string> stringOverrides;
+  std::string lastError;
+};
+
+static std::vector<std::string> split(const std::string& value, char delimiter) {
+  std::vector<std::string> result;
+  std::stringstream stream(value);
+  std::string part;
+  while (std::getline(stream, part, delimiter)) result.push_back(part);
+  return result;
+}
+
+static bool parseFinite(const std::string& value, double& out) {
+  try {
+    std::size_t used = 0;
+    const double parsed = std::stod(value, &used);
+    if (used != value.size() || !std::isfinite(parsed)) return false;
+    out = parsed;
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+static void parseOverrides(const std::string& text, RenderContext& context) {
+  // Compact, non-JSON transport: name=number[,number...];name2=value
+  for (const auto& entry : split(text, ';')) {
+    const auto equals = entry.find('=');
+    if (equals == std::string::npos || equals == 0) continue;
+    const std::string name = entry.substr(0, equals);
+    const std::string raw = entry.substr(equals + 1);
+    std::vector<double> values;
+    bool numeric = true;
+    for (const auto& token : split(raw, ',')) {
+      double value = 0.0;
+      if (!parseFinite(token, value)) { numeric = false; break; }
+      values.push_back(value);
+    }
+    if (numeric && !values.empty() && values.size() <= 4) {
+      context.overrides[name] = std::move(values);
+    } else if (raw.size() <= 4096) {
+      context.stringOverrides[name] = raw;
+    }
+  }
+}
+
+class KinetixEffectInstance;
+
+class KinetixImage final : public OFX::Host::ImageEffect::Image {
+public:
+  KinetixImage(OFX::Host::ImageEffect::ClipInstance& clip,
+               RenderContext& context,
+               bool outputImage)
+    : OFX::Host::ImageEffect::Image(
+        clip,
+        1.0,
+        1.0,
+        (outputImage ? context.output.data() : context.input.data()),
+        OfxRectI{0, 0, context.width, context.height},
+        OfxRectI{0, 0, context.width, context.height},
+        context.width * 4,
+        kOfxImageFieldNone,
+        std::string(outputImage ? "kinetix-output-" : "kinetix-input-") + std::to_string(context.time))
+  {
+  }
+};
+
+class KinetixClip final : public OFX::Host::ImageEffect::ClipInstance {
+  RenderContext& _context;
+  std::string _name;
+  KinetixImage* _output = nullptr;
+
+public:
+  KinetixClip(KinetixEffectInstance* effect,
+              OFX::Host::ImageEffect::ClipDescriptor& descriptor,
+              RenderContext& context);
+
+  ~KinetixClip() override {
+    if (_output) _output->releaseReference();
+  }
+
+  const std::string& getUnmappedBitDepth() const override {
+    static const std::string value(kOfxBitDepthByte);
+    return value;
+  }
+  const std::string& getUnmappedComponents() const override {
+    static const std::string value(kOfxImageComponentRGBA);
+    return value;
+  }
+  const std::string& getPremult() const override {
+    static const std::string value(kOfxImageUnPreMultiplied);
+    return value;
+  }
+  double getAspectRatio() const override { return 1.0; }
+  double getFrameRate() const override { return _context.fps; }
+  void getFrameRange(double& start, double& end) const override {
+    start = 0.0;
+    end = std::max(1.0, _context.duration * _context.fps);
+  }
+  const std::string& getFieldOrder() const override {
+    static const std::string value(kOfxImageFieldNone);
+    return value;
+  }
+  bool getConnected() const override { return true; }
+  double getUnmappedFrameRate() const override { return _context.fps; }
+  void getUnmappedFrameRange(double& start, double& end) const override {
+    getFrameRange(start, end);
+  }
+  bool getContinuousSamples() const override { return true; }
+  OfxRectD getRegionOfDefinition(OfxTime) const override {
+    return OfxRectD{0.0, 0.0, static_cast<double>(_context.width), static_cast<double>(_context.height)};
+  }
+  OFX::Host::ImageEffect::Image* getImage(OfxTime, const OfxRectD*) override {
+    if (isOutput()) {
+      if (!_output) _output = new KinetixImage(*this, _context, true);
+      _output->addReference();
+      return _output;
+    }
+    return new KinetixImage(*this, _context, false);
+  }
+  KinetixImage* outputImage() const { return _output; }
+};
+
+class KinetixParam final : public OFX::Host::Param::Instance {
+  RenderContext& _context;
+  std::array<double, 4> _values{0.0, 0.0, 0.0, 1.0};
+  std::string _stringValue;
+
+  int dimensions() const {
+    const auto& type = getType();
+    if (type == kOfxParamTypeRGBA) return 4;
+    if (type == kOfxParamTypeRGB || type == kOfxParamTypeDouble3D || type == kOfxParamTypeInteger3D) return 3;
+    if (type == kOfxParamTypeDouble2D || type == kOfxParamTypeInteger2D) return 2;
+    return 1;
+  }
+  bool integerType() const {
+    const auto& type = getType();
+    return type == kOfxParamTypeInteger || type == kOfxParamTypeBoolean ||
+      type == kOfxParamTypeChoice || type == kOfxParamTypeInteger2D ||
+      type == kOfxParamTypeInteger3D;
+  }
+  void loadDefault() {
+    const auto& props = getProperties();
+    if (getType() == kOfxParamTypeString || getType() == kOfxParamTypeStrChoice) {
+      try { _stringValue = props.getStringProperty(kOfxParamPropDefault); } catch (...) { _stringValue.clear(); }
+    } else {
+      for (int i = 0; i < dimensions(); ++i) {
+        try {
+          _values[static_cast<std::size_t>(i)] = integerType()
+            ? static_cast<double>(props.getIntProperty(kOfxParamPropDefault, i))
+            : props.getDoubleProperty(kOfxParamPropDefault, i);
+        } catch (...) {
+          _values[static_cast<std::size_t>(i)] = (i == 3 && getType() == kOfxParamTypeRGBA) ? 1.0 : 0.0;
+        }
+      }
+    }
+    const auto overrideIt = _context.overrides.find(getName());
+    if (overrideIt != _context.overrides.end()) {
+      for (std::size_t i = 0; i < std::min<std::size_t>(overrideIt->second.size(), static_cast<std::size_t>(dimensions())); ++i) {
+        _values[i] = overrideIt->second[i];
+      }
+    }
+    const auto stringIt = _context.stringOverrides.find(getName());
+    if (stringIt != _context.stringOverrides.end()) _stringValue = stringIt->second;
+  }
+
+public:
+  KinetixParam(OFX::Host::Param::Descriptor& descriptor,
+               OFX::Host::Param::SetInstance* owner,
+               RenderContext& context)
+    : OFX::Host::Param::Instance(descriptor, owner), _context(context) {
+    loadDefault();
+  }
+
+  OfxStatus getV(va_list args) override {
+    if (getType() == kOfxParamTypeString || getType() == kOfxParamTypeStrChoice) {
+      auto destination = va_arg(args, char**);
+      if (!destination) return kOfxStatErrBadHandle;
+      *destination = const_cast<char*>(_stringValue.c_str());
+      return kOfxStatOK;
+    }
+    const int count = dimensions();
+    for (int i = 0; i < count; ++i) {
+      if (integerType()) {
+        auto destination = va_arg(args, int*);
+        if (!destination) return kOfxStatErrBadHandle;
+        *destination = static_cast<int>(std::llround(_values[static_cast<std::size_t>(i)]));
+      } else {
+        auto destination = va_arg(args, double*);
+        if (!destination) return kOfxStatErrBadHandle;
+        *destination = _values[static_cast<std::size_t>(i)];
+      }
+    }
+    return kOfxStatOK;
+  }
+
+  OfxStatus getV(OfxTime, va_list args) override { return getV(args); }
+
+  OfxStatus setV(va_list args) override {
+    if (getType() == kOfxParamTypeString || getType() == kOfxParamTypeStrChoice) {
+      const char* value = va_arg(args, const char*);
+      if (!value) return kOfxStatErrBadHandle;
+      _stringValue.assign(value, std::min<std::size_t>(std::strlen(value), 4096));
+      return kOfxStatOK;
+    }
+    const int count = dimensions();
+    for (int i = 0; i < count; ++i) {
+      if (integerType()) {
+        auto value = va_arg(args, int);
+        _values[static_cast<std::size_t>(i)] = static_cast<double>(value);
+      } else {
+        _values[static_cast<std::size_t>(i)] = va_arg(args, double);
+      }
+    }
+    return kOfxStatOK;
+  }
+
+  OfxStatus setV(OfxTime, va_list args) override { return setV(args); }
+  OfxStatus deriveV(OfxTime time, va_list args) override { return getV(time, args); }
+  OfxStatus integrateV(OfxTime, OfxTime time2, va_list args) override { return getV(time2, args); }
+};
+
+class KinetixEffectInstance final : public OFX::Host::ImageEffect::Instance {
+  RenderContext& _context;
+  double _timelineTime = 0.0;
+
+public:
+  KinetixEffectInstance(OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
+                        OFX::Host::ImageEffect::Descriptor& descriptor,
+                        const std::string& contextName,
+                        RenderContext& context)
+    : OFX::Host::ImageEffect::Instance(plugin, descriptor, contextName, false),
+      _context(context) {}
+
+  const std::string& getDefaultOutputFielding() const override {
+    static const std::string value(kOfxImageFieldNone);
+    return value;
+  }
+  OFX::Host::ImageEffect::ClipInstance* newClipInstance(
+      OFX::Host::ImageEffect::Instance*,
+      OFX::Host::ImageEffect::ClipDescriptor* descriptor,
+      int) override {
+    if (!descriptor) return nullptr;
+    return new KinetixClip(this, *descriptor, _context);
+  }
+  OfxStatus vmessage(const char*, const char*, const char* format, va_list args) override {
+    char buffer[2048]{};
+    std::vsnprintf(buffer, sizeof(buffer), format ? format : "", args);
+    _context.lastError = buffer;
+    std::cerr << "[OpenFX] " << buffer << "\n";
+    return kOfxStatOK;
+  }
+  OfxStatus setPersistentMessage(const char* type, const char* id, const char* format, va_list args) override {
+    return vmessage(type, id, format, args);
+  }
+  OfxStatus clearPersistentMessage() override { return kOfxStatOK; }
+  void getProjectSize(double& x, double& y) const override {
+    x = _context.width; y = _context.height;
+  }
+  void getProjectOffset(double& x, double& y) const override { x = 0.0; y = 0.0; }
+  void getProjectExtent(double& x, double& y) const override {
+    x = _context.width; y = _context.height;
+  }
+  double getProjectPixelAspectRatio() const override { return 1.0; }
+  double getEffectDuration() const override { return _context.duration * _context.fps; }
+  double getFrameRate() const override { return _context.fps; }
+  double getFrameRecursive() const override { return _context.time * _context.fps; }
+  void getRenderScaleRecursive(double& x, double& y) const override { x = 1.0; y = 1.0; }
+  OFX::Host::Param::Instance* newParam(const std::string&, OFX::Host::Param::Descriptor& descriptor) override {
+    const auto& type = descriptor.getType();
+    if (type == kOfxParamTypeGroup) return new OFX::Host::Param::GroupInstance(descriptor, this);
+    if (type == kOfxParamTypePage) return new OFX::Host::Param::PageInstance(descriptor, this);
+    if (type == kOfxParamTypePushButton) return new OFX::Host::Param::PushbuttonInstance(descriptor, this);
+    if (type == kOfxParamTypeCustom || type == kOfxParamTypeBytes) return nullptr;
+    return new KinetixParam(descriptor, this, _context);
+  }
+  OfxStatus editBegin(const std::string&) override { return kOfxStatOK; }
+  OfxStatus editEnd() override { return kOfxStatOK; }
+  void progressStart(const std::string&, const std::string&) override {}
+  void progressEnd() override {}
+  bool progressUpdate(double) override { return true; }
+  double timeLineGetTime() override { return _timelineTime; }
+  void timeLineGotoTime(double time) override { _timelineTime = time; }
+  void timeLineGetBounds(double& start, double& end) override {
+    start = 0.0; end = _context.duration * _context.fps;
+  }
+};
+
+KinetixClip::KinetixClip(KinetixEffectInstance* effect,
+                         OFX::Host::ImageEffect::ClipDescriptor& descriptor,
+                         RenderContext& context)
+  : OFX::Host::ImageEffect::ClipInstance(effect, descriptor),
+    _context(context), _name(descriptor.getName()) {}
+
+class KinetixHost final : public OFX::Host::ImageEffect::Host {
+  RenderContext& _context;
+
+public:
+  explicit KinetixHost(RenderContext& context) : _context(context) {
+    _properties.setIntProperty(kOfxPropAPIVersion, 1, 0);
+    _properties.setIntProperty(kOfxPropAPIVersion, 5, 1);
+    _properties.setStringProperty(kOfxPropName, "Kinetix Studio");
+    _properties.setStringProperty(kOfxPropLabel, "Kinetix Studio OpenFX CPU Host");
+    _properties.setIntProperty(kOfxPropVersion, 1, 0);
+    _properties.setIntProperty(kOfxPropVersion, 0, 1);
+    _properties.setStringProperty(kOfxPropVersionLabel, "1.0");
+    _properties.setIntProperty(kOfxImageEffectHostPropIsBackground, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 0);
+    _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 0);
+    _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA, 0);
+    _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipDepths, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSetableFrameRate, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSetableFielding, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsCustomInteract, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsStringAnimation, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsChoiceAnimation, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsBooleanAnimation, 0);
+    _properties.setIntProperty(kOfxParamHostPropSupportsCustomAnimation, 0);
+    _properties.setIntProperty(kOfxParamHostPropMaxParameters, -1);
+    _properties.setIntProperty(kOfxParamHostPropMaxPages, 0);
+    _properties.setIntProperty(kOfxParamHostPropPageRowColumnCount, 0, 0);
+    _properties.setIntProperty(kOfxParamHostPropPageRowColumnCount, 0, 1);
+  }
+
+  OFX::Host::ImageEffect::Instance* newInstance(
+      void* clientData,
+      OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
+      OFX::Host::ImageEffect::Descriptor& descriptor,
+      const std::string& contextName) override {
+    auto* context = clientData ? static_cast<RenderContext*>(clientData) : &_context;
+    return new KinetixEffectInstance(plugin, descriptor, contextName, *context);
+  }
+  OFX::Host::ImageEffect::Descriptor* makeDescriptor(
+      OFX::Host::ImageEffect::ImageEffectPlugin* plugin) override {
+    return new OFX::Host::ImageEffect::Descriptor(plugin);
+  }
+  OFX::Host::ImageEffect::Descriptor* makeDescriptor(
+      const OFX::Host::ImageEffect::Descriptor& root,
+      OFX::Host::ImageEffect::ImageEffectPlugin* plugin) override {
+    return new OFX::Host::ImageEffect::Descriptor(root, plugin);
+  }
+  OFX::Host::ImageEffect::Descriptor* makeDescriptor(
+      const std::string& bundlePath,
+      OFX::Host::ImageEffect::ImageEffectPlugin* plugin) override {
+    return new OFX::Host::ImageEffect::Descriptor(bundlePath, plugin);
+  }
+  OfxStatus vmessage(const char*, const char*, const char* format, va_list args) override {
+    char buffer[2048]{};
+    std::vsnprintf(buffer, sizeof(buffer), format ? format : "", args);
+    std::cerr << "[OpenFX Host] " << buffer << "\n";
+    return kOfxStatOK;
+  }
+  OfxStatus setPersistentMessage(const char* type, const char* id, const char* format, va_list args) override {
+    return vmessage(type, id, format, args);
+  }
+  OfxStatus clearPersistentMessage() override { return kOfxStatOK; }
+};
+} // namespace
+
+int main(int argc, char** argv) {
+  if (argc < 8 || argc > 9) {
+    std::cerr << "Usage: kinetix-ofx-host <plugin-folder> <plugin-id> <width> <height> <fps> <duration> <time> [param-overrides]\n";
+    return 2;
+  }
+  RenderContext context;
+  try {
+    context.width = std::stoi(argv[3]);
+    context.height = std::stoi(argv[4]);
+    context.fps = std::stod(argv[5]);
+    context.duration = std::stod(argv[6]);
+    context.time = std::stod(argv[7]);
+  } catch (...) {
+    std::cerr << "Invalid render dimensions or timing values.\n";
+    return 2;
+  }
+  const std::size_t pixels = static_cast<std::size_t>(context.width) * static_cast<std::size_t>(context.height);
+  if (context.width < 1 || context.height < 1 || context.width > 3840 || context.height > 2160 ||
+      pixels > 4'000'000 || context.fps <= 0.0 || context.fps > 120.0 ||
+      context.duration <= 0.0 || context.duration > 3600.0 ||
+      context.time < 0.0 || context.time > context.duration) {
+    std::cerr << "Render parameters exceed the native OpenFX worker limits.\n";
+    return 2;
+  }
+  const std::size_t expectedBytes = pixels * 4;
+  context.input.resize(expectedBytes);
+  context.output.assign(expectedBytes, 0);
+  if (argc == 9) parseOverrides(argv[8], context);
+  std::cin.read(reinterpret_cast<char*>(context.input.data()), static_cast<std::streamsize>(expectedBytes));
+  if (static_cast<std::size_t>(std::cin.gcount()) != expectedBytes) {
+    std::cerr << "Expected exactly " << expectedBytes << " bytes of RGBA input.\n";
+    return 2;
+  }
+
+  try {
+    OFX::Host::PluginCache::getPluginCache()->setCacheVersion("KinetixOpenFX1.5.1");
+    KinetixHost host(context);
+    OFX::Host::ImageEffect::PluginCache apiCache(host);
+    apiCache.registerInCache(*OFX::Host::PluginCache::getPluginCache());
+
+    OFX::Host::PluginCache* binaryCache = OFX::Host::PluginCache::getPluginCache();
+    binaryCache->setPluginSeekEnabled(true);
+    binaryCache->addFileToPath(argv[1], true);
+    binaryCache->scanPluginFiles();
+
+    OFX::Host::ImageEffect::ImageEffectPlugin* plugin = apiCache.getPluginById(argv[2]);
+    if (!plugin) {
+      std::cerr << "OpenFX plugin identifier was not found: " << argv[2] << "\n";
+      OFX::Host::PluginCache::clearPluginCache();
+      return 3;
+    }
+
+    {
+      std::unique_ptr<OFX::Host::ImageEffect::Instance> instance(
+        plugin->createInstance(kOfxImageEffectContextFilter, &context));
+      if (!instance) {
+        std::cerr << "OpenFX filter context could not be instantiated.\n";
+        OFX::Host::PluginCache::clearPluginCache();
+        return 4;
+      }
+      const OfxStatus createStatus = instance->createInstanceAction();
+      if (createStatus != kOfxStatOK && createStatus != kOfxStatReplyDefault) {
+        std::cerr << "OpenFX create-instance action failed: " << createStatus << "\n";
+        return 5;
+      }
+      if (!instance->getClipPreferences()) {
+        std::cerr << "OpenFX plugin rejected the host's byte-RGBA clip preferences.\n";
+        return 6;
+      }
+
+      const OfxPointD scale{1.0, 1.0};
+      const OfxRectI renderWindow{0, 0, context.width, context.height};
+      const OfxRectD renderRoi{0.0, 0.0, static_cast<double>(context.width), static_cast<double>(context.height)};
+      const OfxTime frame = context.time * context.fps;
+      OfxStatus status = instance->beginRenderAction(frame, frame, 1.0, false, scale, true, false);
+      if (status != kOfxStatOK && status != kOfxStatReplyDefault) {
+        std::cerr << "OpenFX begin-render action failed: " << status << "\n";
+        return 7;
+      }
+      std::map<OFX::Host::ImageEffect::ClipInstance*, OfxRectD> rois;
+      status = instance->getRegionOfInterestAction(frame, scale, renderRoi, rois);
+      if (status != kOfxStatOK && status != kOfxStatReplyDefault) {
+        std::cerr << "OpenFX region-of-interest action failed: " << status << "\n";
+        instance->endRenderAction(frame, frame, 1.0, false, scale, true, false);
+        return 8;
+      }
+      status = instance->renderAction(frame, kOfxImageFieldNone, renderWindow, scale, true, false, false);
+      const OfxStatus endStatus = instance->endRenderAction(frame, frame, 1.0, false, scale, true, false);
+      if (status != kOfxStatOK && status != kOfxStatReplyDefault) {
+        std::cerr << "OpenFX frame render failed: " << status << "\n";
+        return 9;
+      }
+      if (endStatus != kOfxStatOK && endStatus != kOfxStatReplyDefault) {
+        std::cerr << "OpenFX end-render action failed: " << endStatus << "\n";
+        return 10;
+      }
+    }
+
+    std::cout.write(reinterpret_cast<const char*>(context.output.data()), static_cast<std::streamsize>(context.output.size()));
+    std::cout.flush();
+    OFX::Host::PluginCache::clearPluginCache();
+    return std::cout.good() ? 0 : 11;
+  } catch (const OFX::Host::Property::Exception& error) {
+    std::cerr << "OpenFX property-suite error: " << error.getStatus() << "\n";
+    OFX::Host::PluginCache::clearPluginCache();
+    return 12;
+  } catch (const std::exception& error) {
+    std::cerr << "OpenFX host failed: " << error.what() << "\n";
+    OFX::Host::PluginCache::clearPluginCache();
+    return 13;
+  } catch (...) {
+    std::cerr << "OpenFX host failed with an unknown native exception.\n";
+    OFX::Host::PluginCache::clearPluginCache();
+    return 14;
+  }
+}
