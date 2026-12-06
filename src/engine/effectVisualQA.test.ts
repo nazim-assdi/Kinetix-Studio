@@ -246,7 +246,7 @@ test('catalogue registers 203 bundled plug-in effects across 29 suites', () => {
   assert.equal(bundled.length, 203);
   assert.equal(EFFECT_LIBRARY.length, 262);
   assert.equal(plugins.length, 29);
-  assert.equal(new Set(bundled.map((effect) => String(effect.pluginId) + '/' + String(effect.pluginEffectId ?? effect.type) )).size, 202);
+  assert.equal(new Set(bundled.map((effect) => String(effect.pluginId) + '/' + String(effect.pluginEffectId ?? effect.type) )).size, 203);
   assert.ok(bundled.every((effect) => effect.pluginId && effect.pluginEffectId && Object.keys(effect.defaultParams).length > 0));
   report.catalogue = {
     totalEffects: EFFECT_LIBRARY.length,
