@@ -2,6 +2,7 @@ import React from 'react';
 import { Captions, Plus, Trash2, Download, Sparkles } from 'lucide-react';
 import { CaptionCue, TimelineClip } from '../types/editor';
 import { generateSrtSubtitles } from '../engine/scopes';
+import { RgbColorControl } from './RgbColorControl';
 
 interface CaptionsPanelProps {
   allClips: TimelineClip[];
@@ -121,6 +122,36 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
           <Sparkles className="w-3 h-3 text-[#F59E0B]" />
           <span>Auto Sync</span>
         </button>
+      </div>
+
+      {/* Caption Designer */}
+      <div className="space-y-2 rounded-lg border border-[#303A49] bg-[#121923] p-2.5">
+        <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[#A8BBD4]">Caption Style Presets</div>
+        <div className="grid grid-cols-3 gap-1">
+          {[
+            { name: 'Classic', color: '#FFFFFF', highlightColor: '#FDE047', bgColor: 'rgba(0,0,0,0.72)', fontSize: 32, position: 'bottom' as const },
+            { name: 'Creator', color: '#FFFFFF', highlightColor: '#FACC15', bgColor: 'rgba(15,23,42,0.92)', fontSize: 38, position: 'center' as const },
+            { name: 'Cyan Pop', color: '#E0F2FE', highlightColor: '#22D3EE', bgColor: 'rgba(8,47,73,0.82)', fontSize: 36, position: 'bottom' as const },
+          ].map((preset) => (
+            <button key={preset.name} type="button"
+              onClick={() => onUpdateCaptions(captionClip.id, {
+                color: preset.color, highlightColor: preset.highlightColor, bgColor: preset.bgColor,
+                fontSize: preset.fontSize, position: preset.position,
+              })}
+              className="rounded-md border border-[#344255] bg-[#0E141D] px-1.5 py-2 text-center hover:border-[#60A5FA]">
+              <span className="mx-auto mb-1 block h-3 w-full rounded-sm" style={{ background: preset.bgColor, borderBottom: '3px solid ' + preset.highlightColor }} />
+              <span className="block text-[9px] font-semibold text-[#DBE7F6]">{preset.name}</span>
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-1 gap-1.5">
+          <RgbColorControl compact label="Caption Text Color" value={cp.color}
+            onChange={(color) => onUpdateCaptions(captionClip.id, { color })} />
+          <RgbColorControl compact label="Word Highlight Color" value={cp.highlightColor}
+            onChange={(highlightColor) => onUpdateCaptions(captionClip.id, { highlightColor })} />
+          <RgbColorControl compact label="Caption Backplate" value={cp.bgColor}
+            onChange={(bgColor) => onUpdateCaptions(captionClip.id, { bgColor })} />
+        </div>
       </div>
 
       {/* Style Row */}
