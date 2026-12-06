@@ -200,14 +200,52 @@ test('visual QA sources are real decoded footage and a 2:1 equirectangular frame
   };
 });
 
-test('catalogue registers 202 bundled plug-in effects across 28 suites', () => {
+test('2D to stereo depth conversion renders anaglyph, side-by-side and depth-map outputs', () => {
+  const input = makeCanvas(96, 64);
+  const context = input.getContext('2d') as unknown as CanvasRenderingContext2D;
+  for (let y = 0; y < 64; y++) {
+    for (let x = 0; x < 96; x++) {
+      const r = Math.round(20 + x * 2.1);
+      const g = Math.round(30 + y * 2.2);
+      const b = Math.round(210 - x * 1.4);
+      context.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+      context.fillRect(x, y, 1, 1);
+    }
+  }
+  const item = createPluginItem('kinetix-stereo-depth', '2d-to-stereo-3d');
+  Object.assign(item.params, { parallax: 24, focus_x: 48, focus_y: 45, depth_bias: 8 });
+  const anaglyph = renderPlugin(item, input, 0);
+  const anaglyphMetrics = pixelMetrics(anaglyph);
+  assert.ok(anaglyphMetrics.opaqueCoverage > 0.99);
+  assert.notEqual(anaglyphMetrics.pixelSha256, pixelMetrics(input).pixelSha256);
+
+  item.params.mode = 1;
+  const sideBySide = renderPlugin(item, input, 0);
+  const sideMetrics = pixelMetrics(sideBySide);
+  assert.ok(sideMetrics.opaqueCoverage > 0.99);
+  assert.notEqual(sideMetrics.pixelSha256, anaglyphMetrics.pixelSha256);
+
+  item.params.mode = 2;
+  const depthMap = renderPlugin(item, input, 0);
+  const depthMetrics = pixelMetrics(depthMap);
+  assert.ok(depthMetrics.opaqueCoverage > 0.99);
+  assert.notEqual(depthMetrics.pixelSha256, sideMetrics.pixelSha256);
+  report.renderResults.push({
+    group: 'stereo-depth-conversion',
+    anaglyph: anaglyphMetrics,
+    sideBySide: sideMetrics,
+    depthMap: depthMetrics,
+  });
+});
+
+test('catalogue registers 203 bundled plug-in effects across 29 suites', () => {
   const bundled = EFFECT_LIBRARY.filter((definition) => Boolean(definition.pluginId));
   const native = EFFECT_LIBRARY.filter((definition) => !definition.pluginId);
   const plugins = listRegisteredEffectPlugins();
   assert.equal(native.length, 59);
-  assert.equal(bundled.length, 202);
-  assert.equal(EFFECT_LIBRARY.length, 261);
-  assert.equal(plugins.length, 28);
+  assert.equal(bundled.length, 203);
+  assert.equal(EFFECT_LIBRARY.length, 262);
+  assert.equal(plugins.length, 29);
   assert.equal(new Set(bundled.map((effect) => String(effect.pluginId) + '/' + String(effect.pluginEffectId ?? effect.type) )).size, 202);
   assert.ok(bundled.every((effect) => effect.pluginId && effect.pluginEffectId && Object.keys(effect.defaultParams).length > 0));
   report.catalogue = {
@@ -240,7 +278,7 @@ test('every bundled plug-in renders against an actual ordinary-footage frame', a
       ...metrics,
     });
   }
-  assert.equal(results.length, 202);
+  assert.equal(results.length, 203);
   report.renderResults = results;
 });
 
