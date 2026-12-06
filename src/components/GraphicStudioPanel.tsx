@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { GraphicAssetPreset } from '../data/graphicAssetLibrary';
 import { GRAPHIC_ICON_PRESETS, TRANSPARENT_PNG_PRESETS, renderGraphicSvgMarkup } from '../data/graphicAssetLibrary';
 import type { ProjectAsset } from '../types/editor';
+import { GraphicPathEditor } from './GraphicPathEditor';
 
 type GraphicKind = 'icon' | 'png';
 type ExportFormat = 'svg' | 'png' | 'webp';
 type GraphicStyle = 'Original' | 'Monochrome' | 'Neon' | 'Isometric';
 interface GraphicCollection { id: string; name: string; presetIds: string[]; }
-interface GraphicStudioPanelProps { onAddAssetToTimeline: (asset: ProjectAsset) => void; }
+export interface SvgMeshRequest { name: string; markup: string; depth: number; bevel: number; requestId: number; }
+interface GraphicStudioPanelProps { onAddAssetToTimeline: (asset: ProjectAsset) => void; onOpenSvgIn3D?: (request: SvgMeshRequest) => void; }
 
 const STORAGE_KEY = 'kinetix_graphic_studio_collections_v1';
 
@@ -117,7 +119,7 @@ function makeProjectAsset(name: string, src: string, width: number, height: numb
   return { id: 'graphic_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8), name, kind: 'image', src, thumbnail: src, duration: 8, width, height };
 }
 
-export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAssetToTimeline }) => {
+export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAssetToTimeline, onOpenSvgIn3D }) => {
   const [kind, setKind] = useState<GraphicKind>('icon');
   const [search, setSearch] = useState('');
   const [family, setFamily] = useState('All families');
@@ -138,6 +140,11 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
   const [collectionName, setCollectionName] = useState('');
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [meshDepth, setMeshDepth] = useState(5);
+  const [meshBevel, setMeshBevel] = useState(0.5);
+  const [aiPrompt, setAiPrompt] = useState('A clean modern vector illustration, centered subject, crisp edges, professional graphic design, transparent background');
+  const [aiAspectRatio, setAiAspectRatio] = useState('1:1');
+  const [aiResult, setAiResult] = useState<{ dataUrl: string; text: string; width: number; height: number } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const presets = kind === 'icon' ? GRAPHIC_ICON_PRESETS : TRANSPARENT_PNG_PRESETS;
@@ -169,6 +176,65 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
   const preview = workingSvg.startsWith('<svg') ? svgUrl(workingSvg) : '';
   const toggleSelected = (id: string) => setSelectedIds((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]);
   const resolvePresets = (ids: string[]) => ids.map((id) => allPresets.find((item) => item.id === id)).filter((item): item is GraphicAssetPreset => Boolean(item));
+
+  const generateAiGraphic = async () => {
+    const prompt = aiPrompt.trim();
+    if (!prompt) { setStatus('Enter a prompt for the AI graphic generator.'); return; }
+    if (prompt.length > 2400) { setStatus('Keep the image prompt under 2,400 characters.'); return; }
+    setBusy(true); setStatus('Generating image with Gemini…'); setAiResult(null);
+    const sendRequest = (accessKey = '', geminiApiKey = '') => fetch('/api/graphic-generate', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(accessKey ? { 'X-Kinetix-Access-Key': accessKey } : {}),
+        ...(geminiApiKey ? { 'X-Kinetix-Gemini-Key': geminiApiKey } : {}),
+      },
+      body: JSON.stringify({ prompt, aspectRatio: aiAspectRatio }),
+    });
+    try {
+      let accessKey = '', geminiApiKey = '';
+      try {
+        accessKey = window.sessionStorage.getItem('kinetix_ai_access_key') ?? '';
+        geminiApiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? '';
+      } catch { /* Session storage may be disabled in private contexts. */ }
+      let response = await sendRequest(accessKey, geminiApiKey);
+      if (response.status === 401) {
+        const entered = window.prompt('This Kinetix Studio server requires an AI access key. Enter the key provided by the server owner:');
+        if (!entered?.trim()) throw new Error('AI access key is required by this server.');
+        accessKey = entered.trim();
+        try { window.sessionStorage.setItem('kinetix_ai_access_key', accessKey); } catch { /* Use for this request only. */ }
+        response = await sendRequest(accessKey, geminiApiKey);
+      }
+      const payload = await response.json() as { imageDataUrl?: string; text?: string; error?: string; code?: string };
+      if (!response.ok) {
+        if (payload.code === 'AI_NOT_CONFIGURED') throw new Error('Gemini image generation is not configured. Add your Gemini API key in the AI panel or set GEMINI_API_KEY on the Kinetix server.');
+        throw new Error(payload.error || 'Gemini image generation failed.');
+      }
+      if (!payload.imageDataUrl?.startsWith('data:image/')) throw new Error('The image provider returned no usable image.');
+      const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+        image.onerror = () => reject(new Error('The generated image could not be decoded by this browser.'));
+        image.src = payload.imageDataUrl as string;
+      });
+      setAiResult({ dataUrl: payload.imageDataUrl, text: payload.text ?? '', ...dimensions });
+      setStatus('AI graphic generated successfully.');
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'AI graphic generation failed.');
+    } finally { setBusy(false); }
+  };
+
+  const addAiGraphicToTimeline = () => {
+    if (!aiResult) return;
+    const title = aiPrompt.trim().replace(/\\s+/g, ' ').slice(0, 48) || 'AI Graphic';
+    onAddAssetToTimeline(makeProjectAsset('AI Graphic · ' + title, aiResult.dataUrl, aiResult.width, aiResult.height));
+    setStatus('AI-generated graphic added to the Project Bin and timeline.');
+  };
+
+  const openSvgIn3D = () => {
+    if (!workingSvg.startsWith('<svg') || !onOpenSvgIn3D) return;
+    onOpenSvgIn3D({ name: active?.name ?? 'Graphic Mesh', markup: workingSvg, depth: meshDepth, bevel: meshBevel, requestId: Date.now() });
+  };
 
   const exportOne = async (preset: GraphicAssetPreset, exportFormat: ExportFormat, svg: string) => {
     if (exportFormat === 'svg') {
@@ -383,9 +449,48 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
               <details className="rounded border border-[#354457] bg-[#121C27]">
                 <summary className="cursor-pointer px-2 py-1.5 text-[9px] font-semibold text-[#B7CBE0]">SVG Source / Path Editor</summary>
                 <div className="space-y-1.5 p-2">
-                  <p className="text-[8px] leading-3 text-[#8195AA]">Edit SVG markup and path data directly. This is source-level vector editing, not draggable Bézier nodes.</p>
+                  <p className="text-[8px] leading-3 text-[#8195AA]">Drag anchor nodes and gold Bézier handles. This focused editor edits the first SVG path; use the source editor below for other paths and markup.</p>
+                  <GraphicPathEditor svgMarkup={workingSvg} onChange={setSourceOverride} />
                   <textarea value={sourceOverride || generated} onChange={(event) => setSourceOverride(event.target.value)} spellCheck={false} rows={7} className="w-full resize-y rounded border border-[#35475A] bg-[#080E15] p-2 font-mono text-[8px] leading-3 text-[#B8D4ED] outline-none focus:border-[#6298CF]" />
                   {sourceOverride && <button type="button" onClick={() => setSourceOverride('')} className="rounded bg-[#2C3D51] px-2 py-1 text-[8px] text-[#D1E4F8]">Reset vector</button>}
+                </div>
+              </details>
+
+              <details className="rounded border border-[#354457] bg-[#121C27]">
+                <summary className="cursor-pointer px-2 py-1.5 text-[9px] font-semibold text-[#B7CBE0]">3D Mesh Integration · Extrude to Scene</summary>
+                <div className="space-y-2 p-2">
+                  <p className="text-[8px] leading-3 text-[#8195AA]">Convert the current SVG fill shapes into editable Three.js extruded meshes and open them directly in 3D Studio. Open paths remain flat strokes; complex gradients and filters are not converted to 3D materials.</p>
+                  <label className="block text-[8px] text-[#8DA1B7]">Extrusion depth · {meshDepth.toFixed(1)}
+                    <input type="range" min="0.5" max="24" step="0.5" value={meshDepth} onChange={(event) => setMeshDepth(Number(event.target.value))} className="mt-1 w-full accent-[#6EA6DF]" />
+                  </label>
+                  <label className="block text-[8px] text-[#8DA1B7]">Bevel amount · {meshBevel.toFixed(2)}
+                    <input type="range" min="0" max="2.5" step="0.05" value={meshBevel} onChange={(event) => setMeshBevel(Number(event.target.value))} className="mt-1 w-full accent-[#6EA6DF]" />
+                  </label>
+                  <button type="button" disabled={!onOpenSvgIn3D || !workingSvg.startsWith('<svg')} onClick={openSvgIn3D} className="w-full rounded-md bg-[#59442F] px-2 py-2 text-[9px] font-semibold text-[#FFE7C5] hover:bg-[#72583B] disabled:opacity-40">Build 3D Mesh & Open 3D Studio</button>
+                </div>
+              </details>
+
+              <details className="rounded border border-[#354457] bg-[#121C27]">
+                <summary className="cursor-pointer px-2 py-1.5 text-[9px] font-semibold text-[#B7CBE0]">AI Graphic Generator · Gemini Image</summary>
+                <div className="space-y-2 p-2">
+                  <p className="text-[8px] leading-3 text-[#8195AA]">Online image generation using your existing Gemini API key from AI settings. Your key is sent per request and is not saved by this panel. Internet access and a billable/eligible API key may be required.</p>
+                  <textarea value={aiPrompt} onChange={(event) => setAiPrompt(event.target.value)} rows={3} maxLength={2400} placeholder="Describe the graphic you want…" className="w-full resize-y rounded border border-[#35475A] bg-[#080E15] p-2 text-[9px] leading-4 text-[#C6D8EB] outline-none focus:border-[#6298CF]" />
+                  <div className="grid grid-cols-[1fr_auto] items-center gap-2">
+                    <label className="block text-[8px] text-[#8DA1B7]">Aspect ratio
+                      <select value={aiAspectRatio} onChange={(event) => setAiAspectRatio(event.target.value)} className="mt-1 block w-full rounded border border-[#344354] bg-[#111923] px-1.5 py-1.5 text-[9px] text-[#E0E8F2]">
+                        <option value="1:1">Square · 1:1</option><option value="16:9">Landscape · 16:9</option><option value="9:16">Portrait · 9:16</option><option value="4:3">Classic · 4:3</option><option value="3:2">Photo · 3:2</option>
+                      </select>
+                    </label>
+                    <button type="button" disabled={busy || !aiPrompt.trim()} onClick={() => void generateAiGraphic()} className="mt-4 rounded-md bg-[#365B75] px-3 py-2 text-[9px] font-semibold text-[#E6F5FF] hover:bg-[#47789A] disabled:opacity-40">{busy ? 'Generating…' : '✦ Generate'}</button>
+                  </div>
+                  {aiResult && <div className="space-y-1.5 rounded border border-[#3A5269] bg-[#0B131C] p-2">
+                    <img src={aiResult.dataUrl} alt="AI-generated graphic" className="mx-auto max-h-[240px] max-w-full rounded object-contain" />
+                    <p className="text-center text-[8px] text-[#8FA6BC]">{aiResult.width} × {aiResult.height} · Gemini Image</p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button type="button" onClick={addAiGraphicToTimeline} className="rounded bg-[#245548] px-2 py-2 text-[8px] font-semibold text-[#DBFFF2]">Add to Timeline</button>
+                      <button type="button" onClick={() => downloadBlob(new Blob([Uint8Array.from(atob(aiResult.dataUrl.split(',')[1] ?? ''), (char) => char.charCodeAt(0))], { type: aiResult.dataUrl.slice(5, aiResult.dataUrl.indexOf(';')) }), 'kinetix-ai-graphic.png')} className="rounded bg-[#2A4056] px-2 py-2 text-[8px] font-semibold text-[#D8E9FA]">Download Image</button>
+                    </div>
+                  </div>}
                 </div>
               </details>
 
