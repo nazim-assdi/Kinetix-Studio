@@ -13,7 +13,7 @@ interface StudioToolsPanelProps {
   selectedClip: TimelineClip | null;
   playheadTime: number;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
-  onCreateMultiCamera: (assets: ProjectAsset[]) => void;
+  onCreateMultiCamera: (assets: ProjectAsset[], offsets?: Record<string, number>) => void;
   onActivateMultiCameraAngle: (trackId: string) => void;
   onApplyMotionPreset: (item: MotionPresetItem, targetClipId?: string | null) => void;
   onApplyEssentialGraphic: (props: Partial<TextLayerProps>) => void;
@@ -294,6 +294,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const startAtRef = useRef(0);
   const elapsedTimerRef = useRef<number | null>(null);
   const [selectedCameraIds, setSelectedCameraIds] = useState<string[]>([]);
+  const [cameraOffsets, setCameraOffsets] = useState<Record<string, number>>({});
   const [multicamMessage, setMulticamMessage] = useState('');
   const [plugins] = useState(() => listRegisteredEffectPlugins());
   const videoAssets = assets.filter((asset) => asset.kind === 'video' && Boolean(asset.src));
@@ -429,9 +430,11 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const createMultiCamera = () => {
     const selected = selectedCameraIds.map((id) => videoAssets.find((asset) => asset.id === id)).filter((asset): asset is ProjectAsset => Boolean(asset));
     if (selected.length < 2) { setMulticamMessage('Select at least two video assets.'); return; }
-    onCreateMultiCamera(selected);
+    const offsets = Object.fromEntries(selected.map((asset) => [asset.id, Math.max(-30, Math.min(30, Number(cameraOffsets[asset.id] ?? 0)))]));
+    onCreateMultiCamera(selected, offsets);
     setMulticamMessage(selected.length + ' camera angles added as parallel timeline tracks at ' + playheadTime.toFixed(2) + 's. Align audio by waveform before the final cut.');
     setSelectedCameraIds([]);
+    setCameraOffsets({});
   };
 
   const cameraTracks = tracks.filter((track) => track.kind === 'video' && track.name.startsWith('Camera Angle '));
@@ -555,11 +558,23 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
           <p className="text-[9px] leading-4 text-[#8D9CAF]">Choose 2–8 video assets to place as parallel Camera Angle tracks at the current playhead.</p>
           <div className="max-h-52 space-y-1 overflow-y-auto">
             {videoAssets.length === 0 ? <p className="py-4 text-center text-[10px] text-[#7E8CA0]">Import video files into the Project Bin first.</p> : videoAssets.map((asset) => (
-              <label key={asset.id} className="flex items-center gap-2 rounded border border-[#2D3745] bg-[#0F151E] px-2 py-2 text-[10px] text-[#CBD7E6]">
-                <input type="checkbox" checked={selectedCameraIds.includes(asset.id)} onChange={() => toggleCamera(asset.id)} disabled={!selectedCameraIds.includes(asset.id) && selectedCameraIds.length >= 8} />
-                <span className="min-w-0 flex-1 truncate">{asset.name}</span>
-                <span className="shrink-0 font-mono text-[9px] text-[#71839B]">{asset.duration.toFixed(1)}s</span>
-              </label>
+              <div key={asset.id} className={`rounded border px-2 py-2 ${selectedCameraIds.includes(asset.id) ? 'border-[#476D9F] bg-[#14243A]' : 'border-[#2D3745] bg-[#0F151E]'}`}>
+                <label className="flex items-center gap-2 text-[10px] text-[#CBD7E6]">
+                  <input type="checkbox" checked={selectedCameraIds.includes(asset.id)} onChange={() => toggleCamera(asset.id)} disabled={!selectedCameraIds.includes(asset.id) && selectedCameraIds.length >= 8} />
+                  <span className="min-w-0 flex-1 truncate">{asset.name}</span>
+                  <span className="shrink-0 font-mono text-[9px] text-[#71839B]">{asset.duration.toFixed(1)}s</span>
+                </label>
+                {selectedCameraIds.includes(asset.id) && (
+                  <label className="mt-2 flex items-center gap-2 text-[9px] text-[#91A1B6]">
+                    <span className="shrink-0">Sync Offset (s)</span>
+                    <input type="number" min={-30} max={30} step={0.01} value={cameraOffsets[asset.id] ?? 0}
+                      onChange={(event) => setCameraOffsets((current) => ({ ...current, [asset.id]: Math.max(-30, Math.min(30, Number(event.target.value) || 0)) }))}
+                      aria-label={`Sync offset for ${asset.name}`}
+                      className="w-24 rounded border border-[#344255] bg-[#0B1119] px-2 py-1 text-right font-mono text-[10px] text-white" />
+                    <span className="text-[8px] text-[#6C7D91]">relative to reference start</span>
+                  </label>
+                )}
+              </div>
             ))}
           </div>
           <div className="flex items-center justify-between gap-2"><span className="text-[9px] text-[#91A1B6]">{selectedCameraIds.length} selected</span><button type="button" className={buttonClass} onClick={createMultiCamera} disabled={selectedCameraIds.length < 2}>Create Camera Stack</button></div>
@@ -575,7 +590,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
               ))}
             </div>
           )}
-          <p className="text-[9px] leading-4 text-[#6F8095]">This creates a synchronized-start camera stack, not automatic audio waveform synchronization. Use the Timeline waveform to fine-align cameras before switching.</p>
+          <p className="text-[9px] leading-4 text-[#6F8095]">Set a per-camera sync offset before creating the stack. This is manual offset alignment; automatic clap / audio-waveform sync still requires source audio analysis.</p>
         </section>
       )}
 
