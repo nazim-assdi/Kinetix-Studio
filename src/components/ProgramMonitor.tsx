@@ -600,7 +600,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const candidates = clips.filter((c) =>
         c.trackId === track.id && !['adjustment', 'camera', 'light', 'audio'].includes(c.kind) &&
         playheadTime >= c.start && playheadTime <= c.start + c.duration
-      
+      );
       for (const c of candidates) {
         const world = resolveWorldTransform(c, clips, playheadTime);
         let cx = composition.width / 2 + world.x;
