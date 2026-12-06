@@ -257,6 +257,47 @@ ipcMain.handle('kinetix:enable-openfx-plugin', async (_event, request: {
   return { identifier, enabled: true as const };
 });
 
+ipcMain.handle('kinetix:describe-openfx-plugin', async (_event, identifierInput: string) => {
+  const identifier = String(identifierInput ?? '').trim();
+  const approved = approvedOpenFxPlugins.get(identifier);
+  if (!approved) throw new Error('Enable this trusted OpenFX plug-in before reading its controls.');
+  const executable = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
+  const hostPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'native', executable)
+    : path.join(process.cwd(), 'dist-electron', 'native', executable);
+  await access(hostPath);
+  const { stdout } = await execFileAsync(hostPath, ['--describe', approved.pluginFolder, identifier], {
+    windowsHide: true,
+    timeout: 20_000,
+    maxBuffer: 512 * 1024,
+  });
+  const parsed = JSON.parse(String(stdout ?? '')) as {
+    ok?: boolean; identifier?: string; label?: string;
+    parameters?: Array<{ id?: string; label?: string; type?: string; defaultValue?: number; min?: number; max?: number; step?: number }>;
+  };
+  if (parsed.ok !== true || parsed.identifier !== identifier || !Array.isArray(parsed.parameters)) {
+    throw new Error('The OpenFX worker returned invalid descriptor metadata.');
+  }
+  return {
+    identifier,
+    label: typeof parsed.label === 'string' && parsed.label.trim() ? parsed.label.slice(0, 160) : identifier,
+    parameters: parsed.parameters.slice(0, 128).filter((parameter) =>
+      typeof parameter.id === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(parameter.id) &&
+      typeof parameter.label === 'string' && Number.isFinite(parameter.defaultValue) &&
+      Number.isFinite(parameter.min) && Number.isFinite(parameter.max) &&
+      Number.isFinite(parameter.step) && Number(parameter.max) > Number(parameter.min) && Number(parameter.step) > 0
+    ).map((parameter) => ({
+      id: parameter.id!.slice(0, 128),
+      label: parameter.label!.slice(0, 128),
+      type: String(parameter.type ?? 'OfxParamTypeDouble').slice(0, 64),
+      defaultValue: Number(parameter.defaultValue),
+      min: Number(parameter.min),
+      max: Number(parameter.max),
+      step: Number(parameter.step),
+    })),
+  };
+});
+
 ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
   identifier: string; width: number; height: number; fps: number; duration: number; time: number;
   bytes: Uint8Array; params?: Record<string, number | string>;
