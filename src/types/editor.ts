@@ -820,6 +820,10 @@ export interface TimelineTrack {
   solo: boolean;
   locked: boolean;
   visible: boolean;
+  /** Premiere-style edit target; undefined in older projects means enabled. */
+  targeted?: boolean;
+  /** Sync Lock ripples this track when an edit removes time on a synced track. */
+  syncLocked?: boolean;
   height: number;
   /** Fairlight mixer properties */
   volumeDb?: number; // -36 .. +12 dB
