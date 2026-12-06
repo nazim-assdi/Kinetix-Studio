@@ -381,6 +381,7 @@ export default function App() {
 
   const [exportOpen, setExportOpen] = useState(false);
   const [threeDStudioOpen, setThreeDStudioOpen] = useState(false);
+  const [pendingSvgMesh, setPendingSvgMesh] = useState<{ name: string; markup: string; depth: number; bevel: number; requestId: number } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [shortcutBindings, setShortcutBindings] = useState<ShortcutBindings>(() => readShortcutBindings());
   const [graphEditorOpen, setGraphEditorOpen] = useState(false);
@@ -3857,6 +3858,7 @@ export default function App() {
               onUpdateFusionGraph={handleUpdateFusionGraph}
               onAdd3DLayer={(kind) => handleQuickAddLayer(kind)}
               onOpen3DStudio={() => setThreeDStudioOpen(true)}
+              onOpenSvgIn3D={(request) => { setPendingSvgMesh(request); setIsPlaying(false); setThreeDStudioOpen(true); }}
               onToggleEffect={(clipId, effectId) =>
                 updateClipById(
                   clipId,
@@ -4385,7 +4387,7 @@ export default function App() {
         onOpenProject={handleOpenLibraryProject}
       />
 
-      <Scene3DStudio isOpen={threeDStudioOpen} onClose={() => setThreeDStudioOpen(false)} />
+      <Scene3DStudio isOpen={threeDStudioOpen} pendingSvgAsset={pendingSvgMesh} onClose={() => setThreeDStudioOpen(false)} />
 
       <ShortcutsModal
         isOpen={shortcutsOpen}
