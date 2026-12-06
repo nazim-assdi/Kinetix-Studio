@@ -135,6 +135,7 @@ interface ProjectBinPanelProps {
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
+  onOpen3DStudio?: () => void;
   panelWidth?: number;
   onSwapDockPanels?: () => void;
 }
