@@ -139,7 +139,8 @@ export function propagateRotoMatteFrame(
   const currentGray = toGray(currentSmall, width, height);
 
   const radius = 2;
-  const search = 9;
+  // Wider adaptive search handles faster subject motion on the compact analysis frame.
+  const search = Math.max(12, Math.min(20, Math.round(Math.min(width, height) * 0.14)));
   const gridStep = 8;
   const gridStart = radius + 1;
   const gridWidth = Math.max(2, Math.ceil((width - gridStart * 2) / gridStep) + 1);
@@ -147,28 +148,30 @@ export function propagateRotoMatteFrame(
   const flowX = new Float32Array(gridWidth * gridHeight);
   const flowY = new Float32Array(gridWidth * gridHeight);
   const flowConfidence = new Float32Array(gridWidth * gridHeight);
-  let confidenceSum = 0;
-  let confidenceCount = 0;
 
   for (let gy = 0; gy < gridHeight; gy++) {
     const y = Math.min(height - radius - 1, gridStart + gy * gridStep);
     for (let gx = 0; gx < gridWidth; gx++) {
       const x = Math.min(width - radius - 1, gridStart + gx * gridStep);
-      let bestScore = -1;
+      let bestScore = -1, secondBestScore = -1;
       let bestX = x, bestY = y;
       for (let py = Math.max(radius, y - search); py <= Math.min(height - radius - 1, y + search); py++) {
         for (let px = Math.max(radius, x - search); px <= Math.min(width - radius - 1, x + search); px++) {
           const score = patchCorrelation(currentGray, previousGray, x, y, px, py, radius);
-          if (score > bestScore) { bestScore = score; bestX = px; bestY = py; }
+          if (score > bestScore) { secondBestScore = bestScore; bestScore = score; bestX = px; bestY = py; }
+          else if (score > secondBestScore) secondBestScore = score;
         }
       }
       const index = gy * gridWidth + gx;
-      const confidence = bestScore >= 0.22 ? clamp((bestScore - 0.12) / 0.78, 0, 1) : 0.12;
-      flowX[index] = bestScore >= 0.22 ? bestX - x : 0;
-      flowY[index] = bestScore >= 0.22 ? bestY - y : 0;
+      const reverseScore = bestScore >= 0.22
+        ? patchCorrelation(previousGray, currentGray, bestX, bestY, x, y, radius)
+        : -1;
+      const consistency = reverseScore >= 0.18 ? clamp((reverseScore - 0.08) / 0.82, 0, 1) : 0.08;
+      const uniqueness = secondBestScore >= 0 ? clamp((bestScore - secondBestScore + 0.035) / 0.24, 0.25, 1) : 1;
+      const confidence = bestScore >= 0.22 ? clamp((bestScore - 0.12) / 0.78, 0, 1) * consistency * uniqueness : 0.05;
+      flowX[index] = bestScore >= 0.22 && consistency > 0.2 ? bestX - x : 0;
+      flowY[index] = bestScore >= 0.22 && consistency > 0.2 ? bestY - y : 0;
       flowConfidence[index] = confidence;
-      confidenceSum += confidence;
-      confidenceCount++;
     }
   }
 
@@ -203,7 +206,22 @@ export function propagateRotoMatteFrame(
 
   let foregroundSeeds = collectSeeds(alpha, width, height, true);
   let backgroundSeeds = collectSeeds(alpha, width, height, false);
-  const confidence = confidenceSum / Math.max(1, confidenceCount);
+  // Evaluate tracking quality over the subject region, not across the entire background.
+  let confidenceSum = 0, confidenceCount = 0;
+  for (let gy = 0; gy < gridHeight; gy++) {
+    const y = Math.min(height - radius - 1, gridStart + gy * gridStep);
+    for (let gx = 0; gx < gridWidth; gx++) {
+      const x = Math.min(width - radius - 1, gridStart + gx * gridStep);
+      const index = gy * gridWidth + gx;
+      if (sampleAlpha(x + flowX[index], y + flowY[index]) > 48) {
+        confidenceSum += flowConfidence[index];
+        confidenceCount++;
+      }
+    }
+  }
+  const confidence = confidenceCount > 0
+    ? confidenceSum / confidenceCount
+    : flowConfidence.reduce((sum, value) => sum + value, 0) / Math.max(1, flowConfidence.length);
   const foregroundRatio = alpha.reduce((sum, value) => sum + (value > 127 ? 1 : 0), 0) / alpha.length;
 
   // Re-run the bounded graph-cut only when tracking is uncertain or the matte collapses.
