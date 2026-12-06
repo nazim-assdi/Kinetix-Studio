@@ -71,6 +71,12 @@ export interface MediaCache {
   rotoBrushMasks: Map<string, { signature: string; alpha: string; canvas: HTMLCanvasElement }>;
   textPathCaches: Map<string, { signature: string; path: SVGPathElement; length: number; midpoint: DOMPoint }>;
   text3DRenderer: Text3DAnimatorRenderer;
+  /** CPU-rendered OpenFX frame cache for asynchronous desktop preview rendering. */
+  nativeOpenFxFrames: Map<string, ImageData>;
+  nativeOpenFxPending: Set<string>;
+  nativeOpenFxFailed: Set<string>;
+  nativeOpenFxFrameReady?: () => void;
+  nativeOpenFxFrameContext: { fps: number; duration: number };
 }
 
 export function createMediaCache(): MediaCache {
@@ -82,6 +88,10 @@ export function createMediaCache(): MediaCache {
     rotoBrushMasks: new Map(),
     textPathCaches: new Map(),
     text3DRenderer: new Text3DAnimatorRenderer(),
+    nativeOpenFxFrames: new Map(),
+    nativeOpenFxPending: new Set(),
+    nativeOpenFxFailed: new Set(),
+    nativeOpenFxFrameContext: { fps: 30, duration: 1 },
   };
 }
 
@@ -1733,6 +1743,81 @@ function applyAdvancedPostEffect(
   quality: 'preview' | 'final'
 ): boolean {
   const type = fx.type as AdvancedEffectType;
+  if (fx.nativeOpenFx?.identifier) {
+    const input = getScratchCanvas(mediaCache, 'native-openfx-input-' + fx.id, width, height);
+    const inputContext = input.getContext('2d', { willReadFrequently: true });
+    if (!inputContext) return true;
+    inputContext.drawImage(ctx.canvas, 0, 0, width, height);
+    const pixels = inputContext.getImageData(0, 0, width, height);
+    let signature = 2166136261;
+    const stride = Math.max(1, Math.floor(pixels.data.length / 1024));
+    for (let index = 0; index < pixels.data.length; index += stride) {
+      signature ^= pixels.data[index];
+      signature = Math.imul(signature, 16777619);
+    }
+    const cacheKey = [
+      fx.id, width, height, Math.round(time * 1000), signature >>> 0,
+    ].join('|');
+    const cached = mediaCache.nativeOpenFxFrames.get(cacheKey);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.filter = 'none';
+    ctx.clearRect(0, 0, width, height);
+    if (cached) {
+      ctx.putImageData(cached, 0, 0);
+    } else {
+      // Keep the native source image visible while the isolated worker renders.
+      ctx.drawImage(input, 0, 0, width, height);
+      const bridge = typeof window !== 'undefined' ? window.kinetixDesktop : undefined;
+      if (
+        quality === 'preview' &&
+        bridge?.renderOpenFxFrame &&
+        !mediaCache.nativeOpenFxPending.has(cacheKey) &&
+        !mediaCache.nativeOpenFxFailed.has(cacheKey)
+      ) {
+        mediaCache.nativeOpenFxPending.add(cacheKey);
+        const frameContext = mediaCache.nativeOpenFxFrameContext;
+        const frameBytes = new Uint8Array(pixels.data);
+        void bridge.renderOpenFxFrame({
+          identifier: fx.nativeOpenFx.identifier,
+          width,
+          height,
+          fps: frameContext.fps,
+          duration: frameContext.duration,
+          time: Math.max(0, Math.min(frameContext.duration, time)),
+          bytes: frameBytes,
+          params: fx.params,
+        }).then((outputBytes) => {
+          if (outputBytes.byteLength !== width * height * 4) {
+            throw new Error('Native OpenFX frame size mismatch.');
+          }
+          const output = new ImageData(new Uint8ClampedArray(outputBytes), width, height);
+          mediaCache.nativeOpenFxFrames.set(cacheKey, output);
+          while (mediaCache.nativeOpenFxFrames.size > 24) {
+            const oldest = mediaCache.nativeOpenFxFrames.keys().next().value;
+            if (oldest === undefined) break;
+            mediaCache.nativeOpenFxFrames.delete(oldest);
+          }
+          mediaCache.nativeOpenFxFrameReady?.();
+        }).catch((error) => {
+          mediaCache.nativeOpenFxFailed.add(cacheKey);
+          while (mediaCache.nativeOpenFxFailed.size > 24) {
+            const oldest = mediaCache.nativeOpenFxFailed.values().next().value;
+            if (oldest === undefined) break;
+            mediaCache.nativeOpenFxFailed.delete(oldest);
+          }
+          console.warn('Native OpenFX frame render failed:', error);
+          mediaCache.nativeOpenFxFrameReady?.();
+        }).finally(() => {
+          mediaCache.nativeOpenFxPending.delete(cacheKey);
+        });
+      }
+    }
+    ctx.restore();
+    return true;
+  }
   if (fx.pluginId && fx.pluginEffectId) {
     const input = getScratchCanvas(mediaCache, 'plugin-input-' + fx.id, width, height);
     const inputContext = input.getContext('2d');
@@ -2708,6 +2793,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
+  mediaCache.nativeOpenFxFrameContext = {
+    fps: Math.max(1, Math.min(120, composition.fps || 30)),
+    duration: Math.max(0.1, Math.min(3600, composition.duration || 1)),
+  };
+  if (onMediaLoaded) mediaCache.nativeOpenFxFrameReady = onMediaLoaded;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
