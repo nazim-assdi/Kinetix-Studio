@@ -530,6 +530,194 @@ int describeOpenFxPlugin(const std::string& folder, const std::string& identifie
     std::cout.rdbuf(originalStdout);
     return 6;
   }
+
+}
+
+static bool acceptedOfxStatus(OfxStatus status) {
+  return status == kOfxStatOK || status == kOfxStatReplyDefault;
+}
+
+// Keep the OFX binary cache and host alive in --serve mode. Individual effect
+// instances are still scoped to one frame so transient plugin state cannot leak
+// across unrelated timeline frames; loading/scanning the plugin binary is done
+// once for the lifetime of this isolated worker process.
+static std::string renderPersistentFrame(
+    OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
+    RenderContext& context) {
+  try {
+    std::unique_ptr<OFX::Host::ImageEffect::Instance> instance(
+      plugin->createInstance(kOfxImageEffectContextFilter, &context));
+    if (!instance) return "OpenFX filter context could not be instantiated.";
+
+    OfxStatus status = instance->createInstanceAction();
+    if (!acceptedOfxStatus(status)) {
+      return "OpenFX create-instance action failed: " + std::to_string(status);
+    }
+    if (!instance->getClipPreferences()) {
+      return "OpenFX plugin rejected the host's byte-RGBA clip preferences.";
+    }
+
+    const OfxPointD scale{1.0, 1.0};
+    const OfxRectI renderWindow{0, 0, context.width, context.height};
+    const OfxRectD renderRoi{
+      0.0, 0.0, static_cast<double>(context.width), static_cast<double>(context.height)
+    };
+    const OfxTime frame = context.time * context.fps;
+    status = instance->beginRenderAction(frame, frame, 1.0, false, scale, true, false);
+    if (!acceptedOfxStatus(status)) {
+      return "OpenFX begin-render action failed: " + std::to_string(status);
+    }
+
+    std::map<OFX::Host::ImageEffect::ClipInstance*, OfxRectD> rois;
+    status = instance->getRegionOfInterestAction(frame, scale, renderRoi, rois);
+    if (!acceptedOfxStatus(status)) {
+      instance->endRenderAction(frame, frame, 1.0, false, scale, true, false);
+      return "OpenFX region-of-interest action failed: " + std::to_string(status);
+    }
+
+    status = instance->renderAction(
+      frame, kOfxImageFieldNone, renderWindow, scale, true, false, false);
+    const OfxStatus endStatus = instance->endRenderAction(
+      frame, frame, 1.0, false, scale, true, false);
+    if (!acceptedOfxStatus(status)) {
+      return "OpenFX frame render failed: " + std::to_string(status);
+    }
+    if (!acceptedOfxStatus(endStatus)) {
+      return "OpenFX end-render action failed: " + std::to_string(endStatus);
+    }
+    return {};
+  } catch (const OFX::Host::Property::Exception& error) {
+    return "OpenFX property-suite error: " + std::to_string(error.getStatus());
+  } catch (const std::exception& error) {
+    return std::string("OpenFX frame failed: ") + error.what();
+  } catch (...) {
+    return "OpenFX frame failed with an unknown native exception.";
+  }
+}
+
+static std::string protocolSafeMessage(const std::string& message) {
+  std::string safe;
+  safe.reserve(std::min<std::size_t>(message.size(), 1024));
+  for (char value : message) {
+    if (safe.size() >= 1024) break;
+    safe += (value == '\\r' || value == '\\n' || value == '\\t') ? ' ' : value;
+  }
+  return safe;
+}
+
+static int servePersistentOpenFxWorker(
+    const std::string& folder,
+    const std::string& identifier,
+    int width,
+    int height) {
+  RenderContext context;
+  context.width = width;
+  context.height = height;
+  const std::size_t pixels = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+  if (width < 1 || height < 1 || width > 3840 || height > 2160 || pixels > 4'000'000) {
+    std::cerr << "Persistent OpenFX worker dimensions exceed the 4-megapixel CPU limit.\\n";
+    return 2;
+  }
+  const std::size_t expectedBytes = pixels * 4;
+  context.input.resize(expectedBytes);
+  context.output.resize(expectedBytes);
+
+  std::streambuf* protocolStdout = std::cout.rdbuf();
+  std::cout.rdbuf(std::cerr.rdbuf());
+  try {
+    OFX::Host::PluginCache::getPluginCache()->setCacheVersion("KinetixOpenFX1.5.1");
+    KinetixHost host(context);
+    OFX::Host::ImageEffect::PluginCache apiCache(host);
+    apiCache.registerInCache(*OFX::Host::PluginCache::getPluginCache());
+
+    OFX::Host::PluginCache* binaryCache = OFX::Host::PluginCache::getPluginCache();
+    binaryCache->setPluginSeekEnabled(true);
+    binaryCache->addFileToPath(folder, true);
+    binaryCache->scanPluginFiles();
+
+    OFX::Host::ImageEffect::ImageEffectPlugin* plugin = apiCache.getPluginById(identifier);
+    if (!plugin) {
+      throw std::runtime_error("OpenFX plugin identifier was not found: " + identifier);
+    }
+
+    std::cout.rdbuf(protocolStdout);
+    std::cout << "READY\\n";
+    std::cout.flush();
+    std::cout.rdbuf(std::cerr.rdbuf());
+
+    std::string header;
+    while (std::getline(std::cin, header)) {
+      const auto fields = split(header, '\\t');
+      if (fields.size() != 4) {
+        std::cout.rdbuf(protocolStdout);
+        std::cout << "ERR\\tInvalid persistent OpenFX frame header.\\n";
+        std::cout.flush();
+        std::cout.rdbuf(std::cerr.rdbuf());
+        continue;
+      }
+
+      double fps = 0.0;
+      double duration = 0.0;
+      double time = 0.0;
+      const bool validTiming =
+        parseFinite(fields[0], fps) && parseFinite(fields[1], duration) &&
+        parseFinite(fields[2], time) && fps > 0.0 && fps <= 120.0 &&
+        duration > 0.0 && duration <= 3600.0 && time >= 0.0 && time <= duration;
+      if (!validTiming) {
+        std::cout.rdbuf(protocolStdout);
+        std::cout << "ERR\\tInvalid persistent OpenFX frame timing.\\n";
+        std::cout.flush();
+        std::cout.rdbuf(std::cerr.rdbuf());
+        continue;
+      }
+
+      context.fps = fps;
+      context.duration = duration;
+      context.time = time;
+      context.overrides.clear();
+      context.stringOverrides.clear();
+      parseOverrides(fields[3], context);
+
+      std::cin.read(
+        reinterpret_cast<char*>(context.input.data()),
+        static_cast<std::streamsize>(expectedBytes));
+      if (static_cast<std::size_t>(std::cin.gcount()) != expectedBytes) {
+        std::cerr << "Persistent OpenFX worker received a truncated RGBA frame.\\n";
+        break;
+      }
+      std::fill(context.output.begin(), context.output.end(), 0);
+
+      const std::string renderError = renderPersistentFrame(plugin, context);
+      std::cout.rdbuf(protocolStdout);
+      if (renderError.empty()) {
+        std::cout << "OK\\t" << expectedBytes << "\\n";
+        std::cout.write(
+          reinterpret_cast<const char*>(context.output.data()),
+          static_cast<std::streamsize>(context.output.size()));
+      } else {
+        std::cout << "ERR\\t" << protocolSafeMessage(renderError) << "\\n";
+      }
+      std::cout.flush();
+      std::cout.rdbuf(std::cerr.rdbuf());
+      if (!std::cout.good()) break;
+    }
+
+    OFX::Host::PluginCache::clearPluginCache();
+    std::cout.rdbuf(protocolStdout);
+    return 0;
+  } catch (const std::exception& error) {
+    OFX::Host::PluginCache::clearPluginCache();
+    std::cout.rdbuf(protocolStdout);
+    std::cout << "ERROR\\t" << protocolSafeMessage(error.what()) << "\\n";
+    std::cout.flush();
+    return 3;
+  } catch (...) {
+    OFX::Host::PluginCache::clearPluginCache();
+    std::cout.rdbuf(protocolStdout);
+    std::cout << "ERROR\\tPersistent OpenFX worker initialization failed.\\n";
+    std::cout.flush();
+    return 4;
+  }
 }
 } // namespace
 
@@ -541,6 +729,18 @@ int main(int argc, char** argv) {
 #endif
   if (argc == 4 && std::string(argv[1]) == "--describe") {
     return describeOpenFxPlugin(argv[2], argv[3]);
+  }
+  if (argc == 6 && std::string(argv[1]) == "--serve") {
+    int width = 0;
+    int height = 0;
+    try {
+      width = std::stoi(argv[4]);
+      height = std::stoi(argv[5]);
+    } catch (...) {
+      std::cerr << "Invalid persistent OpenFX worker dimensions.\\n";
+      return 2;
+    }
+    return servePersistentOpenFxWorker(argv[2], argv[3], width, height);
   }
   if (argc < 8 || argc > 9) {
     std::cerr << "Usage: kinetix-ofx-host <plugin-folder> <plugin-id> <width> <height> <fps> <duration> <time> [param-overrides]\n";
