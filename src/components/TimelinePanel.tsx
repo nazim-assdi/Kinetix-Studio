@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Eye,
   EyeOff,
@@ -62,13 +62,11 @@ const KEYFRAME_PROPERTY_LABELS: Record<AnimatableProperty, string> = {
 };
 
 function getTrackKeyframeProperties(
-  track: TimelineTrack,
-  clips: TimelineClip[],
+  trackClips: TimelineClip[],
   selectedClipId: string | null,
   expanded: boolean
 ): AnimatableProperty[] {
   if (!expanded) return [];
-  const trackClips = clips.filter((clip) => clip.trackId === track.id);
   const properties = new Set<AnimatableProperty>();
   for (const clip of trackClips) {
     for (const [rawProperty, keyframes] of Object.entries(clip.keyframes ?? {})) {
@@ -138,6 +136,7 @@ interface TimelinePanelProps {
   onSlideClip?: (clipId: string, deltaTimeline: number) => void;
   onSplitClip: (clipIds: string[], splitTime: number) => void;
   onRippleDeleteClip?: (clipId: string) => void;
+  onDeleteGap?: (trackId: string, start: number, duration: number) => void;
   onToggleTrackFlag: (
     trackId: string,
     flag: 'visible' | 'muted' | 'solo' | 'locked'
@@ -207,6 +206,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSlideClip,
   onSplitClip,
   onRippleDeleteClip,
+  onDeleteGap,
   onToggleTrackFlag,
   onAddTrack,
   onDropAssetOnTrack,
@@ -248,7 +248,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const trackRenameCancelledRef = useRef(false);
   const [verticalZoom, setVerticalZoom] = useState(100);
   const [gainPenMode, setGainPenMode] = useState(false);
-  const [expandedKeyframeClipId, setExpandedKeyframeClipId] = useState<string | null>(null);
+  const [expandedKeyframeTrackId, setExpandedKeyframeTrackId] = useState<string | null>(null);
   const [selectedKf, setSelectedKf] = useState<{
     clipId: string;
     prop: AnimatableProperty;
@@ -352,6 +352,16 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
   const lanesScrollRef = useRef<HTMLDivElement>(null);
   const trackHeadersScrollRef = useRef<HTMLDivElement>(null);
+  const clipsByTrack = useMemo(() => {
+    const grouped = new Map<string, TimelineClip[]>();
+    clips.forEach((clip) => {
+      const lane = grouped.get(clip.trackId);
+      if (lane) lane.push(clip);
+      else grouped.set(clip.trackId, [clip]);
+    });
+    grouped.forEach((lane) => lane.sort((left, right) => left.start - right.start));
+    return grouped;
+  }, [clips]);
   const syncHeaderScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const lanes = lanesScrollRef.current;
     if (lanes && Math.abs(lanes.scrollTop - event.currentTarget.scrollTop) > 1) {
@@ -698,7 +708,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     updateSelection(nextSelection);
     const primaryId = nextSelection.includes(clip.id) ? clip.id : (nextSelection[nextSelection.length - 1] ?? null);
     onSelectClip(primaryId);
-    setExpandedKeyframeClipId(primaryId);
 
     if (tool === 'slip' || tool === 'slide') {
       if (track.locked) return;
@@ -1189,13 +1198,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           <div className="flex items-center gap-2 border-l border-[#2B303A] pl-2">
             <label className="flex items-center gap-2" title="Drag the slider handle to zoom the timeline">
               <span className="text-[9px] text-[#7E8594]">Zoom</span>
-              <input type="range" aria-label="Horizontal Timeline Zoom" min={18} max={2400} step={1} value={pxPerSecond} onChange={(e) => setPxPerSecond(Number(e.target.value))} className="w-32 studio-slider cursor-ew-resize" />
+              <input type="range" aria-label="Horizontal Timeline Zoom" min={18} max={maxTimelineZoom} step={1} value={pxPerSecond} onChange={(e) => setPxPerSecond(Number(e.target.value))} className="w-32 studio-slider cursor-ew-resize" />
             </label>
             <div className="flex items-center gap-1" title="Vertical track height zoom">
               <span className="text-[9px] text-[#7E8594]">V</span>
-              <button type="button" aria-label="Reduce Vertical Track Height" onClick={() => setVerticalZoom((p) => Math.max(50, p - 10))} className="px-1 text-[10px] text-[#9BA1AD] hover:text-white">−</button>
-              <input type="range" aria-label="Vertical Timeline Zoom" min={50} max={200} step={5} value={verticalZoom} onChange={(e) => setVerticalZoom(Number(e.target.value))} className="w-16 studio-slider" />
-              <button type="button" aria-label="Increase Vertical Track Height" onClick={() => setVerticalZoom((p) => Math.min(200, p + 10))} className="px-1 text-[10px] text-[#9BA1AD] hover:text-white">+</button>
+              <button type="button" aria-label="Reduce Vertical Track Height" onClick={() => setVerticalZoom((p) => Math.max(20, p - 10))} className="px-1 text-[10px] text-[#9BA1AD] hover:text-white">−</button>
+              <input type="range" aria-label="Vertical Timeline Zoom" min={20} max={1000} step={1} value={verticalZoom} onChange={(e) => setVerticalZoom(Number(e.target.value))} className="w-16 studio-slider" />
+              <button type="button" aria-label="Increase Vertical Track Height" onClick={() => setVerticalZoom((p) => Math.min(1000, p + 10))} className="px-1 text-[10px] text-[#9BA1AD] hover:text-white">+</button>
               <span className="text-[9px] text-[#7E8594] w-7">{verticalZoom}%</span>
             </div>
           </div>
@@ -1213,14 +1222,16 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
           <div ref={trackHeadersScrollRef} onScroll={syncHeaderScroll} className="flex-1 overflow-y-auto divide-y divide-[#22262F]">
             {tracks.map((track) => {
-              const trackClips = clips.filter((clip) => clip.trackId === track.id).sort((a, b) => a.start - b.start);
-              const expandedClip = trackClips.find((clip) => clip.id === expandedKeyframeClipId) ?? null;
+              const trackClips = clipsByTrack.get(track.id) ?? [];
+              const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
+              const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
               const baseHeight = Math.max(track.kind === 'audio' ? 56 : 36, Math.round(track.height * verticalZoom / 100));
-              const laneProperties = getTrackKeyframeProperties(track, expandedClip ? [expandedClip] : [], expandedClip?.id ?? null, Boolean(expandedClip));
+              const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
               const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + laneProperties.length * KEYFRAME_LANE_HEIGHT : 0);
               return (
               <div
                 key={track.id}
+                data-track-id={track.id}
                 style={{ height: expandedHeight }}
                 className="bg-[#181A1F]"
               >
@@ -1282,6 +1293,26 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextTrackId = expandedKeyframeTrackId === track.id ? null : track.id;
+                      setExpandedKeyframeTrackId(nextTrackId);
+                      if (nextTrackId) {
+                        const targetClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0];
+                        if (targetClip) {
+                          onSelectClip(targetClip.id);
+                          updateSelection([targetClip.id]);
+                        }
+                      }
+                    }}
+                    aria-label={expandedClip ? 'Collapse ' + track.name + ' keyframe lanes' : 'Expand ' + track.name + ' keyframe lanes'}
+                    aria-expanded={Boolean(expandedClip)}
+                    title={expandedClip ? 'Hide keyframe lanes' : 'Show keyframe lanes'}
+                    className={expandedClip ? 'rounded p-1 bg-[#24364D] text-[#93C5FD]' : 'rounded p-1 text-[#72839A] hover:text-white hover:bg-[#252D39]'}
+                  >
+                    {expandedClip ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                  </button>
                   {track.kind === 'video' ? (
                     <button
                       type="button"
@@ -1465,10 +1496,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               }}
             >
               {tracks.map((track) => {
-                const trackClips = clips.filter((c) => c.trackId === track.id).sort((a, b) => a.start - b.start);
-                const expandedClip = trackClips.find((clip) => clip.id === expandedKeyframeClipId) ?? null;
+                const trackClips = clipsByTrack.get(track.id) ?? [];
+                const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
+                const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
                 const baseHeight = Math.max(track.kind === 'audio' ? 56 : 36, Math.round(track.height * verticalZoom / 100));
-                const laneProperties = getTrackKeyframeProperties(track, expandedClip ? [expandedClip] : [], expandedClip?.id ?? null, Boolean(expandedClip));
+                const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
                 const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + laneProperties.length * KEYFRAME_LANE_HEIGHT : 0);
                 return (
                   <div
@@ -1607,20 +1639,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
                           {/* Layer name: double-click to rename without changing clip timing. */}
                           <div className="px-1.5 py-0.5 flex items-center justify-between gap-1">
-                            <button type="button" onPointerDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.preventDefault(); event.stopPropagation();
-                                const nextId = expandedKeyframeClipId === clip.id ? null : clip.id;
-                                setExpandedKeyframeClipId(nextId);
-                                onSelectClip(clip.id);
-                                updateSelection([clip.id]);
-                              }}
-                              aria-label={expandedKeyframeClipId === clip.id ? `Collapse ${clip.name} keyframes` : `Expand ${clip.name} keyframes`}
-                              aria-expanded={expandedKeyframeClipId === clip.id}
-                              title={expandedKeyframeClipId === clip.id ? 'Collapse this layer keyframes' : 'Expand this layer keyframes'}
-                              className="shrink-0 rounded p-0.5 text-[#8EA0B8] hover:bg-[#334155] hover:text-white">
-                              {expandedKeyframeClipId === clip.id ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                            </button>
                             {editingClipId === clip.id ? (
                               <input
                                 autoFocus
