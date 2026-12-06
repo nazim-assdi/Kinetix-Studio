@@ -65,6 +65,7 @@ import { findStaleAudioClipIds, reverseAudioSamples } from '../audio/audioEngine
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
 import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
 import { PROCEDURAL_TEXTURE_CATALOG, PROCEDURAL_TEXTURE_PRESETS } from '../data/textureLibrary';
+import { GRAPHIC_ICON_CATALOG, GRAPHIC_ICON_PRESETS, TRANSPARENT_PNG_CATALOG, TRANSPARENT_PNG_PRESETS } from '../data/graphicAssetLibrary';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { evaluateEffectParamValue, evaluateEffectStackAtTime, isEffectActiveAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
 import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffectStack, parseEffectStackTemplate } from './effectTemplates';
@@ -997,7 +998,7 @@ test('MEGA_CATALOG contains 1000+ presets, transitions with SFX, and DaVinci LUT
 });
 
 test('creative library exposes thousands of unique catalog entries with expanded asset categories', () => {
-  assert.ok(MEGA_CATALOG.length > 9000 && MEGA_CATALOG.length <= 9474, `Expected expanded duplicate-free catalog, got ${MEGA_CATALOG.length}`);
+  assert.ok(MEGA_CATALOG.length > 11000 && MEGA_CATALOG.length <= 11474, `Expected expanded duplicate-free catalog, got ${MEGA_CATALOG.length}`);
   const effectSignatures = MEGA_CATALOG
     .filter((item) => item.category === 'Effects' && item.effectType)
     .map((item) => `${item.effectType}:${JSON.stringify(Object.entries(item.effectParams ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`);
@@ -2385,6 +2386,36 @@ test('texture presets cover common architectural, natural, industrial and digita
   ]) {
     assert.ok(families.has(family), family + ' texture family should be present');
   }
+});
+
+test('icon library exposes 1,000 unique, categorized transparent icon presets', () => {
+  assert.equal(GRAPHIC_ICON_PRESETS.length, 1000);
+  assert.equal(GRAPHIC_ICON_CATALOG.length, 1000);
+  assert.equal(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.id)).size, 1000);
+  assert.equal(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.familyId)).size, 25);
+  assert.ok(GRAPHIC_ICON_PRESETS.every((preset) => preset.kind === 'icon' && preset.description.length > 40));
+  const catalog = MEGA_CATALOG.filter((item) => item.category === 'Icon Sets');
+  assert.equal(catalog.length, 1000);
+  assert.ok(GRAPHIC_ICON_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.iconPresetId === item.iconPresetId)));
+});
+
+test('transparent PNG asset library exposes 1,000 distinct computer, faceless people and company cutouts', () => {
+  assert.equal(TRANSPARENT_PNG_PRESETS.length, 1000);
+  assert.equal(TRANSPARENT_PNG_CATALOG.length, 1000);
+  assert.equal(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size, 1000);
+  assert.equal(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId)).size, 25);
+  assert.ok(TRANSPARENT_PNG_PRESETS.every((preset) => preset.kind === 'png' && preset.description.includes('PNG cutout artwork')));
+  const families = new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId));
+  for (const family of [
+    'laptops', 'desktop-pcs', 'monitors', 'all-in-one', 'tablets', 'smartphones',
+    'keyboards', 'mice', 'headphones', 'cameras', 'servers', 'networking',
+    'cloud', 'cybersecurity', 'artificial-intelligence', 'company-buildings',
+    'office-workspaces', 'office-furniture', 'faceless-men', 'faceless-women',
+    'faceless-teams', 'meetings', 'presentations', 'developers-designers', 'finance-commerce',
+  ]) assert.ok(families.has(family), family + ' PNG family should be included');
+  const catalog = MEGA_CATALOG.filter((item) => item.category === 'PNG Assets');
+  assert.equal(catalog.length, 1000);
+  assert.ok(TRANSPARENT_PNG_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.pngAssetPresetId === item.pngAssetPresetId)));
 });
 
 test('Roto Brush matte controls feather and choke without changing mask dimensions', () => {
