@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
-import { access, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createWriteStream } from 'node:fs';
