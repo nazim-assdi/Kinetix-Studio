@@ -672,6 +672,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             onCreateMultiCamera={onCreateMultiCamera}
             onActivateMultiCameraAngle={onActivateMultiCameraAngle}
             onApplyMotionPreset={onApplyCatalogPreset}
+            onPreviewMotionPreset={onPreviewCatalogPreset}
             onApplyEssentialGraphic={(props) => onUpdateSelectedTextProps(props)}
             onChangeDockTab={onChangeTab}
           />
