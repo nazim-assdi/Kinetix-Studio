@@ -443,6 +443,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     angle: ViewportCameraAngle = 'active'
   ) => {
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
+    if (angle === 'active' && tool === 'zoom') {
+      setActiveZoomAngle('active');
+      setViewportZooms((current) => ({ ...current, active: Math.max(50, Math.min(250, current.active * (e.altKey ? 0.8 : 1.25))) }));
+      return;
+    }
     if (angle === 'orbit') {
       const selected = e.altKey ? clips.find((clip) =>
         clip.id === selectedClipId &&
