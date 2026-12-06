@@ -158,6 +158,213 @@ ipcMain.handle('kinetix:list-system-fonts', async () => {
 });
 
 
+type OpenFxWorker = {
+  key: string;
+  child: ReturnType<typeof spawn>;
+  stdoutIterator: AsyncIterator<Buffer>;
+  stdoutBuffer: Buffer;
+  stderr: string;
+  closed: boolean;
+  ready: Promise<void>;
+  queue: Promise<void>;
+};
+
+const openFxWorkers = new Map<string, OpenFxWorker>();
+
+function releaseOpenFxWorker(worker: OpenFxWorker): void {
+  worker.closed = true;
+  if (openFxWorkers.get(worker.key) === worker) openFxWorkers.delete(worker.key);
+  openFxWorkerProcesses.delete(worker.child);
+}
+
+function stopOpenFxWorker(worker: OpenFxWorker): void {
+  releaseOpenFxWorker(worker);
+  try {
+    if (!worker.child.killed) worker.child.kill();
+  } catch (error) {
+    console.warn('Could not stop an OpenFX worker:', error);
+  }
+}
+
+async function readOpenFxWorkerLine(worker: OpenFxWorker): Promise<string> {
+  while (true) {
+    const newline = worker.stdoutBuffer.indexOf(0x0a);
+    if (newline >= 0) {
+      const line = worker.stdoutBuffer.subarray(0, newline).toString('utf8').replace(/\\r$/, '');
+      worker.stdoutBuffer = worker.stdoutBuffer.subarray(newline + 1);
+      return line;
+    }
+    if (worker.stdoutBuffer.byteLength > 16 * 1024) {
+      throw new Error('OpenFX worker protocol line exceeded its 16 KB limit.');
+    }
+    const next = await worker.stdoutIterator.next();
+    if (next.done) {
+      throw new Error(worker.stderr.trim() || 'OpenFX worker exited before returning a protocol response.');
+    }
+    const chunk = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
+    worker.stdoutBuffer = worker.stdoutBuffer.length
+      ? Buffer.concat([worker.stdoutBuffer, chunk])
+      : chunk;
+  }
+}
+
+async function readOpenFxWorkerBytes(worker: OpenFxWorker, byteLength: number): Promise<Buffer> {
+  if (!Number.isInteger(byteLength) || byteLength < 0 || byteLength > 64 * 1024 * 1024) {
+    throw new Error('OpenFX worker requested an invalid output frame size.');
+  }
+  while (worker.stdoutBuffer.byteLength < byteLength) {
+    const next = await worker.stdoutIterator.next();
+    if (next.done) {
+      throw new Error(worker.stderr.trim() || 'OpenFX worker returned a truncated frame.');
+    }
+    const chunk = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value);
+    worker.stdoutBuffer = worker.stdoutBuffer.length
+      ? Buffer.concat([worker.stdoutBuffer, chunk])
+      : chunk;
+  }
+  const output = worker.stdoutBuffer.subarray(0, byteLength);
+  worker.stdoutBuffer = worker.stdoutBuffer.subarray(byteLength);
+  return output;
+}
+
+function createOpenFxWorker(
+  key: string,
+  hostPath: string,
+  pluginFolder: string,
+  identifier: string,
+  width: number,
+  height: number,
+): OpenFxWorker {
+  const child = spawn(hostPath, [
+    '--serve', pluginFolder, identifier, String(width), String(height),
+  ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  if (!child.stdin || !child.stdout || !child.stderr) {
+    child.kill();
+    throw new Error('Could not create the OpenFX worker IPC pipes.');
+  }
+
+  const worker: OpenFxWorker = {
+    key,
+    child,
+    stdoutIterator: child.stdout[Symbol.asyncIterator]() as AsyncIterator<Buffer>,
+    stdoutBuffer: Buffer.alloc(0),
+    stderr: '',
+    closed: false,
+    ready: Promise.resolve(),
+    queue: Promise.resolve(),
+  };
+  openFxWorkerProcesses.add(child);
+  child.stderr.on('data', (chunk: Buffer) => {
+    if (worker.stderr.length < 16_384) {
+      worker.stderr += chunk.toString('utf8').slice(0, 16_384 - worker.stderr.length);
+    }
+  });
+  child.on('error', (error) => {
+    worker.stderr = (worker.stderr + '\\n' + error.message).slice(-16_384);
+    releaseOpenFxWorker(worker);
+  });
+  child.on('close', () => releaseOpenFxWorker(worker));
+
+  worker.ready = readOpenFxWorkerLine(worker).then((line) => {
+    if (line.startsWith('ERROR\\t')) {
+      throw new Error(line.slice(6) || worker.stderr || 'OpenFX worker initialization failed.');
+    }
+    if (line !== 'READY') {
+      throw new Error(worker.stderr.trim() || 'OpenFX worker did not complete its startup handshake.');
+    }
+  }).catch((error) => {
+    stopOpenFxWorker(worker);
+    throw error;
+  });
+  return worker;
+}
+
+async function renderWithPersistentOpenFxWorker(
+  worker: OpenFxWorker,
+  request: {
+    fps: number;
+    duration: number;
+    time: number;
+    overrides: string;
+    inputBytes: Buffer;
+    expectedBytes: number;
+  },
+): Promise<Uint8Array> {
+  const operation = (async () => {
+    await worker.ready;
+    if (worker.closed || worker.child.killed || !worker.child.stdin) {
+      throw new Error('The persistent OpenFX worker is no longer available.');
+    }
+
+    const header = Buffer.from(
+      [request.fps, request.duration, request.time, request.overrides].join('\\t') + '\\n',
+      'utf8',
+    );
+    await new Promise<void>((resolve, reject) => {
+      worker.child.stdin!.write(Buffer.concat([header, request.inputBytes]), (error?: Error | null) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+
+    const response = await readOpenFxWorkerLine(worker);
+    if (response.startsWith('ERR\\t')) {
+      throw new Error(response.slice(4) || 'OpenFX frame rendering failed.');
+    }
+    const [status, lengthText] = response.split('\\t');
+    const outputLength = Number(lengthText);
+    if (status !== 'OK' || outputLength !== request.expectedBytes) {
+      throw new Error('OpenFX worker returned an invalid frame response.');
+    }
+    const output = await readOpenFxWorkerBytes(worker, outputLength);
+    return new Uint8Array(output);
+  })();
+
+  let timeout: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<Uint8Array>((_resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error('OpenFX rendering exceeded the 30-second worker time limit.')), 30_000);
+      }),
+    ]);
+  } catch (error) {
+    stopOpenFxWorker(worker);
+    throw error;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+
+async function dispatchPersistentOpenFxFrame(
+  hostPath: string,
+  pluginFolder: string,
+  identifier: string,
+  width: number,
+  height: number,
+  fps: number,
+  duration: number,
+  time: number,
+  overrides: string,
+  inputBytes: Buffer,
+): Promise<Uint8Array> {
+  const key = [pluginFolder, identifier, width, height].join('\\u0000');
+  let worker = openFxWorkers.get(key);
+  if (!worker || worker.closed || worker.child.killed) {
+    worker = createOpenFxWorker(key, hostPath, pluginFolder, identifier, width, height);
+    openFxWorkers.set(key, worker);
+  }
+
+  const request = {
+    fps, duration, time, overrides, inputBytes,
+    expectedBytes: width * height * 4,
+  };
+  const task = worker.queue.then(() => renderWithPersistentOpenFxWorker(worker!, request));
+  worker.queue = task.then(() => undefined, () => undefined);
+  return task;
+}
+
+
 ipcMain.handle('kinetix:scan-openfx-plugins', async () => {
   if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
   const consent = await dialog.showMessageBox(mainWindow, {
@@ -339,65 +546,10 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
     ? path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'native', executable)
     : path.join(process.cwd(), 'dist-electron', 'native', executable);
   await access(hostPath);
-  const args = [
-    approved.pluginFolder, identifier, String(width), String(height),
-    String(fps), String(duration), String(time), overrides,
-  ];
-  const child = spawn(hostPath, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-  openFxWorkerProcesses.add(child);
-  const outputParts: Buffer[] = [];
-  let outputSize = 0;
-  let diagnostics = '';
-  let settled = false;
-  return await new Promise<Uint8Array>((resolvePromise, rejectPromise) => {
-    const timer = setTimeout(() => {
-      child.kill();
-      finish(new Error('OpenFX rendering exceeded the 30-second worker time limit.'));
-    }, 30_000);
-    const finish = (error?: Error, output?: Uint8Array) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (error) {
-        // A failed request must not leave a hung or partially responsive plug-in
-        // worker alive. The close event removes it from the tracked set.
-        try {
-          if (!child.killed) child.kill();
-        } catch { /* The child may already have exited. */ }
-        rejectPromise(error);
-      } else {
-        resolvePromise(output!);
-      }
-    };
-    child.stdout.on('data', (chunk: Buffer) => {
-      outputSize += chunk.byteLength;
-      if (outputSize > expectedBytes) {
-        child.kill();
-        finish(new Error('OpenFX worker returned more data than the expected frame size.'));
-        return;
-      }
-      outputParts.push(Buffer.from(chunk));
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      if (diagnostics.length < 16_384) diagnostics += chunk.toString('utf8').slice(0, 16_384 - diagnostics.length);
-    });
-    child.on('error', (error) => finish(error));
-    child.on('close', (code, signal) => {
-      openFxWorkerProcesses.delete(child);
-      if (code !== 0) {
-        finish(new Error(diagnostics.trim() || 'OpenFX worker failed (' + String(code ?? signal) + ').'));
-        return;
-      }
-      const output = Buffer.concat(outputParts, outputSize);
-      if (output.byteLength !== expectedBytes) {
-        finish(new Error('OpenFX worker returned an incomplete RGBA frame (' + output.byteLength + '/' + expectedBytes + ' bytes).'));
-        return;
-      }
-      finish(undefined, new Uint8Array(output));
-    });
-    child.stdin.on('error', (error) => finish(error));
-    child.stdin.end(inputBytes);
-  });
+  return dispatchPersistentOpenFxFrame(
+    hostPath, approved.pluginFolder, identifier,
+    width, height, fps, duration, time, overrides, inputBytes,
+  );
 });
 
 ipcMain.handle('kinetix:import-alembic', async () => {
@@ -766,6 +918,8 @@ app.on('before-quit', () => {
   quitting = true;
   // Native OFX code runs outside Electron. Stop every active worker before
   // the host exits so plug-ins cannot keep orphaned render processes alive.
+  for (const worker of openFxWorkers.values()) stopOpenFxWorker(worker);
+  openFxWorkers.clear();
   for (const worker of openFxWorkerProcesses) {
     try {
       if (!worker.killed) worker.kill();
