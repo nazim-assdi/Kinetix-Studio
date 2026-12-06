@@ -3517,13 +3517,13 @@ export default function App() {
     const keyframes = Object.fromEntries(
       Object.entries(template.keyframes ?? {}).map(([property, frames]) => [property, scaleFrames(frames ?? [])])
     ) as TimelineClip['keyframes'];
-    const effects = template.effects.map((effect, index) => ({
+    const effects: EffectItem[] = template.effects.map((effect, index): EffectItem => ({
       ...structuredClone(effect),
       id: `user_motion_${target.id}_${Date.now()}_${index}`,
       startTime: effect.startTime === undefined ? undefined : clamp(effect.startTime * timeScale, 0, target.duration),
       endTime: effect.endTime === undefined ? undefined : clamp(effect.endTime * timeScale, 0, target.duration),
       keyframes: effect.keyframes
-        ? Object.fromEntries(Object.entries(effect.keyframes).map(([parameter, frames]) => [parameter, scaleFrames(frames)]))
+        ? Object.fromEntries(Object.entries(effect.keyframes).map(([parameter, frames]) => [parameter, scaleFrames(frames) ?? []])) as NonNullable<EffectItem['keyframes']>
         : undefined,
     }));
     const speedRamp = template.speedRamp?.map((point) => ({ ...point, time: clamp(point.time * timeScale, 0, target.duration) }));
