@@ -134,6 +134,62 @@ if (cmake.error || cmake.status !== 0) {
     }
     console.info('Native OpenFX numeric parameter smoke test passed: Amount slider override changed pixel output.');
 
+    // Exercise two requests through one long-lived worker process. The second
+    // frame changes both timeline time and an Inspector parameter override.
+    const firstFrameHeader = Buffer.from('30\\t1\\t0\\t\\n', 'utf8');
+    const secondFrameHeader = Buffer.from('30\\t1\\t0.5\\tamount=0.5\\n', 'utf8');
+    const persistentInput = Buffer.concat([
+      firstFrameHeader, input,
+      secondFrameHeader, input,
+    ]);
+    const persistentSmoke = spawnSync(renderHostPath, [
+      '--serve', fixturePath, fixtureIdentifier, String(width), String(height),
+    ], {
+      input: persistentInput,
+      windowsHide: true,
+      timeout: 60000,
+      maxBuffer: persistentInput.length + 1024 * 1024,
+    });
+    if (persistentSmoke.error || persistentSmoke.status !== 0) {
+      const diagnostic = persistentSmoke.stderr ? Buffer.from(persistentSmoke.stderr).toString('utf8') : '';
+      throw new Error('Persistent native OpenFX worker smoke test failed: ' + (persistentSmoke.error?.message || diagnostic || 'exit code ' + persistentSmoke.status));
+    }
+
+    const persistentOutput = Buffer.from(persistentSmoke.stdout ?? []);
+    let persistentOffset = 0;
+    const readPersistentLine = () => {
+      const newline = persistentOutput.indexOf(0x0a, persistentOffset);
+      if (newline < 0) throw new Error('Persistent OpenFX worker omitted a protocol line.');
+      const line = persistentOutput.subarray(persistentOffset, newline).toString('utf8').replace(/\\r$/, '');
+      persistentOffset = newline + 1;
+      return line;
+    };
+    const readPersistentFrame = (expectedFrame, description) => {
+      const response = readPersistentLine().split('\\t');
+      if (response[0] !== 'OK' || Number(response[1]) !== expectedFrame.length) {
+        throw new Error('Persistent OpenFX worker returned an invalid ' + description + ' response.');
+      }
+      const end = persistentOffset + expectedFrame.length;
+      if (end > persistentOutput.length) {
+        throw new Error('Persistent OpenFX worker returned a truncated ' + description + ' frame.');
+      }
+      const actual = persistentOutput.subarray(persistentOffset, end);
+      persistentOffset = end;
+      if (!actual.equals(expectedFrame)) {
+        throw new Error('Persistent OpenFX worker produced an incorrect ' + description + ' frame.');
+      }
+    };
+
+    if (readPersistentLine() !== 'READY') {
+      throw new Error('Persistent OpenFX worker did not complete its startup handshake.');
+    }
+    readPersistentFrame(expected, 'default-parameter');
+    readPersistentFrame(expectedHalf, 'per-frame-parameter-override');
+    if (persistentOffset !== persistentOutput.length) {
+      throw new Error('Persistent OpenFX worker emitted unexpected trailing protocol data.');
+    }
+    console.info('Persistent native OpenFX worker smoke test passed: one process rendered sequential frames with changing parameters.');
+
     await copyFile(renderHostPath, path.join(nativeTargetDir, 'kinetix-ofx-host' + suffix));
     console.info('Native OpenFX HostSupport render smoke test passed: real OFX filter rendered a 2×2 RGBA frame.');
 
