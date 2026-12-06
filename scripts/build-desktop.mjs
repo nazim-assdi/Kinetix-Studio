@@ -77,7 +77,12 @@ if (cmake.error || cmake.status !== 0) {
     if (descriptor.ok !== true || descriptor.identifier !== fixtureIdentifier || !Array.isArray(descriptor.parameters)) {
       throw new Error('Native OpenFX descriptor query returned an invalid parameter schema.');
     }
-    console.info('Native OpenFX descriptor smoke test passed: filter context and numeric parameter schema returned.');
+    const amountParameter = descriptor.parameters.find((parameter) => parameter.id === 'amount');
+    if (!amountParameter || amountParameter.type !== 'OfxParamTypeDouble' ||
+        amountParameter.defaultValue !== 1 || amountParameter.min !== 0 || amountParameter.max !== 1) {
+      throw new Error('Native OpenFX descriptor query did not expose the fixture numeric amount parameter.');
+    }
+    console.info('Native OpenFX descriptor smoke test passed: numeric Amount control, default and range discovered.');
 
     const width = 2;
     const height = 2;
@@ -107,6 +112,28 @@ if (cmake.error || cmake.status !== 0) {
     if (!output.equals(expected)) {
       throw new Error('Native OpenFX CPU render did not produce the expected inverted RGBA frame.');
     }
+
+    const halfAmountSmoke = spawnSync(renderHostPath, [
+      fixturePath,
+      fixtureIdentifier,
+      String(width), String(height), '30', '1', '0', 'amount=0.5',
+    ], {
+      input,
+      windowsHide: true,
+      timeout: 30000,
+      maxBuffer: width * height * 4 + 1024 * 1024,
+    });
+    if (halfAmountSmoke.error || halfAmountSmoke.status !== 0) {
+      const diagnostic = halfAmountSmoke.stderr ? Buffer.from(halfAmountSmoke.stderr).toString('utf8') : '';
+      throw new Error('Native OpenFX parameter override render failed: ' + (halfAmountSmoke.error?.message || diagnostic || 'exit code ' + halfAmountSmoke.status));
+    }
+    const halfOutput = Buffer.from(halfAmountSmoke.stdout ?? []);
+    const expectedHalf = Buffer.from(input.map((value) => Math.round(value * 0.5 + (255 - value) * 0.5)));
+    if (!halfOutput.equals(expectedHalf)) {
+      throw new Error('Native OpenFX numeric parameter override did not affect the rendered RGBA frame.');
+    }
+    console.info('Native OpenFX numeric parameter smoke test passed: Amount slider override changed pixel output.');
+
     await copyFile(renderHostPath, path.join(nativeTargetDir, 'kinetix-ofx-host' + suffix));
     console.info('Native OpenFX HostSupport render smoke test passed: real OFX filter rendered a 2×2 RGBA frame.');
 
