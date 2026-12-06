@@ -35,6 +35,7 @@ import {
   WorkAreaRange,
 } from '../types/editor';
 import { clamp, findSnapTime, formatRulerTime, formatTimecode } from '../engine/timecode';
+import { speedDurationPercentToPlaybackRate } from '../engine/keyframes';
 import {
   DEFAULT_TIMELINE_TRANSITION,
   findAdjacentOutgoingClip,
@@ -113,6 +114,7 @@ interface TimelinePanelProps {
   tracks: TimelineTrack[];
   clips: TimelineClip[];
   playheadTime: number;
+  isPlaying?: boolean;
   selectedClipId: string | null;
   selectionIds?: string[];
   tool: ToolMode;
@@ -172,7 +174,6 @@ interface TimelinePanelProps {
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
   onAddLayer?: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType']) => void;
   onNestSelection?: (clipIds: string[]) => void;
-  onCreatePrecomp?: (clipIds: string[]) => void;
   onOpenPrecomp?: (clipId: string) => void;
   panelHeight?: number;
   onOpenGraphEditor?: (clipId: string, property?: AnimatableProperty, keyframeId?: string) => void;
@@ -183,6 +184,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   tracks,
   clips,
   playheadTime,
+  isPlaying = false,
   selectedClipId,
   selectionIds,
   tool,
@@ -228,7 +230,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSetClipSpeed,
   onAddLayer,
   onNestSelection,
-  onCreatePrecomp,
   onOpenPrecomp,
   panelHeight = 300,
   onOpenGraphEditor,
@@ -247,6 +248,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [editingTrackName, setEditingTrackName] = useState('');
   const trackRenameCancelledRef = useRef(false);
   const [verticalZoom, setVerticalZoom] = useState(100);
+  const [playbackAutoScroll, setPlaybackAutoScroll] = useState<'none' | 'page' | 'smooth'>(() => {
+    try {
+      const saved = window.localStorage.getItem('kinetix_timeline_playback_autoscroll');
+      return saved === 'none' || saved === 'smooth' ? saved : 'page';
+    } catch { return 'page'; }
+  });
   const [selectedGap, setSelectedGap] = useState<{ trackId: string; start: number; duration: number } | null>(null);
   const timelineZoomCornerRef = useRef<{ pointerId: number; startX: number; startY: number; pxPerSecond: number; verticalZoom: number } | null>(null);
   const [gainPenMode, setGainPenMode] = useState(false);
@@ -376,6 +383,29 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       headers.scrollTop = event.currentTarget.scrollTop;
     }
   };
+
+  useEffect(() => {
+    try { window.localStorage.setItem('kinetix_timeline_playback_autoscroll', playbackAutoScroll); }
+    catch { /* Session-only when storage is unavailable. */ }
+  }, [playbackAutoScroll]);
+
+  useEffect(() => {
+    const viewport = lanesScrollRef.current;
+    if (!isPlaying || playbackAutoScroll === 'none' || !viewport) return;
+    const playheadX = Math.max(0, playheadTime * pxPerSecond);
+    const visibleWidth = Math.max(1, viewport.clientWidth);
+    let nextScrollLeft = viewport.scrollLeft;
+    if (playbackAutoScroll === 'smooth') {
+      nextScrollLeft = Math.max(0, playheadX - visibleWidth * 0.5);
+    } else {
+      const visibleRight = viewport.scrollLeft + visibleWidth;
+      const margin = Math.min(72, visibleWidth * 0.12);
+      if (playheadX > visibleRight - margin || playheadX < viewport.scrollLeft + margin) {
+        nextScrollLeft = Math.max(0, playheadX - visibleWidth * 0.18);
+      }
+    }
+    if (Math.abs(nextScrollLeft - viewport.scrollLeft) > 1) viewport.scrollLeft = nextScrollLeft;
+  }, [isPlaying, playbackAutoScroll, playheadTime, pxPerSecond]);
   useEffect(() => {
     try { window.localStorage.setItem('kinetix_timeline_track_header_width', String(trackHeaderWidth)); }
     catch { /* Session-only when storage is unavailable. */ }
@@ -584,6 +614,28 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
   const timelineEndTime = clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
   const maxTimelineZoom = Math.max(2400, composition.fps * 1000);
+  useEffect(() => {
+    const handleTimelineNavigation = (event: KeyboardEvent) => {
+      const viewport = lanesScrollRef.current;
+      const target = event.target as HTMLElement | null;
+      if (!viewport?.matches(':hover') || target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (event.key === 'PageUp' || event.key === 'PageDown') {
+        event.preventDefault();
+        const direction = event.key === 'PageDown' ? 1 : -1;
+        if (event.altKey) viewport.scrollTop = Math.max(0, viewport.scrollTop + direction * viewport.clientHeight * 0.75);
+        else viewport.scrollLeft = Math.max(0, viewport.scrollLeft + direction * viewport.clientWidth * 0.85);
+      } else if (event.key === '+' || event.key === '=') {
+        event.preventDefault();
+        setPxPerSecond((value) => Math.min(Math.max(2400, composition.fps * 1000), Math.round(value * 1.2)));
+      } else if (event.key === '-') {
+        event.preventDefault();
+        setPxPerSecond((value) => Math.max(18, Math.round(value / 1.2)));
+      }
+    };
+    window.addEventListener('keydown', handleTimelineNavigation);
+    return () => window.removeEventListener('keydown', handleTimelineNavigation);
+  }, [composition.fps]);
+
   const totalWidth = Math.max(1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
   const handleZoomCornerPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
@@ -671,20 +723,33 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     window.addEventListener('pointercancel', onUp, { once: true });
   };
 
-  // Ruler Scrubbing
+  // Ruler Scrubbing — coalesce pointer events to one seek per animation frame.
   const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (beginTimelinePan(e)) return;
     e.preventDefault();
-    onSeek(timeFromClientX(e.clientX));
+    let latestClientX = e.clientX;
+    let rafId: number | null = null;
+    onSeek(timeFromClientX(latestClientX));
     const onMove = (ev: PointerEvent) => {
-      onSeek(timeFromClientX(ev.clientX));
+      latestClientX = ev.clientX;
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null;
+          onSeek(timeFromClientX(latestClientX));
+        });
+      }
     };
     const onUp = () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      rafId = null;
+      onSeek(timeFromClientX(latestClientX));
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   // Clip selection supports Ctrl/Cmd toggle, Shift range and group dragging.
@@ -1107,24 +1172,23 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     title="Set speed for all selected clips"
                     value=""
                     onChange={(e) => {
-                      const speed = Number(e.target.value);
-                      if (speed && onSetClipSpeed) onSetClipSpeed(selectedClipIds, speed);
+                      const durationPercent = Number(e.target.value);
+                      if (durationPercent > 0 && onSetClipSpeed) {
+                        onSetClipSpeed(selectedClipIds, speedDurationPercentToPlaybackRate(durationPercent));
+                      }
                     }}
                     className="bg-[#111215] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] text-[#C8CDD6]"
                   >
                     <option value="">Set Speed</option>
-                    <option value="0.01">0.01× Very Slow</option>
-                    <option value="0.05">0.05× Very Slow</option>
-                    <option value="0.1">0.1× Slow</option>
-                    <option value="0.25">0.25× Slow</option>
-                    <option value="0.5">0.5× Half</option>
-                    <option value="1">1× Normal</option>
-                    <option value="2">2× Fast</option>
-                    <option value="4">4× Fast</option>
-                    <option value="8">8× Fast</option>
-                    <option value="16">16× Fast</option>
-                    <option value="32">32× Fast</option>
-                    <option value="100">100× Fast</option>
+                    <option value="25">25 · 4× Fast</option>
+                    <option value="50">50 · 2× Fast</option>
+                    <option value="75">75 · Fast</option>
+                    <option value="100">100 · Normal</option>
+                    <option value="125">125 · Slow</option>
+                    <option value="150">150 · Slow</option>
+                    <option value="200">200 · Half speed</option>
+                    <option value="400">400 · ¼ speed</option>
+                    <option value="800">800 · ⅛ speed</option>
                   </select>
                   {onDeleteClips && (
                     <button type="button" onClick={() => {
@@ -1283,6 +1347,16 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           )}
 
           <div className="flex items-center gap-2 border-l border-[#2B303A] pl-2">
+            <label className="flex items-center gap-1.5" title="Choose how the timeline follows the playhead during playback">
+              <span className="text-[9px] text-[#7E8594]">Follow</span>
+              <select aria-label="Timeline Playback Auto-Scroll" value={playbackAutoScroll}
+                onChange={(event) => setPlaybackAutoScroll(event.target.value as 'none' | 'page' | 'smooth')}
+                className="w-[94px] rounded border border-[#2B303A] bg-[#111215] px-1.5 py-1 text-[9px] text-[#C8CDD6]">
+                <option value="page">Page Scroll</option>
+                <option value="smooth">Smooth Scroll</option>
+                <option value="none">No Scroll</option>
+              </select>
+            </label>
             <label className="flex items-center gap-2" title="Drag the slider handle to zoom the timeline">
               <span className="text-[9px] text-[#7E8594]">Zoom</span>
               <input type="range" aria-label="Horizontal Timeline Zoom" min={18} max={maxTimelineZoom} step={1} value={pxPerSecond} onChange={(e) => setPxPerSecond(Number(e.target.value))} className="w-32 studio-slider cursor-ew-resize" />
@@ -1500,6 +1574,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         <div
           ref={lanesScrollRef}
           onPointerDown={(event) => { beginTimelinePan(event); }}
+          onWheel={(event) => {
+            if (event.shiftKey) {
+              event.preventDefault();
+              const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+              event.currentTarget.scrollLeft += delta;
+            }
+          }}
           onScroll={syncLaneScroll}
           className="absolute inset-0 overflow-scroll relative bg-[#111215]"
           onClick={() => setSelectedKf(null)}
@@ -2209,21 +2290,20 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       {layerContextMenu && (() => {
         const targetClip = clips.find((clip) => clip.id === layerContextMenu.clipId);
         const targetIds = selectedClipIds.includes(layerContextMenu.clipId) && selectedClipIds.length > 0 ? selectedClipIds : [layerContextMenu.clipId];
-        const applySpeed = (value: number) => {
-          if (!Number.isFinite(value) || value <= 0) return;
-          onSetClipSpeed?.(targetIds, clamp(value, 0.01, 100));
+        const applySpeed = (durationPercent: number) => {
+          if (!Number.isFinite(durationPercent) || durationPercent <= 0) return;
+          onSetClipSpeed?.(targetIds, speedDurationPercentToPlaybackRate(durationPercent));
           setLayerContextMenu(null);
         };
         const menuAction = (label: string, callback: () => void, disabled = false) => <button key={label} type="button" role="menuitem" disabled={disabled} onClick={callback} className="w-full rounded px-2.5 py-1.5 text-left text-[11px] text-[#D9E2EE] hover:bg-[#27354A] disabled:cursor-not-allowed disabled:opacity-35">{label}</button>;
         return <div data-kinetix-layer-context-menu role="menu" aria-label="Timeline layer actions" onPointerDown={(event) => event.stopPropagation()} className="fixed z-[10001] w-56 overflow-hidden rounded-lg border border-[#3A4B62] bg-[#151B25] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.6)]" style={{ left: layerContextMenu.x, top: layerContextMenu.y }}>
           <div className="truncate px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#8DBBFA]">{targetClip?.name ?? 'Timeline Layer'}</div>
           {menuAction(`Nest / Parent Group (${targetIds.length})`, () => { onNestSelection?.(targetIds); setLayerContextMenu(null); }, !onNestSelection)}
-          {menuAction(`Create Pre-comp (${targetIds.length} layers)`, () => { onCreatePrecomp?.(targetIds); setLayerContextMenu(null); }, !onCreatePrecomp)}
           {targetClip?.kind === 'precomp' && targetClip.precompData && menuAction('Open Pre-comp Editor', () => { onOpenPrecomp?.(targetClip.id); setLayerContextMenu(null); }, !onOpenPrecomp)}
           <div className="my-1 border-t border-[#2C394B]" />
           <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#7F91A8]">Set Speed</div>
-          <div className="grid grid-cols-3 gap-1 p-1">{[0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 100].map((speed) => <button key={speed} type="button" onClick={() => applySpeed(speed)} className={`rounded border border-[#34465D] px-1 py-1 text-[9px] font-mono text-[#C9DDF7] hover:bg-[#263B55] ${(targetClip?.speed ?? 1) === speed ? 'bg-[#25446A]' : 'bg-[#1B2431]'}`}>{speed}×</button>)}</div>
-          {menuAction('Custom Speed…', () => { const raw = window.prompt('Enter playback speed (0.01×–100×)', String(targetClip?.speed ?? 1)); if (raw !== null) applySpeed(Number(raw)); else setLayerContextMenu(null); }, !onSetClipSpeed)}
+          <div className="grid grid-cols-3 gap-1 p-1">{[25, 50, 75, 100, 125, 150, 200, 400, 800].map((percent) => <button key={percent} type="button" onClick={() => applySpeed(percent)} className={`rounded border border-[#34465D] px-1 py-1 text-[9px] font-mono text-[#C9DDF7] hover:bg-[#263B55] ${Math.round(100 / (targetClip?.speed ?? 1)) === percent ? 'bg-[#25446A]' : 'bg-[#1B2431]'}`}>{percent}</button>)}</div>
+          {menuAction('Custom Speed…', () => { const raw = window.prompt('Enter Speed value (100 = normal; below 100 = faster; above 100 = slower)', String(Math.round(100 / (targetClip?.speed ?? 1)))); if (raw !== null) applySpeed(Number(raw)); else setLayerContextMenu(null); }, !onSetClipSpeed)}
           <div className="my-1 border-t border-[#2C394B]" /><div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#7F91A8]">Create Layer</div>
           {([['Text Layer', 'text'], ['Shape Layer', 'shape'], ['Null Object', 'null'], ['Adjustment Layer', 'adjustment'], ['3D Camera', 'camera'], ['3D Light', 'light'], ['Solid Matte', 'solid']] as [string, MediaKind][]).map(([label, kind]) => menuAction(label, () => { onAddLayer?.(kind, kind === 'shape' ? 'rect' : undefined); setLayerContextMenu(null); }, !onAddLayer))}
           <div className="my-1 border-t border-[#2C394B]" />{menuAction('Close', () => setLayerContextMenu(null))}
