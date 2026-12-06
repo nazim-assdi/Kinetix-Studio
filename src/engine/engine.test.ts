@@ -875,7 +875,7 @@ test('EFFECT_LIBRARY exposes 59 native effects and 203 bundled plug-in effects',
   const categoryEffects = EFFECT_LIBRARY.filter((effect) =>
     ['kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion', 'kinetix-stereo-depth'].includes(effect.pluginId ?? '')
   );
-  assert.equal(categoryEffects.length, 39);
+  assert.equal(categoryEffects.length, 40);
   assert.ok(categoryEffects.some((effect) => effect.category === '3D Channel'));
   assert.ok(categoryEffects.some((effect) => effect.category === 'Immersive Video'));
   assert.ok(categoryEffects.some((effect) => effect.category === 'Time'));
