@@ -299,10 +299,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       [activeZoomAngle]: Math.min(250, Math.max(50, current[activeZoomAngle] + direction * 25)),
     }));
   };
-  const [previewQuality, setPreviewQuality] = useState<'auto' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
+  const [previewQuality, setPreviewQuality] = useState<'auto' | 'low-latency' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
   const previewOverflow = Math.round(Math.min(800, Math.max(240, Math.max(composition.width, composition.height) * 0.35)));
-  const previewRenderScale = previewQuality === 'draft' ? 0.5
+  const previewRenderScale = previewQuality === 'low-latency' ? 0.35
+    : previewQuality === 'draft' ? 0.5
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
     : previewQuality === 'ultra' ? 1.25
@@ -1418,6 +1419,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             className="bg-[#111215] border border-[#2B303A] rounded px-1.5 py-0.5 text-[10px] text-[#C8CDD6] focus:outline-none"
           >
             <option value="auto">Auto Quality</option>
+            <option value="low-latency">Low Latency · ⅓</option>
             <option value="draft">Draft · ½</option>
             <option value="balanced">Balanced · ¾</option>
             <option value="high">High · 1×</option>
