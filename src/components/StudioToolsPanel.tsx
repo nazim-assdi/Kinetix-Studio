@@ -364,6 +364,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const [selectedCameraIds, setSelectedCameraIds] = useState<string[]>([]);
   const [cameraOffsets, setCameraOffsets] = useState<Record<string, number>>({});
   const [multicamMessage, setMulticamMessage] = useState('');
+  const [audioSyncRunning, setAudioSyncRunning] = useState(false);
   const [plugins] = useState(() => listRegisteredEffectPlugins());
   const videoAssets = assets.filter((asset) => asset.kind === 'video' && Boolean(asset.src));
   const motionTemplates = useMemo(() => MEGA_CATALOG.filter((item) => item.category === 'Animation'), []);
@@ -599,6 +600,101 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const toggleCamera = (id: string) => setSelectedCameraIds((current) =>
     current.includes(id) ? current.filter((item) => item !== id) : current.length >= 8 ? current : [...current, id]
   );
+
+  const readAudioEnvelope = async (asset: ProjectAsset): Promise<{ envelope: number[]; windowSeconds: number }> => {
+    if (!asset.src) throw new Error(asset.name + ' has no readable media URL.');
+    const response = await fetch(asset.src);
+    if (!response.ok) throw new Error('Could not read ' + asset.name + '.');
+    const blob = await response.blob();
+    if (!blob.size) throw new Error(asset.name + ' is empty.');
+    if (blob.size > 16 * 1024 * 1024) throw new Error(asset.name + ' is larger than the 16 MB audio-sync limit.');
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not prepare ' + asset.name + ' for audio analysis.'));
+      reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Unsupported media data.'));
+      reader.readAsDataURL(blob);
+    });
+    const mediaBase64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    const result = await fetch('/api/audio-sync-envelope', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mediaBase64 }),
+    });
+    const payload = await result.json() as { envelope?: number[]; windowSeconds?: number; error?: string };
+    if (!result.ok || !Array.isArray(payload.envelope) || !payload.windowSeconds) {
+      throw new Error(payload.error || 'Audio analysis failed for ' + asset.name + '.');
+    }
+    return { envelope: payload.envelope, windowSeconds: payload.windowSeconds };
+  };
+
+  const findAudioAlignment = (reference: number[], candidate: number[], windowSeconds: number) => {
+    const onset = (values: number[]) => values.map((value, index) =>
+      index === 0 ? 0 : Math.max(0, value - values[index - 1])
+    );
+    const a = onset(reference);
+    const b = onset(candidate);
+    const maxLag = Math.min(600, Math.floor(30 / windowSeconds), Math.max(0, Math.min(a.length, b.length) - 20));
+    let best = { lag: 0, score: -1 };
+    const scores: number[] = [];
+    for (let lag = -maxLag; lag <= maxLag; lag++) {
+      const startA = Math.max(0, -lag);
+      const endA = Math.min(a.length, b.length - lag);
+      const count = endA - startA;
+      if (count < 20) continue;
+      let sumA = 0, sumB = 0;
+      for (let i = startA; i < endA; i++) { sumA += a[i]; sumB += b[i + lag]; }
+      const meanA = sumA / count, meanB = sumB / count;
+      let numerator = 0, varianceA = 0, varianceB = 0;
+      for (let i = startA; i < endA; i++) {
+        const da = a[i] - meanA, db = b[i + lag] - meanB;
+        numerator += da * db;
+        varianceA += da * da;
+        varianceB += db * db;
+      }
+      const score = varianceA > 1e-10 && varianceB > 1e-10
+        ? numerator / Math.sqrt(varianceA * varianceB)
+        : -1;
+      scores.push(score);
+      if (score > best.score) best = { lag, score };
+    }
+    scores.sort((x, y) => x - y);
+    const median = scores.length ? scores[Math.floor(scores.length / 2)] : -1;
+    return {
+      offset: -best.lag * windowSeconds,
+      confidence: best.score,
+      separation: best.score - median,
+    };
+  };
+
+  const automaticallySyncCameras = async () => {
+    const selected = selectedCameraIds.map((id) => videoAssets.find((asset) => asset.id === id))
+      .filter((asset): asset is ProjectAsset => Boolean(asset));
+    if (selected.length < 2 || audioSyncRunning) return;
+    setAudioSyncRunning(true);
+    setMulticamMessage('Extracting audio and matching waveform transients…');
+    try {
+      const reference = await readAudioEnvelope(selected[0]);
+      const nextOffsets: Record<string, number> = { ...cameraOffsets, [selected[0].id]: 0 };
+      const results: string[] = [];
+      for (const asset of selected.slice(1)) {
+        const candidate = await readAudioEnvelope(asset);
+        const match = findAudioAlignment(reference.envelope, candidate.envelope, Math.max(reference.windowSeconds, candidate.windowSeconds));
+        if (match.confidence < 0.28 || match.separation < 0.035 || !Number.isFinite(match.offset)) {
+          results.push(asset.name + ': weak match — manual offset retained');
+          continue;
+        }
+        const offset = Math.max(-30, Math.min(30, Number(match.offset.toFixed(2))));
+        nextOffsets[asset.id] = offset;
+        results.push(asset.name + ': ' + (offset >= 0 ? '+' : '') + offset.toFixed(2) + 's (' + Math.round(match.confidence * 100) + '% match)');
+      }
+      setCameraOffsets(nextOffsets);
+      setMulticamMessage('Reference: ' + selected[0].name + ' · ' + results.join(' · '));
+    } catch (error) {
+      setMulticamMessage(error instanceof Error ? error.message : 'Automatic audio sync failed. Set offsets manually.');
+    } finally {
+      setAudioSyncRunning(false);
+    }
+  };
 
   const createMultiCamera = () => {
     const selected = selectedCameraIds.map((id) => videoAssets.find((asset) => asset.id === id)).filter((asset): asset is ProjectAsset => Boolean(asset));
@@ -870,7 +966,15 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
               </div>
             ))}
           </div>
-          <div className="flex items-center justify-between gap-2"><span className="text-[9px] text-[#91A1B6]">{selectedCameraIds.length} selected</span><button type="button" className={buttonClass} onClick={createMultiCamera} disabled={selectedCameraIds.length < 2}>Create Camera Stack</button></div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button type="button" className={buttonClass} onClick={() => void automaticallySyncCameras()}
+              disabled={selectedCameraIds.length < 2 || audioSyncRunning}>
+              {audioSyncRunning ? 'Analysing audio…' : 'Auto Waveform / Clap Sync'}
+            </button>
+            <button type="button" className={buttonClass} onClick={createMultiCamera} disabled={selectedCameraIds.length < 2}>
+              Create Camera Stack
+            </button>
+          </div>
           {multicamMessage && <p role="status" className="text-[9px] leading-4 text-[#A7D7BE]">{multicamMessage}</p>}
           {cameraTracks.length > 0 && (
             <div className="space-y-1 border-t border-[#2B3542] pt-2">
@@ -884,7 +988,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
               ))}
             </div>
           )}
-          <p className="text-[9px] leading-4 text-[#6F8095]">Set a per-camera sync offset before creating the stack. This is manual offset alignment; automatic clap / audio-waveform sync still requires source audio analysis.</p>
+          <p className="text-[9px] leading-4 text-[#6F8095]">Auto sync compares 50 ms FFmpeg audio-energy envelopes against the first selected camera. It works best when every camera records the same sharp clap or transient. Files over 16 MB or audio without a clear common event should use manual offsets.</p>
         </section>
       )}
 
