@@ -3418,9 +3418,13 @@ export default function App() {
     trackId: string,
     flag: 'visible' | 'muted' | 'solo' | 'locked' | 'targeted' | 'syncLocked'
   ) => {
-    const nextTracks = tracks.map((t) =>
-      t.id === trackId ? { ...t, [flag]: !t[flag] } : t
-    );
+    const nextTracks = tracks.map((track) => {
+      if (track.id !== trackId) return track;
+      const currentValue = flag === 'targeted' || flag === 'syncLocked'
+        ? (track[flag] ?? true)
+        : track[flag];
+      return { ...track, [flag]: !currentValue };
+    });
     commitHistory(nextTracks, clips);
   };
 
