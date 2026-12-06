@@ -167,7 +167,9 @@ if (cmake.error || cmake.status !== 0) {
     const readPersistentFrame = (expectedFrame, description) => {
       const response = readPersistentLine().split('\t');
       if (response[0] !== 'OK' || Number(response[1]) !== expectedFrame.length) {
-        throw new Error('Persistent OpenFX worker returned an invalid ' + description + ' response.');
+        const diagnostic = Buffer.from(persistentSmoke.stderr ?? []).toString('utf8').slice(-3000);
+        throw new Error('Persistent OpenFX worker returned an invalid ' + description +
+          ' response: ' + JSON.stringify(response) + (diagnostic ? '\\n' + diagnostic : ''));
       }
       const end = persistentOffset + expectedFrame.length;
       if (end > persistentOutput.length) {
