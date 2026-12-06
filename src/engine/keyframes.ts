@@ -122,6 +122,18 @@ export function getClipTimelineTime(clip: TimelineClip, globalTime: number): num
   return clamp(globalTime - clip.start, 0, clip.duration);
 }
 
+/** Converts duration-style Speed input to the stored playback-rate multiplier. */
+export function speedDurationPercentToPlaybackRate(percent: number): number {
+  const safePercent = Number.isFinite(percent) ? clamp(percent, 1, 10000) : 100;
+  return clamp(100 / safePercent, 0.01, 100);
+}
+
+/** Converts stored playback rate to the duration-style Speed input. */
+export function playbackRateToSpeedDurationPercent(rate: number): number {
+  const safeRate = Number.isFinite(rate) ? clamp(rate, 0.01, 100) : 1;
+  return Math.round(100 / safeRate);
+}
+
 function smoothStepIntegral(progress: number): number {
   const t = clamp(progress, 0, 1);
   return t * t * t - 0.5 * t * t * t * t;
