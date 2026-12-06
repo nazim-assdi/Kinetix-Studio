@@ -2533,6 +2533,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           </label>
                         </div>
                       </div>
+                      {fx.nativeOpenFx && (
+                        <div className="rounded border border-[#5B4A32] bg-[#211C15] px-2.5 py-2 text-[9px] leading-4 text-[#D7C29F]">
+                          <div className="font-semibold text-[#F2D6A6]">Native OpenFX · CPU preview host</div>
+                          <div className="mt-1 break-all font-mono">{fx.nativeOpenFx.identifier} · API {fx.nativeOpenFx.apiVersion} · v{fx.nativeOpenFx.versionMajor}.{fx.nativeOpenFx.versionMinor}</div>
+                          The effect is rendered asynchronously in the paused Program Monitor using 8-bit RGBA frames. GPU/OpenGL, overlay and multi-input contexts are unsupported. Native OFX effects are not yet included in final export rendering; the plug-in must be re-enabled after restarting Kinetix.
+                        </div>
+                      )}
                       {fx.type === 'chromakey' && (
                         <div className="rounded border border-[#31534A] bg-[#101B19] p-2.5 space-y-2">
                           <div className="grid grid-cols-2 gap-2">
