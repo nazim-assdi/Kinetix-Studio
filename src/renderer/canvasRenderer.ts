@@ -75,6 +75,9 @@ export interface MediaCache {
   nativeOpenFxFrames: Map<string, ImageData>;
   nativeOpenFxPending: Set<string>;
   nativeOpenFxFailed: Set<string>;
+  nativeOpenFxPromises: Map<string, Promise<void>>;
+  nativeOpenFxErrors: Map<string, string>;
+  nativeOpenFxLastError: string;
   nativeOpenFxFrameReady?: () => void;
   nativeOpenFxFrameContext: { fps: number; duration: number };
 }
@@ -91,6 +94,9 @@ export function createMediaCache(): MediaCache {
     nativeOpenFxFrames: new Map(),
     nativeOpenFxPending: new Set(),
     nativeOpenFxFailed: new Set(),
+    nativeOpenFxPromises: new Map(),
+    nativeOpenFxErrors: new Map(),
+    nativeOpenFxLastError: '',
     nativeOpenFxFrameContext: { fps: 30, duration: 1 },
   };
 }
@@ -1755,8 +1761,11 @@ function applyAdvancedPostEffect(
       signature ^= pixels.data[index];
       signature = Math.imul(signature, 16777619);
     }
+    const parameterSignature = Object.keys(fx.params).sort()
+      .map((key) => key + '=' + String(fx.params[key]))
+      .join(',');
     const cacheKey = [
-      fx.id, width, height, Math.round(time * 1000), signature >>> 0,
+      fx.id, width, height, Math.round(time * 1000), signature >>> 0, parameterSignature,
     ].join('|');
     const cached = mediaCache.nativeOpenFxFrames.get(cacheKey);
     ctx.save();
@@ -1772,7 +1781,6 @@ function applyAdvancedPostEffect(
       ctx.drawImage(input, 0, 0, width, height);
       const bridge = typeof window !== 'undefined' ? window.kinetixDesktop : undefined;
       if (
-        quality === 'preview' &&
         bridge?.renderOpenFxFrame &&
         !mediaCache.nativeOpenFxPending.has(cacheKey) &&
         !mediaCache.nativeOpenFxFailed.has(cacheKey)
@@ -1780,7 +1788,7 @@ function applyAdvancedPostEffect(
         mediaCache.nativeOpenFxPending.add(cacheKey);
         const frameContext = mediaCache.nativeOpenFxFrameContext;
         const frameBytes = new Uint8Array(pixels.data);
-        void bridge.renderOpenFxFrame({
+        const renderPromise = bridge.renderOpenFxFrame({
           identifier: fx.nativeOpenFx.identifier,
           width,
           height,
@@ -1795,6 +1803,8 @@ function applyAdvancedPostEffect(
           }
           const output = new ImageData(new Uint8ClampedArray(outputBytes), width, height);
           mediaCache.nativeOpenFxFrames.set(cacheKey, output);
+          mediaCache.nativeOpenFxFailed.delete(cacheKey);
+          mediaCache.nativeOpenFxErrors.delete(cacheKey);
           while (mediaCache.nativeOpenFxFrames.size > 24) {
             const oldest = mediaCache.nativeOpenFxFrames.keys().next().value;
             if (oldest === undefined) break;
@@ -1802,17 +1812,23 @@ function applyAdvancedPostEffect(
           }
           mediaCache.nativeOpenFxFrameReady?.();
         }).catch((error) => {
+          const message = error instanceof Error ? error.message : 'Native OpenFX frame render failed.';
           mediaCache.nativeOpenFxFailed.add(cacheKey);
+          mediaCache.nativeOpenFxErrors.set(cacheKey, message);
+          mediaCache.nativeOpenFxLastError = message;
           while (mediaCache.nativeOpenFxFailed.size > 24) {
             const oldest = mediaCache.nativeOpenFxFailed.values().next().value;
             if (oldest === undefined) break;
             mediaCache.nativeOpenFxFailed.delete(oldest);
+            mediaCache.nativeOpenFxErrors.delete(oldest);
           }
           console.warn('Native OpenFX frame render failed:', error);
           mediaCache.nativeOpenFxFrameReady?.();
         }).finally(() => {
           mediaCache.nativeOpenFxPending.delete(cacheKey);
+          mediaCache.nativeOpenFxPromises.delete(cacheKey);
         });
+        mediaCache.nativeOpenFxPromises.set(cacheKey, renderPromise);
       }
     }
     ctx.restore();
@@ -2764,6 +2780,33 @@ function renderOrthographic3DView(
     }
     ctx.restore();
   }
+}
+
+/**
+ * Render a frame repeatedly until each native OFX effect in the applied stack
+ * has finished. Later filters therefore receive the actual output of earlier
+ * filters. Used by offline export; preview remains asynchronous.
+ */
+export async function settleNativeOpenFxFrame(
+  mediaCache: MediaCache,
+  renderFrame: () => void,
+  maxPasses = 12
+): Promise<void> {
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    mediaCache.nativeOpenFxLastError = '';
+    renderFrame();
+    const pending = [...mediaCache.nativeOpenFxPromises.values()];
+    if (pending.length) await Promise.all(pending);
+    if (mediaCache.nativeOpenFxLastError) {
+      throw new Error(mediaCache.nativeOpenFxLastError);
+    }
+    if (mediaCache.nativeOpenFxPromises.size === 0) {
+      // The final redraw consumed all ready cached outputs and did not enqueue
+      // another effect in the stack.
+      return;
+    }
+  }
+  throw new Error('Native OpenFX effect stack did not settle within 12 passes.');
 }
 
 export function renderCompositionFrame(options: RenderOptions): BoundingBox | null {
