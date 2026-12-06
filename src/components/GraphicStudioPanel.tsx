@@ -123,6 +123,7 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
   const [family, setFamily] = useState('All families');
   const [activeId, setActiveId] = useState(GRAPHIC_ICON_PRESETS[0]?.id ?? '');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [visibleCount, setVisibleCount] = useState(48);
   const [size, setSize] = useState<2048 | 4096>(2048);
   const [format, setFormat] = useState<ExportFormat>('png');
   const [crop, setCrop] = useState(true);
@@ -148,6 +149,9 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
       (!term || (item.name + ' ' + item.description + ' ' + item.familyName).toLowerCase().includes(term));
   }), [presets, family, search]);
   const active = allPresets.find((item) => item.id === activeId) ?? presets[0] ?? null;
+  const visiblePresets = filtered.slice(0, visibleCount);
+
+  useEffect(() => { setVisibleCount(48); }, [kind, family, search]);
 
   useEffect(() => {
     if (!active) return;
@@ -331,7 +335,7 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
               </div>
             </div>
             <div className="grid max-h-[290px] grid-cols-3 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-4">
-              {filtered.slice(0, 160).map((preset) => {
+              {visiblePresets.map((preset) => {
                 const activeCard = activeId === preset.id; const checked = selectedIds.includes(preset.id);
                 const thumb = renderGraphicSvgMarkup(preset.id, preset.kind) ?? '';
                 return <div key={preset.id} className={'relative overflow-hidden rounded-lg border ' + (activeCard ? 'border-[#6CA3DD] bg-[#1A2B3E]' : 'border-[#2D3948] bg-[#111720]')}>
@@ -347,7 +351,7 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
                 </div>;
               })}
             </div>
-            {filtered.length > 160 && <p className="text-[8px] text-[#788DA4]">Showing first 160 matches. Use search or family filter to narrow the catalogue.</p>}
+            {filtered.length > visibleCount && <button type="button" onClick={() => setVisibleCount((count) => Math.min(filtered.length, count + 48))} className="w-full rounded bg-[#202F40] px-2 py-1.5 text-[8px] font-semibold text-[#B8D1E9] hover:bg-[#2B4057]">Load 48 more ({(filtered.length - visibleCount).toLocaleString()} remaining)</button>}
           </div>
 
           <div className="min-w-0 space-y-2.5 rounded-lg border border-[#2D3D4F] bg-[#0D141D] p-2.5">
