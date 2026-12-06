@@ -4080,8 +4080,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
       traceVectorShape(renderCtx, sp.shapeType, shapeWidth, shapeHeight, sp.cornerRadius, sp.sides);
       if (sp.shapeType !== 'ring' && sp.shapeType !== 'line' && (sp.fillGradient || sp.fillColor !== 'transparent')) {
+        const layerAlpha = renderCtx.globalAlpha;
+        renderCtx.globalAlpha = layerAlpha * Math.max(0, Math.min(100, sp.fillOpacity ?? 100)) / 100;
         renderCtx.fillStyle = sp.fillGradient ? createLayerGradient(renderCtx, sp.fillGradient, shapeWidth, shapeHeight) : sp.fillColor;
         renderCtx.fill();
+        renderCtx.globalAlpha = layerAlpha;
       }
       if (sp.strokeWidth > 0) {
         renderCtx.strokeStyle = sp.strokeGradient ? createLayerGradient(renderCtx, sp.strokeGradient, shapeWidth, shapeHeight) : sp.strokeColor;
@@ -4124,8 +4127,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (pp.dashed) renderCtx.setLineDash([14, 10]);
       drawVectorPathPoints(renderCtx, pp.points, pp.closed, pp.trimStart, pp.trimEnd);
       if (pp.closed && (pp.fillGradient || pp.fillColor !== 'transparent')) {
+        const layerAlpha = renderCtx.globalAlpha;
+        renderCtx.globalAlpha = layerAlpha * Math.max(0, Math.min(100, pp.fillOpacity ?? 100)) / 100;
         renderCtx.fillStyle = pp.fillGradient ? createLayerGradient(renderCtx, pp.fillGradient, baseW, baseH) : pp.fillColor;
         renderCtx.fill();
+        renderCtx.globalAlpha = layerAlpha;
       }
       if (pp.strokeWidth > 0) {
         renderCtx.strokeStyle = pp.strokeGradient ? createLayerGradient(renderCtx, pp.strokeGradient, baseW, baseH) : pp.strokeColor;
