@@ -317,6 +317,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const [recordFrameRate, setRecordFrameRate] = useState(30);
   const [recordQuality, setRecordQuality] = useState<'draft' | 'standard' | 'high'>('standard');
   const [recording, setRecording] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [recordTime, setRecordTime] = useState(0);
   const [captureError, setCaptureError] = useState('');
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -326,6 +327,8 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const audioContextRef = useRef<AudioContext | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const startAtRef = useRef(0);
+  const pausedAtRef = useRef(0);
+  const pausedDurationRef = useRef(0);
   const elapsedTimerRef = useRef<number | null>(null);
   const [selectedCameraIds, setSelectedCameraIds] = useState<string[]>([]);
   const [cameraOffsets, setCameraOffsets] = useState<Record<string, number>>({});
@@ -435,6 +438,26 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
     elapsedTimerRef.current = null;
   };
 
+  const getElapsedRecordingSeconds = () => {
+    const activePause = pausedAtRef.current > 0 ? Date.now() - pausedAtRef.current : 0;
+    return Math.max(0, (Date.now() - startAtRef.current - pausedDurationRef.current - activePause) / 1000);
+  };
+
+  const togglePauseRecording = () => {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    if (recorder.state === 'recording') {
+      recorder.pause();
+      pausedAtRef.current = Date.now();
+      setIsPaused(true);
+    } else if (recorder.state === 'paused') {
+      if (pausedAtRef.current > 0) pausedDurationRef.current += Date.now() - pausedAtRef.current;
+      pausedAtRef.current = 0;
+      recorder.resume();
+      setIsPaused(false);
+    }
+  };
+
   const startRecording = async () => {
     if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === 'undefined') {
       setCaptureError('This browser does not support display recording. Use the Windows desktop build with a Chromium-based runtime.');
@@ -483,10 +506,13 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
       });
       recorderRef.current = recorder;
       startAtRef.current = Date.now();
+      pausedAtRef.current = 0;
+      pausedDurationRef.current = 0;
+      setIsPaused(false);
       recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data); };
       recorder.onerror = () => setCaptureError('The screen recording stopped unexpectedly. Try Draft quality or 30 fps.');
       recorder.onstop = () => {
-        const elapsed = Math.max(0.1, (Date.now() - startAtRef.current) / 1000);
+        const elapsed = Math.max(0.1, getElapsedRecordingSeconds());
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'video/webm' });
         if (blob.size > 0) {
           const url = URL.createObjectURL(blob);
@@ -509,6 +535,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
         }
         cleanupStream();
         setRecording(false);
+        setIsPaused(false);
         setRecordTime(0);
       };
       videoTracks[0]?.addEventListener('ended', () => {
@@ -516,10 +543,11 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
       }, { once: true });
       recorder.start(1000);
       setRecording(true);
-      elapsedTimerRef.current = window.setInterval(() => setRecordTime(Math.floor((Date.now() - startAtRef.current) / 1000)), 500);
+      elapsedTimerRef.current = window.setInterval(() => setRecordTime(Math.floor(getElapsedRecordingSeconds())), 250);
     } catch (error) {
       cleanupStream();
       setRecording(false);
+      setIsPaused(false);
       setCaptureError(error instanceof Error ? error.message : 'Screen capture permission was denied.');
     }
   };
@@ -755,8 +783,16 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
             </label>
           </div>
           <div className="flex items-center justify-between gap-3 rounded-lg border border-[#36475C] bg-[#0D131B] p-3">
-            <div><div className="font-mono text-lg font-semibold tabular-nums text-white">{Math.floor(recordTime / 60).toString().padStart(2, '0')}:{(recordTime % 60).toString().padStart(2, '0')}</div><div className="text-[9px] text-[#8494A8]">{recording ? 'Recording in progress' : 'Ready to capture'}</div></div>
-            {recording ? <button type="button" onClick={stopRecording} className="flex items-center gap-1.5 rounded-md bg-[#9F303B] px-3 py-2 text-[10px] font-semibold text-white"><StopCircle className="h-3.5 w-3.5" /> Stop Recording</button> : <button type="button" onClick={() => void startRecording()} className="flex items-center gap-1.5 rounded-md bg-[#2563EB] px-3 py-2 text-[10px] font-semibold text-white hover:bg-[#1D4ED8]"><Circle className="h-3.5 w-3.5" /> Start Recording</button>}
+            <div><div className="font-mono text-lg font-semibold tabular-nums text-white">{Math.floor(recordTime / 60).toString().padStart(2, '0')}:{(recordTime % 60).toString().padStart(2, '0')}</div><div className="text-[9px] text-[#8494A8]">{recording ? (isPaused ? 'Recording paused' : 'Recording in progress') : 'Ready to capture'}</div></div>
+            {recording ? (
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={togglePauseRecording}
+                  className="flex items-center gap-1 rounded-md border border-[#40536A] bg-[#172638] px-2.5 py-2 text-[9px] font-semibold text-[#CFE3FA] hover:bg-[#203A55]">
+                  {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}{isPaused ? 'Resume' : 'Pause'}
+                </button>
+                <button type="button" onClick={stopRecording} className="flex items-center gap-1 rounded-md bg-[#9F303B] px-3 py-2 text-[10px] font-semibold text-white"><StopCircle className="h-3.5 w-3.5" /> Stop</button>
+              </div>
+            ) : <button type="button" onClick={() => void startRecording()} className="flex items-center gap-1.5 rounded-md bg-[#2563EB] px-3 py-2 text-[10px] font-semibold text-white hover:bg-[#1D4ED8]"><Circle className="h-3.5 w-3.5" /> Start Recording</button>}
           </div>
           {captureError && <p role="alert" className="rounded border border-[#74414A] bg-[#2A1B21] p-2 text-[9px] text-[#FCA5A5]">{captureError}</p>}
           <p className="text-[9px] leading-4 text-[#6F8095]">Display capture needs permission. Microphone and system audio are mixed into one recording track when the browser/runtime supplies them. High quality can use more CPU, RAM and disk space.</p>
