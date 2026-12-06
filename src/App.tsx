@@ -3442,6 +3442,56 @@ export default function App() {
     commitHistory(nextTracks, clips);
   };
 
+  const handleCreateMultiCamera = useCallback((cameraAssets: ProjectAsset[]) => {
+    const baseVideoTrack = tracks.find((track) => track.kind === 'video');
+    if (!baseVideoTrack || cameraAssets.length < 2) return;
+    const stamp = Date.now();
+    const newCameraTracks: TimelineTrack[] = [];
+    const newCameraClips: TimelineClip[] = [];
+    const commonStart = playheadRef.current;
+    cameraAssets.slice(0, 8).forEach((asset, index) => {
+      const trackId = `track_multicam_${stamp}_${index}`;
+      const cameraTrack: TimelineTrack = {
+        id: trackId,
+        name: `Camera Angle ${index + 1} · ${asset.name}`.slice(0, 80),
+        kind: 'video',
+        muted: false,
+        solo: false,
+        locked: false,
+        visible: index === 0,
+        height: 56,
+      };
+      const built = buildClipFromAsset(asset, baseVideoTrack.id, commonStart);
+      if (!built) return;
+      newCameraTracks.push(cameraTrack);
+      newCameraClips.push({
+        ...built,
+        id: `multicam_clip_${stamp}_${index}`,
+        trackId,
+        name: `Cam ${index + 1} · ${asset.name}`,
+      });
+    });
+    if (newCameraClips.length < 2) return;
+    commitHistory([...newCameraTracks, ...tracks], [...clips, ...newCameraClips]);
+    setSelectedClipId(newCameraClips[0].id);
+    setSelectedClipIds([newCameraClips[0].id]);
+    const newDuration = Math.max(composition.duration, ...newCameraClips.map((clip) => clip.start + clip.duration));
+    if (newDuration > composition.duration) setComposition((current) => ({ ...current, duration: newDuration }));
+    setSaveBadgeText(`Multi-camera stack created · ${newCameraClips.length} angles`);
+    window.setTimeout(() => setSaveBadgeText(null), 2400);
+  }, [tracks, clips, buildClipFromAsset, commitHistory, composition.duration]);
+
+  const handleActivateMultiCameraAngle = useCallback((trackId: string) => {
+    const cameraTracks = tracks.filter((track) => track.kind === 'video' && track.name.startsWith('Camera Angle '));
+    if (!cameraTracks.some((track) => track.id === trackId)) return;
+    const nextTracks = tracks.map((track) =>
+      cameraTracks.some((cameraTrack) => cameraTrack.id === track.id)
+        ? { ...track, visible: track.id === trackId }
+        : track
+    );
+    commitHistory(nextTracks, clips);
+  }, [tracks, clips, commitHistory]);
+
   const handleUpdateTrackAudio = (
     trackId: string,
     patch: Partial<
@@ -3843,6 +3893,8 @@ export default function App() {
                   : clip, true);
               }}
               onAddAssetToTimeline={(asset) => insertAssetToTimeline(asset)}
+              onCreateMultiCamera={handleCreateMultiCamera}
+              onActivateMultiCameraAngle={handleActivateMultiCameraAngle}
               onInsertAssetRange={(asset, sourceIn, duration) => insertAssetToTimeline(asset, undefined, playheadRef.current, sourceIn, duration)}
               onUpdateContentAwareFill={(clipId, settings: ContentAwareFillSettings) => updateClipById(clipId, (clip) => ({ ...clip, contentAwareFill: settings }), true)}
               onCreateProjectBackup={handleCreateProjectBackup}
