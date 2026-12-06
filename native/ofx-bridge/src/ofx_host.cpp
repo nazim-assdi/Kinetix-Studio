@@ -404,7 +404,135 @@ public:
 };
 } // namespace
 
+namespace {
+std::string jsonEscape(const std::string& value) {
+  std::ostringstream escaped;
+  for (unsigned char character : value) {
+    switch (character) {
+      case '"': escaped << "\\\""; break;
+      case '\\': escaped << "\\\\"; break;
+      case '\b': escaped << "\\b"; break;
+      case '\f': escaped << "\\f"; break;
+      case '\n': escaped << "\\n"; break;
+      case '\r': escaped << "\\r"; break;
+      case '\t': escaped << "\\t"; break;
+      default:
+        if (character < 0x20) {
+          const char* digits = "0123456789abcdef";
+          escaped << "\\u00" << digits[(character >> 4) & 0x0f] << digits[character & 0x0f];
+        } else escaped << static_cast<char>(character);
+    }
+  }
+  return escaped.str();
+}
+
+int describeOpenFxPlugin(const std::string& folder, const std::string& identifier) {
+  RenderContext context;
+  std::streambuf* originalStdout = std::cout.rdbuf();
+  std::cout.rdbuf(std::cerr.rdbuf());
+  try {
+    OFX::Host::PluginCache::getPluginCache()->setCacheVersion("KinetixOpenFX1.5.1");
+    KinetixHost host(context);
+    OFX::Host::ImageEffect::PluginCache apiCache(host);
+    apiCache.registerInCache(*OFX::Host::PluginCache::getPluginCache());
+    auto* binaryCache = OFX::Host::PluginCache::getPluginCache();
+    binaryCache->setPluginSeekEnabled(true);
+    binaryCache->addFileToPath(folder, true);
+    binaryCache->scanPluginFiles();
+    auto* plugin = apiCache.getPluginById(identifier);
+    if (!plugin) {
+      std::cerr << "OpenFX plugin identifier was not found: " << identifier << "\n";
+      OFX::Host::PluginCache::clearPluginCache();
+      return 3;
+    }
+    auto* descriptor = plugin->getContext(kOfxImageEffectContextFilter);
+    if (!descriptor) {
+      std::cerr << "OpenFX plugin does not expose the Filter context.\n";
+      OFX::Host::PluginCache::clearPluginCache();
+      return 4;
+    }
+
+    std::vector<std::string> parameters;
+    for (const auto* parameter : descriptor->getParamList()) {
+      if (!parameter) continue;
+      const std::string type = parameter->getType();
+      const bool isInteger = type == kOfxParamTypeInteger || type == kOfxParamTypeBoolean || type == kOfxParamTypeChoice;
+      if (!isInteger && type != kOfxParamTypeDouble) continue;
+      if (parameter->getSecret()) continue;
+      const auto& properties = parameter->getProperties();
+      double defaultValue = 0.0;
+      double minimum = isInteger ? -1000.0 : -10000.0;
+      double maximum = isInteger ? 1000.0 : 10000.0;
+      double step = isInteger ? 1.0 : 0.01;
+      try {
+        defaultValue = isInteger
+          ? static_cast<double>(properties.getIntProperty(kOfxParamPropDefault))
+          : properties.getDoubleProperty(kOfxParamPropDefault);
+      } catch (...) {}
+      try {
+        minimum = isInteger
+          ? static_cast<double>(properties.getIntProperty(kOfxParamPropMin))
+          : properties.getDoubleProperty(kOfxParamPropMin);
+      } catch (...) {}
+      try {
+        maximum = isInteger
+          ? static_cast<double>(properties.getIntProperty(kOfxParamPropMax))
+          : properties.getDoubleProperty(kOfxParamPropMax);
+      } catch (...) {}
+      try {
+        const double increment = properties.getDoubleProperty(kOfxParamPropIncrement);
+        if (std::isfinite(increment) && increment > 0.0) step = increment;
+      } catch (...) {}
+      if (!std::isfinite(defaultValue)) defaultValue = 0.0;
+      if (!std::isfinite(minimum)) minimum = isInteger ? -1000.0 : -10000.0;
+      if (!std::isfinite(maximum) || maximum <= minimum) maximum = isInteger ? 1000.0 : 10000.0;
+      defaultValue = std::max(minimum, std::min(maximum, defaultValue));
+      std::string label = parameter->getLabel();
+      if (label.empty()) label = parameter->getName();
+      std::ostringstream json;
+      json.precision(12);
+      json << "{\"id\":\"" << jsonEscape(parameter->getName())
+           << "\",\"label\":\"" << jsonEscape(label)
+           << "\",\"type\":\"" << jsonEscape(type)
+           << "\",\"defaultValue\":" << defaultValue
+           << ",\"min\":" << minimum
+           << ",\"max\":" << maximum
+           << ",\"step\":" << step << "}";
+      parameters.push_back(json.str());
+      if (parameters.size() >= 128) break;
+    }
+
+    std::ostringstream json;
+    json << "{\"ok\":true,\"identifier\":\"" << jsonEscape(identifier)
+         << "\",\"label\":\"" << jsonEscape(descriptor->getLabel())
+         << "\",\"parameters\":[";
+    for (std::size_t index = 0; index < parameters.size(); ++index) {
+      if (index) json << ',';
+      json << parameters[index];
+    }
+    json << "]}";
+    OFX::Host::PluginCache::clearPluginCache();
+    std::cout.rdbuf(originalStdout);
+    std::cout << json.str() << "\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << "OpenFX descriptor query failed: " << error.what() << "\n";
+    OFX::Host::PluginCache::clearPluginCache();
+    std::cout.rdbuf(originalStdout);
+    return 5;
+  } catch (...) {
+    std::cerr << "OpenFX descriptor query failed with an unknown native exception.\n";
+    OFX::Host::PluginCache::clearPluginCache();
+    std::cout.rdbuf(originalStdout);
+    return 6;
+  }
+}
+} // namespace
+
 int main(int argc, char** argv) {
+  if (argc == 4 && std::string(argv[1]) == "--describe") {
+    return describeOpenFxPlugin(argv[2], argv[3]);
+  }
   if (argc < 8 || argc > 9) {
     std::cerr << "Usage: kinetix-ofx-host <plugin-folder> <plugin-id> <width> <height> <fps> <duration> <time> [param-overrides]\n";
     return 2;
@@ -510,7 +638,6 @@ int main(int argc, char** argv) {
     std::cout.rdbuf(binaryStdout);
     std::cout.write(reinterpret_cast<const char*>(context.output.data()), static_cast<std::streamsize>(context.output.size()));
     std::cout.flush();
-    OFX::Host::PluginCache::clearPluginCache();
     return std::cout.good() ? 0 : 11;
   } catch (const OFX::Host::Property::Exception& error) {
     std::cerr << "OpenFX property-suite error: " << error.getStatus() << "\n";
