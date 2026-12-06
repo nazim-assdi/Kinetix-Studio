@@ -184,6 +184,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onApplyMotionCreatorCurve,
   onUpdateFusionGraph,
   onAdd3DLayer,
+  onOpen3DStudio,
   panelWidth = 320,
   onSwapDockPanels,
 }) => {
