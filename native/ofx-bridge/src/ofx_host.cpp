@@ -600,7 +600,7 @@ static std::string protocolSafeMessage(const std::string& message) {
   safe.reserve(std::min<std::size_t>(message.size(), 1024));
   for (char value : message) {
     if (safe.size() >= 1024) break;
-    safe += (value == '\\r' || value == '\\n' || value == '\\t') ? ' ' : value;
+    safe += (value == '\r' || value == '\n' || value == '\t') ? ' ' : value;
   }
   return safe;
 }
@@ -615,7 +615,7 @@ static int servePersistentOpenFxWorker(
   context.height = height;
   const std::size_t pixels = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
   if (width < 1 || height < 1 || width > 3840 || height > 2160 || pixels > 4'000'000) {
-    std::cerr << "Persistent OpenFX worker dimensions exceed the 4-megapixel CPU limit.\\n";
+    std::cerr << "Persistent OpenFX worker dimensions exceed the 4-megapixel CPU limit.\n";
     return 2;
   }
   const std::size_t expectedBytes = pixels * 4;
@@ -641,16 +641,16 @@ static int servePersistentOpenFxWorker(
     }
 
     std::cout.rdbuf(protocolStdout);
-    std::cout << "READY\\n";
+    std::cout << "READY\n";
     std::cout.flush();
     std::cout.rdbuf(std::cerr.rdbuf());
 
     std::string header;
     while (std::getline(std::cin, header)) {
-      const auto fields = split(header, '\\t');
+      const auto fields = split(header, '\t');
       if (fields.size() != 4) {
         std::cout.rdbuf(protocolStdout);
-        std::cout << "ERR\\tInvalid persistent OpenFX frame header.\\n";
+        std::cout << "ERR\tInvalid persistent OpenFX frame header.\n";
         std::cout.flush();
         std::cout.rdbuf(std::cerr.rdbuf());
         continue;
@@ -665,7 +665,7 @@ static int servePersistentOpenFxWorker(
         duration > 0.0 && duration <= 3600.0 && time >= 0.0 && time <= duration;
       if (!validTiming) {
         std::cout.rdbuf(protocolStdout);
-        std::cout << "ERR\\tInvalid persistent OpenFX frame timing.\\n";
+        std::cout << "ERR\tInvalid persistent OpenFX frame timing.\n";
         std::cout.flush();
         std::cout.rdbuf(std::cerr.rdbuf());
         continue;
@@ -682,7 +682,7 @@ static int servePersistentOpenFxWorker(
         reinterpret_cast<char*>(context.input.data()),
         static_cast<std::streamsize>(expectedBytes));
       if (static_cast<std::size_t>(std::cin.gcount()) != expectedBytes) {
-        std::cerr << "Persistent OpenFX worker received a truncated RGBA frame.\\n";
+        std::cerr << "Persistent OpenFX worker received a truncated RGBA frame.\n";
         break;
       }
       std::fill(context.output.begin(), context.output.end(), 0);
@@ -690,12 +690,12 @@ static int servePersistentOpenFxWorker(
       const std::string renderError = renderPersistentFrame(plugin, context);
       std::cout.rdbuf(protocolStdout);
       if (renderError.empty()) {
-        std::cout << "OK\\t" << expectedBytes << "\\n";
+        std::cout << "OK\t" << expectedBytes << "\n";
         std::cout.write(
           reinterpret_cast<const char*>(context.output.data()),
           static_cast<std::streamsize>(context.output.size()));
       } else {
-        std::cout << "ERR\\t" << protocolSafeMessage(renderError) << "\\n";
+        std::cout << "ERR\t" << protocolSafeMessage(renderError) << "\n";
       }
       std::cout.flush();
       std::cout.rdbuf(std::cerr.rdbuf());
@@ -708,13 +708,13 @@ static int servePersistentOpenFxWorker(
   } catch (const std::exception& error) {
     OFX::Host::PluginCache::clearPluginCache();
     std::cout.rdbuf(protocolStdout);
-    std::cout << "ERROR\\t" << protocolSafeMessage(error.what()) << "\\n";
+    std::cout << "ERROR\t" << protocolSafeMessage(error.what()) << "\n";
     std::cout.flush();
     return 3;
   } catch (...) {
     OFX::Host::PluginCache::clearPluginCache();
     std::cout.rdbuf(protocolStdout);
-    std::cout << "ERROR\\tPersistent OpenFX worker initialization failed.\\n";
+    std::cout << "ERROR\tPersistent OpenFX worker initialization failed.\n";
     std::cout.flush();
     return 4;
   }
