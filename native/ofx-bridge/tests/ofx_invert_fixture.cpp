@@ -14,6 +14,7 @@
     - basic image access and rendering
  */
 #include <cstring>
+#include <cmath>
 #include <stdexcept>
 #include <new>
 #include "ofxImageEffect.h"
@@ -33,6 +34,7 @@
 OfxHost               *gHost;
 OfxImageEffectSuiteV1 *gEffectHost = 0;
 OfxPropertySuiteV1    *gPropHost = 0;
+OfxParameterSuiteV1   *gParamHost = 0;
 
 // look up a pixel in the image, does bounds checking to see if it is in the image rectangle
 inline OfxRGBAColourB *
@@ -105,7 +107,18 @@ static OfxStatus render(OfxImageEffectHandle  instance,
     OfxRGBAColourB *src = (OfxRGBAColourB *) srcPtr;
     OfxRGBAColourB *dst = (OfxRGBAColourB *) dstPtr;
 
-    // and do some inverting
+    // Fetch the animated amount at this render time, as required by OFX.
+    double amount = 1.0;
+    OfxParamSetHandle paramSet = NULL;
+    OfxParamHandle amountParam = NULL;
+    if (gEffectHost->getParamSet(instance, &paramSet) == kOfxStatOK && paramSet &&
+        gParamHost->paramGetHandle(paramSet, "amount", &amountParam, NULL) == kOfxStatOK && amountParam) {
+      gParamHost->paramGetValueAtTime(amountParam, time, &amount);
+    }
+    if (!std::isfinite(amount)) amount = 1.0;
+    amount = std::max(0.0, std::min(1.0, amount));
+
+    // Blend from the source to its inverted colour using the descriptor parameter.
     for(int y = renderWindow.y1; y < renderWindow.y2; y++) {
       if(gEffectHost->abort(instance)) break;
 
@@ -116,10 +129,10 @@ static OfxStatus render(OfxImageEffectHandle  instance,
         OfxRGBAColourB *srcPix = pixelAddress(src, srcRect, x, y, srcRowBytes);
 
         if(srcPix) {
-          dstPix->r = 255 - srcPix->r;
-          dstPix->g = 255 - srcPix->g;
-          dstPix->b = 255 - srcPix->b;
-          dstPix->a = 255 - srcPix->a;
+          dstPix->r = static_cast<unsigned char>(std::lround(srcPix->r * (1.0 - amount) + (255 - srcPix->r) * amount));
+          dstPix->g = static_cast<unsigned char>(std::lround(srcPix->g * (1.0 - amount) + (255 - srcPix->g) * amount));
+          dstPix->b = static_cast<unsigned char>(std::lround(srcPix->b * (1.0 - amount) + (255 - srcPix->b) * amount));
+          dstPix->a = static_cast<unsigned char>(std::lround(srcPix->a * (1.0 - amount) + (255 - srcPix->a) * amount));
         }
         else {
           dstPix->r = 0;
@@ -167,6 +180,18 @@ describeInContext( OfxImageEffectHandle  effect,  OfxPropertySetHandle /*inArgs*
   // set the component types we can handle on our main input
   gPropHost->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
 
+  // Define one host-visible numeric parameter to exercise descriptor,
+  // inspector slider and per-frame paramGetValueAtTime handling.
+  OfxParamSetHandle paramSet;
+  if (gEffectHost->getParamSet(effect, &paramSet) != kOfxStatOK) return kOfxStatFailed;
+  OfxPropertySetHandle amountProps;
+  if (gParamHost->paramDefine(paramSet, kOfxParamTypeDouble, "amount", &amountProps) != kOfxStatOK) return kOfxStatFailed;
+  gPropHost->propSetString(amountProps, kOfxPropLabel, 0, "Invert Amount");
+  gPropHost->propSetDouble(amountProps, kOfxParamPropDefault, 0, 1.0);
+  gPropHost->propSetDouble(amountProps, kOfxParamPropMin, 0, 0.0);
+  gPropHost->propSetDouble(amountProps, kOfxParamPropMax, 0, 1.0);
+  gPropHost->propSetDouble(amountProps, kOfxParamPropIncrement, 0, 0.01);
+
   return kOfxStatOK;
 }
 
@@ -205,7 +230,8 @@ onLoad(void)
     
     gEffectHost     = (OfxImageEffectSuiteV1 *) gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
     gPropHost       = (OfxPropertySuiteV1 *)    gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
-    if(!gEffectHost || !gPropHost)
+    gParamHost      = (OfxParameterSuiteV1 *)   gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
+    if(!gEffectHost || !gPropHost || !gParamHost)
         return kOfxStatErrMissingHostFeature;
     return kOfxStatOK;
 }
