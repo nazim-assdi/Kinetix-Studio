@@ -264,6 +264,7 @@ export interface EffectItem {
     apiVersion: number;
     versionMajor: number;
     versionMinor: number;
+    parameters?: Array<{ id: string; label: string; type: string; defaultValue: number; min: number; max: number; step: number }>;
   };
 }
 
