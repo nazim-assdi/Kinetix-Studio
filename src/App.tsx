@@ -3679,6 +3679,7 @@ export default function App() {
               selectedClipIds={selectedClipIds}
               onUpdateFusionGraph={handleUpdateFusionGraph}
               onAdd3DLayer={(kind) => handleQuickAddLayer(kind)}
+              onOpen3DStudio={() => setThreeDStudioOpen(true)}
               onToggleEffect={(clipId, effectId) =>
                 updateClipById(
                   clipId,
