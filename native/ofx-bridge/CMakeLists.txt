@@ -1,5 +1,36 @@
 cmake_minimum_required(VERSION 3.20)
-project(kinetix_ofx_scan LANGUAGES CXX)
+project(kinetix_ofx_host LANGUAGES C CXX)
+
+include(FetchContent)
+
+# The official BSD-3-Clause OpenFX HostSupport implementation provides the
+# standard property, memory, parameter, clip and image-effect suites.
+set(EXPAT_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(EXPAT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(EXPAT_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(EXPAT_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(kinetix_expat
+  URL https://github.com/libexpat/libexpat/archive/refs/tags/R_2_7_1.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_GetProperties(kinetix_expat)
+if(NOT kinetix_expat_POPULATED)
+  FetchContent_Populate(kinetix_expat)
+  add_subdirectory(${kinetix_expat_SOURCE_DIR}/expat ${kinetix_expat_BINARY_DIR}/expat EXCLUDE_FROM_ALL)
+endif()
+
+FetchContent_Declare(kinetix_openfx
+  URL https://github.com/AcademySoftwareFoundation/openfx/archive/refs/tags/OFX_Release_1.5.1.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_GetProperties(kinetix_openfx)
+if(NOT kinetix_openfx_POPULATED)
+  FetchContent_Populate(kinetix_openfx)
+endif()
+set(OFX_HEADER_DIR "${kinetix_openfx_SOURCE_DIR}/include")
+file(GLOB_RECURSE OFX_HEADER_FILES "${OFX_HEADER_DIR}/*.h")
+set(expat_INCLUDE_DIR "${kinetix_expat_SOURCE_DIR}/expat/lib")
+add_subdirectory(${kinetix_openfx_SOURCE_DIR}/HostSupport ${kinetix_openfx_BINARY_DIR}/HostSupport EXCLUDE_FROM_ALL)
 
 add_executable(kinetix-ofx-scan src/ofx_scan.cpp)
 target_compile_features(kinetix-ofx-scan PRIVATE cxx_std_17)
@@ -32,4 +63,20 @@ set_target_properties(kinetix-ofx-fixture PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/qa-plugins"
   RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/qa-plugins"
   RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/qa-plugins"
+)
+
+add_executable(kinetix-ofx-host src/ofx_host.cpp)
+target_compile_features(kinetix-ofx-host PRIVATE cxx_std_17)
+target_link_libraries(kinetix-ofx-host PRIVATE OfxHost)
+target_include_directories(kinetix-ofx-host PRIVATE
+  "${kinetix_openfx_SOURCE_DIR}/include"
+  "${kinetix_openfx_SOURCE_DIR}/HostSupport/include"
+)
+set_target_properties(kinetix-ofx-host PROPERTIES
+  CXX_EXTENSIONS OFF
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin"
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
+  RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/bin"
+  RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/bin"
 )
