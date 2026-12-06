@@ -200,15 +200,15 @@ test('visual QA sources are real decoded footage and a 2:1 equirectangular frame
   };
 });
 
-test('catalogue registers 196 bundled plug-in effects across 28 suites', () => {
+test('catalogue registers 202 bundled plug-in effects across 28 suites', () => {
   const bundled = EFFECT_LIBRARY.filter((definition) => Boolean(definition.pluginId));
   const native = EFFECT_LIBRARY.filter((definition) => !definition.pluginId);
   const plugins = listRegisteredEffectPlugins();
   assert.equal(native.length, 59);
-  assert.equal(bundled.length, 196);
-  assert.equal(EFFECT_LIBRARY.length, 255);
+  assert.equal(bundled.length, 202);
+  assert.equal(EFFECT_LIBRARY.length, 261);
   assert.equal(plugins.length, 28);
-  assert.equal(new Set(bundled.map((effect) => String(effect.pluginId) + '/' + String(effect.pluginEffectId ?? effect.type) )).size, 196);
+  assert.equal(new Set(bundled.map((effect) => String(effect.pluginId) + '/' + String(effect.pluginEffectId ?? effect.type) )).size, 202);
   assert.ok(bundled.every((effect) => effect.pluginId && effect.pluginEffectId && Object.keys(effect.defaultParams).length > 0));
   report.catalogue = {
     totalEffects: EFFECT_LIBRARY.length,
@@ -240,7 +240,7 @@ test('every bundled plug-in renders against an actual ordinary-footage frame', a
       ...metrics,
     });
   }
-  assert.equal(results.length, 196);
+  assert.equal(results.length, 202);
   report.renderResults = results;
 });
 
