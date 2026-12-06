@@ -101,6 +101,7 @@ import { BezierGraphEditorModal } from './components/BezierGraphEditorModal';
 import { matchesShortcut, readShortcutBindings, writeShortcutBindings, DEFAULT_SHORTCUT_BINDINGS, type ShortcutAction, type ShortcutBindings } from './data/keyboardShortcuts';
 import { SequenceSetupModal } from './components/SequenceSetupModal';
 import { DockablePanelFrame, type PanelRect, type StudioPanelId } from './components/DockablePanelFrame';
+import type { UserMotionTemplate } from './components/StudioToolsPanel';
 
 
 const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v2';
@@ -3506,6 +3507,40 @@ export default function App() {
     commitHistory(nextTracks, clips);
   };
 
+  const handleApplyUserMotionTemplate = useCallback((template: UserMotionTemplate, targetClipId: string) => {
+    const target = clips.find((clip) => clip.id === targetClipId);
+    if (!target || target.kind !== template.sourceKind) return;
+    const sourceDuration = Math.max(0.05, template.sourceDuration);
+    const timeScale = target.duration / sourceDuration;
+    const scaleFrames = <T extends { time: number }>(frames: T[] | undefined): T[] | undefined =>
+      frames?.map((frame) => ({ ...frame, time: clamp(frame.time * timeScale, 0, target.duration) }));
+    const keyframes = Object.fromEntries(
+      Object.entries(template.keyframes ?? {}).map(([property, frames]) => [property, scaleFrames(frames ?? [])])
+    ) as TimelineClip['keyframes'];
+    const effects = template.effects.map((effect, index) => ({
+      ...structuredClone(effect),
+      id: `user_motion_${target.id}_${Date.now()}_${index}`,
+      startTime: effect.startTime === undefined ? undefined : clamp(effect.startTime * timeScale, 0, target.duration),
+      endTime: effect.endTime === undefined ? undefined : clamp(effect.endTime * timeScale, 0, target.duration),
+      keyframes: effect.keyframes
+        ? Object.fromEntries(Object.entries(effect.keyframes).map(([parameter, frames]) => [parameter, scaleFrames(frames)]))
+        : undefined,
+    }));
+    const speedRamp = template.speedRamp?.map((point) => ({ ...point, time: clamp(point.time * timeScale, 0, target.duration) }));
+    updateClipById(targetClipId, (clip) => ({
+      ...clip,
+      transform: structuredClone(template.transform),
+      keyframes,
+      effects,
+      speedRamp,
+      textProps: clip.textProps && template.textMotion
+        ? { ...clip.textProps, ...template.textMotion }
+        : clip.textProps,
+    }), true);
+    setSaveBadgeText('Motion template applied · ' + template.name);
+    window.setTimeout(() => setSaveBadgeText(null), 2200);
+  }, [clips, updateClipById]);
+
   const handleCreateMultiCamera = useCallback((cameraAssets: ProjectAsset[], offsets: Record<string, number> = {}) => {
     const baseVideoTrack = tracks.find((track) => track.kind === 'video');
     if (!baseVideoTrack || cameraAssets.length < 2) return;
@@ -3968,6 +4003,7 @@ export default function App() {
               onAddAssetToTimeline={(asset) => insertAssetToTimeline(asset)}
               onCreateMultiCamera={handleCreateMultiCamera}
               onActivateMultiCameraAngle={handleActivateMultiCameraAngle}
+              onApplyUserMotionTemplate={handleApplyUserMotionTemplate}
               onInsertAssetRange={(asset, sourceIn, duration) => insertAssetToTimeline(asset, undefined, playheadRef.current, sourceIn, duration)}
               onUpdateContentAwareFill={(clipId, settings: ContentAwareFillSettings) => updateClipById(clipId, (clip) => ({ ...clip, contentAwareFill: settings }), true)}
               onCreateProjectBackup={handleCreateProjectBackup}
