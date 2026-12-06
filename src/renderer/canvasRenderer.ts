@@ -1301,6 +1301,8 @@ function applyFeatheredLayerMask(
   maskCtx.setTransform(1, 0, 0, 1, 0, 0);
   maskCtx.globalCompositeOperation = 'source-over';
   maskCtx.filter = 'none';
+  // Scratch canvases are reused between frames. Clear the previous alpha before drawing.
+  maskCtx.clearRect(0, 0, layerW, layerH);
   if (mask.inverted) {
     maskCtx.fillStyle = '#FFFFFF';
     maskCtx.fillRect(0, 0, layerW, layerH);

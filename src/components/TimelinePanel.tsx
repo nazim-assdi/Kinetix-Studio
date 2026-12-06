@@ -434,22 +434,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     return true;
   };
 
-  const handleTimelineWheel = (event: React.WheelEvent<HTMLDivElement>) => {
-    // Scroll = timeline zoom; Shift + scroll keeps normal vertical navigation.
-    if (event.shiftKey) return;
-    const element = lanesScrollRef.current;
-    if (!element) return;
-    event.preventDefault();
-    const rect = element.getBoundingClientRect();
-    const viewportX = Math.max(0, event.clientX - rect.left);
-    const anchorTime = (element.scrollLeft + viewportX) / pxPerSecond;
-    const factor = Math.pow(1.16, -event.deltaY / 100);
-    const nextZoom = Math.round(Math.max(18, Math.min(2400, pxPerSecond * factor)));
-    if (nextZoom === pxPerSecond) return;
-    pendingZoomAnchorRef.current = { time: anchorTime, viewportX };
-    setPxPerSecond(nextZoom);
-  };
 
+  const commitTrackRename
   const commitTrackRename = (trackId: string | null = editingTrackId) => {
     if (!trackRenameCancelledRef.current && trackId && editingTrackName.trim()) {
       onRenameTrack?.(trackId, editingTrackName.trim().slice(0, 80));
@@ -645,19 +631,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       return;
     }
 
-    if (tool === 'track-select' || tool === 'track-select-backward') {
+    const isTrackSelectTool = tool === 'track-select' || tool === 'track-select-backward';
+    let trackSelection: string[] | null = null;
+    if (isTrackSelectTool) {
       const selectedTracks = e.shiftKey
         ? tracks.filter((item) => item.kind === track.kind && !item.locked)
         : [track];
-      const ids = selectedTracks.flatMap((item) => clips
+      trackSelection = selectedTracks.flatMap((item) => clips
         .filter((candidate) => candidate.trackId === item.id && (tool === 'track-select'
           ? candidate.start >= clip.start - 0.001
           : candidate.start + candidate.duration <= clip.start + 0.001))
         .map((candidate) => candidate.id));
-      updateSelection(ids);
-      onSelectClip(clip.id);
       selectionAnchorRef.current = clip.id;
-      return;
     }
 
     if (tool === 'hand') {
@@ -688,11 +673,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       return;
     }
 
-    let nextSelection = selectedClipIds;
+    let nextSelection = trackSelection ?? selectedClipIds;
     const orderedIds = tracks.flatMap((item) =>
       clips.filter((candidate) => candidate.trackId === item.id).map((candidate) => candidate.id)
     );
-    if (e.shiftKey && selectionAnchorRef.current) {
+    if (!isTrackSelectTool && e.shiftKey && selectionAnchorRef.current) {
       const anchorIndex = orderedIds.indexOf(selectionAnchorRef.current);
       const targetIndex = orderedIds.indexOf(clip.id);
       if (anchorIndex >= 0 && targetIndex >= 0) {
@@ -701,12 +686,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       } else {
         nextSelection = Array.from(new Set([...selectedClipIds, clip.id]));
       }
-    } else if (e.ctrlKey || e.metaKey) {
+    } else if (!isTrackSelectTool && (e.ctrlKey || e.metaKey)) {
       nextSelection = selectedClipIds.includes(clip.id)
         ? selectedClipIds.filter((id) => id !== clip.id)
         : [...selectedClipIds, clip.id];
       selectionAnchorRef.current = clip.id;
-    } else if (!selectedClipIds.includes(clip.id)) {
+    } else if (!isTrackSelectTool && !selectedClipIds.includes(clip.id)) {
       nextSelection = [clip.id];
       selectionAnchorRef.current = clip.id;
     }
@@ -1203,16 +1188,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           )}
 
           <div className="flex items-center gap-2 border-l border-[#2B303A] pl-2">
-            <div className="flex items-center gap-1" title="Horizontal timeline zoom">
-              <span className="text-[9px] text-[#7E8594]">H</span>
-              <button type="button" aria-label="Zoom Out Timeline Horizontally" onClick={() => setPxPerSecond((p) => Math.max(18, Math.round(p / 1.2)))} className="p-1 text-[#9BA1AD] hover:text-white">
-                <ZoomOut className="w-3 h-3" />
-              </button>
-              <input type="range" aria-label="Horizontal Timeline Zoom" min={18} max={2400} step={1} value={pxPerSecond} onChange={(e) => setPxPerSecond(Number(e.target.value))} className="w-20 studio-slider" />
-              <button type="button" aria-label="Zoom In Timeline Horizontally" onClick={() => setPxPerSecond((p) => Math.min(2400, Math.round(p * 1.2)))} className="p-1 text-[#9BA1AD] hover:text-white">
-                <ZoomIn className="w-3 h-3" />
-              </button>
-            </div>
+            <label className="flex items-center gap-2" title="Drag the slider handle to zoom the timeline">
+              <span className="text-[9px] text-[#7E8594]">Zoom</span>
+              <input type="range" aria-label="Horizontal Timeline Zoom" min={18} max={2400} step={1} value={pxPerSecond} onChange={(e) => setPxPerSecond(Number(e.target.value))} className="w-32 studio-slider cursor-ew-resize" />
+            </label>
             <div className="flex items-center gap-1" title="Vertical track height zoom">
               <span className="text-[9px] text-[#7E8594]">V</span>
               <button type="button" aria-label="Reduce Vertical Track Height" onClick={() => setVerticalZoom((p) => Math.max(50, p - 10))} className="px-1 text-[10px] text-[#9BA1AD] hover:text-white">−</button>
@@ -1402,7 +1381,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         {/* Right Scrollable Ruler + Track Lanes */}
         <div
           ref={lanesScrollRef}
-          onWheel={handleTimelineWheel}
           onPointerDown={(event) => { beginTimelinePan(event); }}
           onScroll={syncLaneScroll}
           className="flex-1 overflow-auto relative bg-[#111215]"

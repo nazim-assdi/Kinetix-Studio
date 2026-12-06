@@ -37,6 +37,8 @@ import {
   Stamp,
   Eraser,
   ArrowLeftRight,
+  ArrowLeft,
+  ArrowRight,
   MoveHorizontal,
   Timer,
   ZoomIn,
@@ -428,8 +430,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <div role="menu" aria-label="Premiere editing tools" className="absolute right-0 top-full z-[200] mt-1 w-60 rounded-lg border border-[#303744] bg-[#181A1F] p-1.5 shadow-2xl">
                 <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[#7F8FA5]">Premiere Pro Timeline Tools</div>
                 {([
-                  ['track-select', 'Track Select Forward', 'A', <MousePointer2 className="h-3.5 w-3.5" />],
-                  ['track-select-backward', 'Track Select Backward', 'Shift+A', <MousePointer2 className="h-3.5 w-3.5" />],
+                  ['track-select', 'Track Select Forward', 'A', <ArrowRight className="h-3.5 w-3.5" />],
+                  ['track-select-backward', 'Track Select Backward', 'Shift+A', <ArrowLeft className="h-3.5 w-3.5" />],
                   ['ripple', 'Ripple Edit', 'Shift+B', <ArrowLeftRight className="h-3.5 w-3.5" />],
                   ['rolling', 'Rolling Edit', 'N', <MoveHorizontal className="h-3.5 w-3.5" />],
                   ['rate-stretch', 'Rate Stretch', 'R', <Timer className="h-3.5 w-3.5" />],
@@ -443,7 +445,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     {icon}<span className="flex-1">{label}</span><kbd className="rounded bg-black/25 px-1.5 py-0.5 text-[9px] text-[#96A3B5]">{shortcut}</kbd>
                   </button>
                 ))}
-                <p className="px-2 py-1.5 text-[8px] leading-4 text-[#7C8797]">Track Select chooses clips after the clicked clip. The trim tools operate on clip edges; Slip and Slide operate on clip bodies.</p>
               </div>
             )}
           </div>
@@ -529,7 +530,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       {/* Right: Save status and shortcuts */}
       <div className="flex items-center gap-1.5 shrink-0 app-titlebar-no-drag">
         {saveBadgeText && <span className="text-[10px] font-mono-tabular text-[#14B8A6] px-1.5 hidden xl:inline">{saveBadgeText}</span>}
-        <button type="button" onClick={onOpenShortcuts} title="Keyboard Shortcuts" aria-label="Keyboard Shortcuts" className="p-1.5 rounded text-[#9BA1AD] hover:text-white hover:bg-[#252932] transition-colors"><HelpCircle className="w-4 h-4" /></button>
             </div>
     </header>
   );
