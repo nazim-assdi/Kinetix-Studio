@@ -1782,6 +1782,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   ))}
                 </select>
               </label>
+            </div>
+            <details className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5">
+              <summary className="cursor-pointer select-none text-[10px] font-semibold text-[#9FB6D3]">More Typography · Appearance · Animation</summary>
+              <div className="pt-3 space-y-3">
               <div className="col-span-2 space-y-1.5">
                 <input type="file" accept=".ttf,.otf,.woff,font/ttf,font/otf,font/woff" aria-label="Import custom 3D font"
                   onChange={importTextFont} className="hidden" id="kinetix-text-font-upload" />
@@ -1803,10 +1807,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option>
                 </select>
               </label>
-            </div>
-            <details className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5">
-              <summary className="cursor-pointer select-none text-[10px] font-semibold text-[#9FB6D3]">More Typography · Appearance · Animation</summary>
-              <div className="pt-3 space-y-3">
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Font Style
                 <select aria-label="Text Font Style"
