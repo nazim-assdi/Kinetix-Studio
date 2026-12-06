@@ -580,17 +580,30 @@ export default function App() {
             composition, tracks, clips, assets, markers, workArea, compositionStack,
           }, portableMediaCacheRef.current);
           if (revision !== autosaveRevisionRef.current) return;
-          await saveProjectToIndexedDb(payload);
-          if (currentProjectId) {
-            await saveNamedProject(payload, { id: currentProjectId, name: currentProjectName || composition.name, folder: currentProjectFolder });
-          }
-          if (revision !== autosaveRevisionRef.current) return;
+          let localBackupSaved = false;
           try {
             window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(createCompactAutosave(payload)));
+            localBackupSaved = true;
           } catch {
-            // IndexedDB keeps the full project and media when localStorage is small.
+            // Continue to IndexedDB when the browser's localStorage quota is full.
           }
-          if (revision === autosaveRevisionRef.current) setSaveBadgeText('Auto Saved');
+          let indexedDbSaved = false;
+          try {
+            await saveProjectToIndexedDb(payload);
+            indexedDbSaved = true;
+          } catch (storageError) {
+            console.warn('IndexedDB autosave unavailable; keeping the compact local backup:', storageError);
+          }
+          if (indexedDbSaved && currentProjectId) {
+            try {
+              await saveNamedProject(payload, { id: currentProjectId, name: currentProjectName || composition.name, folder: currentProjectFolder });
+            } catch (libraryError) {
+              console.warn('Named project library update failed; the autosave snapshot is still saved:', libraryError);
+            }
+          }
+          if (revision === autosaveRevisionRef.current) {
+            setSaveBadgeText(indexedDbSaved ? 'Auto Saved' : localBackupSaved ? 'Backup Saved' : 'Auto Save Failed');
+          }
         } catch (error) {
           if (revision === autosaveRevisionRef.current) {
             console.warn('Automatic project save failed:', error);
@@ -725,36 +738,22 @@ export default function App() {
 
       if (!track) {
         if (isAudio) {
-          track = tracks.find((t) => t.kind === 'audio');
-        } else if (asset.kind === 'camera') {
-          track =
-            tracks.find((t) => t.id === 'track_cam') ||
-            tracks.find((t) => t.kind === 'video');
-        } else if (asset.kind === 'light') {
-          track =
-            tracks.find((t) => t.id === 'track_light') ||
-            tracks.find((t) => t.id === 'track_cam') ||
-            tracks.find((t) => t.kind === 'video');
+          track = tracks.find((t) => t.id === 'track_a2') || tracks.find((t) => t.kind === 'audio');
         } else if (
+          asset.kind === 'camera' ||
+          asset.kind === 'light' ||
           asset.kind === 'text' ||
           asset.kind === 'shape' ||
           asset.kind === 'path' ||
           asset.kind === 'null' ||
           asset.kind === 'particles' ||
           asset.kind === 'visualizer' ||
-          asset.kind === 'caption'
+          asset.kind === 'caption' ||
+          asset.kind === 'adjustment'
         ) {
-          track =
-            tracks.find((t) => t.id === 'track_v3') ||
-            tracks.find((t) => t.kind === 'video');
-        } else if (asset.kind === 'adjustment') {
-          track =
-            tracks.find((t) => t.id === 'track_v2') ||
-            tracks.find((t) => t.kind === 'video');
+          track = tracks.find((t) => t.id === 'track_v2') || tracks.find((t) => t.kind === 'video');
         } else {
-          track =
-            tracks.find((t) => t.id === 'track_v1') ||
-            [...tracks].reverse().find((t) => t.kind === 'video');
+          track = tracks.find((t) => t.id === 'track_v1') || [...tracks].reverse().find((t) => t.kind === 'video');
         }
       }
       if (!track) return null;
@@ -879,18 +878,9 @@ export default function App() {
 
         if (hasOverlap(newClip.trackId)) {
           const isAudio = asset.kind === 'audio';
-          const isDedicatedCamOrLight =
-            asset.kind === 'camera' || asset.kind === 'light';
           const candidate = tracks.find((t) => {
             if (isAudio ? t.kind !== 'audio' : t.kind !== 'video') return false;
-            if (t.locked) return false;
-            if (
-              !isDedicatedCamOrLight &&
-              (t.id === 'track_cam' || t.id === 'track_light')
-            ) {
-              return false;
-            }
-            return !hasOverlap(t.id);
+            return !t.locked && !hasOverlap(t.id);
           });
 
           if (candidate) {
@@ -922,18 +912,10 @@ export default function App() {
             if (isAudio) {
               nextTracks = [...tracks, createdTrack];
             } else {
-              const v3Idx = tracks.findIndex(
-                (t) => t.id !== 'track_cam' && t.id !== 'track_light'
-              );
-              if (v3Idx === -1) {
-                nextTracks = [createdTrack, ...tracks];
-              } else {
-                nextTracks = [
-                  ...tracks.slice(0, v3Idx),
-                  createdTrack,
-                  ...tracks.slice(v3Idx),
-                ];
-              }
+              const firstVideoIndex = tracks.findIndex((item) => item.kind === 'video');
+              nextTracks = firstVideoIndex < 0
+                ? [createdTrack, ...tracks]
+                : [...tracks.slice(0, firstVideoIndex), createdTrack, ...tracks.slice(firstVideoIndex)];
             }
             newClip.trackId = createdTrack.id;
           }
@@ -4169,10 +4151,29 @@ export default function App() {
               onApplyMotionPath={(targetClipId, sourcePathClipId) => {
                 const source = clips.find((clip) => clip.id === sourcePathClipId);
                 if (!source?.pathProps || source.pathProps.points.length < 2) return;
+                const sourceTransform = evaluateClipTransform(source, playheadTime);
+                const sourceScale = sourceTransform.scale / 100;
+                const sourceRotation = sourceTransform.rotation * Math.PI / 180;
+                const mapPathCoordinate = (x: number, y: number) => ({
+                  x: sourceTransform.x + (x * sourceScale * Math.cos(sourceRotation) - y * sourceScale * Math.sin(sourceRotation)),
+                  y: sourceTransform.y + (x * sourceScale * Math.sin(sourceRotation) + y * sourceScale * Math.cos(sourceRotation)),
+                });
                 updateClipById(targetClipId, (clip) => ({
                   ...clip,
                   motionPath: {
-                    points: source.pathProps!.points.map((point) => ({ ...point })),
+                    points: source.pathProps!.points.map((point) => {
+                      const position = mapPathCoordinate(point.x, point.y);
+                      const handleIn = point.handleInX !== undefined && point.handleInY !== undefined
+                        ? mapPathCoordinate(point.handleInX, point.handleInY) : null;
+                      const handleOut = point.handleOutX !== undefined && point.handleOutY !== undefined
+                        ? mapPathCoordinate(point.handleOutX, point.handleOutY) : null;
+                      return {
+                        ...point,
+                        ...position,
+                        ...(handleIn ? { handleInX: handleIn.x, handleInY: handleIn.y } : {}),
+                        ...(handleOut ? { handleOutX: handleOut.x, handleOutY: handleOut.y } : {}),
+                      };
+                    }),
                     closed: source.pathProps!.closed,
                     autoOrient: false,
                     sourceClipId: source.id,
@@ -4186,6 +4187,27 @@ export default function App() {
                 updateClipById(targetClipId, (clip) => clip.motionPath
                   ? { ...clip, motionPath: { ...clip.motionPath, autoOrient: enabled } }
                   : clip, true)
+              }
+              onMoveLayerKeyframe={(clipId, target, time, recordHistory = false) =>
+                updateClipById(clipId, (clip) => {
+                  const nextTime = clamp(time, 0, clip.duration);
+                  if (target.kind === 'property') {
+                    const frames = (clip.keyframes[target.property] ?? []).map((frame) =>
+                      frame.id === target.keyframeId ? { ...frame, time: nextTime } : frame
+                    ).sort((left, right) => left.time - right.time);
+                    return { ...clip, keyframes: { ...clip.keyframes, [target.property]: frames } };
+                  }
+                  return {
+                    ...clip,
+                    effects: clip.effects.map((effect) => {
+                      if (effect.id !== target.effectId) return effect;
+                      const frames = (effect.keyframes?.[target.paramKey] ?? []).map((frame) =>
+                        frame.id === target.keyframeId ? { ...frame, time: nextTime } : frame
+                      ).sort((left, right) => left.time - right.time);
+                      return { ...effect, keyframes: { ...(effect.keyframes ?? {}), [target.paramKey]: frames } };
+                    }),
+                  };
+                }, recordHistory)
               }
               onDeleteLayerKeyframes={(clipId, targets) => {
                 if (targets.length === 0) return;
@@ -4263,7 +4285,6 @@ export default function App() {
                 )
               }
               onFreezeFrame={handleFreezeFrameClip}
-              onDuplicateClip={handleDuplicateClip}
               onRippleDeleteClip={handleRippleDeleteClip}
               onUpdateTextProps={(clipId, patch) =>
                 updateClipById(clipId, (c) => ({
