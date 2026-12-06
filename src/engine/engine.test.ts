@@ -1317,6 +1317,27 @@ test('duration-style Speed maps 100 to normal, lower to fast and higher to slow'
   assert.equal(speedDurationPercentToPlaybackRate(20000), 0.01);
 });
 
+test('sync-locked track clips ripple together while unlocked tracks keep their timing', () => {
+  const clip = (id: string, trackId: string, start: number, duration = 2) => ({
+    id, trackId, start, duration, sourceIn: 0, kind: 'video' as const,
+  }) as TimelineClip;
+  const clips = [clip('v1-target', 'V1', 0), clip('v1-next', 'V1', 5), clip('v2-next', 'V2', 6), clip('a1-next', 'A1', 7), clip('v3-free', 'V3', 8)];
+  const next = rippleDeleteClip(clips, 'v1-target', ['V2', 'A1']);
+  assert.equal(next.find((item) => item.id === 'v1-next')?.start, 3);
+  assert.equal(next.find((item) => item.id === 'v2-next')?.start, 4);
+  assert.equal(next.find((item) => item.id === 'a1-next')?.start, 5);
+  assert.equal(next.find((item) => item.id === 'v3-free')?.start, 8);
+});
+
+test('ripple-delete gap can move the same edit range on sync-locked tracks', () => {
+  const clip = (id: string, trackId: string, start: number) => ({ id, trackId, start, duration: 1, sourceIn: 0, kind: 'video' as const }) as TimelineClip;
+  const clips = [clip('gap-v1-before', 'V1', 0), clip('gap-v1-after', 'V1', 6), clip('gap-v2-after', 'V2', 7), clip('gap-v3-free', 'V3', 8)];
+  const next = rippleDeleteGap(clips, 'V1', 3, 2, ['V2']);
+  assert.equal(next.find((item) => item.id === 'gap-v1-after')?.start, 4);
+  assert.equal(next.find((item) => item.id === 'gap-v2-after')?.start, 5);
+  assert.equal(next.find((item) => item.id === 'gap-v3-free')?.start, 8);
+});
+
 test('playback speed is clamped to the extended 0.01x–100x range', () => {
   const slow = makeClip({ speed: 0.001 });
   const fast = makeClip({ speed: 250 });
