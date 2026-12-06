@@ -36,7 +36,7 @@ import {
   ViewportOrbitState,
 } from '../types/editor';
 import { formatTimecode } from '../engine/timecode';
-import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
+import { evaluateClipMask, evaluateClipTransform, getClipSourceElapsedTime } from '../engine/keyframes';
 import { applyMotionPresetToClip } from '../data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from '../engine/catalogVariants';
 import { DAVINCI_LUTS } from '../data/megaCatalog';
