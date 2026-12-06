@@ -129,6 +129,7 @@ interface ProgramMonitorProps {
   onResizeShapeCanvas: (clipId: string, width: number, height: number) => void;
   onUpdateMaskCanvas: (clipId: string, mask: LayerMask) => void;
   onRotoBrushSelect?: (clipId: string, x: number, y: number, action: 'new' | 'add' | 'subtract', playheadTime: number) => void;
+  onUpdatePaintStroke?: (clipId: string, stroke: PaintStroke, final: boolean) => void;
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
   onBeginMotionPathEdit?: (clipId: string) => void;
   onUpdateMotionPath?: (clipId: string, points: PathPoint[]) => void;
