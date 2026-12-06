@@ -294,6 +294,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     active: { x: 0, y: 0 }, top: { x: 0, y: 0 }, front: { x: 0, y: 0 }, right: { x: 0, y: 0 }, orbit: { x: 0, y: 0 },
   });
   const [panToolActive, setPanToolActive] = useState(false);
+  const [paintColor, setPaintColor] = useState('#FF557A');
+  const [paintSize, setPaintSize] = useState(0.014);
+  const [paintOpacity, setPaintOpacity] = useState(100);
+  const [paintDuration, setPaintDuration] = useState<'frame' | 'clip'>('frame');
+  const paintGestureRef = useRef<{ clipId: string; stroke: PaintStroke } | null>(null);
+  const cloneSourceRef = useRef<{ x: number; y: number } | null>(null);
   const [panDraggingAngle, setPanDraggingAngle] = useState<ViewportCameraAngle | null>(null);
   const panGestureRef = useRef<{ pointerId: number; angle: ViewportCameraAngle; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [activeZoomAngle, setActiveZoomAngle] = useState<ViewportCameraAngle>('active');
