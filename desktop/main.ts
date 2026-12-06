@@ -52,6 +52,9 @@ type RenderSession = {
 const renderSessions = new Map<string, RenderSession>();
 const renderedMedia = new Map<string, string>();
 const approvedOpenFxPlugins = new Map<string, { pluginFolder: string; library: string }>();
+// Keep isolated native workers under the app lifecycle so shutdown cannot leave
+// a third-party plug-in process running after Kinetix Editor exits.
+const openFxWorkerProcesses = new Set<ReturnType<typeof spawn>>();
 
 const renderLibraryRoot = () => path.join(app.getPath('userData'), 'Project Renders');
 const renderOutputRoot = () => path.join(app.getPath('videos'), 'Kinetix Editor Renders');
@@ -341,6 +344,7 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
     String(fps), String(duration), String(time), overrides,
   ];
   const child = spawn(hostPath, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  openFxWorkerProcesses.add(child);
   const outputParts: Buffer[] = [];
   let outputSize = 0;
   let diagnostics = '';
@@ -354,8 +358,16 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (error) rejectPromise(error);
-      else resolvePromise(output!);
+      if (error) {
+        // A failed request must not leave a hung or partially responsive plug-in
+        // worker alive. The close event removes it from the tracked set.
+        try {
+          if (!child.killed) child.kill();
+        } catch { /* The child may already have exited. */ }
+        rejectPromise(error);
+      } else {
+        resolvePromise(output!);
+      }
     };
     child.stdout.on('data', (chunk: Buffer) => {
       outputSize += chunk.byteLength;
@@ -371,6 +383,7 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
     });
     child.on('error', (error) => finish(error));
     child.on('close', (code, signal) => {
+      openFxWorkerProcesses.delete(child);
       if (code !== 0) {
         finish(new Error(diagnostics.trim() || 'OpenFX worker failed (' + String(code ?? signal) + ').'));
         return;
@@ -751,6 +764,17 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   quitting = true;
+  // Native OFX code runs outside Electron. Stop every active worker before
+  // the host exits so plug-ins cannot keep orphaned render processes alive.
+  for (const worker of openFxWorkerProcesses) {
+    try {
+      if (!worker.killed) worker.kill();
+    } catch (error) {
+      console.warn('Could not terminate an OpenFX worker during shutdown:', error);
+    }
+  }
+  openFxWorkerProcesses.clear();
+  approvedOpenFxPlugins.clear();
   localServer?.close();
   localServer = null;
 });
