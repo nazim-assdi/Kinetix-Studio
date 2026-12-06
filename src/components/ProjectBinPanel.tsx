@@ -71,6 +71,7 @@ import { EffectTemplateShelf } from './EffectTemplateShelf';
 import { TextDesignShelf } from './TextDesignShelf';
 import { TEXT_DESIGNS } from '../data/textDesigns';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
+import { PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
 
 export type { LeftDockTab } from '../types/editor';
 
@@ -940,6 +941,26 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <button type="button" onClick={() => onOpen3DStudio?.()} disabled={!onOpen3DStudio}
                   className="w-full rounded bg-[#40325F] px-2 py-1.5 text-[9px] font-semibold text-[#E5DCFA] hover:bg-[#54417D] disabled:opacity-40">
                   Open 3D Studio to import a C4D scene
+                </button>
+              </div>
+            </details>
+            <details className="group overflow-hidden rounded border border-[#315047] bg-[#121D1B]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#263F37] bg-[#172923] px-2.5 py-2 text-[10px] font-semibold text-[#C6E9DA] hover:bg-[#1F3A30]">
+                <span>Professional Textures<span className="ml-1.5 text-[9px] font-normal text-[#7DAF9C]">1,000 materials</span></span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FBBAA] transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-2 p-2">
+                <div className="grid grid-cols-4 gap-1">
+                  {PROCEDURAL_TEXTURE_CATALOG.slice(0, 4).map((preset) => (
+                    <div key={preset.id} className="overflow-hidden rounded border border-[#30483F] bg-[#0C1512]">
+                      <img src={renderProceduralTextureDataUrl(preset.texturePresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-cover" />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[9px] leading-4 text-[#91A99E]">1,000 distinct procedural material variants across stone, marble, granite, wood, metal, leather, fabric, paper, ceramic, brick, glass, ice, water, sand, plaster and distressed surfaces. Preview a texture, then add its generated image layer to the timeline.</p>
+                <button type="button" onClick={() => { setCategoryFilter('Textures'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('packs'); }}
+                  className="w-full rounded bg-[#245444] px-2 py-1.5 text-[9px] font-semibold text-[#D7F4E8] hover:bg-[#2F6D56]">
+                  Browse all {PROCEDURAL_TEXTURE_CATALOG.length.toLocaleString()} textures
                 </button>
               </div>
             </details>
