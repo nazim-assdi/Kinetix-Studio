@@ -3554,7 +3554,7 @@ export default function App() {
         id: trackId,
         name: `Camera Angle ${index + 1} · ${asset.name}`.slice(0, 80),
         kind: 'video',
-        muted: false,
+        muted: index !== 0,
         solo: false,
         locked: false,
         visible: index === 0,
@@ -3593,7 +3593,7 @@ export default function App() {
     if (!cameraTracks.some((track) => track.id === trackId)) return;
     const nextTracks = tracks.map((track) =>
       cameraTracks.some((cameraTrack) => cameraTrack.id === track.id)
-        ? { ...track, visible: track.id === trackId }
+        ? { ...track, visible: track.id === trackId, muted: track.id !== trackId }
         : track
     );
     commitHistory(nextTracks, clips);
