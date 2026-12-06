@@ -28,16 +28,13 @@ function sanitizeSvg(source: string): string {
 function svgUrl(markup: string): string { return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup); }
 function recolorSvg(markup: string, preset: GraphicAssetPreset, colors: { accent: string; base: string; detail: string }, style: GraphicStyle, strokeWidth: number): string {
   let result = markup;
-  const replace = (from: string, to: string) => { result = result.split(from).join(to); };
-  if (style === 'Monochrome') {
-    replace(preset.accent, colors.accent);
-    replace(preset.detail, colors.accent);
-    replace(preset.base, '#F3F6FA');
-  } else {
-    replace(preset.accent, colors.accent);
-    replace(preset.base, colors.base);
-    replace(preset.detail, colors.detail);
-  }
+  const markers = { accent: '__KX_ACCENT__', base: '__KX_BASE__', detail: '__KX_DETAIL__' };
+  result = result.split(preset.accent).join(markers.accent);
+  result = result.split(preset.base).join(markers.base);
+  result = result.split(preset.detail).join(markers.detail);
+  result = result.split(markers.accent).join(colors.accent);
+  result = result.split(markers.base).join(style === 'Monochrome' ? '#F3F6FA' : colors.base);
+  result = result.split(markers.detail).join(style === 'Monochrome' ? colors.accent : colors.detail);
   result = result.replace(/stroke-width='[\d.]+x?'/g, "stroke-width='" + strokeWidth + "'");
   if (style === 'Neon') {
     result = result.replace('</defs>', "<filter id='graphic-studio-neon' x='-60%' y='-60%' width='220%' height='220%'><feGaussianBlur stdDeviation='6' result='blur'/><feMerge><feMergeNode/><feMergeNode in='SourceGraphic'/></feMerge></filter></defs>");
@@ -155,7 +152,7 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
     setAccent(active.accent); setBase(active.base); setDetail(active.detail);
     setSourceOverride(''); setStroke(12); setStyle('Original');
   }, [active?.id]);
-  useEffect(() => { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(collections)); }, [collections]);
+  useEffect(() => { try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(collections)); } catch { setStatus('Collections could not be saved in this browser session.'); } }, [collections]);
 
   const buildSvg = (preset: GraphicAssetPreset): string => {
     const original = renderGraphicSvgMarkup(preset.id, preset.kind);
@@ -181,6 +178,23 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
     catch (error) { setStatus(error instanceof Error ? error.message : 'Export failed.'); }
     finally { setBusy(false); }
   };
+  const addSelectedToTimeline = async () => {
+    const chosen = resolvePresets(selectedIds).slice(0, size === 4096 ? 6 : 12);
+    if (!chosen.length) { setStatus('Select assets first.'); return; }
+    setBusy(true); setStatus(null);
+    try {
+      for (const preset of chosen) {
+        const svg = preset.id === activeId ? workingSvg : buildSvg(preset);
+        if (!svg.startsWith('<svg')) continue;
+        const raster = await rasterizeSvg(svg, size, 'image/png', crop);
+        const dataUrl = await readBlobAsDataUrl(raster.blob);
+        onAddAssetToTimeline(makeProjectAsset(preset.name, dataUrl, raster.width, raster.height));
+      }
+      setStatus(chosen.length + ' selected graphic(s) added to the Project Bin and timeline.');
+    } catch (error) { setStatus(error instanceof Error ? error.message : 'Could not add selected graphics.'); }
+    finally { setBusy(false); }
+  };
+
   const addActive = async () => {
     if (!active || !workingSvg.startsWith('<svg')) return;
     setBusy(true); setStatus(null);
@@ -227,7 +241,20 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
     setCollections((prev) => prev.map((item) => item.id === collectionId ? { ...item, presetIds: [...new Set([...item.presetIds, ...additions])] } : item));
     setStatus('Selected assets added to collection.');
   };
-  const currentCollection = collections.find((item) => item.id === collectionId) ?? null;
+  const removeFromCollection = () => {
+    if (!collectionId || !selectedIds.length) return;
+    setCollections((prev) => prev.map((item) => item.id === collectionId
+      ? { ...item, presetIds: item.presetIds.filter((id) => !selectedIds.includes(id)) }
+      : item));
+    setStatus('Selected assets removed from the collection.');
+  };
+  const deleteCollection = () => {
+    if (!collectionId) return;
+    setCollections((prev) => prev.filter((item) => item.id !== collectionId));
+    setCollectionId('');
+    setStatus('Collection deleted from this device.');
+  };
+    const currentCollection = collections.find((item) => item.id === collectionId) ?? null;
   const currentCollectionPresets = currentCollection ? resolvePresets(currentCollection.presetIds) : [];
 
   const importFiles = async (files: FileList | null) => {
@@ -238,10 +265,18 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
       for (const file of Array.from(files)) {
         const accepted = file.type === 'image/png' || file.type === 'image/webp' || file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
         if (!accepted) continue;
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader(); reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Import read failed.'));
-          reader.onerror = () => reject(new Error('Import read failed.')); reader.readAsDataURL(file);
-        });
+        let dataUrl = '';
+        if (file.type === 'image/svg+xml' || /\\.svg$/i.test(file.name)) {
+          const source = await file.text();
+          const safeSource = sanitizeSvg(source);
+          if (!safeSource.trim().startsWith('<svg')) continue;
+          dataUrl = svgUrl(safeSource);
+        } else {
+          dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader(); reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Import read failed.'));
+            reader.onerror = () => reject(new Error('Import read failed.')); reader.readAsDataURL(file);
+          });
+        }
         const image = new Image();
         const dimensions = await new Promise<{ width: number; height: number }>((resolve) => {
           image.onload = () => resolve({ width: image.naturalWidth || 2048, height: image.naturalHeight || 2048 });
@@ -285,7 +320,13 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
 
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)]">
           <div className="min-w-0 space-y-2">
-            <div className="flex items-center justify-between gap-2"><span className="text-[9px] font-semibold uppercase tracking-wide text-[#90A4BB]">{filtered.length.toLocaleString()} assets found</span><span className="text-[9px] text-[#71849A]">{selectedIds.length} selected</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[9px] font-semibold uppercase tracking-wide text-[#90A4BB]">{filtered.length.toLocaleString()} assets found · {selectedIds.length} selected</span>
+              <div className="flex gap-1">
+                <button type="button" onClick={() => setSelectedIds((prev) => Array.from(new Set([...prev, ...filtered.map((item) => item.id)])))} className="rounded bg-[#223B54] px-1.5 py-1 text-[8px] text-[#CDE3F8]">Select filtered</button>
+                <button type="button" onClick={() => setSelectedIds([])} disabled={!selectedIds.length} className="rounded bg-[#2B303A] px-1.5 py-1 text-[8px] text-[#C7D0DC] disabled:opacity-40">Clear</button>
+              </div>
+            </div>
             <div className="grid max-h-[290px] grid-cols-3 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-4">
               {filtered.slice(0, 160).map((preset) => {
                 const activeCard = activeId === preset.id; const checked = selectedIds.includes(preset.id);
@@ -372,11 +413,14 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
                 <option value="">Choose collection</option>{collections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
               <button type="button" disabled={!collectionId} onClick={addToCollection} className="rounded bg-[#274B43] px-2.5 py-1.5 text-[8px] font-semibold text-[#D5F5EA] disabled:opacity-40">Add selected</button>
+              <button type="button" disabled={!collectionId || !selectedIds.length} onClick={removeFromCollection} className="rounded bg-[#4A3533] px-2 py-1.5 text-[8px] font-semibold text-[#F4D5D0] disabled:opacity-40">Remove selected</button>
+              <button type="button" disabled={!collectionId} onClick={deleteCollection} className="rounded bg-[#3B2B2B] px-2 py-1.5 text-[8px] font-semibold text-[#E8C5C5] disabled:opacity-40">Delete collection</button>
             </div>
             {currentCollection && <p className="mt-1 text-[8px] text-[#7F95AA]">{currentCollectionPresets.length} saved assets in “{currentCollection.name}”.</p>}
           </div>
           <div className="flex flex-wrap gap-1.5">
             <button type="button" disabled={busy || selectedIds.length === 0} onClick={() => void batchExport(selectedIds)} className="rounded bg-[#31536F] px-2.5 py-2 text-[8px] font-semibold text-white disabled:opacity-40">Batch ZIP ({selectedIds.length})</button>
+            <button type="button" disabled={busy || selectedIds.length === 0} onClick={() => void addSelectedToTimeline()} className="rounded bg-[#245548] px-2.5 py-2 text-[8px] font-semibold text-[#DBFFF2] disabled:opacity-40">Add selected to Timeline</button>
             <button type="button" disabled={busy || !currentCollection || !currentCollectionPresets.length} onClick={() => void batchExport(currentCollection?.presetIds ?? [], true)} className="rounded bg-[#3A4355] px-2.5 py-2 text-[8px] font-semibold text-[#E1E8F2] disabled:opacity-40">Export Collection</button>
             <button type="button" onClick={() => fileRef.current?.click()} className="rounded border border-[#45617E] bg-[#1A2A3B] px-2.5 py-2 text-[8px] font-semibold text-[#D6E9FC]">Import SVG / PNG / WebP</button>
             <input ref={fileRef} type="file" accept=".svg,image/svg+xml,image/png,image/webp" multiple className="hidden" onChange={(event) => void importFiles(event.target.files)} />
