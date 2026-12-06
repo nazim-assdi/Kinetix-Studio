@@ -114,6 +114,7 @@ interface ProjectBinPanelProps {
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
   onCreateMultiCamera: (assets: ProjectAsset[]) => void;
   onActivateMultiCameraAngle: (trackId: string) => void;
+  onApplyMotionPreset: (item: MotionPresetItem, targetClipId?: string | null) => void;
   onInsertAssetRange: (asset: ProjectAsset, sourceIn: number, duration: number) => void;
   onUpdateContentAwareFill: (clipId: string, settings: ContentAwareFillSettings) => void;
   onCreateProjectBackup: () => Promise<Blob>;
@@ -180,6 +181,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onAddAssetToTimeline,
   onCreateMultiCamera,
   onActivateMultiCameraAngle,
+  onApplyCatalogPreset,
   onInsertAssetRange,
   onUpdateContentAwareFill,
   onCreateProjectBackup,
@@ -671,6 +673,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             onAddAssetToTimeline={onAddAssetToTimeline}
             onCreateMultiCamera={onCreateMultiCamera}
             onActivateMultiCameraAngle={onActivateMultiCameraAngle}
+            onApplyMotionPreset={onApplyCatalogPreset}
+            onApplyEssentialGraphic={(props) => onUpdateSelectedTextProps(props)}
             onChangeDockTab={onChangeTab}
           />
         )}
