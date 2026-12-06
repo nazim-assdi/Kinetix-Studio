@@ -450,7 +450,9 @@ export interface TextLayerProps {
   letterSpacing: number;
   lineHeight?: number;
   /** Optional local typographic baseline curve. */
-  textPathMode?: 'none' | 'arc-up' | 'arc-down' | 'wave';
+  textPathMode?: 'none' | 'arc-up' | 'arc-down' | 'wave' | 'custom';
+  /** SVG path `d` data used by the custom Text-on-Path renderer. */
+  textPathData?: string;
   /** Radius in pixels for arc text paths. */
   textPathRadius?: number;
   /** Vertical amplitude in pixels for wave text paths. */
