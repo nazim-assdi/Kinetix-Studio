@@ -180,7 +180,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onAddAssetToTimeline,
   onCreateMultiCamera,
   onActivateMultiCameraAngle,
-  onApplyCatalogPreset,
   onInsertAssetRange,
   onUpdateContentAwareFill,
   onCreateProjectBackup,
