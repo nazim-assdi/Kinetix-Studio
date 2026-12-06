@@ -1578,9 +1578,12 @@ export default function App() {
   ) => {
     const clip = clips.find((item) => item.id === clipId);
     if (!clip) return;
-    const trimmed = trimClipEdge(clip, edge, newEdgeTime);
-    if (trimmed === clip || Math.abs(trimmed.duration - clip.duration) < 0.0001) return;
-    const delta = trimmed.duration - clip.duration;
+    const trimmedResult = trimClipEdge(clip, edge, newEdgeTime);
+    if (trimmedResult === clip || Math.abs(trimmedResult.duration - clip.duration) < 0.0001) return;
+    const delta = trimmedResult.duration - clip.duration;
+    // Ripple trim keeps the clip's timeline anchor fixed while shifting the
+    // following edits by the amount of material removed/added at either edge.
+    const trimmed = edge === 'left' ? { ...trimmedResult, start: clip.start } : trimmedResult;
     const oldEnd = clip.start + clip.duration;
     const locked = tracks.find((track) => track.id === clip.trackId)?.locked;
     if (locked) return;
