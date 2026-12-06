@@ -44,7 +44,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
   startNativeRender: (options: {
     width: number; height: number; fps: number; duration: number; projectName: string;
-    quality: 'compact' | 'balanced' | 'master' | 'fast';
+    quality: 'compact' | 'balanced' | 'master' | 'max' | 'fast';
   }): Promise<{ renderId: string; fileName: string; width: number; height: number; fps: number; duration: number }> =>
     ipcRenderer.invoke('kinetix:render-start', options),
   writeRenderChunk: (renderId: string, stream: RenderStream, bytes: ArrayBuffer): Promise<boolean> =>
