@@ -12,6 +12,7 @@ import { COLOR_PALETTES } from './colorPalettes';
 import { TEXT_ANIMATORS } from './textAnimators';
 import { EXTENDED_LIBRARY } from './extendedLibrary';
 import { PROCEDURAL_TEXTURE_CATALOG } from './textureLibrary';
+import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG } from './graphicAssetLibrary';
 
 export interface DaVinciLutPreset {
   id: string;
