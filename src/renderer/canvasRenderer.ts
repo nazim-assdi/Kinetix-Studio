@@ -79,6 +79,7 @@ export interface MediaCache {
   nativeOpenFxErrors: Map<string, string>;
   nativeOpenFxLastError: string;
   nativeOpenFxFrameReady?: () => void;
+  nativeOpenFxRenderEnabled: boolean;
   nativeOpenFxFrameContext: { fps: number; duration: number };
 }
 
@@ -97,6 +98,7 @@ export function createMediaCache(): MediaCache {
     nativeOpenFxPromises: new Map(),
     nativeOpenFxErrors: new Map(),
     nativeOpenFxLastError: '',
+    nativeOpenFxRenderEnabled: false,
     nativeOpenFxFrameContext: { fps: 30, duration: 1 },
   };
 }
@@ -1782,6 +1784,7 @@ function applyAdvancedPostEffect(
       const bridge = typeof window !== 'undefined' ? window.kinetixDesktop : undefined;
       if (
         bridge?.renderOpenFxFrame &&
+        mediaCache.nativeOpenFxRenderEnabled &&
         !mediaCache.nativeOpenFxPending.has(cacheKey) &&
         !mediaCache.nativeOpenFxFailed.has(cacheKey)
       ) {
@@ -1805,7 +1808,7 @@ function applyAdvancedPostEffect(
           mediaCache.nativeOpenFxFrames.set(cacheKey, output);
           mediaCache.nativeOpenFxFailed.delete(cacheKey);
           mediaCache.nativeOpenFxErrors.delete(cacheKey);
-          while (mediaCache.nativeOpenFxFrames.size > 24) {
+          while (mediaCache.nativeOpenFxFrames.size > 8) {
             const oldest = mediaCache.nativeOpenFxFrames.keys().next().value;
             if (oldest === undefined) break;
             mediaCache.nativeOpenFxFrames.delete(oldest);
@@ -2845,7 +2848,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     fps: Math.max(1, Math.min(120, composition.fps || 30)),
     duration: Math.max(0.1, Math.min(3600, composition.duration || 1)),
   };
-  if (onMediaLoaded) mediaCache.nativeOpenFxFrameReady = onMediaLoaded;
+  mediaCache.nativeOpenFxRenderEnabled = !isPlaying;
+  mediaCache.nativeOpenFxFrameReady = onMediaLoaded;
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
 
