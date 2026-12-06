@@ -248,7 +248,7 @@ export interface RotoBrushFrame {
   time: number;
   width: number;
   height: number;
-  /** Base64-encoded 8-bit alpha matte. */
+  /** PackBits-compressed/base64 8-bit alpha matte; legacy raw base64 project frames remain supported. */
   alpha: string;
   foregroundSeeds: RotoBrushSeed[];
   backgroundSeeds: RotoBrushSeed[];
