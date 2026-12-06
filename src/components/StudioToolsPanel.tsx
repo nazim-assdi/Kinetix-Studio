@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video, Wand2 } from 'lucide-react';
 import type { MotionPresetItem, ProjectAsset, TextLayerProps, TimelineClip, TimelineTrack } from '../types/editor';
@@ -80,7 +80,7 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
       camera = new THREE.PerspectiveCamera(78, 1, 0.1, 1000);
       leftCamera = camera.clone();
       rightCamera = camera.clone();
-      geometry = new THREE.SphereGeometry(300, 48, 32);
+      geometry = new THREE.SphereGeometry(300, 32, 20);
       geometry.scale(-1, 1, 1);
       texture = new THREE.VideoTexture(video);
       texture.colorSpace = THREE.SRGBColorSpace;
@@ -248,11 +248,14 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const [multicamMessage, setMulticamMessage] = useState('');
   const [plugins] = useState(() => listRegisteredEffectPlugins());
   const videoAssets = assets.filter((asset) => asset.kind === 'video' && Boolean(asset.src));
-  const motionTemplates = MEGA_CATALOG.filter((item) => item.category === 'Animation');
-  const filteredMotionTemplates = motionTemplates.filter((item) =>
-    !templateSearch.trim() || [item.name, item.description, item.vendor].join(' ').toLowerCase().includes(templateSearch.trim().toLowerCase())
-  );
-  const visibleMotionTemplates = filteredMotionTemplates.slice(0, templateLimit);
+  const motionTemplates = useMemo(() => MEGA_CATALOG.filter((item) => item.category === 'Animation'), []);
+  const filteredMotionTemplates = useMemo(() => {
+    const query = templateSearch.trim().toLowerCase();
+    return motionTemplates.filter((item) =>
+      !query || [item.name, item.description, item.vendor].join(' ').toLowerCase().includes(query)
+    );
+  }, [motionTemplates, templateSearch]);
+  const visibleMotionTemplates = useMemo(() => filteredMotionTemplates.slice(0, templateLimit), [filteredMotionTemplates, templateLimit]);
 
   const cleanupStream = () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
