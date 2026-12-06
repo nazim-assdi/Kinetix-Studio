@@ -297,7 +297,7 @@ async function renderWithPersistentOpenFxWorker(
     }
 
     const header = Buffer.from(
-      [request.fps, request.duration, request.time, request.overrides].join('\t') + '\n',
+      [request.fps, request.duration, request.time, request.overrides || '-'].join('\t') + '\n',
       'utf8',
     );
     await new Promise<void>((resolve, reject) => {
