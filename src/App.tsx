@@ -4105,7 +4105,7 @@ export default function App() {
               allClips={clips}
               playheadTime={playheadTime}
               onSeek={handleSeek}
-              onRequestFocus={focusControlsPanel}
+              onRequestFocus={() => focusPanel(selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls')}
               onApplyMotionPath={(targetClipId, sourcePathClipId) => {
                 const source = clips.find((clip) => clip.id === sourcePathClipId);
                 if (!source?.pathProps || source.pathProps.points.length < 2) return;
