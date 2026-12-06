@@ -275,7 +275,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const filteredEffectPresets = SHADER_EFFECT_PRESET_ITEMS.filter((item) =>
     !q || [item.name, item.description, item.effectType ?? ''].join(' ').toLowerCase().includes(q)
   );
-  const filteredAnimationPresets = filteredPacks.filter((item) => item.category === 'Animation');
   const filteredThreeDEffectGroups = THREE_D_EFFECT_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => !q || [item.name, item.detail, group.category].join(' ').toLowerCase().includes(q)),
@@ -317,6 +316,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     );
     return filtered;
   }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode]);
+  const filteredAnimationPresets = filteredPacks.filter((item) => item.category === 'Animation');
 
   const saveAiApiKey = async () => {
     const key = aiApiKey.trim();
