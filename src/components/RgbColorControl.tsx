@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Pipette, Copy } from 'lucide-react';
 
 interface RgbColorControlProps {
   label: string;
@@ -49,6 +50,25 @@ export const RgbColorControl: React.FC<RgbColorControlProps> = ({
     const next = { ...channels, [channel]: Math.max(0, Math.min(255, Math.round(nextValue))) };
     onChange(fromChannels(next.r, next.g, next.b));
   };
+  const pickScreenColor = async () => {
+    type EyeDropperResult = { sRGBHex: string };
+    type EyeDropperInstance = { open: () => Promise<EyeDropperResult> };
+    type EyeDropperConstructor = new () => EyeDropperInstance;
+    const EyeDropperApi = (window as Window & { EyeDropper?: EyeDropperConstructor }).EyeDropper;
+    if (!EyeDropperApi) return;
+    try {
+      const result = await new EyeDropperApi().open();
+      if (/^#[0-9a-f]{6}$/i.test(result.sRGBHex)) {
+        setHexDraft(result.sRGBHex.toUpperCase());
+        onChange(result.sRGBHex.toUpperCase());
+      }
+    } catch {
+      // Escape cancels the system colour sampling tool.
+    }
+  };
+  const copyHex = () => {
+    void navigator.clipboard?.writeText(hex).catch(() => undefined);
+  };
 
   return (
     <div className={`min-w-0 rounded border border-[#303744] bg-[#11151C] ${compact ? 'p-1.5 space-y-1' : 'p-2 space-y-1.5'} ${disabled ? 'opacity-50' : ''}`}>
@@ -63,24 +83,47 @@ export const RgbColorControl: React.FC<RgbColorControlProps> = ({
           className="h-6 w-8 shrink-0 cursor-pointer rounded border border-[#344255] bg-transparent disabled:cursor-not-allowed"
         />
         {!compact && (
-          <input
-            type="text"
-            aria-label={`${label} HEX color`}
-            value={hexDraft}
-            disabled={disabled}
-            maxLength={7}
-            spellCheck={false}
-            onChange={(event) => {
-              const next = event.target.value.trim().toUpperCase();
-              setHexDraft(next);
-              const candidate = next.startsWith('#') ? next : `#${next}`;
-              if (/^#[0-9A-F]{6}$/.test(candidate)) onChange(candidate);
-            }}
-            onBlur={() => setHexDraft(hex)}
-            className="w-[82px] min-w-0 rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 font-mono-tabular text-[9px] text-[#DCE6F3] disabled:cursor-not-allowed"
-          />
+          <>
+            <input
+              type="text"
+              aria-label={`${label} HEX color`}
+              value={hexDraft}
+              disabled={disabled}
+              maxLength={7}
+              spellCheck={false}
+              onChange={(event) => {
+                const next = event.target.value.trim().toUpperCase();
+                setHexDraft(next);
+                const candidate = next.startsWith('#') ? next : `#${next}`;
+                if (/^#[0-9A-F]{6}$/.test(candidate)) onChange(candidate);
+              }}
+              onBlur={() => setHexDraft(hex)}
+              className="w-[82px] min-w-0 rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 font-mono-tabular text-[9px] text-[#DCE6F3] disabled:cursor-not-allowed"
+            />
+            <button type="button" onClick={pickScreenColor} disabled={disabled || !(window as Window & { EyeDropper?: unknown }).EyeDropper}
+              title="Pick a colour from anywhere on screen" aria-label={`Sample ${label} from screen`}
+              className="rounded border border-[#344255] bg-[#182332] p-1.5 text-[#A7C7EE] hover:bg-[#263B55] disabled:cursor-not-allowed disabled:opacity-35">
+              <Pipette className="h-3 w-3" />
+            </button>
+            <button type="button" onClick={copyHex} disabled={disabled}
+              title="Copy HEX value" aria-label={`Copy ${label} HEX value`}
+              className="rounded border border-[#344255] bg-[#182332] p-1.5 text-[#91A1B6] hover:text-white disabled:opacity-35">
+              <Copy className="h-3 w-3" />
+            </button>
+          </>
         )}
       </div>
+      {!compact && (
+        <div className="flex items-center gap-1.5">
+          <span className="text-[8px] text-[#74849A]">Quick</span>
+          {['#FFFFFF', '#000000', '#38BDF8', '#A78BFA', '#F472B6', '#F59E0B', '#22C55E', '#EF4444'].map((color) => (
+            <button key={color} type="button" onClick={() => { setHexDraft(color); onChange(color); }}
+              title={color} aria-label={`Set ${label} to ${color}`}
+              className={`h-4 w-4 rounded-full border ${hex === color ? 'border-white ring-1 ring-[#60A5FA]' : 'border-[#58677B]'}`}
+              style={{ backgroundColor: color }} />
+          ))}
+        </div>
+      )}
       <div className="grid grid-cols-3 gap-1">
         {(['r', 'g', 'b'] as const).map((channel) => (
           <label key={channel} className="flex min-w-0 items-center gap-1 text-[8px] font-semibold uppercase text-[#7F8DA1]">
