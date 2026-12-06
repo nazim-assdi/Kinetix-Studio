@@ -30,6 +30,12 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     candidateCount: number;
     warning: string;
   } | null> => ipcRenderer.invoke('kinetix:scan-openfx-plugins'),
+  enableOpenFxPlugin: (request: { pluginFolder: string; library: string; identifier: string }): Promise<{ identifier: string; enabled: true } | null> =>
+    ipcRenderer.invoke('kinetix:enable-openfx-plugin', request),
+  renderOpenFxFrame: (request: {
+    identifier: string; width: number; height: number; fps: number; duration: number; time: number;
+    bytes: Uint8Array; params?: Record<string, number | string>;
+  }): Promise<Uint8Array> => ipcRenderer.invoke('kinetix:render-openfx-frame', request),
   importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
   startNativeRender: (options: {
     width: number; height: number; fps: number; duration: number; projectName: string;
