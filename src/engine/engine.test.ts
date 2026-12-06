@@ -43,6 +43,7 @@ import {
   EFFECT_LIBRARY,
   EFFECT_CATEGORY_ORDER,
   rippleDeleteClip,
+  rippleDeleteGap,
   duplicateClip,
   freezeFrameClip,
 } from './timelineOps';
@@ -1202,6 +1203,18 @@ test('parseSrtSubtitles imports numbered, multi-line and cue-settings SRT blocks
   assert.equal(cues[0].text, 'Hello & welcome\nsecond line');
   assert.equal(cues[1].start, 62.5);
   assert.equal(cues[1].end, 64);
+});
+
+test('rippleDeleteGap closes only the selected track and keeps other lanes in place', () => {
+  const beforeGap = makeClip({ id: 'gap_before', start: 0, duration: 2, trackId: 'track_v1' });
+  const afterGap = makeClip({ id: 'gap_after', start: 5, duration: 2, trackId: 'track_v1' });
+  const otherTrack = makeClip({ id: 'gap_audio', start: 5, duration: 2, trackId: 'track_a1' });
+  const result = rippleDeleteGap([beforeGap, afterGap, otherTrack], 'track_v1', 2, 3);
+  assert.equal(result.find((clip) => clip.id === 'gap_after')?.start, 2);
+  assert.equal(result.find((clip) => clip.id === 'gap_before')?.start, 0);
+  assert.equal(result.find((clip) => clip.id === 'gap_audio')?.start, 5);
+  const unchanged = [beforeGap];
+  assert.equal(rippleDeleteGap(unchanged, 'track_v1', 2, 0), unchanged);
 });
 
 test('rippleDeleteClip, duplicateClip, and freezeFrameClip preserve NLE invariants', () => {

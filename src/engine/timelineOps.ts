@@ -696,6 +696,32 @@ export function rippleDeleteClip(
     });
 }
 
+/**
+ * Ripple-closes an empty range on one track. Later clips on that track move left;
+ * other tracks remain in place so removing a gap does not unexpectedly desynchronise media.
+ */
+export function rippleDeleteGap(
+  clips: TimelineClip[],
+  trackId: string,
+  gapStart: number,
+  gapDuration: number
+): TimelineClip[] {
+  const safeStart = Math.max(0, gapStart);
+  const safeDuration = Math.max(0, gapDuration);
+  if (safeDuration <= 0.0001) return clips;
+  const gapEnd = safeStart + safeDuration;
+  let changed = false;
+  const next = clips.map((clip) => {
+    if (clip.trackId !== trackId || clip.start < gapEnd - 0.001) return clip;
+    changed = true;
+    return {
+      ...clip,
+      start: Math.max(safeStart, Number((clip.start - safeDuration).toFixed(3))),
+    };
+  });
+  return changed ? next : clips;
+}
+
 export function duplicateClip(clip: TimelineClip): TimelineClip {
   const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   return {

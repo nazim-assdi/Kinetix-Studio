@@ -66,6 +66,7 @@ import {
   duplicateClip,
   freezeFrameClip,
   rippleDeleteClip,
+  rippleDeleteGap,
   splitClipAtTime,
   splitClipsAtTime,
   trimClipEdge,
@@ -1773,6 +1774,11 @@ export default function App() {
     },
     [clips, tracks, selectedClipId, commitHistory]
   );
+  const handleRippleDeleteGap = useCallback((trackId: string, start: number, duration: number) => {
+    if (tracks.find((track) => track.id === trackId)?.locked) return;
+    const nextClips = rippleDeleteGap(clips, trackId, start, duration);
+    if (nextClips !== clips) commitHistory(tracks, nextClips);
+  }, [clips, tracks, commitHistory]);
 
   const handleDuplicateClip = useCallback(
     (clipId: string) => {
@@ -4497,6 +4503,7 @@ export default function App() {
           onSlideClip={handleSlideClip}
           onSplitClip={handleSplitClip}
           onRippleDeleteClip={handleRippleDeleteClip}
+          onDeleteGap={handleRippleDeleteGap}
           onToggleTrackFlag={handleToggleTrackFlag}
           onAddTrack={handleAddTrack}
           onDropAssetOnTrack={(assetId, trackId, time) => {
