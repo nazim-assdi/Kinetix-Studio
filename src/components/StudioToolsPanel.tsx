@@ -610,7 +610,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
     setCameraOffsets({});
   };
 
-  const cameraTracks = tracks.filter((track) => track.kind === 'video' && track.name.startsWith('Camera Angle '));
+  const cameraTracks = useMemo(() => tracks.filter((track) => track.kind === 'video' && track.name.startsWith('Camera Angle ')), [tracks]);
   useEffect(() => {
     if (section !== 'multicam') return;
     const switchAngle = (event: KeyboardEvent) => {
