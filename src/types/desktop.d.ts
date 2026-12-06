@@ -43,7 +43,7 @@ declare global {
       } | null>;
       startNativeRender: (options: {
         width: number; height: number; fps: number; duration: number; projectName: string;
-        quality: 'compact' | 'balanced' | 'master' | 'fast';
+        quality: 'compact' | 'balanced' | 'master' | 'max' | 'fast';
       }) => Promise<{
         renderId: string; fileName: string; width: number; height: number; fps: number; duration: number;
       }>;
