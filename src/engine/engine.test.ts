@@ -2328,7 +2328,7 @@ test('After Effects Effects & Presets blur families are registered as separate e
   const required = [
     'Gaussian Blur', 'Bilateral Blur', 'Box Blur', 'Camera Lens Blur',
     'CC Cross Blur', 'CC Radial Blur', 'CC Radial Fast Blur', 'CC Vector Blur',
-    'Channel Blur', 'Compound Blur', 'Directional Blur', 'Radial Zoom Blur',
+    'Channel Blur', 'Compound Blur', 'Directional Blur', 'Radial Blur',
     'Sharpen', 'Smart Blur', 'Unsharp Mask',
   ];
   for (const name of required) {
