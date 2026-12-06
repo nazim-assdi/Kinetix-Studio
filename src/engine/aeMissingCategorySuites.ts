@@ -229,6 +229,145 @@ const blurEffects: EffectPluginEffect[] = [
       return n ? [rr / n, gg / n, bb / n, alpha] : [red, green, blue, alpha];
     }, 520);
   }),
+  fx('box-blur', 'Box Blur', 'Blur & Sharpen', 'True separable box convolution with repeatable quality passes and alpha support.', [
+    param('radius', 'Radius', 8, 0, 40, 0.1), param('iterations', 'Iterations', 2, 1, 6, 1),
+  ], (input, out, frame, v) => {
+    const scale = Math.min(1, 720 / Math.max(1, input.width, input.height));
+    const width = Math.max(1, Math.round(input.width * scale)), height = Math.max(1, Math.round(input.height * scale));
+    const sample = document.createElement('canvas'); sample.width = width; sample.height = height;
+    const ctx = sample.getContext('2d', { willReadFrequently: true });
+    if (!ctx) { copy(input, out); return; }
+    ctx.drawImage(input, 0, 0, width, height);
+    const image = ctx.getImageData(0, 0, width, height);
+    let source = new Uint8ClampedArray(image.data), target = new Uint8ClampedArray(source.length);
+    const radius = Math.max(0, Math.min(40, Math.round(p(v, 'radius', 8) * scale)));
+    const passes = Math.max(1, Math.min(6, Math.round(p(v, 'iterations', 2))));
+    const blurAxis = (horizontal: boolean) => {
+      const outer = horizontal ? height : width, inner = horizontal ? width : height;
+      const span = radius * 2 + 1;
+      for (let line = 0; line < outer; line++) {
+        const sums = [0, 0, 0, 0];
+        for (let k = -radius; k <= radius; k++) {
+          const position = Math.max(0, Math.min(inner - 1, k));
+          const offset = (horizontal ? line * width + position : position * width + line) * 4;
+          for (let c = 0; c < 4; c++) sums[c] += source[offset + c];
+        }
+        for (let position = 0; position < inner; position++) {
+          const offset = (horizontal ? line * width + position : position * width + line) * 4;
+          for (let c = 0; c < 4; c++) target[offset + c] = sums[c] / span;
+          const removePosition = Math.max(0, Math.min(inner - 1, position - radius));
+          const addPosition = Math.max(0, Math.min(inner - 1, position + radius + 1));
+          const removeOffset = (horizontal ? line * width + removePosition : removePosition * width + line) * 4;
+          const addOffset = (horizontal ? line * width + addPosition : addPosition * width + line) * 4;
+          for (let c = 0; c < 4; c++) sums[c] += source[addOffset + c] - source[removeOffset + c];
+        }
+      }
+      const swap = source; source = target; target = swap;
+    };
+    for (let pass = 0; pass < passes && radius > 0; pass++) { blurAxis(true); blurAxis(false); }
+    image.data.set(source);
+    ctx.putImageData(image, 0, 0);
+    out.drawImage(sample, 0, 0, frame.width, frame.height);
+  }),
+  fx('cc-cross-blur', 'CC Cross Blur', 'Blur & Sharpen', 'Cross-axis directional diffusion with independently adjustable angle and sample density.', [
+    param('amount', 'Amount', 18, 0, 100), param('angle', 'Angle', 0, -180, 180), param('samples', 'Samples', 8, 2, 32, 1),
+  ], (input, out, frame, v) => {
+    const amount = p(v, 'amount', 18), count = Math.max(2, Math.min(32, Math.round(p(v, 'samples', 8))));
+    if (amount <= 0.01) { copy(input, out); return; }
+    const angle = p(v, 'angle', 0) * Math.PI / 180, dx = Math.cos(angle), dy = Math.sin(angle);
+    out.clearRect(0, 0, out.canvas.width, out.canvas.height);
+    out.save(); out.globalCompositeOperation = 'lighter';
+    const weight = 0.5 / (count * 2 + 1);
+    for (let axis = 0; axis < 2; axis++) {
+      const vx = axis === 0 ? dx : -dy, vy = axis === 0 ? dy : dx;
+      for (let i = -count; i <= count; i++) {
+        out.globalAlpha = weight;
+        out.drawImage(input, vx * amount * i / count, vy * amount * i / count, frame.width, frame.height);
+      }
+    }
+    out.restore();
+  }),
+  fx('cc-radial-blur', 'CC Radial Blur', 'Blur & Sharpen', 'High-quality centre-based zoom or spin blur with adjustable samples and focal point.', [
+    param('amount', 'Amount', 32, -100, 100), param('x', 'Center X', 50, 0, 100), param('y', 'Center Y', 50, 0, 100),
+    param('spin', 'Spin Degrees', 0, -180, 180), param('samples', 'Samples', 18, 2, 48, 1),
+  ], (input, out, frame, v) => {
+    const amount = p(v, 'amount', 32) / 100, spin = p(v, 'spin', 0) * Math.PI / 180;
+    const count = Math.max(2, Math.min(48, Math.round(p(v, 'samples', 18))));
+    if (Math.abs(amount) < 0.0001 && Math.abs(spin) < 0.0001) { copy(input, out); return; }
+    const cx = frame.width * p(v, 'x', 50) / 100, cy = frame.height * p(v, 'y', 50) / 100;
+    out.clearRect(0, 0, out.canvas.width, out.canvas.height);
+    out.save(); out.globalCompositeOperation = 'lighter';
+    for (let i = 0; i <= count; i++) {
+      const t = i / count - 0.5;
+      const scale = Math.max(0.05, 1 + amount * t);
+      out.globalAlpha = 1 / (count + 1);
+      out.translate(cx, cy); out.rotate(spin * t); out.scale(scale, scale);
+      out.drawImage(input, -cx, -cy, frame.width, frame.height);
+      out.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    out.restore();
+  }),
+  fx('cc-radial-fast-blur', 'CC Radial Fast Blur', 'Blur & Sharpen', 'Fast GPU-style radial zoom approximation with a fixed low-cost sample pattern.', [
+    param('amount', 'Amount', 28, -100, 100), param('x', 'Center X', 50, 0, 100), param('y', 'Center Y', 50, 0, 100),
+    param('quality', 'Quality', 1, 1, 3, 1),
+  ], (input, out, frame, v) => {
+    const amount = p(v, 'amount', 28) / 100, quality = Math.round(p(v, 'quality', 1));
+    const count = quality === 1 ? 6 : quality === 2 ? 10 : 14;
+    const cx = frame.width * p(v, 'x', 50) / 100, cy = frame.height * p(v, 'y', 50) / 100;
+    if (Math.abs(amount) < 0.0001) { copy(input, out); return; }
+    out.clearRect(0, 0, out.canvas.width, out.canvas.height);
+    out.save(); out.globalCompositeOperation = 'lighter';
+    for (let i = 0; i <= count; i++) {
+      const t = i / count - 0.5, scale = Math.max(0.08, 1 + amount * t);
+      out.globalAlpha = 1 / (count + 1);
+      out.translate(cx, cy); out.scale(scale, scale);
+      out.drawImage(input, -cx, -cy, frame.width, frame.height);
+      out.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    out.restore();
+  }),
+  fx('cc-vector-blur', 'CC Vector Blur', 'Blur & Sharpen', 'Smears detail along a luminance, RGB-gradient or procedural vector field with edge-safe sampling.', [
+    param('amount', 'Amount', 16, 0, 80), param('map', 'Vector Source (0=Luma, 1=RGB, 2=Procedural)', 0, 0, 2, 1),
+    param('contrast', 'Vector Contrast', 100, 0, 300), param('samples', 'Samples', 9, 2, 20, 1),
+  ], (input, out, _frame, v) => {
+    const amount = p(v, 'amount', 16), map = Math.round(p(v, 'map', 0)), contrast = p(v, 'contrast', 100) / 100;
+    const count = Math.max(2, Math.min(20, Math.round(p(v, 'samples', 9))));
+    pixels(input, out, (red, green, blue, alpha, x, y, src, w, h) => {
+      const at = (px: number, py: number) => (Math.max(0, Math.min(h - 1, py)) * w + Math.max(0, Math.min(w - 1, px))) * 4;
+      const left = at(x - 1, y), right = at(x + 1, y), up = at(x, y - 1), down = at(x, y + 1);
+      const fieldValue = (i: number) => map === 1 ? (src[i] - src[i + 2]) : luma(src[i], src[i + 1], src[i + 2]);
+      const gx = (fieldValue(right) - fieldValue(left)) * contrast / 255;
+      const gy = (fieldValue(down) - fieldValue(up)) * contrast / 255;
+      let vx = map === 2 ? Math.sin(y * 0.045 + x * 0.018) : gy;
+      let vy = map === 2 ? Math.cos(x * 0.04 - y * 0.021) : -gx;
+      const magnitude = Math.hypot(vx, vy);
+      if (magnitude < 0.008) { vx = 0; vy = 0; }
+      else { vx /= magnitude; vy /= magnitude; }
+      let rr = 0, gg = 0, bb = 0, aa = 0;
+      for (let s = 0; s <= count; s++) {
+        const t = s / count - 0.5, sx = Math.max(0, Math.min(w - 1, Math.round(x + vx * amount * t)));
+        const sy = Math.max(0, Math.min(h - 1, Math.round(y + vy * amount * t))), i = (sy * w + sx) * 4;
+        rr += src[i]; gg += src[i + 1]; bb += src[i + 2]; aa += src[i + 3];
+      }
+      const n = count + 1;
+      return [rr / n, gg / n, bb / n, aa / n];
+    }, 540);
+  }),
+  fx('sharpen-basic', 'Sharpen', 'Blur & Sharpen', 'Classic local-detail sharpening with radius, amount and noise-protection threshold.', [
+    param('amount', 'Amount', 40, 0, 200), param('radius', 'Radius', 1, 1, 4, 1), param('threshold', 'Threshold', 0, 0, 80),
+  ], (input, out, _f, v) => {
+    const amount = p(v, 'amount', 40) / 100, radius = Math.max(1, Math.min(4, Math.round(p(v, 'radius', 1))));
+    const threshold = p(v, 'threshold', 0);
+    pixels(input, out, (red, green, blue, alpha, x, y, src, w, h) => {
+      let rr = 0, gg = 0, bb = 0, n = 0;
+      for (let oy = -radius; oy <= radius; oy += radius) for (let ox = -radius; ox <= radius; ox += radius) {
+        const sx = Math.max(0, Math.min(w - 1, x + ox)), sy = Math.max(0, Math.min(h - 1, y + oy)), i = (sy * w + sx) * 4;
+        rr += src[i]; gg += src[i + 1]; bb += src[i + 2]; n++;
+      }
+      const sharpen = (source: number, blurred: number) => Math.abs(source - blurred) < threshold ? source : source + (source - blurred) * amount;
+      return [sharpen(red, rr / n), sharpen(green, gg / n), sharpen(blue, bb / n), alpha];
+    }, 720);
+  }),
 ];
 
 const colourEffects: EffectPluginEffect[] = [
