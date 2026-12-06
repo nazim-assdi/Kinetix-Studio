@@ -300,7 +300,14 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [paintDuration, setPaintDuration] = useState<'frame' | 'clip'>('frame');
   const paintGestureRef = useRef<{ clipId: string; stroke: PaintStroke } | null>(null);
   const cloneSourceRef = useRef<{ x: number; y: number } | null>(null);
+  const [paintColor, setPaintColor] = useState('#FF557A');
+  const [paintSize, setPaintSize] = useState(0.014);
+  const [paintOpacity, setPaintOpacity] = useState(100);
+  const [paintDuration, setPaintDuration] = useState<'frame' | 'clip'>('frame');
+  const paintGestureRef = useRef<{ clipId: string; stroke: PaintStroke } | null>(null);
+  const cloneSourceRef = useRef<{ x: number; y: number } | null>(null);
   const [panDraggingAngle, setPanDraggingAngle] = useState<ViewportCameraAngle | null>(null);
+  useEffect(() => { setPanToolActive(tool === 'hand'); }, [tool]);
   const panGestureRef = useRef<{ pointerId: number; angle: ViewportCameraAngle; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [activeZoomAngle, setActiveZoomAngle] = useState<ViewportCameraAngle>('active');
   const zoomLevel = viewportZooms[activeZoomAngle];
@@ -791,6 +798,38 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     onSelectClip(hitClip.id);
     const transform = evaluateClipTransform(hitClip, playheadTime);
 
+    if (tool === 'brush' || tool === 'eraser' || tool === 'clone') {
+      if (hitClip.kind !== 'image' && hitClip.kind !== 'video') return;
+      const point = {
+        x: Math.max(0, Math.min(1, geometry.x / Math.max(1, composition.width))),
+        y: Math.max(0, Math.min(1, geometry.y / Math.max(1, composition.height))),
+      };
+      if (tool === 'clone' && e.altKey) {
+        cloneSourceRef.current = point;
+        return;
+      }
+      if (tool === 'clone' && !cloneSourceRef.current) return;
+      const localTimelineTime = Math.max(0, Math.min(hitClip.duration, playheadTime - hitClip.start));
+      const elapsed = getClipSourceElapsedTime(hitClip, localTimelineTime);
+      const sourceTime = hitClip.sourceIn + (hitClip.reversed ? Math.max(0, hitClip.duration - elapsed) : elapsed);
+      const stroke: PaintStroke = {
+        id: typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `paint_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        mode: tool === 'eraser' ? 'erase' : tool === 'clone' ? 'clone' : 'paint',
+        points: [point],
+        color: paintColor,
+        size: paintSize,
+        opacity: paintOpacity,
+        time: sourceTime,
+        duration: paintDuration === 'clip' ? Math.max(0, hitClip.duration - localTimelineTime) : 0,
+        ...(tool === 'clone' && cloneSourceRef.current ? { cloneSource: { ...cloneSourceRef.current } } : {}),
+      };
+      paintGestureRef.current = { clipId: hitClip.id, stroke };
+      onUpdatePaintStroke?.(hitClip.id, stroke, false);
+      canvas.setPointerCapture(e.pointerId);
+      e.stopPropagation();
+      return;
+    }
+
     if (tool === 'roto') {
       if ((hitClip.kind === 'image' || hitClip.kind === 'video') && onRotoBrushSelect) {
         const layerX = localX / (layerScaleX || 1);
@@ -1007,6 +1046,21 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     const scaleX = geometry.scaleX;
     const scaleY = geometry.scaleY;
+    if (paintGestureRef.current) {
+      const gesture = paintGestureRef.current;
+      const point = {
+        x: Math.max(0, Math.min(1, geometry.x / Math.max(1, composition.width))),
+        y: Math.max(0, Math.min(1, geometry.y / Math.max(1, composition.height))),
+      };
+      const points = gesture.stroke.points;
+      const previous = points[points.length - 1];
+      if (!previous || Math.hypot((point.x - previous.x) * composition.width, (point.y - previous.y) * composition.height) >= 1.5) {
+        gesture.stroke = { ...gesture.stroke, points: [...points, point] };
+        paintGestureRef.current = gesture;
+        onUpdatePaintStroke?.(gesture.clipId, gesture.stroke, false);
+      }
+      return;
+    }
     if (tool === 'pen' && penHandleRef.current) {
       const compX = geometry.x;
       const compY = geometry.y;
@@ -1179,6 +1233,13 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     e: React.PointerEvent<HTMLCanvasElement>,
     canvas: HTMLCanvasElement
   ) => {
+    if (paintGestureRef.current) {
+      const gesture = paintGestureRef.current;
+      onUpdatePaintStroke?.(gesture.clipId, gesture.stroke, true);
+      paintGestureRef.current = null;
+      try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      return;
+    }
     if (dragRef.current || penHandleRef.current) {
       try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
       dragRef.current = null;
@@ -1479,6 +1540,24 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             aria-pressed={panToolActive}
             className={`rounded p-1.5 transition-colors ${panToolActive ? 'bg-[#253B57] text-[#93C5FD]' : 'text-[#9BA1AD] hover:bg-[#232730] hover:text-white'}`}
           ><Hand className="h-3.5 w-3.5" /></button>
+          {['brush', 'clone', 'eraser'].includes(tool) && (
+            <div className="flex items-center gap-2 rounded-md border border-[#3D394A] bg-[#17151E] px-2 py-1">
+              <span className="text-[9px] font-semibold text-[#C7B8E8]">{tool === 'brush' ? 'Brush' : tool === 'clone' ? 'Clone' : 'Eraser'}</span>
+              {tool !== 'eraser' && (
+                <input aria-label="Paint color" title="Paint color" type="color" value={paintColor} onChange={(event) => setPaintColor(event.target.value)} className="h-5 w-6 cursor-pointer rounded border-0 bg-transparent p-0" />
+              )}
+              <label className="flex items-center gap-1 text-[9px] text-[#A6A4B4]">Size
+                <input aria-label="Paint brush size" type="range" min="0.002" max="0.08" step="0.001" value={paintSize} onChange={(event) => setPaintSize(Number(event.target.value))} className="w-16 accent-[#A78BFA]" />
+              </label>
+              <label className="flex items-center gap-1 text-[9px] text-[#A6A4B4]">Opacity
+                <input aria-label="Paint opacity" type="range" min="5" max="100" step="1" value={paintOpacity} onChange={(event) => setPaintOpacity(Number(event.target.value))} className="w-14 accent-[#A78BFA]" />
+              </label>
+              <select aria-label="Paint duration" value={paintDuration} onChange={(event) => setPaintDuration(event.target.value as 'frame' | 'clip')} className="rounded border border-[#363244] bg-[#111015] px-1.5 py-1 text-[9px] text-[#D9D2E8]">
+                <option value="frame">This frame</option><option value="clip">Remainder of clip</option>
+              </select>
+              {tool === 'clone' && <span className="hidden 2xl:inline text-[8px] text-[#A6A4B4]">{cloneSourceRef.current ? 'Alt-click to resample' : 'Alt-click source'}</span>}
+            </div>
+          )}
           <button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
           <button type="button" onClick={() => selectedClipId && onRecordSelectedPose?.(selectedClipId)} disabled={!selectedClipId || !onRecordSelectedPose} title="Record transform keyframes at the current playhead" className="flex items-center gap-1 rounded-md border border-[#654B22] bg-[#2B2114] px-2 py-1 text-[10px] font-semibold text-[#FDE68A] hover:bg-[#423019] disabled:opacity-40"><Diamond className="h-3 w-3" /><span className="hidden 2xl:inline">Record Pose</span></button>
           <select
