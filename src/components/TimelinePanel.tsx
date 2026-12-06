@@ -1401,7 +1401,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         <div
           ref={lanesScrollRef}
           onWheel={handleTimelineWheel}
-          onPointerDown={(event) => { if (event.target === event.currentTarget) beginTimelinePan(event); }}
+          onPointerDown={(event) => { beginTimelinePan(event); }}
           onScroll={syncLaneScroll}
           className="flex-1 overflow-auto relative bg-[#111215]"
           onClick={() => setSelectedKf(null)}
