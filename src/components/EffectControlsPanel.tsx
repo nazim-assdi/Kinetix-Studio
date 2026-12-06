@@ -222,17 +222,41 @@ const GradientEditor: React.FC<GradientEditorProps> = ({ label, value, fallbackS
   const gradient: GradientFill = value ?? {
     type: 'linear',
     angle: 0,
-    stops: [{ offset: 0, color: fallbackStart }, { offset: 1, color: fallbackEnd }],
+    stops: [{ offset: 0, color: fallbackStart, opacity: 1 }, { offset: 1, color: fallbackEnd, opacity: 1 }],
   };
-  const stops = gradient.stops.length >= 2 ? gradient.stops : [
-    { offset: 0, color: fallbackStart },
-    { offset: 1, color: fallbackEnd },
-  ];
-  const updateStop = (index: number, color: string) => {
-    const next = [...stops];
-    next[index] = { ...next[index], offset: index === 0 ? 0 : 1, color };
+  const stops = [...(gradient.stops.length >= 2 ? gradient.stops : [
+    { offset: 0, color: fallbackStart, opacity: 1 },
+    { offset: 1, color: fallbackEnd, opacity: 1 },
+  ])].sort((a, b) => a.offset - b.offset);
+
+  const updateStop = (index: number, patch: Partial<GradientFill['stops'][number]>) => {
+    const next = stops.map((stop, stopIndex) => stopIndex === index
+      ? { ...stop, ...patch, offset: Math.max(0, Math.min(1, patch.offset ?? stop.offset)), opacity: Math.max(0, Math.min(1, patch.opacity ?? stop.opacity ?? 1)) }
+      : stop);
     onChange({ ...gradient, stops: next });
   };
+
+  const addStop = () => {
+    if (stops.length >= 8) return;
+    let largestGap = -1;
+    let offset = 0.5;
+    let color = fallbackStart;
+    for (let index = 0; index < stops.length - 1; index++) {
+      const gap = stops[index + 1].offset - stops[index].offset;
+      if (gap > largestGap) {
+        largestGap = gap;
+        offset = (stops[index].offset + stops[index + 1].offset) / 2;
+        color = stops[index].color;
+      }
+    }
+    onChange({ ...gradient, stops: [...stops, { offset, color, opacity: 1 }].sort((a, b) => a.offset - b.offset) });
+  };
+
+  const previewStops = stops.map((stop) => `${stop.color} ${Math.round(stop.offset * 100)}%`).join(', ');
+  const preview = gradient.type === 'radial'
+    ? `radial-gradient(circle, ${previewStops})`
+    : `linear-gradient(${gradient.angle}deg, ${previewStops})`;
+
   return (
     <div className="rounded border border-[#303744] bg-[#11151C] p-2 space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -244,9 +268,43 @@ const GradientEditor: React.FC<GradientEditorProps> = ({ label, value, fallbackS
       </div>
       {value && (
         <>
-          <div className="grid grid-cols-2 gap-2">
-            <RgbColorControl compact label="Start" value={stops[0].color} onChange={(color) => updateStop(0, color)} />
-            <RgbColorControl compact label="End" value={stops[stops.length - 1].color} onChange={(color) => updateStop(stops.length - 1, color)} />
+          <div className="h-7 rounded border border-[#3B4657]" style={{ background: preview }} aria-label="Gradient preview" />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[9px] text-[#8794A6]">{stops.length} colour stops · drag sliders to tune the blend</span>
+            <button type="button" onClick={addStop} disabled={stops.length >= 8}
+              className="rounded border border-[#36557C] bg-[#17283B] px-2 py-1 text-[9px] font-semibold text-[#BFD8F6] disabled:opacity-40">+ Add Stop</button>
+          </div>
+          <div className="space-y-2">
+            {stops.map((stop, index) => (
+              <div key={index} className="rounded border border-[#2D3847] bg-[#0E141C] p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[9px] font-semibold text-[#B9C8DA]">Stop {index + 1}</span>
+                  <span className="font-mono text-[9px] text-[#8DA6C4]">{Math.round(stop.offset * 100)}%</span>
+                  {stops.length > 2 && (
+                    <button type="button" onClick={() => onChange({ ...gradient, stops: stops.filter((_, stopIndex) => stopIndex !== index) })}
+                      aria-label={`Remove gradient stop ${index + 1}`}
+                      className="rounded px-1.5 py-0.5 text-[9px] text-[#E59AA3] hover:bg-[#352027]">Remove</button>
+                  )}
+                </div>
+                <div className="mt-1 grid grid-cols-[auto_1fr] items-center gap-2">
+                  <input type="color" aria-label={`Gradient stop ${index + 1} color`} value={stop.color}
+                    onChange={(event) => updateStop(index, { color: event.target.value.toUpperCase() })}
+                    className="h-7 w-9 cursor-pointer rounded border border-[#3B4657] bg-transparent" />
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="text-[8px] text-[#8393A8]">Position
+                      <input type="range" min={0} max={100} step={1} value={Math.round(stop.offset * 100)}
+                        onChange={(event) => updateStop(index, { offset: Number(event.target.value) / 100 })}
+                        className="mt-1 w-full accent-[#60A5FA]" />
+                    </label>
+                    <label className="text-[8px] text-[#8393A8]">Opacity · {Math.round((stop.opacity ?? 1) * 100)}%
+                      <input type="range" min={0} max={100} step={1} value={Math.round((stop.opacity ?? 1) * 100)}
+                        onChange={(event) => updateStop(index, { opacity: Number(event.target.value) / 100 })}
+                        className="mt-1 w-full accent-[#8B5CF6]" />
+                    </label>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
           <div className="grid grid-cols-2 gap-2 items-end">
             <label className="text-[9px] text-[#8794A6]">Gradient Type
