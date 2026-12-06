@@ -1,0 +1,392 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { GraphicAssetPreset } from '../data/graphicAssetLibrary';
+import { GRAPHIC_ICON_PRESETS, TRANSPARENT_PNG_PRESETS, renderGraphicSvgMarkup } from '../data/graphicAssetLibrary';
+import type { ProjectAsset } from '../types/editor';
+
+type GraphicKind = 'icon' | 'png';
+type ExportFormat = 'svg' | 'png' | 'webp';
+type GraphicStyle = 'Original' | 'Monochrome' | 'Neon' | 'Isometric';
+interface GraphicCollection { id: string; name: string; presetIds: string[]; }
+interface GraphicStudioPanelProps { onAddAssetToTimeline: (asset: ProjectAsset) => void; }
+
+const STORAGE_KEY = 'kinetix_graphic_studio_collections_v1';
+
+function readCollections(): GraphicCollection[] {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((item) => item && typeof item.id === 'string' && typeof item.name === 'string' && Array.isArray(item.presetIds));
+  } catch { return []; }
+}
+function sanitizeSvg(source: string): string {
+  return source.replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(['"])[\s\S]*?\1/gi, '')
+    .replace(/\s(?:href|xlink:href)\s*=\s*(['"])\s*(?:javascript:|https?:|\/\/)[\s\S]*?\1/gi, '')
+    .replace(/url\(\s*['"]?\s*(?:https?:|\/\/)[^)]+\)/gi, 'none');
+}
+function svgUrl(markup: string): string { return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup); }
+function recolorSvg(markup: string, preset: GraphicAssetPreset, colors: { accent: string; base: string; detail: string }, style: GraphicStyle, strokeWidth: number): string {
+  let result = markup;
+  const replace = (from: string, to: string) => { result = result.split(from).join(to); };
+  if (style === 'Monochrome') {
+    replace(preset.accent, colors.accent);
+    replace(preset.detail, colors.accent);
+    replace(preset.base, '#F3F6FA');
+  } else {
+    replace(preset.accent, colors.accent);
+    replace(preset.base, colors.base);
+    replace(preset.detail, colors.detail);
+  }
+  result = result.replace(/stroke-width='[\d.]+x?'/g, "stroke-width='" + strokeWidth + "'");
+  if (style === 'Neon') {
+    result = result.replace('</defs>', "<filter id='graphic-studio-neon' x='-60%' y='-60%' width='220%' height='220%'><feGaussianBlur stdDeviation='6' result='blur'/><feMerge><feMergeNode/><feMergeNode in='SourceGraphic'/></feMerge></filter></defs>");
+    result = result.replace("filter='url(#graphic-shadow)'", "filter='url(#graphic-studio-neon)'");
+  } else if (style === 'Isometric') {
+    result = result.replace(/<g transform='([^']*)'/, (_match, transform: string) => "<g transform='" + transform + " skewY(11) rotate(-7 256 256)'");
+  }
+  return sanitizeSvg(result);
+}
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; document.body.appendChild(link); link.click(); link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+async function rasterizeSvg(markup: string, size: number, mime: 'image/png' | 'image/webp', crop: boolean): Promise<{ blob: Blob; width: number; height: number }> {
+  const objectUrl = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
+  try {
+    const image = new Image();
+    await new Promise<void>((resolve, reject) => { image.onload = () => resolve(); image.onerror = () => reject(new Error('SVG rendering failed.')); image.src = objectUrl; });
+    const source = document.createElement('canvas');
+    source.width = size; source.height = size;
+    const ctx = source.getContext('2d', { alpha: true, willReadFrequently: crop });
+    if (!ctx) throw new Error('Canvas is unavailable.');
+    ctx.clearRect(0, 0, size, size); ctx.drawImage(image, 0, 0, size, size);
+    let left = 0, top = 0, width = size, height = size;
+    if (crop) {
+      const data = ctx.getImageData(0, 0, size, size).data;
+      let minX = size, minY = size, maxX = -1, maxY = -1;
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        if (data[(y * size + x) * 4 + 3] > 8) {
+          minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+        }
+      }
+      if (maxX >= minX && maxY >= minY) {
+        const pad = Math.max(2, Math.round(Math.max(maxX - minX + 1, maxY - minY + 1) * 0.045));
+        left = Math.max(0, minX - pad); top = Math.max(0, minY - pad);
+        width = Math.min(size - left, maxX - minX + 1 + pad * 2);
+        height = Math.min(size - top, maxY - minY + 1 + pad * 2);
+      }
+    }
+    const output = document.createElement('canvas'); output.width = width; output.height = height;
+    const out = output.getContext('2d', { alpha: true });
+    if (!out) throw new Error('Canvas output is unavailable.');
+    out.clearRect(0, 0, width, height); out.drawImage(source, left, top, width, height, 0, 0, width, height);
+    const blob = await new Promise<Blob>((resolve, reject) => output.toBlob((value) => value ? resolve(value) : reject(new Error('Raster export failed.')), mime, 0.94));
+    return { blob, width, height };
+  } finally { URL.revokeObjectURL(objectUrl); }
+}
+function crc32(bytes: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) { crc ^= bytes[i]; for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1)); }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+async function makeZip(files: Array<{ name: string; blob: Blob }>): Promise<Blob> {
+  const encoder = new TextEncoder(); const local: BlobPart[] = []; const central: BlobPart[] = []; let offset = 0;
+  for (const file of files) {
+    const name = encoder.encode(file.name); const data = new Uint8Array(await file.blob.arrayBuffer()); const crc = crc32(data);
+    const lh = new Uint8Array(30 + name.length); const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true); lv.setUint16(8, 0, true);
+    lv.setUint32(14, crc, true); lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true); lv.setUint16(26, name.length, true); lh.set(name, 30);
+    local.push(lh, data);
+    const ch = new Uint8Array(46 + name.length); const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true);
+    cv.setUint32(16, crc, true); cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true); cv.setUint16(28, name.length, true); cv.setUint32(42, offset, true); ch.set(name, 46);
+    central.push(ch); offset += lh.length + data.length;
+  }
+  const centralSize = central.reduce((sum, item) => sum + (item as Uint8Array).length, 0);
+  const end = new Uint8Array(22); const ev = new DataView(end.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true); ev.setUint32(16, offset, true);
+  return new Blob([...local, ...central, end], { type: 'application/zip' });
+}
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('File read failed.')); reader.onerror = () => reject(new Error('File read failed.')); reader.readAsDataURL(blob); });
+}
+function makeProjectAsset(name: string, src: string, width: number, height: number): ProjectAsset {
+  return { id: 'graphic_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8), name, kind: 'image', src, thumbnail: src, duration: 8, width, height };
+}
+
+export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAssetToTimeline }) => {
+  const [kind, setKind] = useState<GraphicKind>('icon');
+  const [search, setSearch] = useState('');
+  const [family, setFamily] = useState('All families');
+  const [activeId, setActiveId] = useState(GRAPHIC_ICON_PRESETS[0]?.id ?? '');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [size, setSize] = useState<2048 | 4096>(2048);
+  const [format, setFormat] = useState<ExportFormat>('png');
+  const [crop, setCrop] = useState(true);
+  const [style, setStyle] = useState<GraphicStyle>('Original');
+  const [stroke, setStroke] = useState(12);
+  const [accent, setAccent] = useState('#5B8DEF');
+  const [base, setBase] = useState('#DCE9FF');
+  const [detail, setDetail] = useState('#244778');
+  const [sourceOverride, setSourceOverride] = useState('');
+  const [collections, setCollections] = useState<GraphicCollection[]>(readCollections);
+  const [collectionId, setCollectionId] = useState('');
+  const [collectionName, setCollectionName] = useState('');
+  const [status, setStatus] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const presets = kind === 'icon' ? GRAPHIC_ICON_PRESETS : TRANSPARENT_PNG_PRESETS;
+  const allPresets = useMemo(() => [...GRAPHIC_ICON_PRESETS, ...TRANSPARENT_PNG_PRESETS], []);
+  const familyOptions = useMemo(() => [...new Set(presets.map((item) => item.familyName))].sort(), [presets]);
+  const filtered = useMemo(() => presets.filter((item) => {
+    const term = search.trim().toLowerCase();
+    return (family === 'All families' || item.familyName === family) &&
+      (!term || (item.name + ' ' + item.description + ' ' + item.familyName).toLowerCase().includes(term));
+  }), [presets, family, search]);
+  const active = allPresets.find((item) => item.id === activeId) ?? presets[0] ?? null;
+
+  useEffect(() => {
+    if (!active) return;
+    setAccent(active.accent); setBase(active.base); setDetail(active.detail);
+    setSourceOverride(''); setStroke(12); setStyle('Original');
+  }, [active?.id]);
+  useEffect(() => { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(collections)); }, [collections]);
+
+  const buildSvg = (preset: GraphicAssetPreset): string => {
+    const original = renderGraphicSvgMarkup(preset.id, preset.kind);
+    return original ? recolorSvg(original, preset, { accent, base, detail }, style, stroke) : '';
+  };
+  const generated = active ? buildSvg(active) : '';
+  const workingSvg = sanitizeSvg(sourceOverride.trim() || generated);
+  const preview = workingSvg.startsWith('<svg') ? svgUrl(workingSvg) : '';
+  const toggleSelected = (id: string) => setSelectedIds((prev) => prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]);
+  const resolvePresets = (ids: string[]) => ids.map((id) => allPresets.find((item) => item.id === id)).filter((item): item is GraphicAssetPreset => Boolean(item));
+
+  const exportOne = async (preset: GraphicAssetPreset, exportFormat: ExportFormat, svg: string) => {
+    if (exportFormat === 'svg') {
+      downloadBlob(new Blob([sanitizeSvg(svg)], { type: 'image/svg+xml;charset=utf-8' }), preset.id + '.svg'); return;
+    }
+    const raster = await rasterizeSvg(svg, size, exportFormat === 'webp' ? 'image/webp' : 'image/png', crop);
+    downloadBlob(raster.blob, preset.id + '-' + raster.width + 'x' + raster.height + '.' + exportFormat);
+  };
+  const exportActive = async () => {
+    if (!active || !workingSvg.startsWith('<svg')) return;
+    setBusy(true); setStatus(null);
+    try { await exportOne(active, format, workingSvg); setStatus(active.name + ' exported as ' + format.toUpperCase() + '.'); }
+    catch (error) { setStatus(error instanceof Error ? error.message : 'Export failed.'); }
+    finally { setBusy(false); }
+  };
+  const addActive = async () => {
+    if (!active || !workingSvg.startsWith('<svg')) return;
+    setBusy(true); setStatus(null);
+    try {
+      const raster = await rasterizeSvg(workingSvg, size, 'image/png', crop);
+      const dataUrl = await readBlobAsDataUrl(raster.blob);
+      onAddAssetToTimeline(makeProjectAsset(active.name, dataUrl, raster.width, raster.height));
+      setStatus('Added ' + active.name + ' to the Project Bin and timeline.');
+    } catch (error) { setStatus(error instanceof Error ? error.message : 'Could not add this graphic.'); }
+    finally { setBusy(false); }
+  };
+  const batchExport = async (ids: string[], fromCollection = false) => {
+    const selected = resolvePresets(ids);
+    const limit = format === 'svg' ? 40 : size === 4096 ? 6 : 12;
+    const chosen = selected.slice(0, limit);
+    if (!chosen.length) { setStatus('Select assets first.'); return; }
+    setBusy(true); setStatus(null);
+    try {
+      const files: Array<{ name: string; blob: Blob }> = [];
+      for (const preset of chosen) {
+        const svg = buildSvg(preset);
+        if (!svg) continue;
+        if (format === 'svg') files.push({ name: preset.familyId + '/' + preset.id + '.svg', blob: new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }) });
+        else {
+          const raster = await rasterizeSvg(svg, size, format === 'webp' ? 'image/webp' : 'image/png', crop);
+          files.push({ name: preset.familyId + '/' + preset.id + '-' + raster.width + 'x' + raster.height + '.' + format, blob: raster.blob });
+        }
+      }
+      downloadBlob(await makeZip(files), 'kinetix-' + (fromCollection ? 'collection' : 'graphic-batch') + '-' + Date.now() + '.zip');
+      setStatus('ZIP ready: ' + files.length + ' assets exported.');
+    } catch (error) { setStatus(error instanceof Error ? error.message : 'Batch export failed.'); }
+    finally { setBusy(false); }
+  };
+
+  const createCollection = () => {
+    const name = collectionName.trim(); if (!name) return;
+    const item = { id: 'collection_' + Date.now().toString(36), name, presetIds: selectedIds.length ? selectedIds : (active ? [active.id] : []) };
+    setCollections((prev) => [...prev, item]); setCollectionId(item.id); setCollectionName('');
+    setStatus('Collection "' + name + '" saved on this device.');
+  };
+  const addToCollection = () => {
+    if (!collectionId) return;
+    const additions = selectedIds.length ? selectedIds : (active ? [active.id] : []);
+    setCollections((prev) => prev.map((item) => item.id === collectionId ? { ...item, presetIds: [...new Set([...item.presetIds, ...additions])] } : item));
+    setStatus('Selected assets added to collection.');
+  };
+  const currentCollection = collections.find((item) => item.id === collectionId) ?? null;
+  const currentCollectionPresets = currentCollection ? resolvePresets(currentCollection.presetIds) : [];
+
+  const importFiles = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setBusy(true); setStatus(null);
+    try {
+      let imported = 0;
+      for (const file of Array.from(files)) {
+        const accepted = file.type === 'image/png' || file.type === 'image/webp' || file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+        if (!accepted) continue;
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader(); reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Import read failed.'));
+          reader.onerror = () => reject(new Error('Import read failed.')); reader.readAsDataURL(file);
+        });
+        const image = new Image();
+        const dimensions = await new Promise<{ width: number; height: number }>((resolve) => {
+          image.onload = () => resolve({ width: image.naturalWidth || 2048, height: image.naturalHeight || 2048 });
+          image.onerror = () => resolve({ width: 2048, height: 2048 }); image.src = dataUrl;
+        });
+        onAddAssetToTimeline(makeProjectAsset(file.name.replace(/\.[^.]+$/, ''), dataUrl, dimensions.width, dimensions.height)); imported++;
+      }
+      setStatus(imported ? imported + ' asset(s) imported to the Project Bin and timeline.' : 'Choose SVG, PNG or WebP files.');
+    } catch (error) { setStatus(error instanceof Error ? error.message : 'Import failed.'); }
+    finally { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }
+  };
+
+  return (
+    <section className="overflow-hidden rounded-xl border border-[#34485E] bg-[#111821] shadow-[0_8px_28px_rgba(0,0,0,.18)]">
+      <header className="flex items-center justify-between gap-2 border-b border-[#2B3A4B] bg-gradient-to-r from-[#1A2B40] via-[#172536] to-[#1B2330] px-3 py-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[.12em] text-[#D9E9FC]"><span className="text-base">✦</span> Kinetix Graphic Studio</div>
+          <p className="mt-0.5 text-[9px] text-[#8FA7C0]">Browse · Recolor · Edit SVG · Batch export · Collections</p>
+        </div>
+        <span className="shrink-0 rounded-full border border-[#3B5B7B] bg-[#1C3550] px-2 py-1 text-[9px] font-semibold text-[#B8D8FA]">2,000 assets</span>
+      </header>
+
+      <div className="space-y-3 p-3">
+        <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-[#0D131B] p-1">
+          <button type="button" onClick={() => { setKind('icon'); setFamily('All families'); setActiveId(GRAPHIC_ICON_PRESETS[0]?.id ?? ''); setSourceOverride(''); }}
+            className={'rounded-md px-2 py-2 text-[10px] font-semibold ' + (kind === 'icon' ? 'bg-[#294B70] text-white shadow' : 'text-[#8FA0B5] hover:text-white')}>Icon Sets · 1,000</button>
+          <button type="button" onClick={() => { setKind('png'); setFamily('All families'); setActiveId(TRANSPARENT_PNG_PRESETS[0]?.id ?? ''); setSourceOverride(''); }}
+            className={'rounded-md px-2 py-2 text-[10px] font-semibold ' + (kind === 'png' ? 'bg-[#715033] text-white shadow' : 'text-[#A99884] hover:text-white')}>PNG Assets · 1,000</button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="block"><span className="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-[#8294AA]">Search assets</span>
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Laptop, faceless people, office..." className="w-full rounded-md border border-[#344354] bg-[#0B1118] px-2.5 py-2 text-[10px] text-[#E6EDF6] outline-none focus:border-[#5F92C6]" />
+          </label>
+          <label className="block"><span className="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-[#8294AA]">Family</span>
+            <select value={family} onChange={(event) => setFamily(event.target.value)} className="w-full rounded-md border border-[#344354] bg-[#0B1118] px-2.5 py-2 text-[10px] text-[#E6EDF6]">
+              <option>All families</option>{familyOptions.map((item) => <option key={item}>{item}</option>)}
+            </select>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,.9fr)]">
+          <div className="min-w-0 space-y-2">
+            <div className="flex items-center justify-between gap-2"><span className="text-[9px] font-semibold uppercase tracking-wide text-[#90A4BB]">{filtered.length.toLocaleString()} assets found</span><span className="text-[9px] text-[#71849A]">{selectedIds.length} selected</span></div>
+            <div className="grid max-h-[290px] grid-cols-3 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-4">
+              {filtered.slice(0, 160).map((preset) => {
+                const activeCard = activeId === preset.id; const checked = selectedIds.includes(preset.id);
+                const thumb = renderGraphicSvgMarkup(preset.id, preset.kind) ?? '';
+                return <div key={preset.id} className={'relative overflow-hidden rounded-lg border ' + (activeCard ? 'border-[#6CA3DD] bg-[#1A2B3E]' : 'border-[#2D3948] bg-[#111720]')}>
+                  <button type="button" onClick={() => { setActiveId(preset.id); setSourceOverride(''); }} className="block w-full p-1.5" title={preset.description}>
+                    <div className="flex aspect-square items-center justify-center rounded-md border border-[#354456] bg-[linear-gradient(45deg,#26313A_25%,transparent_25%,transparent_75%,#26313A_75%),linear-gradient(45deg,#26313A_25%,#101820_25%,#101820_75%,#26313A_75%)] bg-[length:14px_14px] bg-[position:0_0,7px_7px]">
+                      <img src={svgUrl(thumb)} alt={preset.name} loading="lazy" className="h-full w-full object-contain p-1" />
+                    </div>
+                    <span className="mt-1 block truncate text-[8px] font-medium text-[#D4DFEC]">{preset.name.replace(preset.familyName + ' · ', '')}</span>
+                  </button>
+                  <label className="absolute right-1 top-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded border border-[#54708E] bg-[#0C131C]/90">
+                    <input type="checkbox" checked={checked} onChange={() => toggleSelected(preset.id)} aria-label={'Select ' + preset.name} className="h-3 w-3 accent-[#65A5E8]" />
+                  </label>
+                </div>;
+              })}
+            </div>
+            {filtered.length > 160 && <p className="text-[8px] text-[#788DA4]">Showing first 160 matches. Use search or family filter to narrow the catalogue.</p>}
+          </div>
+
+          <div className="min-w-0 space-y-2.5 rounded-lg border border-[#2D3D4F] bg-[#0D141D] p-2.5">
+            {active ? <>
+              <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-[10px] font-semibold text-[#E0ECF9]">{active.name}</div><p className="mt-0.5 text-[8px] text-[#8094AA]">{active.familyName}</p></div><span className="shrink-0 rounded bg-[#1D2B3B] px-1.5 py-1 text-[8px] text-[#9EB8D3]">SVG vector</span></div>
+              <div className="flex aspect-square max-h-[185px] items-center justify-center rounded-lg border border-[#35465A] bg-[linear-gradient(45deg,#222E3B_25%,transparent_25%,transparent_75%,#222E3B_75%),linear-gradient(45deg,#222E3B_25%,#101820_25%,#101820_75%,#222E3B_75%)] bg-[length:18px_18px] bg-[position:0_0,9px_9px] p-2">
+                {preview && <img src={preview} alt="Graphic asset preview" className="h-full w-full object-contain" />}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {[{ label: 'Accent', value: accent, set: setAccent }, { label: 'Base', value: base, set: setBase }, { label: 'Detail', value: detail, set: setDetail }].map((item) =>
+                  <label key={item.label} className="flex min-w-0 items-center gap-1 rounded border border-[#344354] bg-[#131D28] p-1.5">
+                    <input type="color" value={item.value} onChange={(event) => { item.set(event.target.value); setSourceOverride(''); }} className="h-5 w-6 shrink-0 cursor-pointer bg-transparent" />
+                    <span className="truncate text-[8px] text-[#AFC0D4]">{item.label}</span>
+                  </label>
+                )}
+              </div>
+              <div className="grid grid-cols-[1fr_auto] items-center gap-2">
+                <label className="block text-[8px] text-[#8DA1B7]">Outline thickness · {stroke}
+                  <input type="range" min="3" max="28" value={stroke} onChange={(event) => { setStroke(Number(event.target.value)); setSourceOverride(''); }} className="mt-1 w-full accent-[#6EA6DF]" />
+                </label>
+                <label className="block text-[8px] text-[#8DA1B7]">Style
+                  <select value={style} onChange={(event) => { setStyle(event.target.value as GraphicStyle); setSourceOverride(''); }} className="mt-1 block rounded border border-[#344354] bg-[#111923] px-1.5 py-1.5 text-[8px] text-[#E0E8F2]">
+                    <option>Original</option><option>Monochrome</option><option>Neon</option><option>Isometric</option>
+                  </select>
+                </label>
+              </div>
+
+              <details className="rounded border border-[#354457] bg-[#121C27]">
+                <summary className="cursor-pointer px-2 py-1.5 text-[9px] font-semibold text-[#B7CBE0]">SVG Source / Path Editor</summary>
+                <div className="space-y-1.5 p-2">
+                  <p className="text-[8px] leading-3 text-[#8195AA]">Edit SVG markup and path data directly. This is source-level vector editing, not draggable Bézier nodes.</p>
+                  <textarea value={sourceOverride || generated} onChange={(event) => setSourceOverride(event.target.value)} spellCheck={false} rows={7} className="w-full resize-y rounded border border-[#35475A] bg-[#080E15] p-2 font-mono text-[8px] leading-3 text-[#B8D4ED] outline-none focus:border-[#6298CF]" />
+                  {sourceOverride && <button type="button" onClick={() => setSourceOverride('')} className="rounded bg-[#2C3D51] px-2 py-1 text-[8px] text-[#D1E4F8]">Reset vector</button>}
+                </div>
+              </details>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <label className="block text-[8px] text-[#8DA1B7]">PNG size
+                  <select value={size} onChange={(event) => setSize(Number(event.target.value) === 4096 ? 4096 : 2048)} className="mt-1 block w-full rounded border border-[#344354] bg-[#111923] px-1.5 py-1.5 text-[9px] text-[#E0E8F2]">
+                    <option value={2048}>2048 × 2048</option><option value={4096}>4096 × 4096</option>
+                  </select>
+                </label>
+                <label className="block text-[8px] text-[#8DA1B7]">Export format
+                  <select value={format} onChange={(event) => setFormat(event.target.value as ExportFormat)} className="mt-1 block w-full rounded border border-[#344354] bg-[#111923] px-1.5 py-1.5 text-[9px] text-[#E0E8F2]">
+                    <option value="svg">SVG Vector</option><option value="png">PNG Transparent</option><option value="webp">WebP</option>
+                  </select>
+                </label>
+              </div>
+              <label className="flex items-center gap-2 text-[8px] text-[#9AAEC3]"><input type="checkbox" checked={crop} onChange={(event) => setCrop(event.target.checked)} className="accent-[#6EA6DF]" /> Crop transparent margins on raster export</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button type="button" disabled={busy || !workingSvg.startsWith('<svg')} onClick={() => void exportActive()} className="rounded-md bg-[#294A6B] px-2 py-2 text-[9px] font-semibold text-[#E2F0FF] hover:bg-[#365F89] disabled:opacity-50">{busy ? 'Working…' : 'Export ' + format.toUpperCase()}</button>
+                <button type="button" disabled={busy || !workingSvg.startsWith('<svg')} onClick={() => void addActive()} className="rounded-md bg-[#245548] px-2 py-2 text-[9px] font-semibold text-[#DBFFF2] hover:bg-[#2F6B5A] disabled:opacity-50">Add to Timeline</button>
+              </div>
+            </> : <p className="py-8 text-center text-[10px] text-[#7F91A5]">No asset selected.</p>}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 rounded-lg border border-[#2C3B4C] bg-[#0E151E] p-2.5 sm:grid-cols-[1fr_auto] sm:items-end">
+          <div>
+            <div className="text-[9px] font-semibold uppercase tracking-wide text-[#A8BDD3]">Custom Collections</div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              <input value={collectionName} onChange={(event) => setCollectionName(event.target.value)} placeholder="New collection name" className="min-w-[130px] flex-1 rounded border border-[#344354] bg-[#0A1118] px-2 py-1.5 text-[9px] text-[#E6EDF6]" />
+              <button type="button" onClick={createCollection} disabled={!collectionName.trim()} className="rounded bg-[#2A4563] px-2.5 py-1.5 text-[8px] font-semibold text-[#D9EAFE] disabled:opacity-40">Create & Save</button>
+              <select value={collectionId} onChange={(event) => setCollectionId(event.target.value)} className="min-w-[120px] rounded border border-[#344354] bg-[#0A1118] px-2 py-1.5 text-[9px] text-[#D9E4EF]">
+                <option value="">Choose collection</option>{collections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+              <button type="button" disabled={!collectionId} onClick={addToCollection} className="rounded bg-[#274B43] px-2.5 py-1.5 text-[8px] font-semibold text-[#D5F5EA] disabled:opacity-40">Add selected</button>
+            </div>
+            {currentCollection && <p className="mt-1 text-[8px] text-[#7F95AA]">{currentCollectionPresets.length} saved assets in “{currentCollection.name}”.</p>}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <button type="button" disabled={busy || selectedIds.length === 0} onClick={() => void batchExport(selectedIds)} className="rounded bg-[#31536F] px-2.5 py-2 text-[8px] font-semibold text-white disabled:opacity-40">Batch ZIP ({selectedIds.length})</button>
+            <button type="button" disabled={busy || !currentCollection || !currentCollectionPresets.length} onClick={() => void batchExport(currentCollection?.presetIds ?? [], true)} className="rounded bg-[#3A4355] px-2.5 py-2 text-[8px] font-semibold text-[#E1E8F2] disabled:opacity-40">Export Collection</button>
+            <button type="button" onClick={() => fileRef.current?.click()} className="rounded border border-[#45617E] bg-[#1A2A3B] px-2.5 py-2 text-[8px] font-semibold text-[#D6E9FC]">Import SVG / PNG / WebP</button>
+            <input ref={fileRef} type="file" accept=".svg,image/svg+xml,image/png,image/webp" multiple className="hidden" onChange={(event) => void importFiles(event.target.files)} />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#273545] pt-2">
+          <p className="text-[8px] leading-3 text-[#778DA4]">SVG scales without pixelation. 4K PNG is raster; choose SVG for unlimited scaling. Batch raster limit: 12 files at 2K or 6 files at 4K.</p>
+          {status && <p role="status" className="text-[8px] font-medium text-[#9FD7C5]">{status}</p>}
+        </div>
+      </div>
+    </section>
+  );
+};
