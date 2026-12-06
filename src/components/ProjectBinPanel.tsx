@@ -915,6 +915,19 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </div>
               </details>
             )}
+            <details className="group overflow-hidden rounded border border-[#2B3A4A] bg-[#141A22]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#253241] bg-[#192635] px-2.5 py-2 text-[10px] font-semibold text-[#CDE2F4] hover:bg-[#213449]">
+                <span>Audio<span className="ml-1.5 text-[9px] font-normal text-[#8299B2]">Fairlight Processing</span></span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FA7C5] transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-2 p-2">
+                <p className="text-[9px] leading-4 text-[#91A4B8]">Audio processing is handled by the Fairlight Mixer: track gain, stereo pan, 3-band EQ, compressor, solo, mute and track routing controls.</p>
+                <button type="button" onClick={() => onChangeTab('audio')}
+                  className="w-full rounded bg-[#243B55] px-2 py-1.5 text-[9px] font-semibold text-[#D5E8FA] hover:bg-[#315272]">
+                  Open Fairlight Audio Mixer
+                </button>
+              </div>
+            </details>
             <details className="group overflow-hidden rounded border border-[#3A354A] bg-[#171421]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#30283F] bg-[#211B30] px-2.5 py-2 text-[10px] font-semibold text-[#DDD3F8] hover:bg-[#2A2140]">
                 <span>CINEMA 4D<span className="ml-1.5 text-[9px] font-normal text-[#A69ABF]">Scene Bridge</span></span>
