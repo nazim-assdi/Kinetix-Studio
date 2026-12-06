@@ -6,6 +6,7 @@ import {
   LayerMask,
   RotoBrushFrame,
   PathPoint,
+  PaintStroke,
   TimelineClip,
   TimelineTrack,
   ToolMode,
@@ -895,6 +896,93 @@ export function captureClipFrameForRotoBrush(
   );
   context.restore();
   return frame;
+}
+
+function applyPaintStrokes(
+  layerTexture: HTMLCanvasElement,
+  cache: MediaCache,
+  clip: TimelineClip,
+  sourceTime: number,
+  fps: number,
+  width: number,
+  height: number
+): void {
+  const strokes = clip.paintStrokes;
+  if (!strokes?.length) return;
+  const active = strokes.filter((stroke) => {
+    const frameTolerance = 0.5 / Math.max(1, fps);
+    return stroke.duration > 0
+      ? sourceTime >= stroke.time - frameTolerance && sourceTime <= stroke.time + stroke.duration + frameTolerance
+      : Math.abs(sourceTime - stroke.time) <= frameTolerance;
+  });
+  if (!active.length) return;
+
+  const context = layerTexture.getContext('2d');
+  if (!context) return;
+  const needsClone = active.some((stroke) => stroke.mode === 'clone' && stroke.cloneSource);
+  let cloneSource: HTMLCanvasElement | null = null;
+  if (needsClone) {
+    cloneSource = getScratchCanvas(cache, 'paint-clone-source-' + clip.id, width, height);
+    const cloneContext = cloneSource.getContext('2d');
+    if (cloneContext) {
+      cloneContext.clearRect(0, 0, width, height);
+      cloneContext.drawImage(layerTexture, 0, 0, width, height);
+    } else cloneSource = null;
+  }
+
+  const traceStroke = (stroke: PaintStroke) => {
+    const points = stroke.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
+    if (points.length === 0) return;
+    context.beginPath();
+    context.moveTo(points[0].x * width, points[0].y * height);
+    for (let index = 1; index < points.length; index++) {
+      context.lineTo(points[index].x * width, points[index].y * height);
+    }
+    if (points.length === 1) {
+      context.lineTo(points[0].x * width + 0.01, points[0].y * height + 0.01);
+    }
+  };
+
+  for (const stroke of active) {
+    const points = stroke.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
+    if (points.length === 0) continue;
+    const lineWidth = Math.max(1, Math.min(width * 0.35, stroke.size * width));
+    context.save();
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    context.lineWidth = lineWidth;
+    context.globalAlpha = Math.max(0, Math.min(1, stroke.opacity / 100));
+    traceStroke(stroke);
+
+    if (stroke.mode === 'erase') {
+      context.globalCompositeOperation = 'destination-out';
+      context.strokeStyle = '#FFFFFF';
+      context.stroke();
+      if (points.length === 1) {
+        context.beginPath();
+        context.arc(points[0].x * width, points[0].y * height, lineWidth / 2, 0, Math.PI * 2);
+        context.fillStyle = '#FFFFFF';
+        context.fill();
+      }
+    } else if (stroke.mode === 'clone' && cloneSource && stroke.cloneSource) {
+      const first = points[0];
+      const dx = (first.x - stroke.cloneSource.x) * width;
+      const dy = (first.y - stroke.cloneSource.y) * height;
+      context.clip();
+      context.drawImage(cloneSource, dx, dy, width, height);
+    } else {
+      context.globalCompositeOperation = 'source-over';
+      context.strokeStyle = stroke.color || '#FFFFFF';
+      context.fillStyle = stroke.color || '#FFFFFF';
+      context.stroke();
+      if (points.length === 1) {
+        context.beginPath();
+        context.arc(points[0].x * width, points[0].y * height, lineWidth / 2, 0, Math.PI * 2);
+        context.fill();
+      }
+    }
+    context.restore();
+  }
 }
 
 function applyRotoBrushMask(
@@ -4132,6 +4220,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       // The renderer owns both legacy post effects and the extensible native plug-in stack.
       applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache, renderQuality);
     }
+
+    applyPaintStrokes(layerTexture, mediaCache, clip, clip.sourceIn + localPlayT, composition.fps, width, height);
 
     if (clip.rotoBrush?.enabled) {
       applyRotoBrushMask(layerTexture, mediaCache, clip, clip.sourceIn + localPlayT, width, height);
