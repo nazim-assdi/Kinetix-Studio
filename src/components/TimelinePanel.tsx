@@ -645,12 +645,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       return;
     }
 
-    if (tool === 'track-select') {
+    if (tool === 'track-select' || tool === 'track-select-backward') {
       const selectedTracks = e.shiftKey
-        ? tracks.filter((item) => item.kind === 'video' && !item.locked)
+        ? tracks.filter((item) => item.kind === track.kind && !item.locked)
         : [track];
       const ids = selectedTracks.flatMap((item) => clips
-        .filter((candidate) => candidate.trackId === item.id && candidate.start >= clip.start - 0.001)
+        .filter((candidate) => candidate.trackId === item.id && (tool === 'track-select'
+          ? candidate.start >= clip.start - 0.001
+          : candidate.start + candidate.duration <= clip.start + 0.001))
         .map((candidate) => candidate.id));
       updateSelection(ids);
       onSelectClip(clip.id);
