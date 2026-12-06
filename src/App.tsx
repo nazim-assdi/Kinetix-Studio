@@ -44,6 +44,7 @@ import {
 import { applyMotionPresetToClip } from './data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './engine/catalogVariants';
 import { DAVINCI_LUTS, DEFAULT_COLOR_GRADE } from './data/megaCatalog';
+import { renderProceduralTextureDataUrl } from './data/textureLibrary';
 import {
   evaluateAnimatableValue,
   evaluateClipTransform,
