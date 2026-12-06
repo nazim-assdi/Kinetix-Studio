@@ -611,6 +611,21 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   };
 
   const cameraTracks = tracks.filter((track) => track.kind === 'video' && track.name.startsWith('Camera Angle '));
+  useEffect(() => {
+    if (section !== 'multicam') return;
+    const switchAngle = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+        target?.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target?.tagName ?? '')) return;
+      if (!/^[1-8]$/.test(event.key)) return;
+      const track = cameraTracks[Number(event.key) - 1];
+      if (!track) return;
+      event.preventDefault();
+      onActivateMultiCameraAngle(track.id);
+    };
+    window.addEventListener('keydown', switchAngle);
+    return () => window.removeEventListener('keydown', switchAngle);
+  }, [section, cameraTracks, onActivateMultiCameraAngle]);
   const activeClip = selectedClip?.kind === 'video' && selectedClip.src ? selectedClip : null;
   const tabs: { id: StudioSection; label: string; icon: React.ReactNode }[] = [
     { id: 'templates', label: 'Motion', icon: <Clapperboard className="h-3 w-3" /> },
@@ -860,6 +875,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
           {cameraTracks.length > 0 && (
             <div className="space-y-1 border-t border-[#2B3542] pt-2">
               <div className="text-[9px] font-semibold uppercase tracking-wide text-[#7F92AA]">Camera Angle Switcher</div>
+              <div className="text-[8px] text-[#71849C]">Keyboard cut: press 1–8 to switch camera angles while this tab is active</div>
               {cameraTracks.map((track, index) => (
                 <button key={track.id} type="button" onClick={() => onActivateMultiCameraAngle(track.id)} aria-pressed={track.visible}
                   className={`flex w-full items-center justify-between rounded border px-2 py-1.5 text-left text-[10px] ${track.visible ? 'border-[#60A5FA] bg-[#1D344E] text-white' : 'border-[#303A49] bg-[#101720] text-[#A8B5C7]'}`}>
