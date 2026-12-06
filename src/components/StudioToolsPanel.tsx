@@ -1,0 +1,439 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video, Waves } from 'lucide-react';
+import type { ProjectAsset, TimelineClip, TimelineTrack } from '../types/editor';
+import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins } from '../engine/effectPlugins';
+
+interface StudioToolsPanelProps {
+  assets: ProjectAsset[];
+  tracks: TimelineTrack[];
+  selectedClip: TimelineClip | null;
+  playheadTime: number;
+  onAddAssetToTimeline: (asset: ProjectAsset) => void;
+  onCreateMultiCamera: (assets: ProjectAsset[]) => void;
+  onActivateMultiCameraAngle: (trackId: string) => void;
+  onChangeDockTab: (tab: 'bin') => void;
+}
+
+type StudioSection = 'record' | 'multicam' | 'immersive' | 'plugins';
+
+const buttonClass = 'rounded-md border border-[#344255] bg-[#17202C] px-3 py-2 text-[10px] font-semibold text-[#DCE8F7] hover:border-[#5B8DEF] hover:bg-[#20314A] disabled:cursor-not-allowed disabled:opacity-40';
+
+const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, title }) => {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [stereo, setStereo] = useState(false);
+  const [playing, setPlaying] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !src) return;
+    let renderer: THREE.WebGLRenderer | null = null;
+    let frameId = 0;
+    let resizeObserver: ResizeObserver | null = null;
+    let disposed = false;
+    const video = document.createElement('video');
+    video.src = src;
+    video.crossOrigin = 'anonymous';
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    videoRef.current = video;
+
+    let texture: THREE.VideoTexture | null = null;
+    let leftTexture: THREE.VideoTexture | null = null;
+    let rightTexture: THREE.VideoTexture | null = null;
+    let geometry: THREE.SphereGeometry | null = null;
+    let monoMaterial: THREE.MeshBasicMaterial | null = null;
+    let leftMaterial: THREE.MeshBasicMaterial | null = null;
+    let rightMaterial: THREE.MeshBasicMaterial | null = null;
+    let monoMesh: THREE.Mesh | null = null;
+    let leftMesh: THREE.Mesh | null = null;
+    let rightMesh: THREE.Mesh | null = null;
+    let scene: THREE.Scene | null = null;
+    let camera: THREE.PerspectiveCamera | null = null;
+    let leftCamera: THREE.PerspectiveCamera | null = null;
+    let rightCamera: THREE.PerspectiveCamera | null = null;
+    let yaw = 0;
+    let pitch = 0;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: 'low-power' });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+      renderer.setClearColor('#070A10');
+      renderer.domElement.className = 'h-full w-full touch-none cursor-grab active:cursor-grabbing';
+      renderer.domElement.setAttribute('aria-label', stereo ? 'Stereoscopic 360 video preview' : '360 degree video preview');
+      host.appendChild(renderer.domElement);
+
+      scene = new THREE.Scene();
+      camera = new THREE.PerspectiveCamera(78, 1, 0.1, 1000);
+      leftCamera = camera.clone();
+      rightCamera = camera.clone();
+      geometry = new THREE.SphereGeometry(300, 48, 32);
+      geometry.scale(-1, 1, 1);
+      texture = new THREE.VideoTexture(video);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      leftTexture = texture.clone();
+      leftTexture.repeat.set(0.5, 1);
+      leftTexture.offset.set(0, 0);
+      rightTexture = texture.clone();
+      rightTexture.repeat.set(0.5, 1);
+      rightTexture.offset.set(0.5, 0);
+      monoMaterial = new THREE.MeshBasicMaterial({ map: texture, side: THREE.FrontSide });
+      leftMaterial = new THREE.MeshBasicMaterial({ map: leftTexture, side: THREE.FrontSide });
+      rightMaterial = new THREE.MeshBasicMaterial({ map: rightTexture, side: THREE.FrontSide });
+      monoMesh = new THREE.Mesh(geometry, monoMaterial);
+      leftMesh = new THREE.Mesh(geometry, leftMaterial);
+      rightMesh = new THREE.Mesh(geometry, rightMaterial);
+      scene.add(monoMesh, leftMesh, rightMesh);
+      setError('');
+
+      const resize = () => {
+        if (!renderer || !host) return;
+        const width = Math.max(1, host.clientWidth);
+        const height = Math.max(1, host.clientHeight);
+        renderer.setSize(width, height, false);
+        if (camera) { camera.aspect = width / height; camera.updateProjectionMatrix(); }
+        if (leftCamera) { leftCamera.aspect = (width / 2) / height; leftCamera.updateProjectionMatrix(); }
+        if (rightCamera) { rightCamera.aspect = (width / 2) / height; rightCamera.updateProjectionMatrix(); }
+      };
+      resizeObserver = new ResizeObserver(resize);
+      resizeObserver.observe(host);
+      resize();
+
+      const canvas = renderer.domElement;
+      const onPointerDown = (event: PointerEvent) => {
+        dragging = true; lastX = event.clientX; lastY = event.clientY;
+        canvas.setPointerCapture(event.pointerId);
+      };
+      const onPointerMove = (event: PointerEvent) => {
+        if (!dragging) return;
+        yaw -= (event.clientX - lastX) * 0.0045;
+        pitch = Math.max(-1.45, Math.min(1.45, pitch + (event.clientY - lastY) * 0.0045));
+        lastX = event.clientX; lastY = event.clientY;
+      };
+      const onPointerUp = () => { dragging = false; };
+      canvas.addEventListener('pointerdown', onPointerDown);
+      canvas.addEventListener('pointermove', onPointerMove);
+      canvas.addEventListener('pointerup', onPointerUp);
+      canvas.addEventListener('pointercancel', onPointerUp);
+
+      const draw = () => {
+        if (disposed || !renderer || !scene || !camera || !leftCamera || !rightCamera) return;
+        const width = Math.max(1, host.clientWidth);
+        const height = Math.max(1, host.clientHeight);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(pitch, yaw, 0);
+        leftCamera.rotation.copy(camera.rotation);
+        rightCamera.rotation.copy(camera.rotation);
+        leftCamera.position.set(-0.032, 0, 0);
+        rightCamera.position.set(0.032, 0, 0);
+        renderer.setScissorTest(false);
+        if (!stereo) {
+          if (monoMesh) monoMesh.visible = true;
+          if (leftMesh) leftMesh.visible = false;
+          if (rightMesh) rightMesh.visible = false;
+          renderer.setViewport(0, 0, width, height);
+          renderer.render(scene, camera);
+        } else {
+          if (monoMesh) monoMesh.visible = false;
+          if (leftMesh) leftMesh.visible = true;
+          if (rightMesh) rightMesh.visible = false;
+          renderer.setScissorTest(true);
+          renderer.setViewport(0, 0, Math.floor(width / 2), height);
+          renderer.setScissor(0, 0, Math.floor(width / 2), height);
+          renderer.render(scene, leftCamera);
+          if (leftMesh) leftMesh.visible = false;
+          if (rightMesh) rightMesh.visible = true;
+          renderer.setViewport(Math.floor(width / 2), 0, width - Math.floor(width / 2), height);
+          renderer.setScissor(Math.floor(width / 2), 0, width - Math.floor(width / 2), height);
+          renderer.render(scene, rightCamera);
+          renderer.setScissorTest(false);
+        }
+        frameId = window.requestAnimationFrame(draw);
+      };
+      void video.play().then(() => { if (!disposed) setPlaying(true); }).catch(() => {
+        if (!disposed) setError('Video playback is blocked. Use the Play control to start the preview.');
+      });
+      frameId = window.requestAnimationFrame(draw);
+
+      return () => {
+        canvas.removeEventListener('pointerdown', onPointerDown);
+        canvas.removeEventListener('pointermove', onPointerMove);
+        canvas.removeEventListener('pointerup', onPointerUp);
+        canvas.removeEventListener('pointercancel', onPointerUp);
+      };
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'WebGL preview could not start.');
+    }
+
+    return () => {
+      disposed = true;
+      window.cancelAnimationFrame(frameId);
+      resizeObserver?.disconnect();
+      renderer?.dispose();
+      geometry?.dispose();
+      monoMaterial?.dispose();
+      leftMaterial?.dispose();
+      rightMaterial?.dispose();
+      texture?.dispose();
+      leftTexture?.dispose();
+      rightTexture?.dispose();
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      if (renderer?.domElement.parentElement === host) host.removeChild(renderer.domElement);
+      videoRef.current = null;
+    };
+  }, [src, stereo]);
+
+  const togglePlayback = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) { void video.play().then(() => setPlaying(true)).catch(() => setError('Could not play this video.')); }
+    else { video.pause(); setPlaying(false); }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="truncate text-[10px] font-semibold text-[#E0EAF7]">{title}</div>
+          <div className="text-[9px] text-[#8394AA]">Equirectangular 360° source · drag to look around</div>
+        </div>
+        <div className="flex gap-1">
+          <button type="button" className={buttonClass} onClick={() => setStereo(false)} aria-pressed={!stereo}>360°</button>
+          <button type="button" className={buttonClass} onClick={() => setStereo(true)} aria-pressed={stereo}>SBS 3D</button>
+          <button type="button" className={buttonClass} onClick={togglePlayback} aria-label={playing ? 'Pause immersive video' : 'Play immersive video'}>
+            {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+          </button>
+        </div>
+      </div>
+      <div ref={hostRef} className="h-52 overflow-hidden rounded-lg border border-[#334155] bg-[#070A10]" />
+      {error && <p role="status" className="text-[9px] text-[#FBBF24]">{error}</p>}
+      <p className="text-[9px] leading-4 text-[#74859B]">SBS mode expects a side-by-side stereo equirectangular video with the left-eye image in the left half and right-eye image in the right half. It is a preview mode, not a depth-conversion tool.</p>
+    </div>
+  );
+};
+
+export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
+  assets, tracks, selectedClip, playheadTime, onAddAssetToTimeline, onCreateMultiCamera,
+  onActivateMultiCameraAngle, onChangeDockTab,
+}) => {
+  const [section, setSection] = useState<StudioSection>('record');
+  const [includeAudio, setIncludeAudio] = useState(true);
+  const [recording, setRecording] = useState(false);
+  const [recordTime, setRecordTime] = useState(0);
+  const [captureError, setCaptureError] = useState('');
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const startAtRef = useRef(0);
+  const elapsedTimerRef = useRef<number | null>(null);
+  const [selectedCameraIds, setSelectedCameraIds] = useState<string[]>([]);
+  const [multicamMessage, setMulticamMessage] = useState('');
+  const [plugins] = useState(() => listRegisteredEffectPlugins());
+  const videoAssets = assets.filter((asset) => asset.kind === 'video' && Boolean(asset.src));
+
+  const cleanupStream = () => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (elapsedTimerRef.current !== null) window.clearInterval(elapsedTimerRef.current);
+    elapsedTimerRef.current = null;
+  };
+
+  const startRecording = async () => {
+    if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === 'undefined') {
+      setCaptureError('This browser does not support display recording. Use the Windows desktop build with a Chromium-based runtime.');
+      return;
+    }
+    setCaptureError('');
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 30, max: 60 } },
+        audio: includeAudio,
+      });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      const mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
+        .find((type) => MediaRecorder.isTypeSupported(type));
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recorderRef.current = recorder;
+      startAtRef.current = Date.now();
+      recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data); };
+      recorder.onerror = () => setCaptureError('The screen recording stopped unexpectedly. Try a lower resolution or frame rate.');
+      recorder.onstop = () => {
+        const elapsed = Math.max(0.1, (Date.now() - startAtRef.current) / 1000);
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'video/webm' });
+        if (blob.size > 0) {
+          const url = URL.createObjectURL(blob);
+          const settings = stream.getVideoTracks()[0]?.getSettings();
+          const asset: ProjectAsset = {
+            id: 'screen_record_' + Date.now().toString(36),
+            name: 'Screen Recording · ' + new Date().toLocaleString(),
+            kind: 'video',
+            src: url,
+            thumbnail: url,
+            duration: elapsed,
+            width: settings?.width ?? 1920,
+            height: settings?.height ?? 1080,
+          };
+          onAddAssetToTimeline(asset);
+          onChangeDockTab('bin');
+          setCaptureError('');
+        } else {
+          setCaptureError('No recording data was captured.');
+        }
+        cleanupStream();
+        setRecording(false);
+        setRecordTime(0);
+      };
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+        if (recorder.state === 'recording') recorder.stop();
+      }, { once: true });
+      recorder.start(1000);
+      setRecording(true);
+      elapsedTimerRef.current = window.setInterval(() => setRecordTime(Math.floor((Date.now() - startAtRef.current) / 1000)), 500);
+    } catch (error) {
+      cleanupStream();
+      setRecording(false);
+      setCaptureError(error instanceof Error ? error.message : 'Screen capture permission was denied.');
+    }
+  };
+
+  const stopRecording = () => {
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+  };
+
+  useEffect(() => () => {
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.onstop = null;
+      recorderRef.current.stop();
+    }
+    cleanupStream();
+  }, []);
+
+  const toggleCamera = (id: string) => setSelectedCameraIds((current) =>
+    current.includes(id) ? current.filter((item) => item !== id) : current.length >= 8 ? current : [...current, id]
+  );
+
+  const createMultiCamera = () => {
+    const selected = selectedCameraIds.map((id) => videoAssets.find((asset) => asset.id === id)).filter((asset): asset is ProjectAsset => Boolean(asset));
+    if (selected.length < 2) { setMulticamMessage('Select at least two video assets.'); return; }
+    onCreateMultiCamera(selected);
+    setMulticamMessage(selected.length + ' camera angles added as parallel timeline tracks at ' + playheadTime.toFixed(2) + 's. Align audio by waveform before the final cut.');
+    setSelectedCameraIds([]);
+  };
+
+  const cameraTracks = tracks.filter((track) => track.kind === 'video' && track.name.startsWith('Camera Angle '));
+  const activeClip = selectedClip?.kind === 'video' && selectedClip.src ? selectedClip : null;
+  const tabs: { id: StudioSection; label: string; icon: React.ReactNode }[] = [
+    { id: 'record', label: 'Record', icon: <MonitorUp className="h-3 w-3" /> },
+    { id: 'multicam', label: 'Multi-cam', icon: <Camera className="h-3 w-3" /> },
+    { id: 'immersive', label: '360 / 3D', icon: <Radio className="h-3 w-3" /> },
+    { id: 'plugins', label: 'Plugins', icon: <Plug className="h-3 w-3" /> },
+  ];
+
+  return (
+    <div className="space-y-3" data-testid="studio-tools-panel">
+      <div className="rounded-xl border border-[#334155] bg-gradient-to-br from-[#1D2938] to-[#141A23] p-3">
+        <div className="flex items-center gap-2">
+          <Clapperboard className="h-4 w-4 text-[#93C5FD]" />
+          <div className="text-[11px] font-semibold text-[#E6EDF7]">Kinetix Studio Tools</div>
+        </div>
+        <p className="mt-1 text-[9px] leading-4 text-[#91A1B6]">Capture, multi-camera assembly, immersive preview and effect extension management</p>
+      </div>
+
+      <div className="grid grid-cols-4 gap-1">
+        {tabs.map((tab) => (
+          <button key={tab.id} type="button" onClick={() => setSection(tab.id)} aria-pressed={section === tab.id}
+            className={`flex flex-col items-center gap-1 rounded-md border px-1 py-2 text-[9px] ${section === tab.id ? 'border-[#4C8CE8] bg-[#203653] text-white' : 'border-[#2D3745] bg-[#141A23] text-[#95A4B8] hover:text-white'}`}>
+            {tab.icon}{tab.label}
+          </button>
+        ))}
+      </div>
+
+      {section === 'record' && (
+        <section className="space-y-3 rounded-lg border border-[#2B3542] bg-[#141A23] p-3">
+          <div className="flex items-center gap-2"><Video className="h-4 w-4 text-[#60A5FA]" /><span className="text-[11px] font-semibold text-white">Screen & App Recorder</span></div>
+          <p className="text-[9px] leading-4 text-[#8D9CAF]">Record a display, application window or browser tab. The recorded WebM is imported into the Project Bin and Timeline.</p>
+          <label className="flex items-center gap-2 text-[10px] text-[#C6D2E0]">
+            <input type="checkbox" checked={includeAudio} disabled={recording} onChange={(event) => setIncludeAudio(event.target.checked)} />
+            Include system/tab audio when the capture source allows it
+          </label>
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-[#36475C] bg-[#0D131B] p-3">
+            <div><div className="font-mono text-lg font-semibold tabular-nums text-white">{Math.floor(recordTime / 60).toString().padStart(2, '0')}:{(recordTime % 60).toString().padStart(2, '0')}</div><div className="text-[9px] text-[#8494A8]">{recording ? 'Recording in progress' : 'Ready to capture'}</div></div>
+            {recording ? <button type="button" onClick={stopRecording} className="flex items-center gap-1.5 rounded-md bg-[#9F303B] px-3 py-2 text-[10px] font-semibold text-white"><StopCircle className="h-3.5 w-3.5" /> Stop Recording</button> : <button type="button" onClick={() => void startRecording()} className="flex items-center gap-1.5 rounded-md bg-[#2563EB] px-3 py-2 text-[10px] font-semibold text-white hover:bg-[#1D4ED8]"><Circle className="h-3.5 w-3.5" /> Start Recording</button>}
+          </div>
+          {captureError && <p role="alert" className="rounded border border-[#74414A] bg-[#2A1B21] p-2 text-[9px] text-[#FCA5A5]">{captureError}</p>}
+          <p className="text-[9px] leading-4 text-[#6F8095]">Browser capture permissions are required. Some operating systems do not provide system audio for every display source.</p>
+        </section>
+      )}
+
+      {section === 'multicam' && (
+        <section className="space-y-3 rounded-lg border border-[#2B3542] bg-[#141A23] p-3">
+          <div className="flex items-center gap-2"><Camera className="h-4 w-4 text-[#60A5FA]" /><span className="text-[11px] font-semibold text-white">Multi-camera Assembly</span></div>
+          <p className="text-[9px] leading-4 text-[#8D9CAF]">Choose 2–8 video assets to place as parallel Camera Angle tracks at the current playhead.</p>
+          <div className="max-h-52 space-y-1 overflow-y-auto">
+            {videoAssets.length === 0 ? <p className="py-4 text-center text-[10px] text-[#7E8CA0]">Import video files into the Project Bin first.</p> : videoAssets.map((asset) => (
+              <label key={asset.id} className="flex items-center gap-2 rounded border border-[#2D3745] bg-[#0F151E] px-2 py-2 text-[10px] text-[#CBD7E6]">
+                <input type="checkbox" checked={selectedCameraIds.includes(asset.id)} onChange={() => toggleCamera(asset.id)} disabled={!selectedCameraIds.includes(asset.id) && selectedCameraIds.length >= 8} />
+                <span className="min-w-0 flex-1 truncate">{asset.name}</span>
+                <span className="shrink-0 font-mono text-[9px] text-[#71839B]">{asset.duration.toFixed(1)}s</span>
+              </label>
+            ))}
+          </div>
+          <div className="flex items-center justify-between gap-2"><span className="text-[9px] text-[#91A1B6]">{selectedCameraIds.length} selected</span><button type="button" className={buttonClass} onClick={createMultiCamera} disabled={selectedCameraIds.length < 2}>Create Camera Stack</button></div>
+          {multicamMessage && <p role="status" className="text-[9px] leading-4 text-[#A7D7BE]">{multicamMessage}</p>}
+          {cameraTracks.length > 0 && (
+            <div className="space-y-1 border-t border-[#2B3542] pt-2">
+              <div className="text-[9px] font-semibold uppercase tracking-wide text-[#7F92AA]">Camera Angle Switcher</div>
+              {cameraTracks.map((track, index) => (
+                <button key={track.id} type="button" onClick={() => onActivateMultiCameraAngle(track.id)} aria-pressed={track.visible}
+                  className={`flex w-full items-center justify-between rounded border px-2 py-1.5 text-left text-[10px] ${track.visible ? 'border-[#60A5FA] bg-[#1D344E] text-white' : 'border-[#303A49] bg-[#101720] text-[#A8B5C7]'}`}>
+                  <span>Angle {index + 1} · {track.name.replace(/^Camera Angle \\d+ · /, '')}</span><span>{track.visible ? 'Active' : 'Switch'}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="text-[9px] leading-4 text-[#6F8095]">This creates a synchronized-start camera stack, not automatic audio waveform synchronization. Use the Timeline waveform to fine-align cameras before switching.</p>
+        </section>
+      )}
+
+      {section === 'immersive' && (
+        <section className="space-y-3 rounded-lg border border-[#2B3542] bg-[#141A23] p-3">
+          <div className="flex items-center gap-2"><Radio className="h-4 w-4 text-[#60A5FA]" /><span className="text-[11px] font-semibold text-white">Immersive Video Viewer</span></div>
+          {activeClip ? <ImmersiveVideoViewer key={activeClip.id} src={activeClip.src!} title={activeClip.name} /> : <div className="rounded-lg border border-dashed border-[#3A4657] p-5 text-center text-[10px] leading-5 text-[#8C9CAF]">Select a video clip in the Timeline to preview it here in 360° mode.</div>}
+          <p className="text-[9px] leading-4 text-[#6F8095]">For correct 360° display, the source should be an equirectangular panoramic video. Regular flat videos will appear distorted around the sphere.</p>
+        </section>
+      )}
+
+      {section === 'plugins' && (
+        <section className="space-y-3 rounded-lg border border-[#2B3542] bg-[#141A23] p-3">
+          <div className="flex items-center gap-2"><Plug className="h-4 w-4 text-[#60A5FA]" /><span className="text-[11px] font-semibold text-white">Effect Extension Manager</span></div>
+          <div className="rounded-md border border-[#344255] bg-[#0E141D] p-2.5">
+            <div className="text-[9px] text-[#8294AA]">Kinetix Effect SDK</div><div className="mt-1 font-mono text-sm text-white">v{KINETIX_EFFECT_SDK_VERSION}</div>
+            <div className="mt-1 text-[9px] text-[#9BAAC0]">{plugins.length} bundled extension suites registered</div>
+          </div>
+          {plugins.map((plugin) => (
+            <div key={plugin.id} className="rounded-md border border-[#2D3A4A] bg-[#101720] p-2.5">
+              <div className="flex items-center justify-between gap-2"><span className="text-[10px] font-semibold text-[#E3EBF6]">{plugin.name}</span><span className="text-[8px] text-[#8EA5C0]">v{plugin.version}</span></div>
+              <p className="mt-1 text-[9px] leading-4 text-[#8D9CAF]">{plugin.description}</p>
+              <p className="mt-1 font-mono text-[8px] text-[#60758F]">{plugin.id} · {plugin.author}</p>
+            </div>
+          ))}
+          <div className="rounded-md border border-[#765A35] bg-[#261F16] p-2.5">
+            <div className="text-[10px] font-semibold text-[#F6D7A6]">Native OpenFX (.ofx) compatibility: not enabled</div>
+            <p className="mt-1 text-[9px] leading-4 text-[#C3A77D]">This app currently runs trusted, bundled Kinetix TypeScript effects. It does not yet scan, load or execute third-party native OpenFX plug-ins. A native C++ OFX host bridge is required before those plug-ins can safely run.</p>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+};
