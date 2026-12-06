@@ -249,7 +249,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         flex: 'none',
         objectFit: 'contain',
       }}
-      className={`object-contain block max-w-none max-h-none ${angle === 'orbit' || tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' || tool === 'roto' ? 'cursor-crosshair' : 'cursor-default'}`}
+      className={`object-contain block max-w-none max-h-none ${angle === 'orbit' || tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' || tool === 'roto' || tool === 'brush' || tool === 'clone' || tool === 'eraser' ? 'cursor-crosshair' : 'cursor-default'}`}
     />
   );
 };
@@ -298,13 +298,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [paintSize, setPaintSize] = useState(0.014);
   const [paintOpacity, setPaintOpacity] = useState(100);
   const [paintDuration, setPaintDuration] = useState<'frame' | 'clip'>('frame');
-  const paintGestureRef = useRef<{ clipId: string; stroke: PaintStroke } | null>(null);
-  const cloneSourceRef = useRef<{ x: number; y: number } | null>(null);
-  const [paintColor, setPaintColor] = useState('#FF557A');
-  const [paintSize, setPaintSize] = useState(0.014);
-  const [paintOpacity, setPaintOpacity] = useState(100);
-  const [paintDuration, setPaintDuration] = useState<'frame' | 'clip'>('frame');
-  const paintGestureRef = useRef<{ clipId: string; stroke: PaintStroke } | null>(null);
+  const paintGestureRef = useRef<{ clipId: string; stroke: PaintStroke; centerX: number; centerY: number; rotationRad: number; scaleX: number; scaleY: number; baseWidth: number; baseHeight: number } | null>(null);
   const cloneSourceRef = useRef<{ x: number; y: number } | null>(null);
   const [panDraggingAngle, setPanDraggingAngle] = useState<ViewportCameraAngle | null>(null);
   useEffect(() => { setPanToolActive(tool === 'hand'); }, [tool]);
@@ -605,6 +599,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       rotationRad: number;
       centerX: number;
       centerY: number;
+      pointerCenterX: number;
+      pointerCenterY: number;
       baseWidth: number;
       baseHeight: number;
       projectedResizeHandle?: { x: number; y: number };
@@ -782,7 +778,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         }
 
         if (isInside) {
-          hitInfo = { clip: c, localX, localY, halfW, halfH, scaleX: effScaleX, scaleY: effScaleY, rotationRad, centerX: cx, centerY: cy, baseWidth: baseW, baseHeight: baseH, ...(projectedResizeHandle ? { projectedResizeHandle } : {}), ...(projectedRotationHandle ? { projectedRotationHandle: true } : {}), ...(projectedRotationCenter ? { projectedRotationCenter } : {}) };
+          hitInfo = { clip: c, localX, localY, halfW, halfH, scaleX: effScaleX, scaleY: effScaleY, rotationRad, centerX: cx, centerY: cy, pointerCenterX: screenCx, pointerCenterY: screenCy, baseWidth: baseW, baseHeight: baseH, ...(projectedResizeHandle ? { projectedResizeHandle } : {}), ...(projectedRotationHandle ? { projectedRotationHandle: true } : {}), ...(projectedRotationCenter ? { projectedRotationCenter } : {}) };
           break;
         }
       }
@@ -794,15 +790,15 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       return;
     }
 
-    const { clip: hitClip, localX, localY, halfW, halfH, scaleX: layerScaleX, scaleY: layerScaleY, rotationRad, centerX, centerY, baseWidth, baseHeight } = hitInfo;
+    const { clip: hitClip, localX, localY, halfW, halfH, scaleX: layerScaleX, scaleY: layerScaleY, rotationRad, centerX, centerY, pointerCenterX, pointerCenterY, baseWidth, baseHeight } = hitInfo;
     onSelectClip(hitClip.id);
     const transform = evaluateClipTransform(hitClip, playheadTime);
 
     if (tool === 'brush' || tool === 'eraser' || tool === 'clone') {
       if (hitClip.kind !== 'image' && hitClip.kind !== 'video') return;
       const point = {
-        x: Math.max(0, Math.min(1, geometry.x / Math.max(1, composition.width))),
-        y: Math.max(0, Math.min(1, geometry.y / Math.max(1, composition.height))),
+        x: Math.max(0, Math.min(1, (localX + baseWidth / 2) / Math.max(1, baseWidth))),
+        y: Math.max(0, Math.min(1, (localY + baseHeight / 2) / Math.max(1, baseHeight))),
       };
       if (tool === 'clone' && e.altKey) {
         cloneSourceRef.current = point;
@@ -823,7 +819,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         duration: paintDuration === 'clip' ? Math.max(0, hitClip.duration - localTimelineTime) : 0,
         ...(tool === 'clone' && cloneSourceRef.current ? { cloneSource: { ...cloneSourceRef.current } } : {}),
       };
-      paintGestureRef.current = { clipId: hitClip.id, stroke };
+      paintGestureRef.current = { clipId: hitClip.id, stroke, centerX: pointerCenterX, centerY: pointerCenterY, rotationRad, scaleX: layerScaleX, scaleY: layerScaleY, baseWidth, baseHeight };
       onUpdatePaintStroke?.(hitClip.id, stroke, false);
       canvas.setPointerCapture(e.pointerId);
       e.stopPropagation();
@@ -1048,9 +1044,13 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     const scaleY = geometry.scaleY;
     if (paintGestureRef.current) {
       const gesture = paintGestureRef.current;
+      const dx = geometry.x - gesture.centerX;
+      const dy = geometry.y - gesture.centerY;
+      const localX = (dx * Math.cos(-gesture.rotationRad) - dy * Math.sin(-gesture.rotationRad)) / (gesture.scaleX || 1);
+      const localY = (dx * Math.sin(-gesture.rotationRad) + dy * Math.cos(-gesture.rotationRad)) / (gesture.scaleY || 1);
       const point = {
-        x: Math.max(0, Math.min(1, geometry.x / Math.max(1, composition.width))),
-        y: Math.max(0, Math.min(1, geometry.y / Math.max(1, composition.height))),
+        x: Math.max(0, Math.min(1, (localX + gesture.baseWidth / 2) / Math.max(1, gesture.baseWidth))),
+        y: Math.max(0, Math.min(1, (localY + gesture.baseHeight / 2) / Math.max(1, gesture.baseHeight))),
       };
       const points = gesture.stroke.points;
       const previous = points[points.length - 1];
