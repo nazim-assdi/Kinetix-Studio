@@ -1804,6 +1804,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </select>
               </label>
             </div>
+            <details className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5">
+              <summary className="cursor-pointer select-none text-[10px] font-semibold text-[#9FB6D3]">More Typography · Appearance · Animation</summary>
+              <div className="pt-3 space-y-3">
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Font Style
                 <select aria-label="Text Font Style"
@@ -2019,6 +2022,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </div>
               )}
             </div>
+              </div>
+            </details>
           </div>
         )}
 
@@ -2857,11 +2862,6 @@ function getParamStep(
   const registeredRange = EFFECT_LIBRARY.find((effect) => effect.type === type)?.parameterRanges?.[key];
   return registeredRange?.step ?? ranges[type]?.[key]?.step ?? 0.1;
 }
-            <details className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5">
-              <summary className="cursor-pointer select-none text-[10px] font-semibold text-[#9FB6D3]">More Typography · Appearance · Animation</summary>
-              <div className="pt-3 space-y-3">
-              </div>
-            </details>
           </div>
         )}
 
