@@ -951,6 +951,10 @@ export interface MotionPresetItem {
   lutMood?: 'cinema' | 'commercial' | 'documentary' | 'music-video' | 'wedding' | 'sci-fi' | 'travel' | 'tech';
   /** ID of a deterministic procedural material texture from the built-in texture library. */
   texturePresetId?: string;
+  /** Deterministic transparent vector-style PNG icon preset. */
+  iconPresetId?: string;
+  /** Deterministic transparent PNG clipart preset. */
+  pngAssetPresetId?: string;
   motionVariant?: CatalogMotionVariant;
   assetTemplate?: CatalogAssetTemplate;
   /** Multi-layer asset kit. Each template becomes its own editable timeline clip. */
