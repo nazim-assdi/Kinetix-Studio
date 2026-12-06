@@ -153,6 +153,74 @@ ipcMain.handle('kinetix:list-system-fonts', async () => {
 });
 
 
+ipcMain.handle('kinetix:scan-openfx-plugins', async () => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const consent = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    title: 'Scan native OpenFX plug-ins?',
+    message: 'Native plug-in binaries are executable code.',
+    detail: 'The scanner runs in a separate process and only reads OpenFX entry-point metadata. Loading a DLL or shared library can still execute its module initializer with your Windows account permissions. Scan only folders containing plug-ins you trust.',
+    buttons: ['Cancel', 'Continue to folder selection'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  });
+  if (consent.response !== 1) return null;
+
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose an OpenFX plug-in folder',
+    properties: ['openDirectory'],
+  });
+  if (selection.canceled || !selection.filePaths[0]) return null;
+
+  const executable = process.platform === 'win32' ? 'kinetix-ofx-scan.exe' : 'kinetix-ofx-scan';
+  const scannerPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'native', executable)
+    : path.join(process.cwd(), 'dist-electron', 'native', executable);
+  await access(scannerPath);
+  const { stdout } = await execFileAsync(scannerPath, [selection.filePaths[0]], {
+    windowsHide: true,
+    timeout: 20000,
+    maxBuffer: 2 * 1024 * 1024,
+  });
+  const parsed = JSON.parse(String(stdout ?? '')) as {
+    scanOnly?: boolean;
+    plugins?: Array<{
+      library?: string;
+      api?: string;
+      identifier?: string;
+      apiVersion?: number;
+      versionMajor?: number;
+      versionMinor?: number;
+    }>;
+    errors?: string[];
+    candidateCount?: number;
+    warning?: string;
+  };
+  if (parsed.scanOnly !== true || !Array.isArray(parsed.plugins)) {
+    throw new Error('The OpenFX scanner returned an invalid response.');
+  }
+  return {
+    scanOnly: true as const,
+    plugins: parsed.plugins.slice(0, 512).filter((plugin) =>
+      typeof plugin.identifier === 'string' &&
+      typeof plugin.api === 'string' &&
+      typeof plugin.library === 'string'
+    ).map((plugin) => ({
+      library: String(plugin.library).slice(0, 2048),
+      api: String(plugin.api).slice(0, 256),
+      identifier: String(plugin.identifier).slice(0, 512),
+      apiVersion: Math.max(0, Number(plugin.apiVersion) || 0),
+      versionMajor: Math.max(0, Number(plugin.versionMajor) || 0),
+      versionMinor: Math.max(0, Number(plugin.versionMinor) || 0),
+    })),
+    errors: Array.isArray(parsed.errors) ? parsed.errors.slice(0, 64).map((value) => String(value).slice(0, 1200)) : [],
+    candidateCount: Math.max(0, Number(parsed.candidateCount) || 0),
+    warning: typeof parsed.warning === 'string' ? parsed.warning.slice(0, 1200) : '',
+  };
+});
+
+
 ipcMain.handle('kinetix:import-alembic', async () => {
   if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
   const selection = await dialog.showOpenDialog(mainWindow, {
