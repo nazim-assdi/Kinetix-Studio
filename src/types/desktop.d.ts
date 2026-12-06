@@ -24,6 +24,10 @@ declare global {
       } | null>;
       enableOpenFxPlugin: (request: { pluginFolder: string; library: string; identifier: string }) =>
         Promise<{ identifier: string; enabled: true } | null>;
+      describeOpenFxPlugin: (identifier: string) => Promise<{
+        identifier: string; label: string;
+        parameters: Array<{ id: string; label: string; type: string; defaultValue: number; min: number; max: number; step: number }>;
+      }>;
       renderOpenFxFrame: (request: {
         identifier: string; width: number; height: number; fps: number; duration: number; time: number;
         bytes: Uint8Array; params?: Record<string, number | string>;
