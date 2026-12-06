@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video, Wand2, Star } from 'lucide-react';
+import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video, Wand2, Star, Upload, Download, Trash2 } from 'lucide-react';
 import type { MotionPresetItem, ProjectAsset, TextLayerProps, TimelineClip, TimelineTrack } from '../types/editor';
 import { MEGA_CATALOG } from '../data/megaCatalog';
 import { TextDesignShelf } from './TextDesignShelf';
