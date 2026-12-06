@@ -16,7 +16,7 @@ export interface UserMotionTemplate {
   keyframes: TimelineClip['keyframes'];
   effects: TimelineClip['effects'];
   speedRamp?: TimelineClip['speedRamp'];
-  textMotion?: Pick<TextLayerProps, 'animator' | 'animatorIntensity' | 'animatorDuration' | 'textPathMode' | 'textPathRadius' | 'textPathAmplitude'>;
+  textMotion?: Pick<TextLayerProps, 'animator' | 'animatorIntensity' | 'animatorDuration' | 'textPathMode' | 'textPathRadius' | 'textPathAmplitude' | 'textPathData'>;
 }
 
 interface StudioToolsPanelProps {
@@ -399,6 +399,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
       textPathMode: selectedClip.textProps.textPathMode,
       textPathRadius: selectedClip.textProps.textPathRadius,
       textPathAmplitude: selectedClip.textProps.textPathAmplitude,
+      textPathData: selectedClip.textProps.textPathData,
     } : undefined;
     const template: UserMotionTemplate = {
       id: 'user_motion_' + Date.now().toString(36),
