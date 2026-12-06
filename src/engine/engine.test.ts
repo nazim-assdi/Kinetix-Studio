@@ -31,6 +31,8 @@ import {
   getClipLocalTime,
   getClipSpeedAtLocalTime,
   getClipSourceElapsedTime,
+  speedDurationPercentToPlaybackRate,
+  playbackRateToSpeedDurationPercent,
   updateMaskAtTime,
 } from './keyframes';
 import {
@@ -1300,6 +1302,19 @@ test('smooth speed ramps integrate source time and expose varying playback rates
 
   const reversed = { ...clip, reversed: true };
   assert.ok(Math.abs(getClipLocalTime(reversed, 12) - 1) < 0.0001);
+});
+
+test('duration-style Speed maps 100 to normal, lower to fast and higher to slow', () => {
+  assert.equal(speedDurationPercentToPlaybackRate(100), 1);
+  assert.equal(speedDurationPercentToPlaybackRate(50), 2);
+  assert.equal(speedDurationPercentToPlaybackRate(25), 4);
+  assert.equal(speedDurationPercentToPlaybackRate(200), 0.5);
+  assert.equal(speedDurationPercentToPlaybackRate(400), 0.25);
+  assert.equal(playbackRateToSpeedDurationPercent(1), 100);
+  assert.equal(playbackRateToSpeedDurationPercent(2), 50);
+  assert.equal(playbackRateToSpeedDurationPercent(0.5), 200);
+  assert.equal(speedDurationPercentToPlaybackRate(0), 100);
+  assert.equal(speedDurationPercentToPlaybackRate(20000), 0.01);
 });
 
 test('playback speed is clamped to the extended 0.01x–100x range', () => {
