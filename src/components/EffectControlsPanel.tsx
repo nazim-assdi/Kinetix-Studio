@@ -1546,8 +1546,46 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
             </div>
-            <RgbColorControl compact label="Path Stroke" value={selectedClip.pathProps.strokeColor}
-              onChange={(color) => onUpdatePathProps(selectedClip.id, { strokeColor: color })} />
+            <RgbColorControl label="Path Fill" value={selectedClip.pathProps.fillColor}
+              onChange={(fillColor) => onUpdatePathProps(selectedClip.id, { fillColor, fillGradient: undefined })} />
+            <GradientEditor label="Path Fill Gradient" value={selectedClip.pathProps.fillGradient}
+              fallbackStart={selectedClip.pathProps.fillColor === 'transparent' ? '#38BDF8' : selectedClip.pathProps.fillColor}
+              fallbackEnd={selectedClip.pathProps.strokeColor}
+              onChange={(fillGradient) => onUpdatePathProps(selectedClip.id, { fillGradient })} />
+            <label className="block space-y-1">
+              <span className="flex justify-between text-[10px] text-[#9BA1AD]"><span>Fill Opacity</span><span className="font-mono text-[#C4B5FD]">{selectedClip.pathProps.fillOpacity ?? 100}%</span></span>
+              <input type="range" min={0} max={100} step={1} value={selectedClip.pathProps.fillOpacity ?? 100}
+                onChange={(event) => onUpdatePathProps(selectedClip.id, { fillOpacity: Number(event.target.value) })}
+                className="w-full accent-[#8B5CF6]" />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { closed: !selectedClip.pathProps.closed })}
+                aria-pressed={selectedClip.pathProps.closed}
+                className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">
+                {selectedClip.pathProps.closed ? 'Open Path' : 'Close Path for Fill'}
+              </button>
+              <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { dashed: !selectedClip.pathProps.dashed })}
+                aria-pressed={selectedClip.pathProps.dashed}
+                className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">
+                {selectedClip.pathProps.dashed ? 'Solid Stroke' : 'Dashed Stroke'}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-[10px] text-[#9BA1AD]">Stroke Width · {selectedClip.pathProps.strokeWidth}px</label>
+                <ScrubbyNumberInput ariaLabel="Path Stroke Width" step={0.5} min={0} max={100} value={selectedClip.pathProps.strokeWidth}
+                  onChange={(strokeWidth) => onUpdatePathProps(selectedClip.id, { strokeWidth: Math.max(0, strokeWidth) })}
+                  className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
+              </div>
+              <div className="flex items-end">
+                <RgbColorControl compact label="Path Stroke" value={selectedClip.pathProps.strokeColor}
+                  onChange={(color) => onUpdatePathProps(selectedClip.id, { strokeColor: color, strokeGradient: undefined })} />
+              </div>
+            </div>
+            {!selectedClip.pathProps.closed && <p className="text-[9px] text-[#D6A96A]">Close this path to render its fill. Open paths only display the stroke.</p>}
+            <GradientEditor label="Path Stroke Gradient" value={selectedClip.pathProps.strokeGradient}
+              fallbackStart={selectedClip.pathProps.strokeColor} fallbackEnd={selectedClip.pathProps.fillColor}
+              onChange={(strokeGradient) => onUpdatePathProps(selectedClip.id, { strokeGradient })} />
           </div>
         )}
 
@@ -1948,6 +1986,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               fallbackStart={selectedClip.shapeProps.fillColor === 'transparent' ? '#38BDF8' : selectedClip.shapeProps.fillColor}
               fallbackEnd={selectedClip.shapeProps.strokeColor}
               onChange={(fillGradient) => onUpdateShapeProps(selectedClip.id, { fillGradient })} />
+            <label className="block space-y-1">
+              <span className="flex justify-between text-[10px] text-[#9BA1AD]"><span>Fill Opacity</span><span className="font-mono text-[#C4B5FD]">{selectedClip.shapeProps.fillOpacity ?? 100}%</span></span>
+              <input type="range" min={0} max={100} step={1} value={selectedClip.shapeProps.fillOpacity ?? 100}
+                onChange={(event) => onUpdateShapeProps(selectedClip.id, { fillOpacity: Number(event.target.value) })}
+                className="w-full accent-[#8B5CF6]" />
+            </label>
+            <button type="button" onClick={() => onUpdateShapeProps(selectedClip.id, { fillColor: 'transparent', fillGradient: undefined, fillOpacity: 100 })}
+              className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">Clear Shape Fill</button>
             <GradientEditor label="Shape Stroke Gradient" value={selectedClip.shapeProps.strokeGradient}
               fallbackStart={selectedClip.shapeProps.strokeColor} fallbackEnd={selectedClip.shapeProps.fillColor}
               onChange={(strokeGradient) => onUpdateShapeProps(selectedClip.id, { strokeGradient })} />
