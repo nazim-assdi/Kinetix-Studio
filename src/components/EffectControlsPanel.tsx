@@ -2537,7 +2537,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         <div className="rounded border border-[#5B4A32] bg-[#211C15] px-2.5 py-2 text-[9px] leading-4 text-[#D7C29F]">
                           <div className="font-semibold text-[#F2D6A6]">Native OpenFX · CPU preview host</div>
                           <div className="mt-1 break-all font-mono">{fx.nativeOpenFx.identifier} · API {fx.nativeOpenFx.apiVersion} · v{fx.nativeOpenFx.versionMajor}.{fx.nativeOpenFx.versionMinor}</div>
-                          The effect is rendered asynchronously in the paused Program Monitor using 8-bit RGBA frames. GPU/OpenGL, overlay and multi-input contexts are unsupported. Native OFX effects are not yet included in final export rendering; the plug-in must be re-enabled after restarting Kinetix.
+                          The effect runs in an isolated CPU worker for Program Monitor preview and offline snapshot/video export (8-bit RGBA, up to 4 megapixels per frame). GPU/OpenGL, overlay, generator, transition and multi-input contexts are not supported. Native filters are not real-time playback effects; the plug-in must be re-enabled after restarting Kinetix.
                         </div>
                       )}
                       {fx.nativeOpenFx?.parameters && fx.nativeOpenFx.parameters.length > 0 && (
@@ -2604,6 +2604,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </label>
                       )}
                       {Object.entries(fx.params).filter(([key]) =>
+                        !(fx.nativeOpenFx?.parameters?.some((parameter) => parameter.id === key)) &&
                         !(fx.type === 'chromakey' && ['keyRed', 'keyGreen', 'keyBlue', 'customColor', 'mode'].includes(key)) &&
                         !(fx.type === 'lumakey' && key === 'keySide')
                       ).map(([key]) => {
