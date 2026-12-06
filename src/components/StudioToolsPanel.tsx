@@ -16,6 +16,7 @@ interface StudioToolsPanelProps {
   onCreateMultiCamera: (assets: ProjectAsset[], offsets?: Record<string, number>) => void;
   onActivateMultiCameraAngle: (trackId: string) => void;
   onApplyMotionPreset: (item: MotionPresetItem, targetClipId?: string | null) => void;
+  onPreviewMotionPreset: (item: MotionPresetItem | null) => void;
   onApplyEssentialGraphic: (props: Partial<TextLayerProps>) => void;
   onChangeDockTab: (tab: 'bin') => void;
 }
@@ -273,11 +274,12 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
 
 export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   assets, tracks, selectedClip, playheadTime, onAddAssetToTimeline, onCreateMultiCamera,
-  onActivateMultiCameraAngle, onApplyMotionPreset, onApplyEssentialGraphic, onChangeDockTab,
+  onActivateMultiCameraAngle, onApplyMotionPreset, onPreviewMotionPreset, onApplyEssentialGraphic, onChangeDockTab,
 }) => {
   const [section, setSection] = useState<StudioSection>('templates');
   const [templateSearch, setTemplateSearch] = useState('');
   const [templateLimit, setTemplateLimit] = useState(36);
+  const [previewedMotionId, setPreviewedMotionId] = useState<string | null>(null);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favoriteMotionIds, setFavoriteMotionIds] = useState<string[]>(() => {
     try { const saved = JSON.parse(window.localStorage.getItem('kinetix_motion_template_favorites_v1') || '[]'); return Array.isArray(saved) ? saved.filter((value): value is string => typeof value === 'string') : []; }
@@ -511,8 +513,17 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
                       className={`rounded border px-2 py-1 text-[9px] ${favoriteMotionIds.includes(item.id) ? 'border-[#8B6B32] bg-[#352A18] text-[#F8D58A]' : 'border-[#344255] bg-[#121A25] text-[#8899AF] hover:text-white'}`}>
                       <Star className="h-3 w-3" fill={favoriteMotionIds.includes(item.id) ? 'currentColor' : 'none'} />
                     </button>
+                    <button type="button" onClick={() => {
+                      const nextId = previewedMotionId === item.id ? null : item.id;
+                      setPreviewedMotionId(nextId);
+                      onPreviewMotionPreset(nextId ? item : null);
+                    }}
+                      aria-pressed={previewedMotionId === item.id}
+                      className={`rounded border px-2 py-1.5 text-[9px] font-semibold ${previewedMotionId === item.id ? 'border-[#8B6BCE] bg-[#302344] text-[#E7D6FF]' : 'border-[#344255] bg-[#131D29] text-[#A8C4E5] hover:bg-[#202E41]'}`}>
+                      {previewedMotionId === item.id ? 'Clear' : 'Preview'}
+                    </button>
                     <button type="button" disabled={!selectedClip || selectedClip.kind === 'audio'}
-                      onClick={() => onApplyMotionPreset(item, selectedClip?.id)}
+                      onClick={() => { onApplyMotionPreset(item, selectedClip?.id); if (previewedMotionId) { onPreviewMotionPreset(null); setPreviewedMotionId(null); } }}
                       className="rounded border border-[#36557C] bg-[#1A2B42] px-2 py-1.5 text-[9px] font-semibold text-[#BFDBFE] hover:bg-[#25436A] disabled:opacity-40">
                       Apply
                     </button>
