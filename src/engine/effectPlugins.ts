@@ -407,6 +407,105 @@ const designEffects: EffectPluginEffect[] = [
   },
 ];
 
+
+const stereoDepthEffects: EffectPluginEffect[] = [
+  {
+    id: '2d-to-stereo-3d',
+    name: '2D → Stereo 3D Depth',
+    category: 'Generate',
+    description: 'Creates a lightweight synthetic depth estimate and converts flat footage to red/cyan anaglyph or side-by-side stereo. This is not AI segmentation.',
+    parameters: [
+      parameter('parallax', 'Parallax', 14, 0, 32, 1),
+      parameter('focus_x', 'Focus X', 50, 0, 100, 1),
+      parameter('focus_y', 'Focus Y', 46, 0, 100, 1),
+      parameter('depth_bias', 'Depth Bias', 0, -100, 100, 1),
+      parameter('mode', 'Output Mode (0 Anaglyph / 1 SBS / 2 Depth)', 0, 0, 2, 1),
+    ],
+    render(input, output, frame, p) {
+      // A 600k-pixel working cap keeps CPU and memory usage predictable on 8 GB systems.
+      const sourcePixels = Math.max(1, frame.width * frame.height);
+      const scale = Math.min(1, Math.sqrt(600_000 / sourcePixels));
+      const width = Math.max(1, Math.round(frame.width * scale));
+      const height = Math.max(1, Math.round(frame.height * scale));
+      const sourceCanvas = document.createElement('canvas');
+      sourceCanvas.width = width;
+      sourceCanvas.height = height;
+      const sourceContext = sourceCanvas.getContext('2d', { willReadFrequently: true });
+      if (!sourceContext) { output.drawImage(input, 0, 0); return; }
+      sourceContext.drawImage(input, 0, 0, width, height);
+      const source = sourceContext.getImageData(0, 0, width, height);
+      const pixels = source.data;
+      const depths = new Float32Array(width * height);
+      const focusX = Math.max(0, Math.min(1, p.focus_x / 100));
+      const focusY = Math.max(0, Math.min(1, p.focus_y / 100));
+      const bias = Math.max(-1, Math.min(1, p.depth_bias / 100));
+      const parallax = Math.max(0, Math.min(32, p.parallax)) * scale;
+      const clamp = (value: number) => Math.max(0, Math.min(1, value));
+      const lumaAt = (x: number, y: number) => {
+        const offset = (Math.max(0, Math.min(height - 1, y)) * width + Math.max(0, Math.min(width - 1, x))) * 4;
+        return (pixels[offset] * 0.2126 + pixels[offset + 1] * 0.7152 + pixels[offset + 2] * 0.0722) / 255;
+      };
+      for (let y = 0; y < height; y++) {
+        const ny = (y / Math.max(1, height - 1) - focusY) * 2;
+        for (let x = 0; x < width; x++) {
+          const nx = (x / Math.max(1, width - 1) - focusX) * 2;
+          const luma = lumaAt(x, y);
+          const edge = Math.min(1, Math.abs(lumaAt(x + 1, y) - lumaAt(x - 1, y)) +
+            Math.abs(lumaAt(x, y + 1) - lumaAt(x, y - 1)));
+          const centerPrior = 1 - Math.min(1, Math.hypot(nx, ny) * 0.65);
+          depths[y * width + x] = clamp(0.52 + (centerPrior - 0.5) * 0.28 +
+            (0.5 - luma) * 0.12 + edge * 0.15 + bias * 0.25);
+        }
+      }
+      const resultCanvas = document.createElement('canvas');
+      resultCanvas.width = width;
+      resultCanvas.height = height;
+      const resultContext = resultCanvas.getContext('2d');
+      if (!resultContext) { output.drawImage(input, 0, 0); return; }
+      const result = resultContext.createImageData(width, height);
+      const destination = result.data;
+      const mode = Math.max(0, Math.min(2, Math.round(p.mode)));
+      const half = Math.floor(width / 2);
+      const readChannel = (x: number, y: number, channel: number) => {
+        const safeX = Math.max(0, Math.min(width - 1, x));
+        return pixels[(y * width + safeX) * 4 + channel];
+      };
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const outputIndex = (y * width + x) * 4;
+          const eyeX = mode === 1
+            ? (x < half ? Math.min(width - 1, x * 2) : Math.min(width - 1, (x - half) * 2 + 1))
+            : x;
+          const disparity = (depths[y * width + eyeX] - 0.5) * parallax * 2;
+          const leftX = Math.round(eyeX + disparity * 0.5);
+          const rightX = Math.round(eyeX - disparity * 0.5);
+          const originalAlpha = pixels[(eyeX + y * width) * 4 + 3];
+          if (mode === 2) {
+            const gray = Math.round(depths[eyeX + y * width] * 255);
+            destination[outputIndex] = gray;
+            destination[outputIndex + 1] = gray;
+            destination[outputIndex + 2] = gray;
+          } else if (mode === 1) {
+            const useLeft = x < half;
+            const sampleX = useLeft ? leftX : rightX;
+            destination[outputIndex] = readChannel(sampleX, y, 0);
+            destination[outputIndex + 1] = readChannel(sampleX, y, 1);
+            destination[outputIndex + 2] = readChannel(sampleX, y, 2);
+          } else {
+            destination[outputIndex] = readChannel(leftX, y, 0);
+            destination[outputIndex + 1] = readChannel(rightX, y, 1);
+            destination[outputIndex + 2] = readChannel(rightX, y, 2);
+          }
+          destination[outputIndex + 3] = originalAlpha;
+        }
+      }
+      resultContext.putImageData(result, 0, 0);
+      output.drawImage(resultCanvas, 0, 0, frame.width, frame.height);
+    },
+  },
+];
+
 registerEffectPlugin(makePlugin('kinetix-optics', 'Kinetix Optics Suite', 'NTech', 'Cinematic bloom, prism, rays and lens treatments.', opticsEffects));
 registerEffectPlugin(makePlugin('kinetix-analogue', 'Kinetix Analogue Suite', 'NTech', 'Film and tape-inspired image processing.', analogEffects));
 registerEffectPlugin(makePlugin('kinetix-design', 'Kinetix Design FX', 'NTech', 'Stylized motion-graphics and print effects.', designEffects));
+registerEffectPlugin(makePlugin('kinetix-stereo-depth', 'Kinetix Stereo Depth', 'NTech', 'Synthetic depth estimation and stereo image conversion.', stereoDepthEffects));
