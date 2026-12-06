@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video } from 'lucide-react';
-import type { ProjectAsset, TimelineClip, TimelineTrack } from '../types/editor';
+import type { MotionPresetItem, ProjectAsset, TextLayerProps, TimelineClip, TimelineTrack } from '../types/editor';
+import { MEGA_CATALOG } from '../data/megaCatalog';
+import { TextDesignShelf, type TextDesignPreset } from './TextDesignShelf';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins } from '../engine/effectPlugins';
 
 interface StudioToolsPanelProps {
@@ -12,10 +14,12 @@ interface StudioToolsPanelProps {
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
   onCreateMultiCamera: (assets: ProjectAsset[]) => void;
   onActivateMultiCameraAngle: (trackId: string) => void;
+  onApplyMotionPreset: (item: MotionPresetItem, targetClipId?: string | null) => void;
+  onApplyEssentialGraphic: (props: Partial<TextLayerProps>) => void;
   onChangeDockTab: (tab: 'bin') => void;
 }
 
-type StudioSection = 'record' | 'multicam' | 'immersive' | 'plugins';
+type StudioSection = 'templates' | 'graphics' | 'record' | 'multicam' | 'immersive' | 'plugins';
 
 const buttonClass = 'rounded-md border border-[#344255] bg-[#17202C] px-3 py-2 text-[10px] font-semibold text-[#DCE8F7] hover:border-[#5B8DEF] hover:bg-[#20314A] disabled:cursor-not-allowed disabled:opacity-40';
 
@@ -225,9 +229,11 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
 
 export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   assets, tracks, selectedClip, playheadTime, onAddAssetToTimeline, onCreateMultiCamera,
-  onActivateMultiCameraAngle, onChangeDockTab,
+  onActivateMultiCameraAngle, onApplyMotionPreset, onApplyEssentialGraphic, onChangeDockTab,
 }) => {
-  const [section, setSection] = useState<StudioSection>('record');
+  const [section, setSection] = useState<StudioSection>('templates');
+  const [templateSearch, setTemplateSearch] = useState('');
+  const [templateLimit, setTemplateLimit] = useState(36);
   const [includeAudio, setIncludeAudio] = useState(true);
   const [recording, setRecording] = useState(false);
   const [recordTime, setRecordTime] = useState(0);
@@ -241,6 +247,11 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const [multicamMessage, setMulticamMessage] = useState('');
   const [plugins] = useState(() => listRegisteredEffectPlugins());
   const videoAssets = assets.filter((asset) => asset.kind === 'video' && Boolean(asset.src));
+  const motionTemplates = MEGA_CATALOG.filter((item) => item.category === 'Animation');
+  const filteredMotionTemplates = motionTemplates.filter((item) =>
+    !templateSearch.trim() || [item.name, item.description, item.vendor].join(' ').toLowerCase().includes(templateSearch.trim().toLowerCase())
+  );
+  const visibleMotionTemplates = filteredMotionTemplates.slice(0, templateLimit);
 
   const cleanupStream = () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -336,6 +347,8 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const cameraTracks = tracks.filter((track) => track.kind === 'video' && track.name.startsWith('Camera Angle '));
   const activeClip = selectedClip?.kind === 'video' && selectedClip.src ? selectedClip : null;
   const tabs: { id: StudioSection; label: string; icon: React.ReactNode }[] = [
+    { id: 'templates', label: 'Motion', icon: <Clapperboard className="h-3 w-3" /> },
+    { id: 'graphics', label: 'Graphics', icon: <Wand2 className="h-3 w-3" /> },
     { id: 'record', label: 'Record', icon: <MonitorUp className="h-3 w-3" /> },
     { id: 'multicam', label: 'Multi-cam', icon: <Camera className="h-3 w-3" /> },
     { id: 'immersive', label: '360 / 3D', icon: <Radio className="h-3 w-3" /> },
@@ -352,7 +365,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
         <p className="mt-1 text-[9px] leading-4 text-[#91A1B6]">Capture, multi-camera assembly, immersive preview and effect extension management</p>
       </div>
 
-      <div className="grid grid-cols-4 gap-1">
+      <div className="grid grid-cols-3 gap-1">
         {tabs.map((tab) => (
           <button key={tab.id} type="button" onClick={() => setSection(tab.id)} aria-pressed={section === tab.id}
             className={`flex flex-col items-center gap-1 rounded-md border px-1 py-2 text-[9px] ${section === tab.id ? 'border-[#4C8CE8] bg-[#203653] text-white' : 'border-[#2D3745] bg-[#141A23] text-[#95A4B8] hover:text-white'}`}>
@@ -360,6 +373,54 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
           </button>
         ))}
       </div>
+
+      {section === 'templates' && (
+        <section className="space-y-3 rounded-lg border border-[#2B3542] bg-[#141A23] p-3">
+          <div className="flex items-center gap-2"><Clapperboard className="h-4 w-4 text-[#60A5FA]" /><span className="text-[11px] font-semibold text-white">Motion Template Studio</span></div>
+          <p className="text-[9px] leading-4 text-[#8D9CAF]">Browse reusable animation presets and apply them to the selected Timeline layer. For stack templates, open the Presets and Effect Templates shelves.</p>
+          <input value={templateSearch} onChange={(event) => { setTemplateSearch(event.target.value); setTemplateLimit(36); }}
+            placeholder="Search animation templates..." aria-label="Search motion templates"
+            className="w-full rounded border border-[#344255] bg-[#0C121A] px-2.5 py-2 text-[10px] text-white outline-none focus:border-[#60A5FA]" />
+          <div className="flex items-center justify-between text-[9px] text-[#8294AA]"><span>{filteredMotionTemplates.length} animation templates</span><span>{visibleMotionTemplates.length} loaded</span></div>
+          {visibleMotionTemplates.length === 0 ? <p className="py-5 text-center text-[10px] text-[#8796A9]">No matching motion templates.</p> : (
+            <div className="space-y-1.5">
+              {visibleMotionTemplates.map((item) => (
+                <div key={item.id} className="flex items-start gap-2 rounded-md border border-[#2D3745] bg-[#0F151E] p-2">
+                  <span className="mt-0.5 h-7 w-1 shrink-0 rounded-full" style={{ backgroundColor: item.accentColor }} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[10px] font-semibold text-[#DCE8F7]">{item.name}</div>
+                    <div className="mt-0.5 line-clamp-2 text-[9px] leading-4 text-[#8292A7]">{item.description}</div>
+                    <div className="mt-1 text-[8px] text-[#64758B]">{item.vendor}</div>
+                  </div>
+                  <button type="button" disabled={!selectedClip || selectedClip.kind === 'audio'}
+                    onClick={() => onApplyMotionPreset(item, selectedClip?.id)}
+                    className="shrink-0 rounded border border-[#36557C] bg-[#1A2B42] px-2 py-1.5 text-[9px] font-semibold text-[#BFDBFE] hover:bg-[#25436A] disabled:opacity-40">
+                    Apply
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          {visibleMotionTemplates.length < filteredMotionTemplates.length && (
+            <button type="button" onClick={() => setTemplateLimit((current) => current + 36)} className={buttonClass}>Load 36 more</button>
+          )}
+          {!selectedClip && <p className="text-[9px] text-[#D6A96A]">Select a clip in the Timeline to apply an animation preset.</p>}
+        </section>
+      )}
+
+      {section === 'graphics' && (
+        <section className="space-y-3 rounded-lg border border-[#2B3542] bg-[#141A23] p-3">
+          <div className="flex items-center gap-2"><Wand2 className="h-4 w-4 text-[#60A5FA]" /><span className="text-[11px] font-semibold text-white">Essential Graphics</span></div>
+          <p className="text-[9px] leading-4 text-[#8D9CAF]">Editable title, lower-third and social graphic presets. Select a Text layer first, then apply a design; all text remains editable.</p>
+          {selectedClip?.kind === 'text' ? (
+            <TextDesignShelf onApply={(preset: TextDesignPreset) => onApplyEssentialGraphic(preset.props)} />
+          ) : (
+            <div className="rounded-md border border-dashed border-[#3A4657] bg-[#0E141D] p-4 text-center text-[10px] leading-5 text-[#96A5B9]">
+              Select a Text layer in the Timeline to browse and apply Essential Graphics presets.
+            </div>
+          )}
+        </section>
+      )}
 
       {section === 'record' && (
         <section className="space-y-3 rounded-lg border border-[#2B3542] bg-[#141A23] p-3">
