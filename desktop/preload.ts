@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
   scanOpenFxPlugins: (): Promise<{
     scanOnly: true;
+    folder: string;
     plugins: Array<{
       library: string;
       api: string;
