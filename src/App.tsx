@@ -4083,6 +4083,7 @@ export default function App() {
                 onSetAnchorCanvas={handleSetAnchorCanvas} onTransformClipCanvas={handleUpdateClipTransform}
                 onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
                 onRotoBrushSelect={handleRotoBrushSelect}
+                onUpdatePaintStroke={handleUpdatePaintStroke}
                 onCreatePathClip={handleCreatePathClip}
                 onBeginMotionPathEdit={() => {
                   setPast((previous) => [...previous.slice(-29), { tracks, clips }]);
