@@ -404,8 +404,8 @@ app.post('/api/transcribe-captions', requireAiAccessKey, rateLimitAiRequests, as
         const end = Number(segment.end);
         const text = typeof segment.text === 'string' ? segment.text.trim().slice(0, 240) : '';
         if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || !text) return null;
-        const safeStart = Math.max(0, Math.min(audio.duration, start));
-        const safeEnd = Math.max(safeStart + 0.12, Math.min(audio.duration, end));
+        const safeStart = Math.max(0, Math.min(Math.max(0, audio.duration - 0.12), start));
+        const safeEnd = Math.min(audio.duration, Math.max(safeStart + 0.12, end));
         return safeEnd > safeStart ? { id: 'gemini_caption_' + index, start: Number(safeStart.toFixed(2)), end: Number(safeEnd.toFixed(2)), text } : null;
       })
       .filter((cue): cue is { id: string; start: number; end: number; text: string } => Boolean(cue));
