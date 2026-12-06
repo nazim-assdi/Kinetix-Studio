@@ -6,6 +6,7 @@ import { MEGA_CATALOG } from '../data/megaCatalog';
 import { TextDesignShelf } from './TextDesignShelf';
 import type { TextDesignPreset } from '../data/textDesigns';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins } from '../engine/effectPlugins';
+import { findAudioAlignment } from '../engine/audioSync';
 
 export interface UserMotionTemplate {
   id: string;
@@ -634,45 +635,6 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
       throw new Error(payload.error || 'Audio analysis failed for ' + asset.name + '.');
     }
     return { envelope: payload.envelope, windowSeconds: payload.windowSeconds };
-  };
-
-  const findAudioAlignment = (reference: number[], candidate: number[], windowSeconds: number) => {
-    const onset = (values: number[]) => values.map((value, index) =>
-      index === 0 ? 0 : Math.max(0, value - values[index - 1])
-    );
-    const a = onset(reference);
-    const b = onset(candidate);
-    const maxLag = Math.min(600, Math.floor(30 / windowSeconds), Math.max(0, Math.min(a.length, b.length) - 20));
-    let best = { lag: 0, score: -1 };
-    const scores: number[] = [];
-    for (let lag = -maxLag; lag <= maxLag; lag++) {
-      const startA = Math.max(0, -lag);
-      const endA = Math.min(a.length, b.length - lag);
-      const count = endA - startA;
-      if (count < 20) continue;
-      let sumA = 0, sumB = 0;
-      for (let i = startA; i < endA; i++) { sumA += a[i]; sumB += b[i + lag]; }
-      const meanA = sumA / count, meanB = sumB / count;
-      let numerator = 0, varianceA = 0, varianceB = 0;
-      for (let i = startA; i < endA; i++) {
-        const da = a[i] - meanA, db = b[i + lag] - meanB;
-        numerator += da * db;
-        varianceA += da * da;
-        varianceB += db * db;
-      }
-      const score = varianceA > 1e-10 && varianceB > 1e-10
-        ? numerator / Math.sqrt(varianceA * varianceB)
-        : -1;
-      scores.push(score);
-      if (score > best.score) best = { lag, score };
-    }
-    scores.sort((x, y) => x - y);
-    const median = scores.length ? scores[Math.floor(scores.length / 2)] : -1;
-    return {
-      offset: -best.lag * windowSeconds,
-      confidence: best.score,
-      separation: best.score - median,
-    };
   };
 
   const automaticallySyncCameras = async () => {
