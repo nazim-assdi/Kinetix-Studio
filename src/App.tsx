@@ -1789,7 +1789,6 @@ export default function App() {
       const frames = (existing?.frames ?? []).filter((frame) => Math.abs(frame.time - sourceTime) > tolerance);
       frames.push(nextFrame);
       frames.sort((a, b) => a.time - b.time);
-      if (frames.length > 2400) frames.splice(0, frames.length - 2400);
       const nextRotoBrush: RotoBrushData = {
         enabled: true,
         frames,
@@ -1814,9 +1813,6 @@ export default function App() {
 
     const fps = clamp(composition.fps || 30, 1, 60);
     const totalFrames = Math.max(2, Math.floor(clip.duration * fps) + 1);
-    if (totalFrames > 1800) {
-      throw new Error('This clip exceeds the 1,800-frame safety limit. Trim the clip or split it into shorter sections before propagation.');
-    }
 
     let cachedVideo = mediaCache.videos.get(clip.src);
     if (!cachedVideo) {
@@ -1962,6 +1958,8 @@ export default function App() {
           previousFrameIndex = frameIndex;
           processed++;
           onProgress(processed / workTotal);
+          // Let the UI paint progress and allow the user to keep using the editor between frames.
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
         }
       }
     } finally {
