@@ -72,6 +72,7 @@ import { TextDesignShelf } from './TextDesignShelf';
 import { TEXT_DESIGNS } from '../data/textDesigns';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
 import { PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
+import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG, renderIconPngDataUrl, renderTransparentPngDataUrl } from '../data/graphicAssetLibrary';
 
 export type { LeftDockTab } from '../types/editor';
 
@@ -617,6 +618,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <option value="UI Elements">UI Elements &amp; Widgets</option>
                 <option value="Decorative">Decorative Overlays</option>
                 <option value="Textures">Texture &amp; Finishing Effects</option>
+                <option value="Icon Sets">1,000 Transparent Icon Sets</option>
+                <option value="PNG Assets">1,000 Transparent PNG Assets</option>
                 <option value="Shapes">Vector Shapes</option>
                 <option value="Backgrounds">Backgrounds &amp; Solids</option>
                 <option value="Particles">Particles &amp; Atmosphere</option>
@@ -944,6 +947,46 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </button>
               </div>
             </details>
+            <details className="group overflow-hidden rounded border border-[#385078] bg-[#121A27]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#2B3D59] bg-[#19283D] px-2.5 py-2 text-[10px] font-semibold text-[#D0E2FA] hover:bg-[#203653]">
+                <span>Icon Sets<span className="ml-1.5 text-[9px] font-normal text-[#8CAACF]">1,000 transparent PNGs</span></span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#9BB7DB] transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-2 p-2">
+                <div className="grid grid-cols-4 gap-1">
+                  {GRAPHIC_ICON_CATALOG.slice(0, 4).map((preset) => (
+                    <div key={preset.id} className="overflow-hidden rounded border border-[#34445A] bg-[#F2F5FA]">
+                      <img src={renderIconPngDataUrl(preset.iconPresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[9px] leading-4 text-[#9CB0CA]">1,000 vector-style icon artworks across computer hardware, devices, networking, cloud, cybersecurity, AI, office, business, faceless professionals, teams, presentations and finance. Each icon is generated as a crisp transparent PNG.</p>
+                <button type="button" onClick={() => { setCategoryFilter('Icon Sets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('packs'); }}
+                  className="w-full rounded bg-[#294C78] px-2 py-1.5 text-[9px] font-semibold text-[#DCEBFF] hover:bg-[#365F91]">
+                  Browse all {GRAPHIC_ICON_CATALOG.length.toLocaleString()} icons
+                </button>
+              </div>
+            </details>
+            <details className="group overflow-hidden rounded border border-[#684A37] bg-[#201811]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#493524] bg-[#302216] px-2.5 py-2 text-[10px] font-semibold text-[#F2D8B5] hover:bg-[#3B2A1C]">
+                <span>Transparent PNG Assets<span className="ml-1.5 text-[9px] font-normal text-[#C2A17B]">1,000 cutouts</span></span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#D0AD82] transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-2 p-2">
+                <div className="grid grid-cols-4 gap-1">
+                  {TRANSPARENT_PNG_CATALOG.slice(0, 4).map((preset) => (
+                    <div key={preset.id} className="overflow-hidden rounded border border-[#57422D] bg-[linear-gradient(45deg,#26313A_25%,transparent_25%,transparent_75%,#26313A_75%),linear-gradient(45deg,#26313A_25%,#101820_25%,#101820_75%,#26313A_75%)] bg-[length:14px_14px] bg-[position:0_0,7px_7px]">
+                      <img src={renderTransparentPngDataUrl(preset.pngAssetPresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 alpha-transparent clipart-style PNG cutouts: laptops, desktop PCs, monitors, servers, phones, office objects, company buildings, faceless men and women, business teams, meetings, developers, designers and commerce assets. No solid background layer is drawn.</p>
+                <button type="button" onClick={() => { setCategoryFilter('PNG Assets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('packs'); }}
+                  className="w-full rounded bg-[#67462B] px-2 py-1.5 text-[9px] font-semibold text-[#FFF0D8] hover:bg-[#805A38]">
+                  Browse all {TRANSPARENT_PNG_CATALOG.length.toLocaleString()} PNG assets
+                </button>
+              </div>
+            </details>
             <details className="group overflow-hidden rounded border border-[#315047] bg-[#121D1B]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#263F37] bg-[#172923] px-2.5 py-2 text-[10px] font-semibold text-[#C6E9DA] hover:bg-[#1F3A30]">
                 <span>Professional Textures<span className="ml-1.5 text-[9px] font-normal text-[#7DAF9C]">1,000 materials</span></span>
@@ -1040,7 +1083,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <div className="space-y-1.5">
             {filteredPacks.slice(0, packLimit).map((preset) => {
               const isFavorite = favoriteIds.includes(preset.id);
-              const isAsset = Boolean(preset.assetTemplate || preset.assetTemplates?.length || preset.texturePresetId);
+              const isAsset = Boolean(preset.assetTemplate || preset.assetTemplates?.length || preset.texturePresetId || preset.iconPresetId || preset.pngAssetPresetId);
               const needsSelectedClip =
                 activeTab !== 'sfx' && !isAsset &&
                 preset.category !== '3D Rig' &&
@@ -1111,6 +1154,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         <div className="relative flex h-16 items-center justify-center overflow-hidden rounded border border-[#34445A] bg-[radial-gradient(ellipse_at_50%_50%,rgba(59,130,246,0.32),transparent_58%),linear-gradient(120deg,#1C314B,#10151E_50%,#33213B)]">
                           {preset.texturePresetId ? (
                             <img src={renderProceduralTextureDataUrl(preset.texturePresetId, 128) ?? ''} alt={preset.name + ' texture preview'} className="absolute inset-0 h-full w-full object-cover" />
+                          ) : preset.iconPresetId ? (
+                            <img src={renderIconPngDataUrl(preset.iconPresetId, 160) ?? ''} alt={preset.name + ' transparent icon preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
+                          ) : preset.pngAssetPresetId ? (
+                            <img src={renderTransparentPngDataUrl(preset.pngAssetPresetId, 160) ?? ''} alt={preset.name + ' transparent PNG preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
                           ) : (
                             <>
                               <div className="absolute inset-y-0 left-1/2 w-px bg-white/30" />
