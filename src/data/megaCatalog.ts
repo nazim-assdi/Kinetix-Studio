@@ -11,6 +11,7 @@ import { MOTION_PRESET_PACKS } from './motionPresets';
 import { COLOR_PALETTES } from './colorPalettes';
 import { TEXT_ANIMATORS } from './textAnimators';
 import { EXTENDED_LIBRARY } from './extendedLibrary';
+import { PROCEDURAL_TEXTURE_CATALOG } from './textureLibrary';
 
 export interface DaVinciLutPreset {
   id: string;
