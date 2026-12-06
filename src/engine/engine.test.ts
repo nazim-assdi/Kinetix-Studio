@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { findAudioAlignment } from './audioSync';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
@@ -93,6 +94,26 @@ import { inpaintRgba } from './contentAwareFill';
 import { connectColorNodes, createDefaultColorNodeGraph, disconnectColorNodeConnection, evaluateColorNodeGraph, updateColorNode } from './colorGraph';
 import { DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
 import { applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from './scenePostEffects3d';
+
+test('automatic audio sync aligns delayed clap transients with a bounded timeline offset', () => {
+  const reference = Array.from({ length: 600 }, () => 0);
+  const candidate = Array.from({ length: 600 }, () => 0);
+  const delaySamples = 14;
+  for (const index of [70, 180, 305, 470]) {
+    reference[index] = 0.8;
+    reference[index + 1] = 0.8;
+    candidate[index + delaySamples] = 0.8;
+    candidate[index + delaySamples + 1] = 0.8;
+  }
+  const match = findAudioAlignment(reference, candidate, 0.05);
+  assert.ok(Math.abs(match.offset + delaySamples * 0.05) <= 0.05);
+  assert.ok(match.confidence > 0.8);
+  assert.ok(match.separation > 0.1);
+
+  const silent = findAudioAlignment(new Array(100).fill(0), new Array(100).fill(0), 0.05);
+  assert.equal(silent.confidence, -1);
+  assert.equal(silent.separation, 0);
+});
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
   return {
