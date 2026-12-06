@@ -216,7 +216,7 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
   },
   {
     type: 'radialblur',
-    name: 'Radial Zoom Blur',
+    name: 'Radial Blur',
     category: 'Blur & Sharpen',
     description: 'Create a center-weighted zoom streak with an adjustable focal point.',
     defaultParams: { amount: 24, x: 50, y: 50 },
