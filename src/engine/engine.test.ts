@@ -868,8 +868,8 @@ test('audio backwards helper reverses decoded samples without mutating the sourc
   reversed.forEach((value, index) => assert.ok(Math.abs(value - expectedReverse[index]) < 1e-6));
   source.forEach((value, index) => assert.ok(Math.abs(value - expectedSource[index]) < 1e-6));
 });
-test('EFFECT_LIBRARY exposes 59 native effects and 202 bundled plug-in effects', () => {
-  assert.equal(EFFECT_LIBRARY.length, 261);
+test('EFFECT_LIBRARY exposes 59 native effects and 203 bundled plug-in effects', () => {
+  assert.equal(EFFECT_LIBRARY.length, 262);
   assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 59);
   assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 202);
   const categoryEffects = EFFECT_LIBRARY.filter((effect) =>
