@@ -51,6 +51,28 @@ export type AnimatableProperty =
 
 export type ToolMode = 'select' | 'track-select' | 'razor' | 'ripple' | 'rolling' | 'rate-stretch' | 'slip' | 'slide' | 'pen' | 'pin' | 'mask' | 'roto' | 'brush' | 'clone' | 'eraser' | 'zoom' | 'text' | 'shape' | 'hand';
 
+export interface PaintStrokePoint {
+  /** Normalized coordinates on the source layer. */
+  x: number;
+  y: number;
+}
+
+export interface PaintStroke {
+  id: string;
+  mode: 'paint' | 'erase' | 'clone';
+  points: PaintStrokePoint[];
+  color: string;
+  /** Brush diameter normalized to the source width. */
+  size: number;
+  opacity: number;
+  /** Source-media time in seconds. */
+  time: number;
+  /** Zero = current source frame; larger values extend the stroke through time. */
+  duration: number;
+  cloneSource?: PaintStrokePoint;
+}
+
+
 export type LeftDockTab =
   | 'bin'
   | 'source'
@@ -740,6 +762,8 @@ export interface TimelineClip {
   mask?: LayerMask;
   /** Click-to-isolate Roto Brush alpha frames, persisted with the clip. */
   rotoBrush?: RotoBrushData;
+  /** Editable, source-frame paint / clone / eraser strokes. */
+  paintStrokes?: PaintStroke[];
   colorGrade?: ColorWheelGrade;
   trackData?: MotionTrackData;
   /** Optional Pen/Vector path that drives this layer's position over its timeline duration. */
