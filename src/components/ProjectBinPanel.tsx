@@ -64,7 +64,7 @@ import { CaptionsPanel } from './CaptionsPanel';
 import { SourceMonitorPanel } from './SourceMonitorPanel';
 import { ContentAwareFillPanel } from './ContentAwareFillPanel';
 import { MediaBackupPanel } from './MediaBackupPanel';
-import { GraphicStudioPanel } from './GraphicStudioPanel';
+import { GraphicStudioPanel, type SvgMeshRequest } from './GraphicStudioPanel';
 import type { ContentAwareFillSettings } from '../types/editor';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { THREE_D_EFFECT_GROUPS } from './EffectControlsPanel';
@@ -153,6 +153,7 @@ interface ProjectBinPanelProps {
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
   onOpen3DStudio?: () => void;
+  onOpenSvgIn3D?: (request: SvgMeshRequest) => void;
   panelWidth?: number;
   onSwapDockPanels?: () => void;
 }
@@ -202,6 +203,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onUpdateFusionGraph,
   onAdd3DLayer,
   onOpen3DStudio,
+  onOpenSvgIn3D,
   panelWidth = 320,
   onSwapDockPanels,
 }) => {
@@ -1096,7 +1098,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
         {(['packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
           <div className="space-y-1.5">
-            {activeTab === 'packs' && <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} />}
+            {activeTab === 'packs' && <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} onOpenSvgIn3D={onOpenSvgIn3D} />}
             {filteredPacks.slice(0, packLimit).map((preset) => {
               const isFavorite = favoriteIds.includes(preset.id);
               const isAsset = Boolean(preset.assetTemplate || preset.assetTemplates?.length || preset.texturePresetId || preset.iconPresetId || preset.pngAssetPresetId);
