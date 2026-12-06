@@ -426,6 +426,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[#7F8FA5]">Premiere Pro Timeline Tools</div>
                 {([
                   ['track-select', 'Track Select Forward', 'A', <MousePointer2 className="h-3.5 w-3.5" />],
+                  ['track-select-backward', 'Track Select Backward', 'Shift+A', <MousePointer2 className="h-3.5 w-3.5" />],
                   ['ripple', 'Ripple Edit', 'Shift+B', <ArrowLeftRight className="h-3.5 w-3.5" />],
                   ['rolling', 'Rolling Edit', 'N', <MoveHorizontal className="h-3.5 w-3.5" />],
                   ['rate-stretch', 'Rate Stretch', 'R', <Timer className="h-3.5 w-3.5" />],
