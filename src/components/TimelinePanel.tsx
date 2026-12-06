@@ -1383,7 +1383,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           ref={lanesScrollRef}
           onPointerDown={(event) => { beginTimelinePan(event); }}
           onScroll={syncLaneScroll}
-          className="flex-1 overflow-auto relative bg-[#111215]"
+          className="flex-1 overflow-scroll relative bg-[#111215]"
           onClick={() => setSelectedKf(null)}
         >
           <div style={{ width: totalWidth }} className="relative min-h-full">
