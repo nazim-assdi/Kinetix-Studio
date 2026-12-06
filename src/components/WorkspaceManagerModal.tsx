@@ -34,10 +34,18 @@ const isProfile = (value: unknown): value is SavedWorkspaceProfile => {
   const item = value as Partial<SavedWorkspaceProfile>;
   const workspaceValues: WorkspacePreset[] = ['compositing', 'media', 'cut', 'editing', 'color', 'motion3d', 'fusion', 'fairlight'];
   const viewValues: ViewLayoutMode[] = ['1-view', '2-views-h', '2-views-v', '4-views'];
+  const dockValues: LeftDockTab[] = ['bin', 'source', 'fonts', 'effects', 'packs', 'sfx', 'transitions', 'color', 'audio', 'fusion', 'tracker', 'remove', 'backup', 'captions', 'studio', 'ai'];
+  const panel = item.panelLayout as Record<string, unknown> | undefined;
+  const requiredPanels = ['controls', 'project', 'preview', 'timeline'];
+  const validPanels = Boolean(panel && requiredPanels.every((id) => {
+    const rect = panel[id] as { x?: unknown; y?: unknown; w?: unknown; h?: unknown } | undefined;
+    return Boolean(rect && [rect.x, rect.y, rect.w, rect.h].every((number) => typeof number === 'number' && Number.isFinite(number)) &&
+      (rect.w as number) >= 240 && (rect.h as number) >= 170);
+  }));
   return typeof item.id === 'string' && typeof item.name === 'string' && item.name.trim().length > 0 &&
     workspaceValues.includes(item.workspace as WorkspacePreset) &&
-    typeof item.leftTab === 'string' && viewValues.includes(item.viewLayout as ViewLayoutMode) &&
-    Boolean(item.panelLayout && typeof item.panelLayout === 'object');
+    dockValues.includes(item.leftTab as LeftDockTab) && viewValues.includes(item.viewLayout as ViewLayoutMode) &&
+    validPanels;
 };
 
 export const WorkspaceManagerModal: React.FC<WorkspaceManagerModalProps> = ({
