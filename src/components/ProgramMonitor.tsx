@@ -302,6 +302,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const cloneSourceRef = useRef<{ x: number; y: number } | null>(null);
   const [panDraggingAngle, setPanDraggingAngle] = useState<ViewportCameraAngle | null>(null);
   useEffect(() => { setPanToolActive(tool === 'hand'); }, [tool]);
+  useEffect(() => { cloneSourceRef.current = null; paintGestureRef.current = null; }, [selectedClipId, tool]);
   const panGestureRef = useRef<{ pointerId: number; angle: ViewportCameraAngle; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [activeZoomAngle, setActiveZoomAngle] = useState<ViewportCameraAngle>('active');
   const zoomLevel = viewportZooms[activeZoomAngle];
