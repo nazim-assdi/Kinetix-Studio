@@ -132,6 +132,10 @@ interface TimelinePanelProps {
   onSelectionChange?: (clipIds: string[]) => void;
   onMoveClip: (clipId: string, newStart: number, newTrackId?: string) => void;
   onTrimClip: (clipId: string, edge: 'left' | 'right', newEdgeTime: number) => void;
+  onRippleTrim?: (clipId: string, edge: 'left' | 'right', newEdgeTime: number) => void;
+  onRollingTrim?: (clipId: string, edge: 'left' | 'right', newEdgeTime: number) => void;
+  onSlipClip?: (clipId: string, deltaTimeline: number) => void;
+  onSlideClip?: (clipId: string, deltaTimeline: number) => void;
   onSplitClip: (clipIds: string[], splitTime: number) => void;
   onRippleDeleteClip?: (clipId: string) => void;
   onToggleTrackFlag: (
@@ -197,6 +201,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSelectionChange,
   onMoveClip,
   onTrimClip,
+  onRippleTrim,
+  onRollingTrim,
+  onSlipClip,
+  onSlideClip,
   onSplitClip,
   onRippleDeleteClip,
   onToggleTrackFlag,
@@ -601,6 +609,51 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     if (e.button !== 0) return;
     const clickTime = timeFromClientX(e.clientX);
 
+    if (tool === 'zoom') {
+      const element = lanesScrollRef.current;
+      if (element) {
+        const rect = element.getBoundingClientRect();
+        const viewportX = Math.max(0, e.clientX - rect.left);
+        const anchorTime = (element.scrollLeft + viewportX) / pxPerSecond;
+        pendingZoomAnchorRef.current = { time: anchorTime, viewportX };
+        setPxPerSecond((zoom) => Math.max(18, Math.min(2400, Math.round(zoom * (e.shiftKey ? 0.8 : 1.25)))));
+      }
+      return;
+    }
+
+    if (tool === 'track-select') {
+      const selectedTracks = e.shiftKey
+        ? tracks.filter((item) => item.kind === 'video' && !item.locked)
+        : [track];
+      const ids = selectedTracks.flatMap((item) => clips
+        .filter((candidate) => candidate.trackId === item.id && candidate.start >= clip.start - 0.001)
+        .map((candidate) => candidate.id));
+      updateSelection(ids);
+      onSelectClip(clip.id);
+      selectionAnchorRef.current = clip.id;
+      return;
+    }
+
+    if (tool === 'hand') {
+      const element = lanesScrollRef.current;
+      if (!element) return;
+      const startX = e.clientX, startY = e.clientY;
+      const originLeft = element.scrollLeft, originTop = element.scrollTop;
+      const onMove = (moveEvent: PointerEvent) => {
+        element.scrollLeft = Math.max(0, originLeft - (moveEvent.clientX - startX));
+        element.scrollTop = Math.max(0, originTop - (moveEvent.clientY - startY));
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      return;
+    }
+
     if (tool === 'razor') {
       onSelectClip(clip.id);
       setSelectedClipIds([clip.id]);
@@ -636,6 +689,28 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const primaryId = nextSelection.includes(clip.id) ? clip.id : (nextSelection[nextSelection.length - 1] ?? null);
     onSelectClip(primaryId);
     setExpandedKeyframeClipId(primaryId);
+
+    if (tool === 'slip' || tool === 'slide') {
+      if (track.locked) return;
+      let lastDelta = 0;
+      const startX = e.clientX;
+      const onMove = (moveEvent: PointerEvent) => {
+        const desiredDelta = (moveEvent.clientX - startX) / Math.max(1, pxPerSecond);
+        const incremental = desiredDelta - lastDelta;
+        lastDelta = desiredDelta;
+        if (tool === 'slip') onSlipClip?.(clip.id, incremental);
+        else onSlideClip?.(clip.id, incremental);
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      return;
+    }
 
     // Modifier-click is selection only. Drag a selected clip normally to move the group.
     if (e.ctrlKey || e.metaKey || e.shiftKey || track.locked) return;
@@ -698,13 +773,25 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   ) => {
     e.stopPropagation();
     if (track.locked || tool === 'razor') return;
+    const originalDuration = clip.duration;
+    const originalSpeed = clip.speed ?? 1;
 
     const onMove = (ev: PointerEvent) => {
       let t = timeFromClientX(ev.clientX);
       if (snapEnabled) {
         t = findSnapTime(t, clips, clip.id, playheadTime, 10 / pxPerSecond);
       }
-      onTrimClip(clip.id, edge, t);
+      if (tool === 'rate-stretch' && edge === 'right') {
+        const nextDuration = Math.max(0.05, t - clip.start);
+        const speed = originalSpeed * originalDuration / nextDuration;
+        onSetClipSpeed?.([clip.id], Math.max(0.01, Math.min(100, speed)));
+      } else if (tool === 'ripple') {
+        (onRippleTrim ?? onTrimClip)(clip.id, edge, t);
+      } else if (tool === 'rolling') {
+        (onRollingTrim ?? onTrimClip)(clip.id, edge, t);
+      } else {
+        onTrimClip(clip.id, edge, t);
+      }
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
