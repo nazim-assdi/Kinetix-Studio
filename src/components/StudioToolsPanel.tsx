@@ -27,7 +27,12 @@ const buttonClass = 'rounded-md border border-[#344255] bg-[#17202C] px-3 py-2 t
 const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, title }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [stereo, setStereo] = useState(false);
+  const [stereoMode, setStereoMode] = useState<'mono' | 'sbs' | 'over-under'>('mono');
+  const [fieldOfView, setFieldOfView] = useState(78);
+  const fieldOfViewRef = useRef(78);
+  const stereoModeRef = useRef<'mono' | 'sbs' | 'over-under'>('mono');
+  const yawRef = useRef(0);
+  const pitchRef = useRef(0);
   const [playing, setPlaying] = useState(true);
   const [error, setError] = useState('');
 
@@ -62,8 +67,6 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
     let camera: THREE.PerspectiveCamera | null = null;
     let leftCamera: THREE.PerspectiveCamera | null = null;
     let rightCamera: THREE.PerspectiveCamera | null = null;
-    let yaw = 0;
-    let pitch = 0;
     let dragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -73,7 +76,7 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
       renderer.setClearColor('#070A10');
       renderer.domElement.className = 'h-full w-full touch-none cursor-grab active:cursor-grabbing';
-      renderer.domElement.setAttribute('aria-label', stereo ? 'Stereoscopic 360 video preview' : '360 degree video preview');
+      renderer.domElement.setAttribute('aria-label', stereoModeRef.current === 'mono' ? '360 degree video preview' : 'Stereoscopic 360 video preview');
       host.appendChild(renderer.domElement);
 
       scene = new THREE.Scene();
@@ -119,8 +122,8 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
       };
       const onPointerMove = (event: PointerEvent) => {
         if (!dragging) return;
-        yaw -= (event.clientX - lastX) * 0.0045;
-        pitch = Math.max(-1.45, Math.min(1.45, pitch + (event.clientY - lastY) * 0.0045));
+        yawRef.current -= (event.clientX - lastX) * 0.0045;
+        pitchRef.current = Math.max(-1.45, Math.min(1.45, pitchRef.current + (event.clientY - lastY) * 0.0045));
         lastX = event.clientX; lastY = event.clientY;
       };
       const onPointerUp = () => { dragging = false; };
@@ -139,14 +142,21 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
         if (disposed || !renderer || !scene || !camera || !leftCamera || !rightCamera) return;
         const width = Math.max(1, host.clientWidth);
         const height = Math.max(1, host.clientHeight);
+        camera.fov = fieldOfViewRef.current;
+        leftCamera.fov = fieldOfViewRef.current;
+        rightCamera.fov = fieldOfViewRef.current;
+        camera.updateProjectionMatrix();
+        leftCamera.updateProjectionMatrix();
+        rightCamera.updateProjectionMatrix();
         camera.rotation.order = 'YXZ';
-        camera.rotation.set(pitch, yaw, 0);
+        camera.rotation.set(pitchRef.current, yawRef.current, 0);
         leftCamera.rotation.copy(camera.rotation);
         rightCamera.rotation.copy(camera.rotation);
         leftCamera.position.set(-0.032, 0, 0);
         rightCamera.position.set(0.032, 0, 0);
+        const mode = stereoModeRef.current;
         renderer.setScissorTest(false);
-        if (!stereo) {
+        if (mode === 'mono') {
           if (monoMesh) monoMesh.visible = true;
           if (leftMesh) leftMesh.visible = false;
           if (rightMesh) rightMesh.visible = false;
@@ -157,14 +167,35 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
           if (leftMesh) leftMesh.visible = true;
           if (rightMesh) rightMesh.visible = false;
           renderer.setScissorTest(true);
-          renderer.setViewport(0, 0, Math.floor(width / 2), height);
-          renderer.setScissor(0, 0, Math.floor(width / 2), height);
-          renderer.render(scene, leftCamera);
-          if (leftMesh) leftMesh.visible = false;
-          if (rightMesh) rightMesh.visible = true;
-          renderer.setViewport(Math.floor(width / 2), 0, width - Math.floor(width / 2), height);
-          renderer.setScissor(Math.floor(width / 2), 0, width - Math.floor(width / 2), height);
-          renderer.render(scene, rightCamera);
+          if (mode === 'sbs') {
+            leftTexture?.repeat.set(0.5, 1);
+            leftTexture?.offset.set(0, 0);
+            rightTexture?.repeat.set(0.5, 1);
+            rightTexture?.offset.set(0.5, 0);
+            const half = Math.floor(width / 2);
+            renderer.setViewport(0, 0, half, height);
+            renderer.setScissor(0, 0, half, height);
+            renderer.render(scene, leftCamera);
+            if (leftMesh) leftMesh.visible = false;
+            if (rightMesh) rightMesh.visible = true;
+            renderer.setViewport(half, 0, width - half, height);
+            renderer.setScissor(half, 0, width - half, height);
+            renderer.render(scene, rightCamera);
+          } else {
+            leftTexture?.repeat.set(1, 0.5);
+            leftTexture?.offset.set(0, 0.5);
+            rightTexture?.repeat.set(1, 0.5);
+            rightTexture?.offset.set(0, 0);
+            const half = Math.floor(height / 2);
+            renderer.setViewport(0, half, width, height - half);
+            renderer.setScissor(0, half, width, height - half);
+            renderer.render(scene, leftCamera);
+            if (leftMesh) leftMesh.visible = false;
+            if (rightMesh) rightMesh.visible = true;
+            renderer.setViewport(0, 0, width, half);
+            renderer.setScissor(0, 0, width, half);
+            renderer.render(scene, rightCamera);
+          }
           renderer.setScissorTest(false);
         }
         frameId = window.requestAnimationFrame(draw);
@@ -197,7 +228,11 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
       if (renderer?.domElement.parentElement === host) host.removeChild(renderer.domElement);
       videoRef.current = null;
     };
-  }, [src, stereo]);
+  }, [src]);
+
+  useEffect(() => { fieldOfViewRef.current = fieldOfView; }, [fieldOfView]);
+  const changeStereoMode = (mode: 'mono' | 'sbs' | 'over-under') => { stereoModeRef.current = mode; setStereoMode(mode); };
+  const resetView = () => { yawRef.current = 0; pitchRef.current = 0; };
 
   const togglePlayback = () => {
     const video = videoRef.current;
@@ -213,17 +248,25 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
           <div className="truncate text-[10px] font-semibold text-[#E0EAF7]">{title}</div>
           <div className="text-[9px] text-[#8394AA]">Equirectangular 360° source · drag to look around</div>
         </div>
-        <div className="flex gap-1">
-          <button type="button" className={buttonClass} onClick={() => setStereo(false)} aria-pressed={!stereo}>360°</button>
-          <button type="button" className={buttonClass} onClick={() => setStereo(true)} aria-pressed={stereo}>SBS 3D</button>
+        <div className="flex flex-wrap gap-1">
+          <button type="button" className={buttonClass} onClick={() => changeStereoMode('mono')} aria-pressed={stereoMode === 'mono'}>360° Mono</button>
+          <button type="button" className={buttonClass} onClick={() => changeStereoMode('sbs')} aria-pressed={stereoMode === 'sbs'}>SBS</button>
+          <button type="button" className={buttonClass} onClick={() => changeStereoMode('over-under')} aria-pressed={stereoMode === 'over-under'}>Top/Bottom</button>
+          <button type="button" className={buttonClass} onClick={resetView}>Reset View</button>
           <button type="button" className={buttonClass} onClick={togglePlayback} aria-label={playing ? 'Pause immersive video' : 'Play immersive video'}>
             {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
           </button>
         </div>
       </div>
       <div ref={hostRef} className="h-52 overflow-hidden rounded-lg border border-[#334155] bg-[#070A10]" />
+      <label className="flex items-center gap-2 text-[9px] text-[#8FA0B5]">
+        <span className="shrink-0">Field of View · {fieldOfView}°</span>
+        <input type="range" min={55} max={110} step={1} value={fieldOfView}
+          onChange={(event) => setFieldOfView(Number(event.target.value))}
+          className="w-full accent-[#60A5FA]" />
+      </label>
       {error && <p role="status" className="text-[9px] text-[#FBBF24]">{error}</p>}
-      <p className="text-[9px] leading-4 text-[#74859B]">SBS mode expects a side-by-side stereo equirectangular video with the left-eye image in the left half and right-eye image in the right half. It is a preview mode, not a depth-conversion tool.</p>
+      <p className="text-[9px] leading-4 text-[#74859B]">SBS expects left/right image halves; Top/Bottom expects the left-eye image in the upper half and right-eye image in the lower half. These modes preview pre-existing stereo sources and do not generate depth.</p>
     </div>
   );
 };
