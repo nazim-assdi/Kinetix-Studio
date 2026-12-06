@@ -136,8 +136,8 @@ if (cmake.error || cmake.status !== 0) {
 
     // Exercise two requests through one long-lived worker process. The second
     // frame changes both timeline time and an Inspector parameter override.
-    const firstFrameHeader = Buffer.from('30\\t1\\t0\\t\\n', 'utf8');
-    const secondFrameHeader = Buffer.from('30\\t1\\t0.5\\tamount=0.5\\n', 'utf8');
+    const firstFrameHeader = Buffer.from('30\t1\t0\t\n', 'utf8');
+    const secondFrameHeader = Buffer.from('30\t1\t0.5\tamount=0.5\n', 'utf8');
     const persistentInput = Buffer.concat([
       firstFrameHeader, input,
       secondFrameHeader, input,
@@ -160,12 +160,12 @@ if (cmake.error || cmake.status !== 0) {
     const readPersistentLine = () => {
       const newline = persistentOutput.indexOf(0x0a, persistentOffset);
       if (newline < 0) throw new Error('Persistent OpenFX worker omitted a protocol line.');
-      const line = persistentOutput.subarray(persistentOffset, newline).toString('utf8').replace(/\\r$/, '');
+      const line = persistentOutput.subarray(persistentOffset, newline).toString('utf8').replace(/\r$/, '');
       persistentOffset = newline + 1;
       return line;
     };
     const readPersistentFrame = (expectedFrame, description) => {
-      const response = readPersistentLine().split('\\t');
+      const response = readPersistentLine().split('\t');
       if (response[0] !== 'OK' || Number(response[1]) !== expectedFrame.length) {
         throw new Error('Persistent OpenFX worker returned an invalid ' + description + ' response.');
       }
