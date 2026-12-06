@@ -4019,9 +4019,9 @@ export default function App() {
                 const nativeEffect: EffectItem = {
                   id: 'fx_ofx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7),
                   type: ('plugin:native-openfx/' + plugin.identifier) as EffectItem['type'],
-                  name: plugin.identifier,
+                  name: plugin.label,
                   enabled: true,
-                  params: {},
+                  params: Object.fromEntries(plugin.parameters.map((parameter) => [parameter.id, parameter.defaultValue])),
                   pluginId: 'native-openfx',
                   pluginEffectId: plugin.identifier,
                   nativeOpenFx: {
@@ -4029,6 +4029,7 @@ export default function App() {
                     apiVersion: plugin.apiVersion,
                     versionMajor: plugin.versionMajor,
                     versionMinor: plugin.versionMinor,
+                    parameters: plugin.parameters,
                   },
                 };
                 updateClipById(selectedClip.id, (clip) => ({
