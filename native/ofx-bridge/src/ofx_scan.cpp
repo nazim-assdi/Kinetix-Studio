@@ -113,13 +113,14 @@ int main(int argc, char** argv) {
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX | SEM_NOGPFAULTERRORBOX);
 #endif
   if (argc != 2) {
-    std::cerr << "Usage: kinetix-ofx-scan <plugin-directory>\\n";
+    std::cerr << "Usage: kinetix-ofx-scan <plugin-directory>\n";
     return 2;
   }
+
   const fs::path root = fs::u8path(argv[1]);
   std::error_code ec;
   if (!fs::exists(root, ec) || !fs::is_directory(root, ec)) {
-    std::cerr << "Selected path is not a readable directory.\\n";
+    std::cerr << "Selected path is not a readable directory.\n";
     return 2;
   }
 
@@ -137,7 +138,7 @@ int main(int argc, char** argv) {
   }
   std::sort(candidates.begin(), candidates.end());
 
-  std::cout << "{\\"scanOnly\\":true,\\"plugins\\":[";
+  std::cout << "{\"scanOnly\":true,\"plugins\":[";
   bool firstPlugin = true;
   std::vector<std::string> errors;
   for (const auto& file : candidates) {
@@ -168,20 +169,21 @@ int main(int argc, char** argv) {
       if (api.empty() || identifier.empty()) continue;
       if (!firstPlugin) std::cout << ',';
       firstPlugin = false;
-      std::cout << "{\\"library\\":\\"" << jsonEscape(file.string())
-                << "\\",\\"api\\":\\"" << jsonEscape(api)
-                << "\\",\\"identifier\\":\\"" << jsonEscape(identifier)
-                << "\\",\\"apiVersion\\":" << plugin->apiVersion
-                << ",\\"versionMajor\\":" << plugin->pluginVersionMajor
-                << ",\\"versionMinor\\":" << plugin->pluginVersionMinor << "}";
+      std::cout << "{\"library\":\"" << jsonEscape(file.string())
+                << "\",\"api\":\"" << jsonEscape(api)
+                << "\",\"identifier\":\"" << jsonEscape(identifier)
+                << "\",\"apiVersion\":" << plugin->apiVersion
+                << ",\"versionMajor\":" << plugin->pluginVersionMajor
+                << ",\"versionMinor\":" << plugin->pluginVersionMinor << "}";
     }
   }
-  std::cout << "],\\"errors\\":[";
+
+  std::cout << "],\"errors\":[";
   for (std::size_t i = 0; i < errors.size() && i < 64; ++i) {
     if (i) std::cout << ',';
-    std::cout << "\\\"" << jsonEscape(errors[i]) << "\\\"";
+    std::cout << "\"" << jsonEscape(errors[i]) << "\"";
   }
-  std::cout << "],\\"candidateCount\\":" << candidates.size()
-            << ",\\"warning\\":\\"Binary enumeration only. The worker intentionally does not call OfxPlugin::setHost or mainEntry; no effect can be instantiated or rendered. Loading a native binary can execute its module initializer with the current user's permissions.\\"}\\n";
+  std::cout << "],\"candidateCount\":" << candidates.size()
+            << ",\"warning\":\"Binary enumeration only. The worker intentionally does not call OfxPlugin::setHost or mainEntry; no effect can be instantiated or rendered. Loading a native binary can execute its module initializer with the current user's permissions.\"}\n";
   return 0;
 }
