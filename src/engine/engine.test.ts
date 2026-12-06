@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { findAudioAlignment } from './audioSync';
+import { TEXT_ANIMATORS } from '../data/textAnimators';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
@@ -2491,4 +2492,18 @@ test('Roto Brush matte controls feather and choke without changing mask dimensio
   assert.ok(choked[4 * width + 4] > 200, 'solid subject centre remains opaque');
   assert.ok(choked[2 * width + 4] < 200, 'positive choke contracts the matte');
   assert.ok(softened[1 * width + 4] > 0, 'feather softens the silhouette boundary');
+});
+
+
+test('named text animator definitions expose family-local variants for all 200 presets', () => {
+  assert.equal(TEXT_ANIMATORS.length, 200);
+  for (const preset of TEXT_ANIMATORS) {
+    assert.ok(preset.variant >= 1 && preset.variant <= 25, `${preset.id} has a family-local 1–25 variant`);
+  }
+  const dimensional = TEXT_ANIMATORS.filter((preset) => preset.family === 'dimensional');
+  assert.equal(dimensional.length, 25);
+  assert.equal(dimensional.find((preset) => preset.id === 'textfx-076')?.variant, 1);
+  assert.equal(dimensional.find((preset) => preset.id === 'textfx-090')?.variant, 15);
+  assert.equal(dimensional.find((preset) => preset.id === 'textfx-093')?.variant, 18);
+  assert.equal(dimensional.find((preset) => preset.id === 'textfx-094')?.variant, 19);
 });
