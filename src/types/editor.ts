@@ -494,6 +494,8 @@ export interface ShapeLayerProps {
   width: number;
   height: number;
   fillColor: string;
+  /** Opacity of the vector interior, independent from the outline. */
+  fillOpacity?: number;
   fillGradient?: GradientFill;
   strokeColor: string;
   strokeGradient?: GradientFill;
