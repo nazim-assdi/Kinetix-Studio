@@ -70,6 +70,7 @@ import { THREE_D_EFFECT_GROUPS } from './EffectControlsPanel';
 import { EffectTemplateShelf } from './EffectTemplateShelf';
 import { TextDesignShelf } from './TextDesignShelf';
 import { TEXT_DESIGNS } from '../data/textDesigns';
+import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
 
 export type { LeftDockTab } from '../types/editor';
 
@@ -1018,7 +1019,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <div className="space-y-1.5">
             {filteredPacks.slice(0, packLimit).map((preset) => {
               const isFavorite = favoriteIds.includes(preset.id);
-              const isAsset = Boolean(preset.assetTemplate || preset.assetTemplates?.length);
+              const isAsset = Boolean(preset.assetTemplate || preset.assetTemplates?.length || preset.texturePresetId);
               const needsSelectedClip =
                 activeTab !== 'sfx' && !isAsset &&
                 preset.category !== '3D Rig' &&
@@ -1087,10 +1088,16 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           <span className="text-[8px] font-semibold text-[#5EEAD4]">{activeTab === 'transitions' ? 'EDIT-POINT' : 'PROGRAM MONITOR'}</span>
                         </div>
                         <div className="relative flex h-16 items-center justify-center overflow-hidden rounded border border-[#34445A] bg-[radial-gradient(ellipse_at_50%_50%,rgba(59,130,246,0.32),transparent_58%),linear-gradient(120deg,#1C314B,#10151E_50%,#33213B)]">
-                          <div className="absolute inset-y-0 left-1/2 w-px bg-white/30" />
-                          <div className="absolute left-[18%] top-[28%] h-8 w-8 rounded border border-white/60 bg-[#60A5FA]/35 shadow-[0_0_16px_rgba(96,165,250,0.75)]" />
-                          <div className="absolute right-[18%] top-[28%] h-8 w-8 rotate-12 rounded-full border border-white/60 bg-[#C084FC]/35 shadow-[0_0_16px_rgba(192,132,252,0.7)]" />
-                          <span className="relative z-10 rounded bg-black/45 px-2 py-1 text-[9px] font-semibold tracking-wide text-white">{preset.name.toUpperCase()}</span>
+                          {preset.texturePresetId ? (
+                            <img src={renderProceduralTextureDataUrl(preset.texturePresetId, 128) ?? ''} alt={preset.name + ' texture preview'} className="absolute inset-0 h-full w-full object-cover" />
+                          ) : (
+                            <>
+                              <div className="absolute inset-y-0 left-1/2 w-px bg-white/30" />
+                              <div className="absolute left-[18%] top-[28%] h-8 w-8 rounded border border-white/60 bg-[#60A5FA]/35 shadow-[0_0_16px_rgba(96,165,250,0.75)]" />
+                              <div className="absolute right-[18%] top-[28%] h-8 w-8 rotate-12 rounded-full border border-white/60 bg-[#C084FC]/35 shadow-[0_0_16px_rgba(192,132,252,0.7)]" />
+                              <span className="relative z-10 rounded bg-black/45 px-2 py-1 text-[9px] font-semibold tracking-wide text-white">{preset.name.toUpperCase()}</span>
+                            </>
+                          )}
                         </div>
                         <p className="mt-1.5 text-[9px] leading-4 text-[#93A4B9]">
                           {activeTab === 'transitions'
