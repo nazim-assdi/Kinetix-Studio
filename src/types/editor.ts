@@ -533,6 +533,8 @@ export interface PathLayerProps {
   strokeColor: string;
   strokeWidth: number;
   fillColor: string;
+  /** Opacity of the vector interior, independent from the path stroke. */
+  fillOpacity?: number;
   fillGradient?: GradientFill;
   strokeGradient?: GradientFill;
   trimStart: number; // 0..100
