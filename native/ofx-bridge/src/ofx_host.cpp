@@ -17,15 +17,19 @@
 #include "ofxImageEffect.h"
 #include "ofxParam.h"
 #include "ofxPixels.h"
+
+// HostSupport headers are order-dependent: Property, Plugin and API cache
+// definitions must be visible before clip, image-effect and API headers.
+#include "ofxhBinary.h"
+#include "ofxhPropertySuite.h"
 #include "ofxhClip.h"
-#include "ofxhHost.h"
-#include "ofxhImageEffect.h"
-#include "ofxhImageEffectAPI.h"
-#include "ofxhMemory.h"
 #include "ofxhParam.h"
+#include "ofxhMemory.h"
+#include "ofxhImageEffect.h"
 #include "ofxhPluginAPICache.h"
 #include "ofxhPluginCache.h"
-#include "ofxhPropertySuite.h"
+#include "ofxhHost.h"
+#include "ofxhImageEffectAPI.h"
 
 namespace {
 struct RenderContext {
