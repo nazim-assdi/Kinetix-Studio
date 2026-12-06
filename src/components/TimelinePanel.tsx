@@ -9,6 +9,7 @@ import {
   ZoomOut,
   Diamond,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Scissors,
   Volume2,
