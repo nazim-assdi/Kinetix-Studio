@@ -3442,7 +3442,7 @@ export default function App() {
     commitHistory(nextTracks, clips);
   };
 
-  const handleCreateMultiCamera = useCallback((cameraAssets: ProjectAsset[]) => {
+  const handleCreateMultiCamera = useCallback((cameraAssets: ProjectAsset[], offsets: Record<string, number> = {}) => {
     const baseVideoTrack = tracks.find((track) => track.kind === 'video');
     if (!baseVideoTrack || cameraAssets.length < 2) return;
     const stamp = Date.now();
@@ -3461,14 +3461,22 @@ export default function App() {
         visible: index === 0,
         height: 56,
       };
-      const built = buildClipFromAsset(asset, baseVideoTrack.id, commonStart);
+      const offset = clamp(Number(offsets[asset.id] ?? 0), -30, 30);
+      const alignedStart = commonStart + offset;
+      const timelineStart = Math.max(0, alignedStart);
+      const sourceIn = Math.max(0, -alignedStart);
+      const built = buildClipFromAsset(asset, baseVideoTrack.id, timelineStart);
       if (!built) return;
+      const duration = Math.max(0.05, Math.min(built.duration, asset.duration - sourceIn));
       newCameraTracks.push(cameraTrack);
       newCameraClips.push({
         ...built,
         id: `multicam_clip_${stamp}_${index}`,
         trackId,
         name: `Cam ${index + 1} · ${asset.name}`,
+        start: timelineStart,
+        sourceIn,
+        duration,
       });
     });
     if (newCameraClips.length < 2) return;
