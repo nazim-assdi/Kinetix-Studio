@@ -133,11 +133,11 @@ export const GraphicPathEditor: React.FC<GraphicPathEditorProps> = ({ svgMarkup,
     }
   };
 
-  const beginDrag = (event: React.PointerEvent<SVGSVGElement>, index: number, mode: 'anchor' | 'in' | 'out') => {
+  const beginDrag = (event: React.PointerEvent<SVGCircleElement>, index: number, mode: 'anchor' | 'in' | 'out') => {
     event.preventDefault(); event.stopPropagation();
     setSelected(index);
     dragRef.current = { index, mode, pointerId: event.pointerId };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    svgRef.current?.setPointerCapture(event.pointerId);
   };
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
