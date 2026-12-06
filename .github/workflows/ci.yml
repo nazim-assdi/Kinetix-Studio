@@ -29,3 +29,5 @@ jobs:
         run: npm run lint
       - name: Build production bundle
         run: npm run build
+      - name: Build Electron desktop bridge and native OpenFX scanner
+        run: npm run desktop:build
