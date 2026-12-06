@@ -438,6 +438,10 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+  // Third-party plugins occasionally write diagnostic text to stdout. Keep the
+  // binary RGBA frame protocol clean by routing their console output to stderr.
+  std::streambuf* binaryStdout = std::cout.rdbuf();
+  std::cout.rdbuf(std::cerr.rdbuf());
   try {
     OFX::Host::PluginCache::getPluginCache()->setCacheVersion("KinetixOpenFX1.5.1");
     KinetixHost host(context);
@@ -502,6 +506,8 @@ int main(int argc, char** argv) {
       }
     }
 
+    OFX::Host::PluginCache::clearPluginCache();
+    std::cout.rdbuf(binaryStdout);
     std::cout.write(reinterpret_cast<const char*>(context.output.data()), static_cast<std::streamsize>(context.output.size()));
     std::cout.flush();
     OFX::Host::PluginCache::clearPluginCache();
