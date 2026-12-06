@@ -39,23 +39,59 @@ if (cmake.error || cmake.status !== 0) {
     if (process.env.CI === 'true') throw new Error('Native OpenFX scanner build failed: ' + reason);
     console.warn('Native OpenFX discovery worker could not be compiled:', reason);
   } else {
-    const executable = process.platform === 'win32' ? 'kinetix-ofx-scan.exe' : 'kinetix-ofx-scan';
-    const builtPath = path.join('native/ofx-bridge/build/bin', executable);
+    const suffix = process.platform === 'win32' ? '.exe' : '';
+    const outputDir = path.join('native/ofx-bridge/build/bin');
     const fixturePath = path.join('native/ofx-bridge/build/qa-plugins');
-    const targetPath = path.join('dist-electron/native', executable);
-    await mkdir(path.dirname(targetPath), { recursive: true });
-    await access(builtPath);
-    const smoke = spawnSync(builtPath, [fixturePath], {
+    const nativeTargetDir = path.join('dist-electron/native');
+    await mkdir(nativeTargetDir, { recursive: true });
+
+    const scannerPath = path.join(outputDir, 'kinetix-ofx-scan' + suffix);
+    await access(scannerPath);
+    const scanSmoke = spawnSync(scannerPath, [fixturePath], {
       encoding: 'utf8', windowsHide: true, timeout: 10000, maxBuffer: 1024 * 1024,
     });
-    if (smoke.error || smoke.status !== 0) {
-      throw new Error('Native OFX scanner smoke test could not run: ' + (smoke.error?.message || smoke.stderr || 'unknown worker error'));
+    if (scanSmoke.error || scanSmoke.status !== 0) {
+      throw new Error('Native OpenFX discovery smoke test failed: ' + (scanSmoke.error?.message || scanSmoke.stderr || 'unknown scanner error'));
     }
-    const report = JSON.parse(String(smoke.stdout ?? ''));
-    const fixtureFound = report.scanOnly === true && Array.isArray(report.plugins) &&
-      report.plugins.some((plugin) => plugin.identifier === 'org.ntech.kinetix.ofx.scanner-fixture');
-    if (!fixtureFound) throw new Error('Native OFX scanner did not discover the ABI fixture plug-in.');
-    console.info('Native OFX scanner smoke test passed: isolated worker discovered the fixture descriptor.');
-    await copyFile(builtPath, targetPath);
+    const scanReport = JSON.parse(String(scanSmoke.stdout ?? ''));
+    const scanFixtureFound = scanReport.scanOnly === true && Array.isArray(scanReport.plugins) &&
+      scanReport.plugins.some((plugin) => plugin.identifier === 'org.ntech.kinetix.ofx.scanner-fixture');
+    if (!scanFixtureFound) throw new Error('Native OFX discovery worker did not find its ABI fixture.');
+    await copyFile(scannerPath, path.join(nativeTargetDir, 'kinetix-ofx-scan' + suffix));
+    console.info('Native OFX scanner smoke test passed.');
+
+    const renderHostPath = path.join(outputDir, 'kinetix-ofx-host' + suffix);
+    await access(renderHostPath);
+    const width = 2;
+    const height = 2;
+    const input = Buffer.from([
+      10, 20, 30, 40, 50, 60, 70, 80,
+      90, 100, 110, 120, 130, 140, 150, 160,
+    ]);
+    const renderSmoke = spawnSync(renderHostPath, [
+      fixturePath,
+      'org.ntech.kinetix.ofx.cpu-invert-smoke-test',
+      String(width), String(height), '30', '1', '0', '',
+    ], {
+      input,
+      windowsHide: true,
+      timeout: 30000,
+      maxBuffer: width * height * 4 + 1024 * 1024,
+    });
+    if (renderSmoke.error || renderSmoke.status !== 0) {
+      const diagnostic = renderSmoke.stderr ? Buffer.from(renderSmoke.stderr).toString('utf8') : '';
+      throw new Error('Native OpenFX CPU render smoke test failed: ' + (renderSmoke.error?.message || diagnostic || 'exit code ' + renderSmoke.status));
+    }
+    const output = Buffer.from(renderSmoke.stdout ?? []);
+    if (output.length !== input.length) {
+      throw new Error('Native OpenFX CPU render returned ' + output.length + ' bytes; expected ' + input.length + '.');
+    }
+    const expected = Buffer.from(input.map((value, index) => index % 4 === 3 ? 255 - value : 255 - value));
+    if (!output.equals(expected)) {
+      throw new Error('Native OpenFX CPU render did not produce the expected inverted RGBA frame.');
+    }
+    await copyFile(renderHostPath, path.join(nativeTargetDir, 'kinetix-ofx-host' + suffix));
+    console.info('Native OpenFX HostSupport render smoke test passed: real OFX filter rendered a 2×2 RGBA frame.');
+
   }
 }
