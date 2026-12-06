@@ -252,7 +252,17 @@ const GradientEditor: React.FC<GradientEditorProps> = ({ label, value, fallbackS
     onChange({ ...gradient, stops: [...stops, { offset, color, opacity: 1 }].sort((a, b) => a.offset - b.offset) });
   };
 
-  const previewStops = stops.map((stop) => `${stop.color} ${Math.round(stop.offset * 100)}%`).join(', ');
+  const previewColor = (color: string, opacity: number) => {
+    const hex = color.trim().match(/^#([0-9a-f]{6})$/i)?.[1] ?? color.trim().match(/^#([0-9a-f]{3})$/i)?.[1]?.split('').map((part) => part + part).join('');
+    if (hex) {
+      const channels = [0, 2, 4].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16));
+      return opacity >= 0.999 ? color : `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${opacity})`;
+    }
+    const rgba = color.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
+    if (rgba) return `rgba(${rgba[1]}, ${rgba[2]}, ${rgba[3]}, ${Math.max(0, Math.min(1, Number(rgba[4] ?? 1) * opacity))})`;
+    return color;
+  };
+  const previewStops = stops.map((stop) => `${previewColor(stop.color, stop.opacity ?? 1)} ${Math.round(stop.offset * 100)}%`).join(', ');
   const preview = gradient.type === 'radial'
     ? `radial-gradient(circle, ${previewStops})`
     : `linear-gradient(${gradient.angle}deg, ${previewStops})`;
