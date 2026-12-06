@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Modality, ThinkingLevel, Type } from '@google/genai';
 import { resolveGeminiApiKey } from './src/engine/aiConfig';
 
 const app = express();
@@ -233,6 +233,88 @@ Available layers (target by exact id where possible): ${JSON.stringify(context?.
       return;
     }
     res.status(502).json({ error: 'AI editing service failed. Check your internet connection, Gemini key access and model availability.' });
+  }
+});
+
+
+app.post('/api/graphic-generate', requireAiAccessKey, rateLimitAiRequests, async (req, res) => {
+  try {
+    const { prompt, aspectRatio } = req.body as { prompt?: string; aspectRatio?: string };
+    if (typeof prompt !== 'string' || !prompt.trim()) {
+      res.status(400).json({ error: 'A graphic description is required.' });
+      return;
+    }
+    if (prompt.length > 2400) {
+      res.status(413).json({ error: 'Image prompts must be 2,400 characters or fewer.' });
+      return;
+    }
+    const allowedRatios = new Set(['1:1', '16:9', '9:16', '4:3', '3:2']);
+    const ratio = aspectRatio && allowedRatios.has(aspectRatio) ? aspectRatio : '1:1';
+    const apiKey = resolveGeminiApiKey(
+      process.env.GEMINI_API_KEY,
+      req.header('x-kinetix-gemini-key')
+    );
+    if (!apiKey) {
+      res.status(503).json({
+        code: 'AI_NOT_CONFIGURED',
+        error: 'Add a Gemini API key in AI settings or configure GEMINI_API_KEY on the server to enable image generation.',
+      });
+      return;
+    }
+
+    const ai = getAiClient(apiKey);
+    const response = await ai.models.generateContent({
+      model: 'gemini-2.5-flash-image',
+      contents: [
+        'Create one finished high-quality graphic image from this brief. Do not return a description instead of the image. Prompt: ' + prompt.trim(),
+      ],
+      config: {
+        responseModalities: [Modality.TEXT, Modality.IMAGE],
+        imageConfig: { aspectRatio: ratio },
+      },
+    });
+
+    const parts = response.candidates?.flatMap((candidate) => candidate.content?.parts ?? []) ?? [];
+    const imagePart = parts.find((part) => Boolean(part.inlineData?.data));
+    const imageData = imagePart?.inlineData?.data;
+    const mimeType = imagePart?.inlineData?.mimeType ?? 'image/png';
+    if (!imageData || !/^image\/(?:png|jpeg|webp)$/i.test(mimeType)) {
+      res.status(502).json({
+        error: 'Gemini returned no supported image. Try a clearer prompt or a different aspect ratio.',
+      });
+      return;
+    }
+    const bytes = Buffer.from(imageData, 'base64');
+    if (bytes.length === 0 || bytes.length > 15 * 1024 * 1024) {
+      res.status(502).json({ error: 'Gemini image output was empty or exceeded the 15 MB safety limit.' });
+      return;
+    }
+    const textPart = parts.find((part) => typeof part.text === 'string' && part.text.trim());
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      imageDataUrl: 'data:' + mimeType + ';base64,' + bytes.toString('base64'),
+      mimeType,
+      text: textPart?.text?.slice(0, 1200) ?? '',
+      aspectRatio: ratio,
+      bytes: bytes.length,
+    });
+  } catch (cause) {
+    const error = cause as { status?: number; message?: string; code?: string };
+    const status = Number(error.status ?? 0);
+    console.error('Graphic image generation failed:', { status, code: error.code, message: error.message });
+    if (status === 401 || status === 403) {
+      res.status(502).json({ error: 'Gemini rejected this API key. Check the key in AI settings.' });
+      return;
+    }
+    if (status === 429) {
+      res.status(429).json({ error: 'Gemini image generation rate limit reached. Wait briefly and try again.' });
+      return;
+    }
+    if (status === 400) {
+      res.status(502).json({ error: 'Gemini could not process this image prompt. Try a simpler prompt.' });
+      return;
+    }
+    res.status(502).json({ error: 'Gemini image generation failed. Check your internet connection, API key access and model availability.' });
   }
 });
 
