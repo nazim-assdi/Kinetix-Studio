@@ -647,6 +647,7 @@ const rawMegaCatalog: MotionPresetItem[] = [
   ...buildMegaCatalog(),
   ...buildCreativeAssetLibrary(),
   ...EXTENDED_LIBRARY,
+  ...PROCEDURAL_TEXTURE_CATALOG,
 ];
 
 /** Remove duplicate shader presets while retaining genuinely different parameter variants. */
