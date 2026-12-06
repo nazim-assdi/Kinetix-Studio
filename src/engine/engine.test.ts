@@ -871,9 +871,9 @@ test('audio backwards helper reverses decoded samples without mutating the sourc
 test('EFFECT_LIBRARY exposes 59 native effects and 203 bundled plug-in effects', () => {
   assert.equal(EFFECT_LIBRARY.length, 262);
   assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 59);
-  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 202);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 203);
   const categoryEffects = EFFECT_LIBRARY.filter((effect) =>
-    ['kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion'].includes(effect.pluginId ?? '')
+    ['kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion', 'kinetix-stereo-depth'].includes(effect.pluginId ?? '')
   );
   assert.equal(categoryEffects.length, 39);
   assert.ok(categoryEffects.some((effect) => effect.category === '3D Channel'));
@@ -904,7 +904,7 @@ test('EFFECT_LIBRARY exposes 59 native effects and 203 bundled plug-in effects',
 test('Kinetix plug-in SDK registers bundled suites and exposes animatable effect definitions', () => {
   assert.equal(KINETIX_EFFECT_SDK_VERSION, '1.0.0');
   const plugins = listRegisteredEffectPlugins();
-  assert.equal(plugins.length, 28);
+  assert.equal(plugins.length, 29);
   for (const id of ['kinetix-optics', 'kinetix-analogue', 'kinetix-design', 'kinetix-optics-pro', 'kinetix-camera-fx', 'kinetix-film-lab', 'kinetix-glitch-lab', 'kinetix-particle-studio', 'kinetix-matte-color', 'kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion']) {
     assert.ok(plugins.some((plugin) => plugin.id === id), 'Missing bundled suite: ' + id);
   }
