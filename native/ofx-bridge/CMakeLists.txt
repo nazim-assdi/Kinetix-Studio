@@ -80,3 +80,17 @@ set_target_properties(kinetix-ofx-host PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/bin"
   RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/bin"
 )
+
+add_library(kinetix-ofx-invert-fixture SHARED tests/ofx_invert_fixture.cpp)
+target_compile_features(kinetix-ofx-invert-fixture PRIVATE cxx_std_17)
+target_include_directories(kinetix-ofx-invert-fixture PRIVATE "${kinetix_openfx_SOURCE_DIR}/include")
+set_target_properties(kinetix-ofx-invert-fixture PROPERTIES
+  PREFIX ""
+  SUFFIX ".ofx"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qa-plugins"
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qa-plugins"
+  LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/qa-plugins"
+  LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/qa-plugins"
+  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/qa-plugins"
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/qa-plugins"
+)
