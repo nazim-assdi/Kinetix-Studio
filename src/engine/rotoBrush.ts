@@ -334,19 +334,68 @@ export function segmentRotoSubject(
 }
 
 export function encodeRotoAlpha(alpha: Uint8Array): string {
+  // PackBits-style RLE keeps long video sequences practical. Legacy base64
+  // mattes remain readable by decodeRotoAlpha for existing project files.
+  const packed: number[] = [];
+  let index = 0;
+  while (index < alpha.length) {
+    let run = 1;
+    while (index + run < alpha.length && alpha[index + run] === alpha[index] && run < 128) run++;
+    if (run >= 3) {
+      packed.push(0x80 | (run - 1), alpha[index]);
+      index += run;
+      continue;
+    }
+
+    const start = index;
+    index += run;
+    while (index < alpha.length && index - start < 128) {
+      let nextRun = 1;
+      while (index + nextRun < alpha.length && alpha[index + nextRun] === alpha[index] && nextRun < 3) nextRun++;
+      if (nextRun >= 3) break;
+      index += nextRun;
+    }
+    const length = index - start;
+    packed.push(length - 1);
+    for (let offset = start; offset < index; offset++) packed.push(alpha[offset]);
+  }
+
   let binary = '';
   const chunk = 0x6000;
-  for (let offset = 0; offset < alpha.length; offset += chunk) {
-    binary += String.fromCharCode(...alpha.subarray(offset, Math.min(alpha.length, offset + chunk)));
+  for (let offset = 0; offset < packed.length; offset += chunk) {
+    binary += String.fromCharCode(...packed.slice(offset, Math.min(packed.length, offset + chunk)));
   }
-  return btoa(binary);
+  return 'p1:' + btoa(binary);
 }
 
 export function decodeRotoAlpha(encoded: string): Uint8Array {
-  const binary = atob(encoded);
-  const output = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index++) output[index] = binary.charCodeAt(index);
-  return output;
+  if (!encoded.startsWith('p1:')) {
+    const binary = atob(encoded);
+    const output = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) output[index] = binary.charCodeAt(index);
+    return output;
+  }
+
+  const binary = atob(encoded.slice(3));
+  const packed = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) packed[index] = binary.charCodeAt(index);
+  const output = new Uint8Array(Math.min(100_000_000, packed.length * 128));
+  let read = 0, write = 0;
+  while (read < packed.length) {
+    const control = packed[read++];
+    const length = (control & 0x7f) + 1;
+    if ((control & 0x80) !== 0) {
+      if (read >= packed.length || write + length > output.length) throw new Error('Invalid compressed Roto Brush matte.');
+      output.fill(packed[read++], write, write + length);
+      write += length;
+    } else {
+      if (read + length > packed.length || write + length > output.length) throw new Error('Invalid compressed Roto Brush matte.');
+      output.set(packed.subarray(read, read + length), write);
+      read += length;
+      write += length;
+    }
+  }
+  return output.slice(0, write);
 }
 
 /** Applies non-destructive matte choke, feather and edge-contrast controls. */
