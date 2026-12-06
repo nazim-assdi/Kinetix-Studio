@@ -813,7 +813,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       if (tool === 'clone' && !cloneSourceRef.current) return;
       const localTimelineTime = Math.max(0, Math.min(hitClip.duration, playheadTime - hitClip.start));
       const elapsed = getClipSourceElapsedTime(hitClip, localTimelineTime);
-      const sourceTime = hitClip.sourceIn + (hitClip.reversed ? Math.max(0, hitClip.duration - elapsed) : elapsed);
+      const totalElapsed = getClipSourceElapsedTime(hitClip, hitClip.duration);
+      const sourceTime = hitClip.sourceIn + (hitClip.reversed ? Math.max(0, totalElapsed - elapsed) : elapsed);
+      const strokeStartTime = paintDuration === 'clip' && hitClip.reversed ? hitClip.sourceIn : sourceTime;
+      const strokeDuration = paintDuration === 'clip'
+        ? hitClip.reversed ? Math.max(0, sourceTime - hitClip.sourceIn) : Math.max(0, hitClip.sourceIn + totalElapsed - sourceTime)
+        : 0;
       const stroke: PaintStroke = {
         id: typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `paint_${Date.now()}_${Math.random().toString(36).slice(2)}`,
         mode: tool === 'eraser' ? 'erase' : tool === 'clone' ? 'clone' : 'paint',
@@ -821,8 +826,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         color: paintColor,
         size: paintSize,
         opacity: paintOpacity,
-        time: sourceTime,
-        duration: paintDuration === 'clip' ? Math.max(0, hitClip.duration - localTimelineTime) : 0,
+        time: strokeStartTime,
+        duration: strokeDuration,
         ...(tool === 'clone' && cloneSourceRef.current ? { cloneSource: { ...cloneSourceRef.current } } : {}),
       };
       paintGestureRef.current = { clipId: hitClip.id, stroke, centerX: pointerCenterX, centerY: pointerCenterY, rotationRad, scaleX: layerScaleX, scaleY: layerScaleY, baseWidth, baseHeight };
