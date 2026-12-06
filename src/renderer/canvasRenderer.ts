@@ -69,6 +69,7 @@ export interface MediaCache {
   scratch: Map<string, HTMLCanvasElement>;
   textFluidPreviews: Map<string, TextFluidPreviewCache>;
   rotoBrushMasks: Map<string, { signature: string; alpha: string; canvas: HTMLCanvasElement }>;
+  textPathCaches: Map<string, { signature: string; path: SVGPathElement; length: number; midpoint: DOMPoint }>;
   text3DRenderer: Text3DAnimatorRenderer;
 }
 
@@ -79,6 +80,7 @@ export function createMediaCache(): MediaCache {
     scratch: new Map(),
     textFluidPreviews: new Map(),
     rotoBrushMasks: new Map(),
+    textPathCaches: new Map(),
     text3DRenderer: new Text3DAnimatorRenderer(),
   };
 }
@@ -3490,7 +3492,40 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
               let pathX = centerX;
               let pathY = y;
               let rotation = 0;
-              if (tp.textPathMode === 'arc-up' || tp.textPathMode === 'arc-down') {
+              if (tp.textPathMode === 'custom' && tp.textPathData?.trim()) {
+                try {
+                  const signature = tp.textPathData.trim();
+                  let cachedPath = mediaCache.textPathCaches.get(clip.id);
+                  if (!cachedPath || cachedPath.signature !== signature) {
+                    const svgPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                    svgPath.setAttribute('d', signature);
+                    const pathLength = svgPath.getTotalLength();
+                    if (!Number.isFinite(pathLength) || pathLength <= 0 || pathLength > 100000) {
+                      throw new Error('Custom text path is empty or exceeds its safe length.');
+                    }
+                    cachedPath = {
+                      signature,
+                      path: svgPath,
+                      length: pathLength,
+                      midpoint: svgPath.getPointAtLength(pathLength / 2),
+                    };
+                    mediaCache.textPathCaches.set(clip.id, cachedPath);
+                  }
+                  const fraction = Math.max(0, Math.min(1, 0.5 + centerX / Math.max(1, lineWidth)));
+                  const distance = fraction * cachedPath.length;
+                  const point = cachedPath.path.getPointAtLength(distance);
+                  const tangentStep = Math.max(0.5, Math.min(2, cachedPath.length * 0.001));
+                  const before = cachedPath.path.getPointAtLength(Math.max(0, distance - tangentStep));
+                  const after = cachedPath.path.getPointAtLength(Math.min(cachedPath.length, distance + tangentStep));
+                  const pathScale = lineWidth / cachedPath.length;
+                  pathX = (point.x - cachedPath.midpoint.x) * pathScale;
+                  pathY += (point.y - cachedPath.midpoint.y) * pathScale;
+                  rotation = Math.atan2(after.y - before.y, after.x - before.x);
+                } catch {
+                  // Invalid SVG path data falls back to the straight baseline instead of breaking preview/render.
+                  mediaCache.textPathCaches.delete(clip.id);
+                }
+              } else if (tp.textPathMode === 'arc-up' || tp.textPathMode === 'arc-down') {
                 const angle = centerX / radius;
                 const direction = tp.textPathMode === 'arc-up' ? 1 : -1;
                 pathY += direction * (radius * (1 - Math.cos(angle)) - sagitta / 2);
