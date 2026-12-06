@@ -1606,6 +1606,81 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
     };
     try {
       const extension = file.name.toLowerCase().split('.').pop();
+      if (file.name.toLowerCase().endsWith('.k4dscene.json')) {
+        if (file.size > 1024 * 1024 * 1024) throw new Error('Cinema 4D scene JSON files must be smaller than 1 GB.');
+        setStatus('Validating Cinema 4D scene data...');
+        const payload = JSON.parse(await file.text()) as {
+          format?: string; version?: number; documentName?: string; fps?: number;
+          startFrame?: number; endFrame?: number; meshCount?: number; vertexCount?: number;
+          meshes?: Array<{
+            name?: string; positions?: number[]; uvs?: number[]; indices?: number[];
+            material?: { name?: string; color?: number[]; roughness?: number; metalness?: number };
+            sourceMatrix?: number[];
+          }>;
+          fieldBakes?: unknown[]; loadedPlugins?: unknown[]; warnings?: string[];
+        };
+        if (payload.format !== 'kinetix-cinema4d-scene' || payload.version !== 1) {
+          throw new Error('This is not a supported Kinetix Cinema 4D scene export (format version 1).');
+        }
+        if (!Array.isArray(payload.meshes) || payload.meshes.length === 0 || payload.meshes.length > 12000) {
+          throw new Error('The Cinema 4D scene has no mesh data or exceeds the 12,000-mesh import limit.');
+        }
+        const root = new THREE.Group();
+        root.name = String(payload.documentName || file.name).slice(0, 120);
+        let vertexTotal = 0;
+        for (const item of payload.meshes) {
+          if (!Array.isArray(item.positions) || item.positions.length < 9 || item.positions.length % 3 !== 0) continue;
+          const vertexCount = item.positions.length / 3;
+          vertexTotal += vertexCount;
+          if (vertexTotal > 8_000_000) throw new Error('The Cinema 4D scene exceeds the 8-million vertex import budget.');
+          if (!item.positions.every(Number.isFinite)) throw new Error('A Cinema 4D mesh contains invalid vertex coordinates.');
+          const geometry = new THREE.BufferGeometry();
+          geometry.setAttribute('position', new THREE.Float32BufferAttribute(item.positions, 3));
+          if (Array.isArray(item.uvs) && item.uvs.length === vertexCount * 2 && item.uvs.every(Number.isFinite)) {
+            geometry.setAttribute('uv', new THREE.Float32BufferAttribute(item.uvs, 2));
+          }
+          if (Array.isArray(item.indices) && item.indices.length >= 3 && item.indices.length <= 24_000_000) {
+            const validIndices = item.indices.every((value) => Number.isInteger(value) && value >= 0 && value < vertexCount);
+            if (!validIndices) throw new Error('A Cinema 4D mesh contains an out-of-range face index.');
+            const maxIndex = item.indices.reduce((maximum, value) => Math.max(maximum, value), 0);
+            geometry.setIndex(maxIndex > 65535 ? new THREE.Uint32BufferAttribute(item.indices, 1) : new THREE.Uint16BufferAttribute(item.indices, 1));
+          }
+          geometry.computeVertexNormals();
+          geometry.computeBoundingSphere();
+
+          const rgb = Array.isArray(item.material?.color) && item.material.color.length >= 3
+            ? item.material.color.slice(0, 3).map((value) => Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0.72)))
+            : [0.72, 0.74, 0.78];
+          const material = new THREE.MeshStandardMaterial({
+            color: new THREE.Color(rgb[0], rgb[1], rgb[2]),
+            roughness: Math.max(0.04, Math.min(1, item.material?.roughness ?? 0.72)),
+            metalness: Math.max(0, Math.min(1, item.material?.metalness ?? 0)),
+          });
+          const mesh = new THREE.Mesh(geometry, material);
+          mesh.name = String(item.name || 'Cinema 4D Mesh').slice(0, 240);
+          if (Array.isArray(item.sourceMatrix) && item.sourceMatrix.length === 16 && item.sourceMatrix.every(Number.isFinite)) {
+            mesh.matrix.fromArray(item.sourceMatrix);
+            mesh.matrixAutoUpdate = false;
+            mesh.matrixWorldNeedsUpdate = true;
+          }
+          root.add(mesh);
+        }
+        if (root.children.length === 0) throw new Error('No valid polygon meshes were found in the Cinema 4D scene.');
+        root.userData.kinetixCinema4D = {
+          documentName: payload.documentName ?? file.name,
+          fps: payload.fps ?? 30,
+          startFrame: payload.startFrame ?? 0,
+          endFrame: payload.endFrame ?? 0,
+          fieldBakes: Array.isArray(payload.fieldBakes) ? payload.fieldBakes : [],
+          loadedPlugins: Array.isArray(payload.loadedPlugins) ? payload.loadedPlugins : [],
+          warnings: Array.isArray(payload.warnings) ? payload.warnings.slice(0, 200) : [],
+        };
+        attachImportedModel(root);
+        const warningCount = root.userData.kinetixCinema4D.warnings.length;
+        const fieldCount = root.userData.kinetixCinema4D.fieldBakes.length;
+        setStatus('Cinema 4D scene imported · ' + root.children.length + ' mesh(es) · ' + vertexTotal.toLocaleString() + ' vertices · ' + fieldCount + ' FieldList bake(s) · ' + warningCount + ' warning(s)');
+        return;
+      }
       if (extension === 'usd' || extension === 'usda' || extension === 'usdc' || extension === 'usdz') {
         setStatus('Composing OpenUSD stage in WebAssembly...');
         const { loadUsd } = await import('@huggingface/usd-web-viewer');
@@ -2474,7 +2549,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
-          <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz" className="hidden" onChange={(event) => {
+          <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz,.k4dscene.json" className="hidden" onChange={(event) => {
             const file = event.target.files?.[0];
             if (file) void importModel(file);
             event.currentTarget.value = '';
