@@ -909,19 +909,17 @@ function applyPaintStrokes(
 ): void {
   const strokes = clip.paintStrokes;
   if (!strokes?.length) return;
-  const active = strokes.filter((stroke) => {
-    const frameTolerance = 0.5 / Math.max(1, fps);
-    return stroke.duration > 0
-      ? sourceTime >= stroke.time - frameTolerance && sourceTime <= stroke.time + stroke.duration + frameTolerance
-      : Math.abs(sourceTime - stroke.time) <= frameTolerance;
-  });
+  const frameTolerance = 0.5 / Math.max(1, fps);
+  const active = strokes.filter((stroke) => stroke.duration > 0
+    ? sourceTime >= stroke.time - frameTolerance && sourceTime <= stroke.time + stroke.duration + frameTolerance
+    : Math.abs(sourceTime - stroke.time) <= frameTolerance);
   if (!active.length) return;
 
   const context = layerTexture.getContext('2d');
   if (!context) return;
-  const needsClone = active.some((stroke) => stroke.mode === 'clone' && stroke.cloneSource);
+  const cloneStrokes = active.filter((stroke) => stroke.mode === 'clone' && stroke.cloneSource);
   let cloneSource: HTMLCanvasElement | null = null;
-  if (needsClone) {
+  if (cloneStrokes.length > 0) {
     cloneSource = getScratchCanvas(cache, 'paint-clone-source-' + clip.id, width, height);
     const cloneContext = cloneSource.getContext('2d');
     if (cloneContext) {
@@ -930,16 +928,12 @@ function applyPaintStrokes(
     } else cloneSource = null;
   }
 
-  const traceStroke = (stroke: PaintStroke) => {
-    const points = stroke.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
-    if (points.length === 0) return;
-    context.beginPath();
-    context.moveTo(points[0].x * width, points[0].y * height);
+  const tracePath = (target: CanvasRenderingContext2D, points: PaintStroke['points']) => {
+    if (!points.length) return;
+    target.beginPath();
+    target.moveTo(points[0].x * width, points[0].y * height);
     for (let index = 1; index < points.length; index++) {
-      context.lineTo(points[index].x * width, points[index].y * height);
-    }
-    if (points.length === 1) {
-      context.lineTo(points[0].x * width + 0.01, points[0].y * height + 0.01);
+      target.lineTo(points[index].x * width, points[index].y * height);
     }
   };
 
@@ -947,39 +941,69 @@ function applyPaintStrokes(
     const points = stroke.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
     if (points.length === 0) continue;
     const lineWidth = Math.max(1, Math.min(width * 0.35, stroke.size * width));
+    const opacity = Math.max(0, Math.min(1, stroke.opacity / 100));
+
+    if (stroke.mode === 'clone' && cloneSource && stroke.cloneSource) {
+      const first = points[0];
+      const dx = (first.x - stroke.cloneSource.x) * width;
+      const dy = (first.y - stroke.cloneSource.y) * height;
+      const maskCanvas = getScratchCanvas(cache, 'paint-clone-mask-' + clip.id, width, height);
+      const maskContext = maskCanvas.getContext('2d');
+      const patchCanvas = getScratchCanvas(cache, 'paint-clone-patch-' + clip.id, width, height);
+      const patchContext = patchCanvas.getContext('2d');
+      if (!maskContext || !patchContext) continue;
+
+      maskContext.clearRect(0, 0, width, height);
+      maskContext.save();
+      maskContext.lineCap = 'round';
+      maskContext.lineJoin = 'round';
+      maskContext.lineWidth = lineWidth;
+      maskContext.strokeStyle = '#FFFFFF';
+      maskContext.fillStyle = '#FFFFFF';
+      tracePath(maskContext, points);
+      maskContext.stroke();
+      if (points.length === 1) {
+        maskContext.beginPath();
+        maskContext.arc(first.x * width, first.y * height, lineWidth / 2, 0, Math.PI * 2);
+        maskContext.fill();
+      }
+      maskContext.restore();
+
+      patchContext.clearRect(0, 0, width, height);
+      patchContext.globalCompositeOperation = 'source-over';
+      patchContext.drawImage(cloneSource, dx, dy, width, height);
+      patchContext.globalCompositeOperation = 'destination-in';
+      patchContext.drawImage(maskCanvas, 0, 0);
+      patchContext.globalCompositeOperation = 'source-over';
+
+      context.save();
+      context.globalAlpha = opacity;
+      context.globalCompositeOperation = 'source-over';
+      context.drawImage(patchCanvas, 0, 0);
+      context.restore();
+      continue;
+    }
+
     context.save();
     context.lineCap = 'round';
     context.lineJoin = 'round';
     context.lineWidth = lineWidth;
-    context.globalAlpha = Math.max(0, Math.min(1, stroke.opacity / 100));
-    traceStroke(stroke);
-
+    context.globalAlpha = opacity;
+    tracePath(context, points);
     if (stroke.mode === 'erase') {
       context.globalCompositeOperation = 'destination-out';
       context.strokeStyle = '#FFFFFF';
-      context.stroke();
-      if (points.length === 1) {
-        context.beginPath();
-        context.arc(points[0].x * width, points[0].y * height, lineWidth / 2, 0, Math.PI * 2);
-        context.fillStyle = '#FFFFFF';
-        context.fill();
-      }
-    } else if (stroke.mode === 'clone' && cloneSource && stroke.cloneSource) {
-      const first = points[0];
-      const dx = (first.x - stroke.cloneSource.x) * width;
-      const dy = (first.y - stroke.cloneSource.y) * height;
-      context.clip();
-      context.drawImage(cloneSource, dx, dy, width, height);
+      context.fillStyle = '#FFFFFF';
     } else {
       context.globalCompositeOperation = 'source-over';
       context.strokeStyle = stroke.color || '#FFFFFF';
       context.fillStyle = stroke.color || '#FFFFFF';
-      context.stroke();
-      if (points.length === 1) {
-        context.beginPath();
-        context.arc(points[0].x * width, points[0].y * height, lineWidth / 2, 0, Math.PI * 2);
-        context.fill();
-      }
+    }
+    context.stroke();
+    if (points.length === 1) {
+      context.beginPath();
+      context.arc(points[0].x * width, points[0].y * height, lineWidth / 2, 0, Math.PI * 2);
+      context.fill();
     }
     context.restore();
   }
