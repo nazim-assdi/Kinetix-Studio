@@ -1,6 +1,5 @@
 import test from 'node:test';
 import { findAudioAlignment } from './audioSync';
-import { TEXT_ANIMATORS } from '../data/textAnimators';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { formatTimecode, snapToFrame, findSnapTime } from './timecode';
