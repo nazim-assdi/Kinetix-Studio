@@ -119,6 +119,7 @@ interface ProjectBinPanelProps {
   onUpdateContentAwareFill: (clipId: string, settings: ContentAwareFillSettings) => void;
   onCreateProjectBackup: () => Promise<Blob>;
   onApplyEffectToSelected: (effectType: EffectType) => void;
+  onApplyNativeOpenFx: (plugin: { identifier: string; apiVersion: number; versionMajor: number; versionMinor: number }) => void;
   onApplyEffectStack: (clipId: string, effects: EffectItem[], mode: 'replace' | 'merge') => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
@@ -185,6 +186,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onUpdateContentAwareFill,
   onCreateProjectBackup,
   onApplyEffectToSelected,
+  onApplyNativeOpenFx,
   onApplyEffectStack,
   onToggleEffect,
   onRemoveEffect,
@@ -220,6 +222,13 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [packLimit, setPackLimit] = useState(60);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [expandedEffectId, setExpandedEffectId] = useState<string | null>(null);
+  const [nativeOpenFxScanning, setNativeOpenFxScanning] = useState(false);
+  const [nativeOpenFxFolder, setNativeOpenFxFolder] = useState('');
+  const [nativeOpenFxPlugins, setNativeOpenFxPlugins] = useState<Array<{
+    library: string; api: string; identifier: string; apiVersion: number; versionMajor: number; versionMinor: number;
+  }>>([]);
+  const [nativeOpenFxMessage, setNativeOpenFxMessage] = useState('');
+  const [nativeOpenFxError, setNativeOpenFxError] = useState('');
   const [expandedPresetId, setExpandedPresetId] = useState<string | null>(null);
   const [graphicExportSize, setGraphicExportSize] = useState<2048 | 4096>(2048);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
