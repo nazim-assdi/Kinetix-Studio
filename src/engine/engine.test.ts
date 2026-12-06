@@ -6,6 +6,7 @@ import { resolveGeminiApiKey } from './aiConfig';
 import { applyCubeLutToCanvas, parseCubeLut, sampleCubeLut } from './lut';
 import { applyKeyingToPixels, applySpillSuppressToPixels } from './keying';
 import { decodeRotoAlpha, encodeRotoAlpha, processRotoAlpha, segmentRotoSubject } from './rotoBrush';
+import { propagateRotoMatteFrame } from './rotoTracking';
 import {
   applyHslSecondaryToPixels,
   applyLumetriBuiltInLookToPixels,
@@ -2310,6 +2311,53 @@ test('Roto Brush negative seeds carve unwanted background and alpha matte data r
   assert.ok(matte[32 * width + 32] < 20, 'negative seed is cut out');
   const encoded = encodeRotoAlpha(matte);
   assert.deepEqual(decodeRotoAlpha(encoded), matte);
+});
+
+test('Roto Brush matte compression is compact and remains backward-compatible', () => {
+  const matte = new Uint8Array(4096);
+  matte.fill(255, 400, 3600);
+  const encoded = encodeRotoAlpha(matte);
+  assert.ok(encoded.startsWith('p1:'), 'new mattes use the compressed PackBits container');
+  assert.ok(encoded.length < 256, 'flat subject mattes should compress substantially');
+  assert.deepEqual(decodeRotoAlpha(encoded), matte);
+  const legacy = btoa(String.fromCharCode(...matte));
+  assert.deepEqual(decodeRotoAlpha(legacy), matte, 'older raw-base64 project mattes remain readable');
+});
+
+test('After Effects Effects & Presets blur families are registered as separate effects', () => {
+  const required = [
+    'Gaussian Blur', 'Bilateral Blur', 'Box Blur', 'Camera Lens Blur',
+    'CC Cross Blur', 'CC Radial Blur', 'CC Radial Fast Blur', 'CC Vector Blur',
+    'Channel Blur', 'Compound Blur', 'Directional Blur', 'Radial Zoom Blur',
+    'Sharpen', 'Smart Blur', 'Unsharp Mask',
+  ];
+  for (const name of required) {
+    assert.ok(EFFECT_LIBRARY.some((effect) => effect.name === name), name + ' should be available in Effects');
+  }
+});
+
+test('Roto Brush temporal propagation returns a bounded confidence score and matte dimensions', () => {
+  const width = 64, height = 48;
+  const makeFrame = (offset: number) => {
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const inside = x >= 18 + offset && x <= 42 + offset && y >= 10 && y <= 38;
+      const noise = ((x * 17 + y * 31) % 9) * 3;
+      const i = (y * width + x) * 4;
+      rgba[i] = inside ? 180 + noise : 24 + noise;
+      rgba[i + 1] = inside ? 62 + noise : 42 + noise;
+      rgba[i + 2] = inside ? 38 + noise : 70 + noise;
+      rgba[i + 3] = 255;
+    }
+    return rgba;
+  };
+  const previous = makeFrame(0), current = makeFrame(2);
+  const alpha = new Uint8Array(width * height);
+  for (let y = 10; y <= 38; y++) for (let x = 18; x <= 42; x++) alpha[y * width + x] = 255;
+  const result = propagateRotoMatteFrame(previous, current, width, height, alpha, width, height);
+  assert.equal(result.alpha.length, result.width * result.height);
+  assert.ok(result.width > 0 && result.height > 0);
+  assert.ok(Number.isFinite(result.confidence) && result.confidence >= 0 && result.confidence <= 1);
 });
 
 test('Roto Brush matte controls feather and choke without changing mask dimensions', () => {
