@@ -48,6 +48,8 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
   const yawRef = useRef(0);
   const pitchRef = useRef(0);
   const [playing, setPlaying] = useState(true);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -65,6 +67,11 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
     video.loop = true;
     video.playsInline = true;
     video.preload = 'auto';
+    const syncDuration = () => setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+    const syncTime = () => setCurrentTime(Number.isFinite(video.currentTime) ? video.currentTime : 0);
+    video.addEventListener('loadedmetadata', syncDuration);
+    video.addEventListener('durationchange', syncDuration);
+    video.addEventListener('timeupdate', syncTime);
     videoRef.current = video;
 
     let texture: THREE.VideoTexture | null = null;
@@ -237,6 +244,9 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
       leftTexture?.dispose();
       rightTexture?.dispose();
       video.pause();
+      video.removeEventListener('loadedmetadata', syncDuration);
+      video.removeEventListener('durationchange', syncDuration);
+      video.removeEventListener('timeupdate', syncTime);
       video.removeAttribute('src');
       video.load();
       if (renderer?.domElement.parentElement === host) host.removeChild(renderer.domElement);
@@ -247,6 +257,18 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
   useEffect(() => { fieldOfViewRef.current = fieldOfView; }, [fieldOfView]);
   const changeStereoMode = (mode: 'mono' | 'sbs' | 'over-under') => { stereoModeRef.current = mode; setStereoMode(mode); };
   const resetView = () => { yawRef.current = 0; pitchRef.current = 0; };
+
+  const seekTo = (time: number) => {
+    const video = videoRef.current;
+    if (!video || !Number.isFinite(time)) return;
+    video.currentTime = Math.max(0, Math.min(duration || time, time));
+    setCurrentTime(video.currentTime);
+  };
+  const formatDuration = (time: number) => {
+    const minutes = Math.floor(Math.max(0, time) / 60).toString().padStart(2, '0');
+    const seconds = Math.floor(Math.max(0, time) % 60).toString().padStart(2, '0');
+    return minutes + ':' + seconds;
+  };
 
   const togglePlayback = () => {
     const video = videoRef.current;
@@ -279,6 +301,15 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
           onChange={(event) => setFieldOfView(Number(event.target.value))}
           className="w-full accent-[#60A5FA]" />
       </label>
+      <div className="flex items-center gap-2 text-[9px] text-[#8FA0B5]">
+        <span className="shrink-0 font-mono">{formatDuration(currentTime)}</span>
+        <input type="range" min={0} max={Math.max(0.01, duration)} step={0.01} value={Math.min(currentTime, Math.max(0.01, duration))}
+          onChange={(event) => seekTo(Number(event.target.value))}
+          disabled={!duration}
+          aria-label="360 video playback position"
+          className="w-full accent-[#60A5FA] disabled:opacity-35" />
+        <span className="shrink-0 font-mono">{formatDuration(duration)}</span>
+      </div>
       {error && <p role="status" className="text-[9px] text-[#FBBF24]">{error}</p>}
       <p className="text-[9px] leading-4 text-[#74859B]">SBS expects left/right image halves; Top/Bottom expects the left-eye image in the upper half and right-eye image in the lower half. These modes preview pre-existing stereo sources and do not generate depth.</p>
     </div>
