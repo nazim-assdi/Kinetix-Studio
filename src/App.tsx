@@ -96,6 +96,7 @@ import { EffectControlsPanel } from './components/EffectControlsPanel';
 import { TimelinePanel } from './components/TimelinePanel';
 import { ExportModal } from './components/ExportModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { WorkspaceManagerModal, type SavedWorkspaceProfile } from './components/WorkspaceManagerModal';
 import { BezierGraphEditorModal } from './components/BezierGraphEditorModal';
 import { matchesShortcut, readShortcutBindings, writeShortcutBindings, DEFAULT_SHORTCUT_BINDINGS, type ShortcutAction, type ShortcutBindings } from './data/keyboardShortcuts';
 import { SequenceSetupModal } from './components/SequenceSetupModal';
@@ -103,6 +104,7 @@ import { DockablePanelFrame, type PanelRect, type StudioPanelId } from './compon
 
 
 const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v2';
+const CUSTOM_WORKSPACES_KEY = 'kinetix_custom_workspaces_v1';
 type StudioPanelLayout = Record<StudioPanelId, PanelRect>;
 
 function createDefaultPanelLayout(): StudioPanelLayout {
@@ -434,6 +436,68 @@ export default function App() {
       // The workspace remains adjustable for the current session when storage is unavailable.
     }
   }, [panelLayout]);
+
+  const [workspaceManagerOpen, setWorkspaceManagerOpen] = useState(false);
+  const [savedWorkspaceProfiles, setSavedWorkspaceProfiles] = useState<SavedWorkspaceProfile[]>(() => {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(CUSTOM_WORKSPACES_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.filter((profile): profile is SavedWorkspaceProfile =>
+        Boolean(profile && typeof profile.id === 'string' && typeof profile.name === 'string' &&
+          typeof profile.workspace === 'string' && typeof profile.leftTab === 'string' &&
+          typeof profile.viewLayout === 'string' && profile.panelLayout && typeof profile.panelLayout === 'object')
+      ) : [];
+    } catch { return []; }
+  });
+
+  useEffect(() => {
+    try { window.localStorage.setItem(CUSTOM_WORKSPACES_KEY, JSON.stringify(savedWorkspaceProfiles)); }
+    catch { /* keep custom workspaces available for this session when storage is full */ }
+  }, [savedWorkspaceProfiles]);
+
+  const handleSaveWorkspaceProfile = useCallback((name: string) => {
+    const safeName = name.trim().slice(0, 48);
+    if (!safeName) return;
+    const profile: SavedWorkspaceProfile = {
+      id: 'workspace_' + Date.now().toString(36),
+      name: safeName,
+      workspace,
+      leftTab,
+      viewLayout,
+      panelLayout: structuredClone(panelLayout),
+    };
+    setSavedWorkspaceProfiles((previous) => [profile, ...previous.filter((item) => item.name.toLowerCase() !== safeName.toLowerCase())].slice(0, 24));
+  }, [workspace, leftTab, viewLayout, panelLayout]);
+
+  const handleApplyWorkspaceProfile = useCallback((profile: SavedWorkspaceProfile) => {
+    const defaults = createDefaultPanelLayout();
+    const next = { ...defaults };
+    (Object.keys(defaults) as StudioPanelId[]).forEach((id) => {
+      const rect = profile.panelLayout?.[id];
+      if (rect && [rect.x, rect.y, rect.w, rect.h].every(Number.isFinite) && rect.w >= 240 && rect.h >= 170) {
+        next[id] = { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h) };
+      }
+    });
+    setWorkspace(profile.workspace);
+    setLeftTab(profile.leftTab);
+    setViewLayout(profile.viewLayout);
+    setPanelLayout(next);
+    setWorkspaceManagerOpen(false);
+    setSaveBadgeText('Workspace loaded · ' + profile.name);
+    window.setTimeout(() => setSaveBadgeText(null), 2200);
+  }, []);
+
+  const handleImportWorkspaceProfiles = useCallback((profiles: SavedWorkspaceProfile[]) => {
+    setSavedWorkspaceProfiles((previous) => {
+      const byId = new Map(previous.map((profile) => [profile.id, profile]));
+      profiles.forEach((profile) => {
+        const safeId = profile.id.slice(0, 100) || 'workspace_' + Date.now().toString(36);
+        byId.set(safeId, { ...profile, id: safeId, name: profile.name.trim().slice(0, 48) });
+      });
+      return [...byId.values()].slice(-24);
+    });
+  }, []);
+
+
 
   const mediaCache = useMemo(() => createMediaCache(), []);
   const portableMediaCacheRef = useRef(new Map<string, string>());
@@ -3871,6 +3935,7 @@ export default function App() {
         viewLayout={viewLayout}
         onChangeViewLayout={setViewLayout}
         onOpen3DStudio={() => { setIsPlaying(false); setThreeDStudioOpen(true); }}
+        onOpenWorkspaceManager={() => setWorkspaceManagerOpen(true)}
         isPrecompEditing={compositionStack.length > 0}
         onExitPrecomp={handleExitPrecomp}
         onExportProjectFile={handleExportProjectFile}
@@ -4448,6 +4513,17 @@ export default function App() {
       />
 
       <Scene3DStudio isOpen={threeDStudioOpen} pendingSvgAsset={pendingSvgMesh} onClose={() => setThreeDStudioOpen(false)} />
+
+      <WorkspaceManagerModal
+        isOpen={workspaceManagerOpen}
+        current={{ workspace, leftTab, viewLayout, panelLayout }}
+        profiles={savedWorkspaceProfiles}
+        onSave={handleSaveWorkspaceProfile}
+        onApply={handleApplyWorkspaceProfile}
+        onDelete={(id) => setSavedWorkspaceProfiles((previous) => previous.filter((profile) => profile.id !== id))}
+        onImport={handleImportWorkspaceProfiles}
+        onClose={() => setWorkspaceManagerOpen(false)}
+      />
 
       <ShortcutsModal
         isOpen={shortcutsOpen}
