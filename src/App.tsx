@@ -2548,6 +2548,30 @@ export default function App() {
   ) => {
     const targetClip = clips.find((clip) => clip.id === targetClipId) ?? null;
 
+    if (item.texturePresetId) {
+      const textureData = renderProceduralTextureDataUrl(item.texturePresetId, 512);
+      if (!textureData) {
+        setSaveBadgeText('Texture generation failed');
+        window.setTimeout(() => setSaveBadgeText(null), 1800);
+        return;
+      }
+      const asset: ProjectAsset = {
+        id: `asset_${item.texturePresetId}_${Date.now().toString(36)}`,
+        name: item.name,
+        kind: 'image',
+        src: textureData,
+        duration: Math.max(3, targetClip?.duration ?? 8),
+        width: 512,
+        height: 512,
+        thumbnail: textureData,
+      };
+      setAssets((previous) => [asset, ...previous]);
+      insertAssetToTimeline(asset, undefined, targetClip?.start ?? playheadRef.current);
+      setSaveBadgeText('Texture added to timeline');
+      window.setTimeout(() => setSaveBadgeText(null), 1600);
+      return;
+    }
+
     // Library assets are complete editable layers. Multi-layer kits insert every part
     // as its own timeline clip so text, accents, panels and charts can be edited independently.
     const templates = item.assetTemplates?.length
