@@ -318,7 +318,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         ? result.plugins.length + ' native effect plug-in(s) discovered. Enable only trusted publishers.'
         : 'No compatible OpenFX bundles were found in this folder.');
       if (result.errors.length) {
-        setNativeOpenFxMessage((previous => previous ? previous + ' ' : '') + result.errors.length + ' candidate bundle(s) could not be inspected.');
+        setNativeOpenFxMessage((previous) => (previous ? previous + ' ' : '') + result.errors.length + ' candidate bundle(s) could not be inspected.');
       }
     } catch (error) {
       setNativeOpenFxError(error instanceof Error ? error.message : 'Native OpenFX scan failed.');
