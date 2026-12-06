@@ -120,6 +120,8 @@ function createDefaultPanelLayout(): StudioPanelLayout {
   const controlsHeight = Math.max(300, stageHeight - 16);
   return {
     controls: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
+    text: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
+    shape: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
     project: {
       x: 8,
       y: 8,
@@ -415,15 +417,17 @@ export default function App() {
 
   // Floating, resizable workspace panels. Geometry is remembered on this PC.
   const [panelLayout, setPanelLayout] = useState<StudioPanelLayout>(() => readPanelLayout());
-  const [panelZOrder, setPanelZOrder] = useState<StudioPanelId[]>(['controls', 'project', 'preview', 'timeline']);
+  const [panelZOrder, setPanelZOrder] = useState<StudioPanelId[]>(['controls', 'text', 'shape', 'project', 'preview', 'timeline']);
   const focusPanel = useCallback((panelId: StudioPanelId) => {
     setPanelZOrder((previous) => [...previous.filter((id) => id !== panelId), panelId]);
   }, []);
   const focusControlsPanel = useCallback(() => focusPanel('controls'), [focusPanel]);
   const handleSelectClip = useCallback((clipId: string | null) => {
     setSelectedClipId(clipId);
-    if (clipId) focusControlsPanel();
-  }, [focusControlsPanel]);
+    if (!clipId) return;
+    const clip = clips.find((item) => item.id === clipId);
+    focusPanel(clip?.kind === 'text' ? 'text' : clip?.kind === 'shape' ? 'shape' : 'controls');
+  }, [clips, focusPanel]);
   const resetPanel = useCallback((panelId: StudioPanelId) => {
     setPanelLayout((previous) => ({
       ...previous,
@@ -749,7 +753,9 @@ export default function App() {
 
       if (!track) {
         if (isAudio) {
-          track = tracks.find((t) => t.id === 'track_a2') || tracks.find((t) => t.kind === 'audio');
+          track = tracks.find((t) => t.kind === 'audio' && !t.locked && (t.targeted ?? true))
+            || tracks.find((t) => t.id === 'track_a2')
+            || tracks.find((t) => t.kind === 'audio');
         } else if (
           asset.kind === 'camera' ||
           asset.kind === 'light' ||
@@ -762,9 +768,13 @@ export default function App() {
           asset.kind === 'caption' ||
           asset.kind === 'adjustment'
         ) {
-          track = tracks.find((t) => t.id === 'track_v2') || tracks.find((t) => t.kind === 'video');
+          track = tracks.find((t) => t.kind === 'video' && !t.locked && (t.targeted ?? true))
+            || tracks.find((t) => t.id === 'track_v2')
+            || tracks.find((t) => t.kind === 'video');
         } else {
-          track = tracks.find((t) => t.id === 'track_v1') || [...tracks].reverse().find((t) => t.kind === 'video');
+          track = tracks.find((t) => t.kind === 'video' && !t.locked && (t.targeted ?? true))
+            || tracks.find((t) => t.id === 'track_v1')
+            || [...tracks].reverse().find((t) => t.kind === 'video');
         }
       }
       if (!track) return null;
@@ -918,6 +928,8 @@ export default function App() {
               solo: false,
               locked: false,
               visible: true,
+              targeted: true,
+              syncLocked: true,
               height: 50,
             };
             if (isAudio) {
@@ -1698,7 +1710,12 @@ export default function App() {
 
   const handleRippleDeleteClip = useCallback(
     (clipId: string) => {
-      const nextClips = rippleDeleteClip(clips, clipId);
+      const target = clips.find((clip) => clip.id === clipId);
+      if (!target || tracks.find((track) => track.id === target.trackId)?.locked) return;
+      const syncLockedTrackIds = tracks
+        .filter((track) => track.id !== target.trackId && (track.syncLocked ?? true) && !track.locked)
+        .map((track) => track.id);
+      const nextClips = rippleDeleteClip(clips, clipId, syncLockedTrackIds);
       commitHistory(tracks, nextClips);
       if (selectedClipId === clipId) setSelectedClipId(null);
     },
@@ -1706,7 +1723,10 @@ export default function App() {
   );
   const handleRippleDeleteGap = useCallback((trackId: string, start: number, duration: number) => {
     if (tracks.find((track) => track.id === trackId)?.locked) return;
-    const nextClips = rippleDeleteGap(clips, trackId, start, duration);
+    const syncLockedTrackIds = tracks
+      .filter((track) => track.id !== trackId && (track.syncLocked ?? true) && !track.locked)
+      .map((track) => track.id);
+    const nextClips = rippleDeleteGap(clips, trackId, start, duration, syncLockedTrackIds);
     if (nextClips !== clips) commitHistory(tracks, nextClips);
   }, [clips, tracks, commitHistory]);
 
@@ -3396,7 +3416,7 @@ export default function App() {
 
   const handleToggleTrackFlag = (
     trackId: string,
-    flag: 'visible' | 'muted' | 'solo' | 'locked'
+    flag: 'visible' | 'muted' | 'solo' | 'locked' | 'targeted' | 'syncLocked'
   ) => {
     const nextTracks = tracks.map((t) =>
       t.id === trackId ? { ...t, [flag]: !t[flag] } : t
@@ -3416,6 +3436,8 @@ export default function App() {
       solo: false,
       locked: false,
       visible: true,
+      targeted: true,
+      syncLocked: true,
       height: 50,
       volumeDb: kind === 'audio' ? 0 : undefined,
       pan: kind === 'audio' ? 0 : undefined,
@@ -4316,7 +4338,7 @@ export default function App() {
               onPropagateRotoBrush={handlePropagateRotoBrush}
               onOpenGraphEditor={() => { setGraphEditorTarget(null); setGraphEditorOpen(true); }}
               onDeleteClip={handleDeleteClip}
-              panelWidth={panelLayout.controls.w}
+              panelWidth={panelLayout[selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls'].w}
               onSwapDockPanels={undefined}
             />
           );
@@ -4324,13 +4346,16 @@ export default function App() {
           return (
             <>
               <DockablePanelFrame
-                panelId="controls"
-                title="Effect Controls"
-                rect={panelLayout.controls}
-                zIndex={20 + panelZOrder.indexOf('controls')}
-                onRectChange={(rect) => setPanelLayout((previous) => ({ ...previous, controls: rect }))}
-                onFocus={() => focusPanel('controls')}
-                onReset={() => resetPanel('controls')}
+                panelId={selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls'}
+                title={selectedClip?.kind === 'text' ? 'Text Controls' : selectedClip?.kind === 'shape' ? 'Shape Controls' : 'Effect Controls'}
+                rect={panelLayout[selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls']}
+                zIndex={20 + panelZOrder.indexOf(selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls')}
+                onRectChange={(rect) => {
+                  const id: StudioPanelId = selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls';
+                  setPanelLayout((previous) => ({ ...previous, [id]: rect }));
+                }}
+                onFocus={() => focusPanel(selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls')}
+                onReset={() => resetPanel(selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls')}
               >
                 {inspectorNode}
               </DockablePanelFrame>
