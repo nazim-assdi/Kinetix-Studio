@@ -550,7 +550,9 @@ export default function App() {
   }, []);
 
   const playheadRef = useRef(playheadTime);
-  playheadRef.current = playheadTime;
+  useEffect(() => {
+    if (!isPlaying) playheadRef.current = playheadTime;
+  }, [playheadTime, isPlaying]);
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
   const tracksRef = useRef(tracks);
@@ -677,24 +679,40 @@ export default function App() {
     );
 
     let lastTs = performance.now();
+    let lastUiTs = lastTs;
     let rafId = 0;
+    const frameDuration = 1 / Math.max(1, composition.fps);
+    const uiFrameInterval = 1000 / Math.max(1, Math.min(30, composition.fps));
+    const loopStart = workArea.enabled ? clamp(workArea.inTime, 0, timelineEndTime) : 0;
+    const requestedLoopEnd = workArea.enabled ? Math.min(timelineEndTime, workArea.outTime) : timelineEndTime;
+    const loopEnd = Math.max(loopStart + frameDuration, requestedLoopEnd);
+    const initialTime = loopEnabled && playheadRef.current >= loopEnd - 0.0001
+      ? loopStart
+      : clamp(playheadRef.current, 0, timelineEndTime);
+    playheadRef.current = initialTime;
+    setPlayheadTime(initialTime);
 
     const tick = (now: number) => {
-      const dt = (now - lastTs) / 1000;
+      const dt = clamp((now - lastTs) / 1000, 0, 0.1);
       lastTs = now;
-      const loopStart = workArea.enabled ? workArea.inTime : 0;
-      const loopEnd = workArea.enabled
-        ? Math.min(timelineEndTime, workArea.outTime)
-        : timelineEndTime;
-      setPlayheadTime((prev) => {
-        const next = prev + dt;
-        if (next >= loopEnd) {
-          if (loopEnabled) return loopStart;
+      let nextTime = clamp(playheadRef.current, 0, timelineEndTime) + dt;
+      if (nextTime >= loopEnd) {
+        if (loopEnabled) {
+          const span = Math.max(frameDuration, loopEnd - loopStart);
+          nextTime = loopStart + ((nextTime - loopStart) % span);
+        } else {
+          nextTime = loopEnd;
+          playheadRef.current = nextTime;
+          setPlayheadTime(nextTime);
           setIsPlaying(false);
-          return loopEnd;
+          return;
         }
-        return next;
-      });
+      }
+      playheadRef.current = nextTime;
+      if (now - lastUiTs >= uiFrameInterval) {
+        setPlayheadTime(nextTime);
+        lastUiTs = now;
+      }
       rafId = requestAnimationFrame(tick);
     };
 
@@ -703,29 +721,21 @@ export default function App() {
       cancelAnimationFrame(rafId);
       audioEngine.stopPlayback();
     };
-  }, [isPlaying, timelineEndTime, loopEnabled, workArea]);
+  }, [isPlaying, timelineEndTime, loopEnabled, workArea, composition.fps]);
 
-  const handleSeek = useCallback(
-    (t: number) => {
-      setPlayheadTime(clamp(t, 0, timelineEndTime));
-    },
-    [timelineEndTime]
-  );
+  const handleSeek = useCallback((t: number) => {
+    const nextTime = clamp(t, 0, timelineEndTime);
+    playheadRef.current = nextTime;
+    setPlayheadTime(nextTime);
+  }, [timelineEndTime]);
 
-  const handleStepFrame = useCallback(
-    (dir: -1 | 1) => {
-      setIsPlaying(false);
-      const step = 1 / composition.fps;
-      setPlayheadTime((prev) =>
-        clamp(
-          snapToFrame(prev + dir * step, composition.fps),
-          0,
-          timelineEndTime
-        )
-      );
-    },
-    [composition.fps, timelineEndTime]
-  );
+  const handleStepFrame = useCallback((dir: -1 | 1) => {
+    setIsPlaying(false);
+    const step = 1 / composition.fps;
+    const nextTime = clamp(snapToFrame(playheadRef.current + dir * step, composition.fps), 0, timelineEndTime);
+    playheadRef.current = nextTime;
+    setPlayheadTime(nextTime);
+  }, [composition.fps, timelineEndTime]);
 
   const buildClipFromAsset = useCallback(
     (asset: ProjectAsset, targetTrackId?: string, startTime?: number): TimelineClip | null => {
@@ -1245,86 +1255,6 @@ export default function App() {
     setSaveBadgeText('Pre-comp changes saved to parent sequence');
     window.setTimeout(() => setSaveBadgeText(null), 1900);
   }, [compositionStack, composition, tracks, clips]);
-
-  const handleCreatePrecomp = useCallback((clipIds: string[]) => {
-    const selectedIds = new Set(clipIds);
-    // Include parent layers of selected children so a pre-comp never leaves
-    // dangling parent references or silently changes a child's world transform.
-    let changed = true;
-    while (changed) {
-      changed = false;
-      clips.forEach((clip) => {
-        if (selectedIds.has(clip.id) && clip.parentId && !selectedIds.has(clip.parentId)) {
-          selectedIds.add(clip.parentId);
-          changed = true;
-        }
-      });
-    }
-    const nestedClips = clips.filter((clip) => selectedIds.has(clip.id));
-    if (nestedClips.length === 0) return;
-    const start = Math.min(...nestedClips.map((clip) => clip.start));
-    const end = Math.max(...nestedClips.map((clip) => clip.start + clip.duration));
-    const nestedDuration = Math.max(0.1, end - start);
-    const usedTrackIds = new Set(nestedClips.map((clip) => clip.trackId));
-    const nestedTracks = tracks.filter((track) => usedTrackIds.has(track.id)).map((track) => ({ ...track }));
-    const nestedComposition: CompositionSettings = {
-      ...composition,
-      name: `${composition.name} · Pre-comp`,
-      duration: nestedDuration,
-    };
-    const children = nestedClips.map((clip) => ({ ...clip, start: Number((clip.start - start).toFixed(4)) }));
-    const nestedData: NestedCompositionData = {
-      id: `precomp_${Date.now()}`,
-      name: nestedComposition.name,
-      composition: nestedComposition,
-      tracks: nestedTracks,
-      clips: children,
-    };
-    const asset: ProjectAsset = {
-      id: `asset_precomp_${Date.now()}`,
-      name: nestedComposition.name,
-      kind: 'precomp',
-      duration: nestedDuration,
-      width: composition.width,
-      height: composition.height,
-      defaultPrecomp: nestedData,
-    };
-    const hostTrackId = tracks.find((track) => track.kind === 'video' && !track.locked)?.id;
-    const parent = buildClipFromAsset(asset, hostTrackId, start);
-    if (!parent) {
-      window.alert('A video track is required to create a pre-comp.');
-      return;
-    }
-    const precompParent: TimelineClip = {
-      ...parent,
-      name: asset.name,
-      duration: nestedDuration,
-      precompData: nestedData,
-    };
-    // Keep audio edits in the parent composition as linked timeline audio while also including them in the nested editor.
-    const remaining = clips.filter((clip) => !selectedIds.has(clip.id) || clip.kind === 'audio');
-    const parentSequence: CompositionStackEntry = {
-      composition, tracks, clips: [...remaining, precompParent], markers, workArea, parentClipId: precompParent.id,
-    };
-    setCompositionStack((stack) => [...stack, parentSequence]);
-    setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
-    setComposition(nestedComposition);
-    setTracks(nestedTracks);
-    setClips(children);
-    setMarkers([]);
-    setWorkArea({ enabled: false, inTime: 0, outTime: nestedDuration });
-    setSelectedClipId(children[0]?.id ?? null);
-    setSelectedClipIds([]);
-    setPlayheadTime(0);
-    setIsPlaying(false);
-    setPast([]);
-    setFuture([]);
-    setSaveBadgeText(`Pre-comp created · ${remaining.length} layers remain in parent`);
-    // The parent clip is held in the stack while the nested sequence is open.
-    // handleExitPrecomp writes this child timeline back into precompData.
-    setTimeout(() => setSaveBadgeText(null), 2200);
-    void precompParent;
-  }, [clips, tracks, composition, markers, workArea, buildClipFromAsset]);
 
   const handleCreatePathClip = useCallback(
     (points: PathPoint[], closed: boolean) => {
@@ -4469,6 +4399,7 @@ export default function App() {
           tracks={tracks}
           clips={clips}
           playheadTime={playheadTime}
+          isPlaying={isPlaying}
           selectedClipId={selectedClipId}
           selectionIds={selectedClipIds}
           tool={tool}
@@ -4494,7 +4425,6 @@ export default function App() {
           onSetClipSpeed={handleSetClipsSpeed}
           onAddLayer={handleQuickAddLayer}
           onNestSelection={handleNestClips}
-          onCreatePrecomp={handleCreatePrecomp}
           onOpenPrecomp={handleOpenPrecomp}
           onTrimClip={handleTrimClip}
           onRippleTrim={handleRippleTrim}
