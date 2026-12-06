@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video, Wand2 } from 'lucide-react';
+import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video, Wand2, Star } from 'lucide-react';
 import type { MotionPresetItem, ProjectAsset, TextLayerProps, TimelineClip, TimelineTrack } from '../types/editor';
 import { MEGA_CATALOG } from '../data/megaCatalog';
 import { TextDesignShelf } from './TextDesignShelf';
@@ -278,6 +278,14 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const [section, setSection] = useState<StudioSection>('templates');
   const [templateSearch, setTemplateSearch] = useState('');
   const [templateLimit, setTemplateLimit] = useState(36);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favoriteMotionIds, setFavoriteMotionIds] = useState<string[]>(() => {
+    try { const saved = JSON.parse(window.localStorage.getItem('kinetix_motion_template_favorites_v1') || '[]'); return Array.isArray(saved) ? saved.filter((value): value is string => typeof value === 'string') : []; }
+    catch { return []; }
+  });
+  const [customGraphicTitle, setCustomGraphicTitle] = useState('YOUR NAME');
+  const [customGraphicSubtitle, setCustomGraphicSubtitle] = useState('Creative Director');
+  const [customGraphicColor, setCustomGraphicColor] = useState('#F8FAFC');
   const [includeAudio, setIncludeAudio] = useState(true);
   const [includeMicrophone, setIncludeMicrophone] = useState(false);
   const [recordFrameRate, setRecordFrameRate] = useState(30);
@@ -302,9 +310,16 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const filteredMotionTemplates = useMemo(() => {
     const query = templateSearch.trim().toLowerCase();
     return motionTemplates.filter((item) =>
-      !query || [item.name, item.description, item.vendor].join(' ').toLowerCase().includes(query)
+      (!favoritesOnly || favoriteMotionIds.includes(item.id)) &&
+      (!query || [item.name, item.description, item.vendor].join(' ').toLowerCase().includes(query))
     );
-  }, [motionTemplates, templateSearch]);
+  }, [motionTemplates, templateSearch, favoritesOnly, favoriteMotionIds]);
+
+  const toggleMotionFavorite = (id: string) => setFavoriteMotionIds((current) => {
+    const next = current.includes(id) ? current.filter((value) => value !== id) : [...current, id];
+    try { window.localStorage.setItem('kinetix_motion_template_favorites_v1', JSON.stringify(next)); } catch { /* keep the session state */ }
+    return next;
+  });
   const visibleMotionTemplates = useMemo(() => filteredMotionTemplates.slice(0, templateLimit), [filteredMotionTemplates, templateLimit]);
 
   const cleanupStream = () => {
@@ -474,7 +489,11 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
           <input value={templateSearch} onChange={(event) => { setTemplateSearch(event.target.value); setTemplateLimit(36); }}
             placeholder="Search animation templates..." aria-label="Search motion templates"
             className="w-full rounded border border-[#344255] bg-[#0C121A] px-2.5 py-2 text-[10px] text-white outline-none focus:border-[#60A5FA]" />
-          <div className="flex items-center justify-between text-[9px] text-[#8294AA]"><span>{filteredMotionTemplates.length} animation templates</span><span>{visibleMotionTemplates.length} loaded</span></div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#8294AA]">
+            <span>{filteredMotionTemplates.length} matching · {favoriteMotionIds.length} favorites</span>
+            <label className="flex items-center gap-1.5"><input type="checkbox" checked={favoritesOnly} onChange={(event) => { setFavoritesOnly(event.target.checked); setTemplateLimit(36); }} /> Favorites only</label>
+            <span>{visibleMotionTemplates.length} loaded</span>
+          </div>
           {visibleMotionTemplates.length === 0 ? <p className="py-5 text-center text-[10px] text-[#8796A9]">No matching motion templates.</p> : (
             <div className="space-y-1.5">
               {visibleMotionTemplates.map((item) => (
@@ -485,11 +504,19 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
                     <div className="mt-0.5 line-clamp-2 text-[9px] leading-4 text-[#8292A7]">{item.description}</div>
                     <div className="mt-1 text-[8px] text-[#64758B]">{item.vendor}</div>
                   </div>
-                  <button type="button" disabled={!selectedClip || selectedClip.kind === 'audio'}
-                    onClick={() => onApplyMotionPreset(item, selectedClip?.id)}
-                    className="shrink-0 rounded border border-[#36557C] bg-[#1A2B42] px-2 py-1.5 text-[9px] font-semibold text-[#BFDBFE] hover:bg-[#25436A] disabled:opacity-40">
-                    Apply
-                  </button>
+                  <div className="flex shrink-0 flex-col gap-1">
+                    <button type="button" onClick={() => toggleMotionFavorite(item.id)}
+                      aria-label={favoriteMotionIds.includes(item.id) ? 'Remove template from favorites' : 'Add template to favorites'}
+                      aria-pressed={favoriteMotionIds.includes(item.id)}
+                      className={`rounded border px-2 py-1 text-[9px] ${favoriteMotionIds.includes(item.id) ? 'border-[#8B6B32] bg-[#352A18] text-[#F8D58A]' : 'border-[#344255] bg-[#121A25] text-[#8899AF] hover:text-white'}`}>
+                      <Star className="h-3 w-3" fill={favoriteMotionIds.includes(item.id) ? 'currentColor' : 'none'} />
+                    </button>
+                    <button type="button" disabled={!selectedClip || selectedClip.kind === 'audio'}
+                      onClick={() => onApplyMotionPreset(item, selectedClip?.id)}
+                      className="rounded border border-[#36557C] bg-[#1A2B42] px-2 py-1.5 text-[9px] font-semibold text-[#BFDBFE] hover:bg-[#25436A] disabled:opacity-40">
+                      Apply
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -506,7 +533,41 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
           <div className="flex items-center gap-2"><Wand2 className="h-4 w-4 text-[#60A5FA]" /><span className="text-[11px] font-semibold text-white">Essential Graphics</span></div>
           <p className="text-[9px] leading-4 text-[#8D9CAF]">Editable title, lower-third and social graphic presets. Select a Text layer first, then apply a design; all text remains editable.</p>
           {selectedClip?.kind === 'text' ? (
-            <TextDesignShelf onApply={(preset: TextDesignPreset) => onApplyEssentialGraphic(preset.props)} />
+            <>
+              <div className="space-y-2 rounded-lg border border-[#344255] bg-[#0E151E] p-2.5">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#8FA5C2]">Custom Lower Third Builder</div>
+                <label className="block text-[9px] text-[#91A1B6]">Name / Main Title
+                  <input value={customGraphicTitle} onChange={(event) => setCustomGraphicTitle(event.target.value)}
+                    maxLength={80} className="mt-1 w-full rounded border border-[#344255] bg-[#0A1018] px-2 py-1.5 text-[10px] text-white" />
+                </label>
+                <label className="block text-[9px] text-[#91A1B6]">Role / Subtitle
+                  <input value={customGraphicSubtitle} onChange={(event) => setCustomGraphicSubtitle(event.target.value)}
+                    maxLength={100} className="mt-1 w-full rounded border border-[#344255] bg-[#0A1018] px-2 py-1.5 text-[10px] text-white" />
+                </label>
+                <div className="flex items-center gap-2">
+                  <label className="flex flex-1 items-center gap-2 text-[9px] text-[#91A1B6]">Text / Accent
+                    <input type="color" value={customGraphicColor} onChange={(event) => setCustomGraphicColor(event.target.value)}
+                      className="h-7 w-10 cursor-pointer rounded border border-[#344255] bg-transparent" />
+                  </label>
+                  <button type="button" onClick={() => onApplyEssentialGraphic({
+                    text: [customGraphicTitle.trim(), customGraphicSubtitle.trim()].filter(Boolean).join('\\n'),
+                    fontSize: 42, fontWeight: 700, color: customGraphicColor,
+                    align: 'left', letterSpacing: 0, lineHeight: 48,
+                    backgroundEnabled: true, backgroundColor: 'rgba(9,15,25,0.86)',
+                    backgroundPadding: 18, backgroundRadius: 10,
+                    shadowEnabled: true, shadowColor: '#000000', shadowBlur: 12, shadowOpacity: 55,
+                    strokeEnabled: false,
+                  })}
+                    disabled={!customGraphicTitle.trim() && !customGraphicSubtitle.trim()}
+                    className="rounded bg-[#2563EB] px-3 py-2 text-[9px] font-semibold text-white disabled:opacity-40">Apply Lower Third</button>
+                </div>
+                <div className="rounded border border-[#334155] bg-[#0A1018] p-2.5" style={{ borderLeft: '3px solid ' + customGraphicColor }}>
+                  <div className="text-[11px] font-bold" style={{ color: customGraphicColor }}>{customGraphicTitle || 'YOUR NAME'}</div>
+                  <div className="mt-0.5 text-[9px] text-[#9BAAC0]">{customGraphicSubtitle || 'Role / Subtitle'}</div>
+                </div>
+              </div>
+              <TextDesignShelf onApply={(preset: TextDesignPreset) => onApplyEssentialGraphic(preset.props)} />
+            </>
           ) : (
             <div className="rounded-md border border-dashed border-[#3A4657] bg-[#0E141D] p-4 text-center text-[10px] leading-5 text-[#96A5B9]">
               Select a Text layer in the Timeline to browse and apply Essential Graphics presets.
