@@ -62,6 +62,23 @@ if (cmake.error || cmake.status !== 0) {
 
     const renderHostPath = path.join(outputDir, 'kinetix-ofx-host' + suffix);
     await access(renderHostPath);
+    const fixtureIdentifier = 'org.ntech.kinetix.ofx.cpu-invert-smoke-test';
+    const describeSmoke = spawnSync(renderHostPath, ['--describe', fixturePath, fixtureIdentifier], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 20000,
+      maxBuffer: 512 * 1024,
+    });
+    if (describeSmoke.error || describeSmoke.status !== 0) {
+      const diagnostic = describeSmoke.stderr ? Buffer.from(describeSmoke.stderr).toString('utf8') : '';
+      throw new Error('Native OpenFX descriptor smoke test failed: ' + (describeSmoke.error?.message || diagnostic || 'exit code ' + describeSmoke.status));
+    }
+    const descriptor = JSON.parse(String(describeSmoke.stdout ?? ''));
+    if (descriptor.ok !== true || descriptor.identifier !== fixtureIdentifier || !Array.isArray(descriptor.parameters)) {
+      throw new Error('Native OpenFX descriptor query returned an invalid parameter schema.');
+    }
+    console.info('Native OpenFX descriptor smoke test passed: filter context and numeric parameter schema returned.');
+
     const width = 2;
     const height = 2;
     const input = Buffer.from([
@@ -70,7 +87,7 @@ if (cmake.error || cmake.status !== 0) {
     ]);
     const renderSmoke = spawnSync(renderHostPath, [
       fixturePath,
-      'org.ntech.kinetix.ofx.cpu-invert-smoke-test',
+      fixtureIdentifier,
       String(width), String(height), '30', '1', '0', '',
     ], {
       input,
