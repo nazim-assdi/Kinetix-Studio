@@ -9,6 +9,7 @@ declare global {
       listSystemFonts: () => Promise<string[]>;
       scanOpenFxPlugins: () => Promise<{
         scanOnly: true;
+        folder: string;
         plugins: Array<{
           library: string;
           api: string;
