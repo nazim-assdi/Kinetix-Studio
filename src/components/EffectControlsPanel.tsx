@@ -37,12 +37,23 @@ import {
   SpeedRampPoint,
   RotoBrushData,
 } from '../types/editor';
-import { evaluateClipMask, evaluateClipTransform } from '../engine/keyframes';
+import { evaluateClipMask, evaluateClipTransform, playbackRateToSpeedDurationPercent, speedDurationPercentToPlaybackRate } from '../engine/keyframes';
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
 import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
 import { LEGACY_TEXT_ANIMATORS, TEXT_ANIMATORS } from '../data/textAnimators';
 import { RgbColorControl } from './RgbColorControl';
+import { TEXT_DESIGNS } from '../data/textDesigns';
+
+const FALLBACK_SYSTEM_FONTS = [
+  'Arial', 'Arial Black', 'Arial Narrow', 'Aptos', 'Calibri', 'Cambria', 'Candara',
+  'Comic Sans MS', 'Consolas', 'Courier New', 'Georgia', 'Impact', 'Inter',
+  'Montserrat', 'Nirmala UI', 'Noto Sans Bengali', 'Noto Serif Bengali',
+  'Plus Jakarta Sans', 'Roboto', 'Segoe UI', 'SolaimanLipi', 'Kalpurush',
+  'Siyam Rupali', 'Nikosh', 'SutonnyMJ', 'Tahoma', 'Times New Roman',
+  'Trebuchet MS', 'Verdana',
+];
+const TEXT_DESIGN_CATEGORIES = Array.from(new Set(TEXT_DESIGNS.map((preset) => preset.category)));
 
 type LayerKeyframeDeleteTarget =
   | { kind: 'property'; property: AnimatableProperty; keyframeId: string }
@@ -486,6 +497,22 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const [selectedLayerKeyframeIds, setSelectedLayerKeyframeIds] = React.useState<string[]>([]);
   const [motionPathSourceId, setMotionPathSourceId] = React.useState('');
   const [textFontError, setTextFontError] = React.useState('');
+  const [systemFonts, setSystemFonts] = React.useState<string[]>(FALLBACK_SYSTEM_FONTS);
+  React.useEffect(() => {
+    let cancelled = false;
+    const loadSystemFonts = async () => {
+      try {
+        const fonts = await window.kinetixDesktop?.listSystemFonts();
+        if (!cancelled && Array.isArray(fonts) && fonts.length > 0) {
+          setSystemFonts([...new Set([...FALLBACK_SYSTEM_FONTS, ...fonts])].sort((a, b) => a.localeCompare(b)));
+        }
+      } catch {
+        // Browser builds keep the bundled fallback typeface list.
+      }
+    };
+    void loadSystemFonts();
+    return () => { cancelled = true; };
+  }, []);
   const importTextFont = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -1122,9 +1149,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   {/* Speed / Reverse / Freeze Frame */}
                   <div className="bg-[#14161A] border border-[#262B34] rounded p-2 space-y-1.5">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[#C8CDD6]">
-                        Speed ({(selectedClip.speed ?? 1).toFixed(2)}x)
-                      </span>
+                      <span className="text-[#C8CDD6]">Speed</span>
                       <div className="flex items-center gap-2">
                         <label className="flex items-center gap-1 text-[10px] text-[#9BA1AD] cursor-pointer">
                           <input
@@ -1149,9 +1174,26 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </button>
                       </div>
                     </div>
-                    <ScrubbyNumberInput ariaLabel="Clip Speed" step={0.05} unit="x" value={selectedClip.speed ?? 1}
-                      onChange={(value) => onUpdateSpeed(selectedClip.id, { speed: value })}
-                      className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                    <input
+                      key={selectedClip.id}
+                      type="number"
+                      aria-label="Speed"
+                      min={1}
+                      max={10000}
+                      step={1}
+                      defaultValue={playbackRateToSpeedDurationPercent(selectedClip.speed ?? 1)}
+                      onBlur={(event) => {
+                        const value = Number(event.currentTarget.value);
+                        if (Number.isFinite(value) && value > 0) {
+                          onUpdateSpeed(selectedClip.id, { speed: speedDurationPercentToPlaybackRate(value) });
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') event.currentTarget.blur();
+                      }}
+                      className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none"
+                    />
+                    <span className="text-[9px] text-[#77849A]">100 = normal</span>
                     <div className="pt-2 border-t border-[#2B303A] space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-semibold text-[#C4B5FD]">
@@ -1200,10 +1242,26 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                     className="mt-1 w-full bg-[#0B0D10] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] text-white"
                                   />
                                 </label>
-                                <label className="text-[9px] text-[#7E8594]">Speed ({point.speed.toFixed(2)}x)
-                                  <ScrubbyNumberInput ariaLabel={`Speed point ${index + 1} speed`} step={0.05} unit="x" value={point.speed}
-                                    onChange={(value) => updateSpeedRampPoint(point.id, { speed: value })}
-                                    className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
+                                <label className="text-[9px] text-[#7E8594]">Speed
+                                  <input
+                                    key={point.id}
+                                    type="number"
+                                    aria-label={`Speed point ${index + 1} speed`}
+                                    min={1}
+                                    max={10000}
+                                    step={1}
+                                    defaultValue={playbackRateToSpeedDurationPercent(point.speed)}
+                                    onBlur={(event) => {
+                                      const value = Number(event.currentTarget.value);
+                                      if (Number.isFinite(value) && value > 0) {
+                                        updateSpeedRampPoint(point.id, { speed: speedDurationPercentToPlaybackRate(value) });
+                                      }
+                                    }}
+                                    onKeyDown={(event) => {
+                                      if (event.key === 'Enter') event.currentTarget.blur();
+                                    }}
+                                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none"
+                                  />
                                 </label>
                               </div>
                             </div>
@@ -1679,15 +1737,46 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#3B82F6]"
             />
             <div className="grid grid-cols-2 gap-2">
-              <label className="text-[10px] text-[#9BA1AD]">Font Family
-                <input type="text" list="kinetix-system-fonts" aria-label="Text Font Family"
+              <label className="text-[10px] text-[#9BA1AD]">Font Family &amp; Text Style
+                <select
+                  aria-label="Text Font Family and Style"
                   value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}
-                  onChange={(e) => onUpdateTextProps(selectedClip.id, { fontFamily: e.target.value, fontAssetData: undefined, fontAssetName: undefined })}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    if (value.startsWith('design:')) {
+                      const preset = TEXT_DESIGNS.find((item) => item.id === value.slice(7));
+                      if (!preset) return;
+                      if (preset.enable3D && !selectedClip.is3D) onToggle3D(selectedClip.id);
+                      onUpdateTextProps(selectedClip.id, {
+                        ...preset.props,
+                        fontFamily: preset.props.fontFamily ?? selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans',
+                        fontAssetData: undefined,
+                        fontAssetName: undefined,
+                      });
+                      return;
+                    }
+                    onUpdateTextProps(selectedClip.id, {
+                      fontFamily: value,
+                      fontAssetData: undefined,
+                      fontAssetName: undefined,
+                    });
+                  }}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
-                  placeholder="Type an installed font name" />
-                <datalist id="kinetix-system-fonts">
-                  {['Arial','Arial Black','Arial Narrow','Aptos','Calibri','Cambria','Candara','Comic Sans MS','Consolas','Courier New','Georgia','Impact','Inter','Montserrat','Nirmala UI','Noto Sans Bengali','Noto Serif Bengali','Plus Jakarta Sans','Roboto','Segoe UI','SolaimanLipi','Kalpurush','Siyam Rupali','Nikosh','SutonnyMJ','Tahoma','Times New Roman','Trebuchet MS','Verdana'].map((font) => <option key={font} value={font} />)}
-                </datalist>
+                >
+                  <optgroup label={`Installed System Fonts · ${systemFonts.length}`}>
+                    {!systemFonts.includes(selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans') && (
+                      <option value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}>Current · {selectedClip.textProps.fontFamily}</option>
+                    )}
+                    {systemFonts.map((font) => <option key={font} value={font}>{font}</option>)}
+                  </optgroup>
+                  {TEXT_DESIGN_CATEGORIES.map((category) => (
+                    <optgroup key={category} label={`Text Family · ${category}`}>
+                      {TEXT_DESIGNS.filter((preset) => preset.category === category).map((preset) => (
+                        <option key={preset.id} value={`design:${preset.id}`}>{preset.name}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
               </label>
               <div className="col-span-2 space-y-1.5">
                 <input type="file" accept=".ttf,.otf,.woff,font/ttf,font/otf,font/woff" aria-label="Import custom 3D font"
