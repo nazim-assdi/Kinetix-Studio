@@ -1648,8 +1648,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
           geometry.computeVertexNormals();
           geometry.computeBoundingSphere();
 
-          const rgb = Array.isArray(item.material?.color) && item.material.color.length >= 3
-            ? item.material.color.slice(0, 3).map((value) => Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0.72)))
+          const rawColor = item.material?.color;
+          const rgb = Array.isArray(rawColor) && rawColor.length >= 3
+            ? rawColor.slice(0, 3).map((value) => Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0.72)))
             : [0.72, 0.74, 0.78];
           const material = new THREE.MeshStandardMaterial({
             color: new THREE.Color(rgb[0], rgb[1], rgb[2]),
