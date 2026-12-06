@@ -32,6 +32,14 @@ import {
   Cuboid,
   ChevronDown,
   Shapes,
+  Hand,
+  Paintbrush,
+  Stamp,
+  Eraser,
+  ArrowLeftRight,
+  MoveHorizontal,
+  Timer,
+  ZoomIn,
 } from 'lucide-react';
 import { LeftDockTab, MediaKind, ShapeLayerProps, ToolMode, ViewLayoutMode, WorkspacePreset } from '../types/editor';
 
@@ -104,6 +112,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const [selectedShapeType, setSelectedShapeType] = useState<ShapeLayerProps['shapeType']>('rect');
   const [shapeMode, setShapeMode] = useState<'shape' | 'mask'>('shape');
   const [shapeMenuOpen, setShapeMenuOpen] = useState(false);
+  const [editingToolsOpen, setEditingToolsOpen] = useState(false);
   const [openMenu, setOpenMenu] = useState<'file' | 'edit' | 'effect' | 'view' | null>(null);
   const loadInputRef = React.useRef<HTMLInputElement>(null);
   const mediaInputRef = React.useRef<HTMLInputElement>(null);
@@ -162,6 +171,30 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       label: 'Roto Brush · Click subject (Shift add / Alt subtract)',
       shortcut: 'B',
       icon: <Scan className="w-3.5 h-3.5" />,
+    },
+    {
+      id: 'brush',
+      label: 'Paint Brush · Draw editable frame strokes',
+      shortcut: 'Ctrl+B',
+      icon: <Paintbrush className="w-3.5 h-3.5" />,
+    },
+    {
+      id: 'clone',
+      label: 'Clone Stamp · Alt-click to sample, then paint',
+      shortcut: 'S',
+      icon: <Stamp className="w-3.5 h-3.5" />,
+    },
+    {
+      id: 'eraser',
+      label: 'Eraser · Remove painted pixels',
+      shortcut: 'E',
+      icon: <Eraser className="w-3.5 h-3.5" />,
+    },
+    {
+      id: 'hand',
+      label: 'Hand Tool · Pan the Program Monitor (H)',
+      shortcut: 'H',
+      icon: <Hand className="w-3.5 h-3.5" />,
     },
     {
       id: 'text',
@@ -378,6 +411,35 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     </button>
                   ))}
                 </div>
+              </div>
+            )}
+          </div>
+          <div className="relative">
+            <button type="button" onClick={() => setEditingToolsOpen((open) => !open)}
+              aria-label="Premiere editing tools" aria-expanded={editingToolsOpen}
+              title="Premiere Pro editing tools · Track Select, Ripple, Rolling, Rate Stretch, Slip, Slide and Zoom"
+              className="flex items-center gap-1 rounded border border-[#2B303A] bg-[#111215] px-2 py-1 text-[#C8CDD6] hover:bg-[#202833] hover:text-white">
+              <ArrowLeftRight className="h-3.5 w-3.5" /><ChevronDown className="h-3 w-3" />
+            </button>
+            {editingToolsOpen && (
+              <div role="menu" aria-label="Premiere editing tools" className="absolute right-0 top-full z-[200] mt-1 w-60 rounded-lg border border-[#303744] bg-[#181A1F] p-1.5 shadow-2xl">
+                <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[#7F8FA5]">Premiere Pro Timeline Tools</div>
+                {([
+                  ['track-select', 'Track Select Forward', 'A', <MousePointer2 className="h-3.5 w-3.5" />],
+                  ['ripple', 'Ripple Edit', 'Shift+B', <ArrowLeftRight className="h-3.5 w-3.5" />],
+                  ['rolling', 'Rolling Edit', 'N', <MoveHorizontal className="h-3.5 w-3.5" />],
+                  ['rate-stretch', 'Rate Stretch', 'R', <Timer className="h-3.5 w-3.5" />],
+                  ['slip', 'Slip Tool', 'Y', <ArrowLeftRight className="h-3.5 w-3.5" />],
+                  ['slide', 'Slide Tool', 'U', <MoveHorizontal className="h-3.5 w-3.5" />],
+                  ['zoom', 'Zoom Tool', 'Z', <ZoomIn className="h-3.5 w-3.5" />],
+                ] as [ToolMode, string, string, React.ReactNode][]).map(([id, label, shortcut, icon]) => (
+                  <button key={id} type="button" role="menuitemradio" aria-checked={tool === id}
+                    onClick={() => { onChangeTool(id); setEditingToolsOpen(false); }}
+                    className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-[10px] ${tool === id ? 'bg-[#28466A] text-white' : 'text-[#C8CDD6] hover:bg-[#252B35]'}`}>
+                    {icon}<span className="flex-1">{label}</span><kbd className="rounded bg-black/25 px-1.5 py-0.5 text-[9px] text-[#96A3B5]">{shortcut}</kbd>
+                  </button>
+                ))}
+                <p className="px-2 py-1.5 text-[8px] leading-4 text-[#7C8797]">Track Select chooses clips after the clicked clip. The trim tools operate on clip edges; Slip and Slide operate on clip bodies.</p>
               </div>
             )}
           </div>
