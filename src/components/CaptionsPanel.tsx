@@ -1,5 +1,5 @@
-import React from 'react';
-import { Captions, Plus, Trash2, Download, Sparkles } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Captions, Plus, Trash2, Download, Sparkles, Wand2, Loader2 } from 'lucide-react';
 import { CaptionCue, TimelineClip } from '../types/editor';
 import { generateSrtSubtitles } from '../engine/scopes';
 import { RgbColorControl } from './RgbColorControl';
@@ -22,6 +22,16 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
   onCreateCaptionClip,
   onUpdateCaptions,
 }) => {
+  const [transcribing, setTranscribing] = useState(false);
+  const [transcriptionMessage, setTranscriptionMessage] = useState('');
+  const [transcriptionError, setTranscriptionError] = useState('');
+  const [sourceMediaId, setSourceMediaId] = useState('');
+  const mediaClips = useMemo(() => allClips.filter((clip) =>
+    (clip.kind === 'video' || clip.kind === 'audio') && Boolean(clip.src)
+  ), [allClips]);
+  const selectedMedia = mediaClips.find((clip) => clip.id === sourceMediaId) ??
+    ((selectedClip?.kind === 'video' || selectedClip?.kind === 'audio') && selectedClip.src ? selectedClip : mediaClips[0]) ?? null;
+
   const captionClip =
     (selectedClip?.kind === 'caption' ? selectedClip : null) ??
     allClips.find((c) => c.kind === 'caption') ??
@@ -53,6 +63,64 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
   }
 
   const cp = captionClip.captionProps;
+
+  const handleAutomaticTranscription = async () => {
+    if (!selectedMedia?.src || transcribing) return;
+    setTranscribing(true);
+    setTranscriptionError('');
+    setTranscriptionMessage('');
+    try {
+      const mediaResponse = await fetch(selectedMedia.src);
+      if (!mediaResponse.ok) throw new Error('Could not read the selected media file.');
+      const mediaBlob = await mediaResponse.blob();
+      if (!mediaBlob.size) throw new Error('The selected media file is empty.');
+      if (mediaBlob.size > 16 * 1024 * 1024) {
+        throw new Error('Automatic captions currently accept media files up to 16 MB. Use a shorter or compressed clip.');
+      }
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Could not prepare the media file for transcription.'));
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Unsupported media data.'));
+        reader.readAsDataURL(mediaBlob);
+      });
+      const mediaBase64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      let geminiKey = '';
+      try { geminiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? ''; } catch { /* Desktop uses its protected server-side key. */ }
+      const response = await fetch('/api/transcribe-captions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(geminiKey ? { 'x-kinetix-gemini-key': geminiKey } : {}),
+        },
+        body: JSON.stringify({ mediaBase64 }),
+      });
+      const payload = await response.json() as {
+        cues?: Array<{ id: string; start: number; end: number; text: string }>;
+        error?: string;
+        truncatedToSeconds?: number;
+      };
+      if (!response.ok) throw new Error(payload.error || 'Caption transcription failed.');
+      const generated = (payload.cues ?? []).map((cue, index) => ({
+        id: 'ai_caption_' + Date.now().toString(36) + '_' + index,
+        start: Number((selectedMedia.start + cue.start).toFixed(2)),
+        end: Number((selectedMedia.start + cue.end).toFixed(2)),
+        text: cue.text,
+      }));
+      if (generated.length === 0) {
+        setTranscriptionMessage('No intelligible speech was detected. You can still add cues manually.');
+      } else {
+        onUpdateCaptions(captionClip.id, { cues: [...cp.cues, ...generated].sort((a, b) => a.start - b.start) });
+        setTranscriptionMessage(generated.length + ' caption cues generated and added to the timeline.');
+      }
+      if (payload.truncatedToSeconds) {
+        setTranscriptionMessage((current) => current + ' Only the first ' + Math.floor(payload.truncatedToSeconds! / 60) + ' minutes ' + (payload.truncatedToSeconds! % 60) + ' seconds were analysed.');
+      }
+    } catch (error) {
+      setTranscriptionError(error instanceof Error ? error.message : 'Automatic caption transcription failed.');
+    } finally {
+      setTranscribing(false);
+    }
+  };
 
   const handleAddCue = () => {
     const start = Number(playheadTime.toFixed(2));
@@ -103,6 +171,29 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
           <Download className="w-3 h-3" />
           <span>Export .SRT</span>
         </button>
+      </div>
+
+      <div className="rounded-lg border border-[#304158] bg-[#111C2A] p-2.5 space-y-2" data-testid="automatic-caption-transcription">
+        <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[#DCEBFF]">
+          <Wand2 className="h-3.5 w-3.5 text-[#60A5FA]" />
+          <span>Automatic Speech-to-Text</span>
+        </div>
+        <select value={selectedMedia?.id ?? ''} onChange={(event) => setSourceMediaId(event.target.value)}
+          aria-label="Caption transcription source media"
+          disabled={mediaClips.length === 0 || transcribing}
+          className="w-full rounded border border-[#344255] bg-[#0B121C] px-2 py-1.5 text-[10px] text-white disabled:opacity-50">
+          {mediaClips.length === 0 ? <option value="">Import audio/video first</option> : mediaClips.map((clip) =>
+            <option key={clip.id} value={clip.id}>{clip.name} · {clip.kind}</option>
+          )}
+        </select>
+        <button type="button" onClick={() => void handleAutomaticTranscription()}
+          disabled={!selectedMedia || transcribing}
+          className="flex w-full items-center justify-center gap-1.5 rounded bg-[#24518A] px-2 py-2 text-[10px] font-semibold text-white hover:bg-[#2D65A8] disabled:cursor-not-allowed disabled:opacity-45">
+          {transcribing ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Transcribing audio…</> : <><Wand2 className="h-3.5 w-3.5" />Generate Captions from Audio</>}
+        </button>
+        <p className="text-[8px] leading-4 text-[#788CA6]">Uses Gemini and FFmpeg. Original language is preserved when supported. Media limit: 16 MB; first 7 min 30 sec are analysed. Requires the Gemini key in Project Bin → AI.</p>
+        {transcriptionMessage && <p role="status" className="text-[9px] leading-4 text-[#8FD7B2]">{transcriptionMessage}</p>}
+        {transcriptionError && <p role="alert" className="text-[9px] leading-4 text-[#FCA5A5]">{transcriptionError}</p>}
       </div>
 
       <div className="grid grid-cols-2 gap-1.5">
