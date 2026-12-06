@@ -273,6 +273,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const filteredEffectPresets = SHADER_EFFECT_PRESET_ITEMS.filter((item) =>
     !q || [item.name, item.description, item.effectType ?? ''].join(' ').toLowerCase().includes(q)
   );
+  const filteredAnimationPresets = filteredPacks.filter((item) => item.category === 'Animation');
   const filteredThreeDEffectGroups = THREE_D_EFFECT_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => !q || [item.name, item.detail, group.category].join(' ').toLowerCase().includes(q)),
@@ -889,6 +890,29 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </div>
               </details>
             ))}
+            {filteredAnimationPresets.length > 0 && (
+              <details className="group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#192231] px-2.5 py-2 text-[10px] font-semibold text-[#C7D7EA] hover:bg-[#202D3E]">
+                  <span>Animation Presets<span className="ml-1.5 text-[9px] font-normal text-[#72839A]">{filteredAnimationPresets.length}</span></span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FA7C5] transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="space-y-1.5 p-2">
+                  <p className="text-[9px] leading-4 text-[#8192A9]">Motion rigs, direction presets, easing curves and animation strength presets. The full library is in Packs.</p>
+                  {filteredAnimationPresets.slice(0, 8).map((preset) => (
+                    <div key={preset.id} className="flex items-center gap-2 rounded border border-[#2C3543] bg-[#111720] px-2 py-1.5">
+                      <span className="min-w-0 flex-1 truncate text-[10px] text-[#D5DFEC]">{preset.name}</span>
+                      <button type="button" disabled={!selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light'}
+                        onClick={() => onApplyCatalogPreset(preset)}
+                        className="rounded bg-[#243B5A] px-2 py-1 text-[9px] font-semibold text-[#C7E0FF] hover:bg-[#31527A] disabled:opacity-40">Apply</button>
+                    </div>
+                  ))}
+                  <button type="button" onClick={() => onChangeTab('packs')}
+                    className="w-full rounded border border-[#34465D] bg-[#18263A] px-2 py-1.5 text-[9px] font-semibold text-[#B9D4F3] hover:bg-[#223651]">
+                    Browse all {filteredAnimationPresets.length} animation presets in Packs
+                  </button>
+                </div>
+              </details>
+            )}
             {filteredEffectPresets.length > 0 && (
               <section className="space-y-1.5 border-t border-[#2A323E] pt-3">
                 <div className="flex items-center justify-between gap-2 px-0.5">
