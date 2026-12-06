@@ -2540,6 +2540,26 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           The effect is rendered asynchronously in the paused Program Monitor using 8-bit RGBA frames. GPU/OpenGL, overlay and multi-input contexts are unsupported. Native OFX effects are not yet included in final export rendering; the plug-in must be re-enabled after restarting Kinetix.
                         </div>
                       )}
+                      {fx.nativeOpenFx?.parameters && fx.nativeOpenFx.parameters.length > 0 && (
+                        <div className="space-y-2 rounded border border-[#5B4A32] bg-[#1D1913] p-2.5">
+                          <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#E8C99B]">OpenFX Parameters</div>
+                          {fx.nativeOpenFx.parameters.map((parameter) => {
+                            const raw = fx.params[parameter.id] ?? parameter.defaultValue;
+                            const value = Math.max(parameter.min, Math.min(parameter.max, raw));
+                            return (
+                              <label key={parameter.id} className="block text-[9px] text-[#CDBA9B]">
+                                <span className="mb-1 flex items-center justify-between gap-2">
+                                  <span className="truncate">{parameter.label}</span>
+                                  <span className="font-mono-tabular text-[#F0D7B4]">{value.toFixed(2)}</span>
+                                </span>
+                                <input type="range" min={parameter.min} max={parameter.max} step={parameter.step} value={value}
+                                  onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, parameter.id, Number(event.target.value))}
+                                  className="w-full studio-slider" />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
                       {fx.type === 'chromakey' && (
                         <div className="rounded border border-[#31534A] bg-[#101B19] p-2.5 space-y-2">
                           <div className="grid grid-cols-2 gap-2">
