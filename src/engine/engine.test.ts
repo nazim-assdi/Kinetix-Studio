@@ -64,6 +64,7 @@ import { applyMotionPresetToClip } from '../data/motionPresets';
 import { findStaleAudioClipIds, reverseAudioSamples } from '../audio/audioEngine';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
 import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
+import { PROCEDURAL_TEXTURE_PRESETS } from '../data/textureLibrary';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { evaluateEffectParamValue, evaluateEffectStackAtTime, isEffectActiveAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
 import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffectStack, parseEffectStackTemplate } from './effectTemplates';
@@ -2358,6 +2359,29 @@ test('Roto Brush temporal propagation returns a bounded confidence score and mat
   assert.equal(result.alpha.length, result.width * result.height);
   assert.ok(result.width > 0 && result.height > 0);
   assert.ok(Number.isFinite(result.confidence) && result.confidence >= 0 && result.confidence <= 1);
+});
+
+test('professional procedural texture library contains 1,000 unique material presets', () => {
+  assert.equal(PROCEDURAL_TEXTURE_PRESETS.length, 1000);
+  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.id)).size, 1000);
+  assert.equal(new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.familyId)).size, 25);
+  assert.ok(PROCEDURAL_TEXTURE_PRESETS.every((preset) =>
+    preset.name.length > 8 && preset.description.length > 30 &&
+    preset.roughness >= 0.04 && preset.roughness <= 1 &&
+    preset.scale > 0 && preset.palette.length === 6
+  ));
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Textures').length, 1000);
+});
+
+test('texture presets cover common architectural, natural, industrial and digital surfaces', () => {
+  const families = new Set(PROCEDURAL_TEXTURE_PRESETS.map((preset) => preset.familyId));
+  for (const family of [
+    'concrete', 'marble', 'granite', 'slate', 'sandstone', 'oak', 'walnut',
+    'aluminum', 'steel', 'copper', 'rust', 'leather', 'denim', 'linen',
+    'paper', 'ceramic', 'brick', 'glass', 'ice', 'water', 'sand', 'plaster', 'grunge',
+  ]) {
+    assert.ok(families.has(family), family + ' texture family should be present');
+  }
 });
 
 test('Roto Brush matte controls feather and choke without changing mask dimensions', () => {
