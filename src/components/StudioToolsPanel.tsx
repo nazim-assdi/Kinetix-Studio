@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video } from 'lucide-react';
+import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video, Wand2 } from 'lucide-react';
 import type { MotionPresetItem, ProjectAsset, TextLayerProps, TimelineClip, TimelineTrack } from '../types/editor';
 import { MEGA_CATALOG } from '../data/megaCatalog';
 import { TextDesignShelf, type TextDesignPreset } from './TextDesignShelf';
