@@ -81,16 +81,33 @@ set_target_properties(kinetix-ofx-host PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/bin"
 )
 
+if(WIN32)
+  set(OFX_BUNDLE_ARCH "win64")
+elseif(APPLE)
+  set(OFX_BUNDLE_ARCH "MacOS-x86-64")
+else()
+  if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(OFX_BUNDLE_ARCH "Linux-x86-64")
+  else()
+    set(OFX_BUNDLE_ARCH "Linux-x86")
+  endif()
+endif()
+set(OFX_FIXTURE_ROOT "${CMAKE_BINARY_DIR}/qa-plugins")
+set(OFX_FIXTURE_BUNDLE "${OFX_FIXTURE_ROOT}/kinetix-ofx-invert-fixture.ofx.bundle")
+set(OFX_FIXTURE_BINARY_DIR "${OFX_FIXTURE_BUNDLE}/Contents/${OFX_BUNDLE_ARCH}")
+file(MAKE_DIRECTORY "${OFX_FIXTURE_BINARY_DIR}")
+
 add_library(kinetix-ofx-invert-fixture SHARED tests/ofx_invert_fixture.cpp)
 target_compile_features(kinetix-ofx-invert-fixture PRIVATE cxx_std_17)
 target_include_directories(kinetix-ofx-invert-fixture PRIVATE "${kinetix_openfx_SOURCE_DIR}/include")
 set_target_properties(kinetix-ofx-invert-fixture PROPERTIES
   PREFIX ""
-  SUFFIX ".ofx"
-  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qa-plugins"
-  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qa-plugins"
-  LIBRARY_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/qa-plugins"
-  LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/qa-plugins"
-  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/qa-plugins"
-  RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/qa-plugins"
+  OUTPUT_NAME "kinetix-ofx-invert-fixture.ofx"
+  SUFFIX ""
+  LIBRARY_OUTPUT_DIRECTORY "${OFX_FIXTURE_BINARY_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY "${OFX_FIXTURE_BINARY_DIR}"
+  LIBRARY_OUTPUT_DIRECTORY_DEBUG "${OFX_FIXTURE_BINARY_DIR}"
+  LIBRARY_OUTPUT_DIRECTORY_RELEASE "${OFX_FIXTURE_BINARY_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY_DEBUG "${OFX_FIXTURE_BINARY_DIR}"
+  RUNTIME_OUTPUT_DIRECTORY_RELEASE "${OFX_FIXTURE_BINARY_DIR}"
 )
