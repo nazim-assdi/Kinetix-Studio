@@ -236,11 +236,17 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const [templateSearch, setTemplateSearch] = useState('');
   const [templateLimit, setTemplateLimit] = useState(36);
   const [includeAudio, setIncludeAudio] = useState(true);
+  const [includeMicrophone, setIncludeMicrophone] = useState(false);
+  const [recordFrameRate, setRecordFrameRate] = useState(30);
+  const [recordQuality, setRecordQuality] = useState<'draft' | 'standard' | 'high'>('standard');
   const [recording, setRecording] = useState(false);
   const [recordTime, setRecordTime] = useState(0);
   const [captureError, setCaptureError] = useState('');
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const microphoneStreamRef = useRef<MediaStream | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const startAtRef = useRef(0);
   const elapsedTimerRef = useRef<number | null>(null);
@@ -258,8 +264,15 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const visibleMotionTemplates = useMemo(() => filteredMotionTemplates.slice(0, templateLimit), [filteredMotionTemplates, templateLimit]);
 
   const cleanupStream = () => {
+    recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    recordingStreamRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+    microphoneStreamRef.current?.getTracks().forEach((track) => track.stop());
+    microphoneStreamRef.current = null;
+    const audioContext = audioContextRef.current;
+    audioContextRef.current = null;
+    if (audioContext && audioContext.state !== 'closed') void audioContext.close().catch(() => undefined);
     if (elapsedTimerRef.current !== null) window.clearInterval(elapsedTimerRef.current);
     elapsedTimerRef.current = null;
   };
@@ -271,25 +284,55 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
     }
     setCaptureError('');
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 30, max: 60 } },
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: recordFrameRate, max: recordFrameRate } },
         audio: includeAudio,
       });
-      streamRef.current = stream;
+      streamRef.current = displayStream;
       chunksRef.current = [];
+      const videoTracks = displayStream.getVideoTracks();
+      if (videoTracks.length === 0) throw new Error('The selected display did not provide a video track.');
+
+      let microphoneStream: MediaStream | null = null;
+      if (includeMicrophone) {
+        if (!navigator.mediaDevices.getUserMedia) throw new Error('Microphone capture is not available in this runtime.');
+        microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        microphoneStreamRef.current = microphoneStream;
+      }
+
+      const sourceAudioTracks = [...displayStream.getAudioTracks(), ...(microphoneStream?.getAudioTracks() ?? [])];
+      const recordingStream = new MediaStream(videoTracks);
+      if (sourceAudioTracks.length > 0) {
+        const audioContext = new AudioContext();
+        audioContextRef.current = audioContext;
+        await audioContext.resume();
+        const destination = audioContext.createMediaStreamDestination();
+        for (const track of sourceAudioTracks) {
+          const source = audioContext.createMediaStreamSource(new MediaStream([track]));
+          source.connect(destination);
+        }
+        destination.stream.getAudioTracks().forEach((track) => recordingStream.addTrack(track));
+      }
+      recordingStreamRef.current = recordingStream;
+
       const mimeType = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm']
         .find((type) => MediaRecorder.isTypeSupported(type));
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const bitrate = recordQuality === 'draft' ? 2_500_000 : recordQuality === 'high' ? 10_000_000 : 5_000_000;
+      const recorder = new MediaRecorder(recordingStream, {
+        ...(mimeType ? { mimeType } : {}),
+        videoBitsPerSecond: bitrate,
+        audioBitsPerSecond: 160_000,
+      });
       recorderRef.current = recorder;
       startAtRef.current = Date.now();
       recorder.ondataavailable = (event) => { if (event.data.size > 0) chunksRef.current.push(event.data); };
-      recorder.onerror = () => setCaptureError('The screen recording stopped unexpectedly. Try a lower resolution or frame rate.');
+      recorder.onerror = () => setCaptureError('The screen recording stopped unexpectedly. Try Draft quality or 30 fps.');
       recorder.onstop = () => {
         const elapsed = Math.max(0.1, (Date.now() - startAtRef.current) / 1000);
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'video/webm' });
         if (blob.size > 0) {
           const url = URL.createObjectURL(blob);
-          const settings = stream.getVideoTracks()[0]?.getSettings();
+          const settings = videoTracks[0]?.getSettings();
           const asset: ProjectAsset = {
             id: 'screen_record_' + Date.now().toString(36),
             name: 'Screen Recording · ' + new Date().toLocaleString(),
@@ -310,7 +353,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
         setRecording(false);
         setRecordTime(0);
       };
-      stream.getVideoTracks()[0]?.addEventListener('ended', () => {
+      videoTracks[0]?.addEventListener('ended', () => {
         if (recorder.state === 'recording') recorder.stop();
       }, { once: true });
       recorder.start(1000);
@@ -430,16 +473,36 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
         <section className="space-y-3 rounded-lg border border-[#2B3542] bg-[#141A23] p-3">
           <div className="flex items-center gap-2"><Video className="h-4 w-4 text-[#60A5FA]" /><span className="text-[11px] font-semibold text-white">Screen & App Recorder</span></div>
           <p className="text-[9px] leading-4 text-[#8D9CAF]">Record a display, application window or browser tab. The recorded WebM is imported into the Project Bin and Timeline.</p>
-          <label className="flex items-center gap-2 text-[10px] text-[#C6D2E0]">
-            <input type="checkbox" checked={includeAudio} disabled={recording} onChange={(event) => setIncludeAudio(event.target.checked)} />
-            Include system/tab audio when the capture source allows it
-          </label>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="flex items-center gap-2 rounded border border-[#2D3A4A] bg-[#0E141D] p-2 text-[9px] text-[#C6D2E0]">
+              <input type="checkbox" checked={includeAudio} disabled={recording} onChange={(event) => setIncludeAudio(event.target.checked)} />
+              System / Tab Audio
+            </label>
+            <label className="flex items-center gap-2 rounded border border-[#2D3A4A] bg-[#0E141D] p-2 text-[9px] text-[#C6D2E0]">
+              <input type="checkbox" checked={includeMicrophone} disabled={recording} onChange={(event) => setIncludeMicrophone(event.target.checked)} />
+              Microphone Mix
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-[9px] text-[#91A1B6]">Frame Rate
+              <select value={recordFrameRate} disabled={recording} onChange={(event) => setRecordFrameRate(Number(event.target.value))}
+                className="mt-1 w-full rounded border border-[#344255] bg-[#0C121A] px-2 py-1.5 text-[10px] text-white">
+                <option value={24}>24 fps</option><option value={30}>30 fps</option><option value={60}>60 fps</option>
+              </select>
+            </label>
+            <label className="text-[9px] text-[#91A1B6]">Encoding Quality
+              <select value={recordQuality} disabled={recording} onChange={(event) => setRecordQuality(event.target.value as typeof recordQuality)}
+                className="mt-1 w-full rounded border border-[#344255] bg-[#0C121A] px-2 py-1.5 text-[10px] text-white">
+                <option value="draft">Draft · low bitrate</option><option value="standard">Standard · balanced</option><option value="high">High · larger files</option>
+              </select>
+            </label>
+          </div>
           <div className="flex items-center justify-between gap-3 rounded-lg border border-[#36475C] bg-[#0D131B] p-3">
             <div><div className="font-mono text-lg font-semibold tabular-nums text-white">{Math.floor(recordTime / 60).toString().padStart(2, '0')}:{(recordTime % 60).toString().padStart(2, '0')}</div><div className="text-[9px] text-[#8494A8]">{recording ? 'Recording in progress' : 'Ready to capture'}</div></div>
             {recording ? <button type="button" onClick={stopRecording} className="flex items-center gap-1.5 rounded-md bg-[#9F303B] px-3 py-2 text-[10px] font-semibold text-white"><StopCircle className="h-3.5 w-3.5" /> Stop Recording</button> : <button type="button" onClick={() => void startRecording()} className="flex items-center gap-1.5 rounded-md bg-[#2563EB] px-3 py-2 text-[10px] font-semibold text-white hover:bg-[#1D4ED8]"><Circle className="h-3.5 w-3.5" /> Start Recording</button>}
           </div>
           {captureError && <p role="alert" className="rounded border border-[#74414A] bg-[#2A1B21] p-2 text-[9px] text-[#FCA5A5]">{captureError}</p>}
-          <p className="text-[9px] leading-4 text-[#6F8095]">Browser capture permissions are required. Some operating systems do not provide system audio for every display source.</p>
+          <p className="text-[9px] leading-4 text-[#6F8095]">Display capture needs permission. Microphone and system audio are mixed into one recording track when the browser/runtime supplies them. High quality can use more CPU, RAM and disk space.</p>
         </section>
       )}
 
