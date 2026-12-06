@@ -190,7 +190,7 @@ async function readOpenFxWorkerLine(worker: OpenFxWorker): Promise<string> {
   while (true) {
     const newline = worker.stdoutBuffer.indexOf(0x0a);
     if (newline >= 0) {
-      const line = worker.stdoutBuffer.subarray(0, newline).toString('utf8').replace(/\\r$/, '');
+      const line = worker.stdoutBuffer.subarray(0, newline).toString('utf8').replace(/\r$/, '');
       worker.stdoutBuffer = worker.stdoutBuffer.subarray(newline + 1);
       return line;
     }
@@ -260,13 +260,13 @@ function createOpenFxWorker(
     }
   });
   child.on('error', (error) => {
-    worker.stderr = (worker.stderr + '\\n' + error.message).slice(-16_384);
+    worker.stderr = (worker.stderr + '\n' + error.message).slice(-16_384);
     releaseOpenFxWorker(worker);
   });
   child.on('close', () => releaseOpenFxWorker(worker));
 
   worker.ready = readOpenFxWorkerLine(worker).then((line) => {
-    if (line.startsWith('ERROR\\t')) {
+    if (line.startsWith('ERROR\t')) {
       throw new Error(line.slice(6) || worker.stderr || 'OpenFX worker initialization failed.');
     }
     if (line !== 'READY') {
@@ -297,7 +297,7 @@ async function renderWithPersistentOpenFxWorker(
     }
 
     const header = Buffer.from(
-      [request.fps, request.duration, request.time, request.overrides].join('\\t') + '\\n',
+      [request.fps, request.duration, request.time, request.overrides].join('\t') + '\n',
       'utf8',
     );
     await new Promise<void>((resolve, reject) => {
@@ -308,10 +308,10 @@ async function renderWithPersistentOpenFxWorker(
     });
 
     const response = await readOpenFxWorkerLine(worker);
-    if (response.startsWith('ERR\\t')) {
+    if (response.startsWith('ERR\t')) {
       throw new Error(response.slice(4) || 'OpenFX frame rendering failed.');
     }
-    const [status, lengthText] = response.split('\\t');
+    const [status, lengthText] = response.split('\t');
     const outputLength = Number(lengthText);
     if (status !== 'OK' || outputLength !== request.expectedBytes) {
       throw new Error('OpenFX worker returned an invalid frame response.');
@@ -348,7 +348,7 @@ async function dispatchPersistentOpenFxFrame(
   overrides: string,
   inputBytes: Buffer,
 ): Promise<Uint8Array> {
-  const key = [pluginFolder, identifier, width, height].join('\\u0000');
+  const key = [pluginFolder, identifier, width, height].join('\u0000');
   let worker = openFxWorkers.get(key);
   if (!worker || worker.closed || worker.child.killed) {
     worker = createOpenFxWorker(key, hostPath, pluginFolder, identifier, width, height);
