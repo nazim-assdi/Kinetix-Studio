@@ -65,6 +65,7 @@ import { SourceMonitorPanel } from './SourceMonitorPanel';
 import { ContentAwareFillPanel } from './ContentAwareFillPanel';
 import { MediaBackupPanel } from './MediaBackupPanel';
 import { GraphicStudioPanel, type SvgMeshRequest } from './GraphicStudioPanel';
+import { StudioToolsPanel } from './StudioToolsPanel';
 import type { ContentAwareFillSettings } from '../types/editor';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { THREE_D_EFFECT_GROUPS } from './EffectControlsPanel';
@@ -111,6 +112,8 @@ interface ProjectBinPanelProps {
   onRemoveAsset: (assetId: string) => void;
   onUpdateSelectedTextProps: (patch: Partial<TextLayerProps>) => void;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
+  onCreateMultiCamera: (assets: ProjectAsset[]) => void;
+  onActivateMultiCameraAngle: (trackId: string) => void;
   onInsertAssetRange: (asset: ProjectAsset, sourceIn: number, duration: number) => void;
   onUpdateContentAwareFill: (clipId: string, settings: ContentAwareFillSettings) => void;
   onCreateProjectBackup: () => Promise<Blob>;
@@ -175,6 +178,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onRemoveAsset,
   onUpdateSelectedTextProps,
   onAddAssetToTimeline,
+  onCreateMultiCamera,
+  onActivateMultiCameraAngle,
   onInsertAssetRange,
   onUpdateContentAwareFill,
   onCreateProjectBackup,
@@ -438,6 +443,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     { id: 'remove', label: 'Remove', icon: <Eraser className="w-3 h-3" /> },
     { id: 'backup', label: 'Backup', icon: <HardDrive className="w-3 h-3" /> },
     { id: 'captions', label: 'Captions', icon: <Captions className="w-3 h-3" /> },
+    { id: 'studio', label: 'Studio', icon: <Video className="w-3 h-3" /> },
     { id: 'ai', label: 'AI', icon: <Wand2 className="w-3 h-3" /> },
   ];
 
@@ -656,6 +662,18 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         {activeTab === 'source' && <SourceMonitorPanel assets={assets} fps={fps} onInsertAssetRange={onInsertAssetRange} />}
         {activeTab === 'remove' && <ContentAwareFillPanel selectedClip={selectedClip} onUpdate={onUpdateContentAwareFill} />}
         {activeTab === 'backup' && <MediaBackupPanel projectName={projectName} createProjectBackup={onCreateProjectBackup} />}
+        {activeTab === 'studio' && (
+          <StudioToolsPanel
+            assets={assets}
+            tracks={tracks}
+            selectedClip={selectedClip}
+            playheadTime={playheadTime}
+            onAddAssetToTimeline={onAddAssetToTimeline}
+            onCreateMultiCamera={onCreateMultiCamera}
+            onActivateMultiCameraAngle={onActivateMultiCameraAngle}
+            onChangeDockTab={onChangeTab}
+          />
+        )}
         {activeTab === 'bin' &&
           (filteredAssets.length === 0 ? (
             <p className="text-xs text-[#6E7685] text-center py-6">
