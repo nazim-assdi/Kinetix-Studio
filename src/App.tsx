@@ -19,6 +19,7 @@ import {
   MotionPresetItem,
   MotionTrackData,
   PathPoint,
+  PaintStroke,
   ProjectAsset,
   SavedProjectPayload,
   TimelineClip,
