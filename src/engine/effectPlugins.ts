@@ -422,9 +422,10 @@ const stereoDepthEffects: EffectPluginEffect[] = [
       parameter('mode', 'Output Mode (0 Anaglyph / 1 SBS / 2 Depth)', 0, 0, 2, 1),
     ],
     render(input, output, frame, p) {
-      // A 600k-pixel working cap keeps CPU and memory usage predictable on 8 GB systems.
+      // Preview stays below 600k pixels; final export preserves Full HD detail while bounding 4K memory use.
       const sourcePixels = Math.max(1, frame.width * frame.height);
-      const scale = Math.min(1, Math.sqrt(600_000 / sourcePixels));
+      const pixelBudget = frame.quality === 'final' ? 2_200_000 : 600_000;
+      const scale = Math.min(1, Math.sqrt(pixelBudget / sourcePixels));
       const width = Math.max(1, Math.round(frame.width * scale));
       const height = Math.max(1, Math.round(frame.height * scale));
       const sourceCanvas = document.createElement('canvas');
