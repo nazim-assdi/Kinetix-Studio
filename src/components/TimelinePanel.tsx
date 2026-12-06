@@ -142,7 +142,7 @@ interface TimelinePanelProps {
   onDeleteGap?: (trackId: string, start: number, duration: number) => void;
   onToggleTrackFlag: (
     trackId: string,
-    flag: 'visible' | 'muted' | 'solo' | 'locked'
+    flag: 'visible' | 'muted' | 'solo' | 'locked' | 'targeted' | 'syncLocked'
   ) => void;
   onAddTrack: (kind: 'video' | 'audio') => void;
   onDropAssetOnTrack: (assetId: string, trackId: string, time: number) => void;
@@ -801,7 +801,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     let trackSelection: string[] | null = null;
     if (isTrackSelectTool) {
       const selectedTracks = e.shiftKey
-        ? tracks.filter((item) => item.kind === track.kind && !item.locked)
+        ? tracks.filter((item) => item.kind === track.kind && !item.locked && (item.targeted ?? true))
         : [track];
       trackSelection = selectedTracks.flatMap((item) => (clipsByTrack.get(item.id) ?? [])
         .filter((candidate) => tool === 'track-select'
@@ -1542,6 +1542,22 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     </button>
                   )}
 
+                  <button
+                    type="button"
+                    onClick={() => onToggleTrackFlag(track.id, 'targeted')}
+                    aria-label={`Toggle edit target for ${track.name}`}
+                    aria-pressed={track.targeted ?? true}
+                    title="Track Targeting · Insert / Track Select target"
+                    className={`rounded px-1 py-0.5 text-[9px] font-bold transition-colors ${(track.targeted ?? true) ? 'bg-[#23456A] text-[#BBD8FF]' : 'text-[#667085] hover:text-white'}`}
+                  >T</button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleTrackFlag(track.id, 'syncLocked')}
+                    aria-label={`Toggle Sync Lock for ${track.name}`}
+                    aria-pressed={track.syncLocked ?? true}
+                    title="Sync Lock · Ripple edits on linked tracks"
+                    className={`rounded px-1 py-0.5 text-[8px] font-bold transition-colors ${(track.syncLocked ?? true) ? 'bg-[#17453F] text-[#8DE5D2]' : 'text-[#667085] hover:text-white'}`}
+                  >SYNC</button>
                   <button
                     type="button"
                     onClick={() => onToggleTrackFlag(track.id, 'solo')}
