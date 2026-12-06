@@ -247,6 +247,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [editingTrackName, setEditingTrackName] = useState('');
   const trackRenameCancelledRef = useRef(false);
   const [verticalZoom, setVerticalZoom] = useState(100);
+  const [selectedGap, setSelectedGap] = useState<{ trackId: string; start: number; duration: number } | null>(null);
+  const timelineZoomCornerRef = useRef<{ pointerId: number; startX: number; startY: number; pxPerSecond: number; verticalZoom: number } | null>(null);
   const [gainPenMode, setGainPenMode] = useState(false);
   const [expandedKeyframeTrackId, setExpandedKeyframeTrackId] = useState<string | null>(null);
   const [selectedKf, setSelectedKf] = useState<{
@@ -496,6 +498,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           return;
         }
       }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedGap && onDeleteGap) {
+        event.preventDefault();
+        onDeleteGap(selectedGap.trackId, selectedGap.start, selectedGap.duration);
+        setSelectedGap(null);
+        return;
+      }
       if ((event.key === 'Delete' || event.key === 'Backspace') && (selectedKfGroup.length > 0 || selectedKf)) {
         event.preventDefault();
         const targets = selectedKfGroup.length > 0 ? selectedKfGroup : [selectedKf!];
@@ -531,7 +539,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     selectedTransitionIncomingId, transitionClipboard, composition.fps, tracks, clips, onSetTransitionAtEditPoint,
-    selectedKf, selectedKfGroup, keyframeClipboard, selectedClipId, playheadTime, onPasteKeyframes, onDeleteKeyframe,
+    selectedKf, selectedKfGroup, keyframeClipboard, selectedClipId, playheadTime, onPasteKeyframes, onDeleteKeyframe, selectedGap, onDeleteGap,
   ]);
 
   useEffect(() => {
@@ -575,7 +583,33 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   }, [clips]);
 
   const timelineEndTime = clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
+  const maxTimelineZoom = Math.max(2400, composition.fps * 1000);
   const totalWidth = Math.max(1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
+  const handleZoomCornerPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    timelineZoomCornerRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      pxPerSecond,
+      verticalZoom,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const handleZoomCornerPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = timelineZoomCornerRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    setPxPerSecond(clamp(drag.pxPerSecond * Math.exp((event.clientX - drag.startX) * 0.012), 18, maxTimelineZoom));
+    setVerticalZoom(clamp(drag.verticalZoom * Math.exp((drag.startY - event.clientY) * 0.012), 20, 1000));
+  };
+  const handleZoomCornerPointerEnd = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (timelineZoomCornerRef.current?.pointerId !== event.pointerId) return;
+    timelineZoomCornerRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
 
   const timeFromClientX = (clientX: number): number => {
     const el = lanesScrollRef.current;
@@ -583,6 +617,43 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const rect = el.getBoundingClientRect();
     const x = clientX - rect.left + el.scrollLeft;
     return Math.max(0, Number((x / pxPerSecond).toFixed(3)));
+  };
+
+  const handleTrackGapClick = (
+    event: React.MouseEvent<HTMLDivElement>,
+    track: TimelineTrack,
+    trackClips: TimelineClip[],
+    baseHeight: number
+  ) => {
+    if (track.locked) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('[data-testid^="timeline-clip-"]') ||
+        target?.closest('[data-keyframe="true"]') ||
+        target?.closest('[data-testid^="keyframe-lane-"]')) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (event.clientY - rect.top > baseHeight) return;
+    const time = timeFromClientX(event.clientX);
+    const tolerance = 0.25 / Math.max(1, composition.fps);
+    let cursor = 0;
+    for (const clip of trackClips) {
+      const nextStart = Math.max(cursor, clip.start);
+      if (nextStart - cursor > tolerance && time >= cursor - tolerance && time <= nextStart + tolerance) {
+        setSelectedGap({ trackId: track.id, start: cursor, duration: nextStart - cursor });
+        setSelectedKf(null);
+        setSelectedKfGroup([]);
+        setSelectedTransitionIncomingId(null);
+        return;
+      }
+      cursor = Math.max(cursor, clip.start + clip.duration);
+    }
+    if (timelineEndTime - cursor > tolerance && time >= cursor - tolerance && time <= timelineEndTime + tolerance) {
+      setSelectedGap({ trackId: track.id, start: cursor, duration: timelineEndTime - cursor });
+      setSelectedKf(null);
+      setSelectedKfGroup([]);
+      setSelectedTransitionIncomingId(null);
+      return;
+    }
+    setSelectedGap(null);
   };
 
   const handleWorkAreaHandlePointerDown = (edge: 'in' | 'out', event: React.PointerEvent<HTMLButtonElement>) => {
@@ -625,6 +696,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     e.stopPropagation();
     setSelectedTransitionIncomingId(null);
     setTransitionContextMenu(null);
+    setSelectedGap(null);
     if (e.button !== 0) return;
     const clickTime = timeFromClientX(e.clientX);
 
@@ -1409,11 +1481,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         </div>
 
         {/* Right Scrollable Ruler + Track Lanes */}
+        <div className="relative flex-1 min-w-0 min-h-0">
         <div
           ref={lanesScrollRef}
           onPointerDown={(event) => { beginTimelinePan(event); }}
           onScroll={syncLaneScroll}
-          className="flex-1 overflow-scroll relative bg-[#111215]"
+          className="absolute inset-0 overflow-scroll relative bg-[#111215]"
           onClick={() => setSelectedKf(null)}
         >
           <div style={{ width: totalWidth }} className="relative min-h-full">
@@ -1563,7 +1636,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     className={`relative ${
                       track.locked ? 'opacity-60' : ''
                     } ${tool === 'razor' ? 'cursor-crosshair' : ''}`}
+                    onClick={(event) => handleTrackGapClick(event, track, trackClips, baseHeight)}
                   >
+                    {selectedGap?.trackId === track.id && (
+                      <div
+                        data-testid="selected-timeline-gap"
+                        aria-label="Selected empty timeline gap. Press Delete to ripple close."
+                        style={{ position: 'absolute', left: selectedGap.start * pxPerSecond, width: Math.max(3, selectedGap.duration * pxPerSecond), top: 3, height: Math.max(20, baseHeight - 6) }}
+                        className="pointer-events-none z-[4] rounded border-2 border-dashed border-[#FBBF24] bg-[#F59E0B]/15 shadow-[inset_0_0_0_1px_rgba(251,191,36,0.14)]"
+                      >
+                        <span className="absolute left-1 top-1 rounded bg-[#2C2111]/90 px-1 py-0.5 text-[8px] font-bold text-[#FDE68A]">GAP · DEL</span>
+                      </div>
+                    )}
                     {trackClips.map((clip) => {
                       const left = clip.start * pxPerSecond;
                       const width = Math.max(18, clip.duration * pxPerSecond);
@@ -2038,6 +2122,19 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               <div className="w-2.5 h-3 bg-[#3B82F6] -translate-x-[4.5px] rounded-b-sm" />
             </div>
           </div>
+        </div>
+        <button
+          type="button"
+          aria-label="Timeline horizontal and vertical zoom corner"
+          title="Drag left/right to zoom time; drag up/down to zoom track height. Zoom to individual frames."
+          onPointerDown={handleZoomCornerPointerDown}
+          onPointerMove={handleZoomCornerPointerMove}
+          onPointerUp={handleZoomCornerPointerEnd}
+          onPointerCancel={handleZoomCornerPointerEnd}
+          className="absolute bottom-2 right-2 z-50 h-5 w-5 touch-none cursor-nwse-resize rounded border border-[#566A86] bg-[#1C2634] shadow-lg hover:border-[#93C5FD] hover:bg-[#293B52]"
+        >
+          <span className="absolute bottom-1 right-1 h-3 w-3" style={{ backgroundImage: 'repeating-linear-gradient(135deg, transparent 0 2px, #9BB9E1 2px 3px)' }} />
+        </button>
         </div>
       </div>
       {transitionContextMenu && (() => {
