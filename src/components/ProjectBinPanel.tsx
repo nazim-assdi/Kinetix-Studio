@@ -70,8 +70,6 @@ import type { ContentAwareFillSettings } from '../types/editor';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { THREE_D_EFFECT_GROUPS } from './EffectControlsPanel';
 import { EffectTemplateShelf } from './EffectTemplateShelf';
-import { TextDesignShelf } from './TextDesignShelf';
-import { TEXT_DESIGNS } from '../data/textDesigns';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
 import { PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
 import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG, renderGraphicPngDataUrl, renderGraphicSvgDataUrl, renderIconPngDataUrl, renderTransparentPngDataUrl } from '../data/graphicAssetLibrary';
@@ -621,23 +619,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
           {activeTab === 'packs' && (
             <div className="space-y-1.5">
-              <div className="mb-3 space-y-3">
-                {selectedTextProps && selectedClip?.kind === 'text' ? (
-                  <TextDesignShelf onApply={(preset) => {
-                    if (!selectedClip || selectedClip.kind !== 'text') return;
-                    if (preset.enable3D && !selectedClip.is3D) onToggle3D(selectedClip.id);
-                    onUpdateSelectedTextProps(preset.props);
-                  }} />
-                ) : (
-                  <section className="rounded-lg border border-[#303744] bg-[#11151B] p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-[#E7EBF2]">Text, Carousel &amp; Message Designs</span>
-                      <span className="rounded bg-[#26334C] px-1.5 py-0.5 text-[9px] text-[#C9D9EE]">{TEXT_DESIGNS.length} designs</span>
-                    </div>
-                    <p className="mt-1.5 text-[10px] leading-4 text-[#8795A8]">Select a text layer on the timeline to browse and apply editable text, carousel, chat, notification and title designs.</p>
-                  </section>
-                )}
-                <section className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5">
+                              <section className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-[#E7EBF2]">Reusable Effect Stack Presets</span>
                     <span className="text-[9px] text-[#8291A5]">Separate preset shelf</span>
