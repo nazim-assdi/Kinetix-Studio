@@ -718,10 +718,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       const selectedTracks = e.shiftKey
         ? tracks.filter((item) => item.kind === track.kind && !item.locked)
         : [track];
-      trackSelection = selectedTracks.flatMap((item) => clips
-        .filter((candidate) => candidate.trackId === item.id && (tool === 'track-select'
+      trackSelection = selectedTracks.flatMap((item) => (clipsByTrack.get(item.id) ?? [])
+        .filter((candidate) => tool === 'track-select'
           ? candidate.start >= clip.start - 0.001
-          : candidate.start + candidate.duration <= clip.start + 0.001))
+          : candidate.start + candidate.duration <= clip.start + 0.001)
         .map((candidate) => candidate.id));
       selectionAnchorRef.current = clip.id;
     }
@@ -749,14 +749,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     if (tool === 'razor') {
       onSelectClip(clip.id);
       setSelectedClipIds([clip.id]);
-      setExpandedKeyframeClipId(clip.id);
+      setExpandedKeyframeTrackId(track.id);
       onSplitClip([clip.id], clickTime);
       return;
     }
 
     let nextSelection = trackSelection ?? selectedClipIds;
     const orderedIds = tracks.flatMap((item) =>
-      clips.filter((candidate) => candidate.trackId === item.id).map((candidate) => candidate.id)
+      (clipsByTrack.get(item.id) ?? []).map((candidate) => candidate.id)
     );
     if (!isTrackSelectTool && e.shiftKey && selectionAnchorRef.current) {
       const anchorIndex = orderedIds.indexOf(selectionAnchorRef.current);
@@ -1024,7 +1024,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     setSelectedKf(all[0] ?? null);
     if (all[0]) {
       onSelectClip(all[0].clipId);
-      setExpandedKeyframeClipId(all[0].clipId);
+      setExpandedKeyframeTrackId(clips.find((clip) => clip.id === all[0].clipId)?.trackId ?? null);
     }
   };
 
