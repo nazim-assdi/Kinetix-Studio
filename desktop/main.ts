@@ -51,6 +51,8 @@ type RenderSession = {
 
 const renderSessions = new Map<string, RenderSession>();
 const renderedMedia = new Map<string, string>();
+const approvedOpenFxPlugins = new Map<string, { pluginFolder: string; library: string }>();
+
 const renderLibraryRoot = () => path.join(app.getPath('userData'), 'Project Renders');
 const renderOutputRoot = () => path.join(app.getPath('videos'), 'Kinetix Editor Renders');
 const renderRegistryPath = () => path.join(renderLibraryRoot(), 'render-index.json');
@@ -202,6 +204,7 @@ ipcMain.handle('kinetix:scan-openfx-plugins', async () => {
   }
   return {
     scanOnly: true as const,
+    folder: path.resolve(selection.filePaths[0]),
     plugins: parsed.plugins.slice(0, 512).filter((plugin) =>
       typeof plugin.identifier === 'string' &&
       typeof plugin.api === 'string' &&
@@ -220,6 +223,128 @@ ipcMain.handle('kinetix:scan-openfx-plugins', async () => {
   };
 });
 
+ipcMain.handle('kinetix:enable-openfx-plugin', async (_event, request: {
+  pluginFolder: string; library: string; identifier: string;
+}) => {
+  if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
+  const identifier = String(request?.identifier ?? '').trim();
+  const folderInput = String(request?.pluginFolder ?? '');
+  const libraryInput = String(request?.library ?? '');
+  if (!identifier || identifier.length > 512 || /[\u0000-\u001f]/.test(identifier)) {
+    throw new Error('Invalid OpenFX plug-in identifier.');
+  }
+  if (!path.isAbsolute(folderInput) || !path.isAbsolute(libraryInput)) {
+    throw new Error('OpenFX paths must be absolute paths from a completed scan.');
+  }
+  const pluginFolder = await realpath(folderInput);
+  const library = await realpath(libraryInput);
+  const relative = path.relative(pluginFolder, library);
+  if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    throw new Error('The selected plug-in binary is outside the scanned folder.');
+  }
+  const consent = await dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    title: 'Enable native OpenFX effect?',
+    message: 'This will execute third-party native plug-in code.',
+    detail: 'The plug-in will run in a separate Kinetix worker process with your account permissions. CPU filters using 8-bit RGBA are currently supported; GPU, overlay and multi-input effects may not work. Enable only plug-ins from a trusted publisher.',
+    buttons: ['Cancel', 'Enable for this session'],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  });
+  if (consent.response !== 1) return null;
+  approvedOpenFxPlugins.set(identifier, { pluginFolder, library });
+  return { identifier, enabled: true as const };
+});
+
+ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
+  identifier: string; width: number; height: number; fps: number; duration: number; time: number;
+  bytes: Uint8Array; params?: Record<string, number | string>;
+}) => {
+  const identifier = String(request?.identifier ?? '').trim();
+  const approved = approvedOpenFxPlugins.get(identifier);
+  if (!approved) throw new Error('Enable this trusted OpenFX plug-in before rendering it.');
+  const width = Math.floor(Number(request.width));
+  const height = Math.floor(Number(request.height));
+  const fps = Number(request.fps);
+  const duration = Number(request.duration);
+  const time = Number(request.time);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+      width > 3840 || height > 2160 || width * height > 4_000_000) {
+    throw new Error('OpenFX preview dimensions exceed the 4-megapixel CPU worker limit.');
+  }
+  if (!Number.isFinite(fps) || fps <= 0 || fps > 120 ||
+      !Number.isFinite(duration) || duration <= 0 || duration > 3600 ||
+      !Number.isFinite(time) || time < 0 || time > duration) {
+    throw new Error('Invalid OpenFX frame timing.');
+  }
+  const expectedBytes = width * height * 4;
+  const inputBytes = Buffer.from(request.bytes ?? []);
+  if (inputBytes.byteLength !== expectedBytes) {
+    throw new Error('OpenFX RGBA frame size does not match its dimensions.');
+  }
+  const overrides = Object.entries(request.params ?? {}).slice(0, 64).map(([key, value]) => {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) return '';
+    const safeValue = typeof value === 'number'
+      ? (Number.isFinite(value) ? String(value) : '')
+      : String(value).replace(/[;\r\n]/g, '').slice(0, 512);
+    return safeValue ? key + '=' + safeValue : '';
+  }).filter(Boolean).join(';');
+  const executable = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
+  const hostPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'native', executable)
+    : path.join(process.cwd(), 'dist-electron', 'native', executable);
+  await access(hostPath);
+  const args = [
+    approved.pluginFolder, identifier, String(width), String(height),
+    String(fps), String(duration), String(time), overrides,
+  ];
+  const child = spawn(hostPath, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const outputParts: Buffer[] = [];
+  let outputSize = 0;
+  let diagnostics = '';
+  let settled = false;
+  return await new Promise<Uint8Array>((resolvePromise, rejectPromise) => {
+    const timer = setTimeout(() => {
+      child.kill();
+      finish(new Error('OpenFX rendering exceeded the 30-second worker time limit.'));
+    }, 30_000);
+    const finish = (error?: Error, output?: Uint8Array) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) rejectPromise(error);
+      else resolvePromise(output!);
+    };
+    child.stdout.on('data', (chunk: Buffer) => {
+      outputSize += chunk.byteLength;
+      if (outputSize > expectedBytes) {
+        child.kill();
+        finish(new Error('OpenFX worker returned more data than the expected frame size.'));
+        return;
+      }
+      outputParts.push(Buffer.from(chunk));
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (diagnostics.length < 16_384) diagnostics += chunk.toString('utf8').slice(0, 16_384 - diagnostics.length);
+    });
+    child.on('error', (error) => finish(error));
+    child.on('close', (code, signal) => {
+      if (code !== 0) {
+        finish(new Error(diagnostics.trim() || 'OpenFX worker failed (' + String(code ?? signal) + ').'));
+        return;
+      }
+      const output = Buffer.concat(outputParts, outputSize);
+      if (output.byteLength !== expectedBytes) {
+        finish(new Error('OpenFX worker returned an incomplete RGBA frame (' + output.byteLength + '/' + expectedBytes + ' bytes).'));
+        return;
+      }
+      finish(undefined, new Uint8Array(output));
+    });
+    child.stdin.on('error', (error) => finish(error));
+    child.stdin.end(inputBytes);
+  });
+});
 
 ipcMain.handle('kinetix:import-alembic', async () => {
   if (!mainWindow) throw new Error('Kinetix Editor window is not available.');
