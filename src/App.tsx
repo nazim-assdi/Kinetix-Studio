@@ -4248,6 +4248,10 @@ export default function App() {
           onCreatePrecomp={handleCreatePrecomp}
           onOpenPrecomp={handleOpenPrecomp}
           onTrimClip={handleTrimClip}
+          onRippleTrim={handleRippleTrim}
+          onRollingTrim={handleRollingTrim}
+          onSlipClip={handleSlipClip}
+          onSlideClip={handleSlideClip}
           onSplitClip={handleSplitClip}
           onRippleDeleteClip={handleRippleDeleteClip}
           onToggleTrackFlag={handleToggleTrackFlag}
