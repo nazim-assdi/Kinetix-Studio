@@ -114,6 +114,7 @@ interface ProjectBinPanelProps {
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
   onCreateMultiCamera: (assets: ProjectAsset[]) => void;
   onActivateMultiCameraAngle: (trackId: string) => void;
+  onApplyUserMotionTemplate: (template: UserMotionTemplate, targetClipId: string) => void;
   onInsertAssetRange: (asset: ProjectAsset, sourceIn: number, duration: number) => void;
   onUpdateContentAwareFill: (clipId: string, settings: ContentAwareFillSettings) => void;
   onCreateProjectBackup: () => Promise<Blob>;
