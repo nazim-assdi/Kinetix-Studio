@@ -678,15 +678,17 @@ export function trimClipEdge(
  */
 export function rippleDeleteClip(
   clips: TimelineClip[],
-  clipId: string
+  clipId: string,
+  syncLockedTrackIds: string[] = []
 ): TimelineClip[] {
   const target = clips.find((c) => c.id === clipId);
   if (!target) return clips;
   const gap = target.duration;
+  const rippleTrackIds = new Set([target.trackId, ...syncLockedTrackIds]);
   return clips
     .filter((c) => c.id !== clipId)
     .map((c) => {
-      if (c.trackId === target.trackId && c.start >= target.start + target.duration - 0.005) {
+      if (rippleTrackIds.has(c.trackId) && c.start >= target.start + target.duration - 0.005) {
         return {
           ...c,
           start: Math.max(0, Number((c.start - gap).toFixed(3))),
@@ -704,15 +706,17 @@ export function rippleDeleteGap(
   clips: TimelineClip[],
   trackId: string,
   gapStart: number,
-  gapDuration: number
+  gapDuration: number,
+  syncLockedTrackIds: string[] = []
 ): TimelineClip[] {
   const safeStart = Math.max(0, gapStart);
   const safeDuration = Math.max(0, gapDuration);
   if (safeDuration <= 0.0001) return clips;
   const gapEnd = safeStart + safeDuration;
+  const rippleTrackIds = new Set([trackId, ...syncLockedTrackIds]);
   let changed = false;
   const next = clips.map((clip) => {
-    if (clip.trackId !== trackId || clip.start < gapEnd - 0.001) return clip;
+    if (!rippleTrackIds.has(clip.trackId) || clip.start < gapEnd - 0.001) return clip;
     changed = true;
     return {
       ...clip,
