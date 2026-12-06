@@ -631,7 +631,17 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       const viewport = lanesScrollRef.current;
       const target = event.target as HTMLElement | null;
       if (!viewport?.matches(':hover') || target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      if (!event.altKey && !event.ctrlKey && !event.metaKey && (event.key.toLowerCase() === 'q' || event.key.toLowerCase() === 'w')) {
+        const activeClip = clips.find((clip) => clip.id === selectedClipId);
+        const activeTrack = activeClip ? tracks.find((track) => track.id === activeClip.trackId) : undefined;
+        const tolerance = 0.5 / Math.max(1, composition.fps);
+        if (activeClip && !activeTrack?.locked &&
+            playheadTime > activeClip.start + tolerance &&
+            playheadTime < activeClip.start + activeClip.duration - tolerance && onRippleTrim) {
+          event.preventDefault();
+          onRippleTrim(activeClip.id, event.key.toLowerCase() === 'q' ? 'left' : 'right', playheadTime);
+        }
+      } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
         event.preventDefault();
         seekToAdjacentEditPoint(event.key === 'ArrowUp' ? 1 : -1);
       } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -654,7 +664,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     };
     window.addEventListener('keydown', handleTimelineNavigation);
     return () => window.removeEventListener('keydown', handleTimelineNavigation);
-  }, [composition.fps, composition.duration, clips, playheadTime, onSeek, editPointTimes]);
+  }, [composition.fps, composition.duration, clips, tracks, playheadTime, selectedClipId, onSeek, onRippleTrim, editPointTimes]);
 
   const totalWidth = Math.max(1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
   const handleZoomCornerPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
