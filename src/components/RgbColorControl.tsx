@@ -10,15 +10,34 @@ interface RgbColorControlProps {
 }
 
 function normalizeHex(value?: string): string {
-  if (!value || value === 'transparent') return '#FFFFFF';
+  if (!value || value.trim().toLowerCase() === 'transparent') return '#FFFFFF';
   const trimmed = value.trim();
   if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.toUpperCase();
-  if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
-    return ('#' + trimmed.slice(1).split('').map((part) => part + part).join('')).toUpperCase();
+  if (/^#[0-9a-f]{8}$/i.test(trimmed)) return trimmed.slice(0, 7).toUpperCase();
+  if (/^#[0-9a-f]{3}$/i.test(trimmed) || /^#[0-9a-f]{4}$/i.test(trimmed)) {
+    return ('#' + trimmed.slice(1, 4).split('').map((part) => part + part).join('')).toUpperCase();
   }
-  const rgb = trimmed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  const rgb = trimmed.match(/^rgba?\(\s*([\d.]+)(%)?\s*,\s*([\d.]+)(%)?\s*,\s*([\d.]+)(%)?/i);
   if (rgb) {
-    return ('#' + rgb.slice(1, 4).map((part) => Math.max(0, Math.min(255, Number(part))).toString(16).padStart(2, '0')).join('')).toUpperCase();
+    const channels = [Number(rgb[1]) * (rgb[2] ? 2.55 : 1), Number(rgb[3]) * (rgb[4] ? 2.55 : 1), Number(rgb[5]) * (rgb[6] ? 2.55 : 1)];
+    return ('#' + channels.map((part) => Math.max(0, Math.min(255, Math.round(part))).toString(16).padStart(2, '0')).join('')).toUpperCase();
+  }
+
+  // Let the browser parse CSS named colours, HSL/HSLA and modern colour syntax.
+  if (typeof document !== 'undefined') {
+    const context = document.createElement('canvas').getContext('2d');
+    if (context) {
+      context.fillStyle = '#010203';
+      context.fillStyle = trimmed;
+      const parsed = context.fillStyle;
+      if (parsed !== '#010203' || trimmed.toLowerCase() === '#010203') {
+        if (/^#[0-9a-f]{6}$/i.test(parsed)) return parsed.toUpperCase();
+        const channels = parsed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+        if (channels) {
+          return ('#' + channels.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')).toUpperCase();
+        }
+      }
+    }
   }
   return '#FFFFFF';
 }

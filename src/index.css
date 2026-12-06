@@ -36,20 +36,29 @@
 .app-titlebar-drag-region { -webkit-app-region: drag; }
 .app-titlebar-no-drag { -webkit-app-region: no-drag; }
 
-/* Pro NLE Studio dark scrollbars */
+/* Pro NLE Studio scrollbars: visible horizontal and vertical navigation. */
+* {
+  scrollbar-width: auto;
+  scrollbar-color: #536174 #151922;
+}
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 11px;
+  height: 11px;
 }
 ::-webkit-scrollbar-track {
-  background: #14161a;
+  background: #151922;
+  border: 1px solid #252d39;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2f343e;
-  border-radius: 3px;
+  background: #536174;
+  border: 2px solid #151922;
+  border-radius: 6px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #424957;
+  background: #7890ad;
+}
+::-webkit-scrollbar-corner {
+  background: #151922;
 }
 
 /* Custom precision sliders for Effect Controls & Timeline Zoom */

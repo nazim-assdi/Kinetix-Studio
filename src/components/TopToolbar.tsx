@@ -529,7 +529,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
       {/* Right: Save status and shortcuts */}
       <div className="flex items-center gap-1.5 shrink-0 app-titlebar-no-drag">
-        {saveBadgeText && <span className="text-[10px] font-mono-tabular text-[#14B8A6] px-1.5 hidden xl:inline">{saveBadgeText}</span>}
+        {saveBadgeText && <span role="status" aria-live="polite" title="Project save status" className="text-[10px] font-mono-tabular text-[#5EEAD4] px-1.5 whitespace-nowrap">{saveBadgeText}</span>}
             </div>
     </header>
   );
