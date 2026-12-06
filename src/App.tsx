@@ -4014,6 +4014,29 @@ export default function App() {
                   focusControlsPanel();
                 }
               }}
+              onApplyNativeOpenFx={(plugin) => {
+                if (!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind)) return;
+                const nativeEffect: EffectItem = {
+                  id: 'fx_ofx_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7),
+                  type: ('plugin:native-openfx/' + plugin.identifier) as EffectItem['type'],
+                  name: plugin.identifier,
+                  enabled: true,
+                  params: {},
+                  pluginId: 'native-openfx',
+                  pluginEffectId: plugin.identifier,
+                  nativeOpenFx: {
+                    identifier: plugin.identifier,
+                    apiVersion: plugin.apiVersion,
+                    versionMajor: plugin.versionMajor,
+                    versionMinor: plugin.versionMinor,
+                  },
+                };
+                updateClipById(selectedClip.id, (clip) => ({
+                  ...clip,
+                  effects: [...clip.effects, nativeEffect],
+                }), true);
+                focusControlsPanel();
+              }}
               onApplyEffectStack={handleApplyEffectStack}
               selectedClipIds={selectedClipIds}
               onUpdateFusionGraph={handleUpdateFusionGraph}
