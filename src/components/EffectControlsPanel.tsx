@@ -1559,12 +1559,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 className="w-full accent-[#8B5CF6]" />
             </label>
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { closed: !selectedClip.pathProps.closed })}
+              <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { closed: !selectedClip.pathProps!.closed })}
                 aria-pressed={selectedClip.pathProps.closed}
                 className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">
                 {selectedClip.pathProps.closed ? 'Open Path' : 'Close Path for Fill'}
               </button>
-              <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { dashed: !selectedClip.pathProps.dashed })}
+              <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { dashed: !selectedClip.pathProps!.dashed })}
                 aria-pressed={selectedClip.pathProps.dashed}
                 className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">
                 {selectedClip.pathProps.dashed ? 'Solid Stroke' : 'Dashed Stroke'}
@@ -1573,7 +1573,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="text-[10px] text-[#9BA1AD]">Stroke Width · {selectedClip.pathProps.strokeWidth}px</label>
-                <ScrubbyNumberInput ariaLabel="Path Stroke Width" step={0.5} min={0} max={100} value={selectedClip.pathProps.strokeWidth}
+                <ScrubbyNumberInput ariaLabel="Path Stroke Width" step={0.5} value={selectedClip.pathProps.strokeWidth}
                   onChange={(strokeWidth) => onUpdatePathProps(selectedClip.id, { strokeWidth: Math.max(0, strokeWidth) })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
               </div>
