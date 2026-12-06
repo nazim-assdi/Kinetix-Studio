@@ -65,7 +65,7 @@ import { SourceMonitorPanel } from './SourceMonitorPanel';
 import { ContentAwareFillPanel } from './ContentAwareFillPanel';
 import { MediaBackupPanel } from './MediaBackupPanel';
 import { GraphicStudioPanel, type SvgMeshRequest } from './GraphicStudioPanel';
-import { StudioToolsPanel } from './StudioToolsPanel';
+import { StudioToolsPanel, type UserMotionTemplate } from './StudioToolsPanel';
 import type { ContentAwareFillSettings } from '../types/editor';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { THREE_D_EFFECT_GROUPS } from './EffectControlsPanel';
@@ -192,6 +192,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onToggle3D,
   onApplyCatalogPreset,
   onPreviewCatalogPreset,
+  onApplyUserMotionTemplate,
   onPreviewSfx,
   onAddSfxToTimeline,
   onUpdateColorGrade,
@@ -673,6 +674,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             onActivateMultiCameraAngle={onActivateMultiCameraAngle}
             onApplyMotionPreset={onApplyCatalogPreset}
             onPreviewMotionPreset={onPreviewCatalogPreset}
+            onApplyUserMotionTemplate={onApplyUserMotionTemplate}
             onApplyEssentialGraphic={(props) => onUpdateSelectedTextProps(props)}
             onChangeDockTab={onChangeTab}
           />
