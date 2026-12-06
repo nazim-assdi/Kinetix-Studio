@@ -365,6 +365,14 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const [cameraOffsets, setCameraOffsets] = useState<Record<string, number>>({});
   const [multicamMessage, setMulticamMessage] = useState('');
   const [audioSyncRunning, setAudioSyncRunning] = useState(false);
+  const [ofxScanning, setOfxScanning] = useState(false);
+  const [ofxScanMessage, setOfxScanMessage] = useState('');
+  const [ofxScanResult, setOfxScanResult] = useState<{
+    plugins: Array<{ library: string; api: string; identifier: string; apiVersion: number; versionMajor: number; versionMinor: number }>;
+    errors: string[];
+    candidateCount: number;
+    warning: string;
+  } | null>(null);
   const [plugins] = useState(() => listRegisteredEffectPlugins());
   const videoAssets = assets.filter((asset) => asset.kind === 'video' && Boolean(asset.src));
   const motionTemplates = useMemo(() => MEGA_CATALOG.filter((item) => item.category === 'Animation'), []);
@@ -697,6 +705,32 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
     }
   };
 
+  const scanNativeOpenFxPlugins = async () => {
+    if (ofxScanning) return;
+    const desktopBridge = window.kinetixDesktop;
+    if (!desktopBridge?.scanOpenFxPlugins) {
+      setOfxScanMessage('Native OpenFX scanning is available in the packaged desktop build after the CMake worker is built.');
+      return;
+    }
+    setOfxScanning(true);
+    setOfxScanMessage('');
+    try {
+      const result = await desktopBridge.scanOpenFxPlugins();
+      if (!result) {
+        setOfxScanMessage('Scan cancelled.');
+        return;
+      }
+      setOfxScanResult(result);
+      setOfxScanMessage(result.plugins.length
+        ? result.plugins.length + ' native plugin descriptor(s) discovered.'
+        : 'No OpenFX plugin entry points were found in the selected folder.');
+    } catch (error) {
+      setOfxScanMessage(error instanceof Error ? error.message : 'Native OpenFX discovery failed.');
+    } finally {
+      setOfxScanning(false);
+    }
+  };
+
   const createMultiCamera = () => {
     const selected = selectedCameraIds.map((id) => videoAssets.find((asset) => asset.id === id)).filter((asset): asset is ProjectAsset => Boolean(asset));
     if (selected.length < 2) { setMulticamMessage('Select at least two video assets.'); return; }
@@ -1015,9 +1049,30 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
               <p className="mt-1 font-mono text-[8px] text-[#60758F]">{plugin.id} · {plugin.author}</p>
             </div>
           ))}
-          <div className="rounded-md border border-[#765A35] bg-[#261F16] p-2.5">
-            <div className="text-[10px] font-semibold text-[#F6D7A6]">Native OpenFX (.ofx) compatibility: not enabled</div>
-            <p className="mt-1 text-[9px] leading-4 text-[#C3A77D]">This app currently runs trusted, bundled Kinetix TypeScript effects. It does not yet scan, load or execute third-party native OpenFX plug-ins. A native C++ OFX host bridge is required before those plug-ins can safely run.</p>
+          <div className="rounded-md border border-[#765A35] bg-[#261F16] p-2.5 space-y-2">
+            <div className="text-[10px] font-semibold text-[#F6D7A6]">Native OpenFX discovery bridge · C++ worker</div>
+            <p className="text-[9px] leading-4 text-[#C3A77D]">Scans selected folders for native OpenFX binaries and reads their exported plugin identifiers in a separate process. Only trusted folders should be scanned because loading a native module can execute its initializer with your user permissions.</p>
+            <button type="button" className={buttonClass} onClick={() => void scanNativeOpenFxPlugins()} disabled={ofxScanning}>
+              {ofxScanning ? 'Scanning native bundles…' : 'Scan OpenFX Plug-in Folder'}
+            </button>
+            <div className="rounded border border-[#5B462A] bg-[#1C1915] p-2">
+              <div className="text-[9px] font-semibold text-[#F6D7A6]">Effect rendering host: not yet enabled</div>
+              <p className="mt-1 text-[8px] leading-4 text-[#BCA27C]">This discovery worker deliberately does not call OfxPlugin::setHost or mainEntry. Full rendering still needs the OFX property, image-effect, clip, parameter, memory and message suites. Discovered plug-ins are not activated in the timeline.</p>
+            </div>
+            {ofxScanMessage && <p role="status" className="text-[9px] leading-4 text-[#E7C58F]">{ofxScanMessage}</p>}
+            {ofxScanResult && (
+              <div className="space-y-1.5">
+                <div className="text-[8px] text-[#9AA9BD]">{ofxScanResult.candidateCount} candidate native file(s) inspected · scan-only mode</div>
+                {ofxScanResult.plugins.map((plugin) => (
+                  <div key={plugin.library + plugin.identifier} className="rounded border border-[#3C4B5E] bg-[#111923] p-2">
+                    <div className="break-all text-[9px] font-semibold text-[#E6EEF9]">{plugin.identifier}</div>
+                    <div className="mt-1 break-all font-mono text-[8px] text-[#8FA6C0]">{plugin.api} · API {plugin.apiVersion} · v{plugin.versionMajor}.{plugin.versionMinor}</div>
+                    <div className="mt-1 break-all text-[8px] text-[#70839B]">{plugin.library}</div>
+                  </div>
+                ))}
+                {ofxScanResult.errors.length > 0 && <p className="text-[8px] leading-4 text-[#D69A84]">{ofxScanResult.errors.length} candidate(s) could not be loaded; see plugin folder permissions/architecture.</p>}
+              </div>
+            )}
           </div>
         </section>
       )}
