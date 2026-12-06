@@ -4033,7 +4033,9 @@ export default function App() {
                 };
                 updateClipById(selectedClip.id, (clip) => ({
                   ...clip,
-                  effects: [...clip.effects, nativeEffect],
+                  effects: clip.effects.some((effect) => effect.nativeOpenFx?.identifier === plugin.identifier)
+                    ? clip.effects
+                    : [...clip.effects, nativeEffect],
                 }), true);
                 focusControlsPanel();
               }}
