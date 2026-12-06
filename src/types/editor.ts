@@ -449,6 +449,12 @@ export interface TextLayerProps {
   fontWeight: number;
   letterSpacing: number;
   lineHeight?: number;
+  /** Optional local typographic baseline curve. */
+  textPathMode?: 'none' | 'arc-up' | 'arc-down' | 'wave';
+  /** Radius in pixels for arc text paths. */
+  textPathRadius?: number;
+  /** Vertical amplitude in pixels for wave text paths. */
+  textPathAmplitude?: number;
   /** Positive values raise the text relative to its baseline. */
   baselineShift?: number;
   align: 'left' | 'center' | 'right' | 'justify';
