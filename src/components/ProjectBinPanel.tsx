@@ -119,7 +119,10 @@ interface ProjectBinPanelProps {
   onUpdateContentAwareFill: (clipId: string, settings: ContentAwareFillSettings) => void;
   onCreateProjectBackup: () => Promise<Blob>;
   onApplyEffectToSelected: (effectType: EffectType) => void;
-  onApplyNativeOpenFx: (plugin: { identifier: string; apiVersion: number; versionMajor: number; versionMinor: number }) => void;
+  onApplyNativeOpenFx: (plugin: {
+    identifier: string; label: string; apiVersion: number; versionMajor: number; versionMinor: number;
+    parameters: Array<{ id: string; label: string; type: string; defaultValue: number; min: number; max: number; step: number }>;
+  }) => void;
   onApplyEffectStack: (clipId: string, effects: EffectItem[], mode: 'replace' | 'merge') => void;
   onToggleEffect: (clipId: string, effectId: string) => void;
   onRemoveEffect: (clipId: string, effectId: string) => void;
@@ -347,8 +350,13 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         setNativeOpenFxMessage('Plug-in enable was cancelled.');
         return;
       }
-      onApplyNativeOpenFx(plugin);
-      setNativeOpenFxMessage('Added ' + plugin.identifier + ' to the selected timeline clip.');
+      const descriptor = await window.kinetixDesktop.describeOpenFxPlugin(plugin.identifier);
+      onApplyNativeOpenFx({
+        ...plugin,
+        label: descriptor.label,
+        parameters: descriptor.parameters,
+      });
+      setNativeOpenFxMessage('Added ' + descriptor.label + ' with ' + descriptor.parameters.length + ' exposed numeric control(s).');
     } catch (error) {
       setNativeOpenFxError(error instanceof Error ? error.message : 'The native OpenFX plug-in could not be enabled.');
     }
