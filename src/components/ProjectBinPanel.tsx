@@ -64,6 +64,7 @@ import { CaptionsPanel } from './CaptionsPanel';
 import { SourceMonitorPanel } from './SourceMonitorPanel';
 import { ContentAwareFillPanel } from './ContentAwareFillPanel';
 import { MediaBackupPanel } from './MediaBackupPanel';
+import { GraphicStudioPanel } from './GraphicStudioPanel';
 import type { ContentAwareFillSettings } from '../types/editor';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { THREE_D_EFFECT_GROUPS } from './EffectControlsPanel';
@@ -1095,6 +1096,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
         {(['packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
           <div className="space-y-1.5">
+            {activeTab === 'packs' && <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} />}
             {filteredPacks.slice(0, packLimit).map((preset) => {
               const isFavorite = favoriteIds.includes(preset.id);
               const isAsset = Boolean(preset.assetTemplate || preset.assetTemplates?.length || preset.texturePresetId || preset.iconPresetId || preset.pngAssetPresetId);
