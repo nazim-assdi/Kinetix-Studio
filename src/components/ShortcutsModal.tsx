@@ -93,26 +93,27 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
         ? parsed.bindings as Record<string, unknown>
         : parsed as Record<string, unknown>;
       const candidate: Partial<ShortcutBindings> = {};
-      const conflicts: string[] = [];
       for (const action of SHORTCUT_ACTIONS) {
         const raw = source[action];
         if (typeof raw !== 'string') continue;
         const binding = normalizeShortcutBinding(raw);
-        if (!binding) continue;
-        const alreadyUsed = Object.entries({ ...bindings, ...candidate }).find(([otherAction, otherBinding]) =>
-          otherAction !== action && normalizeShortcutBinding(String(otherBinding)) === binding
-        );
-        if (alreadyUsed) {
-          conflicts.push(SHORTCUT_DESCRIPTIONS[action] + ' conflicts with ' + SHORTCUT_DESCRIPTIONS[alreadyUsed[0] as ShortcutAction]);
-          continue;
-        }
-        candidate[action] = binding;
+        if (binding) candidate[action] = binding;
       }
       const entries = Object.entries(candidate) as [ShortcutAction, string][];
       if (entries.length === 0) throw new Error('No valid shortcut entries were found in this file.');
+      const merged = { ...bindings, ...candidate };
+      const owners = new Map<string, ShortcutAction>();
+      for (const action of SHORTCUT_ACTIONS) {
+        const binding = normalizeShortcutBinding(merged[action]);
+        const existing = owners.get(binding);
+        if (existing) {
+          throw new Error('Profile has a shortcut conflict: ' + SHORTCUT_DESCRIPTIONS[action] + ' and ' + SHORTCUT_DESCRIPTIONS[existing] + ' both use ' + binding + '. Resolve the conflict before importing.');
+        }
+        owners.set(binding, action);
+      }
       entries.forEach(([action, binding]) => onChangeBinding(action, binding));
-      setNotice(`Imported ${entries.length} shortcut bindings.` + (conflicts.length ? ` Skipped ${conflicts.length} conflicts.` : ''));
-      setError(conflicts.slice(0, 3).join(' · '));
+      setNotice(`Imported ${entries.length} shortcut bindings.`);
+      setError('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not import this shortcut profile.');
       setNotice('');
