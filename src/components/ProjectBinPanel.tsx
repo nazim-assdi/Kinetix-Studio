@@ -844,8 +844,20 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         <option value="arc-up">Arc Up</option>
                         <option value="arc-down">Arc Down</option>
                         <option value="wave">Wave</option>
+                        <option value="custom">Custom SVG Path</option>
                       </select>
                     </label>
+                    {selectedTextProps.textPathMode === 'custom' && (
+                      <label className="block text-[9px] text-[#9AA8BB]">Custom SVG Path Data
+                        <textarea rows={4} spellCheck={false}
+                          value={selectedTextProps.textPathData ?? ''}
+                          placeholder="M 0 180 C 160 20 840 20 1000 180"
+                          onChange={(event) => onUpdateSelectedTextProps({ textPathData: event.target.value.slice(0, 12000) })}
+                          className="mt-1 w-full resize-y rounded border border-[#354052] bg-[#0E1219] px-2 py-1.5 font-mono text-[9px] leading-4 text-white"
+                          aria-label="Custom SVG path data" />
+                        <span className="mt-1 block text-[8px] leading-4 text-[#687B92]">Paste SVG path d data. The text is distributed along the path and rotated to follow its tangent. Invalid paths safely fall back to a straight baseline.</span>
+                      </label>
+                    )}
                     {(selectedTextProps.textPathMode === 'arc-up' || selectedTextProps.textPathMode === 'arc-down' || selectedTextProps.textPathMode === 'wave') && (
                       <div className="grid grid-cols-2 gap-2">
                         <label className="text-[9px] text-[#9AA8BB]">Path Radius / Wavelength · {selectedTextProps.textPathRadius ?? 360}px
