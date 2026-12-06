@@ -21,6 +21,12 @@ declare global {
         candidateCount: number;
         warning: string;
       } | null>;
+      enableOpenFxPlugin: (request: { pluginFolder: string; library: string; identifier: string }) =>
+        Promise<{ identifier: string; enabled: true } | null>;
+      renderOpenFxFrame: (request: {
+        identifier: string; width: number; height: number; fps: number; duration: number; time: number;
+        bytes: Uint8Array; params?: Record<string, number | string>;
+      }) => Promise<Uint8Array>;
       importAlembic: () => Promise<{
         fileName: string;
         info: { appName: string; objectCount: number; hasAnimation: boolean; fps: number; startTime: number; endTime: number };
