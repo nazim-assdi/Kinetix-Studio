@@ -10,6 +10,7 @@ import {
   awaitMediaReadyForFrame,
   MediaCache,
   renderCompositionFrame,
+  settleNativeOpenFxFrame,
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import type { ProjectAsset } from '../types/editor';
@@ -134,7 +135,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const offscreen = document.createElement('canvas');
       offscreen.width = outW;
       offscreen.height = outH;
-      renderCompositionFrame({
+      await settleNativeOpenFxFrame(mediaCache, () => renderCompositionFrame({
         canvas: offscreen,
         composition: {
         ...composition,
@@ -153,7 +154,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         mediaCache,
         drawGizmo: false,
         quality: 'final',
-      });
+      }));
       const url = offscreen.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = url;
@@ -254,7 +255,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             const sampleOffset = ((sampleIndex + 0.5) / motionBlurSamples - 0.5) * shutterSpan;
             const sampleTime = Math.max(startSec, Math.min(Math.max(startSec, endSec - 0.0001), time + sampleOffset));
             await awaitMediaReadyForFrame(mediaCache, clips, sampleTime, exportFps);
-            renderCompositionFrame({
+            await settleNativeOpenFxFrame(mediaCache, () => renderCompositionFrame({
               canvas: temporalSampleCanvas,
               composition: frameComposition,
               tracks,
@@ -268,14 +269,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               mediaCache,
               drawGizmo: false,
               quality: 'final',
-            });
+            }));
             context.drawImage(temporalSampleCanvas, 0, 0);
           }
           context.globalAlpha = 1;
           context.globalCompositeOperation = 'source-over';
         } else {
           await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
-          renderCompositionFrame({
+          await settleNativeOpenFxFrame(mediaCache, () => renderCompositionFrame({
             canvas,
             composition: frameComposition,
             tracks,
@@ -289,7 +290,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             mediaCache,
             drawGizmo: false,
             quality: 'final',
-          });
+          }));
         }
         if (abortRef.current) throw new Error('Render cancelled.');
 
