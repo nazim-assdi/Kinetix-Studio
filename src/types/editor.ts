@@ -258,6 +258,13 @@ export interface EffectItem {
   /** Registry identity for a compiled Kinetix effect extension. */
   pluginId?: string;
   pluginEffectId?: string;
+  /** Approved third-party OpenFX effect. The actual binary path stays in the desktop main process. */
+  nativeOpenFx?: {
+    identifier: string;
+    apiVersion: number;
+    versionMajor: number;
+    versionMinor: number;
+  };
 }
 
 export interface RotoBrushSeed {
