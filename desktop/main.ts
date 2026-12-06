@@ -440,6 +440,7 @@ async function createMainWindow(): Promise<void> {
     ? path.join(process.resourcesPath, 'kinetix-icon.png')
     : path.resolve(process.cwd(), 'public', 'kinetix-icon.png');
 
+  process.env.FFMPEG_PATH = ffmpegExecutablePath();
   await loadRenderRegistry();
   localServer = await startServer({
     resolveRenderedMedia,
