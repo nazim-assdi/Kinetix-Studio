@@ -1579,9 +1579,13 @@ export default function App() {
     const oldEnd = clip.start + clip.duration;
     const locked = tracks.find((track) => track.id === clip.trackId)?.locked;
     if (locked) return;
+    const rippleTrackIds = new Set([
+      clip.trackId,
+      ...tracks.filter((track) => track.id !== clip.trackId && (track.syncLocked ?? true) && !track.locked).map((track) => track.id),
+    ]);
     const next = clips.map((item) => {
       if (item.id === clip.id) return trimmed;
-      if (item.trackId === clip.trackId && !tracks.find((track) => track.id === item.trackId)?.locked &&
+      if (rippleTrackIds.has(item.trackId) && !tracks.find((track) => track.id === item.trackId)?.locked &&
           item.start >= oldEnd - 0.001) {
         return { ...item, start: Math.max(0, item.start + delta) };
       }
