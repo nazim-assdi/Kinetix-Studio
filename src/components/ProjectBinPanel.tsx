@@ -112,7 +112,7 @@ interface ProjectBinPanelProps {
   onRemoveAsset: (assetId: string) => void;
   onUpdateSelectedTextProps: (patch: Partial<TextLayerProps>) => void;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
-  onCreateMultiCamera: (assets: ProjectAsset[]) => void;
+  onCreateMultiCamera: (assets: ProjectAsset[], offsets?: Record<string, number>) => void;
   onActivateMultiCameraAngle: (trackId: string) => void;
   onApplyUserMotionTemplate: (template: UserMotionTemplate, targetClipId: string) => void;
   onInsertAssetRange: (asset: ProjectAsset, sourceIn: number, duration: number) => void;
