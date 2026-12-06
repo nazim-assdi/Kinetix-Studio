@@ -1737,6 +1737,20 @@ export default function App() {
     [updateClipById]
   );
 
+  const handleUpdatePaintStroke = useCallback((
+    clipId: string,
+    stroke: PaintStroke,
+    final: boolean
+  ) => {
+    updateClipById(clipId, (clip) => ({
+      ...clip,
+      paintStrokes: [
+        ...(clip.paintStrokes ?? []).filter((existing) => existing.id !== stroke.id),
+        stroke,
+      ],
+    }), final);
+  }, [updateClipById]);
+
   const handleRotoBrushSelect = useCallback((
     clipId: string,
     x: number,
