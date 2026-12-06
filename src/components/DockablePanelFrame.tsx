@@ -8,7 +8,7 @@ export interface PanelRect {
   h: number;
 }
 
-export type StudioPanelId = 'controls' | 'project' | 'preview' | 'timeline';
+export type StudioPanelId = 'controls' | 'text' | 'shape' | 'project' | 'preview' | 'timeline';
 
 interface DockablePanelFrameProps {
   panelId: StudioPanelId;
@@ -140,7 +140,7 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
       <div className="min-h-0 min-w-0 flex flex-1 flex-col overflow-hidden bg-[#14161A]">
         {children}
       </div>
-      {panelId === 'controls' && (
+      {(panelId === 'controls' || panelId === 'text' || panelId === 'shape') && (
         <div
           role="separator"
           aria-label="Resize Effect Controls panel width"
