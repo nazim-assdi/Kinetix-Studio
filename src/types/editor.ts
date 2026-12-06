@@ -903,7 +903,9 @@ export type PresetCategory =
   | 'Social Kits'
   | 'UI Elements'
   | 'Decorative'
-  | 'Textures';
+  | 'Textures'
+  | 'Icon Sets'
+  | 'PNG Assets';
 
 export interface CatalogAssetTemplate {
   kind: Extract<MediaKind, 'text' | 'shape' | 'solid' | 'particles' | 'visualizer' | 'path' | 'caption'>;
