@@ -1749,7 +1749,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       if (preset.enable3D && !selectedClip.is3D) onToggle3D(selectedClip.id);
                       onUpdateTextProps(selectedClip.id, {
                         ...preset.props,
-                        fontFamily: preset.props.fontFamily ?? selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans',
+                        fontFamily: preset.props.fontFamily ?? selectedClip.textProps?.fontFamily ?? 'Plus Jakarta Sans',
                         fontAssetData: undefined,
                         fontAssetName: undefined,
                       });
