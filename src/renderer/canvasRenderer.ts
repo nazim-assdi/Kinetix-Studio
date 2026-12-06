@@ -3475,7 +3475,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           const justifyLine = tp.align === 'justify' && index < textLines.length - 1;
           if (tp.textPathMode && tp.textPathMode !== 'none' && !justifyLine) {
             const characters = Array.from(line);
-            const advances = characters.map((character) => renderCtx.measureText(character).width + tp.letterSpacing);
+            const previousTextAlign = renderCtx.textAlign;
+            renderCtx.textAlign = 'center';
+            const advances = characters.map((character) => Math.max(0, renderCtx.measureText(character).width + tp.letterSpacing));
             const lineWidth = Math.max(0, advances.reduce((sum, value) => sum + value, 0) - tp.letterSpacing);
             let cursor = -lineWidth / 2;
             const radius = Math.max(80, Math.min(1200, tp.textPathRadius ?? 360));
@@ -3507,6 +3509,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
               renderCtx.restore();
               cursor += advance;
             });
+            renderCtx.textAlign = previousTextAlign;
             return;
           }
           if (justifyLine) {
