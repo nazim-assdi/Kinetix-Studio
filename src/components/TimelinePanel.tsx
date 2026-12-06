@@ -707,7 +707,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         const viewportX = Math.max(0, e.clientX - rect.left);
         const anchorTime = (element.scrollLeft + viewportX) / pxPerSecond;
         pendingZoomAnchorRef.current = { time: anchorTime, viewportX };
-        setPxPerSecond((zoom) => Math.max(18, Math.min(2400, Math.round(zoom * (e.shiftKey ? 0.8 : 1.25)))));
+        setPxPerSecond((zoom) => Math.max(18, Math.min(maxTimelineZoom, Math.round(zoom * (e.shiftKey ? 0.8 : 1.25)))));
       }
       return;
     }
@@ -812,8 +812,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const snapThreshold = 10 / pxPerSecond;
     let lastGroupDelta = 0;
 
-    const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
+    const applyMove = (clientX: number, clientY: number) => {
+      const dx = clientX - startX;
       const deltaT = dx / pxPerSecond;
       let candidate = Math.max(0, Number((origStart + deltaT).toFixed(3)));
       if (snapEnabled) {
@@ -823,7 +823,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       }
 
       let targetTrackId = clip.trackId;
-      const elem = document.elementFromPoint(ev.clientX, ev.clientY);
+      const elem = document.elementFromPoint(clientX, clientY);
       const trackAttr = elem?.closest('[data-track-id]')?.getAttribute('data-track-id');
       if (trackAttr) {
         const hoveredTrack = tracks.find((t) => t.id === trackAttr);
@@ -844,8 +844,23 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         onMoveClip(clip.id, candidate, targetTrackId);
       }
     };
-
+    let pendingMove: { x: number; y: number } | null = null;
+    let dragFrame = 0;
+    const onMove = (event: PointerEvent) => {
+      pendingMove = { x: event.clientX, y: event.clientY };
+      if (dragFrame) return;
+      dragFrame = requestAnimationFrame(() => {
+        dragFrame = 0;
+        const point = pendingMove;
+        pendingMove = null;
+        if (point) applyMove(point.x, point.y);
+      });
+    };
     const onUp = () => {
+      if (dragFrame) cancelAnimationFrame(dragFrame);
+      dragFrame = 0;
+      if (pendingMove) applyMove(pendingMove.x, pendingMove.y);
+      pendingMove = null;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
