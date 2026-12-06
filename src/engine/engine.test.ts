@@ -866,10 +866,10 @@ test('audio backwards helper reverses decoded samples without mutating the sourc
   reversed.forEach((value, index) => assert.ok(Math.abs(value - expectedReverse[index]) < 1e-6));
   source.forEach((value, index) => assert.ok(Math.abs(value - expectedSource[index]) < 1e-6));
 });
-test('EFFECT_LIBRARY exposes 59 native effects and 196 bundled plug-in effects', () => {
-  assert.equal(EFFECT_LIBRARY.length, 255);
+test('EFFECT_LIBRARY exposes 59 native effects and 202 bundled plug-in effects', () => {
+  assert.equal(EFFECT_LIBRARY.length, 261);
   assert.equal(EFFECT_LIBRARY.filter((effect) => !effect.pluginId).length, 59);
-  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 196);
+  assert.equal(EFFECT_LIBRARY.filter((effect) => Boolean(effect.pluginId)).length, 202);
   const categoryEffects = EFFECT_LIBRARY.filter((effect) =>
     ['kinetix-time-studio', 'kinetix-transition-lab', 'kinetix-depth-studio', 'kinetix-immersive-360', 'kinetix-utility-pack', 'kinetix-text-motion'].includes(effect.pluginId ?? '')
   );
