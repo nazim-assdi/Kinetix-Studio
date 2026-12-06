@@ -302,13 +302,15 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'low-latency' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
   const previewOverflow = Math.round(Math.min(800, Math.max(240, Math.max(composition.width, composition.height) * 0.35)));
+  const heavyPreviewSequence = composition.width * composition.height >= 8_294_400 || clips.length >= 48;
   const previewRenderScale = previewQuality === 'low-latency' ? 0.35
     : previewQuality === 'draft' ? 0.5
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
     : previewQuality === 'ultra' ? 1.25
     : (viewLayout === '4-views' || viewLayout === '3-views') ? 0.35
-    : isPlaying ? 0.5 : 1;
+    : isPlaying ? (heavyPreviewSequence ? 0.35 : 0.5)
+    : heavyPreviewSequence ? 0.65 : 1;
   const handlePreviewWheel = (event: React.WheelEvent<HTMLDivElement>, angle: ViewportCameraAngle) => {
     // The preview never scrolls; the wheel is reserved for viewport zoom.
     event.preventDefault();
