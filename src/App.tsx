@@ -1571,6 +1571,110 @@ export default function App() {
     []
   );
 
+  const handleRippleTrim = useCallback((
+    clipId: string,
+    edge: 'left' | 'right',
+    newEdgeTime: number
+  ) => {
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip) return;
+    const trimmed = trimClipEdge(clip, edge, newEdgeTime);
+    if (trimmed === clip || Math.abs(trimmed.duration - clip.duration) < 0.0001) return;
+    const delta = trimmed.duration - clip.duration;
+    const oldEnd = clip.start + clip.duration;
+    const locked = tracks.find((track) => track.id === clip.trackId)?.locked;
+    if (locked) return;
+    const next = clips.map((item) => {
+      if (item.id === clip.id) return trimmed;
+      if (item.trackId === clip.trackId && !tracks.find((track) => track.id === item.trackId)?.locked &&
+          item.start >= oldEnd - 0.001) {
+        return { ...item, start: Math.max(0, item.start + delta) };
+      }
+      return item;
+    });
+    commitHistory(tracks, next);
+  }, [clips, tracks, commitHistory]);
+
+  const handleRollingTrim = useCallback((
+    clipId: string,
+    edge: 'left' | 'right',
+    newEdgeTime: number
+  ) => {
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip || tracks.find((track) => track.id === clip.trackId)?.locked) return;
+    const epsilon = 1 / Math.max(1, composition.fps);
+    const peers = clips.filter((item) => item.trackId === clip.trackId && item.id !== clip.id &&
+      !tracks.find((track) => track.id === item.trackId)?.locked);
+    const neighbour = edge === 'right'
+      ? peers.filter((item) => Math.abs(item.start - (clip.start + clip.duration)) <= epsilon)
+        .sort((a, b) => a.start - b.start)[0]
+      : peers.filter((item) => Math.abs(item.start + item.duration - clip.start) <= epsilon)
+        .sort((a, b) => b.start - a.start)[0];
+    if (!neighbour) {
+      handleTrimClip(clip.id, edge, newEdgeTime);
+      return;
+    }
+    const currentBoundary = edge === 'right' ? clip.start + clip.duration : clip.start;
+    const otherBoundary = edge === 'right' ? neighbour.start + neighbour.duration : neighbour.start;
+    const lower = edge === 'right' ? clip.start + 0.05 : neighbour.start + 0.05;
+    const upper = edge === 'right' ? neighbour.start + neighbour.duration - 0.05 : clip.start + clip.duration - 0.05;
+    const boundary = clamp(newEdgeTime, lower, upper);
+    if (Math.abs(boundary - currentBoundary) < 0.0001) return;
+    const first = edge === 'right'
+      ? trimClipEdge(clip, 'right', boundary)
+      : trimClipEdge(neighbour, 'right', boundary);
+    const second = edge === 'right'
+      ? trimClipEdge(neighbour, 'left', boundary)
+      : trimClipEdge(clip, 'left', boundary);
+    const next = clips.map((item) => item.id === first.id ? first : item.id === second.id ? second : item);
+    commitHistory(tracks, next);
+    void otherBoundary;
+  }, [clips, tracks, composition.fps, handleTrimClip, commitHistory]);
+
+  const handleSlipClip = useCallback((clipId: string, deltaTimeline: number) => {
+    updateClipById(clipId, (clip) => {
+      if (clip.kind !== 'video' && clip.kind !== 'image' && clip.kind !== 'audio') return clip;
+      const asset = assets.find((item) => item.id === clip.assetId);
+      const sourceSpan = Math.max(0.01, getClipSourceElapsedTime(clip, clip.duration));
+      const maxSourceIn = Math.max(0, (asset?.duration ?? (clip.sourceIn + sourceSpan)) - sourceSpan);
+      const nextSourceIn = clamp(clip.sourceIn + deltaTimeline * (clip.speed ?? 1), 0, maxSourceIn);
+      return { ...clip, sourceIn: nextSourceIn };
+    }, false);
+  }, [assets, updateClipById]);
+
+  const handleSlideClip = useCallback((clipId: string, deltaTimeline: number) => {
+    const clip = clips.find((item) => item.id === clipId);
+    if (!clip || tracks.find((track) => track.id === clip.trackId)?.locked || Math.abs(deltaTimeline) < 0.0001) return;
+    const lane = clips.filter((item) => item.trackId === clip.trackId && item.id !== clip.id)
+      .sort((a, b) => a.start - b.start);
+    const previous = lane.filter((item) => Math.abs(item.start + item.duration - clip.start) <= 0.05)
+      .sort((a, b) => b.start - a.start)[0];
+    const nextClip = lane.filter((item) => Math.abs(item.start - (clip.start + clip.duration)) <= 0.05)
+      .sort((a, b) => a.start - b.start)[0];
+    if (!previous || !nextClip) {
+      handleMoveClip(clip.id, Math.max(0, clip.start + deltaTimeline));
+      return;
+    }
+    if (tracks.find((track) => track.id === previous.trackId)?.locked ||
+        tracks.find((track) => track.id === nextClip.trackId)?.locked) return;
+    const minDelta = -(previous.duration - 0.05);
+    const maxDelta = nextClip.duration - 0.05;
+    const delta = clamp(deltaTimeline, minDelta, maxDelta);
+    if (Math.abs(delta) < 0.0001) return;
+    const previousNext = { ...previous, duration: Math.max(0.05, previous.duration + delta) };
+    const nextSourceSpan = Math.max(0.01, getClipSourceElapsedTime(nextClip, Math.max(0.05, nextClip.duration - delta)));
+    const nextAsset = assets.find((item) => item.id === nextClip.assetId);
+    const sourceIn = clamp(nextClip.sourceIn + delta * (nextClip.speed ?? 1), 0,
+      Math.max(0, (nextAsset?.duration ?? (nextClip.sourceIn + nextSourceSpan)) - nextSourceSpan));
+    const nextNext = { ...nextClip, sourceIn, duration: Math.max(0.05, nextClip.duration - delta) };
+    const moved = { ...clip, start: Math.max(0, clip.start + delta) };
+    commitHistory(tracks, clips.map((item) =>
+      item.id === previous.id ? previousNext :
+      item.id === nextClip.id ? nextNext :
+      item.id === clip.id ? moved : item
+    ));
+  }, [clips, tracks, assets, handleMoveClip, commitHistory]);
+
   const handleSplitClip = useCallback(
     (clipIds: string[], splitTime: number) => {
       const result = splitClipsAtTime(clips, clipIds, splitTime);
