@@ -34,12 +34,13 @@ const RESOLUTION_PRESETS = [
   { id: '4k', label: '4K UHD (3840×2160)', width: 3840, height: 2160, bitrate: 70_000_000 },
 ] as const;
 
-type ExportQualityId = 'compact' | 'balanced' | 'master' | 'fast';
+type ExportQualityId = 'compact' | 'balanced' | 'master' | 'max' | 'fast';
 
 const QUALITY_PRESETS = [
   { id: 'compact', label: 'Compact · smaller file', crf: 22, preset: 'slow', audioBitrate: '160k' },
   { id: 'balanced', label: 'Balanced · recommended', crf: 20, preset: 'medium', audioBitrate: '192k' },
-  { id: 'master', label: 'Master · highest quality', crf: 16, preset: 'slow', audioBitrate: '256k' },
+  { id: 'master', label: 'Master · high quality', crf: 16, preset: 'slow', audioBitrate: '256k' },
+  { id: 'max', label: 'Kinetix Max · very slow / lowest loss', crf: 12, preset: 'veryslow', audioBitrate: '320k' },
   { id: 'fast', label: 'Fast export', crf: 21, preset: 'veryfast', audioBitrate: '160k' },
 ] as const;
 
