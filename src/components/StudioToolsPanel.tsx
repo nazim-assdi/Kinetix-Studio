@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video, Waves } from 'lucide-react';
+import { Camera, Circle, Clapperboard, MonitorUp, Pause, Play, Plug, Radio, StopCircle, Video } from 'lucide-react';
 import type { ProjectAsset, TimelineClip, TimelineTrack } from '../types/editor';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins } from '../engine/effectPlugins';
 
@@ -33,6 +33,7 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
     let frameId = 0;
     let resizeObserver: ResizeObserver | null = null;
     let disposed = false;
+    let detachPointerListeners: (() => void) | null = null;
     const video = document.createElement('video');
     video.src = src;
     video.crossOrigin = 'anonymous';
@@ -122,6 +123,12 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
       canvas.addEventListener('pointermove', onPointerMove);
       canvas.addEventListener('pointerup', onPointerUp);
       canvas.addEventListener('pointercancel', onPointerUp);
+      detachPointerListeners = () => {
+        canvas.removeEventListener('pointerdown', onPointerDown);
+        canvas.removeEventListener('pointermove', onPointerMove);
+        canvas.removeEventListener('pointerup', onPointerUp);
+        canvas.removeEventListener('pointercancel', onPointerUp);
+      };
 
       const draw = () => {
         if (disposed || !renderer || !scene || !camera || !leftCamera || !rightCamera) return;
@@ -162,18 +169,13 @@ const ImmersiveVideoViewer: React.FC<{ src: string; title: string }> = ({ src, t
       });
       frameId = window.requestAnimationFrame(draw);
 
-      return () => {
-        canvas.removeEventListener('pointerdown', onPointerDown);
-        canvas.removeEventListener('pointermove', onPointerMove);
-        canvas.removeEventListener('pointerup', onPointerUp);
-        canvas.removeEventListener('pointercancel', onPointerUp);
-      };
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'WebGL preview could not start.');
     }
 
     return () => {
       disposed = true;
+      detachPointerListeners?.();
       window.cancelAnimationFrame(frameId);
       resizeObserver?.disconnect();
       renderer?.dispose();
@@ -397,7 +399,7 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
               {cameraTracks.map((track, index) => (
                 <button key={track.id} type="button" onClick={() => onActivateMultiCameraAngle(track.id)} aria-pressed={track.visible}
                   className={`flex w-full items-center justify-between rounded border px-2 py-1.5 text-left text-[10px] ${track.visible ? 'border-[#60A5FA] bg-[#1D344E] text-white' : 'border-[#303A49] bg-[#101720] text-[#A8B5C7]'}`}>
-                  <span>Angle {index + 1} · {track.name.replace(/^Camera Angle \\d+ · /, '')}</span><span>{track.visible ? 'Active' : 'Switch'}</span>
+                  <span>Angle {index + 1} · {track.name.replace(/^Camera Angle \d+ · /, '')}</span><span>{track.visible ? 'Active' : 'Switch'}</span>
                 </button>
               ))}
             </div>
