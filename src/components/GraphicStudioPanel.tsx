@@ -21,6 +21,8 @@ function readCollections(): GraphicCollection[] {
 function sanitizeSvg(source: string): string {
   return source.replace(/<script\b[\s\S]*?<\/script>/gi, '')
     .replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+    .replace(/<\?xml[\s\S]*?\?>/gi, '')
     .replace(/\son[a-z]+\s*=\s*(['"])[\s\S]*?\1/gi, '')
     .replace(/\s(?:href|xlink:href)\s*=\s*(['"])\s*(?:javascript:|https?:|\/\/)[\s\S]*?\1/gi, '')
     .replace(/url\(\s*['"]?\s*(?:https?:|\/\/)[^)]+\)/gi, 'none');
@@ -266,11 +268,12 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
         const accepted = file.type === 'image/png' || file.type === 'image/webp' || file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
         if (!accepted) continue;
         let dataUrl = '';
-        if (file.type === 'image/svg+xml' || /\\.svg$/i.test(file.name)) {
+        if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)) {
           const source = await file.text();
           const safeSource = sanitizeSvg(source);
-          if (!safeSource.trim().startsWith('<svg')) continue;
-          dataUrl = svgUrl(safeSource);
+          const svgStart = safeSource.search(/<svg\b/i);
+          if (svgStart < 0) continue;
+          dataUrl = svgUrl(safeSource.slice(svgStart));
         } else {
           dataUrl = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader(); reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Import read failed.'));
