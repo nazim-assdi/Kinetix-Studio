@@ -7,6 +7,7 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
+import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { createOpenTypeTextGeometry, getOpenTypeFontName } from '../engine/opentypeTextGeometry';
@@ -359,12 +360,21 @@ function downloadBlob(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1200);
 }
 
+interface SvgMeshRequest {
+  name: string;
+  markup: string;
+  depth: number;
+  bevel: number;
+  requestId: number;
+}
+
 interface Scene3DStudioProps {
   isOpen: boolean;
   onClose: () => void;
+  pendingSvgAsset?: SvgMeshRequest | null;
 }
 
-export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose }) => {
+export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, pendingSvgAsset }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const helperSceneRef = useRef<THREE.Scene | null>(null);
@@ -377,6 +387,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
   const orbitRef = useRef<OrbitControls | null>(null);
   const transformRef = useRef<TransformControls | null>(null);
   const selectedRef = useRef<THREE.Object3D | null>(null);
+  const lastSvgMeshRequestRef = useRef<number | null>(null);
   const gridRef = useRef<THREE.GridHelper | null>(null);
   const environmentTextureRef = useRef<THREE.Texture | null>(null);
   const roomEnvironmentTextureRef = useRef<THREE.Texture | null>(null);
@@ -1727,6 +1738,116 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose })
       setStatus('Import failed');
     }
   }, [ensureGoboMaterial, markObject, selectObject]);
+
+
+  useEffect(() => {
+    const request = pendingSvgAsset;
+    const scene = sceneRef.current;
+    if (!isOpen || !request || !scene || lastSvgMeshRequestRef.current === request.requestId) return;
+    lastSvgMeshRequestRef.current = request.requestId;
+    setError('');
+    setStatus('Converting SVG paths to editable 3D geometry…');
+    try {
+      if (request.markup.length > 4 * 1024 * 1024) {
+        throw new Error('SVG mesh source is larger than the 4 MB safety limit.');
+      }
+      const parsed = new SVGLoader().parse(request.markup);
+      if (!parsed.paths.length || parsed.paths.length > 500) {
+        throw new Error('The SVG must contain between 1 and 500 paths for 3D conversion.');
+      }
+      const root = new THREE.Group();
+      root.name = (request.name || 'Graphic Studio Mesh').slice(0, 100);
+      const depth = THREE.MathUtils.clamp(Number(request.depth) || 5, 0.1, 24);
+      const requestedBevel = THREE.MathUtils.clamp(Number(request.bevel) || 0, 0, 2.5);
+      const bevelSize = Math.min(requestedBevel, depth * 0.28);
+      let meshCount = 0;
+
+      for (const path of parsed.paths) {
+        const style = (path.userData?.style ?? {}) as {
+          fill?: string; fillOpacity?: number; stroke?: string; strokeOpacity?: number;
+          strokeWidth?: number; strokeLineJoin?: 'round' | 'bevel' | 'miter' | 'miter-limit';
+          strokeLineCap?: 'round' | 'square' | 'butt'; strokeMiterLimit?: number;
+        };
+        const fillValue = (style.fill ?? path.color?.getStyle?.() ?? '#5B8DEF').trim();
+        if (fillValue.toLowerCase() !== 'none' && fillValue.toLowerCase() !== 'transparent') {
+          const shapes = SVGLoader.createShapes(path);
+          for (const shape of shapes) {
+            if (meshCount >= 2000) throw new Error('The SVG generates too many 3D shapes (limit: 2,000).');
+            const geometry = new THREE.ExtrudeGeometry(shape, {
+              depth,
+              bevelEnabled: bevelSize > 0,
+              bevelThickness: bevelSize,
+              bevelSize,
+              bevelSegments: bevelSize > 0 ? 2 : 1,
+              curveSegments: 8,
+              steps: 1,
+            });
+            geometry.computeVertexNormals();
+            const material = new THREE.MeshStandardMaterial({
+              color: fillValue,
+              roughness: 0.58,
+              metalness: 0.04,
+              transparent: (style.fillOpacity ?? 1) < 1,
+              opacity: THREE.MathUtils.clamp(style.fillOpacity ?? 1, 0, 1),
+              side: THREE.DoubleSide,
+            });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.name = 'SVG Fill ' + (meshCount + 1);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            root.add(mesh);
+            meshCount++;
+          }
+        }
+
+        const strokeValue = style.stroke;
+        if (strokeValue && strokeValue.toLowerCase() !== 'none' && strokeValue.toLowerCase() !== 'transparent') {
+          const strokeStyle = SVGLoader.getStrokeStyle(
+            THREE.MathUtils.clamp(style.strokeWidth ?? 1, 0.1, 64),
+            strokeValue,
+            style.strokeLineJoin ?? 'round',
+            style.strokeLineCap ?? 'round',
+            style.strokeMiterLimit ?? 4,
+          );
+          for (const subPath of path.subPaths) {
+            const geometry = SVGLoader.pointsToStroke(subPath.getPoints(8), strokeStyle);
+            if (!geometry) continue;
+            const material = new THREE.MeshStandardMaterial({
+              color: strokeValue,
+              roughness: 0.62,
+              metalness: 0.02,
+              transparent: (style.strokeOpacity ?? 1) < 1,
+              opacity: THREE.MathUtils.clamp(style.strokeOpacity ?? 1, 0, 1),
+              side: THREE.DoubleSide,
+            });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.z = depth + 0.025;
+            mesh.name = 'SVG Stroke ' + (meshCount + 1);
+            root.add(mesh);
+            meshCount++;
+          }
+        }
+      }
+
+      if (!meshCount) throw new Error('No filled shapes or visible strokes could be converted from this SVG.');
+      root.updateMatrixWorld(true);
+      const bounds = new THREE.Box3().setFromObject(root);
+      const center = bounds.getCenter(new THREE.Vector3());
+      const size = bounds.getSize(new THREE.Vector3());
+      const scale = 4 / Math.max(size.x, size.y, size.z, 1);
+      root.scale.set(scale, -scale, scale);
+      root.position.set(-center.x * scale, center.y * scale, -center.z * scale);
+      root.updateMatrixWorld(true);
+      markObject(root, 'model', root.name);
+      scene.add(root);
+      selectObject(root);
+      setStatus('SVG converted to ' + meshCount + ' editable 3D mesh object(s). Adjust materials, transforms and lighting in 3D Studio.');
+    } catch (cause) {
+      lastSvgMeshRequestRef.current = null;
+      setError(cause instanceof Error ? cause.message : 'Could not convert this SVG to 3D geometry.');
+      setStatus('SVG to 3D conversion failed');
+    }
+  }, [isOpen, pendingSvgAsset, markObject, selectObject]);
 
   const importAlembic = useCallback(async () => {
     const scene = sceneRef.current;
