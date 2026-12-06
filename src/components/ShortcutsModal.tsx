@@ -89,9 +89,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
     if (!file) return;
     try {
       const parsed = JSON.parse(await file.text()) as { bindings?: Record<string, unknown> } | Record<string, unknown>;
-      const source = 'bindings' in parsed && parsed.bindings && typeof parsed.bindings === 'object'
+      const source: Record<string, unknown> = 'bindings' in parsed && parsed.bindings && typeof parsed.bindings === 'object'
         ? parsed.bindings
-        : parsed;
+        : parsed as Record<string, unknown>;
       const candidate: Partial<ShortcutBindings> = {};
       const conflicts: string[] = [];
       for (const action of SHORTCUT_ACTIONS) {
