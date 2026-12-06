@@ -915,6 +915,20 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </div>
               </details>
             )}
+            <details className="group overflow-hidden rounded border border-[#3A354A] bg-[#171421]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#30283F] bg-[#211B30] px-2.5 py-2 text-[10px] font-semibold text-[#DDD3F8] hover:bg-[#2A2140]">
+                <span>CINEMA 4D<span className="ml-1.5 text-[9px] font-normal text-[#A69ABF]">Scene Bridge</span></span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#B5A5D9] transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-2 p-2">
+                <p className="text-[9px] leading-4 text-[#A99DBD]">Import Cinema 4D scenes exported with the bundled c4dpy helper as <code>.k4dscene.json</code>. Kinetix converts evaluated polygon meshes, UVs, basic materials and world transforms into editable 3D objects. Sampled FieldList data and source plug-in inventory are retained as scene metadata.</p>
+                <p className="text-[9px] leading-4 text-[#8D849F]">This is a scene-exchange bridge, not live Cineware rendering or native execution of Cinema 4D plug-ins inside Kinetix.</p>
+                <button type="button" onClick={() => onOpen3DStudio?.()} disabled={!onOpen3DStudio}
+                  className="w-full rounded bg-[#40325F] px-2 py-1.5 text-[9px] font-semibold text-[#E5DCFA] hover:bg-[#54417D] disabled:opacity-40">
+                  Open 3D Studio to import a C4D scene
+                </button>
+              </div>
+            </details>
             {filteredEffectPresets.length > 0 && (
               <section className="space-y-1.5 border-t border-[#2A323E] pt-3">
                 <div className="flex items-center justify-between gap-2 px-0.5">
