@@ -49,7 +49,7 @@ export type AnimatableProperty =
   | 'maskFeather'
   | 'maskOpacity';
 
-export type ToolMode = 'select' | 'track-select' | 'razor' | 'ripple' | 'rolling' | 'rate-stretch' | 'slip' | 'slide' | 'pen' | 'pin' | 'mask' | 'roto' | 'brush' | 'clone' | 'eraser' | 'zoom' | 'text' | 'shape' | 'hand';
+export type ToolMode = 'select' | 'track-select' | 'track-select-backward' | 'razor' | 'ripple' | 'rolling' | 'rate-stretch' | 'slip' | 'slide' | 'pen' | 'pin' | 'mask' | 'roto' | 'brush' | 'clone' | 'eraser' | 'zoom' | 'text' | 'shape' | 'hand';
 
 export interface PaintStrokePoint {
   /** Normalized coordinates on the source layer. */
