@@ -65,7 +65,7 @@ import { findStaleAudioClipIds, reverseAudioSamples } from '../audio/audioEngine
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
 import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
 import { PROCEDURAL_TEXTURE_CATALOG, PROCEDURAL_TEXTURE_PRESETS } from '../data/textureLibrary';
-import { GRAPHIC_ICON_CATALOG, GRAPHIC_ICON_PRESETS, TRANSPARENT_PNG_CATALOG, TRANSPARENT_PNG_PRESETS } from '../data/graphicAssetLibrary';
+import { GRAPHIC_ICON_CATALOG, GRAPHIC_ICON_PRESETS, TRANSPARENT_PNG_CATALOG, TRANSPARENT_PNG_PRESETS, renderGraphicSvgMarkup } from '../data/graphicAssetLibrary';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { evaluateEffectParamValue, evaluateEffectStackAtTime, isEffectActiveAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
 import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffectStack, parseEffectStackTemplate } from './effectTemplates';
@@ -1027,6 +1027,19 @@ test('creative library exposes thousands of unique catalog entries with expanded
   assert.ok(MEGA_CATALOG.filter((item) => item.assetTemplates && item.assetTemplates.length > 1).length > 2500);
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Animation' && item.motionVariant).length, 1400);
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Transition' && item.motionVariant).length, 240);
+});
+
+test('graphic asset library exports real scalable SVG vectors for icon and PNG presets', () => {
+  const laptop = renderGraphicSvgMarkup('iconset_laptops_01', 'icon');
+  const person = renderGraphicSvgMarkup('pngasset_faceless-men_40', 'png');
+  assert.ok(laptop?.startsWith("<svg "));
+  assert.ok(person?.startsWith("<svg "));
+  assert.ok(laptop?.includes("viewBox='0 0 512 512'"));
+  assert.ok(person?.includes("aria-label='Faceless Men"));
+  assert.ok(!laptop?.includes("<image"), 'SVG output must contain vector paths, not an embedded raster');
+  assert.ok(!person?.includes("<image"), 'PNG asset family must also have a true vector SVG export');
+  assert.ok(!person?.includes("width='512' height='512'"), 'SVG viewBox must remain resolution independent');
+  assert.equal(renderGraphicSvgMarkup('missing-preset', 'icon'), null);
 });
 
 test('catalog motion variants change direction, strength, timing and LUT grade', () => {
