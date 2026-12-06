@@ -7,6 +7,18 @@ import { TextDesignShelf } from './TextDesignShelf';
 import type { TextDesignPreset } from '../data/textDesigns';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins } from '../engine/effectPlugins';
 
+export interface UserMotionTemplate {
+  id: string;
+  name: string;
+  sourceKind: TimelineClip['kind'];
+  sourceDuration: number;
+  transform: TimelineClip['transform'];
+  keyframes: TimelineClip['keyframes'];
+  effects: TimelineClip['effects'];
+  speedRamp?: TimelineClip['speedRamp'];
+  textMotion?: Pick<TextLayerProps, 'animator' | 'animatorIntensity' | 'animatorDuration' | 'textPathMode' | 'textPathRadius' | 'textPathAmplitude'>;
+}
+
 interface StudioToolsPanelProps {
   assets: ProjectAsset[];
   tracks: TimelineTrack[];
@@ -17,6 +29,7 @@ interface StudioToolsPanelProps {
   onActivateMultiCameraAngle: (trackId: string) => void;
   onApplyMotionPreset: (item: MotionPresetItem, targetClipId?: string | null) => void;
   onPreviewMotionPreset: (item: MotionPresetItem | null) => void;
+  onApplyUserMotionTemplate: (template: UserMotionTemplate, targetClipId: string) => void;
   onApplyEssentialGraphic: (props: Partial<TextLayerProps>) => void;
   onChangeDockTab: (tab: 'bin') => void;
 }
@@ -280,6 +293,17 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
   const [templateSearch, setTemplateSearch] = useState('');
   const [templateLimit, setTemplateLimit] = useState(36);
   const [previewedMotionId, setPreviewedMotionId] = useState<string | null>(null);
+  const [userMotionTemplates, setUserMotionTemplates] = useState<UserMotionTemplate[]>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('kinetix_user_motion_templates_v1') || '[]');
+      return Array.isArray(saved) ? saved.filter((item): item is UserMotionTemplate =>
+        Boolean(item && typeof item.id === 'string' && typeof item.name === 'string' &&
+          typeof item.sourceDuration === 'number' && item.transform && item.keyframes && Array.isArray(item.effects))
+      ) : [];
+    } catch { return []; }
+  });
+  const [motionTemplateMessage, setMotionTemplateMessage] = useState('');
+  const motionTemplateImportRef = useRef<HTMLInputElement>(null);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [favoriteMotionIds, setFavoriteMotionIds] = useState<string[]>(() => {
     try { const saved = JSON.parse(window.localStorage.getItem('kinetix_motion_template_favorites_v1') || '[]'); return Array.isArray(saved) ? saved.filter((value): value is string => typeof value === 'string') : []; }
@@ -323,6 +347,79 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
     return next;
   });
   const visibleMotionTemplates = useMemo(() => filteredMotionTemplates.slice(0, templateLimit), [filteredMotionTemplates, templateLimit]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('kinetix_user_motion_templates_v1', JSON.stringify(userMotionTemplates.slice(0, 40))); }
+    catch { setMotionTemplateMessage('Local storage is full. Export or delete some saved motion templates.'); }
+  }, [userMotionTemplates]);
+
+  const saveSelectedMotionTemplate = () => {
+    if (!selectedClip || selectedClip.kind === 'audio') return;
+    const name = window.prompt('Name this reusable animation template', selectedClip.name || 'My Motion Template');
+    if (!name?.trim()) return;
+    const textMotion = selectedClip.textProps ? {
+      animator: selectedClip.textProps.animator,
+      animatorIntensity: selectedClip.textProps.animatorIntensity,
+      animatorDuration: selectedClip.textProps.animatorDuration,
+      textPathMode: selectedClip.textProps.textPathMode,
+      textPathRadius: selectedClip.textProps.textPathRadius,
+      textPathAmplitude: selectedClip.textProps.textPathAmplitude,
+    } : undefined;
+    const template: UserMotionTemplate = {
+      id: 'user_motion_' + Date.now().toString(36),
+      name: name.trim().slice(0, 48),
+      sourceKind: selectedClip.kind,
+      sourceDuration: Math.max(0.05, selectedClip.duration),
+      transform: structuredClone(selectedClip.transform),
+      keyframes: structuredClone(selectedClip.keyframes ?? {}),
+      effects: structuredClone(selectedClip.effects ?? []).slice(0, 32),
+      speedRamp: selectedClip.speedRamp ? structuredClone(selectedClip.speedRamp) : undefined,
+      textMotion,
+    };
+    setUserMotionTemplates((previous) => [template, ...previous.filter((item) => item.name.toLowerCase() !== template.name.toLowerCase())].slice(0, 40));
+    setMotionTemplateMessage('Saved reusable motion template: ' + template.name);
+  };
+
+  const exportUserMotionTemplates = () => {
+    const blob = new Blob([JSON.stringify({ version: 1, app: 'Kinetix Studio', templates: userMotionTemplates }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'kinetix-motion-templates.json';
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setMotionTemplateMessage('Custom motion templates exported.');
+  };
+
+  const importUserMotionTemplates = async (file?: File) => {
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as { templates?: unknown } | unknown[];
+      const list = Array.isArray(parsed) ? parsed : parsed && typeof parsed === 'object' && 'templates' in parsed ? parsed.templates : [];
+      if (!Array.isArray(list)) throw new Error('This file does not contain a motion template list.');
+      const valid = list.filter((item): item is UserMotionTemplate =>
+        Boolean(item && typeof item === 'object' &&
+          typeof (item as UserMotionTemplate).id === 'string' &&
+          typeof (item as UserMotionTemplate).name === 'string' &&
+          typeof (item as UserMotionTemplate).sourceDuration === 'number' &&
+          Number.isFinite((item as UserMotionTemplate).sourceDuration) &&
+          (item as UserMotionTemplate).transform &&
+          (item as UserMotionTemplate).keyframes &&
+          Array.isArray((item as UserMotionTemplate).effects))
+      );
+      if (valid.length === 0) throw new Error('No valid custom motion templates were found.');
+      setUserMotionTemplates((previous) => {
+        const byId = new Map(previous.map((item) => [item.id, item]));
+        valid.forEach((item) => byId.set(item.id, { ...item, id: 'imported_' + item.id }));
+        return [...byId.values()].slice(-40);
+      });
+      setMotionTemplateMessage('Imported ' + valid.length + ' custom motion template(s).');
+    } catch (error) {
+      setMotionTemplateMessage(error instanceof Error ? error.message : 'Motion template import failed.');
+    } finally {
+      if (motionTemplateImportRef.current) motionTemplateImportRef.current.value = '';
+    }
+  };
 
   const cleanupStream = () => {
     recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -535,6 +632,48 @@ export const StudioToolsPanel: React.FC<StudioToolsPanelProps> = ({
           {visibleMotionTemplates.length < filteredMotionTemplates.length && (
             <button type="button" onClick={() => setTemplateLimit((current) => current + 36)} className={buttonClass}>Load 36 more</button>
           )}
+          <div className="border-t border-[#2B3542] pt-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[10px] font-semibold text-[#D7E4F4]">My Reusable Motion Templates</div>
+                <div className="text-[8px] text-[#74869C]">{userMotionTemplates.length} saved on this PC · same layer type required</div>
+              </div>
+              <div className="flex gap-1">
+                <input ref={motionTemplateImportRef} type="file" accept=".json,application/json" className="hidden"
+                  onChange={(event) => void importUserMotionTemplates(event.target.files?.[0])} />
+                <button type="button" onClick={() => motionTemplateImportRef.current?.click()} title="Import motion templates"
+                  className="rounded border border-[#344255] bg-[#111A25] p-1.5 text-[#91A8C5] hover:text-white"><Upload className="h-3 w-3" /></button>
+                <button type="button" onClick={exportUserMotionTemplates} disabled={userMotionTemplates.length === 0} title="Export motion templates"
+                  className="rounded border border-[#344255] bg-[#111A25] p-1.5 text-[#91A8C5] hover:text-white disabled:opacity-35"><Download className="h-3 w-3" /></button>
+              </div>
+            </div>
+            <button type="button" onClick={saveSelectedMotionTemplate} disabled={!selectedClip || selectedClip.kind === 'audio'}
+              className="w-full rounded border border-[#3A5D76] bg-[#172B3A] px-3 py-2 text-[9px] font-semibold text-[#C5E5FF] hover:bg-[#213F55] disabled:opacity-40">
+              + Save Selected Layer Animation
+            </button>
+            {userMotionTemplates.length > 0 && (
+              <div className="max-h-52 space-y-1 overflow-y-auto">
+                {userMotionTemplates.map((template) => {
+                  const compatible = selectedClip?.kind === template.sourceKind;
+                  return (
+                    <div key={template.id} className="flex items-center gap-2 rounded border border-[#2D3A49] bg-[#0F161F] px-2 py-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[9px] font-semibold text-[#DCE8F7]">{template.name}</div>
+                        <div className="text-[8px] text-[#788BA1]">{template.sourceKind} · {template.effects.length} effects · {Object.values(template.keyframes).reduce((sum, frames) => sum + (frames?.length ?? 0), 0)} keyframes</div>
+                      </div>
+                      <button type="button" disabled={!compatible}
+                        onClick={() => selectedClip && onApplyUserMotionTemplate(template, selectedClip.id)}
+                        title={compatible ? 'Apply to selected layer' : 'Select a ' + template.sourceKind + ' layer'}
+                        className="rounded border border-[#36557C] bg-[#1A2B42] px-2 py-1.5 text-[9px] font-semibold text-[#BFDBFE] disabled:opacity-35">Apply</button>
+                      <button type="button" onClick={() => setUserMotionTemplates((previous) => previous.filter((item) => item.id !== template.id))}
+                        aria-label={`Delete ${template.name}`} className="rounded border border-[#49343A] bg-[#281C22] p-1.5 text-[#E5A5AF]"><Trash2 className="h-3 w-3" /></button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {motionTemplateMessage && <p role="status" className="text-[8px] leading-4 text-[#A7D7BE]">{motionTemplateMessage}</p>}
+          </div>
           {!selectedClip && <p className="text-[9px] text-[#D6A96A]">Select a clip in the Timeline to apply an animation preset.</p>}
         </section>
       )}
