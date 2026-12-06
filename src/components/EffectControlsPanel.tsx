@@ -1552,6 +1552,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               fallbackStart={selectedClip.pathProps.fillColor === 'transparent' ? '#38BDF8' : selectedClip.pathProps.fillColor}
               fallbackEnd={selectedClip.pathProps.strokeColor}
               onChange={(fillGradient) => onUpdatePathProps(selectedClip.id, { fillGradient })} />
+            <button type="button" onClick={() => onUpdatePathProps(selectedClip.id, { fillColor: 'transparent', fillGradient: undefined, fillOpacity: 100 })}
+              className="rounded border border-[#344255] bg-[#111720] px-2 py-1.5 text-[9px] text-[#C8D5E6] hover:bg-[#202D3E]">Clear Path Fill</button>
             <label className="block space-y-1">
               <span className="flex justify-between text-[10px] text-[#9BA1AD]"><span>Fill Opacity</span><span className="font-mono text-[#C4B5FD]">{selectedClip.pathProps.fillOpacity ?? 100}%</span></span>
               <input type="range" min={0} max={100} step={1} value={selectedClip.pathProps.fillOpacity ?? 100}
