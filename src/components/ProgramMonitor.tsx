@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Repeat,
   Grid,
-  Hand,
   Scan,
   Box,
   Columns2,
@@ -85,19 +84,6 @@ function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>,
   };
 }
 
-const SEQUENCE_PRESETS = [
-  { id: 'youtube1080', label: 'YouTube · 16:9 · Full HD', width: 1920, height: 1080, fps: 30 },
-  { id: 'youtube4k', label: 'YouTube · 16:9 · 4K UHD', width: 3840, height: 2160, fps: 30 },
-  { id: 'hd720', label: '16:9 HD · 1280×720', width: 1280, height: 720, fps: 30 },
-  { id: 'reels916', label: 'Instagram Reels · 9:16', width: 1080, height: 1920, fps: 60 },
-  { id: 'tiktok916', label: 'TikTok · 9:16', width: 1080, height: 1920, fps: 30 },
-  { id: 'shorts916', label: 'YouTube Shorts · 9:16', width: 1080, height: 1920, fps: 60 },
-  { id: 'facebookSquare', label: 'Facebook Feed · 1:1 Square', width: 1080, height: 1080, fps: 30 },
-  { id: 'facebookPortrait', label: 'Facebook / Instagram · 4:5', width: 1080, height: 1350, fps: 30 },
-  { id: 'cinema239', label: 'Cinema · 2.39:1', width: 2560, height: 1072, fps: 24 },
-  { id: 'scope21', label: '21:9 Cinema · 2560×1080', width: 2560, height: 1080, fps: 24 },
-  { id: 'square2k', label: 'Square · 2160×2160', width: 2160, height: 2160, fps: 30 },
-  { id: 'story4k', label: 'Vertical · 4K', width: 2160, height: 3840, fps: 30 },
 ] as const;
 
 const DEFAULT_ORBIT_VIEW: ViewportOrbitState = {
@@ -293,7 +279,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [viewportPans, setViewportPans] = useState<Record<ViewportCameraAngle, { x: number; y: number }>>({
     active: { x: 0, y: 0 }, top: { x: 0, y: 0 }, front: { x: 0, y: 0 }, right: { x: 0, y: 0 }, orbit: { x: 0, y: 0 },
   });
-  const [panToolActive, setPanToolActive] = useState(false);
   const [paintColor, setPaintColor] = useState('#FF557A');
   const [paintSize, setPaintSize] = useState(0.014);
   const [paintOpacity, setPaintOpacity] = useState(100);
@@ -301,7 +286,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const paintGestureRef = useRef<{ clipId: string; stroke: PaintStroke; centerX: number; centerY: number; rotationRad: number; scaleX: number; scaleY: number; baseWidth: number; baseHeight: number } | null>(null);
   const cloneSourceRef = useRef<{ x: number; y: number } | null>(null);
   const [panDraggingAngle, setPanDraggingAngle] = useState<ViewportCameraAngle | null>(null);
-  useEffect(() => { setPanToolActive(tool === 'hand'); }, [tool]);
   useEffect(() => { cloneSourceRef.current = null; paintGestureRef.current = null; }, [selectedClipId, tool]);
   const panGestureRef = useRef<{ pointerId: number; angle: ViewportCameraAngle; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [activeZoomAngle, setActiveZoomAngle] = useState<ViewportCameraAngle>('active');
@@ -324,7 +308,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
     : previewQuality === 'ultra' ? 1.25
-    : viewLayout === '4-views' ? 0.5
+    : (viewLayout === '4-views' || viewLayout === '3-views') ? 0.5
     : isPlaying ? 0.65 : 1;
   const handlePreviewWheel = (event: React.WheelEvent<HTMLDivElement>, angle: ViewportCameraAngle) => {
     // The preview never scrolls; the wheel is reserved for viewport zoom.
@@ -342,7 +326,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   };
 
   const handleViewportPanStart = (event: React.PointerEvent<HTMLDivElement>, angle: ViewportCameraAngle) => {
-    if (!panToolActive || event.button !== 0) return;
+    if (!(tool === 'hand') || event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     const origin = viewportPans[angle];
@@ -1263,6 +1247,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       ? [singleAngle]
       : viewLayout === '2-views-h' || viewLayout === '2-views-v'
       ? ['active', 'top']
+      : viewLayout === '3-views'
+      ? ['active', 'top', 'front']
       : ['active', 'top', 'front', 'right'];
 
   return (
@@ -1281,115 +1267,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               Click subject · Shift + add · Alt + remove
             </span>
           )}
-          {onUpdateComposition ? (
-            <select
-              aria-label="Sequence Aspect & Resolution Preset"
-              value={
-                SEQUENCE_PRESETS.find(
-                  (p) =>
-                    p.width === composition.width &&
-                    p.height === composition.height &&
-                    p.fps === composition.fps
-                )?.id ?? 'custom'
-              }
-              onChange={(e) => {
-                const p = SEQUENCE_PRESETS.find((x) => x.id === e.target.value);
-                if (p) {
-                  onUpdateComposition({
-                    width: p.width,
-                    height: p.height,
-                    fps: p.fps,
-                    fitMode: 'cover',
-                    fitPositionX: 50,
-                    fitPositionY: 50,
-                  });
-                }
-              }}
-              className="bg-[#111215] border border-[#2B303A] rounded px-1.5 py-0.5 text-[11px] font-mono-tabular text-[#C8CDD6] focus:outline-none hover:border-[#3B82F6]"
-            >
-              {SEQUENCE_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label} · {p.fps}fps
-                </option>
-              ))}
-              {!SEQUENCE_PRESETS.some(
-                (p) =>
-                  p.width === composition.width &&
-                  p.height === composition.height &&
-                  p.fps === composition.fps
-              ) && (
-                <option value="custom">
-                  {composition.width}×{composition.height} · {composition.fps}fps
-                </option>
-              )}
-            </select>
-          ) : (
-            <span className="text-[11px] text-[#7E8594] font-mono-tabular whitespace-nowrap">
-              {composition.width}×{composition.height} · {composition.fps}fps
-            </span>
-          )}
-          {onUpdateComposition && (
-            <details className="relative">
-              <summary className="list-none cursor-pointer rounded border border-[#2B303A] bg-[#111215] px-2 py-0.5 text-[10px] text-[#C8CDD6] hover:border-[#3B82F6]">Custom</summary>
-              <div className="absolute left-0 top-full mt-1 w-56 rounded border border-[#303744] bg-[#181A1F] p-2.5 shadow-2xl z-[90] space-y-2">
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="text-[10px] text-[#9BA1AD]">Width
-                    <input
-                      type="number"
-                      aria-label="Custom Sequence Width"
-                      min={1}
-                      max={8192}
-                      step={2}
-                      value={composition.width}
-                      onChange={(e) => {
-                        const width = Math.max(1, Math.min(8192, Math.round(Number(e.target.value) || composition.width)));
-                        onUpdateComposition({ width });
-                      }}
-                      onBlur={() => {
-                        if (composition.width < 64) onUpdateComposition({ width: 64 });
-                      }}
-                      className="mt-1 w-full bg-[#0B0D10] border border-[#2B303A] rounded px-1.5 py-1 text-[11px] text-white"
-                    />
-                  </label>
-                  <label className="text-[10px] text-[#9BA1AD]">Height
-                    <input
-                      type="number"
-                      aria-label="Custom Sequence Height"
-                      min={1}
-                      max={8192}
-                      step={2}
-                      value={composition.height}
-                      onChange={(e) => {
-                        const height = Math.max(1, Math.min(8192, Math.round(Number(e.target.value) || composition.height)));
-                        onUpdateComposition({ height });
-                      }}
-                      onBlur={() => {
-                        if (composition.height < 64) onUpdateComposition({ height: 64 });
-                      }}
-                      className="mt-1 w-full bg-[#0B0D10] border border-[#2B303A] rounded px-1.5 py-1 text-[11px] text-white"
-                    />
-                  </label>
-                </div>
-                <label className="block text-[10px] text-[#9BA1AD]">Frame Rate · {composition.fps}fps
-                  <input
-                    type="range"
-                    aria-label="Custom Sequence Frame Rate"
-                    min={12}
-                    max={120}
-                    step={1}
-                    value={composition.fps}
-                    onChange={(e) => onUpdateComposition({ fps: Number(e.target.value) })}
-                    className="mt-1 w-full studio-slider"
-                  />
-                </label>
-                <button
-                  type="button"
-                  onClick={() => onUpdateComposition({ fitMode: 'cover', fitPositionX: 50, fitPositionY: 50 })}
-                  className="text-[9px] text-[#93C5FD] hover:text-white"
-                >Reset crop to center</button>
-              </div>
-            </details>
-          )}
+          <span className="text-[10px] font-mono-tabular text-[#7E8594] whitespace-nowrap">{composition.width}×{composition.height} · {composition.fps}fps</span>
           {onUpdateComposition && (
             <select
               aria-label="Sequence Media Fit Mode"
@@ -1442,70 +1320,19 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* View Mode Switcher: 1 View / 2H / 2V / 4 Quad */}
-          <div
-            role="group"
+          <select
             aria-label="Viewport Layout Mode"
-            className="flex items-center gap-0.5 bg-[#111215] p-0.5 rounded border border-[#2B303A]"
+            title="Preview layout"
+            value={viewLayout}
+            onChange={(event) => onChangeViewLayout(event.target.value as typeof viewLayout)}
+            className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-[#C8CDD6] focus:outline-none"
           >
-            <button
-              type="button"
-              onClick={() => onChangeViewLayout('1-view')}
-              title="1 View"
-              aria-label="1 View"
-              aria-pressed={viewLayout === '1-view'}
-              className={`p-1 rounded transition-colors ${
-                viewLayout === '1-view'
-                  ? 'bg-[#3B82F6] text-white'
-                  : 'text-[#9BA1AD] hover:text-white'
-              }`}
-            >
-              <Square className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeViewLayout('2-views-h')}
-              title="2 Views Horizontal"
-              aria-label="2 Views Horizontal"
-              aria-pressed={viewLayout === '2-views-h'}
-              className={`p-1 rounded transition-colors ${
-                viewLayout === '2-views-h'
-                  ? 'bg-[#3B82F6] text-white'
-                  : 'text-[#9BA1AD] hover:text-white'
-              }`}
-            >
-              <Columns2 className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeViewLayout('2-views-v')}
-              title="2 Views Vertical"
-              aria-label="2 Views Vertical"
-              aria-pressed={viewLayout === '2-views-v'}
-              className={`p-1 rounded transition-colors ${
-                viewLayout === '2-views-v'
-                  ? 'bg-[#3B82F6] text-white'
-                  : 'text-[#9BA1AD] hover:text-white'
-              }`}
-            >
-              <Rows2 className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeViewLayout('4-views')}
-              title="Quad View · Active Camera + Top + Front + Right"
-              aria-label="4 Views Quad"
-              aria-pressed={viewLayout === '4-views'}
-              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                viewLayout === '4-views'
-                  ? 'bg-[#3B82F6] text-white'
-                  : 'text-[#9BA1AD] hover:text-white'
-              }`}
-            >
-              <LayoutGrid className="w-3 h-3" />
-              <span className="hidden xl:inline">Quad</span>
-            </button>
-          </div>
+            <option value="1-view">1 View</option>
+            <option value="2-views-h">2 Views · Horizontal</option>
+            <option value="2-views-v">2 Views · Vertical</option>
+            <option value="3-views">3 Views</option>
+            <option value="4-views">Quad View</option>
+          </select>
 
           {viewLayout === '1-view' && (
             <select
@@ -1543,14 +1370,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <option value="100">100%</option><option value="125">125%</option><option value="150">150%</option>
             <option value="200">200%</option><option value="250">250%</option>
           </select>
-          <button
-            type="button"
-            onClick={() => setPanToolActive((active) => !active)}
-            title={panToolActive ? 'Exit Hand Tool' : 'Hand Tool · Drag the preview to pan'}
-            aria-label="Toggle Hand Tool"
-            aria-pressed={panToolActive}
-            className={`rounded p-1.5 transition-colors ${panToolActive ? 'bg-[#253B57] text-[#93C5FD]' : 'text-[#9BA1AD] hover:bg-[#232730] hover:text-white'}`}
-          ><Hand className="h-3.5 w-3.5" /></button>
           {['brush', 'clone', 'eraser'].includes(tool) && (
             <div className="flex items-center gap-2 rounded-md border border-[#3D394A] bg-[#17151E] px-2 py-1">
               <span className="text-[9px] font-semibold text-[#C7B8E8]">{tool === 'brush' ? 'Brush' : tool === 'clone' ? 'Clone' : 'Eraser'}</span>
@@ -1713,7 +1532,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               key={angle}
               data-view-angle={angle}
               onMouseEnter={() => setActiveZoomAngle(angle)}
-              className={`relative border border-[#2B303A] overflow-hidden ${
+              className={`relative border border-[#2B303A] overflow-hidden ${angle === 'active' && viewLayout === '3-views' ? 'row-span-2' : ''} ${
                 angle === 'active' && showTransparencyGrid
                   ? 'checkerboard-bg'
                   : 'bg-black'
@@ -1743,7 +1562,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 </div>
               )}
               <div
-                className={`absolute inset-0 overflow-hidden touch-none ${panToolActive ? (panDraggingAngle === angle ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+                className={`absolute inset-0 overflow-hidden touch-none ${(tool === 'hand') ? (panDraggingAngle === angle ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
                 data-testid={`viewport-scroll-${angle}`}
                 onWheel={(event) => handlePreviewWheel(event, angle)}
                 onMouseEnter={() => setActiveZoomAngle(angle)}
@@ -1781,9 +1600,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
                 previewOverflow={angle === 'active' ? previewOverflow : 0}
-                onPointerDown={panToolActive ? undefined : handleCanvasPointerDown}
-                onPointerMove={panToolActive ? undefined : handleCanvasPointerMove}
-                onPointerUp={panToolActive ? undefined : handleCanvasPointerUp}
+                onPointerDown={(tool === 'hand') ? undefined : handleCanvasPointerDown}
+                onPointerMove={(tool === 'hand') ? undefined : handleCanvasPointerMove}
+                onPointerUp={(tool === 'hand') ? undefined : handleCanvasPointerUp}
               />
                 </div>
               </div>

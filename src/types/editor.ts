@@ -101,7 +101,7 @@ export type WorkspacePreset =
   | 'fusion'
   | 'fairlight';
 
-export type ViewLayoutMode = '1-view' | '2-views-h' | '2-views-v' | '4-views';
+export type ViewLayoutMode = '1-view' | '2-views-h' | '2-views-v' | '3-views' | '4-views';
 
 export type ViewportCameraAngle = 'active' | 'top' | 'front' | 'right' | 'orbit';
 
