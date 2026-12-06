@@ -3456,7 +3456,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const baselineShiftPx = Math.max(-1000, Math.min(1000, tp.baselineShift ?? 0));
       const widestLine = Math.max(0, ...textLines.map((line) => renderCtx.measureText(line).width));
       baseW = Math.max(120, widestLine + textPadding * 2);
-      baseH = Math.max(48, textLines.length * leadingPx + textPadding * 2);
+      const safePathRadius = Math.max(80, Math.min(1200, tp.textPathRadius ?? 360));
+      const safeWaveAmplitude = Math.max(0, Math.min(240, tp.textPathAmplitude ?? 24));
+      const pathSagitta = tp.textPathMode === 'arc-up' || tp.textPathMode === 'arc-down'
+        ? safePathRadius * (1 - Math.cos(Math.min(1.45, widestLine / (2 * safePathRadius))))
+        : tp.textPathMode === 'wave' ? safeWaveAmplitude * 2 : 0;
+      baseH = Math.max(48, textLines.length * leadingPx + textPadding * 2 + pathSagitta);
 
       renderCtx.save();
       renderCtx.translate(animOffsetX, animOffsetY);
@@ -3468,6 +3473,42 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         textLines.forEach((line, index) => {
           const y = (index - (textLines.length - 1) / 2) * leadingPx - baselineShiftPx + offsetY;
           const justifyLine = tp.align === 'justify' && index < textLines.length - 1;
+          if (tp.textPathMode && tp.textPathMode !== 'none' && !justifyLine) {
+            const characters = Array.from(line);
+            const advances = characters.map((character) => renderCtx.measureText(character).width + tp.letterSpacing);
+            const lineWidth = Math.max(0, advances.reduce((sum, value) => sum + value, 0) - tp.letterSpacing);
+            let cursor = -lineWidth / 2;
+            const radius = Math.max(80, Math.min(1200, tp.textPathRadius ?? 360));
+            const amplitude = Math.max(0, Math.min(240, tp.textPathAmplitude ?? 24));
+            const maxAngle = Math.min(1.45, lineWidth / (2 * radius));
+            const sagitta = radius * (1 - Math.cos(maxAngle));
+            characters.forEach((character, characterIndex) => {
+              const advance = advances[characterIndex] ?? tp.fontSize * 0.5;
+              const centerX = cursor + advance / 2;
+              let pathX = centerX;
+              let pathY = y;
+              let rotation = 0;
+              if (tp.textPathMode === 'arc-up' || tp.textPathMode === 'arc-down') {
+                const angle = centerX / radius;
+                const direction = tp.textPathMode === 'arc-up' ? 1 : -1;
+                pathY += direction * (radius * (1 - Math.cos(angle)) - sagitta / 2);
+                rotation = direction * angle;
+              } else if (tp.textPathMode === 'wave') {
+                const wavelength = Math.max(80, Math.min(1600, tp.textPathRadius ?? 360));
+                const phase = (centerX / wavelength) * Math.PI * 2;
+                pathY += Math.sin(phase) * amplitude;
+                rotation = Math.atan2(amplitude * Math.PI * 2 * Math.cos(phase), wavelength);
+              }
+              renderCtx.save();
+              renderCtx.translate(pathX + offsetX, pathY);
+              renderCtx.rotate(rotation);
+              if (mode === 'stroke') renderCtx.strokeText(character, 0, 0);
+              else renderCtx.fillText(character, 0, 0);
+              renderCtx.restore();
+              cursor += advance;
+            });
+            return;
+          }
           if (justifyLine) {
             const words = line.trim().split(/\s+/).filter(Boolean);
             if (words.length > 1) {
