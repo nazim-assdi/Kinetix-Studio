@@ -64,7 +64,7 @@ import { applyMotionPresetToClip } from '../data/motionPresets';
 import { findStaleAudioClipIds, reverseAudioSamples } from '../audio/audioEngine';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './catalogVariants';
 import { MEGA_CATALOG, DAVINCI_LUTS } from '../data/megaCatalog';
-import { PROCEDURAL_TEXTURE_PRESETS } from '../data/textureLibrary';
+import { PROCEDURAL_TEXTURE_CATALOG, PROCEDURAL_TEXTURE_PRESETS } from '../data/textureLibrary';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { evaluateEffectParamValue, evaluateEffectStackAtTime, isEffectActiveAtTime, toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './effectKeyframes';
 import { BUILT_IN_EFFECT_TEMPLATES, createEffectStackTemplate, instantiateEffectStack, parseEffectStackTemplate } from './effectTemplates';
@@ -997,7 +997,7 @@ test('MEGA_CATALOG contains 1000+ presets, transitions with SFX, and DaVinci LUT
 });
 
 test('creative library exposes thousands of unique catalog entries with expanded asset categories', () => {
-  assert.ok(MEGA_CATALOG.length > 8000 && MEGA_CATALOG.length <= 8474, `Expected duplicate-free catalog, got ${MEGA_CATALOG.length}`);
+  assert.ok(MEGA_CATALOG.length > 9000 && MEGA_CATALOG.length <= 9474, `Expected expanded duplicate-free catalog, got ${MEGA_CATALOG.length}`);
   const effectSignatures = MEGA_CATALOG
     .filter((item) => item.category === 'Effects' && item.effectType)
     .map((item) => `${item.effectType}:${JSON.stringify(Object.entries(item.effectParams ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`);
@@ -2370,7 +2370,10 @@ test('professional procedural texture library contains 1,000 unique material pre
     preset.roughness >= 0.04 && preset.roughness <= 1 &&
     preset.scale > 0 && preset.palette.length === 6
   ));
-  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Textures').length, 1000);
+  assert.equal(PROCEDURAL_TEXTURE_CATALOG.length, 1000);
+  const catalogTextureIds = new Set(MEGA_CATALOG.filter((item) => item.category === 'Textures').map((item) => item.id));
+  assert.ok(PROCEDURAL_TEXTURE_CATALOG.every((item) => catalogTextureIds.has(item.id)));
+  assert.ok(catalogTextureIds.size >= 1000, 'The complete texture catalog also retains earlier texture presets');
 });
 
 test('texture presets cover common architectural, natural, industrial and digital surfaces', () => {
