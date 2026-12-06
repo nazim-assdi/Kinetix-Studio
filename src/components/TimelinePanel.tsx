@@ -371,6 +371,17 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     grouped.forEach((lane) => lane.sort((left, right) => left.start - right.start));
     return grouped;
   }, [clips]);
+  const editPointTimes = useMemo(
+    () => Array.from(new Set(clips.flatMap((clip) => [clip.start, clip.start + clip.duration]))).sort((a, b) => a - b),
+    [clips]
+  );
+  const seekToAdjacentEditPoint = (direction: -1 | 1) => {
+    const tolerance = 0.5 / Math.max(1, composition.fps);
+    const target = direction > 0
+      ? editPointTimes.find((time) => time > playheadTime + tolerance)
+      : [...editPointTimes].reverse().find((time) => time < playheadTime - tolerance);
+    if (target !== undefined) onSeek(target);
+  };
   const syncHeaderScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const lanes = lanesScrollRef.current;
     if (lanes && Math.abs(lanes.scrollTop - event.currentTarget.scrollTop) > 1) {
@@ -619,7 +630,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       const viewport = lanesScrollRef.current;
       const target = event.target as HTMLElement | null;
       if (!viewport?.matches(':hover') || target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (event.key === 'PageUp' || event.key === 'PageDown') {
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        event.preventDefault();
+        seekToAdjacentEditPoint(event.key === 'ArrowUp' ? 1 : -1);
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        const direction = event.key === 'ArrowRight' ? 1 : -1;
+        const frameStep = (event.shiftKey ? 5 : 1) / Math.max(1, composition.fps);
+        onSeek(clamp(playheadTime + direction * frameStep, 0, Math.max(composition.duration, ...clips.map((clip) => clip.start + clip.duration))));
+      } else if (event.key === 'PageUp' || event.key === 'PageDown') {
         event.preventDefault();
         const direction = event.key === 'PageDown' ? 1 : -1;
         if (event.altKey) viewport.scrollTop = Math.max(0, viewport.scrollTop + direction * viewport.clientHeight * 0.75);
@@ -634,7 +653,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     };
     window.addEventListener('keydown', handleTimelineNavigation);
     return () => window.removeEventListener('keydown', handleTimelineNavigation);
-  }, [composition.fps]);
+  }, [composition.fps, composition.duration, clips, playheadTime, onSeek, editPointTimes]);
 
   const totalWidth = Math.max(1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
   const handleZoomCornerPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -1124,9 +1143,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       {/* Timeline Top Control Strip */}
       <div className="h-9 shrink-0 px-3 bg-[#181A1F] border-b border-[#2B303A] flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <span className="font-mono-tabular text-xs font-semibold text-[#E6E8EC]">
-            {formatTimecode(playheadTime, composition.fps)}
-          </span>
+          <div className="flex items-center gap-0.5" aria-label="Timeline edit-point navigation">
+            <button type="button" aria-label="Previous Edit Point" title="Previous edit point (Arrow Down)"
+              onClick={() => seekToAdjacentEditPoint(-1)}
+              className="rounded p-1 text-[#91A4BC] hover:bg-[#252B35] hover:text-white">
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <span className="font-mono-tabular text-xs font-semibold text-[#E6E8EC]">
+              {formatTimecode(playheadTime, composition.fps)}
+            </span>
+            <button type="button" aria-label="Next Edit Point" title="Next edit point (Arrow Up)"
+              onClick={() => seekToAdjacentEditPoint(1)}
+              className="rounded p-1 text-[#91A4BC] hover:bg-[#252B35] hover:text-white">
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
           <div className="h-3.5 w-px bg-[#2B303A]" />
           <button
             type="button"
