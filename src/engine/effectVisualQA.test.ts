@@ -7,7 +7,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { createEffectInstance, EFFECT_LIBRARY } from './timelineOps';
 import { renderRegisteredPluginEffect, listRegisteredEffectPlugins } from './effectPlugins';
 import type { EffectItem, TimelineClip } from '../types/editor';
-import { createMediaCache, renderCompositionFrame } from '../renderer/canvasRenderer';
+import { createMediaCache, renderCompositionFrame, settleNativeOpenFxFrame } from '../renderer/canvasRenderer';
 
 const mediaDir = resolve(process.env.KINETIX_QA_MEDIA_DIR ?? 'artifacts/visual-qa-media');
 const reportPath = resolve(process.env.KINETIX_QA_REPORT_PATH ?? 'artifacts/effect-visual-qa-report.json');
@@ -558,6 +558,44 @@ test('six text motion effects render with alpha on a transparent title source', 
     assert.ok(metrics.opaqueCoverage > 0.001, effectId + ' produced no visible title pixels.');
     report.renderResults.push({ group: 'transparent-title', effectId, ...metrics });
   }
+});
+
+test('native OpenFX frame settling redraws the canvas after each ordered filter completes', async () => {
+  const mediaCache = createMediaCache();
+  let completedFilters = 0;
+  let renderPasses = 0;
+  const renderFrame = () => {
+    renderPasses += 1;
+    if (completedFilters >= 2) return;
+    const filterIndex = completedFilters;
+    const key = 'native-filter-' + filterIndex;
+    const pending = Promise.resolve().then(() => {
+      completedFilters += 1;
+    }).finally(() => {
+      mediaCache.nativeOpenFxPromises.delete(key);
+    });
+    mediaCache.nativeOpenFxPromises.set(key, pending);
+  };
+
+  await settleNativeOpenFxFrame(mediaCache, renderFrame);
+  assert.equal(completedFilters, 2, 'Both serial native filters should complete.');
+  assert.equal(renderPasses, 3, 'A final redraw must composite the last completed filter output.');
+  assert.equal(mediaCache.nativeOpenFxPromises.size, 0);
+});
+
+test('native OpenFX frame settling rejects plugin render failures', async () => {
+  const mediaCache = createMediaCache();
+  const pending = Promise.resolve().then(() => {
+    mediaCache.nativeOpenFxLastError = 'Fixture plug-in failed to render.';
+  }).finally(() => {
+    mediaCache.nativeOpenFxPromises.delete('broken-filter');
+  });
+  mediaCache.nativeOpenFxPromises.set('broken-filter', pending);
+
+  await assert.rejects(
+    settleNativeOpenFxFrame(mediaCache, () => undefined),
+    /Fixture plug-in failed to render/
+  );
 });
 
 after(() => {
