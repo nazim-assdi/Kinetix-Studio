@@ -84,8 +84,6 @@ function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>,
   };
 }
 
-] as const;
-
 const DEFAULT_ORBIT_VIEW: ViewportOrbitState = {
   yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0,
 };

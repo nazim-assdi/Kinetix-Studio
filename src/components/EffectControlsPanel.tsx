@@ -1011,9 +1011,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </div>
             </section>
 
-            {/* Parent Layer, Blend Mode, Track Matte & Speed Remapping */}              </div>}
-            </section>
-
             {/* Parent Layer, Blend Mode, Track Matte & Speed Remapping */}
             <div className="pt-1 space-y-2">
               <div className="flex items-center justify-between gap-2">
