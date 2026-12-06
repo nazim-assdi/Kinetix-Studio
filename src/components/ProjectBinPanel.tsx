@@ -297,6 +297,63 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     return () => { cancelled = true; };
   }, []);
 
+  const scanNativeOpenFxPlugins = async () => {
+    const bridge = window.kinetixDesktop;
+    if (!bridge?.scanOpenFxPlugins) {
+      setNativeOpenFxError('Native OpenFX scanning requires the packaged desktop build with its C++ worker.');
+      return;
+    }
+    setNativeOpenFxScanning(true);
+    setNativeOpenFxError('');
+    setNativeOpenFxMessage('');
+    try {
+      const result = await bridge.scanOpenFxPlugins();
+      if (!result) {
+        setNativeOpenFxMessage('OpenFX scan cancelled.');
+        return;
+      }
+      setNativeOpenFxFolder(result.folder);
+      setNativeOpenFxPlugins(result.plugins);
+      setNativeOpenFxMessage(result.plugins.length
+        ? result.plugins.length + ' native effect plug-in(s) discovered. Enable only trusted publishers.'
+        : 'No compatible OpenFX bundles were found in this folder.');
+      if (result.errors.length) {
+        setNativeOpenFxMessage((previous => previous ? previous + ' ' : '') + result.errors.length + ' candidate bundle(s) could not be inspected.');
+      }
+    } catch (error) {
+      setNativeOpenFxError(error instanceof Error ? error.message : 'Native OpenFX scan failed.');
+    } finally {
+      setNativeOpenFxScanning(false);
+    }
+  };
+
+  const enableNativeOpenFxPlugin = async (plugin: typeof nativeOpenFxPlugins[number]) => {
+    if (!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind)) {
+      setNativeOpenFxError('Select a compatible visual timeline clip before adding a native effect.');
+      return;
+    }
+    if (!window.kinetixDesktop?.enableOpenFxPlugin || !nativeOpenFxFolder) {
+      setNativeOpenFxError('Native plug-in approval is unavailable. Scan the plug-in folder again.');
+      return;
+    }
+    setNativeOpenFxError('');
+    try {
+      const enabled = await window.kinetixDesktop.enableOpenFxPlugin({
+        pluginFolder: nativeOpenFxFolder,
+        library: plugin.library,
+        identifier: plugin.identifier,
+      });
+      if (!enabled) {
+        setNativeOpenFxMessage('Plug-in enable was cancelled.');
+        return;
+      }
+      onApplyNativeOpenFx(plugin);
+      setNativeOpenFxMessage('Added ' + plugin.identifier + ' to the selected timeline clip.');
+    } catch (error) {
+      setNativeOpenFxError(error instanceof Error ? error.message : 'The native OpenFX plug-in could not be enabled.');
+    }
+  };
+
   const q = query.trim().toLowerCase();
   const filteredAssets = assets.filter((a) => a.name.toLowerCase().includes(q));
   const filteredFonts = systemFonts.filter((font) => font.toLowerCase().includes(q));
@@ -929,6 +986,32 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 Select a timeline layer to see a live effect preview in the Program Monitor, or drag an effect onto a layer.
               </div>
             )}
+            <section className="space-y-2 rounded-lg border border-[#5B4A32] bg-[#201B15] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold text-[#F2D6A6]">Native OpenFX · CPU host</span>
+                <span className="text-[8px] text-[#BDA47F]">8-bit RGBA filter</span>
+              </div>
+              <p className="text-[9px] leading-4 text-[#BFAE92]">Loads approved OFX bundles in a separate native worker and can render standard single-input filter effects on this clip. GPU/OpenGL, overlay, generator, transition and multi-input effects are not supported by this first host.</p>
+              <button type="button" disabled={nativeOpenFxScanning}
+                onClick={() => void scanNativeOpenFxPlugins()}
+                className="w-full rounded border border-[#655033] bg-[#312719] px-2.5 py-2 text-[10px] font-semibold text-[#F4D9A9] hover:bg-[#40321F] disabled:opacity-50">
+                {nativeOpenFxScanning ? 'Scanning OFX bundles…' : nativeOpenFxFolder ? 'Rescan OpenFX Plug-in Folder' : 'Scan OpenFX Plug-in Folder'}
+              </button>
+              {nativeOpenFxMessage && <p role="status" className="text-[9px] leading-4 text-[#D7C29F]">{nativeOpenFxMessage}</p>}
+              {nativeOpenFxError && <p role="alert" className="text-[9px] leading-4 text-[#FCA5A5]">{nativeOpenFxError}</p>}
+              {nativeOpenFxPlugins.map((plugin) => (
+                <div key={plugin.identifier + plugin.library} className="space-y-1.5 rounded border border-[#4D402F] bg-[#171511] p-2">
+                  <div className="break-all text-[9px] font-semibold text-[#F1E5D2]">{plugin.identifier}</div>
+                  <div className="font-mono text-[8px] text-[#B5A48B]">{plugin.api} · API {plugin.apiVersion} · v{plugin.versionMajor}.{plugin.versionMinor}</div>
+                  <button type="button"
+                    disabled={!selectedClip || ['audio', 'camera', 'light', 'null'].includes(selectedClip.kind)}
+                    onClick={() => void enableNativeOpenFxPlugin(plugin)}
+                    className="w-full rounded bg-[#72502A] px-2 py-1.5 text-[9px] font-semibold text-white hover:bg-[#8B642F] disabled:cursor-not-allowed disabled:opacity-40">
+                    Enable &amp; Add to Selected Clip
+                  </button>
+                </div>
+              ))}
+            </section>
             <div className="px-0.5 text-[9px] text-[#758195]">
               {filteredEffects.length} effects · Open a card to preview it on the selected clip
             </div>
