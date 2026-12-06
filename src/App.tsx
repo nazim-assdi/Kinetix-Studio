@@ -46,6 +46,7 @@ import { applyMotionPresetToClip } from './data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './engine/catalogVariants';
 import { DAVINCI_LUTS, DEFAULT_COLOR_GRADE } from './data/megaCatalog';
 import { renderProceduralTextureDataUrl } from './data/textureLibrary';
+import { renderGraphicPngDataUrl } from './data/graphicAssetLibrary';
 import {
   evaluateAnimatableValue,
   evaluateClipTransform,
@@ -2669,6 +2670,33 @@ export default function App() {
     targetClipId: string | null = selectedClipId
   ) => {
     const targetClip = clips.find((clip) => clip.id === targetClipId) ?? null;
+
+    if (item.iconPresetId || item.pngAssetPresetId) {
+      const kind = item.iconPresetId ? 'icon' : 'png';
+      const presetId = item.iconPresetId ?? item.pngAssetPresetId!;
+      const imageData = renderGraphicPngDataUrl(presetId, 512, kind);
+      if (!imageData || !imageData.startsWith('data:image/png;base64,')) {
+        setSaveBadgeText('Transparent PNG generation failed');
+        window.setTimeout(() => setSaveBadgeText(null), 1800);
+        return;
+      }
+      const familyName = item.category === 'Icon Sets' ? 'Icon' : 'PNG Asset';
+      const asset: ProjectAsset = {
+        id: `asset_${presetId}_${Date.now().toString(36)}`,
+        name: item.name,
+        kind: 'image',
+        src: imageData,
+        duration: Math.max(3, targetClip?.duration ?? 8),
+        width: 512,
+        height: 512,
+        thumbnail: imageData,
+      };
+      setAssets((previous) => [asset, ...previous]);
+      insertAssetToTimeline(asset, undefined, targetClip?.start ?? playheadRef.current);
+      setSaveBadgeText(familyName + ' added · Transparent PNG');
+      window.setTimeout(() => setSaveBadgeText(null), 1800);
+      return;
+    }
 
     if (item.texturePresetId) {
       const textureData = renderProceduralTextureDataUrl(item.texturePresetId, 512);
