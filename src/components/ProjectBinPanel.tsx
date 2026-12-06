@@ -784,21 +784,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         className="mt-1 w-full rounded-md border border-[#354052] bg-[#0E1219] px-2 py-1.5 text-xs text-white outline-none focus:border-[#5B8ED9]"
                       />
                     </label>
-                    <label className="text-[10px] text-[#9AA8BB]">Weight
-                      <select
-                        aria-label="Text Font Weight"
-                        value={String(selectedTextProps.fontWeight)}
+                    <label className="text-[10px] text-[#9AA8BB]">Variable Font Weight · {selectedTextProps.fontWeight}
+                      <input
+                        aria-label="Variable Font Weight"
+                        type="range"
+                        min={100}
+                        max={900}
+                        step={1}
+                        value={selectedTextProps.fontWeight}
                         onChange={(event) => onUpdateSelectedTextProps({ fontWeight: Number(event.target.value) })}
-                        className="mt-1 w-full rounded-md border border-[#354052] bg-[#0E1219] px-2 py-1.5 text-xs text-white outline-none focus:border-[#5B8ED9]"
-                      >
-                        <option value="300">Light</option>
-                        <option value="400">Regular</option>
-                        <option value="500">Medium</option>
-                        <option value="600">Semibold</option>
-                        <option value="700">Bold</option>
-                        <option value="800">Extra Bold</option>
-                        <option value="900">Black</option>
-                      </select>
+                        className="mt-2 w-full accent-[#60A5FA]"
+                      />
                     </label>
                   </div>
                   <div className="mt-2 grid grid-cols-3 gap-1">
@@ -811,6 +807,60 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         className={`rounded-md border px-2 py-1.5 text-[10px] capitalize transition-colors ${selectedTextProps.align === align ? 'border-[#5B8ED9] bg-[#263A57] text-white' : 'border-[#354052] bg-[#111720] text-[#9BAAC0] hover:text-white'}`}
                       >{align}</button>
                     ))}
+                  </div>
+                  <div className="mt-2 space-y-2 rounded-lg border border-[#35445A] bg-[#111720] p-2.5">
+                    <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#8FA5C2]">Advanced Typography</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-[9px] text-[#9AA8BB]">Letter Spacing · {selectedTextProps.letterSpacing}px
+                        <input type="range" min={-10} max={60} step={0.5} value={selectedTextProps.letterSpacing}
+                          onChange={(event) => onUpdateSelectedTextProps({ letterSpacing: Number(event.target.value) })}
+                          className="mt-1 w-full accent-[#60A5FA]" />
+                      </label>
+                      <label className="text-[9px] text-[#9AA8BB]">Line Height · {Math.round(selectedTextProps.lineHeight ?? selectedTextProps.fontSize * 1.22)}px
+                        <input type="range" min={12} max={240} step={1} value={selectedTextProps.lineHeight ?? selectedTextProps.fontSize * 1.22}
+                          onChange={(event) => onUpdateSelectedTextProps({ lineHeight: Number(event.target.value) })}
+                          className="mt-1 w-full accent-[#60A5FA]" />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button type="button" onClick={() => onUpdateSelectedTextProps({ fontStyle: selectedTextProps.fontStyle === 'italic' ? 'normal' : 'italic' })}
+                        aria-pressed={selectedTextProps.fontStyle === 'italic'}
+                        className={`rounded border px-2 py-1.5 text-[9px] font-semibold ${selectedTextProps.fontStyle === 'italic' ? 'border-[#60A5FA] bg-[#203653] text-white' : 'border-[#354052] bg-[#0E1219] text-[#9BAAC0]'}`}>
+                        Italic {selectedTextProps.fontStyle === 'italic' ? 'On' : 'Off'}
+                      </button>
+                      <label className="text-[9px] text-[#9AA8BB]">Baseline Shift · {selectedTextProps.baselineShift ?? 0}px
+                        <input type="range" min={-120} max={120} step={1} value={selectedTextProps.baselineShift ?? 0}
+                          onChange={(event) => onUpdateSelectedTextProps({ baselineShift: Number(event.target.value) })}
+                          className="mt-1 w-full accent-[#60A5FA]" />
+                      </label>
+                    </div>
+                    <label className="block text-[9px] text-[#9AA8BB]">Text on Path
+                      <select aria-label="Text on Path Style" value={selectedTextProps.textPathMode ?? 'none'}
+                        onChange={(event) => onUpdateSelectedTextProps({ textPathMode: event.target.value as NonNullable<TextLayerProps['textPathMode']> })}
+                        className="mt-1 w-full rounded border border-[#354052] bg-[#0E1219] px-2 py-1.5 text-[10px] text-white">
+                        <option value="none">Straight Baseline</option>
+                        <option value="arc-up">Arc Up</option>
+                        <option value="arc-down">Arc Down</option>
+                        <option value="wave">Wave</option>
+                      </select>
+                    </label>
+                    {(selectedTextProps.textPathMode === 'arc-up' || selectedTextProps.textPathMode === 'arc-down' || selectedTextProps.textPathMode === 'wave') && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="text-[9px] text-[#9AA8BB]">Path Radius / Wavelength · {selectedTextProps.textPathRadius ?? 360}px
+                          <input type="range" min={80} max={1200} step={5} value={selectedTextProps.textPathRadius ?? 360}
+                            onChange={(event) => onUpdateSelectedTextProps({ textPathRadius: Number(event.target.value) })}
+                            className="mt-1 w-full accent-[#60A5FA]" />
+                        </label>
+                        {selectedTextProps.textPathMode === 'wave' && (
+                          <label className="text-[9px] text-[#9AA8BB]">Wave Amplitude · {selectedTextProps.textPathAmplitude ?? 24}px
+                            <input type="range" min={0} max={240} step={1} value={selectedTextProps.textPathAmplitude ?? 24}
+                              onChange={(event) => onUpdateSelectedTextProps({ textPathAmplitude: Number(event.target.value) })}
+                              className="mt-1 w-full accent-[#60A5FA]" />
+                          </label>
+                        )}
+                      </div>
+                    )}
+                    <p className="text-[8px] leading-4 text-[#687B92]">Weight range can use a font's variable weight axis when the selected installed font supports it. Text Animator presets remain available in the Motion / Presets libraries.</p>
                   </div>
                 </>
               ) : (
