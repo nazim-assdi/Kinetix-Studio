@@ -65,7 +65,7 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
     onUpdateCaptions(captionClip.id, { cues: [...cp.cues, nextCue] });
   };
 
-  const handleAutoSyncCues = () => {
+  const handleInsertSampleCues = () => {
     const generated: CaptionCue[] = [
       { id: 'auto_1', start: 0.4, end: 2.8, text: 'Precision 3D Motion Graphics' },
       { id: 'auto_2', start: 3.0, end: 5.4, text: 'Multi-Track NLE & Speed Ramping' },
@@ -116,11 +116,11 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
         </button>
         <button
           type="button"
-          onClick={handleAutoSyncCues}
+          onClick={handleInsertSampleCues}
           className="flex items-center justify-center gap-1 py-1.5 px-2 rounded bg-[#232730] hover:bg-[#2C313D] text-[11px] font-medium text-[#E6E8EC]"
         >
           <Sparkles className="w-3 h-3 text-[#F59E0B]" />
-          <span>Auto Sync</span>
+          <span>Sample Cues</span>
         </button>
       </div>
 
@@ -189,6 +189,8 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
           </select>
         </div>
       </div>
+
+      <p className="text-[9px] leading-4 text-[#7F8EA2]">Sample Cues inserts example timing only. Automatic speech-to-text transcription needs a separate speech recognition service.</p>
 
       {/* Cue List */}
       <div className="space-y-1.5">
