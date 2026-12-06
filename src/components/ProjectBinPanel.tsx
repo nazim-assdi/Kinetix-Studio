@@ -54,7 +54,7 @@ import {
   TimelineTrack,
   TextLayerProps,
 } from '../types/editor';
-import { EFFECT_LIBRARY } from '../engine/timelineOps';
+import { EFFECT_CATEGORY_ORDER, EFFECT_LIBRARY } from '../engine/timelineOps';
 import { MEGA_CATALOG } from '../data/megaCatalog';
 import { DaVinciColorPanel } from './DaVinciColorPanel';
 import { MotionTrackerPanel } from './MotionTrackerPanel';
@@ -267,6 +267,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     (e) =>
       e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q)
   );
+  const filteredEffectGroups = EFFECT_CATEGORY_ORDER
+    .map((category) => ({ category, items: filteredEffects.filter((effect) => effect.category === category) }))
+    .filter((group) => group.items.length > 0);
   const filteredEffectPresets = SHADER_EFFECT_PRESET_ITEMS.filter((item) =>
     !q || [item.name, item.description, item.effectType ?? ''].join(' ').toLowerCase().includes(q)
   );
@@ -809,73 +812,83 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             <div className="px-0.5 text-[9px] text-[#758195]">
               {filteredEffects.length} effects · Open a card to preview it on the selected clip
             </div>
-            {filteredEffects.map((fx) => {
-              const disabled =
-                !selectedClip ||
-                selectedClip.kind === 'audio' ||
-                selectedClip.kind === 'camera' ||
-                selectedClip.kind === 'light';
-              const previewItem: MotionPresetItem = {
-                id: `core_${fx.type}`, name: fx.name, vendor: 'FX', category: 'Effects',
-                description: fx.description, accentColor: '#8B5CF6', effectType: fx.type,
-              };
-              const expanded = expandedEffectId === fx.type;
-              return (
-                <div
-                  key={fx.type}
-                  draggable
-                  onDragStart={(event) => {
-                    event.dataTransfer.setData('application/x-kinetix-effect', fx.type);
-                    event.dataTransfer.effectAllowed = 'copy';
-                  }}
-                  onMouseEnter={() => onPreviewCatalogPreset(previewItem)}
-                  onMouseLeave={() => { if (expandedEffectId !== fx.type) onPreviewCatalogPreset(null); }}
-                  className={`rounded bg-[#14161A] border transition-colors ${expanded ? 'border-[#8B5CF6]/65 bg-[#171923]' : 'border-[#262B34] hover:border-[#8B5CF6]/50'} ${disabled ? 'opacity-80' : ''}`}
-                >
-                  <div className="flex items-stretch gap-1.5 p-2">
-                    <button
-                      type="button"
-                      aria-expanded={expanded}
-                      onClick={() => {
-                        const next = expanded ? null : fx.type;
-                        setExpandedEffectId(next);
-                        onPreviewCatalogPreset(next ? previewItem : null);
-                      }}
-                      className="min-w-0 flex-1 flex items-start gap-2 text-left"
-                    >
-                      <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#A78BFA] transition-transform ${expanded ? 'rotate-180' : ''}`} />
-                      <span className="min-w-0">
-                        <span className="block text-xs font-medium text-[#E6E8EC]">{fx.name}</span>
-                        <span className="block text-[10px] text-[#7E8594] truncate">{fx.category}</span>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
-                      aria-label={`Apply ${fx.name}`}
-                      title={disabled ? 'Select a compatible visual clip first' : `Apply ${fx.name}`}
-                      className="shrink-0 self-start rounded bg-[#28213B] px-2 py-1 text-[10px] font-semibold text-[#D8C8FF] hover:bg-[#48346C] disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      Apply
-                    </button>
-                  </div>
-                  {expanded && (
-                    <div className="space-y-2 border-t border-[#30283F] px-2.5 py-2">
-                      
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
-                        className="w-full rounded bg-[#3A2A5A] px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-[#513879] disabled:opacity-40"
+            {filteredEffectGroups.map((group) => (
+              <details key={group.category} open={group.category === 'Blur & Sharpen' || q.length > 0}
+                className="group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#192231] px-2.5 py-2 text-[10px] font-semibold text-[#C7D7EA] hover:bg-[#202D3E]">
+                  <span>{group.category}<span className="ml-1.5 text-[9px] font-normal text-[#72839A]">{group.items.length}</span></span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FA7C5] transition-transform group-open:rotate-180" />
+                </summary>
+                <div className="space-y-1.5 p-1.5">
+                  {group.items.map((fx) => {
+                    const disabled =
+                      !selectedClip ||
+                      selectedClip.kind === 'audio' ||
+                      selectedClip.kind === 'camera' ||
+                      selectedClip.kind === 'light';
+                    const previewItem: MotionPresetItem = {
+                      id: `core_${fx.type}`, name: fx.name, vendor: 'FX', category: 'Effects',
+                      description: fx.description, accentColor: '#8B5CF6', effectType: fx.type,
+                    };
+                    const expanded = expandedEffectId === fx.type;
+                    return (
+                      <div
+                        key={fx.type}
+                        draggable
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData('application/x-kinetix-effect', fx.type);
+                          event.dataTransfer.effectAllowed = 'copy';
+                        }}
+                        onMouseEnter={() => onPreviewCatalogPreset(previewItem)}
+                        onMouseLeave={() => { if (expandedEffectId !== fx.type) onPreviewCatalogPreset(null); }}
+                        className={`rounded bg-[#14161A] border transition-colors ${expanded ? 'border-[#8B5CF6]/65 bg-[#171923]' : 'border-[#262B34] hover:border-[#8B5CF6]/50'} ${disabled ? 'opacity-80' : ''}`}
                       >
-                        Apply {fx.name}
-                      </button>
-                    </div>
-                  )}
+                        <div className="flex items-stretch gap-1.5 p-2">
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            onClick={() => {
+                              const next = expanded ? null : fx.type;
+                              setExpandedEffectId(next);
+                              onPreviewCatalogPreset(next ? previewItem : null);
+                            }}
+                            className="min-w-0 flex-1 flex items-start gap-2 text-left"
+                          >
+                            <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#A78BFA] transition-transform ${expanded ? 'rotate-180' : ''}`} />
+                            <span className="min-w-0">
+                              <span className="block text-xs font-medium text-[#E6E8EC]">{fx.name}</span>
+                              <span className="block text-[10px] text-[#7E8594] truncate">{fx.category}</span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
+                            aria-label={`Apply ${fx.name}`}
+                            title={disabled ? 'Select a compatible visual clip first' : `Apply ${fx.name}`}
+                            className="shrink-0 self-start rounded bg-[#28213B] px-2 py-1 text-[10px] font-semibold text-[#D8C8FF] hover:bg-[#48346C] disabled:cursor-not-allowed disabled:opacity-35"
+                          >
+                            Apply
+                          </button>
+                        </div>
+                        {expanded && (
+                          <div className="space-y-2 border-t border-[#30283F] px-2.5 py-2">
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
+                              className="w-full rounded bg-[#3A2A5A] px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-[#513879] disabled:opacity-40"
+                            >
+                              Apply {fx.name}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
+              </details>
+            ))}
             {filteredEffectPresets.length > 0 && (
               <section className="space-y-1.5 border-t border-[#2A323E] pt-3">
                 <div className="flex items-center justify-between gap-2 px-0.5">
