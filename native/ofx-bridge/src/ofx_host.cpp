@@ -9,6 +9,10 @@
 #include <map>
 #include <cmath>
 #include <cstdio>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <sstream>
 #include <string>
 #include <vector>
@@ -530,6 +534,11 @@ int describeOpenFxPlugin(const std::string& folder, const std::string& identifie
 } // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  // Raw RGBA frames are binary; disable CRT newline and Ctrl+Z translation.
+  _setmode(_fileno(stdin), _O_BINARY);
+  _setmode(_fileno(stdout), _O_BINARY);
+#endif
   if (argc == 4 && std::string(argv[1]) == "--describe") {
     return describeOpenFxPlugin(argv[2], argv[3]);
   }
