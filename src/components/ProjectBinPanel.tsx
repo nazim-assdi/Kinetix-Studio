@@ -72,13 +72,26 @@ import { TextDesignShelf } from './TextDesignShelf';
 import { TEXT_DESIGNS } from '../data/textDesigns';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
 import { PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
-import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG, renderIconPngDataUrl, renderTransparentPngDataUrl } from '../data/graphicAssetLibrary';
+import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG, renderGraphicPngDataUrl, renderGraphicSvgDataUrl, renderIconPngDataUrl, renderTransparentPngDataUrl } from '../data/graphicAssetLibrary';
 
 export type { LeftDockTab } from '../types/editor';
 
 const PRESET_LIBRARY_ITEMS = MEGA_CATALOG.filter((item) => item.category !== 'Effects' && item.category !== 'Transition');
 const TRANSITION_LIBRARY_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Transition');
 const SHADER_EFFECT_PRESET_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Effects');
+
+function downloadGraphicAsset(presetId: string, kind: 'icon' | 'png', format: 'svg' | 'png', size: number) {
+  const dataUrl = format === 'svg'
+    ? renderGraphicSvgDataUrl(presetId, kind)
+    : renderGraphicPngDataUrl(presetId, size, kind);
+  if (!dataUrl || typeof document === 'undefined') return;
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = presetId + '-' + (format === 'svg' ? 'vector' : size + 'x' + size) + '.' + format;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
 
 interface ProjectBinPanelProps {
   assets: ProjectAsset[];
@@ -107,7 +120,7 @@ interface ProjectBinPanelProps {
   onToggleMask: (clipId: string) => void;
   onToggleColorGrade: (clipId: string) => void;
   onToggle3D: (clipId: string) => void;
-  onApplyCatalogPreset: (item: MotionPresetItem) => void;
+  onApplyCatalogPreset: (item: MotionPresetItem, targetClipId?: string | null, graphicSize?: number) => void;
   onPreviewCatalogPreset: (item: MotionPresetItem | null) => void;
   onPreviewSfx: (preset: NonNullable<MotionPresetItem['sfxPreset']>) => void;
   onAddSfxToTimeline: (preset: NonNullable<MotionPresetItem['sfxPreset']>) => void;
@@ -198,6 +211,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [expandedEffectId, setExpandedEffectId] = useState<string | null>(null);
   const [expandedPresetId, setExpandedPresetId] = useState<string | null>(null);
+  const [graphicExportSize, setGraphicExportSize] = useState<2048 | 4096>(2048);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem('kinetix_library_favorites_v1') || '[]');
@@ -960,7 +974,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     </div>
                   ))}
                 </div>
-                <p className="text-[9px] leading-4 text-[#9CB0CA]">1,000 vector-style icon artworks across computer hardware, devices, networking, cloud, cybersecurity, AI, office, business, faceless professionals, teams, presentations and finance. Each icon is generated as a crisp transparent PNG.</p>
+                <p className="text-[9px] leading-4 text-[#9CB0CA]">1,000 icon artworks across computer hardware, devices, networking, cloud, cybersecurity, AI, office, business and faceless professionals. Export as real editable SVG vectors or transparent 2048/4096 PNG.</p>
                 <button type="button" onClick={() => { setCategoryFilter('Icon Sets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('packs'); }}
                   className="w-full rounded bg-[#294C78] px-2 py-1.5 text-[9px] font-semibold text-[#DCEBFF] hover:bg-[#365F91]">
                   Browse all {GRAPHIC_ICON_CATALOG.length.toLocaleString()} icons
@@ -980,7 +994,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     </div>
                   ))}
                 </div>
-                <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 alpha-transparent clipart-style PNG cutouts: laptops, desktop PCs, monitors, servers, phones, office objects, company buildings, faceless men and women, business teams, meetings, developers, designers and commerce assets. No solid background layer is drawn.</p>
+                <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 alpha-transparent vector-style cutouts: laptops, PCs, servers, phones, company buildings, faceless professionals, teams, meetings, developers and commerce. Export SVG or 2048/4096 transparent PNG with no background.</p>
                 <button type="button" onClick={() => { setCategoryFilter('PNG Assets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('packs'); }}
                   className="w-full rounded bg-[#67462B] px-2 py-1.5 text-[9px] font-semibold text-[#FFF0D8] hover:bg-[#805A38]">
                   Browse all {TRANSPARENT_PNG_CATALOG.length.toLocaleString()} PNG assets
@@ -1174,6 +1188,35 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                               ? 'Use Play to audition this sound before adding it to the timeline.'
                               : 'The live effect or motion preset is previewed on the selected clip in the Program Monitor.'}
                         </p>
+                        {(preset.iconPresetId || preset.pngAssetPresetId) && (
+                          <div className="mt-2 space-y-1.5 rounded border border-[#2D4056] bg-[#111A26] p-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[9px] font-semibold text-[#BBD7F7]">Transparent asset export</span>
+                              <select
+                                aria-label="Graphic PNG export resolution"
+                                value={graphicExportSize}
+                                onChange={(event) => setGraphicExportSize(Number(event.target.value) === 4096 ? 4096 : 2048)}
+                                className="rounded border border-[#3A4C62] bg-[#182333] px-1.5 py-1 text-[9px] text-[#E3EFFC]"
+                              >
+                                <option value={2048}>2048 × 2048</option>
+                                <option value={4096}>4096 × 4096</option>
+                              </select>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => downloadGraphicAsset(preset.iconPresetId ?? preset.pngAssetPresetId!, preset.iconPresetId ? 'icon' : 'png', 'svg', graphicExportSize)}
+                                className="rounded bg-[#263B55] px-2 py-1.5 text-[9px] font-semibold text-[#D7E9FF] hover:bg-[#315274]"
+                              >Download SVG Vector</button>
+                              <button
+                                type="button"
+                                onClick={() => downloadGraphicAsset(preset.iconPresetId ?? preset.pngAssetPresetId!, preset.iconPresetId ? 'icon' : 'png', 'png', graphicExportSize)}
+                                className="rounded bg-[#1D4B43] px-2 py-1.5 text-[9px] font-semibold text-[#D5F8ED] hover:bg-[#276658]"
+                              >Download PNG {graphicExportSize.toLocaleString()}</button>
+                            </div>
+                            <p className="text-[8px] leading-3 text-[#8295AA]">Add to Timeline uses the selected PNG size. SVG remains resolution-independent.</p>
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5">
                         {activeTab === 'sfx' ? (
@@ -1187,7 +1230,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                             <button
                               type="button"
                               disabled={needsSelectedClip}
-                              onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(preset); }}
+                              onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(preset, undefined, graphicExportSize); }}
                               className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-35"
                             >{isAsset ? 'Add to Timeline' : 'Apply Preset'}</button>
                           </>
@@ -1208,7 +1251,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           <button
                             type="button"
                             disabled={needsSelectedClip}
-                            onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(preset); }}
+                            onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(preset, undefined, graphicExportSize); }}
                             className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-35"
                           >{isAsset ? 'Add to Timeline' : 'Apply'}</button>
                         </>
