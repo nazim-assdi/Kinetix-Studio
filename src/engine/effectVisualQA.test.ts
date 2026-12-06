@@ -6,7 +6,8 @@ import { dirname, resolve } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { createEffectInstance, EFFECT_LIBRARY } from './timelineOps';
 import { renderRegisteredPluginEffect, listRegisteredEffectPlugins } from './effectPlugins';
-import type { EffectItem } from '../types/editor';
+import type { EffectItem, TimelineClip } from '../types/editor';
+import { createMediaCache, renderCompositionFrame } from '../renderer/canvasRenderer';
 
 const mediaDir = resolve(process.env.KINETIX_QA_MEDIA_DIR ?? 'artifacts/visual-qa-media');
 const reportPath = resolve(process.env.KINETIX_QA_REPORT_PATH ?? 'artifacts/effect-visual-qa-report.json');
@@ -32,6 +33,18 @@ Object.defineProperty(globalThis, 'document', {
     createElement(tagName: string) {
       if (tagName.toLowerCase() !== 'canvas') throw new Error('Visual QA only supports canvas elements.');
       return makeCanvas(1, 1);
+    },
+    createElementNS(_namespace: string, tagName: string) {
+      if (tagName.toLowerCase() !== 'path') throw new Error('Visual QA only supports SVG path elements.');
+      let data = '';
+      return {
+        setAttribute(name: string, value: string) { if (name === 'd') data = value; },
+        getTotalLength() { return data ? 1000 : 0; },
+        getPointAtLength(distance: number) {
+          const safe = Math.max(0, Math.min(1000, distance));
+          return { x: safe, y: 220 + Math.sin(safe / 105) * 58 };
+        },
+      };
     },
   },
 });
@@ -235,6 +248,80 @@ test('2D to stereo depth conversion renders anaglyph, side-by-side and depth-map
     anaglyph: anaglyphMetrics,
     sideBySide: sideMetrics,
     depthMap: depthMetrics,
+  });
+});
+
+test('custom SVG text-on-path renders real glyph pixels and caches path geometry', () => {
+  const track = {
+    id: 'text_path_track', name: 'V1', kind: 'video' as const,
+    muted: false, solo: false, locked: false, visible: true, height: 72,
+  };
+  const makeTextClip = (mode: 'none' | 'custom'): TimelineClip => ({
+    id: 'text_path_' + mode,
+    assetId: 'text_asset',
+    trackId: track.id,
+    name: 'Custom Path Title',
+    kind: 'text',
+    start: 0,
+    duration: 4,
+    sourceIn: 0,
+    is3D: false,
+    blendMode: 'normal',
+    transform: { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+    keyframes: {},
+    effects: [],
+    volume: 100,
+    fadeIn: 0,
+    fadeOut: 0,
+    colorLabel: '#3B82F6',
+    textProps: {
+      text: 'KINETIX PATH',
+      fontSize: 68,
+      fontFamily: 'Arial',
+      color: '#FFFFFF',
+      fontWeight: 700,
+      letterSpacing: 2,
+      lineHeight: 82,
+      align: 'center',
+      textPathMode: mode,
+      textPathData: mode === 'custom' ? 'M 0 220 C 250 15 750 425 1000 220' : undefined,
+      backgroundEnabled: false,
+      strokeEnabled: false,
+    },
+  });
+  const renderTitle = (mode: 'none' | 'custom') => {
+    const canvas = makeCanvas(640, 360);
+    const mediaCache = createMediaCache();
+    const clip = makeTextClip(mode);
+    renderCompositionFrame({
+      canvas: canvas as unknown as HTMLCanvasElement,
+      composition: { name: 'Text Path QA', width: 640, height: 360, fps: 30, duration: 4, backgroundColor: '#101010' },
+      tracks: [track],
+      clips: [clip],
+      playheadTime: 1,
+      selectedClipId: null,
+      showSafeMargins: false,
+      showTransparencyGrid: false,
+      isPlaying: false,
+      mediaCache,
+      drawGizmo: false,
+      quality: 'preview',
+    });
+    return { canvas, mediaCache, clip };
+  };
+  const straight = renderTitle('none');
+  const curved = renderTitle('custom');
+  const straightMetrics = pixelMetrics(straight.canvas);
+  const curvedMetrics = pixelMetrics(curved.canvas);
+  assert.ok(straightMetrics.opaqueCoverage > 0.02, 'Straight title should render visible glyph pixels.');
+  assert.ok(curvedMetrics.opaqueCoverage > 0.02, 'Custom SVG path title should render visible glyph pixels.');
+  assert.notEqual(curvedMetrics.pixelSha256, straightMetrics.pixelSha256, 'Curved glyph placement must change actual rendered pixels.');
+  assert.ok(curved.mediaCache.textPathCaches.has(curved.clip.id), 'Custom SVG path geometry should be cached per text layer.');
+  report.renderResults.push({
+    group: 'custom-svg-text-path',
+    straight: straightMetrics,
+    curved: curvedMetrics,
+    cachedPath: curved.mediaCache.textPathCaches.has(curved.clip.id),
   });
 });
 
