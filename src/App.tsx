@@ -2667,14 +2667,16 @@ export default function App() {
   // Apply any item from 1000+ Mega Catalog (Presets, Transitions w/ SFX, Live Shaders, DaVinci LUTs)
   const handleApplyCatalogPreset = (
     item: MotionPresetItem,
-    targetClipId: string | null = selectedClipId
+    targetClipId: string | null = selectedClipId,
+    graphicSize = 2048
   ) => {
     const targetClip = clips.find((clip) => clip.id === targetClipId) ?? null;
 
     if (item.iconPresetId || item.pngAssetPresetId) {
       const kind = item.iconPresetId ? 'icon' : 'png';
       const presetId = item.iconPresetId ?? item.pngAssetPresetId!;
-      const imageData = renderGraphicPngDataUrl(presetId, 512, kind);
+      const outputSize = graphicSize === 4096 ? 4096 : 2048;
+      const imageData = renderGraphicPngDataUrl(presetId, outputSize, kind);
       if (!imageData || !imageData.startsWith('data:image/png;base64,')) {
         setSaveBadgeText('Transparent PNG generation failed');
         window.setTimeout(() => setSaveBadgeText(null), 1800);
@@ -2687,8 +2689,8 @@ export default function App() {
         kind: 'image',
         src: imageData,
         duration: Math.max(3, targetClip?.duration ?? 8),
-        width: 512,
-        height: 512,
+        width: outputSize,
+        height: outputSize,
         thumbnail: imageData,
       };
       setAssets((previous) => [asset, ...previous]);
