@@ -2796,15 +2796,20 @@ export async function settleNativeOpenFxFrame(
     mediaCache.nativeOpenFxLastError = '';
     renderFrame();
     const pending = [...mediaCache.nativeOpenFxPromises.values()];
-    if (pending.length) await Promise.all(pending);
+    if (pending.length === 0) {
+      if (mediaCache.nativeOpenFxLastError) {
+        throw new Error(mediaCache.nativeOpenFxLastError);
+      }
+      // This redraw consumed every ready cached native output without queuing
+      // another effect, so the canvas now contains the completed effect stack.
+      return;
+    }
+    await Promise.all(pending);
     if (mediaCache.nativeOpenFxLastError) {
       throw new Error(mediaCache.nativeOpenFxLastError);
     }
-    if (mediaCache.nativeOpenFxPromises.size === 0) {
-      // The final redraw consumed all ready cached outputs and did not enqueue
-      // another effect in the stack.
-      return;
-    }
+    // The next pass is required to composite the newly completed frame and,
+    // for stacked OFX filters, discover the next filter's updated input.
   }
   throw new Error('Native OpenFX effect stack did not settle within 12 passes.');
 }
