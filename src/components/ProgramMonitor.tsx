@@ -26,6 +26,7 @@ import {
   CompositionSettings,
   LayerMask,
   PathPoint,
+  PaintStroke,
   TimelineClip,
   TimelineTrack,
   MotionPresetItem,
