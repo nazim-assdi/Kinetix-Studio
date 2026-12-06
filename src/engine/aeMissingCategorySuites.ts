@@ -307,7 +307,7 @@ const blurEffects: EffectPluginEffect[] = [
     }
     out.restore();
   }),
-  fx('cc-radial-fast-blur', 'CC Radial Fast Blur', 'Blur & Sharpen', 'Fast GPU-style radial zoom approximation with a fixed low-cost sample pattern.', [
+  fx('cc-radial-fast-blur', 'CC Radial Fast Blur', 'Blur & Sharpen', 'Fast low-cost CPU radial zoom approximation with a fixed sample pattern.', [
     param('amount', 'Amount', 28, -100, 100), param('x', 'Center X', 50, 0, 100), param('y', 'Center Y', 50, 0, 100),
     param('quality', 'Quality', 1, 1, 3, 1),
   ], (input, out, frame, v) => {
