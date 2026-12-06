@@ -388,20 +388,244 @@ function resolvePreset(id: string, kind: 'icon' | 'png'): GraphicAssetPreset | u
 }
 
 /** Renders a genuine transparent PNG using an unpainted canvas; the canvas background remains alpha=0. */
-export function renderGraphicPngDataUrl(presetId: string, size = 512, kind: 'icon' | 'png' = 'png'): string | null {
-  const cacheKey = presetId + ':' + size + ':' + kind;
+
+function buildGraphicSvgMarkup(preset: GraphicAssetPreset): string {
+  const rich = preset.kind === 'png';
+  const color = preset.accent;
+  const pale = preset.base;
+  const dark = preset.detail;
+  const line = 10 + (preset.index % 5);
+  const outline = rich ? dark : color;
+  const mainFill = rich ? 'url(#graphic-accent)' : 'none';
+  const softFill = rich ? pale : 'none';
+  const rect = (x: number, y: number, w: number, h: number, radius = 16, fill = softFill, stroke = outline, width = line) =>
+    "<rect x='" + x + "' y='" + y + "' width='" + w + "' height='" + h + "' rx='" + radius + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + width + "'/>";
+  const circle = (x: number, y: number, r: number, fill = mainFill, stroke = outline, width = line) =>
+    "<circle cx='" + x + "' cy='" + y + "' r='" + r + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + width + "'/>";
+  const ellipse = (x: number, y: number, rx: number, ry: number, fill = mainFill, stroke = outline, width = line) =>
+    "<ellipse cx='" + x + "' cy='" + y + "' rx='" + rx + "' ry='" + ry + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + width + "'/>";
+  const path = (d: string, fill = 'none', stroke = outline, width = line) =>
+    "<path d='" + d + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + width + "' stroke-linecap='round' stroke-linejoin='round'/>";
+  const screen = (x: number, y: number, w: number, h: number) =>
+    rect(x, y, w, h, 22, rich ? dark : 'none', outline) +
+    rect(x + 13, y + 13, w - 26, h - 26, 11, softFill, rich ? dark : color, Math.max(5, line - 3)) +
+    rect(x + 31, y + 34, Math.max(42, w * 0.3), 10, 5, mainFill, 'none', 0) +
+    rect(x + 31, y + 57, w * 0.55, 7, 3, rich ? dark : color, 'none', 0) +
+    rect(x + 31, y + 77, w * 0.4, 7, 3, rich ? dark : color, 'none', 0);
+  const person = (cx: number, cy: number, scale: number, jacket: string, variant: number) => {
+    const hair = variant % 2 === 0
+      ? "<path d='M-48 -79 Q-55 -153 0 -153 Q55 -153 48 -79 Q30 -112 0 -110 Q-30 -112 -48 -79Z' fill='" + dark + "'/>"
+      : '';
+    const lapel = variant % 3 === 0
+      ? path('M-18 -35 L0 5 L18 -35', 'none', '#F8FAFC', 8)
+      : variant % 3 === 1
+        ? path('M0 -35 L0 54', 'none', '#F8FAFC', 7)
+        : '';
+    return "<g transform='translate(" + cx + " " + cy + ") scale(" + scale + ")'>" +
+      hair +
+      ellipse(0, -79, 39, 49, dark, dark, 5) +
+      rect(-13, -39, 26, 27, 5, dark, dark, 2) +
+      path('M-76 118 L-54 -20 Q-47 -43 -18 -47 L18 -47 Q47 -43 54 -20 L76 118 Q0 145 -76 118Z', jacket, outline, 7) +
+      path('M-54 -20 L-20 -39 L0 6 L20 -39 L54 -20', 'none', outline, 6) +
+      lapel +
+      "</g>";
+  };
+
+  let art = '';
+  const variant = preset.index;
+  switch (preset.familyId) {
+    case 'laptops':
+      art = screen(-136, -139, 272, 207) +
+        path('M-171 83 L171 83 L137 119 Q0 132 -137 119Z', mainFill, outline) +
+        path('M-171 83 L171 83', 'none', outline, line + 3);
+      break;
+    case 'desktop-pcs':
+      art = screen(-161, -139, 222, 190) +
+        rect(91, -111, 99, 228, 16, mainFill) +
+        rect(108, -84, 65, 10, 4, rich ? pale : color, 'none', 0) +
+        rect(108, -61, 48, 8, 4, rich ? pale : color, 'none', 0) +
+        circle(157, 68, 9, rich ? color : 'none', outline, 5) +
+        rect(-42, 52, 44, 68, 7, mainFill) +
+        rect(-119, 123, 240, 18, 8, mainFill);
+      break;
+    case 'monitors':
+    case 'all-in-one':
+      art = screen(-161, -137, 322, 218) +
+        path('M0 82 L0 136 M-83 141 L83 141', 'none', outline, line + 2) +
+        (preset.familyId === 'all-in-one' ? circle(0, -122, 5, rich ? pale : color, outline, 2) : '');
+      break;
+    case 'tablets':
+      art = rect(-145, -177, 290, 354, 30, mainFill) +
+        rect(-123, -151, 246, 302, 15, softFill, outline, 5) +
+        circle(0, 163, 7, rich ? color : 'none', outline, 4);
+      break;
+    case 'smartphones':
+      art = rect(-106, -181, 212, 362, 34, mainFill) +
+        rect(-86, -145, 172, 286, 16, softFill, outline, 5) +
+        rect(-20, -166, 40, 6, 3, rich ? pale : color, 'none', 0) +
+        circle(0, 160, 7, rich ? color : 'none', outline, 4);
+      break;
+    case 'keyboards':
+      art = rect(-187, -91, 374, 182, 22, mainFill);
+      for (let row = 0; row < 4; row++) for (let col = 0; col < 12; col++) {
+        art += rect(-169 + col * 28, -70 + row * 37, 21, 25, 5, rich ? pale : 'none', outline, 4);
+      }
+      art += rect(-90, 64, 180, 12, 5, rich ? pale : 'none', outline, 4);
+      break;
+    case 'mice':
+      art = ellipse(0, 0, 81, 119, mainFill, outline, line + 2) +
+        path('M0 -116 L0 -30', 'none', outline) +
+        rect(-8, -84, 16, 30, 8, rich ? pale : 'none', outline, 4);
+      break;
+    case 'headphones':
+      art = path('M-132 26 A132 132 0 0 1 132 26', 'none', outline, line + 8) +
+        rect(-158, 2, 62, 154, 25, mainFill) +
+        rect(96, 2, 62, 154, 25, mainFill) +
+        path('M-127 120 Q0 175 127 120', 'none', rich ? color : outline, 7);
+      break;
+    case 'cameras':
+      art = rect(-171, -92, 342, 205, 30, mainFill) +
+        rect(-103, -128, 108, 42, 12, mainFill) +
+        circle(37, 12, 82, softFill, outline, line + 2) +
+        circle(37, 12, 48, mainFill, outline, 7) +
+        circle(37, 12, 17, rich ? dark : 'none', outline, 5) +
+        circle(-124, -52, 9, rich ? pale : 'none', outline, 4);
+      break;
+    case 'servers':
+      for (let i = 0; i < 3; i++) {
+        art += rect(-145, -150 + i * 104, 290, 84, 15, mainFill);
+        art += circle(-105, -108 + i * 104, 9, rich ? pale : 'none', outline, 4);
+        art += rect(-77, -116 + i * 104, 178, 8, 4, rich ? pale : color, 'none', 0);
+        art += rect(-77, -96 + i * 104, 128, 7, 3, rich ? pale : color, 'none', 0);
+      }
+      break;
+    case 'networking':
+      art = circle(0, -80, 44, mainFill, outline);
+      for (let i = 0; i < 4; i++) {
+        const angle = i * Math.PI / 2;
+        const x = Math.round(Math.cos(angle) * 143);
+        const y = Math.round(-80 + Math.sin(angle) * 143);
+        art += path('M0 -80 L' + x + ' ' + y, 'none', outline, 9);
+        art += circle(x, y, 34, mainFill, outline);
+      }
+      break;
+    case 'cloud':
+      art = path('M-147 43 Q-177 -32 -103 -62 Q-69 -143 8 -112 Q85 -147 126 -69 Q197 -45 161 34 Q152 72 104 72 L-101 72 Q-137 72 -147 43Z', mainFill, outline, line + 2) +
+        path('M0 12 L0 142 M-38 104 L0 142 L38 104', 'none', outline, line + 2);
+      break;
+    case 'cybersecurity':
+      art = path('M0 -175 L143 -117 L126 43 Q104 130 0 177 Q-104 130 -126 43 L-143 -117Z', mainFill, outline, line + 2) +
+        rect(-51, -7, 102, 82, 15, softFill, outline) +
+        path('M-31 -7 L-31 -37 A31 31 0 0 1 31 -37 L31 -7', 'none', outline, line);
+      break;
+    case 'artificial-intelligence':
+      art = rect(-125, -133, 250, 266, 42, mainFill) +
+        path('M-65 -133 L-65 -174 M65 -133 L65 -174', 'none', outline, line) +
+        circle(-52, -15, 19, rich ? pale : 'none', outline, 7) +
+        circle(52, -15, 19, rich ? pale : 'none', outline, 7) +
+        path('M-54 63 L54 63', 'none', outline, line + 2) +
+        circle(0, -174, 10, rich ? color : 'none', outline, 5);
+      break;
+    case 'company-buildings':
+      art = rect(-151, -132, 302, 281, 17, mainFill);
+      for (let row = 0; row < 4 + (variant % 2); row++) for (let col = 0; col < 4; col++) {
+        art += rect(-126 + col * 67, -105 + row * 47, 43, 28, 5,
+          (row + col + variant) % 4 === 0 ? (rich ? pale : 'none') : (rich ? color : 'none'), outline, 4);
+      }
+      art += rect(-35, 93, 70, 56, 8, softFill, outline, 5);
+      break;
+    case 'office-workspaces':
+      art = screen(-91, -165, 182, 139) +
+        rect(-185, 3, 370, 22, 9, mainFill) +
+        path('M-147 25 L-147 139 M147 25 L147 139', 'none', outline, line + 2) +
+        path('M116 -43 L145 -95 L175 -43 M145 -95 L145 -108', 'none', outline, line) +
+        circle(145, -116, 22, softFill, outline, 6);
+      break;
+    case 'office-furniture':
+      art = rect(-110, -151, 220, 117, 28, mainFill) +
+        rect(-79, -32, 158, 120, 18, softFill, outline) +
+        path('M-77 87 L-77 141 M77 87 L77 141 M-135 98 L135 98', 'none', outline, line + 2) +
+        path('M-127 98 L-127 142 M127 98 L127 142', 'none', outline, line);
+      break;
+    case 'faceless-men':
+      art = person(0, 0, 1.28, mainFill, variant);
+      break;
+    case 'faceless-women':
+      art = person(0, 0, 1.28, mainFill, variant + 1) +
+        path('M-54 -91 Q-84 -197 0 -200 Q84 -197 54 -91 Q31 -133 0 -130 Q-31 -133 -54 -91Z', dark, dark, 3);
+      break;
+    case 'faceless-teams':
+      art = person(-112, 58, 0.76, mainFill, variant) +
+        person(0, 7, 1.02, softFill, variant + 1) +
+        person(112, 58, 0.76, mainFill, variant + 2);
+      break;
+    case 'meetings':
+      art = person(-112, -24, 0.55, mainFill, variant) +
+        person(-38, -55, 0.62, softFill, variant + 1) +
+        person(38, -55, 0.62, softFill, variant + 2) +
+        person(112, -24, 0.55, mainFill, variant + 3) +
+        ellipse(0, 80, 163, 57, mainFill, outline, line);
+      break;
+    case 'presentations':
+      art = screen(-167, -139, 334, 220) +
+        rect(-115, 21, 52, 42, 5, mainFill, outline, 5) +
+        rect(-30, -13, 52, 76, 5, mainFill, outline, 5) +
+        rect(55, -55, 52, 118, 5, mainFill, outline, 5) +
+        path('M0 82 L0 139 M-80 143 L80 143', 'none', outline, line + 2);
+      break;
+    case 'developers-designers':
+      art = person(-49, 7, 0.98, mainFill, variant) +
+        rect(73, -104, 118, 187, 17, mainFill) +
+        path('M97 -61 L167 -61 M97 -24 L149 -24 M97 13 L160 13 M97 50 L142 50', 'none', rich ? pale : color, 7);
+      break;
+    case 'finance-commerce':
+      art = rect(-147, -98, 294, 207, 23, mainFill) +
+        path('M-147 -37 L147 -37', 'none', outline, line + 3) +
+        rect(-109, 17, 92, 18, 6, rich ? pale : color, 'none', 0) +
+        circle(76, 41, 49, softFill, outline, line) +
+        path('M76 12 L76 70 M96 25 Q88 8 69 15 Q48 22 68 39 Q98 45 89 64 Q78 78 55 63', 'none', outline, 7);
+      break;
+    default:
+      art = circle(0, 0, 120, mainFill, outline, line + 2);
+  }
+
+  const scale = 0.97 + (preset.index % 5) * 0.012;
+  const rotation = (preset.index % 7) - 3;
+  const width = line + 2;
+  return "<svg xmlns='http://www.w3.org/2000/svg' width='2048' height='2048' viewBox='0 0 512 512' role='img' aria-label='" +
+    preset.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') +
+    "'><defs><linearGradient id='graphic-accent' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='" + color +
+    "'/><stop offset='100%' stop-color='" + dark + "'/></linearGradient><filter id='graphic-shadow' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='8' stdDeviation='7' flood-color='#0B1220' flood-opacity='.18'/></filter></defs>" +
+    "<g transform='translate(256 256) rotate(" + rotation + ") scale(" + scale + ")' stroke-width='" + width +
+    "' filter='url(#graphic-shadow)'>" + art + "</g></svg>";
+}
+
+/** Returns genuine editable SVG vector markup with no embedded raster image and no background rectangle. */
+export function renderGraphicSvgMarkup(presetId: string, kind: 'icon' | 'png' = 'png'): string | null {
+  const preset = resolvePreset(presetId, kind);
+  return preset ? buildGraphicSvgMarkup(preset) : null;
+}
+
+export function renderGraphicSvgDataUrl(presetId: string, kind: 'icon' | 'png' = 'png'): string | null {
+  const markup = renderGraphicSvgMarkup(presetId, kind);
+  return markup ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup) : null;
+}
+
+export function renderGraphicPngDataUrl(presetId: string, size = 2048, kind: 'icon' | 'png' = 'png'): string | null {
+  const outputSize = Math.max(64, Math.min(4096, Math.round(Number.isFinite(size) ? size : 2048)));
+  const cacheKey = presetId + ':' + outputSize + ':' + kind;
   const cached = previewCache.get(cacheKey);
   if (cached) return cached;
   const preset = resolvePreset(presetId, kind);
   if (!preset || typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = outputSize;
+  canvas.height = outputSize;
   const context = canvas.getContext('2d', { alpha: true, willReadFrequently: true });
   if (!context) return null;
   context.clearRect(0, 0, size, size);
   context.save();
-  context.scale(size / 512, size / 512);
+  context.scale(outputSize / 512, outputSize / 512);
   drawGlyph(context, preset, kind === 'png');
   context.restore();
   const result = canvas.toDataURL('image/png');
@@ -410,10 +634,10 @@ export function renderGraphicPngDataUrl(presetId: string, size = 512, kind: 'ico
   return result;
 }
 
-export function renderIconPngDataUrl(presetId: string, size = 256): string | null {
+export function renderIconPngDataUrl(presetId: string, size = 2048): string | null {
   return renderGraphicPngDataUrl(presetId, size, 'icon');
 }
 
-export function renderTransparentPngDataUrl(presetId: string, size = 512): string | null {
+export function renderTransparentPngDataUrl(presetId: string, size = 2048): string | null {
   return renderGraphicPngDataUrl(presetId, size, 'png');
 }
