@@ -923,6 +923,8 @@ export interface MotionPresetItem {
   lutName?: string;
   lutStrength?: number;
   lutMood?: 'cinema' | 'commercial' | 'documentary' | 'music-video' | 'wedding' | 'sci-fi' | 'travel' | 'tech';
+  /** ID of a deterministic procedural material texture from the built-in texture library. */
+  texturePresetId?: string;
   motionVariant?: CatalogMotionVariant;
   assetTemplate?: CatalogAssetTemplate;
   /** Multi-layer asset kit. Each template becomes its own editable timeline clip. */
