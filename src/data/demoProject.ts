@@ -220,6 +220,8 @@ export const INITIAL_TRACKS: TimelineTrack[] = [
     solo: false,
     locked: false,
     visible: true,
+    targeted: true,
+    syncLocked: true,
     height: 46,
   },
   {
@@ -230,6 +232,8 @@ export const INITIAL_TRACKS: TimelineTrack[] = [
     solo: false,
     locked: false,
     visible: true,
+    targeted: true,
+    syncLocked: true,
     height: 48,
   },
   {
