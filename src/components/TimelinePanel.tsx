@@ -435,7 +435,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   };
 
 
-  const commitTrackRename
   const commitTrackRename = (trackId: string | null = editingTrackId) => {
     if (!trackRenameCancelledRef.current && trackId && editingTrackName.trim()) {
       onRenameTrack?.(trackId, editingTrackName.trim().slice(0, 80));
