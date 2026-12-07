@@ -568,6 +568,10 @@ public:
 
   double _pixelScaleX = 1.0;
   double _pixelScaleY = 1.0;
+  void getViewportSize(double& width, double& height) const override {
+    width = 1920.0;
+    height = 1080.0;
+  }
   void getPixelScale(double& x, double& y) const override { x = _pixelScaleX; y = _pixelScaleY; }
   void getBackgroundColour(double& r, double& g, double& b) const override { r = 0.08; g = 0.09; b = 0.11; }
   bool getSuggestedColour(double&, double&, double&) const override { return false; }

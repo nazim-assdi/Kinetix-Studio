@@ -500,7 +500,7 @@ async function dispatchPersistentOpenFxFrame(
   inputBytes: Buffer,
   contextName: string,
   auxiliaryInputs: Array<{ clipName: string; bytes: Buffer }>,
-): Promise<Uint8Array> {
+): Promise<OpenFxFrameResult> {
   const key = [pluginFolder, identifier, width, height, contextName].join('\u0000');
   let worker = openFxWorkers.get(key);
   if (!worker || worker.closed || worker.child.killed) {
