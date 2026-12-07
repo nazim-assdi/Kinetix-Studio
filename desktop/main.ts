@@ -937,8 +937,9 @@ function startFfmpegForSession(session: RenderSession): void {
     ? ['-c:a', 'aac', '-b:a', quality.audioBitrate]
     : [...format.audioArgs];
   const inputPixelFormat = session.hdr10 ? 'rgba64le' : 'rgba';
+  // RGB input has no YUV matrix coefficients; only range, primaries and transfer apply.
   const inputColorArgs = session.hdr10
-    ? ['-color_range', 'pc', '-colorspace', 'gbr', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084']
+    ? ['-color_range', 'pc', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084']
     : [];
   const outputColorArgs = session.hdr10
     ? ['-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc',

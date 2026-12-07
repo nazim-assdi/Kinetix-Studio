@@ -132,9 +132,9 @@ try {
       label: 'PQ / Rec.2020 ProRes 422 HQ 10-bit',
       extension: 'mov',
       inputPixelFormat: 'rgba64le',
+      // RGB inputs have no YUV matrix coefficients: set range, primaries and transfer only.
       inputColorArgs: [
-        '-color_range', 'pc', '-colorspace', 'gbr',
-        '-color_primaries', 'bt2020', '-color_trc', 'smpte2084',
+        '-color_range', 'pc', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084',
       ],
       videoArgs: ['-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-vendor', 'apl0', '-tag:v', 'apch'],
       outputColorArgs: [
