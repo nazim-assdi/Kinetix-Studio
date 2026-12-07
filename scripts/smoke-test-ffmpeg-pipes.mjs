@@ -29,44 +29,112 @@ function writeFrame(stream, frame) {
   });
 }
 
-const directory = await mkdtemp(path.join(tmpdir(), 'kinetix-ffmpeg-smoke-'));
-const outputPath = path.join(directory, 'pipe-smoke.mp4');
-const audioPath = path.join(directory, 'audio.f32le');
-try {
+async function encodeAndDecode({ label, extension, videoArgs, audioArgs, containerArgs = [] }, directory, audioPath) {
+  const safeName = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const outputPath = path.join(directory, `smoke-${safeName}.${extension}`);
   const width = 320;
   const height = 240;
   const fps = 24;
-  // Same staged PCM file approach as the app: no simultaneous live audio pipe.
-  await writeFile(audioPath, Buffer.alloc(48_000 * 2 * 4));
   const args = [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-f', 'rawvideo', '-pixel_format', 'rgba',
     '-video_size', `${width}x${height}`, '-framerate', String(fps), '-i', 'pipe:0',
     '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', audioPath,
     '-map', '0:v:0', '-map', '1:a:0',
-    '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22',
-    '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-tag:v', 'avc1',
-    '-c:a', 'aac', '-b:a', '128k', '-af', 'apad', '-t', '1',
-    '-movflags', '+faststart', outputPath,
+    ...videoArgs,
+    ...audioArgs,
+    '-ar', '48000', '-af', 'apad', '-t', '1',
+    ...containerArgs,
+    outputPath,
   ];
   const child = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
   let stderr = '';
   child.stderr?.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
   const finished = new Promise((resolve, reject) => {
     child.once('error', reject);
-    child.once('close', (code) => code === 0 ? resolve() : reject(new Error(stderr || `FFmpeg exit code ${code}.`)));
+    child.once('close', (code) => code === 0 ? resolve() : reject(new Error(`${label} encode failed: ${stderr || `FFmpeg exit code ${code}.`}`)));
   });
 
   const frame = Buffer.alloc(width * height * 4);
-  for (let offset = 3; offset < frame.length; offset += 4) frame[offset] = 255;
+  for (let offset = 0; offset < frame.length; offset += 4) {
+    frame[offset] = (offset / 4) % 251;
+    frame[offset + 1] = 90;
+    frame[offset + 2] = 170;
+    frame[offset + 3] = 255;
+  }
   for (let index = 0; index < fps; index++) await writeFrame(child.stdin, frame);
   child.stdin.end();
   await finished;
 
   const file = await stat(outputPath);
-  if (file.size < 512) throw new Error(`Smoke-test MP4 is unexpectedly small (${file.size} bytes).`);
+  if (file.size < 512) throw new Error(`${label} output is unexpectedly small (${file.size} bytes).`);
   await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-i', outputPath, '-f', 'null', '-']);
-  console.log(`FFmpeg H.264/AAC smoke test passed: MP4 mux + decode, ${file.size} bytes.`);
+  console.log(`FFmpeg ${label} encode + decode passed: ${file.size} bytes.`);
+}
+
+const directory = await mkdtemp(path.join(tmpdir(), 'kinetix-ffmpeg-smoke-'));
+const audioPath = path.join(directory, 'audio.f32le');
+try {
+  // Same staged PCM file approach as the app: no simultaneous live audio pipe.
+  await writeFile(audioPath, Buffer.alloc(48_000 * 2 * 4));
+  const tests = [
+    {
+      label: 'H.264 / AAC',
+      extension: 'mp4',
+      videoArgs: ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-tag:v', 'avc1'],
+      audioArgs: ['-c:a', 'aac', '-b:a', '128k'],
+      containerArgs: ['-movflags', '+faststart'],
+    },
+    {
+      label: 'ProRes 422',
+      extension: 'mov',
+      videoArgs: ['-c:v', 'prores_ks', '-profile:v', '2', '-pix_fmt', 'yuv422p10le', '-vendor', 'apl0', '-tag:v', 'apcn'],
+      audioArgs: ['-c:a', 'pcm_s24le'],
+      containerArgs: ['-movflags', '+faststart'],
+    },
+    {
+      label: 'ProRes 422 HQ',
+      extension: 'mov',
+      videoArgs: ['-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-vendor', 'apl0', '-tag:v', 'apch'],
+      audioArgs: ['-c:a', 'pcm_s24le'],
+      containerArgs: ['-movflags', '+faststart'],
+    },
+    {
+      label: 'ProRes 4444 + alpha',
+      extension: 'mov',
+      videoArgs: ['-c:v', 'prores_ks', '-profile:v', '4', '-pix_fmt', 'yuva444p10le', '-vendor', 'apl0', '-tag:v', 'ap4h'],
+      audioArgs: ['-c:a', 'pcm_s24le'],
+      containerArgs: ['-movflags', '+faststart'],
+    },
+    {
+      label: 'DNxHR HQ',
+      extension: 'mov',
+      videoArgs: ['-c:v', 'dnxhd', '-profile:v', 'dnxhr_hq', '-pix_fmt', 'yuv422p'],
+      audioArgs: ['-c:a', 'pcm_s24le'],
+      containerArgs: ['-movflags', '+faststart'],
+    },
+    {
+      label: 'DNxHR HQX 10-bit',
+      extension: 'mov',
+      videoArgs: ['-c:v', 'dnxhd', '-profile:v', 'dnxhr_hqx', '-pix_fmt', 'yuv422p10le'],
+      audioArgs: ['-c:a', 'pcm_s24le'],
+      containerArgs: ['-movflags', '+faststart'],
+    },
+    {
+      label: 'DNxHR 444',
+      extension: 'mov',
+      videoArgs: ['-c:v', 'dnxhd', '-profile:v', 'dnxhr_444', '-pix_fmt', 'yuv444p10le'],
+      audioArgs: ['-c:a', 'pcm_s24le'],
+      containerArgs: ['-movflags', '+faststart'],
+    },
+    {
+      label: 'FFV1 lossless',
+      extension: 'mkv',
+      videoArgs: ['-c:v', 'ffv1', '-level', '3', '-coder', '1', '-context', '1', '-g', '1', '-slicecrc', '1', '-pix_fmt', 'bgra'],
+      audioArgs: ['-c:a', 'pcm_s24le'],
+    },
+  ];
+  for (const test of tests) await encodeAndDecode(test, directory, audioPath);
 } finally {
   await rm(directory, { recursive: true, force: true });
 }
