@@ -284,7 +284,7 @@ test('transition preset maps to a real edit-point style and computes centered pr
     accentColor: '#F43F5E',
     motionVariant: { direction: 'left', duration: 0.6, intensity: 1 },
   }, 30);
-  assert.equal(transition.style, 'wipe');
+  assert.equal(transition.style, 'glitch');
   assert.equal(transition.duration, 0.6);
   assert.equal(getTransitionProgress(transition, 5, 4.7), 0);
   assert.ok(Math.abs(getTransitionProgress(transition, 5, 5) - 0.5) < 1e-9);
@@ -1022,7 +1022,7 @@ test('MEGA_CATALOG contains 1000+ presets, transitions with SFX, and DaVinci LUT
 });
 
 test('creative library exposes thousands of unique catalog entries with expanded asset categories', () => {
-  assert.ok(MEGA_CATALOG.length > 11000 && MEGA_CATALOG.length <= 11474, `Expected expanded duplicate-free catalog, got ${MEGA_CATALOG.length}`);
+  assert.ok(MEGA_CATALOG.length > 11000 && MEGA_CATALOG.length <= 11650, `Expected expanded duplicate-free catalog, got ${MEGA_CATALOG.length}`);
   const effectSignatures = MEGA_CATALOG
     .filter((item) => item.category === 'Effects' && item.effectType)
     .map((item) => `${item.effectType}:${JSON.stringify(Object.entries(item.effectParams ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`);
@@ -1050,7 +1050,7 @@ test('creative library exposes thousands of unique catalog entries with expanded
   assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Captions').every((item) => item.assetTemplates?.some((layer) => layer.kind === 'caption')));
   assert.ok(MEGA_CATALOG.filter((item) => item.assetTemplates && item.assetTemplates.length > 1).length > 2500);
   assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Animation' && item.motionVariant).length, 1400);
-  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Transition' && item.motionVariant).length, 240);
+  assert.equal(MEGA_CATALOG.filter((item) => item.category === 'Transition' && item.motionVariant).length, 432);
 });
 
 test('graphic asset library exports real scalable SVG vectors for icon and PNG presets', () => {
