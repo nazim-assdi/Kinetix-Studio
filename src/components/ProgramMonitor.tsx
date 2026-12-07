@@ -20,6 +20,7 @@ import {
   Diamond,
   ZoomIn,
   ZoomOut,
+  Sun,
 } from 'lucide-react';
 import {
   CompositionSettings,
@@ -233,7 +234,9 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
             if (hdrRenderTicket.current !== ticket || !canvas.isConnected) return;
             const current = canvas.getContext('2d', { willReadFrequently: true });
             if (!current || canvas.width !== frame.width || canvas.height !== frame.height) return;
-            current.putImageData(new ImageData(linearFloat32ToSrgb8Display(graded), frame.width, frame.height), 0, 0);
+            const displayPixels = new Uint8ClampedArray(frame.data.length);
+            displayPixels.set(linearFloat32ToSrgb8Display(graded));
+            current.putImageData(new ImageData(displayPixels, frame.width, frame.height), 0, 0);
           }).catch((error) => {
             console.warn('HDR Float32 viewport finishing failed:', error);
           });
@@ -553,10 +556,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }
     lastOpenFxPointerRef.current = { x, y, timeStamp: event.timeStamp };
 
-    const activeClips = clips.filter((clip) =>
+    const activeClips = viewportClips.filter((clip) =>
       clip.enabled !== false &&
-      playheadTime >= clip.start &&
-      playheadTime <= clip.start + clip.duration &&
+      previewPlayheadTime >= clip.start &&
+      previewPlayheadTime <= clip.start + clip.duration &&
       (!selectedClipId || clip.id === selectedClipId) &&
       (clip.effects ?? []).some((effect) => effect.enabled && effect.nativeOpenFx?.identifier)
     );
@@ -570,7 +573,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           height: canvas.height,
           fps: composition.fps,
           duration: Math.max(0.1, composition.duration),
-          time: Math.min(Math.max(0, playheadTime), Math.max(0.1, composition.duration)),
+          time: Math.min(Math.max(0, previewPlayheadTime), Math.max(0.1, composition.duration)),
           context: effect.nativeOpenFx.context ?? 'OfxImageEffectContextFilter',
           event: phase,
           x,
