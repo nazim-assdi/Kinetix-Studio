@@ -51,77 +51,60 @@ pixelAddress(OfxRGBAColourB *img, OfxRectI rect, int x, int y, int bytesPerLine)
 class NoImageEx {};
 
 // the process code  that the host sees
-static OfxStatus render(OfxImageEffectHandle  instance,
+static OfxStatus render(OfxImageEffectHandle instance,
                         OfxPropertySetHandle inArgs,
                         OfxPropertySetHandle /*outArgs*/)
 {
-  // get the render window and the time from the inArgs
-  OfxTime time;
-  OfxRectI renderWindow;
-  OfxStatus status = kOfxStatOK;
-  
+  OfxTime time = 0.0;
+  OfxRectI renderWindow{};
   gPropHost->propGetDouble(inArgs, kOfxPropTime, 0, &time);
   gPropHost->propGetIntN(inArgs, kOfxImageEffectPropRenderWindow, 4, &renderWindow.x1);
 
-  // fetch output clip
-  OfxImageClipHandle outputClip;
-  gEffectHost->clipGetHandle(instance, kOfxImageEffectOutputClipName, &outputClip, 0);
-    
+  OfxPropertySetHandle effectProperties = NULL;
+  gEffectHost->getPropertySet(instance, &effectProperties);
+  char *contextValue = NULL;
+  const std::string contextName =
+    gPropHost->propGetString(effectProperties, kOfxImageEffectPropContext, 0, &contextValue) == kOfxStatOK && contextValue
+      ? std::string(contextValue)
+      : std::string(kOfxImageEffectContextFilter);
 
-  OfxPropertySetHandle outputImg = NULL, sourceImg = NULL, maskImg = NULL;
+  OfxImageClipHandle outputClip = NULL;
+  if (gEffectHost->clipGetHandle(instance, kOfxImageEffectOutputClipName, &outputClip, 0) != kOfxStatOK || !outputClip) {
+    return kOfxStatFailed;
+  }
+
+  struct ImageFrame {
+    OfxPropertySetHandle handle = NULL;
+    OfxRGBAColourB *pixels = NULL;
+    OfxRectI bounds{};
+    int rowBytes = 0;
+  };
+  const auto fetchImage = [&](const char *clipName, bool required) -> ImageFrame {
+    OfxImageClipHandle clip = NULL;
+    if (gEffectHost->clipGetHandle(instance, clipName, &clip, 0) != kOfxStatOK || !clip) {
+      if (required) throw NoImageEx();
+      return {};
+    }
+    ImageFrame frame;
+    if (gEffectHost->clipGetImage(clip, time, NULL, &frame.handle) != kOfxStatOK || !frame.handle) {
+      if (required) throw NoImageEx();
+      return {};
+    }
+    void *pixels = NULL;
+    gPropHost->propGetInt(frame.handle, kOfxImagePropRowBytes, 0, &frame.rowBytes);
+    gPropHost->propGetIntN(frame.handle, kOfxImagePropBounds, 4, &frame.bounds.x1);
+    gPropHost->propGetPointer(frame.handle, kOfxImagePropData, 0, &pixels);
+    frame.pixels = static_cast<OfxRGBAColourB *>(pixels);
+    if (!frame.pixels && required) throw NoImageEx();
+    return frame;
+  };
+
+  ImageFrame output;
+  std::vector<ImageFrame> inputs;
+  OfxStatus status = kOfxStatOK;
   try {
-    // fetch image to render into from that clip
-    if(gEffectHost->clipGetImage(outputClip, time, NULL, &outputImg) != kOfxStatOK) {
-      throw NoImageEx();
-    }
-      
-    // fetch output image info from that handle
-    int dstRowBytes;
-    OfxRectI dstRect;
-    void *dstPtr;
-    gPropHost->propGetInt(outputImg, kOfxImagePropRowBytes, 0, &dstRowBytes);
-    gPropHost->propGetIntN(outputImg, kOfxImagePropBounds, 4, &dstRect.x1);
-    gPropHost->propGetInt(outputImg, kOfxImagePropRowBytes, 0, &dstRowBytes);
-    gPropHost->propGetPointer(outputImg, kOfxImagePropData, 0, &dstPtr);
-      
-    // fetch main input clip
-    OfxImageClipHandle sourceClip;
-    gEffectHost->clipGetHandle(instance, kOfxImageEffectSimpleSourceClipName, &sourceClip, 0);
-      
-    // fetch image at render time from that clip
-    if (gEffectHost->clipGetImage(sourceClip, time, NULL, &sourceImg) != kOfxStatOK) {
-      throw NoImageEx();
-    }
-      
-    // fetch image info out of that handle
-    int srcRowBytes;
-    OfxRectI srcRect;
-    void *srcPtr;
-    gPropHost->propGetInt(sourceImg, kOfxImagePropRowBytes, 0, &srcRowBytes);
-    gPropHost->propGetIntN(sourceImg, kOfxImagePropBounds, 4, &srcRect.x1);
-    gPropHost->propGetInt(sourceImg, kOfxImagePropRowBytes, 0, &srcRowBytes);
-    gPropHost->propGetPointer(sourceImg, kOfxImagePropData, 0, &srcPtr);
+    output = fetchImage(kOfxImageEffectOutputClipName, true);
 
-    // Optional named auxiliary input. If it is not connected, the filter behaves
-    // exactly like the original single-input inversion fixture.
-    OfxRGBAColourB *mask = NULL;
-    OfxRectI maskRect{};
-    int maskRowBytes = 0;
-    OfxImageClipHandle maskClip = NULL;
-    if (gEffectHost->clipGetHandle(instance, "Mask", &maskClip, 0) == kOfxStatOK && maskClip &&
-        gEffectHost->clipGetImage(maskClip, time, NULL, &maskImg) == kOfxStatOK && maskImg) {
-      void *maskPtr = NULL;
-      gPropHost->propGetInt(maskImg, kOfxImagePropRowBytes, 0, &maskRowBytes);
-      gPropHost->propGetIntN(maskImg, kOfxImagePropBounds, 4, &maskRect.x1);
-      gPropHost->propGetPointer(maskImg, kOfxImagePropData, 0, &maskPtr);
-      mask = static_cast<OfxRGBAColourB *>(maskPtr);
-    }
-
-    // cast data pointers to 8 bit RGBA
-    OfxRGBAColourB *src = (OfxRGBAColourB *) srcPtr;
-    OfxRGBAColourB *dst = (OfxRGBAColourB *) dstPtr;
-
-    // Fetch the animated amount at this render time, as required by OFX.
     double amount = 1.0;
     OfxParamSetHandle paramSet = NULL;
     OfxParamHandle amountParam = NULL;
@@ -132,95 +115,128 @@ static OfxStatus render(OfxImageEffectHandle  instance,
     if (!std::isfinite(amount)) amount = 1.0;
     amount = std::max(0.0, std::min(1.0, amount));
 
-    // Blend from the source to its inverted colour using the descriptor parameter.
-    for(int y = renderWindow.y1; y < renderWindow.y2; y++) {
-      if(gEffectHost->abort(instance)) break;
-
-      OfxRGBAColourB *dstPix = pixelAddress(dst, dstRect, renderWindow.x1, y, dstRowBytes);
-
-      for(int x = renderWindow.x1; x < renderWindow.x2; x++) {
-        
-        OfxRGBAColourB *srcPix = pixelAddress(src, srcRect, x, y, srcRowBytes);
-
-        if(srcPix) {
+    if (contextName == kOfxImageEffectContextGenerator) {
+      for (int y = renderWindow.y1; y < renderWindow.y2; ++y) {
+        if (gEffectHost->abort(instance)) break;
+        OfxRGBAColourB *dst = pixelAddress(output.pixels, output.bounds, renderWindow.x1, y, output.rowBytes);
+        for (int x = renderWindow.x1; x < renderWindow.x2; ++x) {
+          if (dst) {
+            const int red = output.bounds.x2 > output.bounds.x1
+              ? (x - output.bounds.x1) * 255 / std::max(1, output.bounds.x2 - output.bounds.x1 - 1) : 0;
+            const int green = output.bounds.y2 > output.bounds.y1
+              ? (y - output.bounds.y1) * 255 / std::max(1, output.bounds.y2 - output.bounds.y1 - 1) : 0;
+            dst->r = static_cast<unsigned char>(std::lround(red * amount));
+            dst->g = static_cast<unsigned char>(std::lround(green * amount));
+            dst->b = 192;
+            dst->a = 255;
+            ++dst;
+          }
+        }
+      }
+    } else if (contextName == kOfxImageEffectContextTransition) {
+      inputs.push_back(fetchImage("From", true));
+      inputs.push_back(fetchImage("To", true));
+      const ImageFrame& from = inputs[0];
+      const ImageFrame& to = inputs[1];
+      for (int y = renderWindow.y1; y < renderWindow.y2; ++y) {
+        if (gEffectHost->abort(instance)) break;
+        OfxRGBAColourB *dst = pixelAddress(output.pixels, output.bounds, renderWindow.x1, y, output.rowBytes);
+        for (int x = renderWindow.x1; x < renderWindow.x2; ++x) {
+          OfxRGBAColourB *fromPixel = pixelAddress(from.pixels, from.bounds, x, y, from.rowBytes);
+          OfxRGBAColourB *toPixel = pixelAddress(to.pixels, to.bounds, x, y, to.rowBytes);
+          if (dst && fromPixel && toPixel) {
+            dst->r = static_cast<unsigned char>(std::lround(fromPixel->r * (1.0 - amount) + toPixel->r * amount));
+            dst->g = static_cast<unsigned char>(std::lround(fromPixel->g * (1.0 - amount) + toPixel->g * amount));
+            dst->b = static_cast<unsigned char>(std::lround(fromPixel->b * (1.0 - amount) + toPixel->b * amount));
+            dst->a = static_cast<unsigned char>(std::lround(fromPixel->a * (1.0 - amount) + toPixel->a * amount));
+          } else if (dst) {
+            dst->r = dst->g = dst->b = dst->a = 0;
+          }
+          if (dst) ++dst;
+        }
+      }
+    } else {
+      inputs.push_back(fetchImage(kOfxImageEffectSimpleSourceClipName, true));
+      inputs.push_back(fetchImage("Mask", false));
+      const ImageFrame& source = inputs[0];
+      const ImageFrame& maskFrame = inputs[1];
+      for (int y = renderWindow.y1; y < renderWindow.y2; ++y) {
+        if (gEffectHost->abort(instance)) break;
+        OfxRGBAColourB *dst = pixelAddress(output.pixels, output.bounds, renderWindow.x1, y, output.rowBytes);
+        for (int x = renderWindow.x1; x < renderWindow.x2; ++x) {
+          OfxRGBAColourB *src = pixelAddress(source.pixels, source.bounds, x, y, source.rowBytes);
           double maskAmount = 1.0;
-          if (mask) {
-            OfxRGBAColourB *maskPix = pixelAddress(mask, maskRect, x, y, maskRowBytes);
-            maskAmount = maskPix ? static_cast<double>(maskPix->a) / 255.0 : 0.0;
+          if (maskFrame.pixels) {
+            OfxRGBAColourB *maskPixel = pixelAddress(maskFrame.pixels, maskFrame.bounds, x, y, maskFrame.rowBytes);
+            maskAmount = maskPixel ? static_cast<double>(maskPixel->a) / 255.0 : 0.0;
           }
           const double effectiveAmount = amount * maskAmount;
-          dstPix->r = static_cast<unsigned char>(std::lround(srcPix->r * (1.0 - effectiveAmount) + (255 - srcPix->r) * effectiveAmount));
-          dstPix->g = static_cast<unsigned char>(std::lround(srcPix->g * (1.0 - effectiveAmount) + (255 - srcPix->g) * effectiveAmount));
-          dstPix->b = static_cast<unsigned char>(std::lround(srcPix->b * (1.0 - effectiveAmount) + (255 - srcPix->b) * effectiveAmount));
-          dstPix->a = static_cast<unsigned char>(std::lround(srcPix->a * (1.0 - effectiveAmount) + (255 - srcPix->a) * effectiveAmount));
+          if (dst && src) {
+            dst->r = static_cast<unsigned char>(std::lround(src->r * (1.0 - effectiveAmount) + (255 - src->r) * effectiveAmount));
+            dst->g = static_cast<unsigned char>(std::lround(src->g * (1.0 - effectiveAmount) + (255 - src->g) * effectiveAmount));
+            dst->b = static_cast<unsigned char>(std::lround(src->b * (1.0 - effectiveAmount) + (255 - src->b) * effectiveAmount));
+            dst->a = static_cast<unsigned char>(std::lround(src->a * (1.0 - effectiveAmount) + (255 - src->a) * effectiveAmount));
+          } else if (dst) {
+            dst->r = dst->g = dst->b = dst->a = 0;
+          }
+          if (dst) ++dst;
         }
-        else {
-          dstPix->r = 0;
-          dstPix->g = 0;
-          dstPix->b = 0;
-          dstPix->a = 0;
-        }
-        dstPix++;
       }
     }
-
-    // we are finished with the source images so release them
-  }
-  catch(NoImageEx &) {
-    // if we were interrupted, the failed fetch is fine, just return kOfxStatOK
-    // otherwise, something weird happened
-    if(!gEffectHost->abort(instance)) {
-      status = kOfxStatFailed;
-    }      
+  } catch (NoImageEx &) {
+    if (!gEffectHost->abort(instance)) status = kOfxStatFailed;
   }
 
-  if(maskImg)
-    gEffectHost->clipReleaseImage(maskImg);
-  if(sourceImg)
-    gEffectHost->clipReleaseImage(sourceImg);
-  if(outputImg)
-    gEffectHost->clipReleaseImage(outputImg);
-  
-  // all was well
+  for (const auto& input : inputs) {
+    if (input.handle) gEffectHost->clipReleaseImage(input.handle);
+  }
+  if (output.handle) gEffectHost->clipReleaseImage(output.handle);
   return status;
 }
 
 //  describe the plugin in context
 static OfxStatus
-describeInContext( OfxImageEffectHandle  effect,  OfxPropertySetHandle /*inArgs*/)
+describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
 {
-  OfxPropertySetHandle props;
-  // define the single output clip in both contexts
-  gEffectHost->clipDefine(effect, kOfxImageEffectOutputClipName, &props);
+  char *contextValue = NULL;
+  if (gPropHost->propGetString(inArgs, kOfxImageEffectPropContext, 0, &contextValue) != kOfxStatOK || !contextValue) {
+    return kOfxStatErrValue;
+  }
+  const std::string contextName(contextValue);
 
-  // set the component types we can handle on out output
-  gPropHost->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+  OfxPropertySetHandle outputProps;
+  if (gEffectHost->clipDefine(effect, kOfxImageEffectOutputClipName, &outputProps) != kOfxStatOK) return kOfxStatFailed;
+  gPropHost->propSetString(outputProps, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
 
-  // define the single source clip in both contexts
-  gEffectHost->clipDefine(effect, kOfxImageEffectSimpleSourceClipName, &props);
+  const auto defineClip = [&](const char *name, bool optional, bool mask) -> OfxStatus {
+    OfxPropertySetHandle props = NULL;
+    const OfxStatus clipStatus = gEffectHost->clipDefine(effect, name, &props);
+    if (clipStatus != kOfxStatOK || !props) return kOfxStatFailed;
+    gPropHost->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+    if (optional) gPropHost->propSetInt(props, kOfxImageClipPropOptional, 0, 1);
+    if (mask) gPropHost->propSetInt(props, kOfxImageClipPropIsMask, 0, 1);
+    return kOfxStatOK;
+  };
 
-  // set the component types we can handle on our main input
-  gPropHost->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+  if (contextName == kOfxImageEffectContextFilter) {
+    if (defineClip(kOfxImageEffectSimpleSourceClipName, false, false) != kOfxStatOK) return kOfxStatFailed;
+    if (defineClip("Mask", true, true) != kOfxStatOK) return kOfxStatFailed;
+  } else if (contextName == kOfxImageEffectContextTransition) {
+    if (defineClip("From", false, false) != kOfxStatOK) return kOfxStatFailed;
+    if (defineClip("To", false, false) != kOfxStatOK) return kOfxStatFailed;
+  } else if (contextName != kOfxImageEffectContextGenerator) {
+    return kOfxStatErrUnsupported;
+  }
 
-  // Expose a named, optional mask input to verify the host's multi-clip routing.
-  OfxPropertySetHandle maskProps;
-  if (gEffectHost->clipDefine(effect, "Mask", &maskProps) != kOfxStatOK) return kOfxStatFailed;
-  gPropHost->propSetString(maskProps, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
-  gPropHost->propSetInt(maskProps, kOfxImageClipPropOptional, 0, 1);
-  gPropHost->propSetInt(maskProps, kOfxImageClipPropIsMask, 0, 1);
-
-  // Define one host-visible numeric parameter to exercise descriptor,
-  // inspector slider and per-frame paramGetValueAtTime handling.
   OfxParamSetHandle paramSet;
   if (gEffectHost->getParamSet(effect, &paramSet) != kOfxStatOK) return kOfxStatFailed;
   OfxPropertySetHandle amountProps;
   if (gParamHost->paramDefine(paramSet, kOfxParamTypeDouble, "amount", &amountProps) != kOfxStatOK) return kOfxStatFailed;
-  gPropHost->propSetString(amountProps, kOfxPropLabel, 0, "Invert Amount");
-  gPropHost->propSetDouble(amountProps, kOfxParamPropDefault, 0, 1.0);
+  gPropHost->propSetString(amountProps, kOfxPropLabel, 0, "Amount / Progress");
+  gPropHost->propSetDouble(amountProps, kOfxParamPropDefault, 0, contextName == kOfxImageEffectContextTransition ? 0.5 : 1.0);
   gPropHost->propSetDouble(amountProps, kOfxParamPropMin, 0, 0.0);
   gPropHost->propSetDouble(amountProps, kOfxParamPropMax, 0, 1.0);
   gPropHost->propSetDouble(amountProps, kOfxParamPropIncrement, 0, 0.01);
-
   return kOfxStatOK;
 }
 
@@ -229,23 +245,15 @@ describeInContext( OfxImageEffectHandle  effect,  OfxPropertySetHandle /*inArgs*
 static OfxStatus
 describe(OfxImageEffectHandle effect)
 {
-  // get the property handle for the plugin
   OfxPropertySetHandle effectProps;
   gEffectHost->getPropertySet(effect, &effectProps);
-
-  // say we cannot support multiple pixel depths and let the clip preferences action deal with it all.
   gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsMultipleClipDepths, 0, 0);
-  
-  // set the bit depths the plugin can handle
   gPropHost->propSetString(effectProps, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthByte);
-
-  // set plugin label and the group it belongs to
-  gPropHost->propSetString(effectProps, kOfxPropLabel, 0, "OFX Invert Example");
-  gPropHost->propSetString(effectProps, kOfxImageEffectPluginPropGrouping, 0, "OFX Example");
-
-  // define the contexts we can be used in
+  gPropHost->propSetString(effectProps, kOfxPropLabel, 0, "Kinetix Multi-Context CPU Fixture");
+  gPropHost->propSetString(effectProps, kOfxImageEffectPluginPropGrouping, 0, "Kinetix Host QA");
   gPropHost->propSetString(effectProps, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
-  
+  gPropHost->propSetString(effectProps, kOfxImageEffectPropSupportedContexts, 1, kOfxImageEffectContextGenerator);
+  gPropHost->propSetString(effectProps, kOfxImageEffectPropSupportedContexts, 2, kOfxImageEffectContextTransition);
   return kOfxStatOK;
 }
 

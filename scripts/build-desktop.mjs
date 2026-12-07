@@ -205,6 +205,113 @@ if (cmake.error || cmake.status !== 0) {
     }
     console.info('Persistent native OpenFX worker smoke test passed: sequential parameters and named auxiliary Mask input rendered.');
 
+    const runContextWorker = (contextName, frames, description) => {
+      const packet = Buffer.concat(frames.map((frame) => {
+        const names = frame.auxiliary.map((input) => input.clipName);
+        const header = Buffer.from([
+          '30', '1', String(frame.time), frame.overrides || '-', names.length, names.join(',') || '-',
+        ].join('\t') + '\n', 'utf8');
+        return Buffer.concat([header, frame.input, ...frame.auxiliary.map((input) => input.bytes)]);
+      }));
+      const result = spawnSync(renderHostPath, [
+        '--serve', fixturePath, fixtureIdentifier, String(width), String(height), contextName,
+      ], {
+        input: packet,
+        windowsHide: true,
+        timeout: 30000,
+        maxBuffer: packet.length + frames.length * (expected.length + 1024) + 1024 * 1024,
+      });
+      if (result.error || result.status !== 0) {
+        const diagnostic = result.stderr ? Buffer.from(result.stderr).toString('utf8') : '';
+        throw new Error(description + ' worker failed: ' + (result.error?.message || diagnostic || 'exit code ' + result.status));
+      }
+      const output = Buffer.from(result.stdout ?? []);
+      let offset = 0;
+      const readLine = () => {
+        const newline = output.indexOf(0x0a, offset);
+        if (newline < 0) throw new Error(description + ' worker omitted a protocol line.');
+        const line = output.subarray(offset, newline).toString('utf8').replace(/\r$/, '');
+        offset = newline + 1;
+        return line;
+      };
+      if (readLine() !== 'READY') throw new Error(description + ' worker did not complete startup.');
+      for (const frame of frames) {
+        const response = readLine().split('\t');
+        if (response[0] !== 'OK' || Number(response[1]) !== frame.expected.length) {
+          throw new Error(description + ' worker returned invalid status: ' + JSON.stringify(response));
+        }
+        const end = offset + frame.expected.length;
+        if (end > output.length) throw new Error(description + ' worker returned a truncated frame.');
+        if (!output.subarray(offset, end).equals(frame.expected)) {
+          throw new Error(description + ' worker output did not match the expected pixels.');
+        }
+        offset = end;
+      }
+      if (offset !== output.length) throw new Error(description + ' worker emitted trailing protocol bytes.');
+    };
+
+    const generatorDescriptorSmoke = spawnSync(renderHostPath, [
+      '--describe', fixturePath, fixtureIdentifier, 'OfxImageEffectContextGenerator',
+    ], { encoding: 'utf8', windowsHide: true, timeout: 15000, maxBuffer: 512 * 1024 });
+    if (generatorDescriptorSmoke.error || generatorDescriptorSmoke.status !== 0) {
+      throw new Error('OpenFX Generator descriptor smoke test failed: ' +
+        (generatorDescriptorSmoke.error?.message || generatorDescriptorSmoke.stderr || 'unknown error'));
+    }
+    const generatorDescriptor = JSON.parse(String(generatorDescriptorSmoke.stdout ?? ''));
+    if (generatorDescriptor.context !== 'OfxImageEffectContextGenerator' ||
+        generatorDescriptor.clips.some((clip) => !clip.isOutput)) {
+      throw new Error('OpenFX Generator context descriptor exposed unexpected input clips.');
+    }
+
+    const transitionDescriptorSmoke = spawnSync(renderHostPath, [
+      '--describe', fixturePath, fixtureIdentifier, 'OfxImageEffectContextTransition',
+    ], { encoding: 'utf8', windowsHide: true, timeout: 15000, maxBuffer: 512 * 1024 });
+    if (transitionDescriptorSmoke.error || transitionDescriptorSmoke.status !== 0) {
+      throw new Error('OpenFX Transition descriptor smoke test failed: ' +
+        (transitionDescriptorSmoke.error?.message || transitionDescriptorSmoke.stderr || 'unknown error'));
+    }
+    const transitionDescriptor = JSON.parse(String(transitionDescriptorSmoke.stdout ?? ''));
+    const transitionInputs = new Set(transitionDescriptor.clips.filter((clip) => !clip.isOutput).map((clip) => clip.name));
+    if (transitionDescriptor.context !== 'OfxImageEffectContextTransition' ||
+        !transitionInputs.has('From') || !transitionInputs.has('To')) {
+      throw new Error('OpenFX Transition context descriptor did not expose From and To clips.');
+    }
+
+    const transparentBase = Buffer.alloc(input.length);
+    const gradient = Buffer.from([
+      0, 0, 192, 255, 255, 0, 192, 255,
+      0, 255, 192, 255, 255, 255, 192, 255,
+    ]);
+    runContextWorker('OfxImageEffectContextGenerator', [{
+      time: 0,
+      overrides: 'amount=1',
+      input: transparentBase,
+      auxiliary: [],
+      expected: gradient,
+    }], 'OpenFX Generator');
+
+    const fromFrame = Buffer.alloc(input.length);
+    const toFrame = Buffer.alloc(input.length);
+    for (let i = 0; i < input.length; i += 4) {
+      fromFrame[i] = 255; fromFrame[i + 1] = 0; fromFrame[i + 2] = 0; fromFrame[i + 3] = 255;
+      toFrame[i] = 0; toFrame[i + 1] = 0; toFrame[i + 2] = 255; toFrame[i + 3] = 255;
+    }
+    const transitionExpected = Buffer.from([
+      128, 0, 128, 255, 128, 0, 128, 255,
+      128, 0, 128, 255, 128, 0, 128, 255,
+    ]);
+    runContextWorker('OfxImageEffectContextTransition', [{
+      time: 0.5,
+      overrides: 'amount=0.5',
+      input: transparentBase,
+      auxiliary: [
+        { clipName: 'From', bytes: fromFrame },
+        { clipName: 'To', bytes: toFrame },
+      ],
+      expected: transitionExpected,
+    }], 'OpenFX Transition');
+    console.info('Native OpenFX Generator and Transition context smoke tests passed: generated pixels and From/To multi-input blending verified.');
+
     await copyFile(renderHostPath, path.join(nativeTargetDir, 'kinetix-ofx-host' + suffix));
     console.info('Native OpenFX HostSupport render smoke test passed: real OFX filter rendered a 2×2 RGBA frame.');
 
