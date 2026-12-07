@@ -345,6 +345,7 @@ async function exportSfx() {
   for (let familyIndex = 0; familyIndex < SFX_FAMILIES.length; familyIndex++) {
     const family = SFX_FAMILIES[familyIndex];
     const folder = safe(family[0]);
+    await mkdir(join(root, folder), { recursive: true });
     for (let variant = 0; variant < 10; variant++) {
       index++;
       const id = 'sfx-' + String(index).padStart(3, '0');
