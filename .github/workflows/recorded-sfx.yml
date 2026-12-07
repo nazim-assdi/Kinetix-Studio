@@ -1,0 +1,67 @@
+name: Build Kinetix Recorded CC0 Sound Library
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - scripts/build-recorded-sfx-pack.mjs
+      - .github/workflows/recorded-sfx.yml
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out Kinetix main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Download original Kenney CC0 sound files
+        run: npm run assets:recorded-sfx
+      - name: Validate CC0 audio manifest and files
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFile, access } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const manifest = JSON.parse(await readFile('dist-asset-packs/sfx-recorded/manifest.json', 'utf8'));
+          if (!Array.isArray(manifest.assets) || manifest.assets.length < 350) {
+            throw new Error('Recorded CC0 SFX count is below the minimum: ' + (manifest.assets?.length ?? 0));
+          }
+          for (const asset of manifest.assets) {
+            if (asset.license !== 'CC0-1.0' || asset.source !== 'Kenney') throw new Error('Unexpected source or licence on ' + asset.id);
+            await access(join('dist-asset-packs/sfx-recorded', asset.file));
+          }
+          console.log('Verified', manifest.assets.length, 'Kenney CC0 OGG files.');
+          NODE
+      - name: Create recorded SFX ZIP and checksum
+        run: |
+          mkdir -p archives
+          (cd dist-asset-packs && zip -1 -qr ../archives/Kinetix-Recorded-SFX-CC0.zip sfx-recorded)
+          (cd archives && sha256sum *.zip > SHA256SUMS.txt)
+          du -sh archives/*
+      - name: Upload downloadable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kinetix-Recorded-SFX-CC0
+          path: archives/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish permanent GitHub Release downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "kinetix-recorded-sfx-${{ github.run_number }}" archives/*.zip \
+            --title "Kinetix Recorded CC0 Sound Library #${{ github.run_number }}" \
+            --notes "Original Kenney OGG sound assets, licensed CC0-1.0. The included manifest contains source URLs, pack names, file paths and per-asset licences."
