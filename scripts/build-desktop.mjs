@@ -140,16 +140,16 @@ if (cmake.error || cmake.status !== 0) {
 
     // Exercise two requests through one long-lived worker process. The second
     // frame changes both timeline time and an Inspector parameter override.
-    const firstFrameHeader = Buffer.from('30\t1\t0\t-\t0\t-\n', 'utf8');
-    const secondFrameHeader = Buffer.from('30\t1\t0.5\tamount=0.5\t0\t-\n', 'utf8');
+    const firstFrameHeader = Buffer.from('30\t1\t0\t-\t0\t-\tframe\n', 'utf8');
+    const secondFrameHeader = Buffer.from('30\t1\t0.5\tamount=0.5\t0\t-\tframe\n', 'utf8');
     const maskFrame = Buffer.alloc(input.length);
     for (let offset = 3; offset < maskFrame.length; offset += 4) maskFrame[offset] = 128;
-    const maskFrameHeader = Buffer.from('30\t1\t0.75\tamount=1\t1\tMask\n', 'utf8');
+    const maskFrameHeader = Buffer.from('30\t1\t0.75\tamount=1\t1\tMask\tframe\n', 'utf8');
     const maskedExpected = Buffer.from(input.map((value) => {
       const amount = 128 / 255;
       return Math.round(value * (1 - amount) + (255 - value) * amount);
     }));
-    const penDownHeader = Buffer.from('30\\t1\\t0.25\\t-\\t0\\t-\\tpenDown,14,17,0.75\\n', 'utf8');
+    const penDownHeader = Buffer.from('30\t1\t0.25\t-\t0\t-\tpenDown,14,17,0.75\n', 'utf8');
     const persistentInput = Buffer.concat([
       firstFrameHeader, input,
       penDownHeader,
@@ -179,7 +179,7 @@ if (cmake.error || cmake.status !== 0) {
       return line;
     };
     const readPersistentEvent = () => {
-      const response = readPersistentLine().split('\\t');
+      const response = readPersistentLine().split('\t');
       if (response[0] !== 'EVENT_OK' || !Number.isInteger(Number(response[1]))) {
         throw new Error('Persistent OpenFX worker rejected the pen event: ' + JSON.stringify(response));
       }
@@ -200,7 +200,7 @@ if (cmake.error || cmake.status !== 0) {
       if (response[0] !== 'OK' || Number(response[1]) !== expectedFrame.length || !Number.isInteger(Number(response[2]))) {
         const diagnostic = Buffer.from(persistentSmoke.stderr ?? []).toString('utf8').slice(-3000);
         throw new Error('Persistent OpenFX worker returned an invalid ' + description +
-          ' response: ' + JSON.stringify(response) + (diagnostic ? '\\n' + diagnostic : ''));
+          ' response: ' + JSON.stringify(response) + (diagnostic ? '\n' + diagnostic : ''));
       }
       const overlayLength = Number(response[2]);
       const overlayEnd = persistentOffset + overlayLength;
@@ -246,7 +246,7 @@ if (cmake.error || cmake.status !== 0) {
       const packet = Buffer.concat(frames.map((frame) => {
         const names = frame.auxiliary.map((input) => input.clipName);
         const header = Buffer.from([
-          '30', '1', String(frame.time), frame.overrides || '-', names.length, names.join(',') || '-',
+          '30', '1', String(frame.time), frame.overrides || '-', names.length, names.join(',') || '-', 'frame',
         ].join('\t') + '\n', 'utf8');
         return Buffer.concat([header, frame.input, ...frame.auxiliary.map((input) => input.bytes)]);
       }));

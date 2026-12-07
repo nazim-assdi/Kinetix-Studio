@@ -612,7 +612,7 @@ std::string jsonEscape(const std::string& value) {
       case '\\': escaped << "\\\\"; break;
       case '\b': escaped << "\\b"; break;
       case '\f': escaped << "\\f"; break;
-      case '\n': escaped << "\\n"; break;
+      case '\n': escaped << "\n"; break;
       case '\r': escaped << "\\r"; break;
       case '\t': escaped << "\\t"; break;
       default:
@@ -1009,14 +1009,14 @@ static int servePersistentOpenFxWorker(
             x < 0.0 || y < 0.0 || x > context.width || y > context.height ||
             pressure < 0.0 || pressure > 1.0) {
           std::cout.rdbuf(protocolStdout);
-          std::cout << "ERR\\tInvalid OpenFX overlay pointer event.\\n";
+          std::cout << "ERR\tInvalid OpenFX overlay pointer event.\n";
           std::cout.flush();
           std::cout.rdbuf(std::cerr.rdbuf());
           continue;
         }
         if (!persistentOverlay || persistentOverlay->getState() != OFX::Host::Interact::eCreated) {
           std::cout.rdbuf(protocolStdout);
-          std::cout << "ERR\\tThis OpenFX plug-in has no active OverlayInteract instance.\\n";
+          std::cout << "ERR\tThis OpenFX plug-in has no active OverlayInteract instance.\n";
           std::cout.flush();
           std::cout.rdbuf(std::cerr.rdbuf());
           continue;
@@ -1037,7 +1037,7 @@ static int servePersistentOpenFxWorker(
         }
         if (!acceptedOfxStatus(eventStatus)) {
           std::cout.rdbuf(protocolStdout);
-          std::cout << "ERR\\tOpenFX overlay pointer action failed: " << eventStatus << "\\n";
+          std::cout << "ERR\tOpenFX overlay pointer action failed: " << eventStatus << "\n";
           std::cout.flush();
           std::cout.rdbuf(std::cerr.rdbuf());
           continue;
@@ -1045,14 +1045,14 @@ static int servePersistentOpenFxWorker(
         const OfxStatus drawStatus = persistentOverlay->drawAction(eventTime, renderScale);
         if (!acceptedOfxStatus(drawStatus)) {
           std::cout.rdbuf(protocolStdout);
-          std::cout << "ERR\\tOpenFX overlay redraw after pointer action failed: " << drawStatus << "\\n";
+          std::cout << "ERR\tOpenFX overlay redraw after pointer action failed: " << drawStatus << "\n";
           std::cout.flush();
           std::cout.rdbuf(std::cerr.rdbuf());
           continue;
         }
         const std::string eventOverlayJson = serializeOverlayCommands(*persistentOverlay);
         std::cout.rdbuf(protocolStdout);
-        std::cout << "EVENT_OK\\t" << eventOverlayJson.size() << "\\n";
+        std::cout << "EVENT_OK\t" << eventOverlayJson.size() << "\n";
         std::cout.write(eventOverlayJson.data(), static_cast<std::streamsize>(eventOverlayJson.size()));
         std::cout.flush();
         std::cout.rdbuf(std::cerr.rdbuf());
@@ -1132,7 +1132,7 @@ int main(int argc, char** argv) {
       width = std::stoi(argv[4]);
       height = std::stoi(argv[5]);
     } catch (...) {
-      std::cerr << "Invalid persistent OpenFX worker dimensions.\\n";
+      std::cerr << "Invalid persistent OpenFX worker dimensions.\n";
       return 2;
     }
     const std::string contextName = argc == 7 ? argv[6] : kOfxImageEffectContextFilter;
