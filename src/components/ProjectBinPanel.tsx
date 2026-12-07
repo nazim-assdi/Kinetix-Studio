@@ -613,7 +613,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <button
             key={tab.id}
             type="button"
-            onClick={() => onChangeTab(tab.id)}
+            onClick={() => {
+              if (tab.id === 'packs' || tab.id === 'assets') setCategoryFilter('All');
+              setPackLimit(60);
+              onChangeTab(tab.id);
+            }}
             title={tab.label}
             aria-label={tab.label}
             className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[9px] font-medium rounded border-b-2 transition-colors whitespace-nowrap ${
@@ -686,9 +690,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             </>
           )}
 
-          {activeTab === 'packs' && (
+          {(activeTab === 'packs' || activeTab === 'assets') && (
             <div className="space-y-1.5">
-                              <section className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5">
+              {activeTab === 'packs' && (
+                <section className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5">
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold text-[#E7EBF2]">Reusable Effect Stack Presets</span>
                     <span className="text-[9px] text-[#8291A5]">Separate preset shelf</span>
@@ -701,10 +706,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     }}
                   />
                 </section>
+              )}
               <div className="flex items-center justify-between text-[10px] text-[#8D95A5]">
                 <span>
                   Showing {Math.min(packLimit, filteredPacks.length).toLocaleString()} of{' '}
-                  {filteredPacks.length.toLocaleString()} · {PRESET_LIBRARY_ITEMS.length.toLocaleString()} presets
+                  {filteredPacks.length.toLocaleString()} · {(activeTab === 'assets' ? ASSET_LIBRARY_ITEMS.length : PRESET_LIBRARY_ITEMS.length).toLocaleString()} {activeTab === 'assets' ? 'assets' : 'presets'}
                 </span>
                 <GripVertical className="w-3 h-3 text-[#4B5261]" />
               </div>
@@ -717,7 +723,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   className={`flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded border text-[10px] ${favoritesOnly ? 'bg-[#3A2C18] border-[#F59E0B]/50 text-[#FBBF24]' : 'bg-[#111215] border-[#262B34] text-[#9BA1AD] hover:text-white'}`}
                 ><Star className="w-3 h-3" /> Favorites ({favoriteIds.length})</button>
                 <select
-                  aria-label="Sort Presets"
+                  aria-label={activeTab === 'assets' ? 'Sort Assets' : 'Sort Presets'}
                   value={sortMode}
                   onChange={(e) => setSortMode(e.target.value as 'catalog' | 'name' | 'favorites')}
                   className="flex-1 min-w-0 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-[#C8CDD6]"
