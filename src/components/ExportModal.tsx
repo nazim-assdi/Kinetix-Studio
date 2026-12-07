@@ -44,6 +44,19 @@ const QUALITY_PRESETS = [
   { id: 'fast', label: 'Fast export', crf: 21, preset: 'veryfast', audioBitrate: '160k' },
 ] as const;
 
+const EXPORT_FORMATS = [
+  { id: 'h264', label: 'H.264 · MP4 Delivery', codec: 'H.264 / AAC', container: 'MP4', spec: 'Compressed 8-bit 4:2:0 delivery export.', note: 'Best for YouTube, social media and broad playback compatibility.' },
+  { id: 'prores422', label: 'ProRes 422 · MOV', codec: 'ProRes 422 / PCM 24-bit', container: 'MOV', spec: '10-bit 4:2:2 intraframe mezzanine master.', note: 'High-quality editing master. ProRes is visually high quality, not mathematically lossless.' },
+  { id: 'prores422hq', label: 'ProRes 422 HQ · MOV', codec: 'ProRes 422 HQ / PCM 24-bit', container: 'MOV', spec: '10-bit 4:2:2 high-data-rate mezzanine master.', note: 'Recommended professional master for further editing, grading and handoff.' },
+  { id: 'prores4444', label: 'ProRes 4444 + Alpha · MOV', codec: 'ProRes 4444 / PCM 24-bit', container: 'MOV', spec: '4:4:4:4 master with an alpha channel.', note: 'For alpha-capable compositing workflows. Alpha is retained from the rendered RGBA canvas.' },
+  { id: 'dnxhrhq', label: 'DNxHR HQ · MOV', codec: 'DNxHR HQ / PCM 24-bit', container: 'MOV', spec: '8-bit 4:2:2 DNxHR mezzanine master.', note: 'Avid-friendly high-quality intermediate for editing and finishing.' },
+  { id: 'dnxhrhqx', label: 'DNxHR HQX · MOV', codec: 'DNxHR HQX / PCM 24-bit', container: 'MOV', spec: '10-bit 4:2:2 DNxHR mezzanine master.', note: 'High-bit-depth intermediate; source frames are currently rendered as 8-bit RGBA.' },
+  { id: 'dnxhr444', label: 'DNxHR 444 · MOV', codec: 'DNxHR 444 / PCM 24-bit', container: 'MOV', spec: '10-bit 4:4:4 DNxHR mezzanine master.', note: 'For 4:4:4 finishing pipelines; source frames are currently rendered as 8-bit RGBA.' },
+  { id: 'ffv1', label: 'FFV1 · Mathematically Lossless · MKV', codec: 'FFV1 / PCM 24-bit', container: 'MKV', spec: 'Lossless RGB video plus lossless PCM audio.', note: 'Preserves every rendered pixel and PCM sample exactly. It cannot restore detail beyond the current 8-bit RGBA renderer.' },
+] as const;
+
+type ExportFormatId = (typeof EXPORT_FORMATS)[number]['id'];
+
 const ASPECT_PRESETS = [
   { id: 'sequence', label: 'Use Sequence', ratio: null },
   { id: '16:9', label: 'YouTube · 16:9', ratio: 16 / 9 },
@@ -77,6 +90,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [qualityId, setQualityId] = useState<ExportQualityId>('master');
+  const [formatId, setFormatId] = useState<ExportFormatId>('prores422hq');
   const [motionBlurEnabled, setMotionBlurEnabled] = useState(false);
   const [motionBlurAngle, setMotionBlurAngle] = useState(180);
   const [motionBlurSamples, setMotionBlurSamples] = useState<2 | 4 | 8>(4);
@@ -115,6 +129,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     RESOLUTION_PRESETS.find((r) => r.id === resId) ?? RESOLUTION_PRESETS[1];
   const aspectPreset = ASPECT_PRESETS.find((item) => item.id === aspectId) ?? ASPECT_PRESETS[0];
   const qualityPreset = QUALITY_PRESETS.find((item) => item.id === qualityId) ?? QUALITY_PRESETS[0];
+  const formatPreset = EXPORT_FORMATS.find((item) => item.id === formatId) ?? EXPORT_FORMATS[2];
   const exportRatio = aspectPreset.ratio ?? composition.width / Math.max(1, composition.height);
   const portrait = exportRatio < 1;
   const outW = portrait ? preset.height : preset.width;
@@ -213,6 +228,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         duration: exportDuration,
         projectName: composition.name,
         quality: qualityId,
+        format: formatId,
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
@@ -310,7 +326,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (frameIndex % 2 === 0 || frameIndex === totalFrames - 1) {
           const percent = 12 + Math.round(((frameIndex + 1) / totalFrames) * 87);
           setProgress(Math.min(99, percent));
-          setFrameLabel(`Encoding frame ${frameIndex + 1}/${totalFrames} · H.264/AAC`);
+          setFrameLabel(`Encoding frame ${frameIndex + 1}/${totalFrames} · ${formatPreset.codec}`);
         }
         // Yield periodically so progress and cancel controls stay responsive without
         // throttling every offline frame to the monitor refresh rate.
@@ -320,7 +336,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
 
       await desktop.endRenderStream(renderId, 'video');
-      setFrameLabel('Finalizing MP4 container...');
+      setFrameLabel(`Finalizing ${formatPreset.container} master...`);
       const result = await desktop.finishNativeRender(renderId);
       activeRenderIdRef.current = null;
       renderId = null;
@@ -335,9 +351,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         height: result.height,
         thumbnail: renderThumbnail,
       };
-      onRenderAdded?.(asset);
+      // Mezzanine and FFV1 masters are often not browser-decodable; only add
+      // the broadly playable H.264 delivery file to the live Project Bin.
+      if (formatId === 'h264') onRenderAdded?.(asset);
       setProgress(100);
-      setFrameLabel('Saved to Videos · Kinetix Editor Renders');
+      setFrameLabel(formatId === 'h264'
+        ? 'Saved to Videos · Kinetix Editor Renders'
+        : 'Master saved to Videos · use Show in Folder to open in a compatible editor');
       setCompletedRender({ id: result.id, name: result.name, size: result.size });
       setStatus('done');
     } catch (err) {
@@ -393,7 +413,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div>
               <label className="block text-[11px] text-[#9BA1AD] mb-1">Render Engine</label>
               <div className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-2 text-xs text-white">
-                FFmpeg Native Codec · H.264 + AAC
+                FFmpeg Native Codec · {formatPreset.codec}
               </div>
             </div>
             <div>
@@ -481,19 +501,35 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
 
             <div>
-              <label htmlFor="export-quality-select" className="block text-[11px] text-[#9BA1AD] mb-1">Quality / File Size</label>
+              <label htmlFor="export-format-select" className="block text-[11px] text-[#9BA1AD] mb-1">Master / Delivery Format</label>
               <select
-                id="export-quality-select"
+                id="export-format-select"
                 disabled={status === 'rendering'}
-                value={qualityId}
-                onChange={(e) => setQualityId(e.target.value as ExportQualityId)}
+                value={formatId}
+                onChange={(e) => setFormatId(e.target.value as ExportFormatId)}
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
               >
-                {QUALITY_PRESETS.map((item) => (
+                {EXPORT_FORMATS.map((item) => (
                   <option key={item.id} value={item.id}>{item.label}</option>
                 ))}
               </select>
             </div>
+            {formatId === 'h264' && (
+              <div>
+                <label htmlFor="export-quality-select" className="block text-[11px] text-[#9BA1AD] mb-1">Quality / File Size</label>
+                <select
+                  id="export-quality-select"
+                  disabled={status === 'rendering'}
+                  value={qualityId}
+                  onChange={(e) => setQualityId(e.target.value as ExportQualityId)}
+                  className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
+                >
+                  {QUALITY_PRESETS.map((item) => (
+                    <option key={item.id} value={item.id}>{item.label}</option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="rounded border border-[#33445B] bg-[#101822] p-3 space-y-2">
@@ -521,6 +557,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <p className="text-[9px] leading-4 text-[#7E91AA]">Each frame is rendered at multiple sub-frame times and blended. More samples improve blur smoothness but increase export time proportionally.</p>
           </div>
 
+          {formatId !== 'h264' && (
+            <div className="rounded border border-[#33445B] bg-[#101822] p-3 text-[10px] leading-4 text-[#AFC4DD] space-y-1">
+              <p className="font-semibold text-[#D4E4F8]">{formatPreset.spec}</p>
+              <p>{formatPreset.note}</p>
+              <p>Pipeline note: rendered frames are currently 8-bit RGBA SDR. 10-bit master codecs preserve that render at higher codec precision; they do not create true 10-bit source detail or HDR.</p>
+            </div>
+          )}
+
           <div className="rounded bg-[#111215] border border-[#262B34] p-3 text-xs text-[#9BA1AD] space-y-1">
             <div className="flex justify-between">
               <span>Output Dimensions</span>
@@ -531,7 +575,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="flex justify-between">
               <span>Codec / Quality</span>
               <span className="text-[#E6E8EC] font-mono-tabular">
-                H.264 CRF {qualityPreset.crf} · {qualityPreset.preset} · AAC {qualityPreset.audioBitrate}
+                {formatId === 'h264'
+                  ? `H.264 CRF ${qualityPreset.crf} · ${qualityPreset.preset} · AAC ${qualityPreset.audioBitrate}`
+                  : formatPreset.spec}
               </span>
             </div>
             <div className="flex justify-between">
@@ -565,7 +611,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="p-3 rounded bg-[#14B8A6]/10 border border-[#14B8A6]/40 space-y-1.5">
               <div className="flex items-center gap-2 text-xs text-[#5EEAD4]">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Render complete · {outW}×{outH} · H.264/AAC MP4</span>
+                <span>Render complete · {outW}×{outH} · {formatPreset.label}</span>
               </div>
               <div className="text-[11px] text-[#A7F3D0] break-all">{completedRender.name}</div>
               <div className="text-[11px] text-[#9BA1AD]">
