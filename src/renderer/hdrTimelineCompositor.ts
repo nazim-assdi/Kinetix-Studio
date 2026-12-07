@@ -121,6 +121,8 @@ export function srgb8ToLinearFloat32(input: Uint8ClampedArray | Uint8Array): Flo
 function toneMapForSdrDisplay(value: number): number {
   const linear = Math.max(0, Number.isFinite(value) ? value : 0);
   if (linear <= 0.75) return linear;
+  // Shoulder is only used when the frame actually contains HDR headroom.
+  // For an SDR-only frame the display transform remains an identity operation.
   const shoulder = 1 - Math.exp(-4);
   return Math.min(1, 0.75 + 0.25 * (1 - Math.exp(-4 * (linear - 0.75))) / shoulder);
 }
@@ -129,9 +131,17 @@ function toneMapForSdrDisplay(value: number): number {
 export function linearFloat32ToSrgb8Display(input: Float32Array): Uint8ClampedArray {
   if (input.length % 4 !== 0) throw new RangeError('Display transform expects RGBA Float32 pixels.');
   const output = new Uint8ClampedArray(input.length);
+  let containsHdrHighlights = false;
+  for (let index = 0; index < input.length; index += 4) {
+    if (input[index] > 1.000001 || input[index + 1] > 1.000001 || input[index + 2] > 1.000001) {
+      containsHdrHighlights = true;
+      break;
+    }
+  }
   for (let index = 0; index < input.length; index += 4) {
     for (let channel = 0; channel < 3; channel++) {
-      const linear = toneMapForSdrDisplay(input[index + channel]);
+      const source = Number.isFinite(input[index + channel]) ? Math.max(0, input[index + channel]) : 0;
+      const linear = containsHdrHighlights ? toneMapForSdrDisplay(source) : clamp(source, 0, 1);
       const encoded = linear <= 0.0031308
         ? linear * 12.92
         : 1.055 * (linear ** (1 / 2.4)) - 0.055;
