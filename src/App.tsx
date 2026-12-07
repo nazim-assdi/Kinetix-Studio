@@ -579,6 +579,7 @@ export default function App() {
   }, []);
 
   const playheadRef = useRef(playheadTime);
+  const recordedSfxPreviewRef = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
     if (!isPlaying) playheadRef.current = playheadTime;
   }, [playheadTime, isPlaying]);
@@ -2653,6 +2654,66 @@ export default function App() {
     bezier: [number, number, number, number]
   ) => handleApplyCurveToProperty(clipId, prop, 'all', bezier);
 
+  const handlePreviewRecordedSfx = (src: string) => {
+    const previous = recordedSfxPreviewRef.current;
+    if (previous) {
+      previous.pause();
+      previous.currentTime = 0;
+      previous.removeAttribute('src');
+      previous.load();
+    }
+    const audio = new Audio(src);
+    audio.preload = 'auto';
+    audio.volume = 0.9;
+    recordedSfxPreviewRef.current = audio;
+    void audio.play().catch(() => setSaveBadgeText('Recorded SFX preview could not be played'));
+  };
+
+  const handleAddRecordedSfxToTimeline = (preset: MotionPresetItem) => {
+    const src = preset.audioAssetUrl;
+    if (!src) return;
+    const start = Number(playheadRef.current.toFixed(3));
+    const duplicate = clips.find((clip) =>
+      clip.kind === 'audio' && clip.src === src && Math.abs(clip.start - start) < 0.25
+    );
+    if (duplicate) {
+      setSelectedClipId(duplicate.id);
+      setSaveBadgeText('SFX already on timeline');
+      window.setTimeout(() => setSaveBadgeText(null), 1800);
+      return;
+    }
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    audio.src = src;
+    audio.onloadedmetadata = () => {
+      const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 2.5;
+      const asset: ProjectAsset = {
+        id: 'asset_recorded_sfx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        name: preset.name,
+        kind: 'audio',
+        src,
+        duration,
+        waveform: generateWaveformPeaks(Math.random() * 9, 80),
+      };
+      const audioTrack = tracks.find((track) => track.kind === 'audio' && !track.locked);
+      const clip = buildClipFromAsset(asset, audioTrack?.id, start);
+      if (!clip) {
+        setSaveBadgeText('Add an unlocked audio track first');
+        window.setTimeout(() => setSaveBadgeText(null), 2200);
+        return;
+      }
+      setAssets((previous) => [asset, ...previous]);
+      commitHistory(tracks, [...clips, clip]);
+      setSelectedClipId(clip.id);
+      setSaveBadgeText('Recorded SFX added to timeline');
+      window.setTimeout(() => setSaveBadgeText(null), 1800);
+    };
+    audio.onerror = () => {
+      setSaveBadgeText('Recorded SFX file could not be loaded');
+      window.setTimeout(() => setSaveBadgeText(null), 2200);
+    };
+  };
+
   const handleAddSfxToTimeline = (preset: SynthPreset) => {
     const start = Number(playheadRef.current.toFixed(3));
     const duplicate = clips.find((clip) =>
@@ -4187,6 +4248,8 @@ export default function App() {
               }}
               onPreviewCatalogPreset={setPreviewPreset}
               onPreviewSfx={(preset) => audioEngine.previewSfx(preset)}
+              onPreviewRecordedSfx={handlePreviewRecordedSfx}
+              onAddRecordedSfxToTimeline={handleAddRecordedSfxToTimeline}
               onAddSfxToTimeline={handleAddSfxToTimeline}
               onUpdateColorGrade={(clipId, colorGrade: ColorWheelGrade) =>
                 updateClipById(clipId, (c) => ({ ...c, colorGrade }))
