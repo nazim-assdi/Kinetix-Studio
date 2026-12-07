@@ -4089,6 +4089,10 @@ export default function App() {
                     apiVersion: plugin.apiVersion,
                     versionMajor: plugin.versionMajor,
                     versionMinor: plugin.versionMinor,
+                    context: plugin.context,
+                    contexts: plugin.contexts,
+                    clips: plugin.clips,
+                    inputConnections: {},
                     parameters: plugin.parameters,
                   },
                 };
@@ -4432,6 +4436,12 @@ export default function App() {
                 )
               }
               onUpdateEffectParam={handleUpdateEffectParam}
+              onUpdateNativeOpenFx={(clipId, effectId, patch) => updateClipById(clipId, (clip) => ({
+                ...clip,
+                effects: clip.effects.map((effect) => effect.id === effectId && effect.nativeOpenFx
+                  ? { ...effect, nativeOpenFx: { ...effect.nativeOpenFx, ...patch } }
+                  : effect),
+              }), true)}
               onUpdateEffectRange={(clipId, effectId, startTime, endTime) => updateClipById(clipId, (clip) => ({
                 ...clip,
                 effects: clip.effects.map((effect) => effect.id === effectId

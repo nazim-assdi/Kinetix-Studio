@@ -152,6 +152,11 @@ interface EffectControlsPanelProps {
     paramKey: string,
     value: number
   ) => void;
+  onUpdateNativeOpenFx?: (
+    clipId: string,
+    effectId: string,
+    patch: Partial<NonNullable<EffectItem['nativeOpenFx']>>
+  ) => void;
   onUpdateEffectRange?: (clipId: string, effectId: string, startTime: number, endTime: number) => void;
   onToggleEffectParamKeyframing: (clipId: string, effectId: string, paramKey: string) => void;
   onToggleEffectParamKeyframeAtPlayhead: (clipId: string, effectId: string, paramKey: string) => void;
@@ -467,6 +472,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onUpdateAudioProps,
   onToggleEffect,
   onUpdateEffectParam,
+  onUpdateNativeOpenFx,
   onUpdateEffectRange,
   onToggleEffectParamKeyframing,
   onToggleEffectParamKeyframeAtPlayhead,
@@ -2667,9 +2673,58 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       </div>
                       {fx.nativeOpenFx && (
                         <div className="rounded border border-[#5B4A32] bg-[#211C15] px-2.5 py-2 text-[9px] leading-4 text-[#D7C29F]">
-                          <div className="font-semibold text-[#F2D6A6]">Native OpenFX · CPU preview host</div>
+                          <div className="font-semibold text-[#F2D6A6]">Native OpenFX · CPU worker</div>
                           <div className="mt-1 break-all font-mono">{fx.nativeOpenFx.identifier} · API {fx.nativeOpenFx.apiVersion} · v{fx.nativeOpenFx.versionMajor}.{fx.nativeOpenFx.versionMinor}</div>
-                          The effect runs in an isolated CPU worker for Program Monitor preview and offline snapshot/video export (8-bit RGBA, up to 4 megapixels per frame). GPU/OpenGL, overlay, generator, transition and multi-input contexts are not supported. Native filters are not real-time playback effects; the plug-in must be re-enabled after restarting Kinetix.
+                          Context: {fx.nativeOpenFx.context?.replace('OfxImageEffectContext', '') ?? 'Filter'} · 8-bit RGBA · up to 4 MP. Named multi-input clip connections are supported. GPU/OpenGL rendering, interactive overlays, tile/multiresolution rendering and temporal clip sampling remain unsupported. Native OFX is rendered on demand, not during real-time playback.
+                          {fx.nativeOpenFx.contexts && fx.nativeOpenFx.contexts.length > 1 && (
+                            <label className="mt-2 block text-[9px] text-[#E5D0AF]">Render Context
+                              <select aria-label="OpenFX render context" value={fx.nativeOpenFx.context ?? fx.nativeOpenFx.contexts[0]}
+                                onChange={(event) => {
+                                  const selectedContext = event.target.value;
+                                  void window.kinetixDesktop?.describeOpenFxPlugin(fx.nativeOpenFx!.identifier, selectedContext)
+                                    .then((descriptor) => onUpdateNativeOpenFx?.(selectedClip.id, fx.id, {
+                                      context: descriptor.context, clips: descriptor.clips, inputConnections: {},
+                                    }))
+                                    .catch(() => undefined);
+                                }}
+                                className="mt-1 w-full rounded border border-[#59472E] bg-[#19150F] px-2 py-1.5 text-[10px] text-[#F0D9B8]">
+                                {fx.nativeOpenFx.contexts.map((context) => (
+                                  <option key={context} value={context}>{context.replace('OfxImageEffectContext', '')}</option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
+                          {fx.nativeOpenFx.clips?.some((clip) => !clip.isOutput && clip.name !== 'Source') && (
+                            <div className="mt-2 space-y-1.5 border-t border-[#58452E] pt-2">
+                              <div className="text-[9px] font-semibold uppercase tracking-wide text-[#E8C99B]">Named Clip Inputs</div>
+                              {fx.nativeOpenFx.clips.filter((clip) => !clip.isOutput && clip.name !== 'Source').map((inputClip) => (
+                                <label key={inputClip.name} className="block text-[9px] text-[#D7C29F]">
+                                  <span className="mb-1 flex items-center justify-between gap-2">
+                                    <span>{inputClip.label || inputClip.name}{inputClip.isOptional ? ' · Optional' : ' · Required'}{inputClip.isMask ? ' · Mask' : ''}</span>
+                                    <span className="font-mono text-[#9B8A72]">{inputClip.name}</span>
+                                  </span>
+                                  <select aria-label={'OpenFX input connection ' + inputClip.name}
+                                    value={fx.nativeOpenFx.inputConnections?.[inputClip.name] ?? ''}
+                                    onChange={(event) => {
+                                      const next = { ...(fx.nativeOpenFx?.inputConnections ?? {}) };
+                                      if (event.target.value) next[inputClip.name] = event.target.value;
+                                      else delete next[inputClip.name];
+                                      onUpdateNativeOpenFx?.(selectedClip.id, fx.id, { inputConnections: next });
+                                    }}
+                                    className="w-full rounded border border-[#59472E] bg-[#19150F] px-2 py-1.5 text-[10px] text-[#F0D9B8]">
+                                    <option value="">Unconnected {inputClip.isOptional ? '(optional)' : '(transparent black)'}</option>
+                                    {allClips.filter((candidate) =>
+                                      candidate.id !== selectedClip.id &&
+                                      !['audio', 'camera', 'light', 'null'].includes(candidate.kind)
+                                    ).map((candidate) => (
+                                      <option key={candidate.id} value={candidate.id}>{candidate.name} · {candidate.kind}</option>
+                                    ))}
+                                  </select>
+                                </label>
+                              ))}
+                              <p className="text-[8px] leading-4 text-[#A9977D]">The current clip image is the standard Source input. Connected auxiliary clips are rendered at the current timeline time and sent to the OFX CPU worker by their declared clip name.</p>
+                            </div>
+                          )}
                         </div>
                       )}
                       {fx.nativeOpenFx?.parameters && fx.nativeOpenFx.parameters.length > 0 && (

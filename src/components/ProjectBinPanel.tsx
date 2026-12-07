@@ -122,6 +122,8 @@ interface ProjectBinPanelProps {
   onApplyEffectToSelected: (effectType: EffectType) => void;
   onApplyNativeOpenFx: (plugin: {
     identifier: string; label: string; apiVersion: number; versionMajor: number; versionMinor: number;
+    context: string; contexts: string[];
+    clips: Array<{ name: string; label: string; isOutput: boolean; isOptional: boolean; isMask: boolean }>;
     parameters: Array<{ id: string; label: string; type: string; defaultValue: number; min: number; max: number; step: number }>;
   }) => void;
   onApplyEffectStack: (clipId: string, effects: EffectItem[], mode: 'replace' | 'merge') => void;
@@ -358,9 +360,14 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       onApplyNativeOpenFx({
         ...plugin,
         label: descriptor.label,
+        context: descriptor.context,
+        contexts: descriptor.contexts,
+        clips: descriptor.clips,
         parameters: descriptor.parameters,
       });
-      setNativeOpenFxMessage('Added ' + descriptor.label + ' with ' + descriptor.parameters.length + ' exposed numeric control(s).');
+      setNativeOpenFxMessage('Added ' + descriptor.label + ' · ' + descriptor.context.replace('OfxImageEffectContext', '') +
+        ' · ' + descriptor.parameters.length + ' numeric control(s) · ' +
+        descriptor.clips.filter((clip) => !clip.isOutput && clip.name !== 'Source').length + ' auxiliary input(s).');
     } catch (error) {
       setNativeOpenFxError(error instanceof Error ? error.message : 'The native OpenFX plug-in could not be enabled.');
     }
@@ -1006,7 +1013,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <span className="text-[10px] font-semibold text-[#F2D6A6]">Native OpenFX · CPU host</span>
                 <span className="text-[8px] text-[#BDA47F]">8-bit RGBA filter</span>
               </div>
-              <p className="text-[9px] leading-4 text-[#BFAE92]">Loads approved OFX bundles in a separate native worker and can render standard single-input filter effects on this clip. GPU/OpenGL, overlay, generator, transition and multi-input effects are not supported by this first host.</p>
+              <p className="text-[9px] leading-4 text-[#BFAE92]">Loads approved OFX bundles in a separate native CPU worker. Filter, Generator and Transition contexts are discoverable; additional named RGBA clip inputs can be connected from the Inspector. GPU/OpenGL rendering, interactive overlays, tile and multiresolution rendering, temporal clip sampling and real-time playback are not supported. Current host is 8-bit RGBA, up to 4 megapixels.</p>
               <button type="button" disabled={nativeOpenFxScanning}
                 onClick={() => void scanNativeOpenFxPlugins()}
                 className="w-full rounded border border-[#655033] bg-[#312719] px-2.5 py-2 text-[10px] font-semibold text-[#F4D9A9] hover:bg-[#40321F] disabled:opacity-50">
