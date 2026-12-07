@@ -22,7 +22,9 @@
     "assets:pack": "node --import tsx scripts/build-asset-packs.mjs",
     "assets:smoke": "node --import tsx scripts/build-asset-packs.mjs --pack graphics --resolution 64 --smoke && node --import tsx scripts/build-asset-packs.mjs --pack pbr-family --family concrete --resolution 64 --smoke",
     "assets:creative": "node scripts/build-creative-asset-packs.mjs",
-    "assets:creative:smoke": "node --check scripts/build-creative-asset-packs.mjs && node scripts/build-creative-asset-packs.mjs --pack all --smoke"
+    "assets:creative:smoke": "node --check scripts/build-creative-asset-packs.mjs && node scripts/build-creative-asset-packs.mjs --pack all --smoke",
+    "assets:recorded-sfx": "node scripts/build-recorded-sfx-pack.mjs",
+    "assets:recorded-sfx:smoke": "node scripts/build-recorded-sfx-pack.mjs --smoke"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
@@ -43,7 +45,9 @@
     "three-gpu-pathtracer": "0.0.27",
     "@dimforge/rapier3d-compat": "0.21.0",
     "@huggingface/usd-web-viewer": "0.2.1",
-    "alembic-js": "1.1.0"
+    "alembic-js": "1.1.0",
+    "fflate": "^0.8.2",
+    "@gltf-transform/core": "^4.5.1"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
