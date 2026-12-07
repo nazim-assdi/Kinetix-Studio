@@ -28,6 +28,7 @@ function option(name, fallback) {
 const pack = option('--pack', '');
 const familyId = option('--family', 'concrete');
 const resolution = Number(option('--resolution', '2048'));
+const smoke = args.includes('--smoke');
 const outputRoot = resolve('dist-asset-packs');
 
 function assert(condition, message) {
@@ -77,8 +78,8 @@ async function exportGraphics() {
     assets: [],
   };
   const groups = [
-    { kind: 'icon', folder: 'icons', items: GRAPHIC_ICON_PRESETS },
-    { kind: 'png', folder: 'transparent-png', items: TRANSPARENT_PNG_PRESETS },
+    { kind: 'icon', folder: 'icons', items: smoke ? GRAPHIC_ICON_PRESETS.slice(0, 2) : GRAPHIC_ICON_PRESETS },
+    { kind: 'png', folder: 'transparent-png', items: smoke ? TRANSPARENT_PNG_PRESETS.slice(0, 2) : TRANSPARENT_PNG_PRESETS },
   ];
   let completed = 0;
   for (const group of groups) {
@@ -122,12 +123,13 @@ async function exportGraphics() {
     'All files are generated from the Kinetix preset library; no external stock imagery is downloaded.',
     '',
   ].join('\n'));
-  process.stdout.write('Graphics pack complete: 2,000 presets, 4,000 files plus manifest and documentation.\n');
+  process.stdout.write('Graphics export complete: ' + completed + ' presets, ' + (completed * 2) + ' SVG/PNG files.\n');
 }
 
 async function exportPbrFamily(selectedFamily) {
   const familyPresets = PROCEDURAL_TEXTURE_PRESETS.filter((preset) => preset.familyId === selectedFamily);
   assert(familyPresets.length === 40, 'Expected 40 texture presets for family ' + selectedFamily + ', found ' + familyPresets.length + '.');
+  const exportPresets = smoke ? familyPresets.slice(0, 1) : familyPresets;
   const familyName = familyPresets[0].familyName;
   const root = join(outputRoot, 'pbr-materials', safeName(selectedFamily));
   await ensureDir(root);
@@ -146,7 +148,7 @@ async function exportPbrFamily(selectedFamily) {
   const mapContext = mapCanvas.getContext('2d');
   let completed = 0;
 
-  for (const preset of familyPresets) {
+  for (const preset of exportPresets) {
     const id = safeName(preset.id);
     const materialFolder = join(root, id);
     await ensureDir(materialFolder);
@@ -267,11 +269,12 @@ async function exportPbrFamily(selectedFamily) {
     'The normal, roughness, metallic and height maps are procedurally derived from each base-colour texture; review them before final production use.',
     '',
   ].join('\n'));
-  process.stdout.write('PBR family complete: ' + familyName + ', 40 materials, 200 texture maps.\n');
+  process.stdout.write('PBR family export complete: ' + familyName + ', ' + completed + ' materials, ' + (completed * 5) + ' texture maps.\n');
 }
 
 async function main() {
-  assert(resolution === 2048 || resolution === 4096, '--resolution must be 2048 or 4096.');
+  assert(smoke ? resolution >= 64 && resolution <= 256 : resolution === 2048 || resolution === 4096,
+    smoke ? '--smoke resolution must be between 64 and 256.' : '--resolution must be 2048 or 4096.');
   assert(['graphics', 'pbr-family', 'pbr-all'].includes(pack), '--pack must be graphics, pbr-family or pbr-all.');
   await rm(outputRoot, { recursive: true, force: true });
   await ensureDir(outputRoot);
