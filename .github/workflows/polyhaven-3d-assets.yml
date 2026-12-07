@@ -66,7 +66,7 @@ jobs:
           mkdir -p archives
           for folder in dist-asset-packs/polyhaven-3d/models/part-*; do
             part_name="$(basename "$folder")"
-            (cd dist-asset-packs/polyhaven-3d && zip -1 -qr "../../../archives/Kinetix-PolyHaven-3D-${part_name}.zip" "models/${part_name}")
+            (cd dist-asset-packs/polyhaven-3d && zip -1 -qr "../../archives/Kinetix-PolyHaven-3D-${part_name}.zip" "models/${part_name}")
           done
           cp dist-asset-packs/polyhaven-3d/manifest.json archives/Kinetix-PolyHaven-3D-manifest.json
           cp dist-asset-packs/polyhaven-3d/LICENSE.txt archives/Kinetix-PolyHaven-3D-LICENSE.txt
