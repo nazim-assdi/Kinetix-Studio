@@ -1752,7 +1752,8 @@ function applyAdvancedPostEffect(
   fx: EffectItem,
   time: number,
   mediaCache: MediaCache,
-  quality: 'preview' | 'final'
+  quality: 'preview' | 'final',
+  auxiliaryInputs: Array<{ clipName: string; bytes: Uint8Array }> = []
 ): boolean {
   const type = fx.type as AdvancedEffectType;
   if (fx.nativeOpenFx?.identifier) {
@@ -1770,8 +1771,17 @@ function applyAdvancedPostEffect(
     const parameterSignature = Object.keys(fx.params).sort()
       .map((key) => key + '=' + String(fx.params[key]))
       .join(',');
+    const auxiliarySignature = auxiliaryInputs.map((input) => {
+      let hash = 2166136261;
+      const stride = Math.max(1, Math.floor(input.bytes.length / 512));
+      for (let index = 0; index < input.bytes.length; index += stride) {
+        hash ^= input.bytes[index];
+        hash = Math.imul(hash, 16777619);
+      }
+      return input.clipName + ':' + (hash >>> 0);
+    }).join(',');
     const cacheKey = [
-      fx.id, width, height, Math.round(time * 1000), signature >>> 0, parameterSignature,
+      fx.id, width, height, Math.round(time * 1000), signature >>> 0, parameterSignature, auxiliarySignature,
     ].join('|');
     const cached = mediaCache.nativeOpenFxFrames.get(cacheKey);
     ctx.save();
@@ -1804,6 +1814,11 @@ function applyAdvancedPostEffect(
           time: Math.max(0, Math.min(frameContext.duration, time)),
           bytes: frameBytes,
           params: fx.params,
+          context: fx.nativeOpenFx.context ?? 'OfxImageEffectContextFilter',
+          inputs: auxiliaryInputs.map((input) => ({
+            clipName: input.clipName,
+            bytes: new Uint8Array(input.bytes),
+          })),
         }).then((outputBytes) => {
           if (outputBytes.byteLength !== width * height * 4) {
             throw new Error('Native OpenFX frame size mismatch.');
@@ -2008,11 +2023,14 @@ function applyPostOverlays(
   effects: EffectItem[],
   time: number,
   mediaCache: MediaCache,
-  quality: 'preview' | 'final' = 'preview'
+  quality: 'preview' | 'final' = 'preview',
+  resolveNativeInputs?: (effect: EffectItem) => Array<{ clipName: string; bytes: Uint8Array }>,
+  skipNativeOpenFx = false
 ) {
   for (const fx of effects) {
-    if (!fx.enabled) continue;
-    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache, quality)) continue;
+    if (!fx.enabled || (skipNativeOpenFx && fx.nativeOpenFx?.identifier)) continue;
+    const auxiliaryInputs = fx.nativeOpenFx?.identifier ? (resolveNativeInputs?.(fx) ?? []) : [];
+    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache, quality, auxiliaryInputs)) continue;
 
     if (fx.type === 'invert') {
       applyPixelPostEffect(ctx, mediaCache, width, height, 'invert', fx.params);
@@ -3049,7 +3067,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     targetCtx: CanvasRenderingContext2D,
     clip: TimelineClip,
     ignoreBlendMode: boolean = false,
-    transitionAlpha: number = 1
+    transitionAlpha: number = 1,
+    skipNativeOpenFx: boolean = false
   ): BoundingBox | null => {
     const evaluatedMask = evaluateClipMask(clip, playheadTime);
     const world = resolveWorldTransform(clip, clips, playheadTime);
@@ -4481,7 +4500,52 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
     if (evaluatedEffects.some((effect) => effect.enabled)) {
       // The renderer owns both legacy post effects and the extensible native plug-in stack.
-      applyPostOverlays(renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache, renderQuality);
+      applyPostOverlays(
+        renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache, renderQuality,
+        (effect) => {
+          const metadata = effect.nativeOpenFx;
+          if (!metadata) return [];
+          const auxiliaryClips = (metadata.clips ?? []).filter((input) =>
+            !input.isOutput && input.name !== 'Source'
+          );
+          const frames: Array<{ clipName: string; bytes: Uint8Array }> = [];
+          for (const input of auxiliaryClips.slice(0, 16)) {
+            const surface = getScratchCanvas(
+              mediaCache,
+              'native-openfx-aux-' + effect.id + '-' + input.name,
+              width,
+              height
+            );
+            const surfaceContext = surface.getContext('2d', { willReadFrequently: true });
+            if (!surfaceContext) continue;
+            surfaceContext.save();
+            surfaceContext.setTransform(1, 0, 0, 1, 0, 0);
+            surfaceContext.globalAlpha = 1;
+            surfaceContext.globalCompositeOperation = 'source-over';
+            surfaceContext.filter = 'none';
+            surfaceContext.clearRect(0, 0, width, height);
+
+            const sourceId = metadata.inputConnections?.[input.name];
+            const sourceClip = sourceId ? clips.find((candidate) => candidate.id === sourceId) : undefined;
+            const isActive = Boolean(sourceClip &&
+              sourceClip.id !== clip.id &&
+              sourceClip.enabled !== false &&
+              playheadTime >= sourceClip.start &&
+              playheadTime < sourceClip.start + sourceClip.duration &&
+              !['audio', 'camera', 'light', 'null'].includes(sourceClip.kind));
+            if (sourceClip && isActive) {
+              // Render the connected timeline layer using the same composition clock,
+              // while skipping nested native OFX calls to prevent cyclic plug-in graphs.
+              drawSingleClipToContext(surfaceContext, sourceClip, true, 1, true);
+            }
+            surfaceContext.restore();
+            const image = surfaceContext.getImageData(0, 0, width, height);
+            frames.push({ clipName: input.name, bytes: new Uint8Array(image.data) });
+          }
+          return frames;
+        },
+        skipNativeOpenFx
+      );
     }
 
     applyPaintStrokes(layerTexture, mediaCache, clip, clip.sourceIn + localPlayT, composition.fps, width, height);

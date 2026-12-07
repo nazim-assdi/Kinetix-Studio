@@ -136,8 +136,8 @@ if (cmake.error || cmake.status !== 0) {
 
     // Exercise two requests through one long-lived worker process. The second
     // frame changes both timeline time and an Inspector parameter override.
-    const firstFrameHeader = Buffer.from('30\t1\t0\t-\n', 'utf8');
-    const secondFrameHeader = Buffer.from('30\t1\t0.5\tamount=0.5\n', 'utf8');
+    const firstFrameHeader = Buffer.from('30\t1\t0\t-\t0\t-\n', 'utf8');
+    const secondFrameHeader = Buffer.from('30\t1\t0.5\tamount=0.5\t0\t-\n', 'utf8');
     const persistentInput = Buffer.concat([
       firstFrameHeader, input,
       secondFrameHeader, input,
