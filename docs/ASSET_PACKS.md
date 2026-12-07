@@ -44,3 +44,12 @@ The workflow publishes the archives as a GitHub Release and also provides a down
 - SVG: editable vector source.
 - PNG: transparent graphics or texture maps.
 - PBR material JSON: map references and physically based material factors.
+
+## Camera, sound and 3D asset packs
+
+- **Camera Studio:** 80 camera moves, 40 framing/shot presets, 64 camera transitions, 48 camera effects and 12 camera rig recipes. Each is an individual editable JSON preset.
+- **SFX:** 150 original WAV files across 15 groups, rendered as 48 kHz, 16-bit mono PCM. Includes shutter, film transport, whoosh, impact, riser, glitch, interface, laser and atmosphere.
+- **3D models:** 500 separate GLB files across 50 families (10 variants per family), with separate mesh parts, normals, transforms and metallic-roughness materials.
+- These are editable procedural starting assets, not scanned photogrammetry, commercial sound recordings or proprietary camera profiles.
+
+Run `npm run assets:creative -- --pack all` to write the three folders into `dist-asset-packs/`. The GitHub workflow creates separate ZIP downloads and a release.
