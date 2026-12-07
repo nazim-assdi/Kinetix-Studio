@@ -168,14 +168,11 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
         const wave = Math.sin((v * 12 + n0 * 2.8 + Math.sin(u * Math.PI * 16) * 0.3) * Math.PI * 2);
         pattern = 0.5 + wave * 0.18 + broad * 0.32;
       } else if (preset.pattern === 'grunge') {
-        const cells = Math.max(32, Math.round(size * 0.5));
-        const cellX = Math.floor(u * cells) % cells;
-        const cellY = Math.floor(v * cells) % cells;
-        const fleck = hashNoise(cellX, cellY, timeSeed + 131);
+        const fleck = n3;
         pattern = broad * 0.52 + (fleck > 0.92 ? -0.45 : fleck < 0.035 ? 0.28 : 0.16) + n3 * 0.3;
       } else if (preset.pattern === 'sand') {
         const cells = Math.max(16, Math.round(32 * grain));
-        const grainNoise = hashNoise(Math.floor(u * cells) % cells, Math.floor(v * cells) % cells, timeSeed + 191);
+        const grainNoise = valueNoise(u, v, cells, timeSeed + 191);
         pattern = broad * 0.42 + grainNoise * 0.45 + n2 * 0.13;
       } else if (preset.pattern === 'paper') {
         const fiber = Math.sin((u * 6 + v * 11 + n1 * 0.4) * Math.PI * 2) * 0.06;
@@ -184,8 +181,9 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
         const cells = 12 + (preset.index % 13);
         const cellX = Math.floor(u * cells) % cells;
         const cellY = Math.floor(v * cells) % cells;
-        const cell = cellX + cellY * cells;
-        pattern = 0.5 + broad * 0.25 + (hashNoise(cell, cellY, timeSeed + 77) - 0.5) * 0.45;
+        const cellNoise = valueNoise(u, v, cells, timeSeed + 77);
+        const stepped = Math.round(cellNoise * 8) / 8;
+        pattern = 0.5 + broad * 0.25 + (stepped - 0.5) * 0.45;
       } else if (preset.pattern === 'geometric') {
         const cycles = 4 + (preset.index % 8);
         const gx = Math.abs(Math.sin(u * Math.PI * 2 * cycles));
