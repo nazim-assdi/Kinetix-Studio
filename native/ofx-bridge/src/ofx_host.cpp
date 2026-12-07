@@ -67,6 +67,7 @@ struct RenderContext {
   double fps = 30.0;
   double duration = 1.0;
   double time = 0.0;
+  std::uint64_t frameSerial = 0;
   std::vector<unsigned char> input;
   std::vector<unsigned char> output;
   std::map<std::string, std::vector<unsigned char>> auxiliaryInputs;
@@ -311,6 +312,7 @@ class KinetixParam final : public OFX::Host::Param::Instance {
   RenderContext& _context;
   std::array<double, 4> _values{0.0, 0.0, 0.0, 1.0};
   std::string _stringValue;
+  std::uint64_t _lastFrameSerial = 0;
 
   int dimensions() const {
     const auto& type = getType();
@@ -356,9 +358,17 @@ public:
                RenderContext& context)
     : OFX::Host::Param::Instance(descriptor, owner), _context(context) {
     loadDefault();
+    _lastFrameSerial = _context.frameSerial;
+  }
+
+  void refreshForCurrentFrame() {
+    if (_lastFrameSerial == _context.frameSerial) return;
+    loadDefault();
+    _lastFrameSerial = _context.frameSerial;
   }
 
   OfxStatus getV(va_list args) override {
+    refreshForCurrentFrame();
     if (getType() == kOfxParamTypeString || getType() == kOfxParamTypeStrChoice) {
       auto destination = va_arg(args, char**);
       if (!destination) return kOfxStatErrBadHandle;
@@ -583,6 +593,7 @@ public:
     const bool isDraw = action && std::strcmp(action, kOfxInteractActionDraw) == 0 && inArgs;
     capture_.active = isDraw;
     if (isDraw) {
+      capture_.commands.clear();
       inArgs->setPointerProperty(kOfxInteractPropDrawContext, &drawContext_);
     }
     const OfxStatus status = OFX::Host::Interact::Instance::callEntry(action, inArgs);
@@ -802,45 +813,34 @@ static bool acceptedOfxStatus(OfxStatus status) {
 // across unrelated timeline frames; loading/scanning the plugin binary is done
 // once for the lifetime of this isolated worker process.
 static std::string renderPersistentFrame(
-    OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
+    OFX::Host::ImageEffect::Instance& instance,
+    KinetixOverlayInteract* overlay,
     RenderContext& context,
-    const std::string& contextName,
     std::string& overlayJson) {
   overlayJson = "[]";
   try {
-    std::unique_ptr<OFX::Host::ImageEffect::Instance> instance(
-      plugin->createInstance(contextName, &context));
-    if (!instance) return "OpenFX filter context could not be instantiated.";
-
-    OfxStatus status = instance->createInstanceAction();
-    if (!acceptedOfxStatus(status)) {
-      return "OpenFX create-instance action failed: " + std::to_string(status);
-    }
-    if (!instance->getClipPreferences()) {
-      return "OpenFX plugin rejected the host's byte-RGBA clip preferences.";
-    }
-
+    OfxStatus status = kOfxStatOK;
     const OfxPointD scale{1.0, 1.0};
     const OfxRectI renderWindow{0, 0, context.width, context.height};
     const OfxRectD renderRoi{
       0.0, 0.0, static_cast<double>(context.width), static_cast<double>(context.height)
     };
     const OfxTime frame = context.time * context.fps;
-    status = instance->beginRenderAction(frame, frame, 1.0, false, scale, true, false);
+    status = instance.beginRenderAction(frame, frame, 1.0, false, scale, true, false);
     if (!acceptedOfxStatus(status)) {
       return "OpenFX begin-render action failed: " + std::to_string(status);
     }
 
     std::map<OFX::Host::ImageEffect::ClipInstance*, OfxRectD> rois;
-    status = instance->getRegionOfInterestAction(frame, scale, renderRoi, rois);
+    status = instance.getRegionOfInterestAction(frame, scale, renderRoi, rois);
     if (!acceptedOfxStatus(status)) {
-      instance->endRenderAction(frame, frame, 1.0, false, scale, true, false);
+      instance.endRenderAction(frame, frame, 1.0, false, scale, true, false);
       return "OpenFX region-of-interest action failed: " + std::to_string(status);
     }
 
-    status = instance->renderAction(
+    status = instance.renderAction(
       frame, kOfxImageFieldNone, renderWindow, scale, true, false, false);
-    const OfxStatus endStatus = instance->endRenderAction(
+    const OfxStatus endStatus = instance.endRenderAction(
       frame, frame, 1.0, false, scale, true, false);
     if (!acceptedOfxStatus(status)) {
       return "OpenFX frame render failed: " + std::to_string(status);
@@ -852,13 +852,9 @@ static std::string renderPersistentFrame(
     // OverlayInteractV2 is hosted through the API-independent DrawSuite. The
     // captured primitives are returned beside the frame for the preview canvas;
     // they are never burned into export pixels.
-    KinetixOverlayInteract overlay(*instance, context);
-    if (overlay.getState() == OFX::Host::Interact::eDescribed) {
-      const OfxStatus overlayCreate = overlay.createInstanceAction();
-      if (acceptedOfxStatus(overlayCreate)) {
-        const OfxStatus overlayDraw = overlay.drawAction(frame, scale);
-        if (acceptedOfxStatus(overlayDraw)) overlayJson = serializeOverlayCommands(overlay);
-      }
+    if (overlay && overlay->getState() == OFX::Host::Interact::eCreated) {
+      const OfxStatus overlayDraw = overlay->drawAction(frame, scale);
+      if (acceptedOfxStatus(overlayDraw)) overlayJson = serializeOverlayCommands(*overlay);
     }
     return {};
   } catch (const OFX::Host::Property::Exception& error) {
@@ -916,19 +912,36 @@ static int servePersistentOpenFxWorker(
       throw std::runtime_error("OpenFX plugin identifier was not found: " + identifier);
     }
 
+    if (!plugin->getContext(contextName)) {
+      throw std::runtime_error("OpenFX plugin does not expose the requested context: " + contextName);
+    }
+
+    // The effect and overlay instances live for the entire worker lifetime.
+    // Parameter overrides refresh once per frame; OFX interact state survives
+    // pointer events and the following redraw actions.
+    std::unique_ptr<OFX::Host::ImageEffect::Instance> persistentInstance(
+      plugin->createInstance(contextName, &context));
+    if (!persistentInstance) throw std::runtime_error("OpenFX effect instance could not be created.");
+    const OfxStatus createStatus = persistentInstance->createInstanceAction();
+    if (!acceptedOfxStatus(createStatus)) throw std::runtime_error("OpenFX create-instance action failed: " + std::to_string(createStatus));
+    if (!persistentInstance->getClipPreferences()) throw std::runtime_error("OpenFX plugin rejected the host's byte-RGBA clip preferences.");
+
+    std::unique_ptr<KinetixOverlayInteract> persistentOverlay;
+    auto overlayCandidate = std::make_unique<KinetixOverlayInteract>(*persistentInstance, context);
+    if (overlayCandidate->getState() == OFX::Host::Interact::eDescribed) {
+      const OfxStatus overlayCreate = overlayCandidate->createInstanceAction();
+      if (acceptedOfxStatus(overlayCreate)) persistentOverlay = std::move(overlayCandidate);
+    }
+
     std::cout.rdbuf(protocolStdout);
     std::cout << "READY\n";
     std::cout.flush();
     std::cout.rdbuf(std::cerr.rdbuf());
 
-    if (!plugin->getContext(contextName)) {
-      throw std::runtime_error("OpenFX plugin does not expose the requested context: " + contextName);
-    }
-
     std::string header;
     while (std::getline(std::cin, header)) {
       const auto fields = split(header, '\t');
-      if (fields.size() != 6) {
+      if (fields.size() != 7) {
         std::cout.rdbuf(protocolStdout);
         std::cout << "ERR\tInvalid persistent OpenFX frame header.\n";
         std::cout.flush();
@@ -954,10 +967,15 @@ static int servePersistentOpenFxWorker(
       context.fps = fps;
       context.duration = duration;
       context.time = time;
-      context.overrides.clear();
-      context.stringOverrides.clear();
-      context.auxiliaryInputs.clear();
-      parseOverrides(fields[3], context);
+      const std::string& operation = fields[6];
+      const bool isFrame = operation == "frame";
+      if (isFrame) {
+        context.frameSerial++;
+        context.overrides.clear();
+        context.stringOverrides.clear();
+        context.auxiliaryInputs.clear();
+        parseOverrides(fields[3], context);
+      }
       int auxiliaryCount = -1;
       try { auxiliaryCount = std::stoi(fields[4]); } catch (...) {}
       const auto auxiliaryNames = fields[5] == "-" ? std::vector<std::string>{} : split(fields[5], ',');
@@ -980,6 +998,70 @@ static int servePersistentOpenFxWorker(
         std::cout.rdbuf(std::cerr.rdbuf());
         continue;
       }
+      if (!isFrame) {
+        const auto eventFields = split(operation, ',');
+        double x = 0.0;
+        double y = 0.0;
+        double pressure = 0.0;
+        if (eventFields.size() != 4 || auxiliaryCount != 0 ||
+            !parseFinite(eventFields[1], x) || !parseFinite(eventFields[2], y) ||
+            !parseFinite(eventFields[3], pressure) ||
+            x < 0.0 || y < 0.0 || x > context.width || y > context.height ||
+            pressure < 0.0 || pressure > 1.0) {
+          std::cout.rdbuf(protocolStdout);
+          std::cout << "ERR\\tInvalid OpenFX overlay pointer event.\\n";
+          std::cout.flush();
+          std::cout.rdbuf(std::cerr.rdbuf());
+          continue;
+        }
+        if (!persistentOverlay || persistentOverlay->getState() != OFX::Host::Interact::eCreated) {
+          std::cout.rdbuf(protocolStdout);
+          std::cout << "ERR\\tThis OpenFX plug-in has no active OverlayInteract instance.\\n";
+          std::cout.flush();
+          std::cout.rdbuf(std::cerr.rdbuf());
+          continue;
+        }
+        const OfxPointD renderScale{1.0, 1.0};
+        const OfxPointD penPosition{x, y};
+        const OfxPointI viewportPosition{
+          static_cast<int>(std::llround(x)), static_cast<int>(std::llround(y))
+        };
+        const OfxTime eventTime = context.time * context.fps;
+        OfxStatus eventStatus = kOfxStatErrValue;
+        if (eventFields[0] == "penDown") {
+          eventStatus = persistentOverlay->penDownAction(eventTime, renderScale, penPosition, viewportPosition, pressure);
+        } else if (eventFields[0] == "penMotion") {
+          eventStatus = persistentOverlay->penMotionAction(eventTime, renderScale, penPosition, viewportPosition, pressure);
+        } else if (eventFields[0] == "penUp") {
+          eventStatus = persistentOverlay->penUpAction(eventTime, renderScale, penPosition, viewportPosition, pressure);
+        }
+        if (!acceptedOfxStatus(eventStatus)) {
+          std::cout.rdbuf(protocolStdout);
+          std::cout << "ERR\\tOpenFX overlay pointer action failed: " << eventStatus << "\\n";
+          std::cout.flush();
+          std::cout.rdbuf(std::cerr.rdbuf());
+          continue;
+        }
+        const OfxStatus drawStatus = persistentOverlay->drawAction(eventTime, renderScale);
+        if (!acceptedOfxStatus(drawStatus)) {
+          std::cout.rdbuf(protocolStdout);
+          std::cout << "ERR\\tOpenFX overlay redraw after pointer action failed: " << drawStatus << "\\n";
+          std::cout.flush();
+          std::cout.rdbuf(std::cerr.rdbuf());
+          continue;
+        }
+        const std::string eventOverlayJson = serializeOverlayCommands(*persistentOverlay);
+        std::cout.rdbuf(protocolStdout);
+        std::cout << "EVENT_OK\\t" << eventOverlayJson.size() << "\\n";
+        std::cout.write(eventOverlayJson.data(), static_cast<std::streamsize>(eventOverlayJson.size()));
+        std::cout.flush();
+        std::cout.rdbuf(std::cerr.rdbuf());
+        continue;
+      }
+
+      if (auxiliaryNames.empty() && auxiliaryCount == 0) {
+        // No auxiliary clips are connected for this frame.
+      }
       std::cin.read(reinterpret_cast<char*>(context.input.data()), static_cast<std::streamsize>(expectedBytes));
       if (static_cast<std::size_t>(std::cin.gcount()) != expectedBytes) {
         std::cerr << "Persistent OpenFX worker received a truncated RGBA frame.\n";
@@ -999,7 +1081,7 @@ static int servePersistentOpenFxWorker(
       std::fill(context.output.begin(), context.output.end(), 0);
 
       std::string overlayJson = "[]";
-      const std::string renderError = renderPersistentFrame(plugin, context, contextName, overlayJson);
+      const std::string renderError = renderPersistentFrame(*persistentInstance, persistentOverlay.get(), context, overlayJson);
       std::cout.rdbuf(protocolStdout);
       if (renderError.empty()) {
         std::cout << "OK\t" << expectedBytes << "\t" << overlayJson.size() << "\n";
@@ -1133,20 +1215,20 @@ int main(int argc, char** argv) {
       const OfxRectI renderWindow{0, 0, context.width, context.height};
       const OfxRectD renderRoi{0.0, 0.0, static_cast<double>(context.width), static_cast<double>(context.height)};
       const OfxTime frame = context.time * context.fps;
-      OfxStatus status = instance->beginRenderAction(frame, frame, 1.0, false, scale, true, false);
+      OfxStatus status = instance.beginRenderAction(frame, frame, 1.0, false, scale, true, false);
       if (status != kOfxStatOK && status != kOfxStatReplyDefault) {
         std::cerr << "OpenFX begin-render action failed: " << status << "\n";
         return 7;
       }
       std::map<OFX::Host::ImageEffect::ClipInstance*, OfxRectD> rois;
-      status = instance->getRegionOfInterestAction(frame, scale, renderRoi, rois);
+      status = instance.getRegionOfInterestAction(frame, scale, renderRoi, rois);
       if (status != kOfxStatOK && status != kOfxStatReplyDefault) {
         std::cerr << "OpenFX region-of-interest action failed: " << status << "\n";
-        instance->endRenderAction(frame, frame, 1.0, false, scale, true, false);
+        instance.endRenderAction(frame, frame, 1.0, false, scale, true, false);
         return 8;
       }
-      status = instance->renderAction(frame, kOfxImageFieldNone, renderWindow, scale, true, false, false);
-      const OfxStatus endStatus = instance->endRenderAction(frame, frame, 1.0, false, scale, true, false);
+      status = instance.renderAction(frame, kOfxImageFieldNone, renderWindow, scale, true, false, false);
+      const OfxStatus endStatus = instance.endRenderAction(frame, frame, 1.0, false, scale, true, false);
       if (status != kOfxStatOK && status != kOfxStatReplyDefault) {
         std::cerr << "OpenFX frame render failed: " << status << "\n";
         return 9;

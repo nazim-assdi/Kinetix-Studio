@@ -39,6 +39,9 @@ OfxImageEffectSuiteV1 *gEffectHost = 0;
 OfxPropertySuiteV1    *gPropHost = 0;
 OfxParameterSuiteV1   *gParamHost = 0;
 OfxDrawSuiteV1         *gDrawHost = 0;
+static double gOverlayPenX = 4.0;
+static double gOverlayPenY = 4.0;
+static double gOverlayPressure = 0.0;
 
 // look up a pixel in the image, does bounds checking to see if it is in the image rectangle
 inline OfxRGBAColourB *
@@ -251,6 +254,17 @@ overlayMain(const char* action, const void* handle, OfxPropertySetHandle inArgs,
   if (std::strcmp(action, kOfxActionDescribe) == 0 ||
       std::strcmp(action, kOfxActionCreateInstance) == 0 ||
       std::strcmp(action, kOfxActionDestroyInstance) == 0) return kOfxStatOK;
+  if (std::strcmp(action, kOfxInteractActionPenDown) == 0 ||
+      std::strcmp(action, kOfxInteractActionPenMotion) == 0 ||
+      std::strcmp(action, kOfxInteractActionPenUp) == 0) {
+    if (!gPropHost || !inArgs) return kOfxStatErrMissingHostFeature;
+    if (gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 0, &gOverlayPenX) != kOfxStatOK ||
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPosition, 1, &gOverlayPenY) != kOfxStatOK ||
+        gPropHost->propGetDouble(inArgs, kOfxInteractPropPenPressure, 0, &gOverlayPressure) != kOfxStatOK) {
+      return kOfxStatErrValue;
+    }
+    return kOfxStatOK;
+  }
   if (std::strcmp(action, kOfxInteractActionDraw) != 0) return kOfxStatReplyDefault;
   if (!gPropHost || !gDrawHost || !inArgs) return kOfxStatErrMissingHostFeature;
   void* rawContext = NULL;
@@ -261,7 +275,7 @@ overlayMain(const char* action, const void* handle, OfxPropertySetHandle inArgs,
   const OfxRGBAColourF colour{0.12f, 0.82f, 1.0f, 0.92f};
   if (gDrawHost->setColour(drawContext, &colour) != kOfxStatOK) return kOfxStatFailed;
   gDrawHost->setLineWidth(drawContext, 2.0f);
-  const OfxPointD line[] = {{4.0, 4.0}, {18.0, 12.0}, {30.0, 4.0}};
+  const OfxPointD line[] = {{4.0, 4.0}, {18.0, 12.0}, {gOverlayPenX, gOverlayPenY}};
   if (gDrawHost->draw(drawContext, kOfxDrawPrimitiveLineStrip, line, 3) != kOfxStatOK) return kOfxStatFailed;
   const OfxPointD labelPosition{4.0, 24.0};
   return gDrawHost->drawText(drawContext, "Kinetix Overlay V2", &labelPosition,

@@ -149,8 +149,10 @@ if (cmake.error || cmake.status !== 0) {
       const amount = 128 / 255;
       return Math.round(value * (1 - amount) + (255 - value) * amount);
     }));
+    const penDownHeader = Buffer.from('30\\t1\\t0.25\\t-\\t0\\t-\\tpenDown,14,17,0.75\\n', 'utf8');
     const persistentInput = Buffer.concat([
       firstFrameHeader, input,
+      penDownHeader,
       secondFrameHeader, input,
       maskFrameHeader, input, maskFrame,
     ]);
@@ -176,7 +178,24 @@ if (cmake.error || cmake.status !== 0) {
       persistentOffset = newline + 1;
       return line;
     };
-    const readPersistentFrame = (expectedFrame, description) => {
+    const readPersistentEvent = () => {
+      const response = readPersistentLine().split('\\t');
+      if (response[0] !== 'EVENT_OK' || !Number.isInteger(Number(response[1]))) {
+        throw new Error('Persistent OpenFX worker rejected the pen event: ' + JSON.stringify(response));
+      }
+      const length = Number(response[1]);
+      const end = persistentOffset + length;
+      if (length < 2 || length > 1024 * 1024 || end > persistentOutput.length) {
+        throw new Error('Persistent OpenFX worker returned a malformed overlay event payload.');
+      }
+      const commands = JSON.parse(persistentOutput.subarray(persistentOffset, end).toString('utf8'));
+      persistentOffset = end;
+      const points = commands.filter((command) => command.kind === 'primitive').flatMap((command) => command.points ?? []);
+      if (!points.some((point) => point[0] === 14 && point[1] === 17)) {
+        throw new Error('OpenFX overlay did not draw the pointer position supplied by PenDown.');
+      }
+    };
+    const readPersistentFrame = (expectedFrame, description, expectedPenPoint = false) => {
       const response = readPersistentLine().split('\t');
       if (response[0] !== 'OK' || Number(response[1]) !== expectedFrame.length || !Number.isInteger(Number(response[2]))) {
         const diagnostic = Buffer.from(persistentSmoke.stderr ?? []).toString('utf8').slice(-3000);
@@ -192,6 +211,12 @@ if (cmake.error || cmake.status !== 0) {
       if (!Array.isArray(overlayCommands) || !overlayCommands.some((command) => command.kind === 'text') ||
           !overlayCommands.some((command) => command.kind === 'primitive')) {
         throw new Error('Persistent OpenFX worker did not return OverlayInteractV2 DrawSuite commands.');
+      }
+      if (expectedPenPoint) {
+        const points = overlayCommands.filter((command) => command.kind === 'primitive').flatMap((command) => command.points ?? []);
+        if (!points.some((point) => point[0] === 14 && point[1] === 17)) {
+          throw new Error('Persistent OpenFX overlay state was lost between pointer event and the next frame.');
+        }
       }
       persistentOffset = overlayEnd;
       const end = persistentOffset + expectedFrame.length;
@@ -209,7 +234,8 @@ if (cmake.error || cmake.status !== 0) {
       throw new Error('Persistent OpenFX worker did not complete its startup handshake.');
     }
     readPersistentFrame(expected, 'default-parameter');
-    readPersistentFrame(expectedHalf, 'per-frame-parameter-override');
+    readPersistentEvent();
+    readPersistentFrame(expectedHalf, 'per-frame-parameter-override', true);
     readPersistentFrame(maskedExpected, 'named-auxiliary-mask-input');
     if (persistentOffset !== persistentOutput.length) {
       throw new Error('Persistent OpenFX worker emitted unexpected trailing protocol data.');
