@@ -76,7 +76,11 @@ import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG, renderGraphicPngDataUrl,
 
 export type { LeftDockTab } from '../types/editor';
 
-const PRESET_LIBRARY_ITEMS = MEGA_CATALOG.filter((item) => item.category !== 'Effects' && item.category !== 'Transition');
+const LIBRARY_CATALOG_ITEMS = MEGA_CATALOG.filter((item) => item.category !== 'Effects' && item.category !== 'Transition');
+const isCatalogAsset = (item: (typeof LIBRARY_CATALOG_ITEMS)[number]) =>
+  Boolean(item.assetTemplate || item.assetTemplates?.length || item.texturePresetId || item.iconPresetId || item.pngAssetPresetId);
+const ASSET_LIBRARY_ITEMS = LIBRARY_CATALOG_ITEMS.filter(isCatalogAsset);
+const PRESET_LIBRARY_ITEMS = LIBRARY_CATALOG_ITEMS.filter((item) => !isCatalogAsset(item));
 const TRANSITION_LIBRARY_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Transition');
 const SHADER_EFFECT_PRESET_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Effects');
 
@@ -456,12 +460,14 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       ? [...recordedSfxPresets, ...SFX_LIBRARY]
       : activeTab === 'transitions'
         ? TRANSITION_LIBRARY_ITEMS
-        : PRESET_LIBRARY_ITEMS;
+        : activeTab === 'assets'
+          ? ASSET_LIBRARY_ITEMS
+          : PRESET_LIBRARY_ITEMS;
     const filtered = source.filter(
       (p) =>
         (activeTab !== 'sfx' || Boolean(p.sfxPreset || p.audioAssetUrl)) &&
         (vendorFilter === 'All' || p.vendor === vendorFilter) &&
-        (activeTab !== 'packs' || categoryFilter === 'All' || p.category === categoryFilter) &&
+        (activeTab !== 'packs' && activeTab !== 'assets' || categoryFilter === 'All' || p.category === categoryFilter) &&
         (!favoritesOnly || activeTab === 'sfx' || favoriteIds.includes(p.id)) &&
         (!q ||
           p.name.toLowerCase().includes(q) ||
@@ -564,6 +570,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
   const tabs: { id: LeftDockTab; label: string; icon: React.ReactNode }[] = [
     { id: 'bin', label: 'Project', icon: <FolderOpen className="w-3 h-3" /> },
+    { id: 'assets', label: 'Assets', icon: <ImageIcon className="w-3 h-3" /> },
     { id: 'source', label: 'Source', icon: <Film className="w-3 h-3" /> },
     { id: 'fonts', label: 'Fonts', icon: <Type className="w-3 h-3" /> },
     { id: 'effects', label: 'Effects', icon: <Sparkles className="w-3 h-3" /> },
@@ -621,7 +628,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       </div>
 
       {/* Search Bar for Bin / Effects / Packs */}
-      {(['bin', 'fonts', 'effects', 'packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
+      {(['bin', 'assets', 'fonts', 'effects', 'packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
         <div className="p-2.5 border-b border-[#242831] flex flex-col gap-2">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#6E7685] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -639,6 +646,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   ? 'Search installed system fonts...'
                   : activeTab === 'effects'
                   ? `Search ${EFFECT_LIBRARY.length + SHADER_EFFECT_PRESET_ITEMS.length} effects and shader looks...`
+                  : activeTab === 'assets'
+                  ? `Search ${ASSET_LIBRARY_ITEMS.length.toLocaleString()} assets...`
                   : activeTab === 'sfx' ? 'Search recorded and procedural SFX...' : activeTab === 'transitions' ? 'Search transitions...' : `Search ${PRESET_LIBRARY_ITEMS.length.toLocaleString()} presets...`
               }
               aria-label="Search dock items"
@@ -695,7 +704,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
               <div className="flex items-center justify-between text-[10px] text-[#8D95A5]">
                 <span>
                   Showing {Math.min(packLimit, filteredPacks.length).toLocaleString()} of{' '}
-                  {filteredPacks.length.toLocaleString()} · {PRESET_LIBRARY_ITEMS.length.toLocaleString()} preset assets
+                  {filteredPacks.length.toLocaleString()} · {PRESET_LIBRARY_ITEMS.length.toLocaleString()} presets
                 </span>
                 <GripVertical className="w-3 h-3 text-[#4B5261]" />
               </div>
@@ -738,15 +747,15 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 )}
               </div>
 
-              {activeTab === 'packs' && <select
-                aria-label="Filter Pack Category"
+              {(activeTab === 'packs' || activeTab === 'assets') && <select
+                aria-label={activeTab === 'assets' ? 'Filter Asset Category' : 'Filter Preset Category'}
                 value={categoryFilter}
                 onChange={(e) =>
                   setCategoryFilter(e.target.value as 'All' | PresetCategory)
                 }
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-[#C8CDD6] focus:outline-none"
               >
-                <option value="All">All Preset Categories ({PRESET_LIBRARY_ITEMS.length.toLocaleString()})</option>
+                <option value="All">{activeTab === 'assets' ? 'All Asset Categories (' + ASSET_LIBRARY_ITEMS.length.toLocaleString() + ')' : 'All Preset Categories (' + PRESET_LIBRARY_ITEMS.length.toLocaleString() + ')'}</option>
                 <option value="Titles">Titles &amp; Typography</option>
                 <option value="Icons">Vector Icon Kits</option>
                 <option value="Frames">Frames &amp; Borders</option>
@@ -1048,6 +1057,93 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           </div>
         )}
 
+        {activeTab === 'assets' && (
+          <div className="space-y-2">
+            <section className="rounded-lg border border-[#344A63] bg-gradient-to-br from-[#192A3D] to-[#111923] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ImageIcon className="h-4 w-4 text-[#9CCBFF]" />
+                  <span className="text-[11px] font-semibold text-[#E2EEFC]">Asset Workspace</span>
+                </div>
+                <span className="rounded border border-[#395A7B] bg-[#1B3148] px-1.5 py-0.5 text-[9px] text-[#C0DDFB]">{ASSET_LIBRARY_ITEMS.length.toLocaleString()} library items</span>
+              </div>
+              <p className="mt-1.5 text-[9px] leading-4 text-[#98ABC2]">Graphics, vector icons, transparent PNGs, textures and reusable visual assets live here—separate from the Effects library.</p>
+              <button type="button" onClick={() => onOpen3DStudio?.()} disabled={!onOpen3DStudio}
+                className="mt-2 flex w-full items-center justify-center gap-1.5 rounded border border-[#416C99] bg-[#1A3857] px-2.5 py-2 text-[10px] font-semibold text-[#DCEBFA] hover:bg-[#244A70] disabled:opacity-40">
+                <Box className="h-3.5 w-3.5" />Open 3D Studio · Poly Haven Model Library
+              </button>
+            </section>
+            <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} onOpenSvgIn3D={onOpenSvgIn3D} />
+            <section className="space-y-1.5 rounded-lg border border-[#2C394A] bg-[#111923] p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-[#BBD7F5]">Browse Asset Categories</span>
+                <span className="text-[9px] text-[#8297B0]">{ASSET_LIBRARY_ITEMS.length.toLocaleString()} items</span>
+              </div>
+              <p className="text-[9px] leading-4 text-[#8093AA]">Choose a category above to browse matching library items. Drag an asset to the timeline or use its Add action.</p>
+            </section>
+            <details className="group overflow-hidden rounded border border-[#385078] bg-[#121A27]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#2B3D59] bg-[#19283D] px-2.5 py-2 text-[10px] font-semibold text-[#D0E2FA] hover:bg-[#203653]">
+                <span>Icon Sets<span className="ml-1.5 text-[9px] font-normal text-[#8CAACF]">1,000 transparent PNGs</span></span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#9BB7DB] transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-2 p-2">
+                <div className="grid grid-cols-4 gap-1">
+                  {GRAPHIC_ICON_CATALOG.slice(0, 4).map((preset) => (
+                    <div key={preset.id} className="overflow-hidden rounded border border-[#34445A] bg-[#F2F5FA]">
+                      <img src={renderIconPngDataUrl(preset.iconPresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[9px] leading-4 text-[#9CB0CA]">1,000 icon artworks across computer hardware, devices, networking, cloud, cybersecurity, AI, office, business and faceless professionals. Export as real editable SVG vectors or transparent 2048/4096 PNG.</p>
+                <button type="button" onClick={() => { setCategoryFilter('Icon Sets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
+                  className="w-full rounded bg-[#294C78] px-2 py-1.5 text-[9px] font-semibold text-[#DCEBFF] hover:bg-[#365F91]">
+                  Browse all {GRAPHIC_ICON_CATALOG.length.toLocaleString()} icons
+                </button>
+              </div>
+            </details>
+            <details className="group overflow-hidden rounded border border-[#684A37] bg-[#201811]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#493524] bg-[#302216] px-2.5 py-2 text-[10px] font-semibold text-[#F2D8B5] hover:bg-[#3B2A1C]">
+                <span>Transparent PNG Assets<span className="ml-1.5 text-[9px] font-normal text-[#C2A17B]">1,000 cutouts</span></span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#D0AD82] transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-2 p-2">
+                <div className="grid grid-cols-4 gap-1">
+                  {TRANSPARENT_PNG_CATALOG.slice(0, 4).map((preset) => (
+                    <div key={preset.id} className="overflow-hidden rounded border border-[#57422D] bg-[linear-gradient(45deg,#26313A_25%,transparent_25%,transparent_75%,#26313A_75%),linear-gradient(45deg,#26313A_25%,#101820_25%,#101820_75%,#26313A_75%)] bg-[length:14px_14px] bg-[position:0_0,7px_7px]">
+                      <img src={renderTransparentPngDataUrl(preset.pngAssetPresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 alpha-transparent vector-style cutouts: laptops, PCs, servers, phones, company buildings, faceless professionals, teams, meetings, developers and commerce. Export SVG or 2048/4096 transparent PNG with no background.</p>
+                <button type="button" onClick={() => { setCategoryFilter('PNG Assets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
+                  className="w-full rounded bg-[#67462B] px-2 py-1.5 text-[9px] font-semibold text-[#FFF0D8] hover:bg-[#805A38]">
+                  Browse all {TRANSPARENT_PNG_CATALOG.length.toLocaleString()} PNG assets
+                </button>
+              </div>
+            </details>
+            <details className="group overflow-hidden rounded border border-[#315047] bg-[#121D1B]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#263F37] bg-[#172923] px-2.5 py-2 text-[10px] font-semibold text-[#C6E9DA] hover:bg-[#1F3A30]">
+                <span>Professional Textures<span className="ml-1.5 text-[9px] font-normal text-[#7DAF9C]">1,000 materials</span></span>
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FBBAA] transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="space-y-2 p-2">
+                <div className="grid grid-cols-4 gap-1">
+                  {PROCEDURAL_TEXTURE_CATALOG.slice(0, 4).map((preset) => (
+                    <div key={preset.id} className="overflow-hidden rounded border border-[#30483F] bg-[#0C1512]">
+                      <img src={renderProceduralTextureDataUrl(preset.texturePresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-cover" />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[9px] leading-4 text-[#91A99E]">1,000 distinct procedural material variants across stone, marble, granite, wood, metal, leather, fabric, paper, ceramic, brick, glass, ice, water, sand, plaster and distressed surfaces. Preview a texture, then add its generated image layer to the timeline.</p>
+                <button type="button" onClick={() => { setCategoryFilter('Textures'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
+                  className="w-full rounded bg-[#245444] px-2 py-1.5 text-[9px] font-semibold text-[#D7F4E8] hover:bg-[#2F6D56]">
+                  Browse all {PROCEDURAL_TEXTURE_CATALOG.length.toLocaleString()} textures
+                </button>
+              </div>
+            </details>
+          </div>
+        )}
+
         {activeTab === 'effects' && (
           <div className="space-y-1.5">
             {!selectedClip && (
@@ -1211,66 +1307,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </button>
               </div>
             </details>
-            <details className="group overflow-hidden rounded border border-[#385078] bg-[#121A27]">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#2B3D59] bg-[#19283D] px-2.5 py-2 text-[10px] font-semibold text-[#D0E2FA] hover:bg-[#203653]">
-                <span>Icon Sets<span className="ml-1.5 text-[9px] font-normal text-[#8CAACF]">1,000 transparent PNGs</span></span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#9BB7DB] transition-transform group-open:rotate-180" />
-              </summary>
-              <div className="space-y-2 p-2">
-                <div className="grid grid-cols-4 gap-1">
-                  {GRAPHIC_ICON_CATALOG.slice(0, 4).map((preset) => (
-                    <div key={preset.id} className="overflow-hidden rounded border border-[#34445A] bg-[#F2F5FA]">
-                      <img src={renderIconPngDataUrl(preset.iconPresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
-                    </div>
-                  ))}
-                </div>
-                <p className="text-[9px] leading-4 text-[#9CB0CA]">1,000 icon artworks across computer hardware, devices, networking, cloud, cybersecurity, AI, office, business and faceless professionals. Export as real editable SVG vectors or transparent 2048/4096 PNG.</p>
-                <button type="button" onClick={() => { setCategoryFilter('Icon Sets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('packs'); }}
-                  className="w-full rounded bg-[#294C78] px-2 py-1.5 text-[9px] font-semibold text-[#DCEBFF] hover:bg-[#365F91]">
-                  Browse all {GRAPHIC_ICON_CATALOG.length.toLocaleString()} icons
-                </button>
-              </div>
-            </details>
-            <details className="group overflow-hidden rounded border border-[#684A37] bg-[#201811]">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#493524] bg-[#302216] px-2.5 py-2 text-[10px] font-semibold text-[#F2D8B5] hover:bg-[#3B2A1C]">
-                <span>Transparent PNG Assets<span className="ml-1.5 text-[9px] font-normal text-[#C2A17B]">1,000 cutouts</span></span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#D0AD82] transition-transform group-open:rotate-180" />
-              </summary>
-              <div className="space-y-2 p-2">
-                <div className="grid grid-cols-4 gap-1">
-                  {TRANSPARENT_PNG_CATALOG.slice(0, 4).map((preset) => (
-                    <div key={preset.id} className="overflow-hidden rounded border border-[#57422D] bg-[linear-gradient(45deg,#26313A_25%,transparent_25%,transparent_75%,#26313A_75%),linear-gradient(45deg,#26313A_25%,#101820_25%,#101820_75%,#26313A_75%)] bg-[length:14px_14px] bg-[position:0_0,7px_7px]">
-                      <img src={renderTransparentPngDataUrl(preset.pngAssetPresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
-                    </div>
-                  ))}
-                </div>
-                <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 alpha-transparent vector-style cutouts: laptops, PCs, servers, phones, company buildings, faceless professionals, teams, meetings, developers and commerce. Export SVG or 2048/4096 transparent PNG with no background.</p>
-                <button type="button" onClick={() => { setCategoryFilter('PNG Assets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('packs'); }}
-                  className="w-full rounded bg-[#67462B] px-2 py-1.5 text-[9px] font-semibold text-[#FFF0D8] hover:bg-[#805A38]">
-                  Browse all {TRANSPARENT_PNG_CATALOG.length.toLocaleString()} PNG assets
-                </button>
-              </div>
-            </details>
-            <details className="group overflow-hidden rounded border border-[#315047] bg-[#121D1B]">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#263F37] bg-[#172923] px-2.5 py-2 text-[10px] font-semibold text-[#C6E9DA] hover:bg-[#1F3A30]">
-                <span>Professional Textures<span className="ml-1.5 text-[9px] font-normal text-[#7DAF9C]">1,000 materials</span></span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FBBAA] transition-transform group-open:rotate-180" />
-              </summary>
-              <div className="space-y-2 p-2">
-                <div className="grid grid-cols-4 gap-1">
-                  {PROCEDURAL_TEXTURE_CATALOG.slice(0, 4).map((preset) => (
-                    <div key={preset.id} className="overflow-hidden rounded border border-[#30483F] bg-[#0C1512]">
-                      <img src={renderProceduralTextureDataUrl(preset.texturePresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-cover" />
-                    </div>
-                  ))}
-                </div>
-                <p className="text-[9px] leading-4 text-[#91A99E]">1,000 distinct procedural material variants across stone, marble, granite, wood, metal, leather, fabric, paper, ceramic, brick, glass, ice, water, sand, plaster and distressed surfaces. Preview a texture, then add its generated image layer to the timeline.</p>
-                <button type="button" onClick={() => { setCategoryFilter('Textures'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('packs'); }}
-                  className="w-full rounded bg-[#245444] px-2 py-1.5 text-[9px] font-semibold text-[#D7F4E8] hover:bg-[#2F6D56]">
-                  Browse all {PROCEDURAL_TEXTURE_CATALOG.length.toLocaleString()} textures
-                </button>
-              </div>
-            </details>
             {filteredEffectPresets.length > 0 && (
               <section className="space-y-1.5 border-t border-[#2A323E] pt-3">
                 <div className="flex items-center justify-between gap-2 px-0.5">
@@ -1343,12 +1379,18 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           </div>
         )}
 
-        {(['packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
+        {(['packs', 'assets', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
           <div className="space-y-1.5">
-            {activeTab === 'packs' && <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} onOpenSvgIn3D={onOpenSvgIn3D} />}
+            {activeTab === 'assets' && <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} onOpenSvgIn3D={onOpenSvgIn3D} />}
+            {filteredPacks.length === 0 && (
+              <div className="rounded-lg border border-dashed border-[#34445A] bg-[#111720] px-3 py-8 text-center">
+                <ImageIcon className="mx-auto mb-2 h-5 w-5 text-[#627C99]" />
+                <p className="text-[10px] text-[#A7B8CC]">{activeTab === 'assets' ? 'No assets match this category or search.' : activeTab === 'packs' ? 'No presets match this category or search.' : 'No items found.'}</p>
+              </div>
+            )}
             {filteredPacks.slice(0, packLimit).map((preset) => {
               const isFavorite = favoriteIds.includes(preset.id);
-              const isAsset = Boolean(preset.assetTemplate || preset.assetTemplates?.length || preset.texturePresetId || preset.iconPresetId || preset.pngAssetPresetId);
+              const isAsset = isCatalogAsset(preset);
               const needsSelectedClip =
                 activeTab !== 'sfx' && !isAsset &&
                 preset.category !== '3D Rig' &&
