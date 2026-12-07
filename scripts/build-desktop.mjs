@@ -166,7 +166,8 @@ if (cmake.error || cmake.status !== 0) {
     });
     if (persistentSmoke.error || persistentSmoke.status !== 0) {
       const diagnostic = persistentSmoke.stderr ? Buffer.from(persistentSmoke.stderr).toString('utf8') : '';
-      throw new Error('Persistent native OpenFX worker smoke test failed: ' + (persistentSmoke.error?.message || diagnostic || 'exit code ' + persistentSmoke.status));
+      throw new Error('Persistent native OpenFX worker smoke test failed: ' +
+        (persistentSmoke.error?.message || diagnostic || ('exit code ' + persistentSmoke.status + ', signal ' + persistentSmoke.signal)));
     }
 
     const persistentOutput = Buffer.from(persistentSmoke.stdout ?? []);

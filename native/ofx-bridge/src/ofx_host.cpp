@@ -923,6 +923,7 @@ static int servePersistentOpenFxWorker(
     if (!plugin->getContext(contextName)) {
       throw std::runtime_error("OpenFX plugin does not expose the requested context: " + contextName);
     }
+    std::cerr << "[OFX worker] plug-in context loaded\\n";
 
     // The effect and overlay instances live for the entire worker lifetime.
     // Parameter overrides refresh once per frame; OFX interact state survives
@@ -933,6 +934,7 @@ static int servePersistentOpenFxWorker(
     const OfxStatus createStatus = persistentInstance->createInstanceAction();
     if (!acceptedOfxStatus(createStatus)) throw std::runtime_error("OpenFX create-instance action failed: " + std::to_string(createStatus));
     if (!persistentInstance->getClipPreferences()) throw std::runtime_error("OpenFX plugin rejected the host's byte-RGBA clip preferences.");
+    std::cerr << "[OFX worker] persistent effect instance created\\n";
 
     std::unique_ptr<KinetixOverlayInteract> persistentOverlay;
     auto overlayCandidate = std::make_unique<KinetixOverlayInteract>(*persistentInstance, context);
@@ -940,6 +942,8 @@ static int servePersistentOpenFxWorker(
       const OfxStatus overlayCreate = overlayCandidate->createInstanceAction();
       if (acceptedOfxStatus(overlayCreate)) persistentOverlay = std::move(overlayCandidate);
     }
+    std::cerr << "[OFX worker] persistent overlay instance "
+              << (persistentOverlay ? "created" : "not supported") << "\\n";
 
     std::cout.rdbuf(protocolStdout);
     std::cout << "READY\n";
@@ -1036,6 +1040,7 @@ static int servePersistentOpenFxWorker(
         };
         const OfxTime eventTime = context.time * context.fps;
         OfxStatus eventStatus = kOfxStatErrValue;
+        std::cerr << "[OFX worker] pointer event " << eventFields[0] << " received\\n";
         if (eventFields[0] == "penDown") {
           eventStatus = persistentOverlay->penDownAction(eventTime, renderScale, penPosition, viewportPosition, pressure);
         } else if (eventFields[0] == "penMotion") {
@@ -1050,6 +1055,7 @@ static int servePersistentOpenFxWorker(
           std::cout.rdbuf(std::cerr.rdbuf());
           continue;
         }
+        std::cerr << "[OFX worker] pointer action returned " << eventStatus << "\\n";
         const OfxStatus drawStatus = persistentOverlay->drawAction(eventTime, renderScale);
         if (!acceptedOfxStatus(drawStatus)) {
           std::cout.rdbuf(protocolStdout);
@@ -1089,7 +1095,9 @@ static int servePersistentOpenFxWorker(
       std::fill(context.output.begin(), context.output.end(), 0);
 
       std::string overlayJson = "[]";
+      std::cerr << "[OFX worker] rendering frame at " << context.time << "\\n";
       const std::string renderError = renderPersistentFrame(*persistentInstance, persistentOverlay.get(), context, overlayJson);
+      std::cerr << "[OFX worker] frame render " << (renderError.empty() ? "completed" : "failed") << "\\n";
       std::cout.rdbuf(protocolStdout);
       if (renderError.empty()) {
         std::cout << "OK\t" << expectedBytes << "\t" << overlayJson.size() << "\n";
