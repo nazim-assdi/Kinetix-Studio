@@ -1,3 +1,4 @@
+// Kinetix Creative Asset Pack Builder: camera presets, WAV SFX and 500 original GLB models.
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
