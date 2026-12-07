@@ -82,6 +82,7 @@ export interface PaintStroke {
 
 export type LeftDockTab =
   | 'bin'
+  | 'assets'
   | 'source'
   | 'fonts'
   | 'effects'
