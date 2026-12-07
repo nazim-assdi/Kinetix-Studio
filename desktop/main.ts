@@ -334,9 +334,10 @@ function createOpenFxWorker(
   identifier: string,
   width: number,
   height: number,
+  contextName: string,
 ): OpenFxWorker {
   const child = spawn(hostPath, [
-    '--serve', pluginFolder, identifier, String(width), String(height),
+    '--serve', pluginFolder, identifier, String(width), String(height), contextName,
   ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   if (!child.stdin || !child.stdout || !child.stderr) {
     child.kill();
@@ -387,6 +388,7 @@ async function renderWithPersistentOpenFxWorker(
     time: number;
     overrides: string;
     inputBytes: Buffer;
+    auxiliaryInputs: Array<{ clipName: string; bytes: Buffer }>;
     expectedBytes: number;
   },
 ): Promise<Uint8Array> {
@@ -396,12 +398,14 @@ async function renderWithPersistentOpenFxWorker(
       throw new Error('The persistent OpenFX worker is no longer available.');
     }
 
+    const auxiliaryNames = request.auxiliaryInputs.map((input) => input.clipName);
     const header = Buffer.from(
-      [request.fps, request.duration, request.time, request.overrides || '-'].join('\t') + '\n',
+      [request.fps, request.duration, request.time, request.overrides || '-', auxiliaryNames.length, auxiliaryNames.join(',') || '-'].join('\t') + '\n',
       'utf8',
     );
+    const framePayload = Buffer.concat([header, request.inputBytes, ...request.auxiliaryInputs.map((input) => input.bytes)]);
     await new Promise<void>((resolve, reject) => {
-      worker.child.stdin!.write(Buffer.concat([header, request.inputBytes]), (error?: Error | null) => {
+      worker.child.stdin!.write(framePayload, (error?: Error | null) => {
         if (error) reject(error);
         else resolve();
       });
@@ -447,16 +451,18 @@ async function dispatchPersistentOpenFxFrame(
   time: number,
   overrides: string,
   inputBytes: Buffer,
+  contextName: string,
+  auxiliaryInputs: Array<{ clipName: string; bytes: Buffer }>,
 ): Promise<Uint8Array> {
-  const key = [pluginFolder, identifier, width, height].join('\u0000');
+  const key = [pluginFolder, identifier, width, height, contextName].join('\u0000');
   let worker = openFxWorkers.get(key);
   if (!worker || worker.closed || worker.child.killed) {
-    worker = createOpenFxWorker(key, hostPath, pluginFolder, identifier, width, height);
+    worker = createOpenFxWorker(key, hostPath, pluginFolder, identifier, width, height, contextName);
     openFxWorkers.set(key, worker);
   }
 
   const request = {
-    fps, duration, time, overrides, inputBytes,
+    fps, duration, time, overrides, inputBytes, auxiliaryInputs,
     expectedBytes: width * height * 4,
   };
   const task = worker.queue.then(() => renderWithPersistentOpenFxWorker(worker!, request));
@@ -567,8 +573,10 @@ ipcMain.handle('kinetix:enable-openfx-plugin', async (_event, request: {
   return { identifier, enabled: true as const };
 });
 
-ipcMain.handle('kinetix:describe-openfx-plugin', async (_event, identifierInput: string) => {
+ipcMain.handle('kinetix:describe-openfx-plugin', async (_event, identifierInput: string, requestedContextInput?: string) => {
   const identifier = String(identifierInput ?? '').trim();
+  const requestedContext = String(requestedContextInput ?? '').trim();
+  if (requestedContext && !['Filter', 'Generator', 'Transition', 'General'].includes(requestedContext)) throw new Error('Unsupported OpenFX context.');
   const approved = approvedOpenFxPlugins.get(identifier);
   if (!approved) throw new Error('Enable this trusted OpenFX plug-in before reading its controls.');
   const executable = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
@@ -576,13 +584,16 @@ ipcMain.handle('kinetix:describe-openfx-plugin', async (_event, identifierInput:
     ? path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'native', executable)
     : path.join(process.cwd(), 'dist-electron', 'native', executable);
   await access(hostPath);
-  const { stdout } = await execFileAsync(hostPath, ['--describe', approved.pluginFolder, identifier], {
+  const describeArgs = ['--describe', approved.pluginFolder, identifier];
+  if (requestedContext) describeArgs.push(requestedContext);
+  const { stdout } = await execFileAsync(hostPath, describeArgs, {
     windowsHide: true,
     timeout: 20_000,
     maxBuffer: 512 * 1024,
   });
   const parsed = JSON.parse(String(stdout ?? '')) as {
-    ok?: boolean; identifier?: string; label?: string;
+    ok?: boolean; identifier?: string; label?: string; context?: string; contexts?: string[];
+    clips?: Array<{ name?: string; label?: string; isOutput?: boolean; isOptional?: boolean; isMask?: boolean }>;
     parameters?: Array<{ id?: string; label?: string; type?: string; defaultValue?: number; min?: number; max?: number; step?: number }>;
   };
   if (parsed.ok !== true || parsed.identifier !== identifier || !Array.isArray(parsed.parameters)) {
@@ -591,6 +602,9 @@ ipcMain.handle('kinetix:describe-openfx-plugin', async (_event, identifierInput:
   return {
     identifier,
     label: typeof parsed.label === 'string' && parsed.label.trim() ? parsed.label.slice(0, 160) : identifier,
+    context: typeof parsed.context === 'string' ? parsed.context : requestedContext || 'Filter',
+    contexts: Array.isArray(parsed.contexts) ? parsed.contexts.filter((value): value is string => ['Filter', 'Generator', 'Transition', 'General'].includes(value)).slice(0, 4) : ['Filter'],
+    clips: Array.isArray(parsed.clips) ? parsed.clips.slice(0, 32).filter((clip) => typeof clip.name === 'string' && /^[A-Za-z0-9_. -]{1,128}$/.test(clip.name)).map((clip) => ({ name: clip.name!.slice(0, 128), label: typeof clip.label === 'string' ? clip.label.slice(0, 128) : clip.name!.slice(0, 128), isOutput: Boolean(clip.isOutput), isOptional: Boolean(clip.isOptional), isMask: Boolean(clip.isMask) })) : [],
     parameters: parsed.parameters.slice(0, 128).filter((parameter) =>
       typeof parameter.id === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(parameter.id) &&
       typeof parameter.label === 'string' && Number.isFinite(parameter.defaultValue) &&
@@ -610,7 +624,7 @@ ipcMain.handle('kinetix:describe-openfx-plugin', async (_event, identifierInput:
 
 ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
   identifier: string; width: number; height: number; fps: number; duration: number; time: number;
-  bytes: Uint8Array; params?: Record<string, number | string>;
+  bytes: Uint8Array; params?: Record<string, number | string>; context?: string; inputs?: Array<{ clipName: string; bytes: Uint8Array }>;
 }) => {
   const identifier = String(request?.identifier ?? '').trim();
   const approved = approvedOpenFxPlugins.get(identifier);
@@ -631,9 +645,17 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
   }
   const expectedBytes = width * height * 4;
   const inputBytes = Buffer.from(request.bytes ?? []);
-  if (inputBytes.byteLength !== expectedBytes) {
-    throw new Error('OpenFX RGBA frame size does not match its dimensions.');
-  }
+  if (inputBytes.byteLength !== expectedBytes) throw new Error('OpenFX RGBA frame size does not match its dimensions.');
+  const contextName = String(request.context ?? 'Filter');
+  if (!['Filter', 'Generator', 'Transition', 'General'].includes(contextName)) throw new Error('Unsupported OpenFX render context.');
+  const inputs = Array.isArray(request.inputs) ? request.inputs.slice(0, 16).map((input) => {
+    const clipName = String(input?.clipName ?? '').trim();
+    if (!/^[A-Za-z0-9_. -]{1,128}$/.test(clipName) || clipName === 'Source' || clipName === 'Output') throw new Error('Invalid auxiliary OpenFX clip name.');
+    const bytes = Buffer.from(input.bytes ?? []);
+    if (bytes.byteLength !== expectedBytes) throw new Error('Auxiliary OpenFX RGBA frame size does not match its dimensions.');
+    return { clipName, bytes };
+  }) : [];
+  if (new Set(inputs.map((input) => input.clipName)).size !== inputs.length) throw new Error('Auxiliary OpenFX clip names must be unique.');
   const overrides = Object.entries(request.params ?? {}).slice(0, 64).map(([key, value]) => {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) return '';
     const safeValue = typeof value === 'number'
@@ -648,7 +670,7 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
   await access(hostPath);
   return dispatchPersistentOpenFxFrame(
     hostPath, approved.pluginFolder, identifier,
-    width, height, fps, duration, time, overrides, inputBytes,
+    width, height, fps, duration, time, overrides, inputBytes, contextName, inputs,
   );
 });
 

@@ -46,13 +46,15 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   } | null> => ipcRenderer.invoke('kinetix:scan-openfx-plugins'),
   enableOpenFxPlugin: (request: { pluginFolder: string; library: string; identifier: string }): Promise<{ identifier: string; enabled: true } | null> =>
     ipcRenderer.invoke('kinetix:enable-openfx-plugin', request),
-  describeOpenFxPlugin: (identifier: string): Promise<{
-    identifier: string; label: string;
+  describeOpenFxPlugin: (identifier: string, context?: string): Promise<{
+    identifier: string; label: string; context: string; contexts: string[];
+    clips: Array<{ name: string; label: string; isOutput: boolean; isOptional: boolean; isMask: boolean }>;
     parameters: Array<{ id: string; label: string; type: string; defaultValue: number; min: number; max: number; step: number }>;
-  }> => ipcRenderer.invoke('kinetix:describe-openfx-plugin', identifier),
+  }> => ipcRenderer.invoke('kinetix:describe-openfx-plugin', identifier, context),
   renderOpenFxFrame: (request: {
     identifier: string; width: number; height: number; fps: number; duration: number; time: number;
-    bytes: Uint8Array; params?: Record<string, number | string>;
+    bytes: Uint8Array; params?: Record<string, number | string>; context?: string;
+    inputs?: Array<{ clipName: string; bytes: Uint8Array }>;
   }): Promise<Uint8Array> => ipcRenderer.invoke('kinetix:render-openfx-frame', request),
   importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
   startNativeRender: (options: {
