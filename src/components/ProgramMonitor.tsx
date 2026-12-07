@@ -527,12 +527,68 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     | { mode: 'motion-handle'; clipId: string; pointIndex: number; handle: 'in' | 'out'; mirror: boolean };
   const dragRef = useRef<CanvasDrag | null>(null);
   const penHandleRef = useRef<{ index: number; startX: number; startY: number } | null>(null);
+  const lastOpenFxPointerRef = useRef<{ x: number; y: number; timeStamp: number } | null>(null);
+
+  const sendOpenFxPointerEvent = (
+    event: React.PointerEvent<HTMLCanvasElement>,
+    canvas: HTMLCanvasElement,
+    angle: ViewportCameraAngle,
+    phase: 'down' | 'move' | 'up'
+  ) => {
+    const bridge = window.kinetixDesktop;
+    if (angle !== 'active' || !bridge?.interactOpenFx) return;
+    if (phase === 'move' && event.buttons === 0) return;
+
+    const geometry = getCompositionCanvasPoint(event, canvas, composition.width, composition.height, previewOverflow);
+    const stageWidth = composition.width + previewOverflow * 2;
+    const stageHeight = composition.height + previewOverflow * 2;
+    const scaleX = canvas.width / Math.max(1, stageWidth);
+    const scaleY = canvas.height / Math.max(1, stageHeight);
+    const x = Math.max(0, Math.min(canvas.width, (geometry.x + previewOverflow) * scaleX));
+    const y = Math.max(0, Math.min(canvas.height, canvas.height - (geometry.y + previewOverflow) * scaleY));
+
+    if (phase === 'move') {
+      const previous = lastOpenFxPointerRef.current;
+      if (previous && Math.hypot(previous.x - x, previous.y - y) < 2 && event.timeStamp - previous.timeStamp < 20) return;
+    }
+    lastOpenFxPointerRef.current = { x, y, timeStamp: event.timeStamp };
+
+    const activeClips = clips.filter((clip) =>
+      clip.enabled !== false &&
+      playheadTime >= clip.start &&
+      playheadTime <= clip.start + clip.duration &&
+      (!selectedClipId || clip.id === selectedClipId) &&
+      (clip.effects ?? []).some((effect) => effect.enabled && effect.nativeOpenFx?.identifier)
+    );
+    for (const clip of activeClips) {
+      for (const effect of clip.effects ?? []) {
+        if (!effect.enabled || !effect.nativeOpenFx?.identifier) continue;
+        void bridge.interactOpenFx({
+          identifier: effect.nativeOpenFx.identifier,
+          instanceId: effect.id,
+          width: canvas.width,
+          height: canvas.height,
+          fps: composition.fps,
+          duration: Math.max(0.1, composition.duration),
+          time: Math.min(Math.max(0, playheadTime), Math.max(0.1, composition.duration)),
+          context: effect.nativeOpenFx.context ?? 'OfxImageEffectContextFilter',
+          event: phase,
+          x,
+          y,
+          pressure: phase === 'up' ? 0 : Math.max(0, Math.min(1, event.pressure || (phase === 'down' ? 1 : 0))),
+        }).catch((error) => {
+          console.warn('OpenFX overlay pointer event failed:', error);
+        });
+      }
+    }
+  };
 
   const handleCanvasPointerDown = (
     e: React.PointerEvent<HTMLCanvasElement>,
     canvas: HTMLCanvasElement,
     angle: ViewportCameraAngle = 'active'
   ) => {
+    if (tool !== 'zoom') sendOpenFxPointerEvent(e, canvas, angle, 'down');
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     if (angle === 'active' && tool === 'zoom') {
       setActiveZoomAngle('active');
@@ -1140,6 +1196,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     canvas: HTMLCanvasElement,
     angle: ViewportCameraAngle = 'active'
   ) => {
+    sendOpenFxPointerEvent(e, canvas, angle, 'move');
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     const scaleX = geometry.scaleX;
     const scaleY = geometry.scaleY;
@@ -1332,8 +1389,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
   const handleCanvasPointerUp = (
     e: React.PointerEvent<HTMLCanvasElement>,
-    canvas: HTMLCanvasElement
+    canvas: HTMLCanvasElement,
+    angle: ViewportCameraAngle = 'active'
   ) => {
+    sendOpenFxPointerEvent(e, canvas, angle, 'up');
     if (paintGestureRef.current) {
       const gesture = paintGestureRef.current;
       onUpdatePaintStroke?.(gesture.clipId, gesture.stroke, true);
