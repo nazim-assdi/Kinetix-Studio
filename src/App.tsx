@@ -1550,6 +1550,7 @@ export default function App() {
         case 'locked': return { ...clip, locked: !clip.locked };
         case 'solo': return { ...clip, solo: !clip.solo };
         case 'is3D': return { ...clip, is3D: !clip.is3D };
+        case 'motionBlur': return { ...clip, motionBlur: !clip.motionBlur };
       }
     });
     commitHistory(tracks, next);

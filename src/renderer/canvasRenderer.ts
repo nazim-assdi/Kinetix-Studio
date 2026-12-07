@@ -2575,6 +2575,10 @@ export interface RenderOptions {
   renderScale?: number;
   /** Final export keeps spatial effects at full output resolution; preview stays CPU-friendly. */
   quality?: 'preview' | 'final';
+  /** Draw transform-based motion trails for clips with motionBlur enabled. */
+  motionBlurEnabled?: boolean;
+  motionBlurAngle?: number;
+  motionBlurSamples?: number;
   viewportOrbit?: ViewportOrbitState;
   /** Extra editable stage around the sequence frame, in composition pixels. Preview only. */
   previewOverflow?: number;
@@ -2952,6 +2956,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     activeTool = 'select',
     renderScale = 1,
     quality: renderQuality = 'preview',
+    motionBlurEnabled = false,
+    motionBlurAngle = 180,
+    motionBlurSamples = 4,
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
     recursionDepth = 0,
@@ -3329,6 +3336,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         activeTool: 'select',
         renderScale: 1,
         quality: renderQuality,
+        motionBlurEnabled,
+        motionBlurAngle,
+        motionBlurSamples,
         recursionDepth: recursionDepth + 1,
       });
       renderCtx.drawImage(nestedCanvas, -baseW / 2, -baseH / 2, baseW, baseH);
@@ -4651,6 +4661,53 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     if (evaluatedMask?.enabled && maskTransform) {
       const maskCanvas = getScratchCanvas(mediaCache, `mask-alpha-${clip.id}`, width, height);
       applyFeatheredLayerMask(layerTexture, maskCanvas, evaluatedMask, width, height, maskTransform);
+    }
+
+    // Per-layer directional shutter trail using the layer's animated transform.
+    if (motionBlurEnabled && !isPlaying && clip.motionBlur && !ignoreBlendMode && !skipNativeOpenFx &&
+      !['audio', 'camera', 'light', 'null', 'adjustment'].includes(clip.kind)) {
+      const shutterSpan = (Math.max(45, Math.min(360, motionBlurAngle)) / 360) / Math.max(1, composition.fps);
+      const beforeTime = Math.max(clip.start, playheadTime - shutterSpan * 0.5);
+      const afterTime = Math.min(clip.start + clip.duration, playheadTime + shutterSpan * 0.5);
+      const beforeWorld = resolveWorldTransform(clip, clips, beforeTime);
+      const afterWorld = resolveWorldTransform(clip, clips, afterTime);
+      const deltaX = Math.max(-600, Math.min(600, afterWorld.x - beforeWorld.x));
+      const deltaY = Math.max(-600, Math.min(600, afterWorld.y - beforeWorld.y));
+      const deltaRotation = (afterWorld.rotation - beforeWorld.rotation) * Math.PI / 180;
+      const beforeScale = Math.max(0.001, Math.abs(beforeWorld.scale));
+      const scaleRatio = Math.max(0.25, Math.min(4, Math.abs(afterWorld.scale) / beforeScale));
+      const travel = Math.hypot(deltaX, deltaY) + Math.abs(deltaRotation) * 16 + Math.abs(scaleRatio - 1) * 24;
+      if (travel > 0.08) {
+        const samples = Math.max(2, Math.min(8, Math.round(motionBlurSamples)));
+        const layerOpacity = clip.is3D ? Math.max(0, Math.min(1, world.opacity / 100)) : 1;
+        const blurRadius = Math.max(0.35, Math.min(2.4, travel * 0.006));
+        const blurPlaneDepth = renderedEditableMesh3D ? 0 : -(clip.kind === 'shape'
+          ? clip.shapeProps?.depth ?? 0
+          : clip.kind === 'text' ? clip.textProps?.extrusionDepth ?? 0 : 0);
+        for (let sampleIndex = 0; sampleIndex < samples; sampleIndex++) {
+          const shutterPosition = ((sampleIndex + 0.5) / samples - 0.5) * 0.92;
+          if (Math.abs(shutterPosition) < 0.015) continue;
+          targetCtx.save();
+          targetCtx.globalCompositeOperation = toCompositeOp(clip.blendMode);
+          targetCtx.globalAlpha = Math.max(0, Math.min(1, targetCtx.globalAlpha * layerOpacity * 0.16));
+          targetCtx.filter = `blur(${blurRadius.toFixed(2)}px)`;
+          targetCtx.translate(deltaX * shutterPosition, deltaY * shutterPosition);
+          if (!clip.is3D && (Math.abs(deltaRotation) > 0.0001 || Math.abs(scaleRatio - 1) > 0.001)) {
+            targetCtx.translate(cx, cy);
+            targetCtx.rotate(deltaRotation * shutterPosition);
+            const sampleScale = Math.max(0.25, Math.min(4, 1 + (scaleRatio - 1) * shutterPosition));
+            targetCtx.scale(sampleScale, sampleScale);
+            targetCtx.translate(-cx, -cy);
+          }
+          if (clip.is3D) {
+            drawPerspectiveLayerPlane(targetCtx, layerTexture, world, activeCamera, clips, playheadTime,
+              width, height, baseW, baseH, ax, ay, activeCameraView, blurPlaneDepth);
+          } else {
+            targetCtx.drawImage(layerTexture, 0, 0);
+          }
+          targetCtx.restore();
+        }
+      }
     }
 
     if (clip.is3D) {

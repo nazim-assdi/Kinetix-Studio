@@ -97,9 +97,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [exportFps, setExportFps] = useState(composition.fps);
   const [qualityId, setQualityId] = useState<ExportQualityId>('master');
   const [formatId, setFormatId] = useState<ExportFormatId>('prores422hq');
-  const [motionBlurEnabled, setMotionBlurEnabled] = useState(false);
-  const [motionBlurAngle, setMotionBlurAngle] = useState(180);
-  const [motionBlurSamples, setMotionBlurSamples] = useState<2 | 4 | 8>(4);
   const [linearWorkingColorEnabled, setLinearWorkingColorEnabled] = useState(false);
   const [hdr10Enabled, setHdr10Enabled] = useState(false);
   const [linearExposureStops, setLinearExposureStops] = useState(0);
@@ -291,63 +288,27 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         height: outH,
         fitMode: aspectId === 'sequence' ? composition.fitMode ?? 'contain' : 'cover',
       };
-      const temporalSampleCanvas = motionBlurEnabled ? document.createElement('canvas') : null;
-      if (temporalSampleCanvas) {
-        temporalSampleCanvas.width = outW;
-        temporalSampleCanvas.height = outH;
-      }
-
       for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
         if (abortRef.current) throw new Error('Render cancelled.');
         const ptsSeconds = frameIndex * renderSession.timeBaseNumerator / renderSession.timeBaseDenominator;
         const time = Math.min(endSec, startSec + ptsSeconds);
-        if (motionBlurEnabled && temporalSampleCanvas) {
-          context.clearRect(0, 0, outW, outH);
-          context.globalCompositeOperation = 'lighter';
-          context.globalAlpha = 1 / motionBlurSamples;
-          const shutterSpan = (motionBlurAngle / 360) / exportFps;
-          for (let sampleIndex = 0; sampleIndex < motionBlurSamples; sampleIndex++) {
-            if (abortRef.current) throw new Error('Render cancelled.');
-            const sampleOffset = ((sampleIndex + 0.5) / motionBlurSamples - 0.5) * shutterSpan;
-            const sampleTime = Math.max(startSec, Math.min(Math.max(startSec, endSec - 0.0001), time + sampleOffset));
-            await awaitMediaReadyForFrame(mediaCache, clips, sampleTime, exportFps);
-            await settleNativeOpenFxFrame(mediaCache, () => renderCompositionFrame({
-              canvas: temporalSampleCanvas,
-              composition: frameComposition,
-              tracks,
-              clips,
-              playheadTime: sampleTime,
-              selectedClipId: null,
-              showSafeMargins: false,
-              showTransparencyGrid: false,
-              cameraAngle: 'active',
-              isPlaying: false,
-              mediaCache,
-              drawGizmo: false,
-              quality: 'final',
-            }));
-            context.drawImage(temporalSampleCanvas, 0, 0);
-          }
-          context.globalAlpha = 1;
-          context.globalCompositeOperation = 'source-over';
-        } else {
-          await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
-          await settleNativeOpenFxFrame(mediaCache, () => renderCompositionFrame({
-            canvas,
-            composition: frameComposition,
-            tracks,
-            clips,
-            playheadTime: time,
-            selectedClipId: null,
-            showSafeMargins: false,
-            showTransparencyGrid: false,
-            cameraAngle: 'active',
-            isPlaying: false,
-            mediaCache,
-            drawGizmo: false,
-            quality: 'final',
-          }));
-        }
+        await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
+        await settleNativeOpenFxFrame(mediaCache, () => renderCompositionFrame({
+          canvas,
+          composition: frameComposition,
+          tracks,
+          clips,
+          playheadTime: time,
+          selectedClipId: null,
+          showSafeMargins: false,
+          showTransparencyGrid: false,
+          cameraAngle: 'active',
+          isPlaying: false,
+          mediaCache,
+          drawGizmo: false,
+          motionBlurEnabled: true,
+          quality: 'final',
+        }));
         if (abortRef.current) throw new Error('Render cancelled.');
 
         const pixels = context.getImageData(0, 0, outW, outH);
@@ -455,7 +416,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               id="export-modal-title"
               className="text-sm font-semibold text-white"
             >
-              Export Master Render (Up to 4K)
+              Render Export
             </h2>
           </div>
           <button
@@ -470,12 +431,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
         <div className="p-4 space-y-3.5">
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] text-[#9BA1AD] mb-1">Render Engine</label>
-              <div className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-2 text-xs text-white">
-                FFmpeg Native Codec · {formatPreset.codec}
-              </div>
-            </div>
             <div>
               <label
                 htmlFor="export-aspect-select"
@@ -596,7 +551,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <label className="flex items-center gap-2 text-[11px] font-semibold text-[#D4E4F8]">
               <input type="checkbox" checked={linearWorkingColorEnabled} disabled={status === 'rendering'}
                 onChange={(event) => setLinearWorkingColorEnabled(event.target.checked)} />
-              Float32 Scene-Linear Colour Finishing · WebGPU / CPU Fallback
+              Scene-linear Colour Finishing
             </label>
             {linearWorkingColorEnabled && (
               <div className="grid grid-cols-3 gap-2">
@@ -617,56 +572,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </label>
               </div>
             )}
-            <p className="text-[9px] leading-4 text-[#7E91AA]">
-              The final composition is promoted to Float32 scene-linear RGBA before finishing. WebGPU is used when available; otherwise the CPU path runs. Source decoding, layer effects and primary timeline composition still produce 8-bit sRGB frames, so this cannot restore highlight detail that is absent from the source.
-            </p>
           </div>
 
           <div className="rounded border border-[#36516D] bg-[#101B28] p-3 space-y-2">
             <label className={`flex items-center gap-2 text-[11px] font-semibold ${hdr10Supported ? 'text-[#D4E4F8]' : 'text-[#7E8594]'}`}>
               <input type="checkbox" checked={hdr10Enabled} disabled={status === 'rendering' || !hdr10Supported}
                 onChange={(event) => setHdr10Enabled(event.target.checked)} />
-              PQ / Rec.2020 · 10-bit HDR master
+              10-bit HDR Output
             </label>
-            <p className="text-[9px] leading-4 text-[#7E91AA]">
-              {hdr10Supported
-                ? 'Writes 16-bit RGBA PQ/Rec.2020 frames into a compatible 10-bit master, tagged BT.2020 / SMPTE ST 2084. SDR content is mapped with 100-nit paper white and a 1,000-nit ceiling; native camera HDR detail is not recovered.'
-                : 'Choose ProRes 422 HQ, ProRes 4444, DNxHR HQX or DNxHR 444 to enable PQ / Rec.2020 output.'}
-            </p>
           </div>
-
-          <div className="rounded border border-[#33445B] bg-[#101822] p-3 space-y-2">
-            <label className="flex items-center gap-2 text-[11px] font-semibold text-[#D4E4F8]">
-              <input type="checkbox" checked={motionBlurEnabled} disabled={status === 'rendering'}
-                onChange={(event) => setMotionBlurEnabled(event.target.checked)} />
-              Export Motion Blur · Temporal Samples
-            </label>
-            {motionBlurEnabled && (
-              <div className="grid grid-cols-2 gap-3">
-                <label className="text-[10px] text-[#8FA4BE]">Shutter Angle · {motionBlurAngle}°
-                  <input type="range" min={45} max={360} step={15} value={motionBlurAngle} disabled={status === 'rendering'}
-                    onChange={(event) => setMotionBlurAngle(Number(event.target.value))}
-                    className="mt-1 w-full accent-[#60A5FA]" />
-                </label>
-                <label className="text-[10px] text-[#8FA4BE]">Temporal Samples
-                  <select value={motionBlurSamples} disabled={status === 'rendering'}
-                    onChange={(event) => setMotionBlurSamples(Number(event.target.value) as 2 | 4 | 8)}
-                    className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-2 py-1.5 text-[10px] text-white">
-                    <option value={2}>2 · Faster</option><option value={4}>4 · Balanced</option><option value={8}>8 · Smoothest</option>
-                  </select>
-                </label>
-              </div>
-            )}
-            <p className="text-[9px] leading-4 text-[#7E91AA]">Each frame is rendered at multiple sub-frame times and blended. More samples improve blur smoothness but increase export time proportionally.</p>
-          </div>
-
-          {formatId !== 'h264' && (
-            <div className="rounded border border-[#33445B] bg-[#101822] p-3 text-[10px] leading-4 text-[#AFC4DD] space-y-1">
-              <p className="font-semibold text-[#D4E4F8]">{formatPreset.spec}</p>
-              <p>{formatPreset.note}</p>
-              <p>Pipeline note: {hdr10Active ? 'PQ / Rec.2020 10-bit master output is enabled. The upstream source decode and layer renderer remain 8-bit sRGB.' : 'Rendered frames are 8-bit RGBA SDR. 10-bit master codecs preserve that SDR render at higher codec precision; they do not create HDR unless PQ / Rec.2020 is enabled.'}</p>
-            </div>
-          )}
 
           <div className="rounded bg-[#111215] border border-[#262B34] p-3 text-xs text-[#9BA1AD] space-y-1">
             <div className="flex justify-between">
@@ -680,7 +594,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <span className="text-[#E6E8EC] font-mono-tabular">
                 {formatId === 'h264'
                   ? `H.264 CRF ${qualityPreset.crf} · ${qualityPreset.preset} · AAC ${qualityPreset.audioBitrate}`
-                  : hdr10Active ? `PQ / Rec.2020 · 10-bit · ${formatPreset.label}` : formatPreset.spec}
+                  : hdr10Active ? `PQ / Rec.2020 · 10-bit · ${formatPreset.label}` : formatPreset.label}
               </span>
             </div>
             <div className="flex justify-between">

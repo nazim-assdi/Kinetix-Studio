@@ -794,6 +794,8 @@ export interface TimelineClip {
   enabled?: boolean;
   locked?: boolean;
   solo?: boolean;
+  /** Transform-based directional motion blur, rendered in preview and export. */
+  motionBlur?: boolean;
   parentId?: string | null;
   blendMode: BlendMode;
   trackMatte?: TrackMatteMode;

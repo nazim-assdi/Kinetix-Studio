@@ -5,8 +5,6 @@ import {
   Lock,
   Unlock,
   Plus,
-  ZoomIn,
-  ZoomOut,
   Diamond,
   ChevronDown,
   ChevronLeft,
@@ -19,6 +17,7 @@ import {
   Trash2,
   ArrowLeftRight,
   Activity,
+  Waves,
 } from 'lucide-react';
 import {
   AnimatableProperty,
@@ -183,7 +182,7 @@ interface TimelinePanelProps {
   onMoveClips?: (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => void;
   onDeleteClips?: (clipIds: string[]) => void;
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
-  onToggleLayerSwitch?: (clipId: string, flag: 'enabled' | 'locked' | 'solo' | 'is3D') => void;
+  onToggleLayerSwitch?: (clipId: string, flag: 'enabled' | 'locked' | 'solo' | 'is3D' | 'motionBlur') => void;
   onAddLayer?: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType']) => void;
   onNestSelection?: (clipIds: string[]) => void;
   onOpenPrecomp?: (clipId: string) => void;
@@ -268,7 +267,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     } catch { return 'page'; }
   });
   const [selectedGap, setSelectedGap] = useState<{ trackId: string; start: number; duration: number } | null>(null);
-  const timelineZoomCornerRef = useRef<{ pointerId: number; startX: number; startY: number; pxPerSecond: number; verticalZoom: number } | null>(null);
   const [gainPenMode, setGainPenMode] = useState(false);
   const [expandedKeyframeTrackId, setExpandedKeyframeTrackId] = useState<string | null>(null);
   const [selectedKf, setSelectedKf] = useState<{
@@ -281,6 +279,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [keyframeClipboard, setKeyframeClipboard] = useState<{ prop: AnimatableProperty; time: number; value: number; easing: EasingType }[] | null>(null);
   const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
   const [layerContextMenu, setLayerContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
+  const [motionBlurMenu, setMotionBlurMenu] = useState<{ x: number; y: number; trackId: string } | null>(null);
   const [selectedTransitionIncomingId, setSelectedTransitionIncomingId] = useState<string | null>(null);
   const [transitionClipboard, setTransitionClipboard] = useState<TimelineTransition | null>(null);
   const [transitionContextMenu, setTransitionContextMenu] = useState<{ x: number; y: number; incomingClipId: string } | null>(null);
@@ -477,6 +476,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     return () => { window.removeEventListener('pointerdown', close); window.removeEventListener('keydown', onKeyDown); };
   }, [layerContextMenu]);
 
+  useEffect(() => {
+    if (!motionBlurMenu) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('[data-kinetix-motion-blur-menu]') && !target?.closest('[data-kinetix-motion-blur-trigger]')) setMotionBlurMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setMotionBlurMenu(null); };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [motionBlurMenu]);
+
   const beginTimelinePan = (event: React.PointerEvent<HTMLElement>): boolean => {
     if (tool !== 'hand' || event.button !== 0) return false;
     const element = lanesScrollRef.current;
@@ -671,7 +685,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         setPxPerSecond((value) => Math.min(Math.max(2400, composition.fps * 1000), Math.round(value * 1.2)));
       } else if (event.key === '-') {
         event.preventDefault();
-        setPxPerSecond((value) => Math.max(18, Math.round(value / 1.2)));
+        setPxPerSecond((value) => Math.max(4, Math.round(value / 1.2)));
       }
     };
     window.addEventListener('keydown', handleTimelineNavigation);
@@ -679,31 +693,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   }, [composition.fps, composition.duration, clips, tracks, playheadTime, selectedClipId, onSeek, onRippleTrim, editPointTimes]);
 
   const totalWidth = Math.max(1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
-  const handleZoomCornerPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    timelineZoomCornerRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      pxPerSecond,
-      verticalZoom,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const handleZoomCornerPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const drag = timelineZoomCornerRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    event.preventDefault();
-    setPxPerSecond(clamp(drag.pxPerSecond * Math.exp((event.clientX - drag.startX) * 0.012), 18, maxTimelineZoom));
-    setVerticalZoom(clamp(drag.verticalZoom * Math.exp((drag.startY - event.clientY) * 0.012), 20, 1000));
-  };
-  const handleZoomCornerPointerEnd = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (timelineZoomCornerRef.current?.pointerId !== event.pointerId) return;
-    timelineZoomCornerRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-  };
 
   const timeFromClientX = (clientX: number): number => {
     const el = lanesScrollRef.current;
@@ -1413,17 +1402,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 <option value="none">No Scroll</option>
               </select>
             </label>
-            <label className="flex items-center gap-2" title="Drag the slider handle to zoom the timeline">
-              <span className="text-[9px] text-[#7E8594]">Zoom</span>
-              <input type="range" aria-label="Horizontal Timeline Zoom" min={18} max={maxTimelineZoom} step={1} value={pxPerSecond} onChange={(e) => setPxPerSecond(Number(e.target.value))} className="w-32 studio-slider cursor-ew-resize" />
-            </label>
-            <div className="flex items-center gap-1" title="Vertical track height zoom">
-              <span className="text-[9px] text-[#7E8594]">V</span>
-              <button type="button" aria-label="Reduce Vertical Track Height" onClick={() => setVerticalZoom((p) => Math.max(20, p - 10))} className="px-1 text-[10px] text-[#9BA1AD] hover:text-white">−</button>
-              <input type="range" aria-label="Vertical Timeline Zoom" min={20} max={1000} step={1} value={verticalZoom} onChange={(e) => setVerticalZoom(Number(e.target.value))} className="w-16 studio-slider" />
-              <button type="button" aria-label="Increase Vertical Track Height" onClick={() => setVerticalZoom((p) => Math.min(1000, p + 10))} className="px-1 text-[10px] text-[#9BA1AD] hover:text-white">+</button>
-              <span className="text-[9px] text-[#7E8594] w-7">{verticalZoom}%</span>
-            </div>
           </div>
         </div>
       </div>
@@ -1441,8 +1419,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             {tracks.map((track) => {
               const trackClips = clipsByTrack.get(track.id) ?? [];
               const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
-              const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
-              const baseHeight = Math.max(track.kind === 'audio' ? 56 : 36, Math.round(track.height * verticalZoom / 100));
+              const baseHeight = Math.max(6, Math.round(track.height * verticalZoom / 100));
+              const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
               const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
               const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + laneProperties.length * KEYFRAME_LANE_HEIGHT : 0);
               return (
@@ -1450,15 +1428,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 key={track.id}
                 data-track-id={track.id}
                 style={{ height: expandedHeight }}
-                className="bg-[#181A1F]"
+                className="overflow-hidden bg-[#181A1F]"
               >
                 <div
                   style={{ height: baseHeight }}
-                  className="px-2.5 flex items-center justify-between gap-2"
+                  className="overflow-hidden px-2.5 flex items-center justify-between gap-2"
                 >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <span className={`w-1.5 h-7 rounded-sm shrink-0 ${track.kind === 'video' ? 'bg-[#3B82F6]' : 'bg-[#14B8A6]'}`} />
-                  <div className="min-w-0 flex-1">
+                  <span style={{ height: Math.max(3, Math.min(28, baseHeight - 4)) }} className={`w-1.5 rounded-sm shrink-0 ${track.kind === 'video' ? 'bg-[#3B82F6]' : 'bg-[#14B8A6]'}`} />
+                  <div className={`min-w-0 flex-1 ${baseHeight < 24 ? 'hidden' : ''}`}>
                     {editingTrackId === track.id ? (
                       <input
                         autoFocus
@@ -1509,7 +1487,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-0.5 shrink-0">
+                <div className={`flex items-center gap-0.5 shrink-0 ${baseHeight < 24 ? 'hidden' : ''}`}>
                   <button
                     type="button"
                     onClick={() => {
@@ -1611,6 +1589,25 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       <Unlock className="w-3 h-3" />
                     )}
                   </button>
+                  {track.kind === 'video' && (
+                    <button type="button" data-kinetix-motion-blur-trigger="true"
+                      aria-label={`Motion Blur layers on ${track.name}`}
+                      aria-expanded={motionBlurMenu?.trackId === track.id}
+                      title={`Motion Blur · ${track.name}`}
+                      onClick={(event) => {
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        const visualCount = trackClips.filter((clip) => !['audio', 'camera', 'light', 'null', 'adjustment'].includes(clip.kind)).length;
+                        const menuHeight = Math.min(320, Math.max(104, visualCount * 30 + 58));
+                        setMotionBlurMenu((current) => current?.trackId === track.id ? null : {
+                          trackId: track.id,
+                          x: Math.max(8, Math.min(rect.right + 6, window.innerWidth - 252)),
+                          y: Math.max(8, Math.min(rect.top, window.innerHeight - menuHeight - 8)),
+                        });
+                      }}
+                      className={`rounded p-1 transition-colors ${trackClips.some((clip) => clip.motionBlur) ? 'text-[#67E8F9] bg-[#164454]' : 'text-[#718096] hover:bg-[#243344] hover:text-[#C7E8F4]'}`}>
+                      <Waves className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
                 </div>
                 {expandedClip && <div style={{ height: KEYFRAME_HEADER_HEIGHT }} className="flex items-center gap-1.5 border-t border-[#354154] bg-[#111925] px-3 text-[9px] font-semibold text-[#9BB9E1]">
@@ -1642,7 +1639,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         </div>
 
         {/* Right Scrollable Ruler + Track Lanes */}
-        <div className="relative flex-1 min-w-0 min-h-0">
+        <div className="relative flex-1 min-w-0 min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 flex">
+            <div className="relative flex-1 min-w-0 min-h-0">
         <div
           ref={lanesScrollRef}
           onPointerDown={(event) => { beginTimelinePan(event); }}
@@ -1739,8 +1738,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               {tracks.map((track) => {
                 const trackClips = clipsByTrack.get(track.id) ?? [];
                 const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
-                const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
-                const baseHeight = Math.max(track.kind === 'audio' ? 56 : 36, Math.round(track.height * verticalZoom / 100));
+                const baseHeight = Math.max(6, Math.round(track.height * verticalZoom / 100));
+                const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
                 const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
                 const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + laneProperties.length * KEYFRAME_LANE_HEIGHT : 0);
                 return (
@@ -1748,6 +1747,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     key={track.id}
                     data-track-id={track.id}
                     style={{ height: expandedHeight }}
+                    className="relative overflow-hidden"
                     onDragOver={(e) => {
                       e.preventDefault();
                       const hasTransitionPreset = Array.from(e.dataTransfer.types).includes('application/x-kinetix-transition');
@@ -1946,22 +1946,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                 )}
                               </div>
                               <div className={`flex items-center gap-0.5 transition-opacity ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
-                                <button type="button" aria-label={clip.enabled === false ? 'Show layer' : 'Hide layer'}
-                                  aria-pressed={clip.enabled !== false} title={clip.enabled === false ? 'Show Layer' : 'Hide Layer'}
-                                  onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleLayerSwitch?.(clip.id, 'enabled'); }}
-                                  className={clip.enabled === false ? 'rounded p-0.5 text-[#667085] hover:text-white' : 'rounded p-0.5 text-[#D4DCE8] hover:bg-[#334155] hover:text-white'}>
-                                  {clip.enabled === false ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
-                                </button>
                                 <button type="button" aria-label={clip.solo ? 'Unsolo layer' : 'Solo layer'}
                                   aria-pressed={Boolean(clip.solo)} title={clip.solo ? 'Unsolo Layer' : 'Solo Layer'}
                                   onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleLayerSwitch?.(clip.id, 'solo'); }}
                                   className={clip.solo ? 'rounded px-1 py-0.5 text-[8px] font-bold bg-[#F59E0B] text-black' : 'rounded px-1 py-0.5 text-[8px] font-bold text-[#7E8594] hover:bg-[#334155] hover:text-white'}>S</button>
-                                <button type="button" aria-label={clip.locked ? 'Unlock layer' : 'Lock layer'}
-                                  aria-pressed={Boolean(clip.locked)} title={clip.locked ? 'Unlock Layer' : 'Lock Layer'}
-                                  onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleLayerSwitch?.(clip.id, 'locked'); }}
-                                  className={clip.locked ? 'rounded p-0.5 text-[#FBBF24] bg-[#422006]' : 'rounded p-0.5 text-[#7E8594] hover:bg-[#334155] hover:text-white'}>
-                                  {clip.locked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
-                                </button>
                                 {clip.kind !== 'audio' && clip.kind !== 'camera' && clip.kind !== 'light' && (
                                   <button type="button" aria-label={clip.is3D ? 'Convert to 2D layer' : 'Convert to 3D layer'}
                                     aria-pressed={Boolean(clip.is3D)} title={clip.is3D ? '3D Layer · On' : 'Enable 3D Layer'}
@@ -2312,18 +2300,19 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             </div>
           </div>
         </div>
-        <button
-          type="button"
-          aria-label="Timeline horizontal and vertical zoom corner"
-          title="Drag left/right to zoom time; drag up/down to zoom track height. Zoom to individual frames."
-          onPointerDown={handleZoomCornerPointerDown}
-          onPointerMove={handleZoomCornerPointerMove}
-          onPointerUp={handleZoomCornerPointerEnd}
-          onPointerCancel={handleZoomCornerPointerEnd}
-          className="absolute bottom-2 right-2 z-50 h-5 w-5 touch-none cursor-nwse-resize rounded border border-[#566A86] bg-[#1C2634] shadow-lg hover:border-[#93C5FD] hover:bg-[#293B52]"
-        >
-          <span className="absolute bottom-1 right-1 h-3 w-3" style={{ backgroundImage: 'repeating-linear-gradient(135deg, transparent 0 2px, #9BB9E1 2px 3px)' }} />
-        </button>
+            </div>
+            <div className="w-3 shrink-0 border-l border-[#263242] bg-[#141922] px-[2px] py-1">
+              <input type="range" aria-label="Vertical layer height zoom" min={1} max={1000} step={1} value={verticalZoom}
+                onChange={(event) => setVerticalZoom(Number(event.target.value))}
+                className="timeline-zoom-scrollbar timeline-zoom-scrollbar-vertical"
+                style={{ writingMode: 'vertical-lr', direction: 'rtl' }} />
+            </div>
+          </div>
+          <div className="h-3 shrink-0 border-t border-[#263242] bg-[#141922] pr-3 pl-1">
+            <input type="range" aria-label="Horizontal timeline zoom" min={4} max={maxTimelineZoom} step={1} value={pxPerSecond}
+              onChange={(event) => setPxPerSecond(Number(event.target.value))}
+              className="timeline-zoom-scrollbar w-full" />
+          </div>
         </div>
       </div>
       {transitionContextMenu && (() => {
@@ -2380,6 +2369,29 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </div>
         );
       })()}
+      {motionBlurMenu && (() => {
+        const menuTrack = tracks.find((track) => track.id === motionBlurMenu.trackId);
+        const layerClips = clips.filter((clip) => clip.trackId === motionBlurMenu.trackId && !['audio', 'camera', 'light', 'null', 'adjustment'].includes(clip.kind));
+        return (
+          <div data-kinetix-motion-blur-menu role="menu" aria-label="Motion Blur layer controls"
+            className="fixed z-[10002] w-60 overflow-hidden rounded-lg border border-[#2D6978] bg-[#101B25] shadow-[0_18px_48px_rgba(0,0,0,0.65)]"
+            style={{ left: motionBlurMenu.x, top: motionBlurMenu.y }}>
+            <div className="flex items-center justify-between border-b border-[#274653] px-3 py-2">
+              <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#8DE8F5]">Motion Blur · {menuTrack?.name ?? 'Track'}</span>
+              <button type="button" onClick={() => setMotionBlurMenu(null)} aria-label="Close Motion Blur menu" className="rounded px-1.5 py-0.5 text-xs text-[#83AEB8] hover:bg-[#1C3944] hover:text-white">×</button>
+            </div>
+            <div className="max-h-64 overflow-y-auto p-1.5">
+              {layerClips.length === 0 ? <div className="px-2 py-3 text-[10px] text-[#8397A8]">No visual layers on this track</div> : layerClips.map((clip) => (
+                <label key={clip.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[10px] text-[#D9E5EC] hover:bg-[#1C303B]">
+                  <input type="checkbox" checked={Boolean(clip.motionBlur)} onChange={() => onToggleLayerSwitch?.(clip.id, 'motionBlur')} className="accent-cyan-400" />
+                  <span className="min-w-0 flex-1 truncate" title={clip.name}>{clip.name}</span>
+                  {clip.motionBlur && <span className="text-[8px] font-semibold text-[#67E8F9]">ON</span>}
+                </label>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
       {layerContextMenu && (() => {
         const targetClip = clips.find((clip) => clip.id === layerContextMenu.clipId);
         const targetIds = selectedClipIds.includes(layerContextMenu.clipId) && selectedClipIds.length > 0 ? selectedClipIds : [layerContextMenu.clipId];
@@ -2391,6 +2403,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         const menuAction = (label: string, callback: () => void, disabled = false) => <button key={label} type="button" role="menuitem" disabled={disabled} onClick={callback} className="w-full rounded px-2.5 py-1.5 text-left text-[11px] text-[#D9E2EE] hover:bg-[#27354A] disabled:cursor-not-allowed disabled:opacity-35">{label}</button>;
         return <div data-kinetix-layer-context-menu role="menu" aria-label="Timeline layer actions" onPointerDown={(event) => event.stopPropagation()} className="fixed z-[10001] w-56 overflow-hidden rounded-lg border border-[#3A4B62] bg-[#151B25] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.6)]" style={{ left: layerContextMenu.x, top: layerContextMenu.y }}>
           <div className="truncate px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#8DBBFA]">{targetClip?.name ?? 'Timeline Layer'}</div>
+          {menuAction(targetClip?.enabled === false ? 'Show Layer' : 'Hide Layer', () => { targetIds.forEach((id) => onToggleLayerSwitch?.(id, 'enabled')); setLayerContextMenu(null); }, !targetClip)}
+          {menuAction(targetClip?.locked ? 'Unlock Layer' : 'Lock Layer', () => { targetIds.forEach((id) => onToggleLayerSwitch?.(id, 'locked')); setLayerContextMenu(null); }, !targetClip)}
+          <div className="my-1 border-t border-[#2C394B]" />
           {menuAction(`Nest / Parent Group (${targetIds.length})`, () => { onNestSelection?.(targetIds); setLayerContextMenu(null); }, !onNestSelection)}
           {targetClip?.kind === 'precomp' && targetClip.precompData && menuAction('Open Pre-comp Editor', () => { onOpenPrecomp?.(targetClip.id); setLayerContextMenu(null); }, !onOpenPrecomp)}
           <div className="my-1 border-t border-[#2C394B]" />

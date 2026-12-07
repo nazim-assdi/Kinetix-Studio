@@ -214,6 +214,9 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       activeTool: tool,
       renderScale,
       viewportOrbit,
+      motionBlurEnabled: angle === 'active',
+      motionBlurAngle: 180,
+      motionBlurSamples: 4,
       previewOverflow: angle === 'active' ? previewOverflow : 0,
     });
 

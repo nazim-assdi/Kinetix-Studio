@@ -1,6 +1,6 @@
 import type { TimelineClip } from '../types/editor';
 
-export type LayerSwitch = 'enabled' | 'locked' | 'solo' | 'is3D';
+export type LayerSwitch = 'enabled' | 'locked' | 'solo' | 'is3D' | 'motionBlur';
 
 export function isLayerEnabled(clip: TimelineClip): boolean {
   return clip.enabled !== false;

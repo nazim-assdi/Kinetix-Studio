@@ -89,6 +89,18 @@ input[type='range'].studio-slider::-moz-range-thumb {
   cursor: pointer;
 }
 
+/* Timeline zoom rails: independent scrollbar-like horizontal and vertical handles. */
+.timeline-zoom-scrollbar { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 8px; margin: 0; padding: 0; background: transparent; cursor: ew-resize; outline: none; }
+.timeline-zoom-scrollbar::-webkit-slider-runnable-track { height: 5px; border: 1px solid #3A4658; border-radius: 999px; background: #202A38; }
+.timeline-zoom-scrollbar::-moz-range-track { height: 5px; border: 1px solid #3A4658; border-radius: 999px; background: #202A38; }
+.timeline-zoom-scrollbar::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 7px; margin-top: -2px; border: 1px solid #A8C3E7; border-radius: 999px; background: #607FA8; cursor: ew-resize; }
+.timeline-zoom-scrollbar::-moz-range-thumb { width: 24px; height: 7px; border: 1px solid #A8C3E7; border-radius: 999px; background: #607FA8; cursor: ew-resize; }
+.timeline-zoom-scrollbar-vertical { width: 8px; height: 100%; cursor: ns-resize; }
+.timeline-zoom-scrollbar-vertical::-webkit-slider-runnable-track { width: 5px; height: 100%; }
+.timeline-zoom-scrollbar-vertical::-moz-range-track { width: 5px; height: 100%; }
+.timeline-zoom-scrollbar-vertical::-webkit-slider-thumb { width: 7px; height: 24px; margin-left: -1px; margin-top: 0; cursor: ns-resize; }
+.timeline-zoom-scrollbar-vertical::-moz-range-thumb { width: 7px; height: 24px; cursor: ns-resize; }
+
 /* Transparency checkerboard for composition canvas */
 .checkerboard-bg {
   background-color: #181a1f;
