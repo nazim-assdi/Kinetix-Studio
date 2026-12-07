@@ -66,7 +66,7 @@ function resolutionScore(record) {
   const key = record.path.map(String).join('/').toLowerCase();
   const token = key.match(/(?:^|\/)(\d+k)(?:\/|$)/)?.[1] || key.match(/(?:^|[-_])(\d+k)(?:[-_.]|$)/)?.[1] || '';
   const sizePenalty = record.size > MAX_FILE_BYTES ? 1000 + record.size / MAX_FILE_BYTES : 0;
-  const preferred = token === '2k' ? 0 : token === '1k' ? 1 : token === '4k' ? 2 : token === '8k' ? 3 : 4;
+  const preferred = token === RESOLUTION ? 0 : token === '1k' ? 1 : token === '2k' ? 2 : token === '4k' ? 3 : token === '8k' ? 4 : 5;
   return sizePenalty + preferred;
 }
 
@@ -210,8 +210,6 @@ async function main() {
   const tempRoot = resolve('.polyhaven-model-cache');
   await rm(tempRoot, { recursive: true, force: true });
   await mkdir(tempRoot, { recursive: true });
-  const io = new NodeIO();
-  void io;
   const results = await mapLimit(selected, PARALLEL, async ([id, metadata], index) => {
     const outputId = String(index + 1).padStart(4, '0');
     const category = safePath(String(metadata.category || 'Uncategorised').replace(/[^a-zA-Z0-9 /&_-]+/g, ''));
@@ -272,7 +270,8 @@ async function main() {
   for (let part = 1; part <= Math.ceil(rootManifest.total / 50); part++) {
     const start = (part - 1) * 50;
     const batch = rootManifest.assets.slice(start, start + 50);
-    await writeJson(join(ROOT, 'models', 'part-' + String(part).padStart(2, '0'), 'manifest.json'), {
+    const partDirectory = join(ROOT, 'models', 'part-' + String(part).padStart(2, '0'));
+    await writeJson(join(partDirectory, 'manifest.json'), {
       title: 'Kinetix Poly Haven 3D Models - Part ' + part,
       provider: 'Poly Haven',
       providerCredit: 'Powered by Poly Haven',
@@ -280,6 +279,7 @@ async function main() {
       total: batch.length,
       assets: batch,
     });
+    await writeText(join(partDirectory, 'LICENSE.txt'), 'Poly Haven models are CC0-1.0. Source: https://polyhaven.com/license. API credit: https://polyhaven.com/our-api.');
   }
   await writeJson(join(ROOT, 'manifest.json'), rootManifest);
   await writeText(join(ROOT, 'LICENSE.txt'), [
