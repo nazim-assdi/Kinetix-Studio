@@ -461,7 +461,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const [entries, setEntries] = useState<SceneEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [cameraPresetCategory, setCameraPresetCategory] = useState<CameraStudioPreset['category']>('Camera Move');
-  const [selectedCameraPresetId, setSelectedCameraPresetId] = useState('dolly-push-in-balanced');
+  const [selectedCameraPresetId, setSelectedCameraPresetId] = useState('dolly-push-balanced');
   const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
   const cameraPresetItems = useMemo(() => getCameraStudioPresets(cameraPresetCategory), [cameraPresetCategory]);
   const selectedCameraPreset = useMemo(() => cameraPresetItems.find((preset) => preset.id === selectedCameraPresetId) ?? cameraPresetItems[0] ?? null, [cameraPresetItems, selectedCameraPresetId]);
@@ -1334,7 +1334,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     const existing = (camera.userData.transformKeys as TransformKey[] | undefined) ?? [];
 
     const addRecipeKeyframes = (recipe: NonNullable<CameraStudioPreset['keyframes']>) => {
-      const keys: TransformKey[] = recipe.map((frame) => {
+      const keys: TransformKey[] = recipe.map((frame): TransformKey => {
         const offset = new THREE.Vector3(...frame.position).applyQuaternion(baseRotation);
         const rotationOffset = new THREE.Quaternion().setFromEuler(new THREE.Euler(
           THREE.MathUtils.degToRad(frame.rotationDegrees[0]),
@@ -1348,9 +1348,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
             basePosition.x + offset.x,
             basePosition.y + offset.y,
             basePosition.z + offset.z,
-          ],
+          ] as [number, number, number],
           quaternion: baseRotation.clone().multiply(rotationOffset).toArray() as [number, number, number, number],
-          scale: [camera.scale.x, camera.scale.y, camera.scale.z],
+          scale: [camera.scale.x, camera.scale.y, camera.scale.z] as [number, number, number],
           easing: 'bezier',
           bezier: preset.easing ?? [0.25, 0.1, 0.25, 1],
           fov: focalToFov(frame.focalLengthMm),
