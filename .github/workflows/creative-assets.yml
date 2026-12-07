@@ -1,0 +1,103 @@
+name: Build Kinetix Camera, SFX and 3D Asset Packs
+
+on:
+  workflow_dispatch:
+    inputs:
+      pack:
+        description: Creative asset collection to generate
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - camera
+          - sfx
+          - 3d-assets
+  push:
+    branches:
+      - main
+    paths:
+      - scripts/build-creative-asset-packs.mjs
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out Kinetix main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Select collection
+        id: select
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "pack=${{ inputs.pack }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "pack=all" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Generate individual asset files
+        run: npm run assets:creative -- --pack "${{ steps.select.outputs.pack }}"
+      - name: Validate generated collection counts
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const pack = process.env.PACK;
+          const root = 'dist-asset-packs';
+          if (pack === 'all' || pack === 'camera') {
+            const m = JSON.parse(await readFile(join(root,'camera-studio/manifest.json'),'utf8'));
+            if (m.assets.length !== 244) throw new Error('Camera collection expected 244 files, got '+m.assets.length);
+          }
+          if (pack === 'all' || pack === 'sfx') {
+            const m = JSON.parse(await readFile(join(root,'sfx-library/manifest.json'),'utf8'));
+            if (m.assets.length !== 150) throw new Error('SFX collection expected 150 items, got '+m.assets.length);
+          }
+          if (pack === 'all' || pack === '3d-assets') {
+            const m = JSON.parse(await readFile(join(root,'3d-assets/manifest.json'),'utf8'));
+            if (m.assets.length !== 500) throw new Error('3D collection expected 500 items, got '+m.assets.length);
+          }
+          NODE
+        env:
+          PACK: ${{ steps.select.outputs.pack }}
+      - name: Create ZIP archives and checksums
+        shell: bash
+        run: |
+          mkdir -p dist-asset-packs/archives
+          pack="${{ steps.select.outputs.pack }}"
+          if [[ "$pack" == "all" || "$pack" == "camera" ]]; then
+            (cd dist-asset-packs && zip -1 -qr archives/Kinetix-Camera-Studio.zip camera-studio)
+          fi
+          if [[ "$pack" == "all" || "$pack" == "sfx" ]]; then
+            (cd dist-asset-packs && zip -1 -qr archives/Kinetix-SFX-Library.zip sfx-library)
+          fi
+          if [[ "$pack" == "all" || "$pack" == "3d-assets" ]]; then
+            (cd dist-asset-packs && zip -1 -qr archives/Kinetix-500-3D-Assets.zip 3d-assets)
+          fi
+          (cd dist-asset-packs/archives && sha256sum *.zip > SHA256SUMS.txt)
+          du -sh dist-asset-packs/archives
+      - name: Upload downloadable workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kinetix-Creative-Assets-${{ github.run_number }}
+          path: dist-asset-packs/archives/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish permanent GitHub Release downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "kinetix-creative-assets-${{ github.run_number }}" dist-asset-packs/archives/*.zip \
+            --title "Kinetix Camera, SFX and 3D Assets #${{ github.run_number }}" \
+            --notes "Original Kinetix procedural asset collection. Includes individual camera JSON presets, WAV sound effects, 500 GLB models and per-pack manifests."
