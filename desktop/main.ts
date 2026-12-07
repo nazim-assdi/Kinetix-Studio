@@ -458,14 +458,14 @@ async function renderWithPersistentOpenFxWorker(
       if (kind === 'text') {
         if (typeof item.text !== 'string' || item.text.length > 4096 || !finitePair(item.position) ||
             !Number.isInteger(item.alignment)) throw new Error('OpenFX worker returned an invalid text overlay.');
-        return { kind, text: item.text, position: item.position, alignment: item.alignment,
-          colour, lineWidth: item.lineWidth, stipple: item.stipple };
+        return { kind, text: item.text, position: item.position as [number, number], alignment: item.alignment,
+          colour: colour as [number, number, number, number], lineWidth: item.lineWidth, stipple: item.stipple };
       }
       if (!Number.isInteger(item.primitive) || item.primitive < 0 || item.primitive > 5 ||
           !Array.isArray(item.points) || item.points.length < 2 || item.points.length > 1024 ||
           !item.points.every(finitePair)) throw new Error('OpenFX worker returned an invalid primitive overlay.');
-      return { kind, primitive: item.primitive, points: item.points,
-        colour, lineWidth: item.lineWidth, stipple: item.stipple };
+      return { kind, primitive: item.primitive, points: item.points as Array<[number, number]>,
+        colour: colour as [number, number, number, number], lineWidth: item.lineWidth, stipple: item.stipple };
     });
     const output = await readOpenFxWorkerBytes(worker, outputLength);
     return { bytes: new Uint8Array(output), overlay };
