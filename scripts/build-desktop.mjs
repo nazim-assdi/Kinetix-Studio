@@ -82,7 +82,11 @@ if (cmake.error || cmake.status !== 0) {
         amountParameter.defaultValue !== 1 || amountParameter.min !== 0 || amountParameter.max !== 1) {
       throw new Error('Native OpenFX descriptor query did not expose the fixture numeric amount parameter.');
     }
-    console.info('Native OpenFX descriptor smoke test passed: numeric Amount control, default and range discovered.');
+    const maskClip = descriptor.clips?.find((clip) => clip.name === 'Mask');
+    if (!maskClip || maskClip.isOutput || !maskClip.isOptional || !maskClip.isMask) {
+      throw new Error('Native OpenFX descriptor query did not expose the optional Mask input clip.');
+    }
+    console.info('Native OpenFX descriptor smoke test passed: numeric Amount control and optional Mask clip discovered.');
 
     const width = 2;
     const height = 2;
@@ -138,9 +142,17 @@ if (cmake.error || cmake.status !== 0) {
     // frame changes both timeline time and an Inspector parameter override.
     const firstFrameHeader = Buffer.from('30\t1\t0\t-\t0\t-\n', 'utf8');
     const secondFrameHeader = Buffer.from('30\t1\t0.5\tamount=0.5\t0\t-\n', 'utf8');
+    const maskFrame = Buffer.alloc(input.length);
+    for (let offset = 3; offset < maskFrame.length; offset += 4) maskFrame[offset] = 128;
+    const maskFrameHeader = Buffer.from('30\t1\t0.75\tamount=1\t1\tMask\n', 'utf8');
+    const maskedExpected = Buffer.from(input.map((value) => {
+      const amount = 128 / 255;
+      return Math.round(value * (1 - amount) + (255 - value) * amount);
+    }));
     const persistentInput = Buffer.concat([
       firstFrameHeader, input,
       secondFrameHeader, input,
+      maskFrameHeader, input, maskFrame,
     ]);
     const persistentSmoke = spawnSync(renderHostPath, [
       '--serve', fixturePath, fixtureIdentifier, String(width), String(height),
@@ -187,10 +199,11 @@ if (cmake.error || cmake.status !== 0) {
     }
     readPersistentFrame(expected, 'default-parameter');
     readPersistentFrame(expectedHalf, 'per-frame-parameter-override');
+    readPersistentFrame(maskedExpected, 'named-auxiliary-mask-input');
     if (persistentOffset !== persistentOutput.length) {
       throw new Error('Persistent OpenFX worker emitted unexpected trailing protocol data.');
     }
-    console.info('Persistent native OpenFX worker smoke test passed: one process rendered sequential frames with changing parameters.');
+    console.info('Persistent native OpenFX worker smoke test passed: sequential parameters and named auxiliary Mask input rendered.');
 
     await copyFile(renderHostPath, path.join(nativeTargetDir, 'kinetix-ofx-host' + suffix));
     console.info('Native OpenFX HostSupport render smoke test passed: real OFX filter rendered a 2×2 RGBA frame.');

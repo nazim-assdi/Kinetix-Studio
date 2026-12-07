@@ -68,7 +68,7 @@ static OfxStatus render(OfxImageEffectHandle  instance,
   gEffectHost->clipGetHandle(instance, kOfxImageEffectOutputClipName, &outputClip, 0);
     
 
-  OfxPropertySetHandle outputImg = NULL, sourceImg = NULL;
+  OfxPropertySetHandle outputImg = NULL, sourceImg = NULL, maskImg = NULL;
   try {
     // fetch image to render into from that clip
     OfxPropertySetHandle outputImg;
@@ -103,6 +103,21 @@ static OfxStatus render(OfxImageEffectHandle  instance,
     gPropHost->propGetInt(sourceImg, kOfxImagePropRowBytes, 0, &srcRowBytes);
     gPropHost->propGetPointer(sourceImg, kOfxImagePropData, 0, &srcPtr);
 
+    // Optional named auxiliary input. If it is not connected, the filter behaves
+    // exactly like the original single-input inversion fixture.
+    OfxRGBAColourB *mask = NULL;
+    OfxRectI maskRect{};
+    int maskRowBytes = 0;
+    OfxImageClipHandle maskClip = NULL;
+    if (gEffectHost->clipGetHandle(instance, "Mask", &maskClip, 0) == kOfxStatOK && maskClip &&
+        gEffectHost->clipGetImage(maskClip, time, NULL, &maskImg) == kOfxStatOK && maskImg) {
+      void *maskPtr = NULL;
+      gPropHost->propGetInt(maskImg, kOfxImagePropRowBytes, 0, &maskRowBytes);
+      gPropHost->propGetIntN(maskImg, kOfxImagePropBounds, 4, &maskRect.x1);
+      gPropHost->propGetPointer(maskImg, kOfxImagePropData, 0, &maskPtr);
+      mask = static_cast<OfxRGBAColourB *>(maskPtr);
+    }
+
     // cast data pointers to 8 bit RGBA
     OfxRGBAColourB *src = (OfxRGBAColourB *) srcPtr;
     OfxRGBAColourB *dst = (OfxRGBAColourB *) dstPtr;
@@ -129,10 +144,16 @@ static OfxStatus render(OfxImageEffectHandle  instance,
         OfxRGBAColourB *srcPix = pixelAddress(src, srcRect, x, y, srcRowBytes);
 
         if(srcPix) {
-          dstPix->r = static_cast<unsigned char>(std::lround(srcPix->r * (1.0 - amount) + (255 - srcPix->r) * amount));
-          dstPix->g = static_cast<unsigned char>(std::lround(srcPix->g * (1.0 - amount) + (255 - srcPix->g) * amount));
-          dstPix->b = static_cast<unsigned char>(std::lround(srcPix->b * (1.0 - amount) + (255 - srcPix->b) * amount));
-          dstPix->a = static_cast<unsigned char>(std::lround(srcPix->a * (1.0 - amount) + (255 - srcPix->a) * amount));
+          double maskAmount = 1.0;
+          if (mask) {
+            OfxRGBAColourB *maskPix = pixelAddress(mask, maskRect, x, y, maskRowBytes);
+            maskAmount = maskPix ? static_cast<double>(maskPix->a) / 255.0 : 0.0;
+          }
+          const double effectiveAmount = amount * maskAmount;
+          dstPix->r = static_cast<unsigned char>(std::lround(srcPix->r * (1.0 - effectiveAmount) + (255 - srcPix->r) * effectiveAmount));
+          dstPix->g = static_cast<unsigned char>(std::lround(srcPix->g * (1.0 - effectiveAmount) + (255 - srcPix->g) * effectiveAmount));
+          dstPix->b = static_cast<unsigned char>(std::lround(srcPix->b * (1.0 - effectiveAmount) + (255 - srcPix->b) * effectiveAmount));
+          dstPix->a = static_cast<unsigned char>(std::lround(srcPix->a * (1.0 - effectiveAmount) + (255 - srcPix->a) * effectiveAmount));
         }
         else {
           dstPix->r = 0;
@@ -154,6 +175,8 @@ static OfxStatus render(OfxImageEffectHandle  instance,
     }      
   }
 
+  if(maskImg)
+    gEffectHost->clipReleaseImage(maskImg);
   if(sourceImg)
     gEffectHost->clipReleaseImage(sourceImg);
   if(outputImg)
@@ -179,6 +202,13 @@ describeInContext( OfxImageEffectHandle  effect,  OfxPropertySetHandle /*inArgs*
 
   // set the component types we can handle on our main input
   gPropHost->propSetString(props, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+
+  // Expose a named, optional mask input to verify the host's multi-clip routing.
+  OfxPropertySetHandle maskProps;
+  if (gEffectHost->clipDefine(effect, "Mask", &maskProps) != kOfxStatOK) return kOfxStatFailed;
+  gPropHost->propSetString(maskProps, kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA);
+  gPropHost->propSetInt(maskProps, kOfxImageClipPropOptional, 0, 1);
+  gPropHost->propSetInt(maskProps, kOfxImageClipPropIsMask, 0, 1);
 
   // Define one host-visible numeric parameter to exercise descriptor,
   // inspector slider and per-frame paramGetValueAtTime handling.
