@@ -191,7 +191,19 @@ async function main() {
   assert(all.length >= TARGET_COUNT, 'Poly Haven currently exposes ' + all.length + ' models; need ' + TARGET_COUNT + '.');
   process.stdout.write('Catalogue contains ' + all.length + ' models; preparing ' + TARGET_COUNT + ' GLB assets at ' + RESOLUTION + '.\n');
 
-  const selected = all.slice(0, TARGET_COUNT);
+  process.stdout.write('Checking which catalogue entries expose downloadable glTF files...\\n');
+  const availability = await mapLimit(all, 5, async ([id, metadata]) => {
+    try {
+      const record = await getGltfRecord(id);
+      return record ? { id, metadata, record } : null;
+    } catch {
+      return null;
+    }
+  });
+  const selected = availability.filter((item) => item !== null).slice(0, TARGET_COUNT);
+  assert(selected.length >= TARGET_COUNT,
+    'Only ' + selected.length + ' catalogue entries expose downloadable glTF models; cannot build ' + TARGET_COUNT + '.');
+  process.stdout.write('Found ' + availability.filter(Boolean).length + ' downloadable glTF model files; selecting ' + selected.length + '.\\n');
   const rootManifest = {
     title: 'Kinetix Photorealistic 3D Library - Poly Haven CC0',
     version: 1,
@@ -210,7 +222,7 @@ async function main() {
   const tempRoot = resolve('.polyhaven-model-cache');
   await rm(tempRoot, { recursive: true, force: true });
   await mkdir(tempRoot, { recursive: true });
-  const results = await mapLimit(selected, PARALLEL, async ([id, metadata], index) => {
+  const results = await mapLimit(selected, PARALLEL, async ({ id, metadata, record }, index) => {
     const outputId = String(index + 1).padStart(4, '0');
     const category = safePath(String(metadata.category || 'Uncategorised').replace(/[^a-zA-Z0-9 /&_-]+/g, ''));
     const fileName = outputId + '-' + String(id).toLowerCase().replace(/[^a-z0-9_-]+/g, '-') + '.glb';
@@ -219,7 +231,6 @@ async function main() {
     const tempDirectory = join(tempRoot, String(id).replace(/[^a-zA-Z0-9_-]/g, '_'));
     try {
       await mkdir(tempDirectory, { recursive: true });
-      const record = await getGltfRecord(id);
       if (!record) throw new Error('No downloadable glTF model variant.');
       const response = await fetchResponse(record.url);
       if (!response.ok) throw new Error('Poly Haven model file returned HTTP ' + response.status);
