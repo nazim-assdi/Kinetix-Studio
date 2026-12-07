@@ -4664,7 +4664,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     }
 
     // Per-layer directional shutter trail using the layer's animated transform.
-    if (motionBlurEnabled && !isPlaying && clip.motionBlur && !ignoreBlendMode && !skipNativeOpenFx &&
+    if (motionBlurEnabled && clip.motionBlur && !ignoreBlendMode && !skipNativeOpenFx &&
       !['audio', 'camera', 'light', 'null', 'adjustment'].includes(clip.kind)) {
       const shutterSpan = (Math.max(45, Math.min(360, motionBlurAngle)) / 360) / Math.max(1, composition.fps);
       const beforeTime = Math.max(clip.start, playheadTime - shutterSpan * 0.5);
@@ -4678,7 +4678,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const scaleRatio = Math.max(0.25, Math.min(4, Math.abs(afterWorld.scale) / beforeScale));
       const travel = Math.hypot(deltaX, deltaY) + Math.abs(deltaRotation) * 16 + Math.abs(scaleRatio - 1) * 24;
       if (travel > 0.08) {
-        const samples = Math.max(2, Math.min(8, Math.round(motionBlurSamples)));
+        const samples = isPlaying ? 2 : Math.max(2, Math.min(8, Math.round(motionBlurSamples)));
         const layerOpacity = clip.is3D ? Math.max(0, Math.min(1, world.opacity / 100)) : 1;
         const blurRadius = Math.max(0.35, Math.min(2.4, travel * 0.006));
         const blurPlaneDepth = renderedEditableMesh3D ? 0 : -(clip.kind === 'shape'

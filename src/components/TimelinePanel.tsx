@@ -279,7 +279,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [keyframeClipboard, setKeyframeClipboard] = useState<{ prop: AnimatableProperty; time: number; value: number; easing: EasingType }[] | null>(null);
   const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
   const [layerContextMenu, setLayerContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
-  const [motionBlurMenu, setMotionBlurMenu] = useState<{ x: number; y: number; trackId: string } | null>(null);
+  const [motionBlurMenu, setMotionBlurMenu] = useState<{ x: number; y: number } | null>(null);
   const [selectedTransitionIncomingId, setSelectedTransitionIncomingId] = useState<string | null>(null);
   const [transitionClipboard, setTransitionClipboard] = useState<TimelineTransition | null>(null);
   const [transitionContextMenu, setTransitionContextMenu] = useState<{ x: number; y: number; incomingClipId: string } | null>(null);
@@ -1411,8 +1411,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         {/* Left Track Header Column */}
         <div style={{ width: trackHeaderWidth }} className="shrink-0 bg-[#181A1F] border-r border-[#2B303A] flex flex-col">
           {/* Ruler spacer */}
-          <div title="Double-click a track name to rename it" className="h-7 shrink-0 border-b border-[#2B303A] px-3 flex items-center text-[11px] font-medium text-[#7E8594]">
-            Tracks · Double-click to rename
+          <div title="Double-click a track name to rename it" className="h-7 shrink-0 border-b border-[#2B303A] px-3 flex items-center justify-between gap-2 text-[11px] font-medium text-[#7E8594]">
+            <span>Tracks</span>
+            <button type="button" data-kinetix-motion-blur-trigger="true"
+              aria-label="Open per-layer Motion Blur controls" aria-expanded={Boolean(motionBlurMenu)}
+              title="Motion Blur · Toggle each layer individually"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setMotionBlurMenu((current) => current ? null : {
+                  x: Math.max(8, Math.min(rect.right + 6, window.innerWidth - 252)),
+                  y: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - Math.min(360, clips.length * 38 + 72) - 8)),
+                });
+              }}
+              className={`rounded p-1 transition-colors ${clips.some((clip) => clip.motionBlur) ? 'text-[#67E8F9] bg-[#164454]' : 'text-[#718096] hover:bg-[#243344] hover:text-[#C7E8F4]'}`}>
+              <Waves className="h-3.5 w-3.5" />
+            </button>
           </div>
 
           <div ref={trackHeadersScrollRef} onScroll={syncHeaderScroll} className="flex-1 overflow-y-auto divide-y divide-[#22262F]">
@@ -1589,25 +1602,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       <Unlock className="w-3 h-3" />
                     )}
                   </button>
-                  {track.kind === 'video' && (
-                    <button type="button" data-kinetix-motion-blur-trigger="true"
-                      aria-label={`Motion Blur layers on ${track.name}`}
-                      aria-expanded={motionBlurMenu?.trackId === track.id}
-                      title={`Motion Blur · ${track.name}`}
-                      onClick={(event) => {
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        const visualCount = trackClips.filter((clip) => !['audio', 'camera', 'light', 'null', 'adjustment'].includes(clip.kind)).length;
-                        const menuHeight = Math.min(320, Math.max(104, visualCount * 30 + 58));
-                        setMotionBlurMenu((current) => current?.trackId === track.id ? null : {
-                          trackId: track.id,
-                          x: Math.max(8, Math.min(rect.right + 6, window.innerWidth - 252)),
-                          y: Math.max(8, Math.min(rect.top, window.innerHeight - menuHeight - 8)),
-                        });
-                      }}
-                      className={`rounded p-1 transition-colors ${trackClips.some((clip) => clip.motionBlur) ? 'text-[#67E8F9] bg-[#164454]' : 'text-[#718096] hover:bg-[#243344] hover:text-[#C7E8F4]'}`}>
-                      <Waves className="h-3.5 w-3.5" />
-                    </button>
-                  )}
                 </div>
                 </div>
                 {expandedClip && <div style={{ height: KEYFRAME_HEADER_HEIGHT }} className="flex items-center gap-1.5 border-t border-[#354154] bg-[#111925] px-3 text-[9px] font-semibold text-[#9BB9E1]">
@@ -1873,8 +1867,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           style={{
                             left,
                             width,
-                            top: 5,
-                            height: Math.max(20, baseHeight - 10),
+                            top: baseHeight < 30 ? 1 : 5,
+                            height: baseHeight < 30 ? Math.max(2, baseHeight - 2) : Math.max(20, baseHeight - 10),
                             backgroundColor: `${clip.colorLabel}26`,
                             borderColor: isSelected ? '#FFFFFF' : clip.colorLabel,
                           }}
@@ -2369,21 +2363,24 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         );
       })()}
       {motionBlurMenu && (() => {
-        const menuTrack = tracks.find((track) => track.id === motionBlurMenu.trackId);
-        const layerClips = clips.filter((clip) => clip.trackId === motionBlurMenu.trackId && !['audio', 'camera', 'light', 'null', 'adjustment'].includes(clip.kind));
+        const motionBlurLayers = tracks.flatMap((track) =>
+          (clipsByTrack.get(track.id) ?? [])
+            .filter((clip) => !['audio', 'camera', 'light', 'null', 'adjustment'].includes(clip.kind))
+            .map((clip) => ({ clip, trackName: track.name }))
+        );
         return (
           <div data-kinetix-motion-blur-menu role="menu" aria-label="Motion Blur layer controls"
             className="fixed z-[10002] w-60 overflow-hidden rounded-lg border border-[#2D6978] bg-[#101B25] shadow-[0_18px_48px_rgba(0,0,0,0.65)]"
             style={{ left: motionBlurMenu.x, top: motionBlurMenu.y }}>
             <div className="flex items-center justify-between border-b border-[#274653] px-3 py-2">
-              <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#8DE8F5]">Motion Blur · {menuTrack?.name ?? 'Track'}</span>
+              <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#8DE8F5]">Motion Blur</span>
               <button type="button" onClick={() => setMotionBlurMenu(null)} aria-label="Close Motion Blur menu" className="rounded px-1.5 py-0.5 text-xs text-[#83AEB8] hover:bg-[#1C3944] hover:text-white">×</button>
             </div>
-            <div className="max-h-64 overflow-y-auto p-1.5">
-              {layerClips.length === 0 ? <div className="px-2 py-3 text-[10px] text-[#8397A8]">No visual layers on this track</div> : layerClips.map((clip) => (
+            <div className="max-h-80 overflow-y-auto p-1.5">
+              {motionBlurLayers.length === 0 ? <div className="px-2 py-3 text-[10px] text-[#8397A8]">No visual layers</div> : motionBlurLayers.map(({ clip, trackName }) => (
                 <label key={clip.id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[10px] text-[#D9E5EC] hover:bg-[#1C303B]">
                   <input type="checkbox" checked={Boolean(clip.motionBlur)} onChange={() => onToggleLayerSwitch?.(clip.id, 'motionBlur')} className="accent-cyan-400" />
-                  <span className="min-w-0 flex-1 truncate" title={clip.name}>{clip.name}</span>
+                  <span className="min-w-0 flex-1 truncate" title={clip.name}>{clip.name}<span className="ml-1 text-[8px] text-[#8296A8]">· {trackName}</span></span>
                   {clip.motionBlur && <span className="text-[8px] font-semibold text-[#67E8F9]">ON</span>}
                 </label>
               ))}
