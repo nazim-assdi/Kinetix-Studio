@@ -52,6 +52,13 @@ import {
   MediaCache,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
+import type { HdrPrimaries, HdrTimelineCompositor } from '../renderer/hdrTimelineCompositor';
+import {
+  createHdrTimelineCompositor,
+  linearFloat32ToSrgb8Display,
+  srgb8ToLinearFloat32,
+} from '../renderer/hdrTimelineCompositor';
+
 
 function pointInProjectedQuad(
   x: number,
@@ -142,6 +149,10 @@ interface ViewportSlotProps {
   renderScale: number;
   viewportOrbit: ViewportOrbitState;
   previewOverflow: number;
+  hdrCompositor: HdrTimelineCompositor | null;
+  hdrPreviewEnabled: boolean;
+  hdrExposureStops: number;
+  hdrPrimaries: HdrPrimaries;
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
@@ -167,16 +178,22 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   renderScale,
   viewportOrbit,
   previewOverflow,
+  hdrCompositor,
+  hdrPreviewEnabled,
+  hdrExposureStops,
+  hdrPrimaries,
   onPointerDown,
   onPointerMove,
   onPointerUp,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hdrRenderTicket = useRef(0);
   const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    const ticket = ++hdrRenderTicket.current;
     renderCompositionFrame({
       canvas,
       composition,
@@ -198,6 +215,33 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       viewportOrbit,
       previewOverflow: angle === 'active' ? previewOverflow : 0,
     });
+
+    // The existing editor renderer produces an 8-bit sRGB preview. This opt-in
+    // finishing pass promotes the composed frame to scene-linear Float32 and
+    // runs the HDR math on WebGPU when available, with the CPU fallback.
+    if (angle === 'active' && hdrPreviewEnabled && hdrCompositor) {
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (context) {
+        try {
+          const frame = context.getImageData(0, 0, canvas.width, canvas.height);
+          const baseLinear = srgb8ToLinearFloat32(frame.data);
+          const transparent = new Float32Array(baseLinear.length);
+          void hdrCompositor.composite(baseLinear, transparent, canvas.width, canvas.height, {
+            exposureStops: hdrExposureStops,
+            primaries: hdrPrimaries,
+          }).then((graded) => {
+            if (hdrRenderTicket.current !== ticket || !canvas.isConnected) return;
+            const current = canvas.getContext('2d', { willReadFrequently: true });
+            if (!current || canvas.width !== frame.width || canvas.height !== frame.height) return;
+            current.putImageData(new ImageData(linearFloat32ToSrgb8Display(graded), frame.width, frame.height), 0, 0);
+          }).catch((error) => {
+            console.warn('HDR Float32 viewport finishing failed:', error);
+          });
+        } catch (error) {
+          console.warn('HDR Float32 viewport frame could not be staged:', error);
+        }
+      }
+    }
   }, [
     angle,
     composition,
@@ -217,6 +261,10 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     renderScale,
     viewportOrbit,
     previewOverflow,
+    hdrCompositor,
+    hdrPreviewEnabled,
+    hdrExposureStops,
+    hdrPrimaries,
   ]);
 
   return (
@@ -300,10 +348,36 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }));
   };
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'low-latency' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
+  const [hdrPreviewEnabled, setHdrPreviewEnabled] = useState(false);
+  const [hdrExposureStops, setHdrExposureStops] = useState(0);
+  const [hdrPrimaries, setHdrPrimaries] = useState<HdrPrimaries>('rec709');
+  const [hdrCompositor, setHdrCompositor] = useState<HdrTimelineCompositor | null>(null);
+  const [hdrBackend, setHdrBackend] = useState<'loading' | 'webgpu' | 'cpu'>('loading');
+  useEffect(() => {
+    let cancelled = false;
+    let created: HdrTimelineCompositor | null = null;
+    void createHdrTimelineCompositor(true).then((compositor) => {
+      created = compositor;
+      if (cancelled) {
+        compositor.destroy();
+        return;
+      }
+      setHdrCompositor(compositor);
+      setHdrBackend(compositor.backend);
+    }).catch((error) => {
+      console.warn('HDR Float32 compositor could not initialize:', error);
+      if (!cancelled) setHdrBackend('cpu');
+    });
+    return () => {
+      cancelled = true;
+      created?.destroy();
+      setHdrCompositor(null);
+    };
+  }, []);
   const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
   const previewOverflow = Math.round(Math.min(800, Math.max(240, Math.max(composition.width, composition.height) * 0.35)));
   const heavyPreviewSequence = composition.width * composition.height >= 8_294_400 || clips.length >= 48;
-  const previewRenderScale = previewQuality === 'low-latency' ? 0.35
+  const basePreviewRenderScale = previewQuality === 'low-latency' ? 0.35
     : previewQuality === 'draft' ? 0.5
     : previewQuality === 'balanced' ? 0.75
     : previewQuality === 'high' ? 1
@@ -311,6 +385,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     : (viewLayout === '4-views' || viewLayout === '3-views') ? 0.35
     : isPlaying ? (heavyPreviewSequence ? 0.35 : 0.5)
     : heavyPreviewSequence ? 0.65 : 1;
+  // Keep the optional float32 preview bounded on 8 GB machines and integrated GPUs.
+  const previewRenderScale = hdrPreviewEnabled ? Math.min(0.35, basePreviewRenderScale) : basePreviewRenderScale;
   const handlePreviewWheel = (event: React.WheelEvent<HTMLDivElement>, angle: ViewportCameraAngle) => {
     // The preview never scrolls; the wheel is reserved for viewport zoom.
     event.preventDefault();
@@ -1420,6 +1496,30 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           )}
           <button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
           <button type="button" onClick={() => selectedClipId && onRecordSelectedPose?.(selectedClipId)} disabled={!selectedClipId || !onRecordSelectedPose} title="Record transform keyframes at the current playhead" className="flex items-center gap-1 rounded-md border border-[#654B22] bg-[#2B2114] px-2 py-1 text-[10px] font-semibold text-[#FDE68A] hover:bg-[#423019] disabled:opacity-40"><Diamond className="h-3 w-3" /><span className="hidden 2xl:inline">Record Pose</span></button>
+          <div className="flex items-center gap-1 rounded-md border border-[#3D4A61] bg-[#111A27] px-1.5 py-1">
+            <button type="button" aria-label="Toggle HDR Float32 Preview" aria-pressed={hdrPreviewEnabled}
+              title="Run scene-linear Float32 finishing on the composed preview. Original timeline decode/render is still 8-bit sRGB."
+              onClick={() => setHdrPreviewEnabled((enabled) => !enabled)}
+              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition-colors ${hdrPreviewEnabled ? 'bg-[#1E3A5F] text-[#93C5FD]' : 'text-[#9BA1AD] hover:text-white'}`}>
+              <Sun className="h-3 w-3" /> HDR Float
+            </button>
+            {hdrPreviewEnabled && (
+              <>
+                <input aria-label="HDR preview exposure stops" type="range" min={-3} max={3} step={0.1}
+                  value={hdrExposureStops} onChange={(event) => setHdrExposureStops(Number(event.target.value))}
+                  className="w-14 studio-slider" />
+                <span className="w-8 text-right font-mono-tabular text-[9px] text-[#AFC4DD]">{hdrExposureStops.toFixed(1)}</span>
+                <select aria-label="HDR preview working primaries" value={hdrPrimaries}
+                  onChange={(event) => setHdrPrimaries(event.target.value as HdrPrimaries)}
+                  className="rounded border border-[#303744] bg-[#0C1015] px-1 py-0.5 text-[9px] text-[#C8CDD6]">
+                  <option value="rec709">709</option>
+                  <option value="rec2020">2020</option>
+                </select>
+                <span title={hdrBackend === 'loading' ? 'Preparing compositor' : `HDR preview backend: ${hdrBackend}`}
+                  className="font-mono text-[8px] uppercase text-[#7E91AA]">{hdrBackend === 'loading' ? '…' : hdrBackend}</span>
+              </>
+            )}
+          </div>
           <select
             aria-label="Preview Render Quality"
             title="Adaptive preview resolution balances playback speed and image detail"
@@ -1631,6 +1731,10 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 renderScale={previewRenderScale}
                 viewportOrbit={orbitView}
                 previewOverflow={angle === 'active' ? previewOverflow : 0}
+                hdrCompositor={hdrCompositor}
+                hdrPreviewEnabled={hdrPreviewEnabled}
+                hdrExposureStops={hdrExposureStops}
+                hdrPrimaries={hdrPrimaries}
                 onPointerDown={(tool === 'hand') ? undefined : handleCanvasPointerDown}
                 onPointerMove={(tool === 'hand') ? undefined : handleCanvasPointerMove}
                 onPointerUp={(tool === 'hand') ? undefined : handleCanvasPointerUp}

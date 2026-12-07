@@ -104,6 +104,87 @@ export function compositeHdrCpu(
   return out;
 }
 
+export function srgb8ToLinearFloat32(input: Uint8ClampedArray | Uint8Array): Float32Array {
+  const output = new Float32Array(input.length);
+  for (let index = 0; index < input.length; index += 4) {
+    for (let channel = 0; channel < 3; channel++) {
+      const encoded = input[index + channel] / 255;
+      output[index + channel] = encoded <= 0.04045
+        ? encoded / 12.92
+        : ((encoded + 0.055) / 1.055) ** 2.4;
+    }
+    output[index + 3] = input[index + 3] / 255;
+  }
+  return output;
+}
+
+function toneMapForSdrDisplay(value: number): number {
+  const linear = Math.max(0, Number.isFinite(value) ? value : 0);
+  if (linear <= 0.75) return linear;
+  const shoulder = 1 - Math.exp(-4);
+  return Math.min(1, 0.75 + 0.25 * (1 - Math.exp(-4 * (linear - 0.75))) / shoulder);
+}
+
+/** Converts scene-linear Float32 RGBA to an SDR sRGB preview without clipping values above 1 before the display shoulder. */
+export function linearFloat32ToSrgb8Display(input: Float32Array): Uint8ClampedArray {
+  if (input.length % 4 !== 0) throw new RangeError('Display transform expects RGBA Float32 pixels.');
+  const output = new Uint8ClampedArray(input.length);
+  for (let index = 0; index < input.length; index += 4) {
+    for (let channel = 0; channel < 3; channel++) {
+      const linear = toneMapForSdrDisplay(input[index + channel]);
+      const encoded = linear <= 0.0031308
+        ? linear * 12.92
+        : 1.055 * (linear ** (1 / 2.4)) - 0.055;
+      output[index + channel] = Math.round(clamp(encoded, 0, 1) * 255);
+    }
+    output[index + 3] = Math.round(clamp(input[index + 3], 0, 1) * 255);
+  }
+  return output;
+}
+
+function pqEncodeNits(nits: number): number {
+  const m1 = 2610 / 16384;
+  const m2 = 2523 / 32;
+  const c1 = 3424 / 4096;
+  const c2 = 2413 / 128;
+  const c3 = 2392 / 128;
+  const normalized = clamp(nits / 10_000, 0, 1);
+  const power = normalized ** m1;
+  return ((c1 + c2 * power) / (1 + c3 * power)) ** m2;
+}
+
+/**
+ * Encodes scene-linear Rec.709 Float32 pixels as 16-bit RGBA carrying
+ * Rec.2020/PQ (ST 2084). 1.0 scene-linear is mapped to paper white (100 nits);
+ * values above 1.0 use the available HDR headroom up to the 1,000-nit ceiling.
+ */
+export function encodeHdr10Rec2020Rgba64(
+  input: Float32Array,
+  paperWhiteNits = 100,
+  masteringPeakNits = 1000
+): Uint16Array {
+  if (input.length % 4 !== 0) throw new RangeError('HDR10 encoder expects RGBA Float32 pixels.');
+  if (!Number.isFinite(paperWhiteNits) || paperWhiteNits < 80 || paperWhiteNits > 400 ||
+      !Number.isFinite(masteringPeakNits) || masteringPeakNits < paperWhiteNits || masteringPeakNits > 10_000) {
+    throw new RangeError('HDR10 paper white / mastering peak settings are outside supported bounds.');
+  }
+  const output = new Uint16Array(input.length);
+  for (let index = 0; index < input.length; index += 4) {
+    const r = Math.max(0, Number.isFinite(input[index]) ? input[index] : 0);
+    const g = Math.max(0, Number.isFinite(input[index + 1]) ? input[index + 1] : 0);
+    const b = Math.max(0, Number.isFinite(input[index + 2]) ? input[index + 2] : 0);
+    // Linear Rec.709 -> linear Rec.2020.
+    const r2020 = 0.627404 * r + 0.329282 * g + 0.043314 * b;
+    const g2020 = 0.069097 * r + 0.919540 * g + 0.011363 * b;
+    const b2020 = 0.016391 * r + 0.088013 * g + 0.895596 * b;
+    output[index] = Math.round(pqEncodeNits(Math.min(masteringPeakNits, r2020 * paperWhiteNits)) * 65535);
+    output[index + 1] = Math.round(pqEncodeNits(Math.min(masteringPeakNits, g2020 * paperWhiteNits)) * 65535);
+    output[index + 2] = Math.round(pqEncodeNits(Math.min(masteringPeakNits, b2020 * paperWhiteNits)) * 65535);
+    output[index + 3] = 65535;
+  }
+  return output;
+}
+
 type GpuBuffer = {
   mapAsync(mode: number): Promise<void>;
   getMappedRange(): ArrayBuffer;

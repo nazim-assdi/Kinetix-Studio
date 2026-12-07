@@ -46,3 +46,32 @@ test('dimensions, lengths and NaN input are rejected', () => {
   assert.throws(() => compositeHdrCpu(new Float32Array(4), new Float32Array(4), 0, 1), /dimensions/);
   assert.throws(() => compositeHdrCpu(new Float32Array([NaN, 0, 0, 1]), new Float32Array(4), 1, 1), /non-finite/);
 });
+
+test('sRGB byte frames convert to scene-linear Float32 and back for SDR range', async () => {
+  const { srgb8ToLinearFloat32, linearFloat32ToSrgb8Display } = await import('./hdrTimelineCompositor');
+  const input = new Uint8ClampedArray([0, 12, 64, 255, 128, 192, 255, 255]);
+  const roundTrip = linearFloat32ToSrgb8Display(srgb8ToLinearFloat32(input));
+  for (let i = 0; i < input.length; i++) assert.ok(Math.abs(roundTrip[i] - input[i]) <= 1);
+});
+
+test('display transform preserves SDR white and compresses Float32 highlights', async () => {
+  const { linearFloat32ToSrgb8Display } = await import('./hdrTimelineCompositor');
+  const output = linearFloat32ToSrgb8Display(new Float32Array([0.18, 1, 4, 1]));
+  assert.equal(output[1], 255);
+  assert.equal(output[2], 255);
+  assert.ok(output.every(Number.isFinite));
+});
+
+test('HDR10 exporter creates monotonic Rec.2020/PQ 16-bit RGBA with opaque alpha', async () => {
+  const { encodeHdr10Rec2020Rgba64 } = await import('./hdrTimelineCompositor');
+  const encoded = encodeHdr10Rec2020Rgba64(new Float32Array([
+    0.1, 0.1, 0.1, 1,
+    1, 1, 1, 1,
+    4, 4, 4, 1,
+  ]));
+  assert.ok(encoded[0] < encoded[4]);
+  assert.ok(encoded[4] < encoded[8]);
+  assert.equal(encoded[3], 65535);
+  assert.equal(encoded[7], 65535);
+  assert.equal(encoded[11], 65535);
+});
