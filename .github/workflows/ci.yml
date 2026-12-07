@@ -27,6 +27,8 @@ jobs:
         run: npm run test:offline
       - name: Run engine tests
         run: npm test
+      - name: Smoke-test downloadable asset generation
+        run: npm run assets:smoke
       - name: Type-check
         run: npm run lint
       - name: Build production bundle
