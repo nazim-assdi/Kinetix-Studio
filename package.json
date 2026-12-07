@@ -49,7 +49,8 @@
     "@huggingface/usd-web-viewer": "0.2.1",
     "alembic-js": "1.1.0",
     "fflate": "^0.8.2",
-    "@gltf-transform/core": "^4.5.1"
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
