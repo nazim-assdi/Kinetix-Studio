@@ -53,3 +53,13 @@ The workflow publishes the archives as a GitHub Release and also provides a down
 - These are editable procedural starting assets, not scanned photogrammetry, commercial sound recordings or proprietary camera profiles.
 
 Run `npm run assets:creative -- --pack all` to write the three folders into `dist-asset-packs/`. The GitHub workflow creates separate ZIP downloads and a release.
+
+## Complete downloadable 2K release
+
+Use **Actions → Build Full Kinetix 2K Asset Collection → Run workflow** to generate the graphics pack and all 25 PBR family packs independently. This avoids filling one build runner with the entire PBR collection. The Release includes one 2K graphics ZIP, 25 PBR family ZIPs (40 materials per family, five maps per material), and SHA-256 checksums.
+
+For a 4K output, use **Actions → Build Kinetix downloadable asset packs** and choose `pbr-family` or `graphics` with resolution `4096`. A complete 1,000-material 4K collection is not bundled into one giant archive; export it family-by-family to keep individual downloads manageable.
+
+## Creative collection workflow
+
+Use **Actions → Build Kinetix Camera, SFX and 3D Asset Packs** to create the Camera Studio JSON presets, 150 WAV sound effects and 500 GLB models. The main-branch push workflow publishes three separate ZIP files.
