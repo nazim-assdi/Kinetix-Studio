@@ -592,7 +592,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
   return (
     <aside
-      aria-label="Project Bin, Effects Library, Transitions Library, Presets Library, SFX, DaVinci Color, Fairlight Audio, Fusion, Tracker, Captions, and AI Studio"
+      aria-label="Project Bin, Assets Library, Effects Library, Transitions Library, Presets Library, SFX, DaVinci Color, Fairlight Audio, Fusion, Tracker, Captions, and AI Studio"
       style={{ width: panelWidth }}
       className="shrink-0 h-full w-full bg-gradient-to-b from-[#1B2028] via-[#171B22] to-[#14171D] border-x border-[#303A49] shadow-[0_8px_28px_rgba(0,0,0,0.16)] flex flex-col min-h-0"
     >
@@ -734,6 +734,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </select>
               </div>
 
+              {activeTab === 'packs' && (
               <div className="flex items-center gap-1 bg-[#111215] p-0.5 rounded border border-[#262B34] overflow-x-auto">
                 {(['All', 'FX'] as const).map(
                   (v) => (
@@ -752,6 +753,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   )
                 )}
               </div>
+              )}
 
               {(activeTab === 'packs' || activeTab === 'assets') && <select
                 aria-label={activeTab === 'assets' ? 'Filter Asset Category' : 'Filter Preset Category'}
@@ -1387,7 +1389,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
         {(['packs', 'assets', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
           <div className="space-y-1.5">
-            {activeTab === 'assets' && <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} onOpenSvgIn3D={onOpenSvgIn3D} />}
             {filteredPacks.length === 0 && (
               <div className="rounded-lg border border-dashed border-[#34445A] bg-[#111720] px-3 py-8 text-center">
                 <ImageIcon className="mx-auto mb-2 h-5 w-5 text-[#627C99]" />
