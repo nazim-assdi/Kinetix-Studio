@@ -14,6 +14,7 @@ import {
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import type { ProjectAsset } from '../types/editor';
+import { createLinearCompositor } from '../renderer/gpuCompositor';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -94,6 +95,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [motionBlurEnabled, setMotionBlurEnabled] = useState(false);
   const [motionBlurAngle, setMotionBlurAngle] = useState(180);
   const [motionBlurSamples, setMotionBlurSamples] = useState<2 | 4 | 8>(4);
+  const [linearWorkingColorEnabled, setLinearWorkingColorEnabled] = useState(false);
+  const [linearExposureStops, setLinearExposureStops] = useState(0);
+  const [linearContrast, setLinearContrast] = useState(1);
+  const [linearSaturation, setLinearSaturation] = useState(1);
   const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>(
     workArea?.enabled ? 'workArea' : 'full'
   );
@@ -197,6 +202,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setCompletedRender(null);
     abortRef.current = false;
     let renderId: string | null = null;
+    let linearCompositor: Awaited<ReturnType<typeof createLinearCompositor>> | null = null;
 
     try {
       const canvas = document.createElement('canvas');
@@ -232,6 +238,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
+      if (linearWorkingColorEnabled) {
+        setFrameLabel('Preparing linear-light colour pipeline...');
+        linearCompositor = await createLinearCompositor(true);
+        setFrameLabel('Linear-light finishing active · ' + linearCompositor.backend.toUpperCase());
+      }
       if (renderSession.audioSampleRate !== 48_000) {
         throw new Error('Native Media Core returned an unsupported audio sample rate.');
       }
@@ -329,12 +340,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (abortRef.current) throw new Error('Render cancelled.');
 
         const pixels = context.getImageData(0, 0, outW, outH);
+        let outputPixels: Uint8Array | Uint8ClampedArray = pixels.data;
+        if (linearCompositor) {
+          outputPixels = await linearCompositor.processFrame(pixels.data, outW, outH, {
+            exposureStops: linearExposureStops,
+            contrast: linearContrast,
+            saturation: linearSaturation,
+          });
+        }
         if (frameIndex === 0) {
           try { renderThumbnail = canvas.toDataURL('image/jpeg', 0.72); } catch { /* Thumbnail is optional. */ }
         }
         // IPC sends a compact transferable payload per frame and waits for the
         // native pipe write to complete, preventing an unbounded frame queue.
-        const pixelData = pixels.data;
+        const pixelData = outputPixels;
         const frameBuffer = pixelData.byteOffset === 0 && pixelData.byteLength === pixelData.buffer.byteLength
           ? pixelData.buffer
           : pixelData.buffer.slice(pixelData.byteOffset, pixelData.byteOffset + pixelData.byteLength);
@@ -388,6 +407,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (abortRef.current) { setStatus('idle'); return; }
       setErrorMsg(err instanceof Error ? err.message : 'Native FFmpeg render failed.');
       setStatus('error');
+    } finally {
+      linearCompositor?.destroy();
     }
   };
 
@@ -550,6 +571,36 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </select>
               </div>
             )}
+          </div>
+
+          <div className="rounded border border-[#36516D] bg-[#101B28] p-3 space-y-2">
+            <label className="flex items-center gap-2 text-[11px] font-semibold text-[#D4E4F8]">
+              <input type="checkbox" checked={linearWorkingColorEnabled} disabled={status === 'rendering'}
+                onChange={(event) => setLinearWorkingColorEnabled(event.target.checked)} />
+              Linear-Light Colour Finishing · WebGPU / CPU Fallback
+            </label>
+            {linearWorkingColorEnabled && (
+              <div className="grid grid-cols-3 gap-2">
+                <label className="text-[9px] text-[#91A7C1]">Exposure · {linearExposureStops.toFixed(1)} stops
+                  <input type="range" min={-3} max={3} step={0.1} value={linearExposureStops} disabled={status === 'rendering'}
+                    onChange={(event) => setLinearExposureStops(Number(event.target.value))}
+                    className="mt-1 w-full accent-[#60A5FA]" />
+                </label>
+                <label className="text-[9px] text-[#91A7C1]">Contrast · {linearContrast.toFixed(2)}
+                  <input type="range" min={0.5} max={1.8} step={0.05} value={linearContrast} disabled={status === 'rendering'}
+                    onChange={(event) => setLinearContrast(Number(event.target.value))}
+                    className="mt-1 w-full accent-[#60A5FA]" />
+                </label>
+                <label className="text-[9px] text-[#91A7C1]">Saturation · {linearSaturation.toFixed(2)}
+                  <input type="range" min={0} max={2} step={0.05} value={linearSaturation} disabled={status === 'rendering'}
+                    onChange={(event) => setLinearSaturation(Number(event.target.value))}
+                    className="mt-1 w-full accent-[#60A5FA]" />
+                </label>
+              </div>
+            )}
+            <p className="text-[9px] leading-4 text-[#7E91AA]">
+              Colour math and layer compositing are calculated in linear light. WebGPU compute is used when available, with a matching CPU fallback. This is an export finishing stage; current timeline frames still enter as 8-bit sRGB RGBA, so it is not a full float/HDR-native working pipeline.
+            </p>
           </div>
 
           <div className="rounded border border-[#33445B] bg-[#101822] p-3 space-y-2">
