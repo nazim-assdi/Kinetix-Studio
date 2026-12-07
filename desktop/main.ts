@@ -1078,6 +1078,13 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
 
 ipcMain.handle('kinetix:render-write-chunk', async (_event, renderId: string, streamKind: 'video' | 'audio', bytes: ArrayBuffer) => {
   const session = assertRenderSession(renderId);
+  if (!(bytes instanceof ArrayBuffer)) throw new Error('Render IPC payload must be an ArrayBuffer.');
+  if (streamKind === 'video' && bytes.byteLength !== session.videoFrameBytes) {
+    throw new Error(`Video frame must contain exactly ${session.videoFrameBytes} bytes (${session.hdr10 ? 'RGBA64LE PQ/Rec.2020' : 'RGBA8 sRGB'}).`);
+  }
+  if (streamKind === 'audio' && bytes.byteLength % 8 !== 0) {
+    throw new Error('Audio payload must contain complete stereo Float32 sample pairs.');
+  }
   const stream = streamKind === 'audio'
     ? session.audioInput
     : streamKind === 'video'

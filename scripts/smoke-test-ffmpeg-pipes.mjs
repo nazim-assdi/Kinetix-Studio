@@ -29,19 +29,25 @@ function writeFrame(stream, frame) {
   });
 }
 
-async function encodeAndDecode({ label, extension, videoArgs, audioArgs, containerArgs = [] }, directory, audioPath) {
+async function encodeAndDecode({
+  label, extension, videoArgs, audioArgs, containerArgs = [],
+  inputPixelFormat = 'rgba', inputColorArgs = [], outputColorArgs = [],
+}, directory, audioPath) {
   const safeName = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const outputPath = path.join(directory, `smoke-${safeName}.${extension}`);
   const width = 320;
   const height = 240;
   const fps = 24;
+  const bytesPerPixel = inputPixelFormat === 'rgba64le' ? 8 : 4;
   const args = [
     '-hide_banner', '-loglevel', 'error', '-y',
-    '-f', 'rawvideo', '-pixel_format', 'rgba',
+    '-f', 'rawvideo', '-pixel_format', inputPixelFormat,
+    ...inputColorArgs,
     '-video_size', `${width}x${height}`, '-framerate', String(fps), '-i', 'pipe:0',
     '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', audioPath,
     '-map', '0:v:0', '-map', '1:a:0',
     ...videoArgs,
+    ...outputColorArgs,
     ...audioArgs,
     '-ar', '48000', '-af', 'apad', '-t', '1',
     ...containerArgs,
@@ -55,12 +61,21 @@ async function encodeAndDecode({ label, extension, videoArgs, audioArgs, contain
     child.once('close', (code) => code === 0 ? resolve() : reject(new Error(`${label} encode failed: ${stderr || `FFmpeg exit code ${code}.`}`)));
   });
 
-  const frame = Buffer.alloc(width * height * 4);
-  for (let offset = 0; offset < frame.length; offset += 4) {
-    frame[offset] = (offset / 4) % 251;
-    frame[offset + 1] = 90;
-    frame[offset + 2] = 170;
-    frame[offset + 3] = 255;
+  const frame = Buffer.alloc(width * height * bytesPerPixel);
+  if (inputPixelFormat === 'rgba64le') {
+    for (let offset = 0; offset < frame.length; offset += 8) {
+      frame.writeUInt16LE(36000, offset);
+      frame.writeUInt16LE(30000, offset + 2);
+      frame.writeUInt16LE(24000, offset + 4);
+      frame.writeUInt16LE(65535, offset + 6);
+    }
+  } else {
+    for (let offset = 0; offset < frame.length; offset += 4) {
+      frame[offset] = (offset / 4) % 251;
+      frame[offset + 1] = 90;
+      frame[offset + 2] = 170;
+      frame[offset + 3] = 255;
+    }
   }
   for (let index = 0; index < fps; index++) await writeFrame(child.stdin, frame);
   child.stdin.end();
@@ -98,6 +113,22 @@ try {
       videoArgs: ['-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-vendor', 'apl0', '-tag:v', 'apch'],
       audioArgs: ['-c:a', 'pcm_s24le'],
       containerArgs: ['-movflags', '+faststart'],
+    },
+    {
+      label: 'PQ / Rec.2020 ProRes 422 HQ 10-bit',
+      extension: 'mov',
+      inputPixelFormat: 'rgba64le',
+      inputColorArgs: [
+        '-color_range', 'pc', '-colorspace', 'gbr',
+        '-color_primaries', 'bt2020', '-color_trc', 'smpte2084',
+      ],
+      videoArgs: ['-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-vendor', 'apl0', '-tag:v', 'apch'],
+      outputColorArgs: [
+        '-color_primaries', 'bt2020', '-color_trc', 'smpte2084',
+        '-colorspace', 'bt2020nc', '-color_range', 'tv',
+        '-movflags', '+faststart+write_colr',
+      ],
+      audioArgs: ['-c:a', 'pcm_s24le'],
     },
     {
       label: 'ProRes 4444 + alpha',
