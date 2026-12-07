@@ -43,7 +43,7 @@ import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
   Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
   Rotate3D, Scaling, Play, Pause, KeyRound, Home, RefreshCw, Save, FolderOpen,
-  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch, Brush, Activity, Waves, Sparkles,
+  ChevronDown, SlidersHorizontal, Sun, Focus, Cuboid, Type, Undo2, Redo2, GitBranch, Brush, Activity, Waves, Sparkles, LibraryBig, Search, CloudDownload,
 } from 'lucide-react';
 
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
@@ -60,6 +60,25 @@ type TransformKey = {
   fov?: number;
 };
 type SceneEntry = { id: string; name: string; kind: SceneKind; visible: boolean; depth: number };
+type PolyHavenLibraryModel = {
+  id: string;
+  name: string;
+  category: string;
+  description?: string;
+  tags: string[];
+  authors: Record<string, unknown>;
+  polycount: number | null;
+  thumbnailUrl?: string;
+  bytes: number;
+  file: string;
+  sourceUrl: string;
+  license: 'CC0-1.0';
+};
+type PolyHavenLibraryManifest = { total: number; assets: PolyHavenLibraryModel[] };
+
+const POLYHAVEN_RELEASE_TAG = 'kinetix-polyhaven-500-models-6';
+const POLYHAVEN_RELEASE_BASE = 'https://github.com/nazim-assdi/Kinetix-Studio/releases/download/' + POLYHAVEN_RELEASE_TAG;
+const POLYHAVEN_MANIFEST_URL = POLYHAVEN_RELEASE_BASE + '/Kinetix-PolyHaven-3D-manifest.json';
 type InspectorSnapshot = {
   id: string;
   name: string;
@@ -455,6 +474,15 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const [curveEditorOpen, setCurveEditorOpen] = useState(false);
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showPolyHavenLibrary, setShowPolyHavenLibrary] = useState(false);
+  const [polyHavenModels, setPolyHavenModels] = useState<PolyHavenLibraryModel[]>([]);
+  const [polyHavenSearch, setPolyHavenSearch] = useState('');
+  const [polyHavenCategory, setPolyHavenCategory] = useState('All categories');
+  const [polyHavenPage, setPolyHavenPage] = useState(0);
+  const [polyHavenLoading, setPolyHavenLoading] = useState(false);
+  const [polyHavenManifestError, setPolyHavenManifestError] = useState('');
+  const [polyHavenLoadingId, setPolyHavenLoadingId] = useState<string | null>(null);
+  const [polyHavenProgress, setPolyHavenProgress] = useState(0);
   const textFontInputRef = useRef<HTMLInputElement>(null);
   const custom3DFontRef = useRef<{ data: string; family: string; fileName: string } | null>(null);
   const fontRef = useRef<Font | null>(null);
@@ -465,6 +493,98 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
   const cameraPresetItems = useMemo(() => getCameraStudioPresets(cameraPresetCategory), [cameraPresetCategory]);
   const selectedCameraPreset = useMemo(() => cameraPresetItems.find((preset) => preset.id === selectedCameraPresetId) ?? cameraPresetItems[0] ?? null, [cameraPresetItems, selectedCameraPresetId]);
+  const polyHavenCategories = useMemo(
+    () => ['All categories', ...Array.from(new Set(polyHavenModels.map((model) => model.category || 'Uncategorised'))).sort((a, b) => a.localeCompare(b))],
+    [polyHavenModels]
+  );
+  const filteredPolyHavenModels = useMemo(() => {
+    const query = polyHavenSearch.trim().toLowerCase();
+    return polyHavenModels.filter((model) => {
+      const matchesCategory = polyHavenCategory === 'All categories' || model.category === polyHavenCategory;
+      const searchable = [model.name, model.category, model.id, model.description, ...model.tags].filter(Boolean).join(' ').toLowerCase();
+      return matchesCategory && (!query || searchable.includes(query));
+    });
+  }, [polyHavenModels, polyHavenSearch, polyHavenCategory]);
+  const polyHavenPageSize = 24;
+  const polyHavenPageCount = Math.max(1, Math.ceil(filteredPolyHavenModels.length / polyHavenPageSize));
+  const safePolyHavenPage = Math.min(polyHavenPage, polyHavenPageCount - 1);
+  const visiblePolyHavenModels = filteredPolyHavenModels.slice(safePolyHavenPage * polyHavenPageSize, (safePolyHavenPage + 1) * polyHavenPageSize);
+  useEffect(() => {
+    if (!showPolyHavenLibrary || polyHavenModels.length > 0 || polyHavenLoading) return;
+    let cancelled = false;
+    setPolyHavenLoading(true);
+    setPolyHavenManifestError('');
+    fetch(POLYHAVEN_MANIFEST_URL, { cache: 'force-cache' })
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Poly Haven library manifest returned HTTP ' + response.status);
+        return response.json() as Promise<PolyHavenLibraryManifest>;
+      })
+      .then((manifest) => {
+        if (cancelled) return;
+        if (!manifest || !Array.isArray(manifest.assets) || manifest.assets.length !== 500) {
+          throw new Error('The published Poly Haven library manifest is incomplete.');
+        }
+        setPolyHavenModels(manifest.assets);
+      })
+      .catch((cause) => {
+        if (!cancelled) setPolyHavenManifestError(cause instanceof Error ? cause.message : 'Could not load the Poly Haven library.');
+      })
+      .finally(() => {
+        if (!cancelled) setPolyHavenLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [showPolyHavenLibrary, polyHavenModels.length, polyHavenLoading]);
+
+  const importPolyHavenModel = useCallback((model: PolyHavenLibraryModel) => {
+    const scene = sceneRef.current;
+    if (!scene || polyHavenLoadingId) return;
+    const fileName = model.file.split('/').pop() || (model.id + '.glb');
+    const modelUrl = POLYHAVEN_RELEASE_BASE + '/' + encodeURIComponent(fileName);
+    setError('');
+    setPolyHavenLoadingId(model.id);
+    setPolyHavenProgress(0);
+    setStatus('Downloading Poly Haven model: ' + model.name + '…');
+    new GLTFLoader().load(
+      modelUrl,
+      (gltf) => {
+        const root = gltf.scene;
+        markObject(root, 'model', model.name);
+        root.userData.kinetixSource = 'Poly Haven';
+        root.userData.kinetixSourceId = model.id;
+        root.userData.kinetixSourceUrl = model.sourceUrl;
+        root.userData.kinetixLicense = model.license;
+        root.userData.kinetixAuthor = model.authors;
+        root.userData.kinetixPolycount = model.polycount;
+        root.traverse((node) => {
+          const mesh = node as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            materials.forEach(ensureGoboMaterial);
+          }
+        });
+        scene.add(root);
+        selectObject(root);
+        setPolyHavenLoadingId(null);
+        setPolyHavenProgress(100);
+        setShowPolyHavenLibrary(false);
+        setStatus('Imported Poly Haven model: ' + model.name + (gltf.animations.length ? ' · ' + gltf.animations.length + ' animation clip(s)' : ''));
+        window.requestAnimationFrame(() => frameSelection());
+      },
+      (event) => {
+        if (event.lengthComputable && event.total > 0) setPolyHavenProgress(Math.min(99, Math.round(event.loaded / event.total * 100)));
+      },
+      (cause) => {
+        const message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : 'Could not download or parse this Poly Haven model.';
+        setError(message);
+        setStatus('Poly Haven model import failed');
+        setPolyHavenLoadingId(null);
+        setPolyHavenProgress(0);
+      }
+    );
+  }, [frameSelection, ensureGoboMaterial, markObject, polyHavenLoadingId, selectObject]);
+
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Ready');
   const [toolMode, setToolMode] = useState<'select' | 'translate' | 'rotate' | 'scale'>('select');
@@ -2793,6 +2913,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
             <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Size <input aria-label="Sculpt brush size" type="range" min="0.05" max="2" step="0.05" value={sculptRadius} onChange={(event) => setSculptRadius(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
             <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Strength <input aria-label="Sculpt brush strength" type="range" min="0.01" max="1" step="0.01" value={sculptStrength} onChange={(event) => setSculptStrength(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
           </>}
+          <button type="button" onClick={() => setShowPolyHavenLibrary(true)} className="flex items-center gap-1.5 rounded border border-[#416A91] bg-[#172B40] px-2.5 py-1.5 text-[11px] font-medium text-[#D5E9FF] hover:bg-[#203C59]" title="Browse and import individual models from the 500-model Poly Haven CC0 collection"><LibraryBig className="h-3.5 w-3.5" />3D Asset Library</button>
           <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]" title="Import one or multiple GLB, glTF, OBJ or FBX files; Poly Haven CC0 models are supported"><Upload className="h-3.5 w-3.5" />Import 3D Models</button>
           <span className="hidden xl:inline text-[9px] text-[#7F9BBA]" title="CC0 high-fidelity model source">Powered by Poly Haven · CC0</span>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
@@ -2809,6 +2930,101 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           }} />
         </div>
       </header>
+
+      {showPolyHavenLibrary && (
+        <div className="absolute inset-x-0 top-12 bottom-[116px] z-[135] flex justify-end bg-black/45" onMouseDown={(event) => {
+          if (event.target === event.currentTarget && !polyHavenLoadingId) setShowPolyHavenLibrary(false);
+        }}>
+          <section className="flex h-full w-full max-w-[760px] flex-col border-l border-[#31435A] bg-[#0D151F] shadow-2xl" aria-label="Poly Haven 3D Asset Library">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[#26364A] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#42648A] bg-[#172D43] text-[#9CCBFF]"><LibraryBig className="h-4 w-4" /></div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#E7F1FD]">Poly Haven 3D Library</div>
+                  <div className="text-[10px] text-[#8196B0]">500 CC0 models · Import one model at a time</div>
+                </div>
+              </div>
+              <button type="button" onClick={() => setShowPolyHavenLibrary(false)} disabled={Boolean(polyHavenLoadingId)} className="rounded p-2 text-[#A9BBD0] hover:bg-[#26364A] disabled:opacity-40" aria-label="Close asset library"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="grid shrink-0 grid-cols-1 gap-2 border-b border-[#26364A] p-3 sm:grid-cols-[1fr_190px]">
+              <label className="relative block">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#7D94B0]" />
+                <input type="search" value={polyHavenSearch} onChange={(event) => { setPolyHavenSearch(event.target.value); setPolyHavenPage(0); }} placeholder="Search 500 models, tags, categories…" className="w-full rounded-md border border-[#344A63] bg-[#111D2A] py-2 pl-8 pr-3 text-xs text-[#E2ECF8] outline-none placeholder:text-[#71849A] focus:border-[#659DDE]" />
+              </label>
+              <select value={polyHavenCategory} onChange={(event) => { setPolyHavenCategory(event.target.value); setPolyHavenPage(0); }} className="rounded-md border border-[#344A63] bg-[#111D2A] px-2.5 py-2 text-xs text-[#D6E4F4] outline-none focus:border-[#659DDE]">
+                {polyHavenCategories.map((category) => <option key={category} value={category}>{category}</option>)}
+              </select>
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col">
+              {polyHavenLoading && (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center">
+                  <div className="h-7 w-7 animate-spin rounded-full border-2 border-[#38516D] border-t-[#8FC1FF]" />
+                  <span className="text-xs text-[#B9C9DD]">Loading model catalogue…</span>
+                </div>
+              )}
+              {!polyHavenLoading && polyHavenManifestError && (
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+                  <div className="text-sm font-semibold text-[#F0C2C2]">Could not load model catalogue</div>
+                  <p className="max-w-md text-xs leading-5 text-[#9DADBF]">{polyHavenManifestError}</p>
+                  <button type="button" onClick={() => { setPolyHavenModels([]); setPolyHavenManifestError(''); setPolyHavenLoading(false); }} className="rounded-md border border-[#47698E] bg-[#172D43] px-3 py-2 text-xs text-[#D8E9FA] hover:bg-[#203C59]">Retry</button>
+                </div>
+              )}
+              {!polyHavenLoading && !polyHavenManifestError && polyHavenModels.length > 0 && (
+                <>
+                  <div className="flex shrink-0 items-center justify-between px-4 py-2 text-[10px] text-[#879CB5]">
+                    <span>{filteredPolyHavenModels.length.toLocaleString()} models found</span>
+                    <span>Page {safePolyHavenPage + 1} / {polyHavenPageCount}</span>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+                    {visiblePolyHavenModels.length === 0 ? (
+                      <div className="py-16 text-center text-xs text-[#8FA1B6]">No models match this search.</div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {visiblePolyHavenModels.map((model) => (
+                          <article key={model.id} className="flex min-w-0 overflow-hidden rounded-lg border border-[#293B51] bg-[#121E2B]">
+                            <div className="relative h-[116px] w-[116px] shrink-0 overflow-hidden bg-[#1A2735]">
+                              {model.thumbnailUrl ? <img src={model.thumbnailUrl} alt="" loading="lazy" className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center text-[#57708D]"><Cuboid className="h-8 w-8" /></div>}
+                              <span className="absolute bottom-1 left-1 rounded bg-black/70 px-1.5 py-0.5 text-[8px] text-white">CC0</span>
+                            </div>
+                            <div className="flex min-w-0 flex-1 flex-col justify-between gap-2 p-2.5">
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-semibold text-[#E2ECF8]" title={model.name}>{model.name}</div>
+                                <div className="mt-1 truncate text-[10px] text-[#91A6BE]">{model.category}</div>
+                                <div className="mt-1 text-[9px] text-[#738BA5]">{model.polycount ? model.polycount.toLocaleString() + ' polygons' : '3D model'} · {(model.bytes / 1024 / 1024).toFixed(1)} MB</div>
+                              </div>
+                              <button type="button" onClick={() => importPolyHavenModel(model)} disabled={Boolean(polyHavenLoadingId)} className="flex items-center justify-center gap-1.5 rounded border border-[#416C99] bg-[#1A3857] px-2 py-1.5 text-[10px] font-semibold text-[#DCEBFA] hover:bg-[#244A70] disabled:cursor-not-allowed disabled:opacity-40">
+                                {polyHavenLoadingId === model.id ? <><CloudDownload className="h-3 w-3 animate-pulse" />{polyHavenProgress ? polyHavenProgress + '%' : 'Loading…'}</> : <><CloudDownload className="h-3 w-3" />Import to Scene</>}
+                              </button>
+                            </div>
+                          </article>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#26364A] px-3 py-2.5">
+                    <div className="text-[9px] text-[#7F93AA]">Powered by Poly Haven · CC0-1.0</div>
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" disabled={safePolyHavenPage === 0 || Boolean(polyHavenLoadingId)} onClick={() => setPolyHavenPage((page) => Math.max(0, page - 1))} className="rounded border border-[#344A63] px-2.5 py-1.5 text-[10px] text-[#C4D4E7] hover:bg-[#213449] disabled:opacity-35">Previous</button>
+                      <button type="button" disabled={safePolyHavenPage >= polyHavenPageCount - 1 || Boolean(polyHavenLoadingId)} onClick={() => setPolyHavenPage((page) => Math.min(polyHavenPageCount - 1, page + 1))} className="rounded border border-[#416C99] bg-[#19344F] px-2.5 py-1.5 text-[10px] text-[#DCEBFA] hover:bg-[#244A70] disabled:opacity-35">Next</button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+            {polyHavenLoadingId && (
+              <div className="shrink-0 border-t border-[#26364A] bg-[#111D2A] px-4 py-2">
+                <div className="flex items-center justify-between gap-2 text-[10px] text-[#B9C9DD]">
+                  <span className="truncate">Downloading selected GLB model…</span><span className="font-mono">{polyHavenProgress || '…'}{polyHavenProgress ? '%' : ''}</span>
+                </div>
+                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#26364A]"><div className="h-full rounded-full bg-[#78B5F5] transition-all" style={{ width: polyHavenProgress + '%' }} /></div>
+              </div>
+            )}
+            <div className="shrink-0 border-t border-[#26364A] px-4 py-2 text-[9px] leading-4 text-[#7489A2]">
+              Models are downloaded individually when selected. They are not all loaded into RAM or bundled into the installer.
+            </div>
+          </section>
+        </div>
+      )}
 
       {maskMode && (
         <div className="shrink-0 border-b border-[#3A3038] bg-[#17151B] px-3 py-2">
