@@ -55,6 +55,11 @@ test('legacy After Effects / motion preset IDs map to their intended transition 
   }
 });
 
+test('legacy 3D card preset now maps to perspective card-flip rather than planar spin', () => {
+  const transition = createTimelineTransition(preset({ basePresetId: 'flip_3d_in' }), 30);
+  assert.equal(transition.style, 'card-flip-3d');
+});
+
 test('transition timing and intensity are bounded for safe edit-point rendering', () => {
   const minimum = createTimelineTransition(preset({
     motionVariant: { duration: 0, intensity: 0, direction: 'left' },
@@ -75,11 +80,11 @@ test('transition timing and intensity are bounded for safe edit-point rendering'
   assert.equal(invalid.intensity, 1);
 });
 
-test('transition library contains 432 generated direction/timing/style variants', () => {
+test('transition library contains 468 generated direction/timing/style variants', () => {
   const items = MEGA_CATALOG.filter((item) => item.id.startsWith('mega_tr_'));
-  assert.equal(items.length, 432);
+  assert.equal(items.length, 468);
   assert.ok(items.every((item) => item.category === 'Transition' && item.transitionStyle));
-  assert.equal(new Set(items.map((item) => item.transitionStyle)).size, 12);
+  assert.equal(new Set(items.map((item) => item.transitionStyle)).size, 13);
   assert.equal(new Set(items.map((item) => item.motionVariant?.direction)).size, 9);
   assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Transition').length >= items.length);
 });

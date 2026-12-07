@@ -124,7 +124,7 @@ export function createTimelineTransition(
   const supportedStyles: TimelineTransition['style'][] = [
     'cross-dissolve', 'dip-black', 'dip-white', 'wipe', 'push', 'zoom',
     'whip', 'spin', 'glitch', 'flash', 'film-burn', 'blur-dissolve',
-    'iris', 'radial', 'tile-shatter',
+    'iris', 'radial', 'tile-shatter', 'card-flip-3d',
   ];
   const explicitStyle = item.transitionStyle && supportedStyles.includes(item.transitionStyle)
     ? item.transitionStyle
@@ -135,7 +135,7 @@ export function createTimelineTransition(
     'zoom_punch_transition': 'zoom',
     'glitch_flicker_in': 'glitch',
     'film_burn_flash': 'flash',
-    'flip_3d_in': 'spin',
+    'flip_3d_in': 'card-flip-3d',
     'kinetic_scale_drop': 'push',
     'iris_reveal_transition': 'iris',
     'radial_wipe_transition': 'radial',

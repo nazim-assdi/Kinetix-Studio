@@ -44,6 +44,7 @@ import {
   resolveActiveColorGrade,
 } from '../engine/lumetri';
 import { renderRegisteredPluginEffect } from '../engine/effectPlugins';
+import { draw3DCardFlipTransition } from './transition3d';
 import { applyKeyingToPixels, applySpillSuppressToPixels } from '../engine/keying';
 import { decodeRotoAlpha, processRotoAlpha } from '../engine/rotoBrush';
 import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engine/volumetricFluid3d';
@@ -5074,6 +5075,42 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           incoming, p, vector.x * drift * (1 - p), vector.y * drift * (1 - p),
           startScale + (1 - startScale) * p
         );
+        return;
+      }
+
+      if (transition.style === 'card-flip-3d') {
+        const outgoingSurface = getScratchCanvas(mediaCache, 'transition-cardflip-' + outgoing.id, width, height);
+        const incomingSurface = getScratchCanvas(mediaCache, 'transition-cardflip-' + incoming.id, width, height);
+        const outgoingSurfaceContext = outgoingSurface.getContext('2d');
+        const incomingSurfaceContext = incomingSurface.getContext('2d');
+        if (outgoingSurfaceContext && incomingSurfaceContext) {
+          outgoingSurfaceContext.save();
+          outgoingSurfaceContext.setTransform(1, 0, 0, 1, 0, 0);
+          outgoingSurfaceContext.clearRect(0, 0, width, height);
+          drawSingleClipToContext(outgoingSurfaceContext, outgoing, false, 1);
+          outgoingSurfaceContext.restore();
+
+          incomingSurfaceContext.save();
+          incomingSurfaceContext.setTransform(1, 0, 0, 1, 0, 0);
+          incomingSurfaceContext.clearRect(0, 0, width, height);
+          drawSingleClipToContext(incomingSurfaceContext, incoming, false, 1);
+          incomingSurfaceContext.restore();
+
+          draw3DCardFlipTransition(ctx, outgoingSurface, incomingSurface, width, height, p, direction, strength);
+          if (selectedClipId === outgoing.id || selectedClipId === incoming.id) {
+            const selected = selectedClipId === incoming.id ? incoming : outgoing;
+            selectedBox = {
+              clipId: selected.id,
+              cx: width / 2 + selected.transform.x,
+              cy: height / 2 + selected.transform.y,
+              width,
+              height,
+              rotationRad: 0,
+            };
+          }
+        } else {
+          crossDissolve();
+        }
         return;
       }
 

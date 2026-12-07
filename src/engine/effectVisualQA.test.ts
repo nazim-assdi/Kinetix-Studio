@@ -5,6 +5,9 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { createEffectInstance, EFFECT_LIBRARY } from './timelineOps';
+import { createTimelineTransition } from './transitions';
+import { MEGA_CATALOG } from '../data/megaCatalog';
+import type { TimelineClip, TimelineTrack } from '../types/editor';
 import { renderRegisteredPluginEffect, listRegisteredEffectPlugins } from './effectPlugins';
 import type { EffectItem, TimelineClip } from '../types/editor';
 import { createMediaCache, renderCompositionFrame, settleNativeOpenFxFrame } from '../renderer/canvasRenderer';
@@ -558,6 +561,85 @@ test('six text motion effects render with alpha on a transparent title source', 
     assert.ok(metrics.opaqueCoverage > 0.001, effectId + ' produced no visible title pixels.');
     report.renderResults.push({ group: 'transparent-title', effectId, ...metrics });
   }
+});
+
+test('every bundled edit-point transition renders on an actual two-clip timeline', () => {
+  const width = 160;
+  const height = 90;
+  const track: TimelineTrack = {
+    id: 'qa-transition-track', name: 'V1', kind: 'video',
+    muted: false, solo: false, locked: false, visible: true, height: 72,
+  };
+  const baseClip = (id: string, start: number, color: string): TimelineClip => ({
+    id, assetId: id, trackId: track.id, name: id, kind: 'solid',
+    start, duration: 2, sourceIn: 0, is3D: false, blendMode: 'normal',
+    transform: { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+    keyframes: {}, effects: [], volume: 100, fadeIn: 0, fadeOut: 0,
+    solidProps: { color, width, height }, colorLabel: '#64748B',
+  });
+  const outgoing = baseClip('qa-transition-outgoing', 0, '#E5484D');
+  const incomingBase = baseClip('qa-transition-incoming', 2, '#1F9B82');
+  const composition = {
+    name: 'Transition Integration QA', width, height, fps: 30, duration: 4,
+    backgroundColor: '#080B12', fitMode: 'contain' as const,
+  };
+  const canvas = makeCanvas(width, height);
+  const mediaCache = createMediaCache();
+  const presets = MEGA_CATALOG.filter((item) => item.category === 'Transition');
+  assert.ok(presets.length >= 460, 'All generated transition families must be present.');
+  const testedStyles = new Set<string>();
+  const testedDirections = new Set<string>();
+  const outputHashes = new Set<string>();
+
+  for (const item of presets) {
+    const transition = createTimelineTransition(item, composition.fps);
+    testedStyles.add(transition.style);
+    testedDirections.add(transition.direction);
+    const incoming: TimelineClip = {
+      ...incomingBase,
+      transitionIn: { ...transition, duration: Math.max(0.12, Math.min(1.2, transition.duration)) },
+    };
+    for (const phase of [0.28, 0.72]) {
+      const playheadTime = incoming.start + (phase - 0.5) * incoming.transitionIn!.duration;
+      renderCompositionFrame({
+        canvas: canvas as unknown as HTMLCanvasElement,
+        composition,
+        tracks: [track],
+        clips: [outgoing, incoming],
+        playheadTime,
+        selectedClipId: null,
+        showSafeMargins: false,
+        showTransparencyGrid: false,
+        isPlaying: false,
+        mediaCache,
+        drawGizmo: false,
+        renderScale: 1,
+        quality: 'final',
+      });
+      const metrics = pixelMetrics(canvas);
+      assert.ok(metrics.opaqueCoverage > 0.9, item.name + ' should fill the edit frame at phase ' + phase);
+      assert.ok(metrics.pixelSha256.length === 64, item.name + ' should produce a complete pixel frame');
+      assert.ok(metrics.lumaDeviation > 1, item.name + ' should visibly composite both source frames');
+      outputHashes.add(metrics.pixelSha256);
+      report.renderResults.push({
+        group: 'timeline-transition', presetId: item.id, name: item.name,
+        style: transition.style, direction: transition.direction, phase, ...metrics,
+      });
+    }
+  }
+
+  assert.ok(testedStyles.has('card-flip-3d'), '3D Card Flip must use its own perspective renderer.');
+  assert.ok(testedStyles.has('spin'), '2D Spin Roll remains a separate transition.');
+  assert.equal(testedDirections.size, 9, 'All nine directions must be present in actual renderer tests.');
+  assert.ok(outputHashes.size > 40, 'Transitions must produce visually distinct timeline frames.');
+  report.stacks.push({
+    label: 'edit-point-transition-renderer-regression',
+    presetCount: presets.length,
+    renderedFrames: presets.length * 2,
+    transitionStyles: [...testedStyles].sort(),
+    directions: [...testedDirections].sort(),
+    uniqueOutputFrames: outputHashes.size,
+  });
 });
 
 test('native OpenFX frame settling redraws the canvas after each ordered filter completes', async () => {

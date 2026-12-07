@@ -217,7 +217,7 @@ function buildMegaCatalog(): MotionPresetItem[] {
 
   const vendors: PresetPackVendor[] = ['FX'];
 
-  // 1. Transition Pack: 12 distinct renderers × 9 directions × 4 timing/intensity tiers = 432 variants.
+  // 1. Transition Pack: 13 distinct renderers × 9 directions × 4 timing/intensity tiers = 468 variants.
   const transitionBases: {
     prefix: string;
     basePresetId: string;
@@ -229,7 +229,8 @@ function buildMegaCatalog(): MotionPresetItem[] {
     { prefix: 'Zoom Punch', basePresetId: 'zoom_punch_transition', transitionStyle: 'zoom', sfxPreset: 'sfx-boom', accentColor: '#F59E0B' },
     { prefix: 'Cyber Glitch Cut', basePresetId: 'glitch_flicker_in', transitionStyle: 'glitch', sfxPreset: 'sfx-glitch', accentColor: '#F43F5E' },
     { prefix: 'Directional Wipe', basePresetId: 'film_burn_flash', transitionStyle: 'wipe', sfxPreset: 'sfx-shimmer', accentColor: '#38BDF8' },
-    { prefix: '3D Card Spin', basePresetId: 'flip_3d_in', transitionStyle: 'spin', sfxPreset: 'sfx-whoosh', accentColor: '#8B5CF6' },
+    { prefix: '3D Card Flip', basePresetId: 'flip_3d_in', transitionStyle: 'card-flip-3d', sfxPreset: 'sfx-whoosh', accentColor: '#8B5CF6' },
+    { prefix: 'Cinematic Spin Roll', basePresetId: 'spin_roll_transition', transitionStyle: 'spin', sfxPreset: 'sfx-whoosh', accentColor: '#A78BFA' },
     { prefix: 'Impact Push', basePresetId: 'kinetic_scale_drop', transitionStyle: 'push', sfxPreset: 'sfx-boom', accentColor: '#6366F1' },
     { prefix: 'Iris Reveal', basePresetId: 'iris_reveal_transition', transitionStyle: 'iris', sfxPreset: 'sfx-shimmer', accentColor: '#A78BFA' },
     { prefix: 'Radial Sweep', basePresetId: 'radial_wipe_transition', transitionStyle: 'radial', sfxPreset: 'sfx-whoosh', accentColor: '#22D3EE' },

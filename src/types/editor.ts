@@ -868,7 +868,7 @@ export interface TimelineTrack {
 export type TimelineTransitionStyle =
   | 'cross-dissolve' | 'dip-black' | 'dip-white' | 'wipe' | 'push' | 'zoom'
   | 'whip' | 'spin' | 'glitch' | 'flash' | 'film-burn' | 'blur-dissolve'
-  | 'iris' | 'radial' | 'tile-shatter';
+  | 'iris' | 'radial' | 'tile-shatter' | 'card-flip-3d';
 export type TimelineTransitionDirection =
   | 'left' | 'right' | 'up' | 'down'
   | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'center';
