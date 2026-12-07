@@ -755,7 +755,7 @@ static int servePersistentOpenFxWorker(
       bool invalidAuxiliary = false;
       for (const auto& name : auxiliaryNames) {
         if (name.empty() || name.size() > 128 || name == kOfxImageEffectOutputClipName ||
-            name == kOfxImageEffectSimpleSourceClipName || name.find_first_of("\\t\\r\\n,;") != std::string::npos) invalidAuxiliary = true;
+            name == kOfxImageEffectSimpleSourceClipName || name.find_first_of("\t\r\n,;") != std::string::npos) invalidAuxiliary = true;
       }
       if (invalidAuxiliary) {
         std::cout.rdbuf(protocolStdout);
