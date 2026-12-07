@@ -1,6 +1,7 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, basename } from 'node:path';
 import { NodeIO } from '@gltf-transform/core';
+import { KHRONOS_EXTENSIONS } from '@gltf-transform/extensions';
 import { unzipSync } from 'fflate';
 
 const API = 'https://api.polyhaven.com';
@@ -157,7 +158,7 @@ async function convertToGlb(download, outputPath) {
     await writeFile(outputPath, data);
     return data.length;
   }
-  const io = new NodeIO();
+  const io = new NodeIO().registerExtensions(KHRONOS_EXTENSIONS);
   const document = await io.read(download.path);
   await io.write(outputPath, document);
   const data = await (await import('node:fs/promises')).readFile(outputPath);
