@@ -576,7 +576,7 @@ ipcMain.handle('kinetix:enable-openfx-plugin', async (_event, request: {
 ipcMain.handle('kinetix:describe-openfx-plugin', async (_event, identifierInput: string, requestedContextInput?: string) => {
   const identifier = String(identifierInput ?? '').trim();
   const requestedContext = String(requestedContextInput ?? '').trim();
-  if (requestedContext && !['Filter', 'Generator', 'Transition', 'General'].includes(requestedContext)) throw new Error('Unsupported OpenFX context.');
+  if (requestedContext && !['OfxImageEffectContextFilter', 'OfxImageEffectContextGenerator', 'OfxImageEffectContextTransition', 'OfxImageEffectContextGeneral'].includes(requestedContext)) throw new Error('Unsupported OpenFX context.');
   const approved = approvedOpenFxPlugins.get(identifier);
   if (!approved) throw new Error('Enable this trusted OpenFX plug-in before reading its controls.');
   const executable = process.platform === 'win32' ? 'kinetix-ofx-host.exe' : 'kinetix-ofx-host';
@@ -602,8 +602,10 @@ ipcMain.handle('kinetix:describe-openfx-plugin', async (_event, identifierInput:
   return {
     identifier,
     label: typeof parsed.label === 'string' && parsed.label.trim() ? parsed.label.slice(0, 160) : identifier,
-    context: typeof parsed.context === 'string' ? parsed.context : requestedContext || 'Filter',
-    contexts: Array.isArray(parsed.contexts) ? parsed.contexts.filter((value): value is string => ['Filter', 'Generator', 'Transition', 'General'].includes(value)).slice(0, 4) : ['Filter'],
+    context: typeof parsed.context === 'string' ? parsed.context : requestedContext || 'OfxImageEffectContextFilter',
+    contexts: Array.isArray(parsed.contexts) ? parsed.contexts.filter((value): value is string =>
+      ['OfxImageEffectContextFilter', 'OfxImageEffectContextGenerator', 'OfxImageEffectContextTransition', 'OfxImageEffectContextGeneral'].includes(value)
+    ).slice(0, 4) : ['OfxImageEffectContextFilter'],
     clips: Array.isArray(parsed.clips) ? parsed.clips.slice(0, 32).filter((clip) => typeof clip.name === 'string' && /^[A-Za-z0-9_. -]{1,128}$/.test(clip.name)).map((clip) => ({ name: clip.name!.slice(0, 128), label: typeof clip.label === 'string' ? clip.label.slice(0, 128) : clip.name!.slice(0, 128), isOutput: Boolean(clip.isOutput), isOptional: Boolean(clip.isOptional), isMask: Boolean(clip.isMask) })) : [],
     parameters: parsed.parameters.slice(0, 128).filter((parameter) =>
       typeof parameter.id === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(parameter.id) &&
@@ -646,8 +648,8 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
   const expectedBytes = width * height * 4;
   const inputBytes = Buffer.from(request.bytes ?? []);
   if (inputBytes.byteLength !== expectedBytes) throw new Error('OpenFX RGBA frame size does not match its dimensions.');
-  const contextName = String(request.context ?? 'Filter');
-  if (!['Filter', 'Generator', 'Transition', 'General'].includes(contextName)) throw new Error('Unsupported OpenFX render context.');
+  const contextName = String(request.context ?? 'OfxImageEffectContextFilter');
+  if (!['OfxImageEffectContextFilter', 'OfxImageEffectContextGenerator', 'OfxImageEffectContextTransition', 'OfxImageEffectContextGeneral'].includes(contextName)) throw new Error('Unsupported OpenFX render context.');
   const inputs = Array.isArray(request.inputs) ? request.inputs.slice(0, 16).map((input) => {
     const clipName = String(input?.clipName ?? '').trim();
     if (!/^[A-Za-z0-9_. -]{1,128}$/.test(clipName) || clipName === 'Source' || clipName === 'Output') throw new Error('Invalid auxiliary OpenFX clip name.');

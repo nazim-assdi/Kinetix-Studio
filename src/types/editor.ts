@@ -281,6 +281,12 @@ export interface EffectItem {
     apiVersion: number;
     versionMajor: number;
     versionMinor: number;
+    /** OpenFX context reported by the native descriptor. */
+    context?: string;
+    contexts?: string[];
+    clips?: Array<{ name: string; label: string; isOutput: boolean; isOptional: boolean; isMask: boolean }>;
+    /** OFX clip name -> connected Kinetix timeline clip ID. */
+    inputConnections?: Record<string, string>;
     parameters?: Array<{ id: string; label: string; type: string; defaultValue: number; min: number; max: number; step: number }>;
   };
 }

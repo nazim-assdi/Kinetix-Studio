@@ -32,13 +32,15 @@ declare global {
       } | null>;
       enableOpenFxPlugin: (request: { pluginFolder: string; library: string; identifier: string }) =>
         Promise<{ identifier: string; enabled: true } | null>;
-      describeOpenFxPlugin: (identifier: string) => Promise<{
-        identifier: string; label: string;
+      describeOpenFxPlugin: (identifier: string, context?: string) => Promise<{
+        identifier: string; label: string; context: string; contexts: string[];
+        clips: Array<{ name: string; label: string; isOutput: boolean; isOptional: boolean; isMask: boolean }>;
         parameters: Array<{ id: string; label: string; type: string; defaultValue: number; min: number; max: number; step: number }>;
       }>;
       renderOpenFxFrame: (request: {
         identifier: string; width: number; height: number; fps: number; duration: number; time: number;
-        bytes: Uint8Array; params?: Record<string, number | string>;
+        bytes: Uint8Array; params?: Record<string, number | string>; context?: string;
+        inputs?: Array<{ clipName: string; bytes: Uint8Array }>;
       }) => Promise<Uint8Array>;
       importAlembic: () => Promise<{
         fileName: string;
