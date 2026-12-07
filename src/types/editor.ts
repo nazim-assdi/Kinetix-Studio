@@ -36,6 +36,13 @@ export type AnimatableProperty =
   | 'rotation'
   | 'rotationX'
   | 'rotationY'
+  | 'orientationX'
+  | 'orientationY'
+  | 'orientationZ'
+  | 'anchorZ'
+  | 'scaleX'
+  | 'scaleY'
+  | 'scaleZ'
   | 'opacity'
   | 'anchorX'
   | 'anchorY'
@@ -223,7 +230,17 @@ export interface TransformState {
   /** Anchor offset relative to layer center in pixels */
   anchorX?: number;
   anchorY?: number;
-  /** Percentage where 100 = 100% (1.0x) */
+  /** Local Z-axis anchor offset in world units for 3D layers. */
+  anchorZ?: number;
+  /** Percentage scale per local axis; omitted values inherit the legacy uniform scale. */
+  scaleX?: number;
+  scaleY?: number;
+  scaleZ?: number;
+  /** Orientation is independent of the animated X/Y/Z rotation channels. */
+  orientationX?: number;
+  orientationY?: number;
+  orientationZ?: number;
+  /** Percentage where 100 = 100% (1.0x); retained for 2D and legacy projects. */
   scale: number;
   /** Z-axis rotation in degrees */
   rotation: number;
@@ -766,6 +783,10 @@ export interface TimelineClip {
   proxyId?: string;
   proxySrc?: string;
   is3D: boolean;
+  /** Layer switches mirror the AE timeline: omitted means enabled/unlocked/not soloed. */
+  enabled?: boolean;
+  locked?: boolean;
+  solo?: boolean;
   parentId?: string | null;
   blendMode: BlendMode;
   trackMatte?: TrackMatteMode;

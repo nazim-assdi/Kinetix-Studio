@@ -1,5 +1,6 @@
 import type { TimelineClip, TimelineTrack } from '../types/editor';
 import { evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
+import { shouldPlayAudioLayer } from '../engine/layerSwitches';
 
 const SAMPLE_RATE = 48_000;
 
@@ -47,12 +48,12 @@ export async function renderTimelineAudioPcm(options: {
   master.release.value = 0.18;
   master.connect(context.destination);
 
-  const hasSolo = options.tracks.some((track) => track.solo);
+  const hasSoloTrack = options.tracks.some((track) => track.solo);
   const audible = options.clips.filter((clip) =>
-    (clip.kind === 'audio' || clip.kind === 'video') &&
+    shouldPlayAudioLayer(clip, options.clips) &&
     Boolean(clip.src) &&
     clip.duration > 0 &&
-    options.tracks.some((track) => track.id === clip.trackId && !track.muted && (!hasSolo || track.solo)) &&
+    options.tracks.some((track) => track.id === clip.trackId && !track.muted && (!hasSoloTrack || track.solo)) &&
     clip.start < options.endSec &&
     clip.start + clip.duration > options.startSec
   );

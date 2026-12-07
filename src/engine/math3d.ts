@@ -12,7 +12,11 @@ const IDENTITY_QUATERNION: Quaternion = { x: 0, y: 0, z: 0, w: 1 };
 export interface WorldTransform3D extends Vector3 {
   anchorX?: number;
   anchorY?: number;
+  anchorZ?: number;
   scale: number;
+  scaleX: number;
+  scaleY: number;
+  scaleZ: number;
   rotation: number;
   rotationX: number;
   rotationY: number;
@@ -152,41 +156,47 @@ export function resolveWorldTransform(
   }
 
   let position: Vector3 = { x: 0, y: 0, z: 0 };
-  let scale = 100;
+  let scaleX = 100;
+  let scaleY = 100;
+  let scaleZ = 100;
   let opacity = 100;
   let orientation = IDENTITY_QUATERNION;
 
   for (let index = chain.length - 1; index >= 0; index--) {
     const tf = chain[index];
-    const localOffset = rotateVector3(
-      {
-        x: tf.x * (scale / 100),
-        y: tf.y * (scale / 100),
-        z: tf.z * (scale / 100),
-      },
-      orientation
-    );
+    const localOffset = rotateVector3({
+      x: tf.x * (scaleX / 100),
+      y: tf.y * (scaleY / 100),
+      z: tf.z * (scaleZ / 100),
+    }, orientation);
     position = {
       x: position.x + localOffset.x,
       y: position.y + localOffset.y,
       z: position.z + localOffset.z,
     };
-    orientation = normalizeQuaternion(
-      quaternionMultiply(
-        orientation,
-        quaternionFromEuler(tf.rotationX, tf.rotationY, tf.rotation)
-      )
+
+    const localOrientation = quaternionMultiply(
+      quaternionFromEuler(tf.orientationX ?? 0, tf.orientationY ?? 0, tf.orientationZ ?? 0),
+      quaternionFromEuler(tf.rotationX, tf.rotationY, tf.rotation)
     );
-    scale = (scale * tf.scale) / 100;
+    orientation = normalizeQuaternion(quaternionMultiply(orientation, localOrientation));
+    scaleX = (scaleX * (tf.scaleX ?? tf.scale)) / 100;
+    scaleY = (scaleY * (tf.scaleY ?? tf.scale)) / 100;
+    scaleZ = (scaleZ * (tf.scaleZ ?? tf.scale)) / 100;
     opacity = (opacity * tf.opacity) / 100;
   }
 
   const euler = quaternionToEuler(orientation);
+  const scale = (scaleX + scaleY + scaleZ) / 3;
   return {
     ...position,
     anchorX: chain[0]?.anchorX ?? 0,
     anchorY: chain[0]?.anchorY ?? 0,
+    anchorZ: chain[0]?.anchorZ ?? 0,
     scale,
+    scaleX,
+    scaleY,
+    scaleZ,
     rotation: euler.rotation,
     rotationX: euler.rotationX,
     rotationY: euler.rotationY,
@@ -229,8 +239,9 @@ export function reparentClipPreservingWorldTransform(
   }
 
   const identityWorld: WorldTransform3D = {
-    x: 0, y: 0, z: 0, anchorX: 0, anchorY: 0,
-    scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
+    x: 0, y: 0, z: 0, anchorX: 0, anchorY: 0, anchorZ: 0,
+    scale: 100, scaleX: 100, scaleY: 100, scaleZ: 100,
+    rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
     orientation: IDENTITY_QUATERNION,
   };
   const parentWorld = parentClip
@@ -247,6 +258,9 @@ export function reparentClipPreservingWorldTransform(
     w: parentOrientation.w,
   };
   const safeParentScale = Math.abs(parentWorld.scale) > 0.0001 ? parentWorld.scale : 100;
+  const safeParentScaleX = Math.abs(parentWorld.scaleX) > 0.0001 ? parentWorld.scaleX : safeParentScale;
+  const safeParentScaleY = Math.abs(parentWorld.scaleY) > 0.0001 ? parentWorld.scaleY : safeParentScale;
+  const safeParentScaleZ = Math.abs(parentWorld.scaleZ) > 0.0001 ? parentWorld.scaleZ : safeParentScale;
   const safeParentOpacity = parentWorld.opacity > 0.0001 ? parentWorld.opacity : 100;
 
   const worldToLocal = (world: WorldTransform3D): TransformState => {
@@ -262,20 +276,27 @@ export function reparentClipPreservingWorldTransform(
     const localEuler = quaternionToEuler(localOrientation);
     return {
       ...clip.transform,
-      x: relativePosition.x * 100 / safeParentScale,
-      y: relativePosition.y * 100 / safeParentScale,
-      z: relativePosition.z * 100 / safeParentScale,
+      x: relativePosition.x * 100 / safeParentScaleX,
+      y: relativePosition.y * 100 / safeParentScaleY,
+      z: relativePosition.z * 100 / safeParentScaleZ,
+      anchorZ: world.anchorZ ?? 0,
       scale: world.scale * 100 / safeParentScale,
+      scaleX: world.scaleX * 100 / safeParentScaleX,
+      scaleY: world.scaleY * 100 / safeParentScaleY,
+      scaleZ: world.scaleZ * 100 / safeParentScaleZ,
       rotation: localEuler.rotation,
       rotationX: localEuler.rotationX,
       rotationY: localEuler.rotationY,
+      orientationX: 0,
+      orientationY: 0,
+      orientationZ: 0,
       opacity: Math.max(0, Math.min(100, world.opacity * 100 / safeParentOpacity)),
     };
   };
 
   const transform = worldToLocal(childWorld);
   const keyframes = { ...clip.keyframes };
-  const animatedProperties = ['x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity'] as const;
+  const animatedProperties = ['x', 'y', 'z', 'anchorZ', 'scale', 'scaleX', 'scaleY', 'scaleZ', 'rotation', 'rotationX', 'rotationY', 'orientationX', 'orientationY', 'orientationZ', 'opacity'] as const;
   for (const property of animatedProperties) {
     const frames = clip.keyframes[property];
     if (!frames?.length) continue;
@@ -283,7 +304,7 @@ export function reparentClipPreservingWorldTransform(
       const frameWorldTime = clip.start + frame.time;
       const frameWorld = resolveWorldTransform(clip, allClips, frameWorldTime);
       const localAtFrame = worldToLocal(frameWorld);
-      return { ...frame, value: localAtFrame[property] };
+      return { ...frame, value: localAtFrame[property] ?? 0 };
     });
   }
 
@@ -503,10 +524,12 @@ export function projectLayerThroughCamera(
   const focalPx = camera.focalPixels;
   const nearClip = camera.nearClip;
   const farClip = camera.farClip;
+  const anchorOffset = rotateVector3({ x: 0, y: 0, z: -(world.anchorZ ?? 0) }, getWorldOrientation(world));
+  const objectOrigin = { x: world.x + anchorOffset.x, y: world.y + anchorOffset.y, z: world.z + anchorOffset.z };
   const relative = {
-    x: world.x - cameraPosition.x,
-    y: world.y - cameraPosition.y,
-    z: world.z - cameraPosition.z,
+    x: objectOrigin.x - cameraPosition.x,
+    y: objectOrigin.y - cameraPosition.y,
+    z: objectOrigin.z - cameraPosition.z,
   };
   const viewCenter = rotateVector3(relative, cameraInverse);
   const depth = viewCenter.z;
@@ -517,13 +540,14 @@ export function projectLayerThroughCamera(
   const worldAxisY = rotateVector3({ x: 0, y: 1, z: 0 }, getWorldOrientation(world));
   const viewAxisX = rotateVector3(worldAxisX, cameraInverse);
   const viewAxisY = rotateVector3(worldAxisY, cameraInverse);
-  const layerScale = world.scale / 100;
-  const ux = viewAxisX.x * layerScale;
-  const uy = viewAxisX.y * layerScale;
-  const uz = viewAxisX.z * layerScale;
-  const vx = viewAxisY.x * layerScale;
-  const vy = viewAxisY.y * layerScale;
-  const vz = viewAxisY.z * layerScale;
+  const layerScaleX = world.scaleX / 100;
+  const layerScaleY = world.scaleY / 100;
+  const ux = viewAxisX.x * layerScaleX;
+  const uy = viewAxisX.y * layerScaleX;
+  const uz = viewAxisX.z * layerScaleX;
+  const vx = viewAxisY.x * layerScaleY;
+  const vy = viewAxisY.y * layerScaleY;
+  const vz = viewAxisY.z * layerScaleY;
 
   // Differential of the perspective divide at the layer origin.
   const depthSquared = safeDepth * safeDepth;

@@ -31,6 +31,7 @@ import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSpeed
 import { evaluateEffectStackAtTime, isEffectActiveAtTime } from '../engine/effectKeyframes';
 import { evaluateColorNodeGraph } from '../engine/colorGraph';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
+import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import {
@@ -2523,6 +2524,7 @@ function renderOrthographic3DView(
   const activeClips = clips.filter(
     (clip) =>
       activeTracks.has(clip.trackId) &&
+      (clip.kind === 'camera' ? shouldUseCameraLayer(clip, clips) : clip.kind === 'light' ? shouldUseLightLayer(clip, clips) : shouldRenderVisualLayer(clip, clips)) &&
       playheadTime >= clip.start &&
       playheadTime <= clip.start + clip.duration
   );
@@ -2586,14 +2588,15 @@ function renderOrthographic3DView(
     const world = resolveWorldTransform(clip, clips, playheadTime);
     const isSelected = clip.id === selectedClipId;
     const orientation = world.orientation ?? quaternionFromEuler(world.rotationX, world.rotationY, world.rotation);
-    const origin = { x: world.x, y: world.y, z: world.z };
+    const anchorOffset = rotateVector3({ x: 0, y: 0, z: -(world.anchorZ ?? 0) }, orientation);
+    const origin = { x: world.x + anchorOffset.x, y: world.y + anchorOffset.y, z: world.z + anchorOffset.z };
 
     ctx.save();
     if (clip.kind === 'camera') {
       const props = clip.cameraProps;
       let cameraOrientation = orientation;
       if (props?.useTarget) {
-        const cameraPosition = { x: world.x, y: world.y, z: -900 + world.z };
+        const cameraPosition = { x: origin.x, y: origin.y, z: -900 + origin.z };
         const direction = {
           x: props.lookAtX - cameraPosition.x,
           y: props.lookAtY - cameraPosition.y,
@@ -2603,7 +2606,7 @@ function renderOrthographic3DView(
         const pitch = -Math.atan2(direction.y, Math.max(0.0001, Math.hypot(direction.x, direction.z))) * 180 / Math.PI;
         cameraOrientation = quaternionFromEuler(pitch, yaw, world.rotation);
       }
-      const cameraOrigin = { x: world.x, y: world.y, z: -900 + world.z };
+      const cameraOrigin = { x: origin.x, y: origin.y, z: -900 + origin.z };
       const distance = 420;
       const focal = Math.max(8, props?.focalLength ?? 35);
       const sensorWidth = Math.max(18, props?.sensorWidth ?? 36);
@@ -2688,8 +2691,8 @@ function renderOrthographic3DView(
       const baseH = clip.shapeProps
         ? (shapeTransform?.shapeHeight ?? clip.shapeProps.height)
         : clip.kind === 'text' ? Math.max(48, (clip.textProps?.fontSize ?? 28) * 1.5) : 100;
-      const halfW = baseW * world.scale / 200;
-      const halfH = baseH * world.scale / 200;
+      const halfW = baseW * world.scaleX / 200;
+      const halfH = baseH * world.scaleY / 200;
       const projectLocalPoint = (local: { x: number; y: number; z: number }) => {
         const rotated = rotateVector3(local, orientation);
         return projectPoint({
@@ -2704,7 +2707,7 @@ function renderOrthographic3DView(
       ];
       const planeCorners = localCorners.map((point) => projectLocalPoint({ ...point, z: 0 }));
       const extrusion = clip.is3D && clip.kind === 'shape'
-        ? Math.max(0, Math.min(2000, (clip.shapeProps?.depth ?? 0) * world.scale / 100))
+        ? Math.max(0, Math.min(2000, (clip.shapeProps?.depth ?? 0) * world.scaleZ / 100))
         : 0;
 
       if (extrusion > 0) {
@@ -2921,6 +2924,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     clips.find(
       (c) =>
         c.kind === 'camera' &&
+        shouldUseCameraLayer(c, clips) &&
         visibleTrackIds.has(c.trackId) &&
         playheadTime >= c.start &&
         playheadTime <= c.start + c.duration
@@ -2929,6 +2933,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   const activeLights = clips.filter(
     (c) =>
       c.kind === 'light' &&
+      shouldUseLightLayer(c, clips) &&
       visibleTrackIds.has(c.trackId) &&
       playheadTime >= c.start &&
       playheadTime <= c.start + c.duration
@@ -2944,9 +2949,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   }[] = [];
   for (const incoming of clips) {
     const transition = incoming.transitionIn;
-    if (!transition || !visibleTrackIds.has(incoming.trackId)) continue;
+    if (!transition || !shouldRenderVisualLayer(incoming, clips) || !visibleTrackIds.has(incoming.trackId)) continue;
     const outgoing = findAdjacentOutgoingClip(clips, incoming, composition.fps);
-    if (!outgoing) continue;
+    if (!outgoing || !shouldRenderVisualLayer(outgoing, clips)) continue;
     const halfDuration = transition.duration / 2;
     if (playheadTime < incoming.start - halfDuration || playheadTime > incoming.start + halfDuration) continue;
     activeTransitions.push({
@@ -2988,6 +2993,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     if (!visibleTrackIds.has(targetTrack.id)) continue;
     const targets = clips.filter((candidate) =>
       candidate.trackId === targetTrack.id &&
+      shouldRenderVisualLayer(candidate, clips) &&
       candidate.trackMatte &&
       candidate.trackMatte !== 'none' &&
       playheadTime >= candidate.start &&
@@ -3000,6 +3006,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           candidate.id === target.trackMatteSourceId &&
           candidate.id !== target.id &&
           visibleTrackIds.has(candidate.trackId) &&
+          shouldRenderVisualLayer(candidate, clips) &&
           isMatteRenderable(candidate) &&
           playheadTime >= candidate.start &&
           playheadTime <= candidate.start + candidate.duration
@@ -3012,6 +3019,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           if (!visibleTrackIds.has(sourceTrack.id)) continue;
           const candidates = clips.filter((candidate) =>
             candidate.trackId === sourceTrack.id &&
+            shouldRenderVisualLayer(candidate, clips) &&
             isMatteRenderable(candidate) &&
             playheadTime >= candidate.start &&
             playheadTime <= candidate.start + candidate.duration
@@ -4864,6 +4872,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         c.kind !== 'camera' &&
         c.kind !== 'light' &&
         c.kind !== 'audio' &&
+        shouldRenderVisualLayer(c, clips) &&
         !consumedMatteIds.has(c.id) &&
         ((playheadTime >= c.start && playheadTime <= c.start + c.duration) || transitionClipIds.has(c.id))
     );

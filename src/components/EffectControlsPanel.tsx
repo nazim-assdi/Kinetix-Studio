@@ -8,6 +8,8 @@ import {
   Trash2,
   Eye,
   EyeOff,
+  Lock,
+  Unlock,
   Sliders,
   Plus,
   RotateCcw,
@@ -90,6 +92,7 @@ interface EffectControlsPanelProps {
   onToggleStopwatch: (clipId: string, prop: AnimatableProperty) => void;
   onToggleKeyframeAtPlayhead: (clipId: string, prop: AnimatableProperty) => void;
   onToggle3D: (clipId: string) => void;
+  onToggleLayerSwitch?: (clipId: string, flag: 'enabled' | 'locked' | 'solo' | 'is3D') => void;
   onSetParent: (clipId: string, parentId: string | null) => void;
   onResetTransform: (clipId: string) => void;
   onUpdateBlendMode: (clipId: string, mode: BlendMode) => void;
@@ -355,6 +358,7 @@ const BASE_ROWS: {
   step: number;
   unit: string;
   only3D?: boolean;
+  only2D?: boolean;
   onlyShape?: boolean;
 }[] = [
   { prop: 'x', label: 'Position X', step: 1, unit: 'px' },
@@ -362,7 +366,14 @@ const BASE_ROWS: {
   { prop: 'z', label: 'Position Z (Depth)', step: 1, unit: 'px', only3D: true },
   { prop: 'anchorX', label: 'Anchor Point X', step: 1, unit: 'px' },
   { prop: 'anchorY', label: 'Anchor Point Y', step: 1, unit: 'px' },
-  { prop: 'scale', label: 'Scale', step: 1, unit: '%' },
+  { prop: 'anchorZ', label: 'Anchor Point Z', step: 1, unit: 'px', only3D: true },
+  { prop: 'scale', label: 'Scale', step: 1, unit: '%', only2D: true },
+  { prop: 'scaleX', label: 'Scale X', step: 1, unit: '%', only3D: true },
+  { prop: 'scaleY', label: 'Scale Y', step: 1, unit: '%', only3D: true },
+  { prop: 'scaleZ', label: 'Scale Z', step: 1, unit: '%', only3D: true },
+  { prop: 'orientationX', label: 'Orientation X', step: 1, unit: '°', only3D: true },
+  { prop: 'orientationY', label: 'Orientation Y', step: 1, unit: '°', only3D: true },
+  { prop: 'orientationZ', label: 'Orientation Z', step: 1, unit: '°', only3D: true },
   { prop: 'rotationX', label: 'X Rotation', step: 1, unit: '°', only3D: true },
   { prop: 'rotationY', label: 'Y Rotation', step: 1, unit: '°', only3D: true },
   { prop: 'rotation', label: 'Z Rotation', step: 1, unit: '°' },
@@ -436,6 +447,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onToggleStopwatch,
   onToggleKeyframeAtPlayhead,
   onToggle3D,
+  onToggleLayerSwitch,
   onSetParent,
   onResetTransform,
   onUpdateBlendMode,
@@ -604,7 +616,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     selectedClip.kind !== 'light';
   const showTransform = selectedClip.kind !== 'audio' && selectedClip.kind !== 'adjustment';
   const visibleRows = BASE_ROWS.filter(
-    (r) => (!r.only3D || selectedClip.is3D || selectedClip.kind === 'camera' || selectedClip.kind === 'light') && (!r.onlyShape || selectedClip.kind === 'shape')
+    (r) => (!r.only3D || selectedClip.is3D || selectedClip.kind === 'camera' || selectedClip.kind === 'light') && (!r.only2D || !selectedClip.is3D) && (!r.onlyShape || selectedClip.kind === 'shape')
   );
   const layerKeyframeRows: LayerKeyframePaneRow[] = [];
   Object.entries(selectedClip.keyframes ?? {}).forEach(([property, frames]) => {
@@ -718,6 +730,22 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          <button type="button" onClick={() => onToggleLayerSwitch?.(selectedClip.id, 'enabled')}
+            title={selectedClip.enabled === false ? 'Show Layer' : 'Hide Layer'} aria-label={selectedClip.enabled === false ? 'Show Layer' : 'Hide Layer'}
+            aria-pressed={selectedClip.enabled !== false}
+            className={selectedClip.enabled === false ? 'rounded p-1 text-[#667085] hover:text-white' : 'rounded p-1 text-[#D4DCE8] hover:bg-[#334155]'}>
+            {selectedClip.enabled === false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          </button>
+          <button type="button" onClick={() => onToggleLayerSwitch?.(selectedClip.id, 'solo')}
+            title={selectedClip.solo ? 'Disable Layer Solo' : 'Solo Layer'} aria-label={selectedClip.solo ? 'Disable Layer Solo' : 'Solo Layer'}
+            aria-pressed={Boolean(selectedClip.solo)}
+            className={selectedClip.solo ? 'rounded px-1.5 py-1 text-[9px] font-bold bg-[#F59E0B] text-black' : 'rounded px-1.5 py-1 text-[9px] font-bold text-[#7E8594] hover:bg-[#334155]'}>S</button>
+          <button type="button" onClick={() => onToggleLayerSwitch?.(selectedClip.id, 'locked')}
+            title={selectedClip.locked ? 'Unlock Layer' : 'Lock Layer'} aria-label={selectedClip.locked ? 'Unlock Layer' : 'Lock Layer'}
+            aria-pressed={Boolean(selectedClip.locked)}
+            className={selectedClip.locked ? 'rounded p-1 text-[#FBBF24] bg-[#422006]' : 'rounded p-1 text-[#7E8594] hover:bg-[#334155] hover:text-white'}>
+            {selectedClip.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+          </button>
           {isVisual && (
             <button
               type="button"
@@ -758,6 +786,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
       {/* Scrollable Inspector */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#242831] min-h-0">
+        {selectedClip.locked && <div className="px-3 py-2 bg-[#38290F] border-b border-[#6B4A16] text-[10px] text-[#FDE68A]">Layer locked · unlock it to edit transforms, effects or layer content</div>}
         {showTransform && selectedClip.kind !== 'path' && (
           <div className="p-3 border-b border-[#242831] space-y-2">
             <div className="flex items-center justify-between gap-2">

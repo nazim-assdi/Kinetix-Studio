@@ -49,14 +49,17 @@ import { VoiceoverRecorder } from './VoiceoverRecorder';
 const KEYFRAME_LANE_HEIGHT = 18;
 const KEYFRAME_HEADER_HEIGHT = 22;
 const KEYFRAME_PROPERTY_ORDER: AnimatableProperty[] = [
-  'x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity',
-  'anchorX', 'anchorY', 'shapeWidth', 'shapeHeight', 'volume',
+  'x', 'y', 'z', 'scale', 'scaleX', 'scaleY', 'scaleZ', 'rotation', 'rotationX', 'rotationY',
+  'orientationX', 'orientationY', 'orientationZ', 'opacity',
+  'anchorX', 'anchorY', 'anchorZ', 'shapeWidth', 'shapeHeight', 'volume',
   'maskX', 'maskY', 'maskWidth', 'maskHeight', 'maskFeather', 'maskOpacity',
 ];
 const KEYFRAME_PROPERTY_LABELS: Record<AnimatableProperty, string> = {
   x: 'Position X', y: 'Position Y', z: 'Position Z', scale: 'Scale',
+  scaleX: 'Scale X', scaleY: 'Scale Y', scaleZ: 'Scale Z',
   rotation: 'Rotation Z', rotationX: 'Rotation X', rotationY: 'Rotation Y',
-  opacity: 'Opacity', anchorX: 'Anchor X', anchorY: 'Anchor Y',
+  orientationX: 'Orientation X', orientationY: 'Orientation Y', orientationZ: 'Orientation Z',
+  opacity: 'Opacity', anchorX: 'Anchor X', anchorY: 'Anchor Y', anchorZ: 'Anchor Z',
   shapeWidth: 'Shape Width', shapeHeight: 'Shape Height',
   volume: 'Volume', maskX: 'Mask X', maskY: 'Mask Y',
   maskWidth: 'Mask Width', maskHeight: 'Mask Height',
@@ -83,6 +86,10 @@ function getTrackKeyframeProperties(
   } else if (selected) {
     (['x', 'y', 'z', 'scale', 'rotation', 'rotationX', 'rotationY', 'opacity'] as AnimatableProperty[])
       .forEach((property) => properties.add(property));
+    if (selected.is3D || selected.kind === 'camera' || selected.kind === 'light') {
+      (['scaleX', 'scaleY', 'scaleZ', 'orientationX', 'orientationY', 'orientationZ', 'anchorZ'] as AnimatableProperty[])
+        .forEach((property) => properties.add(property));
+    }
     if (selected.shapeProps) {
       properties.add('shapeWidth');
       properties.add('shapeHeight');
@@ -105,6 +112,9 @@ function getClipKeyframeValue(clip: TimelineClip, property: AnimatableProperty):
       'x' | 'y' | 'width' | 'height' | 'feather' | 'opacity';
     const fallback = property === 'maskWidth' || property === 'maskHeight' ? 70 : property === 'maskOpacity' ? 100 : 0;
     return clip.mask?.[maskKey] ?? fallback;
+  }
+  if (property === 'scaleX' || property === 'scaleY' || property === 'scaleZ') {
+    return clip.transform[property] ?? clip.transform.scale;
   }
   const value = clip.transform[property as keyof TimelineClip['transform']];
   return typeof value === 'number' ? value : 0;
@@ -173,6 +183,7 @@ interface TimelinePanelProps {
   onMoveClips?: (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => void;
   onDeleteClips?: (clipIds: string[]) => void;
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
+  onToggleLayerSwitch?: (clipId: string, flag: 'enabled' | 'locked' | 'solo' | 'is3D') => void;
   onAddLayer?: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType']) => void;
   onNestSelection?: (clipIds: string[]) => void;
   onOpenPrecomp?: (clipId: string) => void;
@@ -229,6 +240,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onMoveClips,
   onDeleteClips,
   onSetClipSpeed,
+  onToggleLayerSwitch,
   onAddLayer,
   onNestSelection,
   onOpenPrecomp,
@@ -844,6 +856,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     if (tool === 'razor') {
       onSelectClip(clip.id);
       setSelectedClipIds([clip.id]);
+      if (clip.locked || track.locked) return;
       setExpandedKeyframeTrackId(track.id);
       onSplitClip([clip.id], clickTime);
       return;
@@ -876,6 +889,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const primaryId = nextSelection.includes(clip.id) ? clip.id : (nextSelection[nextSelection.length - 1] ?? null);
     onSelectClip(primaryId);
 
+    if (clip.locked) return;
     if (tool === 'slip' || tool === 'slide') {
       if (track.locked) return;
       let lastDelta = 0;
@@ -973,7 +987,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     track: TimelineTrack
   ) => {
     e.stopPropagation();
-    if (track.locked || tool === 'razor') return;
+    if (track.locked || clip.locked || tool === 'razor') return;
     const originalDuration = clip.duration;
     const originalSpeed = clip.speed ?? 1;
 
@@ -1917,23 +1931,44 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                 {clip.name}
                               </span>
                             )}
-                            <div className="flex items-center gap-1 shrink-0 pointer-events-none">
-                              {(clip.speed && clip.speed !== 1) || clip.reversed ? (
-                                <span className="text-[9px] font-mono-tabular px-1 rounded bg-[#14B8A6]/30 text-[#5EEAD4]">
-                                  {clip.reversed ? 'REV ' : ''}
-                                  {clip.speed ? `${clip.speed}x` : ''}
-                                </span>
-                              ) : null}
-                              {clip.is3D && clip.kind !== 'camera' && clip.kind !== 'light' && (
-                                <span className="text-[9px] font-mono-tabular px-1 rounded bg-[#3B82F6]/30 text-[#93C5FD]">
-                                  3D
-                                </span>
-                              )}
-                              {clip.effects.length > 0 && (
-                                <span className="text-[9px] font-mono-tabular px-1 rounded bg-[#8B5CF6]/40 text-[#DDD6FE]">
-                                  FX·{clip.effects.length}
-                                </span>
-                              )}
+                            <div className="flex items-center gap-1 shrink-0">
+                              <div className="flex items-center gap-1 pointer-events-none">
+                                {(clip.speed && clip.speed !== 1) || clip.reversed ? (
+                                  <span className="text-[9px] font-mono-tabular px-1 rounded bg-[#14B8A6]/30 text-[#5EEAD4]">
+                                    {clip.reversed ? 'REV ' : ''}
+                                    {clip.speed ? `${clip.speed}x` : ''}
+                                  </span>
+                                ) : null}
+                                {clip.effects.length > 0 && (
+                                  <span className="text-[9px] font-mono-tabular px-1 rounded bg-[#8B5CF6]/40 text-[#DDD6FE]">
+                                    FX·{clip.effects.length}
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`flex items-center gap-0.5 transition-opacity ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
+                                <button type="button" aria-label={clip.enabled === false ? 'Show layer' : 'Hide layer'}
+                                  aria-pressed={clip.enabled !== false} title={clip.enabled === false ? 'Show Layer' : 'Hide Layer'}
+                                  onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleLayerSwitch?.(clip.id, 'enabled'); }}
+                                  className={clip.enabled === false ? 'rounded p-0.5 text-[#667085] hover:text-white' : 'rounded p-0.5 text-[#D4DCE8] hover:bg-[#334155] hover:text-white'}>
+                                  {clip.enabled === false ? <EyeOff className="h-2.5 w-2.5" /> : <Eye className="h-2.5 w-2.5" />}
+                                </button>
+                                <button type="button" aria-label={clip.solo ? 'Unsolo layer' : 'Solo layer'}
+                                  aria-pressed={Boolean(clip.solo)} title={clip.solo ? 'Unsolo Layer' : 'Solo Layer'}
+                                  onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleLayerSwitch?.(clip.id, 'solo'); }}
+                                  className={clip.solo ? 'rounded px-1 py-0.5 text-[8px] font-bold bg-[#F59E0B] text-black' : 'rounded px-1 py-0.5 text-[8px] font-bold text-[#7E8594] hover:bg-[#334155] hover:text-white'}>S</button>
+                                <button type="button" aria-label={clip.locked ? 'Unlock layer' : 'Lock layer'}
+                                  aria-pressed={Boolean(clip.locked)} title={clip.locked ? 'Unlock Layer' : 'Lock Layer'}
+                                  onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleLayerSwitch?.(clip.id, 'locked'); }}
+                                  className={clip.locked ? 'rounded p-0.5 text-[#FBBF24] bg-[#422006]' : 'rounded p-0.5 text-[#7E8594] hover:bg-[#334155] hover:text-white'}>
+                                  {clip.locked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+                                </button>
+                                {clip.kind !== 'audio' && clip.kind !== 'camera' && clip.kind !== 'light' && (
+                                  <button type="button" aria-label={clip.is3D ? 'Convert to 2D layer' : 'Convert to 3D layer'}
+                                    aria-pressed={Boolean(clip.is3D)} title={clip.is3D ? '3D Layer · On' : 'Enable 3D Layer'}
+                                    onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); onToggleLayerSwitch?.(clip.id, 'is3D'); }}
+                                    className={clip.is3D ? 'rounded px-1 py-0.5 text-[8px] font-bold bg-[#7C3AED] text-white' : 'rounded px-1 py-0.5 text-[8px] font-bold text-[#7E8594] hover:bg-[#334155] hover:text-white'}>3D</button>
+                                )}
+                              </div>
                             </div>
                           </div>
 

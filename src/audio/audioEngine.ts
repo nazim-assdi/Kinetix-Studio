@@ -1,5 +1,6 @@
 import { SfxPresetName, SynthPreset, TimelineClip, TimelineTrack } from '../types/editor';
 import { evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
+import { shouldPlayAudioLayer } from '../engine/layerSwitches';
 
 /** Returns cached audio IDs whose source clips were removed or no longer contain playable media. */
 export function findStaleAudioClipIds(existingClipIds: Iterable<string>, clips: TimelineClip[]): string[] {
@@ -243,13 +244,14 @@ class StudioAudioEngine {
       const tracks = getTracks();
       this.pruneRemovedAudio(clips);
 
-      const hasSolo = tracks.some((tr) => tr.solo);
+      const hasSoloTrack = tracks.some((tr) => tr.solo);
       const activeVoiceovers = clips.filter((voice) =>
         voice.isVoiceover &&
+        shouldPlayAudioLayer(voice, clips) &&
         voice.duckingEnabled !== false &&
         t >= voice.start &&
         t <= voice.start + voice.duration &&
-        tracks.some((track) => track.id === voice.trackId && !track.muted && (!hasSolo || track.solo))
+        tracks.some((track) => track.id === voice.trackId && !track.muted && (!hasSoloTrack || track.solo))
       );
       const duckDb = activeVoiceovers.reduce(
         (maximum, voice) => Math.max(maximum, voice.duckingAmount ?? 12),
@@ -265,7 +267,8 @@ class StudioAudioEngine {
         const active =
           track &&
           !track.muted &&
-          (!hasSolo || track.solo) &&
+          (!hasSoloTrack || track.solo) &&
+          shouldPlayAudioLayer(clip, clips) &&
           t >= clip.start &&
           t <= clip.start + clip.duration;
 
@@ -471,7 +474,7 @@ class StudioAudioEngine {
           }
           if (this.triggeredSfxClips.has(clip.id)) continue;
           const track = tracks.find((tr) => tr.id === clip.trackId);
-          if (!track || track.muted || (hasSolo && !track.solo)) continue;
+          if (!track || track.muted || (hasSoloTrack && !track.solo) || !shouldPlayAudioLayer(clip, clips)) continue;
 
           this.triggeredSfxClips.add(clip.id);
           const dbMult = dbToGain(track.volumeDb ?? 0);
@@ -498,7 +501,7 @@ class StudioAudioEngine {
         }
         if (t < clip.start || t > clip.start + clip.duration) continue;
         const track = tracks.find((tr) => tr.id === clip.trackId);
-        if (!track || track.muted || (hasSolo && !track.solo)) continue;
+        if (!track || track.muted || (hasSoloTrack && !track.solo) || !shouldPlayAudioLayer(clip, clips)) continue;
 
         const localT = t - clip.start;
         let fadeGain = 1;
@@ -740,7 +743,7 @@ export function computeTrackVuLevels(
   const active = clips.filter(
     (c) =>
       c.trackId === track.id &&
-      (c.kind === 'audio' || c.kind === 'video') &&
+      shouldPlayAudioLayer(c, clips) &&
       playheadTime >= c.start &&
       playheadTime <= c.start + c.duration
   );
