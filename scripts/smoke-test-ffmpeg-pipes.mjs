@@ -56,6 +56,10 @@ async function encodeAndDecode({
   const child = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
   let stderr = '';
   child.stderr?.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
+  // A failing encoder may close stdin before the test has finished writing frames.
+  // Observe the stream error and await the process diagnostic instead of crashing
+  // with an unhandled "write EOF" event.
+  child.stdin?.on('error', () => {});
   const finished = new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('close', (code) => code === 0 ? resolve() : reject(new Error(`${label} encode failed: ${stderr || `FFmpeg exit code ${code}.`}`)));
@@ -77,9 +81,19 @@ async function encodeAndDecode({
       frame[offset + 3] = 255;
     }
   }
-  for (let index = 0; index < fps; index++) await writeFrame(child.stdin, frame);
-  child.stdin.end();
-  await finished;
+  try {
+    for (let index = 0; index < fps; index++) await writeFrame(child.stdin, frame);
+    child.stdin.end();
+    await finished;
+  } catch (error) {
+    // Prefer the FFmpeg stderr diagnostic when it exited early and caused EPIPE/EOF.
+    try {
+      await finished;
+    } catch (ffmpegError) {
+      throw ffmpegError;
+    }
+    throw error;
+  }
 
   const file = await stat(outputPath);
   if (file.size < 512) throw new Error(`${label} output is unexpectedly small (${file.size} bytes).`);
