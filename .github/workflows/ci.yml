@@ -29,6 +29,8 @@ jobs:
         run: npm test
       - name: Smoke-test downloadable asset generation
         run: npm run assets:smoke
+      - name: Smoke-test camera, SFX and GLB asset packs
+        run: npm run assets:creative:smoke
       - name: Type-check
         run: npm run lint
       - name: Build production bundle
