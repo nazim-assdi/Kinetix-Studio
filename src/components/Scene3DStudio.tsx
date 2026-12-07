@@ -483,6 +483,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const [polyHavenManifestError, setPolyHavenManifestError] = useState('');
   const [polyHavenLoadingId, setPolyHavenLoadingId] = useState<string | null>(null);
   const [polyHavenProgress, setPolyHavenProgress] = useState(0);
+  const [polyHavenRetry, setPolyHavenRetry] = useState(0);
   const textFontInputRef = useRef<HTMLInputElement>(null);
   const custom3DFontRef = useRef<{ data: string; family: string; fileName: string } | null>(null);
   const fontRef = useRef<Font | null>(null);
@@ -510,7 +511,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const safePolyHavenPage = Math.min(polyHavenPage, polyHavenPageCount - 1);
   const visiblePolyHavenModels = filteredPolyHavenModels.slice(safePolyHavenPage * polyHavenPageSize, (safePolyHavenPage + 1) * polyHavenPageSize);
   useEffect(() => {
-    if (!showPolyHavenLibrary || polyHavenModels.length > 0 || polyHavenLoading) return;
+    if (!showPolyHavenLibrary || polyHavenModels.length > 0) return;
     let cancelled = false;
     setPolyHavenLoading(true);
     setPolyHavenManifestError('');
@@ -533,57 +534,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         if (!cancelled) setPolyHavenLoading(false);
       });
     return () => { cancelled = true; };
-  }, [showPolyHavenLibrary, polyHavenModels.length, polyHavenLoading]);
-
-  const importPolyHavenModel = useCallback((model: PolyHavenLibraryModel) => {
-    const scene = sceneRef.current;
-    if (!scene || polyHavenLoadingId) return;
-    const fileName = model.file.split('/').pop() || (model.id + '.glb');
-    const modelUrl = POLYHAVEN_RELEASE_BASE + '/' + encodeURIComponent(fileName);
-    setError('');
-    setPolyHavenLoadingId(model.id);
-    setPolyHavenProgress(0);
-    setStatus('Downloading Poly Haven model: ' + model.name + '…');
-    new GLTFLoader().load(
-      modelUrl,
-      (gltf) => {
-        const root = gltf.scene;
-        markObject(root, 'model', model.name);
-        root.userData.kinetixSource = 'Poly Haven';
-        root.userData.kinetixSourceId = model.id;
-        root.userData.kinetixSourceUrl = model.sourceUrl;
-        root.userData.kinetixLicense = model.license;
-        root.userData.kinetixAuthor = model.authors;
-        root.userData.kinetixPolycount = model.polycount;
-        root.traverse((node) => {
-          const mesh = node as THREE.Mesh;
-          if (mesh.isMesh) {
-            mesh.castShadow = true;
-            mesh.receiveShadow = true;
-            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-            materials.forEach(ensureGoboMaterial);
-          }
-        });
-        scene.add(root);
-        selectObject(root);
-        setPolyHavenLoadingId(null);
-        setPolyHavenProgress(100);
-        setShowPolyHavenLibrary(false);
-        setStatus('Imported Poly Haven model: ' + model.name + (gltf.animations.length ? ' · ' + gltf.animations.length + ' animation clip(s)' : ''));
-        window.requestAnimationFrame(() => frameSelection());
-      },
-      (event) => {
-        if (event.lengthComputable && event.total > 0) setPolyHavenProgress(Math.min(99, Math.round(event.loaded / event.total * 100)));
-      },
-      (cause) => {
-        const message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : 'Could not download or parse this Poly Haven model.';
-        setError(message);
-        setStatus('Poly Haven model import failed');
-        setPolyHavenLoadingId(null);
-        setPolyHavenProgress(0);
-      }
-    );
-  }, [frameSelection, ensureGoboMaterial, markObject, polyHavenLoadingId, selectObject]);
+  }, [showPolyHavenLibrary, polyHavenModels.length, polyHavenRetry]);
 
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Ready');
@@ -1839,6 +1790,56 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     orbit.update();
   }, []);
 
+  const importPolyHavenModel = useCallback((model: PolyHavenLibraryModel) => {
+    const scene = sceneRef.current;
+    if (!scene || polyHavenLoadingId) return;
+    const fileName = model.file.split('/').pop() || (model.id + '.glb');
+    const modelUrl = POLYHAVEN_RELEASE_BASE + '/' + encodeURIComponent(fileName);
+    setError('');
+    setPolyHavenLoadingId(model.id);
+    setPolyHavenProgress(0);
+    setStatus('Downloading Poly Haven model: ' + model.name + '…');
+    new GLTFLoader().load(
+      modelUrl,
+      (gltf) => {
+        const root = gltf.scene;
+        markObject(root, 'model', model.name);
+        root.userData.kinetixSource = 'Poly Haven';
+        root.userData.kinetixSourceId = model.id;
+        root.userData.kinetixSourceUrl = model.sourceUrl;
+        root.userData.kinetixLicense = model.license;
+        root.userData.kinetixAuthor = model.authors;
+        root.userData.kinetixPolycount = model.polycount;
+        root.traverse((node) => {
+          const mesh = node as THREE.Mesh;
+          if (mesh.isMesh) {
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            materials.forEach(ensureGoboMaterial);
+          }
+        });
+        scene.add(root);
+        selectObject(root);
+        setPolyHavenLoadingId(null);
+        setPolyHavenProgress(100);
+        setShowPolyHavenLibrary(false);
+        setStatus('Imported Poly Haven model: ' + model.name + (gltf.animations.length ? ' · ' + gltf.animations.length + ' animation clip(s)' : ''));
+        window.requestAnimationFrame(() => frameSelection());
+      },
+      (event) => {
+        if (event.lengthComputable && event.total > 0) setPolyHavenProgress(Math.min(99, Math.round(event.loaded / event.total * 100)));
+      },
+      (cause) => {
+        const message = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : 'Could not download or parse this Poly Haven model.';
+        setError(message);
+        setStatus('Poly Haven model import failed');
+        setPolyHavenLoadingId(null);
+        setPolyHavenProgress(0);
+      }
+    );
+  }, [frameSelection, ensureGoboMaterial, markObject, polyHavenLoadingId, selectObject]);
+
   const importModel = useCallback(async (file: File) => {
     const scene = sceneRef.current;
     if (!scene) return;
@@ -2966,7 +2967,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
                   <div className="text-sm font-semibold text-[#F0C2C2]">Could not load model catalogue</div>
                   <p className="max-w-md text-xs leading-5 text-[#9DADBF]">{polyHavenManifestError}</p>
-                  <button type="button" onClick={() => { setPolyHavenModels([]); setPolyHavenManifestError(''); setPolyHavenLoading(false); }} className="rounded-md border border-[#47698E] bg-[#172D43] px-3 py-2 text-xs text-[#D8E9FA] hover:bg-[#203C59]">Retry</button>
+                  <button type="button" onClick={() => { setPolyHavenManifestError(''); setPolyHavenRetry((value) => value + 1); }} className="rounded-md border border-[#47698E] bg-[#172D43] px-3 py-2 text-xs text-[#D8E9FA] hover:bg-[#203C59]">Retry</button>
                 </div>
               )}
               {!polyHavenLoading && !polyHavenManifestError && polyHavenModels.length > 0 && (
