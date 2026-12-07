@@ -22,6 +22,8 @@
 #include "ofxMemory.h"
 #include "ofxMultiThread.h"
 #include "ofxPixels.h"
+#include "ofxDrawSuite.h"
+#include "ofxInteract.h"
 
 #if defined __APPLE__ || defined __linux__ || defined __FreeBSD__
 #  define EXPORT __attribute__((visibility("default")))
@@ -36,6 +38,7 @@ OfxHost               *gHost;
 OfxImageEffectSuiteV1 *gEffectHost = 0;
 OfxPropertySuiteV1    *gPropHost = 0;
 OfxParameterSuiteV1   *gParamHost = 0;
+OfxDrawSuiteV1         *gDrawHost = 0;
 
 // look up a pixel in the image, does bounds checking to see if it is in the image rectangle
 inline OfxRGBAColourB *
@@ -241,6 +244,30 @@ describeInContext(OfxImageEffectHandle effect, OfxPropertySetHandle inArgs)
   return kOfxStatOK;
 }
 
+static OfxStatus
+overlayMain(const char* action, const void* handle, OfxPropertySetHandle inArgs, OfxPropertySetHandle /*outArgs*/)
+{
+  if (!action) return kOfxStatErrValue;
+  if (std::strcmp(action, kOfxActionDescribe) == 0 ||
+      std::strcmp(action, kOfxActionCreateInstance) == 0 ||
+      std::strcmp(action, kOfxActionDestroyInstance) == 0) return kOfxStatOK;
+  if (std::strcmp(action, kOfxInteractActionDraw) != 0) return kOfxStatReplyDefault;
+  if (!gPropHost || !gDrawHost || !inArgs) return kOfxStatErrMissingHostFeature;
+  void* rawContext = NULL;
+  if (gPropHost->propGetPointer(inArgs, kOfxInteractPropDrawContext, 0, &rawContext) != kOfxStatOK || !rawContext) {
+    return kOfxStatErrBadHandle;
+  }
+  auto drawContext = reinterpret_cast<OfxDrawContextHandle>(rawContext);
+  const OfxRGBAColourF colour{0.12f, 0.82f, 1.0f, 0.92f};
+  if (gDrawHost->setColour(drawContext, &colour) != kOfxStatOK) return kOfxStatFailed;
+  gDrawHost->setLineWidth(drawContext, 2.0f);
+  const OfxPointD line[] = {{4.0, 4.0}, {18.0, 12.0}, {30.0, 4.0}};
+  if (gDrawHost->draw(drawContext, kOfxDrawPrimitiveLineStrip, line, 3) != kOfxStatOK) return kOfxStatFailed;
+  const OfxPointD labelPosition{4.0, 24.0};
+  return gDrawHost->drawText(drawContext, "Kinetix Overlay V2", &labelPosition,
+    kOfxDrawTextAlignmentLeft | kOfxDrawTextAlignmentBaseline);
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 // the plugin's description routine
 static OfxStatus
@@ -250,6 +277,7 @@ describe(OfxImageEffectHandle effect)
   gEffectHost->getPropertySet(effect, &effectProps);
   gPropHost->propSetInt(effectProps, kOfxImageEffectPropSupportsMultipleClipDepths, 0, 0);
   gPropHost->propSetString(effectProps, kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthByte);
+  gPropHost->propSetPointer(effectProps, kOfxImageEffectPluginPropOverlayInteractV2, 0, reinterpret_cast<void*>(overlayMain));
   gPropHost->propSetString(effectProps, kOfxPropLabel, 0, "Kinetix Multi-Context CPU Fixture");
   gPropHost->propSetString(effectProps, kOfxImageEffectPluginPropGrouping, 0, "Kinetix Host QA");
   gPropHost->propSetString(effectProps, kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter);
@@ -269,7 +297,8 @@ onLoad(void)
     gEffectHost     = (OfxImageEffectSuiteV1 *) gHost->fetchSuite(gHost->host, kOfxImageEffectSuite, 1);
     gPropHost       = (OfxPropertySuiteV1 *)    gHost->fetchSuite(gHost->host, kOfxPropertySuite, 1);
     gParamHost      = (OfxParameterSuiteV1 *)   gHost->fetchSuite(gHost->host, kOfxParameterSuite, 1);
-    if(!gEffectHost || !gPropHost || !gParamHost)
+    gDrawHost       = (OfxDrawSuiteV1 *)          gHost->fetchSuite(gHost->host, kOfxDrawSuite, 1);
+    if(!gEffectHost || !gPropHost || !gParamHost || !gDrawHost)
         return kOfxStatErrMissingHostFeature;
     return kOfxStatOK;
 }

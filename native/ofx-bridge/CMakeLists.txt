@@ -29,6 +29,35 @@ FetchContent_GetProperties(kinetix_openfx)
 if(NOT kinetix_openfx_POPULATED)
   FetchContent_Populate(kinetix_openfx)
 endif()
+# Kinetix enables the API-independent OverlayInteractV2 DrawSuite.
+# OpenFX HostSupport 1.5.1 only reads the legacy V1 descriptor property, so
+# patch its generated build tree to prefer V2 and pass the DrawContext handle.
+set(OFX_IMAGE_EFFECT_HOST_SOURCE "${kinetix_openfx_SOURCE_DIR}/HostSupport/src/ofxhImageEffect.cpp")
+file(READ "${OFX_IMAGE_EFFECT_HOST_SOURCE}" OFX_IMAGE_EFFECT_HOST_TEXT)
+string(REPLACE
+  "{ kOfxImageEffectPluginPropOverlayInteractV1, Property::ePointer, 1, false, NULL },"
+  "{ kOfxImageEffectPluginPropOverlayInteractV1, Property::ePointer, 1, false, NULL },\n        { kOfxImageEffectPluginPropOverlayInteractV2, Property::ePointer, 1, false, NULL },"
+  OFX_IMAGE_EFFECT_HOST_TEXT "${OFX_IMAGE_EFFECT_HOST_TEXT}")
+string(REPLACE
+  "return (OfxPluginEntryPoint *)(_properties.getPointerProperty(kOfxImageEffectPluginPropOverlayInteractV1));"
+  "if (_properties.getPointerProperty(kOfxImageEffectPluginPropOverlayInteractV2)) return (OfxPluginEntryPoint *)(_properties.getPointerProperty(kOfxImageEffectPluginPropOverlayInteractV2));\n        return (OfxPluginEntryPoint *)(_properties.getPointerProperty(kOfxImageEffectPluginPropOverlayInteractV1));"
+  OFX_IMAGE_EFFECT_HOST_TEXT "${OFX_IMAGE_EFFECT_HOST_TEXT}")
+if(NOT OFX_IMAGE_EFFECT_HOST_TEXT MATCHES "kOfxImageEffectPluginPropOverlayInteractV2")
+  message(FATAL_ERROR "Could not enable OpenFX OverlayInteractV2 in HostSupport.")
+endif()
+file(WRITE "${OFX_IMAGE_EFFECT_HOST_SOURCE}" "${OFX_IMAGE_EFFECT_HOST_TEXT}")
+
+set(OFX_INTERACT_HOST_SOURCE "${kinetix_openfx_SOURCE_DIR}/HostSupport/src/ofxhInteract.cpp")
+file(READ "${OFX_INTERACT_HOST_SOURCE}" OFX_INTERACT_HOST_TEXT)
+string(REPLACE
+  "{ kOfxPropKeySym, Property::eInt, 1, false, \"0\" },"
+  "{ kOfxPropKeySym, Property::eInt, 1, false, \"0\" },\n        { \"OfxInteractPropDrawContext\", Property::ePointer, 1, false, NULL },"
+  OFX_INTERACT_HOST_TEXT "${OFX_INTERACT_HOST_TEXT}")
+if(NOT OFX_INTERACT_HOST_TEXT MATCHES "OfxInteractPropDrawContext")
+  message(FATAL_ERROR "Could not add DrawSuite context to OpenFX interact arguments.")
+endif()
+file(WRITE "${OFX_INTERACT_HOST_SOURCE}" "${OFX_INTERACT_HOST_TEXT}")
+
 set(OFX_HEADER_DIR "${kinetix_openfx_SOURCE_DIR}/include")
 file(GLOB_RECURSE OFX_HEADER_FILES "${OFX_HEADER_DIR}/*.h")
 set(expat_INCLUDE_DIR "${kinetix_expat_SOURCE_DIR}/expat/lib")

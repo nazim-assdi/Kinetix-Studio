@@ -178,11 +178,22 @@ if (cmake.error || cmake.status !== 0) {
     };
     const readPersistentFrame = (expectedFrame, description) => {
       const response = readPersistentLine().split('\t');
-      if (response[0] !== 'OK' || Number(response[1]) !== expectedFrame.length) {
+      if (response[0] !== 'OK' || Number(response[1]) !== expectedFrame.length || !Number.isInteger(Number(response[2]))) {
         const diagnostic = Buffer.from(persistentSmoke.stderr ?? []).toString('utf8').slice(-3000);
         throw new Error('Persistent OpenFX worker returned an invalid ' + description +
           ' response: ' + JSON.stringify(response) + (diagnostic ? '\\n' + diagnostic : ''));
       }
+      const overlayLength = Number(response[2]);
+      const overlayEnd = persistentOffset + overlayLength;
+      if (overlayLength < 2 || overlayLength > 1024 * 1024 || overlayEnd > persistentOutput.length) {
+        throw new Error('Persistent OpenFX worker returned an invalid overlay payload.');
+      }
+      const overlayCommands = JSON.parse(persistentOutput.subarray(persistentOffset, overlayEnd).toString('utf8'));
+      if (!Array.isArray(overlayCommands) || !overlayCommands.some((command) => command.kind === 'text') ||
+          !overlayCommands.some((command) => command.kind === 'primitive')) {
+        throw new Error('Persistent OpenFX worker did not return OverlayInteractV2 DrawSuite commands.');
+      }
+      persistentOffset = overlayEnd;
       const end = persistentOffset + expectedFrame.length;
       if (end > persistentOutput.length) {
         throw new Error('Persistent OpenFX worker returned a truncated ' + description + ' frame.');
@@ -237,9 +248,15 @@ if (cmake.error || cmake.status !== 0) {
       if (readLine() !== 'READY') throw new Error(description + ' worker did not complete startup.');
       for (const frame of frames) {
         const response = readLine().split('\t');
-        if (response[0] !== 'OK' || Number(response[1]) !== frame.expected.length) {
+        if (response[0] !== 'OK' || Number(response[1]) !== frame.expected.length || !Number.isInteger(Number(response[2]))) {
           throw new Error(description + ' worker returned invalid status: ' + JSON.stringify(response));
         }
+        const overlayLength = Number(response[2]);
+        const overlayEnd = offset + overlayLength;
+        if (overlayLength < 2 || overlayLength > 1024 * 1024 || overlayEnd > output.length) throw new Error(description + ' worker returned an invalid overlay payload.');
+        const overlayCommands = JSON.parse(output.subarray(offset, overlayEnd).toString('utf8'));
+        if (!Array.isArray(overlayCommands) || !overlayCommands.some((command) => command.kind === 'text')) throw new Error(description + ' worker returned no DrawSuite text overlay.');
+        offset = overlayEnd;
         const end = offset + frame.expected.length;
         if (end > output.length) throw new Error(description + ' worker returned a truncated frame.');
         if (!output.subarray(offset, end).equals(frame.expected)) {

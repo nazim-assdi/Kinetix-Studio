@@ -22,6 +22,7 @@
 #include "ofxImageEffect.h"
 #include "ofxParam.h"
 #include "ofxPixels.h"
+#include "ofxDrawSuite.h"
 
 // HostSupport headers are order-dependent: Property, Plugin and API cache
 // definitions must be visible before clip, image-effect and API headers.
@@ -35,6 +36,29 @@
 #include "ofxhPluginCache.h"
 #include "ofxhHost.h"
 #include "ofxhImageEffectAPI.h"
+
+struct KinetixDrawCommand {
+  int kind = 0; // 0 = primitive, 1 = text
+  int primitive = 0;
+  std::vector<OfxPointD> points;
+  OfxRGBAColourF colour{1.0f, 1.0f, 1.0f, 1.0f};
+  float lineWidth = 1.0f;
+  int stipple = kOfxDrawLineStipplePatternSolid;
+  std::string text;
+  int alignment = kOfxDrawTextAlignmentLeft | kOfxDrawTextAlignmentBaseline;
+};
+
+struct KinetixDrawCapture {
+  bool active = false;
+  OfxRGBAColourF colour{1.0f, 1.0f, 1.0f, 1.0f};
+  float lineWidth = 1.0f;
+  int stipple = kOfxDrawLineStipplePatternSolid;
+  std::vector<KinetixDrawCommand> commands;
+};
+
+struct OfxDrawContext {
+  KinetixDrawCapture* capture = nullptr;
+};
 
 namespace {
 struct RenderContext {
@@ -58,6 +82,112 @@ static std::vector<std::string> split(const std::string& value, char delimiter) 
   while (std::getline(stream, part, delimiter)) result.push_back(part);
   return result;
 }
+
+static KinetixDrawCapture* activeDrawCapture(OfxDrawContextHandle handle) {
+  auto* drawContext = reinterpret_cast<OfxDrawContext*>(handle);
+  if (!drawContext || !drawContext->capture || !drawContext->capture->active) return nullptr;
+  return drawContext->capture;
+}
+
+static OfxStatus drawGetColour(OfxDrawContextHandle handle, OfxStandardColour standard, OfxRGBAColourF* colour) {
+  if (!activeDrawCapture(handle)) return kOfxStatFailed;
+  if (!colour || standard < kOfxStandardColourOverlayBackground || standard > kOfxStandardColourOverlayText) return kOfxStatErrValue;
+  static const OfxRGBAColourF palette[] = {
+    {0.08f, 0.09f, 0.11f, 1.0f}, {0.25f, 0.68f, 1.0f, 1.0f},
+    {1.0f, 0.78f, 0.22f, 1.0f}, {0.76f, 0.78f, 0.82f, 1.0f},
+    {0.35f, 0.72f, 1.0f, 1.0f}, {0.18f, 0.42f, 0.75f, 0.25f},
+    {1.0f, 1.0f, 1.0f, 1.0f}
+  };
+  *colour = palette[static_cast<std::size_t>(standard)];
+  return kOfxStatOK;
+}
+
+static OfxStatus drawSetColour(OfxDrawContextHandle handle, const OfxRGBAColourF* colour) {
+  auto* capture = activeDrawCapture(handle);
+  if (!capture || !colour) return kOfxStatFailed;
+  if (!std::isfinite(colour->r) || !std::isfinite(colour->g) ||
+      !std::isfinite(colour->b) || !std::isfinite(colour->a)) return kOfxStatErrValue;
+  capture->colour = *colour;
+  return kOfxStatOK;
+}
+
+static OfxStatus drawSetLineWidth(OfxDrawContextHandle handle, float width) {
+  auto* capture = activeDrawCapture(handle);
+  if (!capture) return kOfxStatFailed;
+  if (!std::isfinite(width) || width < 0.0f || width > 64.0f) return kOfxStatErrValue;
+  capture->lineWidth = width;
+  return kOfxStatOK;
+}
+
+static OfxStatus drawSetLineStipple(OfxDrawContextHandle handle, OfxDrawLineStipplePattern pattern) {
+  auto* capture = activeDrawCapture(handle);
+  if (!capture) return kOfxStatFailed;
+  if (pattern < kOfxDrawLineStipplePatternSolid || pattern > kOfxDrawLineStipplePatternDotDash) return kOfxStatErrValue;
+  capture->stipple = static_cast<int>(pattern);
+  return kOfxStatOK;
+}
+
+static bool validPrimitivePoints(OfxDrawPrimitive primitive, int count) {
+  switch (primitive) {
+    case kOfxDrawPrimitiveLines: return count >= 2 && count % 2 == 0;
+    case kOfxDrawPrimitiveLineStrip:
+    case kOfxDrawPrimitiveLineLoop: return count >= 2;
+    case kOfxDrawPrimitiveRectangle:
+    case kOfxDrawPrimitiveEllipse: return count == 2;
+    case kOfxDrawPrimitivePolygon: return count >= 3;
+    default: return false;
+  }
+}
+
+static OfxStatus drawPrimitive(OfxDrawContextHandle handle, OfxDrawPrimitive primitive, const OfxPointD* points, int pointCount) {
+  auto* capture = activeDrawCapture(handle);
+  if (!capture) return kOfxStatFailed;
+  if (!points || pointCount > 1024 || !validPrimitivePoints(primitive, pointCount)) return kOfxStatErrValue;
+  if (capture->commands.size() >= 512) return kOfxStatFailed;
+  KinetixDrawCommand command;
+  command.kind = 0;
+  command.primitive = static_cast<int>(primitive);
+  command.colour = capture->colour;
+  command.lineWidth = capture->lineWidth;
+  command.stipple = capture->stipple;
+  command.points.reserve(static_cast<std::size_t>(pointCount));
+  for (int i = 0; i < pointCount; ++i) {
+    if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y) ||
+        std::abs(points[i].x) > 1.0e7 || std::abs(points[i].y) > 1.0e7) return kOfxStatErrValue;
+    command.points.push_back(points[i]);
+  }
+  capture->commands.push_back(std::move(command));
+  return kOfxStatOK;
+}
+
+static OfxStatus drawText(OfxDrawContextHandle handle, const char* text, const OfxPointD* position, int alignment) {
+  auto* capture = activeDrawCapture(handle);
+  if (!capture) return kOfxStatFailed;
+  if (!text || !position || !std::isfinite(position->x) || !std::isfinite(position->y) ||
+      std::abs(position->x) > 1.0e7 || std::abs(position->y) > 1.0e7 ||
+      (alignment & ~0x1f) != 0) return kOfxStatErrValue;
+  const std::size_t length = std::strlen(text);
+  if (length > 4096 || capture->commands.size() >= 512) return kOfxStatErrValue;
+  KinetixDrawCommand command;
+  command.kind = 1;
+  command.points.push_back(*position);
+  command.colour = capture->colour;
+  command.lineWidth = capture->lineWidth;
+  command.stipple = capture->stipple;
+  command.text.assign(text, length);
+  command.alignment = alignment;
+  capture->commands.push_back(std::move(command));
+  return kOfxStatOK;
+}
+
+static const OfxDrawSuiteV1 gDrawSuite = {
+  drawGetColour,
+  drawSetColour,
+  drawSetLineWidth,
+  drawSetLineStipple,
+  drawPrimitive,
+  drawText
+};
 
 static bool parseFinite(const std::string& value, double& out) {
   try {
@@ -352,6 +482,13 @@ class KinetixHost final : public OFX::Host::ImageEffect::Host {
   RenderContext& _context;
 
 public:
+  const void* fetchSuite(const char* suiteName, int suiteVersion) override {
+    if (suiteName && std::strcmp(suiteName, kOfxDrawSuite) == 0) {
+      return suiteVersion == 1 ? static_cast<const void*>(&gDrawSuite) : nullptr;
+    }
+    return OFX::Host::ImageEffect::Host::fetchSuite(suiteName, suiteVersion);
+  }
+
   explicit KinetixHost(RenderContext& context) : _context(context) {
     _properties.setIntProperty(kOfxPropAPIVersion, 1, 0);
     _properties.setIntProperty(kOfxPropAPIVersion, 5, 1);
@@ -361,7 +498,7 @@ public:
     _properties.setIntProperty(kOfxPropVersion, 0, 1);
     _properties.setStringProperty(kOfxPropVersionLabel, "1.0");
     _properties.setIntProperty(kOfxImageEffectHostPropIsBackground, 0);
-    _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 0);
+    _properties.setIntProperty(kOfxImageEffectPropSupportsOverlays, 1);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultiResolution, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsTiles, 0);
     _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 0);
@@ -418,6 +555,36 @@ public:
   }
   OfxStatus clearPersistentMessage() override { return kOfxStatOK; }
 };
+
+class KinetixOverlayInteract final : public OFX::Host::ImageEffect::OverlayInteract {
+  KinetixDrawCapture capture_;
+  OfxDrawContext drawContext_{&capture_};
+
+public:
+  explicit KinetixOverlayInteract(OFX::Host::ImageEffect::Instance& effect)
+    : OFX::Host::ImageEffect::OverlayInteract(effect, 8, true) {}
+
+  const std::vector<KinetixDrawCommand>& commands() const { return capture_.commands; }
+
+  double _pixelScaleX = 1.0;
+  double _pixelScaleY = 1.0;
+  void getPixelScale(double& x, double& y) const override { x = _pixelScaleX; y = _pixelScaleY; }
+  void getBackgroundColour(double& r, double& g, double& b) const override { r = 0.08; g = 0.09; b = 0.11; }
+  bool getSuggestedColour(double&, double&, double&) const override { return false; }
+  OfxStatus swapBuffers() override { return kOfxStatOK; }
+  OfxStatus redraw() override { return kOfxStatOK; }
+
+  OfxStatus callEntry(const char* action, OFX::Host::Property::Set* inArgs) override {
+    const bool isDraw = action && std::strcmp(action, kOfxInteractActionDraw) == 0 && inArgs;
+    capture_.active = isDraw;
+    if (isDraw) {
+      inArgs->setPointerProperty(kOfxInteractPropDrawContext, &drawContext_);
+    }
+    const OfxStatus status = OFX::Host::Interact::Instance::callEntry(action, inArgs);
+    capture_.active = false;
+    return status;
+  }
+};
 } // namespace
 
 namespace {
@@ -440,6 +607,36 @@ std::string jsonEscape(const std::string& value) {
     }
   }
   return escaped.str();
+}
+
+static std::string serializeOverlayCommands(const KinetixOverlayInteract& overlay) {
+  std::ostringstream json;
+  json << "[";
+  const auto& commands = overlay.commands();
+  for (std::size_t index = 0; index < commands.size(); ++index) {
+    if (index) json << ",";
+    const auto& command = commands[index];
+    json.precision(9);
+    if (command.kind == 1) {
+      const auto& point = command.points.front();
+      json << "{\"kind\":\"text\",\"text\":\"" << jsonEscape(command.text)
+           << "\",\"position\":[" << point.x << "," << point.y
+           << "],\"alignment\":" << command.alignment;
+    } else {
+      json << "{\"kind\":\"primitive\",\"primitive\":" << command.primitive << ",\"points\":[";
+      for (std::size_t pointIndex = 0; pointIndex < command.points.size(); ++pointIndex) {
+        if (pointIndex) json << ",";
+        json << "[" << command.points[pointIndex].x << "," << command.points[pointIndex].y << "]";
+      }
+      json << "]";
+    }
+    json << ",\"colour\":[" << command.colour.r << "," << command.colour.g
+         << "," << command.colour.b << "," << command.colour.a
+         << "],\"lineWidth\":" << command.lineWidth
+         << ",\"stipple\":" << command.stipple << "}";
+  }
+  json << "]";
+  return json.str();
 }
 
 int describeOpenFxPlugin(const std::string& folder, const std::string& identifier, const std::string& requestedContext) {
@@ -602,7 +799,9 @@ static bool acceptedOfxStatus(OfxStatus status) {
 static std::string renderPersistentFrame(
     OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
     RenderContext& context,
-    const std::string& contextName) {
+    const std::string& contextName,
+    std::string& overlayJson) {
+  overlayJson = "[]";
   try {
     std::unique_ptr<OFX::Host::ImageEffect::Instance> instance(
       plugin->createInstance(contextName, &context));
@@ -643,6 +842,18 @@ static std::string renderPersistentFrame(
     }
     if (!acceptedOfxStatus(endStatus)) {
       return "OpenFX end-render action failed: " + std::to_string(endStatus);
+    }
+
+    // OverlayInteractV2 is hosted through the API-independent DrawSuite. The
+    // captured primitives are returned beside the frame for the preview canvas;
+    // they are never burned into export pixels.
+    KinetixOverlayInteract overlay(*instance);
+    if (overlay.getState() == OFX::Host::Interact::eDescribed) {
+      const OfxStatus overlayCreate = overlay.createInstanceAction();
+      if (acceptedOfxStatus(overlayCreate)) {
+        const OfxStatus overlayDraw = overlay.drawAction(frame, scale);
+        if (acceptedOfxStatus(overlayDraw)) overlayJson = serializeOverlayCommands(overlay);
+      }
     }
     return {};
   } catch (const OFX::Host::Property::Exception& error) {
@@ -782,10 +993,12 @@ static int servePersistentOpenFxWorker(
       }
       std::fill(context.output.begin(), context.output.end(), 0);
 
-      const std::string renderError = renderPersistentFrame(plugin, context, contextName);
+      std::string overlayJson = "[]";
+      const std::string renderError = renderPersistentFrame(plugin, context, contextName, overlayJson);
       std::cout.rdbuf(protocolStdout);
       if (renderError.empty()) {
-        std::cout << "OK\t" << expectedBytes << "\n";
+        std::cout << "OK\t" << expectedBytes << "\t" << overlayJson.size() << "\n";
+        std::cout.write(overlayJson.data(), static_cast<std::streamsize>(overlayJson.size()));
         std::cout.write(
           reinterpret_cast<const char*>(context.output.data()),
           static_cast<std::streamsize>(context.output.size()));
