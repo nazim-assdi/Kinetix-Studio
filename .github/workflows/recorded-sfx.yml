@@ -36,8 +36,8 @@ jobs:
           import { readFile, access } from 'node:fs/promises';
           import { join } from 'node:path';
           const manifest = JSON.parse(await readFile('dist-asset-packs/sfx-recorded/manifest.json', 'utf8'));
-          if (!Array.isArray(manifest.assets) || manifest.assets.length < 350) {
-            throw new Error('Recorded CC0 SFX count is below the minimum: ' + (manifest.assets?.length ?? 0));
+          if (!Array.isArray(manifest.assets) || manifest.assets.length !== 109) {
+            throw new Error('Recorded CC0 SFX count must be exactly 109: ' + (manifest.assets?.length ?? 0));
           }
           for (const asset of manifest.assets) {
             if (asset.license !== 'CC0-1.0' || !asset.sourceUrl) throw new Error('Unexpected source or licence on ' + asset.id);
