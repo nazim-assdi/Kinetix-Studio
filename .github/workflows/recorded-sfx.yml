@@ -27,7 +27,7 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
-      - name: Download original Kenney CC0 sound files
+      - name: Download pinned Kenney and Freesound CC0 sound files
         run: npm run assets:recorded-sfx
       - name: Validate CC0 audio manifest and files
         shell: bash
@@ -40,10 +40,10 @@ jobs:
             throw new Error('Recorded CC0 SFX count is below the minimum: ' + (manifest.assets?.length ?? 0));
           }
           for (const asset of manifest.assets) {
-            if (asset.license !== 'CC0-1.0' || asset.source !== 'Kenney') throw new Error('Unexpected source or licence on ' + asset.id);
+            if (asset.license !== 'CC0-1.0' || !asset.sourceUrl) throw new Error('Unexpected source or licence on ' + asset.id);
             await access(join('dist-asset-packs/sfx-recorded', asset.file));
           }
-          console.log('Verified', manifest.assets.length, 'Kenney CC0 OGG files.');
+          console.log('Verified', manifest.assets.length, 'CC0 OGG files with source URLs.');
           NODE
       - name: Create recorded SFX ZIP and checksum
         run: |
@@ -64,4 +64,4 @@ jobs:
         run: |
           gh release create "kinetix-recorded-sfx-${{ github.run_number }}" archives/*.zip \
             --title "Kinetix Recorded CC0 Sound Library #${{ github.run_number }}" \
-            --notes "Original Kenney OGG sound assets, licensed CC0-1.0. The included manifest contains source URLs, pack names, file paths and per-asset licences."
+            --notes "Original Kenney and Freesound OGG sound assets, licensed CC0-1.0. The included manifest contains source URLs, creator credits, file paths and per-asset licences."
