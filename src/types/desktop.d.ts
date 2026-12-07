@@ -53,7 +53,7 @@ declare global {
         identifier: string; width: number; height: number; fps: number; duration: number; time: number;
         bytes: Uint8Array; params?: Record<string, number | string>; context?: string;
         inputs?: Array<{ clipName: string; bytes: Uint8Array }>;
-      }) => Promise<Uint8Array>;
+      }) => Promise<{ bytes: Uint8Array; overlay: NativeOpenFxOverlayCommand[] }>;
       importAlembic: () => Promise<{
         fileName: string;
         info: { appName: string; objectCount: number; hasAnimation: boolean; fps: number; startTime: number; endTime: number };

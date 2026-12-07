@@ -557,20 +557,21 @@ public:
 };
 
 class KinetixOverlayInteract final : public OFX::Host::ImageEffect::OverlayInteract {
+  RenderContext& _context;
   KinetixDrawCapture capture_;
   OfxDrawContext drawContext_{&capture_};
 
 public:
-  explicit KinetixOverlayInteract(OFX::Host::ImageEffect::Instance& effect)
-    : OFX::Host::ImageEffect::OverlayInteract(effect, 8, true) {}
+  explicit KinetixOverlayInteract(OFX::Host::ImageEffect::Instance& effect, RenderContext& context)
+    : OFX::Host::ImageEffect::OverlayInteract(effect, 8, true), _context(context) {}
 
   const std::vector<KinetixDrawCommand>& commands() const { return capture_.commands; }
 
   double _pixelScaleX = 1.0;
   double _pixelScaleY = 1.0;
   void getViewportSize(double& width, double& height) const override {
-    width = 1920.0;
-    height = 1080.0;
+    width = static_cast<double>(_context.width);
+    height = static_cast<double>(_context.height);
   }
   void getPixelScale(double& x, double& y) const override { x = _pixelScaleX; y = _pixelScaleY; }
   void getBackgroundColour(double& r, double& g, double& b) const override { r = 0.08; g = 0.09; b = 0.11; }
@@ -851,7 +852,7 @@ static std::string renderPersistentFrame(
     // OverlayInteractV2 is hosted through the API-independent DrawSuite. The
     // captured primitives are returned beside the frame for the preview canvas;
     // they are never burned into export pixels.
-    KinetixOverlayInteract overlay(*instance);
+    KinetixOverlayInteract overlay(*instance, context);
     if (overlay.getState() == OFX::Host::Interact::eDescribed) {
       const OfxStatus overlayCreate = overlay.createInstanceAction();
       if (acceptedOfxStatus(overlayCreate)) {
