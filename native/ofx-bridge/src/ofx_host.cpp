@@ -441,7 +441,7 @@ std::string jsonEscape(const std::string& value) {
   return escaped.str();
 }
 
-int describeOpenFxPlugin(const std::string& folder, const std::string& identifier) {
+int describeOpenFxPlugin(const std::string& folder, const std::string& identifier, const std::string& requestedContext) {
   RenderContext context;
   std::streambuf* originalStdout = std::cout.rdbuf();
   std::cout.rdbuf(std::cerr.rdbuf());
@@ -460,11 +460,40 @@ int describeOpenFxPlugin(const std::string& folder, const std::string& identifie
       OFX::Host::PluginCache::clearPluginCache();
       return 3;
     }
-    auto* descriptor = plugin->getContext(kOfxImageEffectContextFilter);
+    const auto& availableContextSet = plugin->getContexts();
+    std::vector<std::string> contexts;
+    for (const auto& supported : availableContextSet) {
+      if (supported == kOfxImageEffectContextFilter ||
+          supported == kOfxImageEffectContextGenerator ||
+          supported == kOfxImageEffectContextTransition ||
+          supported == kOfxImageEffectContextGeneral) contexts.push_back(supported);
+    }
+    std::string contextName = requestedContext;
+    if (contextName.empty()) {
+      if (availableContextSet.count(kOfxImageEffectContextFilter)) contextName = kOfxImageEffectContextFilter;
+      else if (availableContextSet.count(kOfxImageEffectContextGenerator)) contextName = kOfxImageEffectContextGenerator;
+      else if (availableContextSet.count(kOfxImageEffectContextTransition)) contextName = kOfxImageEffectContextTransition;
+      else if (availableContextSet.count(kOfxImageEffectContextGeneral)) contextName = kOfxImageEffectContextGeneral;
+      else if (!availableContextSet.empty()) contextName = *availableContextSet.begin();
+    }
+    auto* descriptor = plugin->getContext(contextName);
     if (!descriptor) {
-      std::cerr << "OpenFX plugin does not expose the Filter context.\n";
+      std::cerr << "OpenFX plugin does not expose the requested context: " << contextName << "\n";
       OFX::Host::PluginCache::clearPluginCache();
       return 4;
+    }
+
+    std::vector<std::string> clips;
+    for (const auto* clip : descriptor->getClipsByOrder()) {
+      if (!clip) continue;
+      std::ostringstream item;
+      item << "{\\"name\\":\\"" << jsonEscape(clip->getName())
+           << "\\",\\"label\\":\\"" << jsonEscape(clip->getLabel())
+           << "\\",\\"isOutput\\":" << (clip->isOutput() ? "true" : "false")
+           << ",\\"isOptional\\":" << (clip->isOptional() ? "true" : "false")
+           << ",\\"isMask\\":" << (clip->isMask() ? "true" : "false") << "}";
+      clips.push_back(item.str());
+      if (clips.size() >= 32) break;
     }
 
     std::vector<std::string> parameters;
@@ -505,22 +534,20 @@ int describeOpenFxPlugin(const std::string& folder, const std::string& identifie
       std::string label = parameter->getLabel();
       if (label.empty()) label = parameter->getName();
       std::ostringstream json;
-      json.precision(12);
-      json << "{\"id\":\"" << jsonEscape(parameter->getName())
-           << "\",\"label\":\"" << jsonEscape(label)
-           << "\",\"type\":\"" << jsonEscape(type)
-           << "\",\"defaultValue\":" << defaultValue
-           << ",\"min\":" << minimum
-           << ",\"max\":" << maximum
-           << ",\"step\":" << step << "}";
-      parameters.push_back(json.str());
-      if (parameters.size() >= 128) break;
+    json << "{\\"ok\\":true,\\"identifier\\":\\"" << jsonEscape(identifier)
+         << "\\",\\"label\\":\\"" << jsonEscape(descriptor->getLabel())
+         << "\\",\\"context\\":\\"" << jsonEscape(contextName)
+         << "\\",\\"contexts\\":[";
+    for (std::size_t index = 0; index < contexts.size(); ++index) {
+      if (index) json << ',';
+      json << "\\\"" << jsonEscape(contexts[index]) << "\\\"";
     }
-
-    std::ostringstream json;
-    json << "{\"ok\":true,\"identifier\":\"" << jsonEscape(identifier)
-         << "\",\"label\":\"" << jsonEscape(descriptor->getLabel())
-         << "\",\"parameters\":[";
+    json << "],\\"clips\\":[";
+    for (std::size_t index = 0; index < clips.size(); ++index) {
+      if (index) json << ',';
+      json << clips[index];
+    }
+    json << "],\\"parameters\\":[";
     for (std::size_t index = 0; index < parameters.size(); ++index) {
       if (index) json << ',';
       json << parameters[index];
@@ -775,8 +802,8 @@ int main(int argc, char** argv) {
   _setmode(_fileno(stdin), _O_BINARY);
   _setmode(_fileno(stdout), _O_BINARY);
 #endif
-  if (argc == 4 && std::string(argv[1]) == "--describe") {
-    return describeOpenFxPlugin(argv[2], argv[3]);
+  if ((argc == 4 || argc == 5) && std::string(argv[1]) == "--describe") {
+    return describeOpenFxPlugin(argv[2], argv[3], argc == 5 ? argv[4] : "");
   }
   if ((argc == 6 || argc == 7) && std::string(argv[1]) == "--serve") {
     int width = 0;
