@@ -45,6 +45,7 @@ struct RenderContext {
   double time = 0.0;
   std::vector<unsigned char> input;
   std::vector<unsigned char> output;
+  std::map<std::string, std::vector<unsigned char>> auxiliaryInputs;
   std::map<std::string, std::vector<double>> overrides;
   std::map<std::string, std::string> stringOverrides;
   std::string lastError;
@@ -98,12 +99,13 @@ class KinetixImage final : public OFX::Host::ImageEffect::Image {
 public:
   KinetixImage(OFX::Host::ImageEffect::ClipInstance& clip,
                RenderContext& context,
-               bool outputImage)
+               bool outputImage,
+               const std::vector<unsigned char>* connectedInput = nullptr)
     : OFX::Host::ImageEffect::Image(
         clip,
         1.0,
         1.0,
-        (outputImage ? context.output.data() : context.input.data()),
+        (outputImage ? context.output.data() : (connectedInput ? connectedInput->data() : context.input.data())),
         OfxRectI{0, 0, context.width, context.height},
         OfxRectI{0, 0, context.width, context.height},
         context.width * 4,
@@ -149,7 +151,10 @@ public:
     static const std::string value(kOfxImageFieldNone);
     return value;
   }
-  bool getConnected() const override { return true; }
+  bool getConnected() const override {
+    if (isOutput() || _name == kOfxImageEffectSimpleSourceClipName) return true;
+    return _context.auxiliaryInputs.find(_name) != _context.auxiliaryInputs.end();
+  }
   double getUnmappedFrameRate() const override { return _context.fps; }
   void getUnmappedFrameRange(double& start, double& end) const override {
     getFrameRange(start, end);
@@ -164,7 +169,10 @@ public:
       _output->addReference();
       return _output;
     }
-    return new KinetixImage(*this, _context, false);
+    if (_name == kOfxImageEffectSimpleSourceClipName) return new KinetixImage(*this, _context, false);
+    const auto input = _context.auxiliaryInputs.find(_name);
+    if (input == _context.auxiliaryInputs.end()) return nullptr;
+    return new KinetixImage(*this, _context, false, &input->second);
   }
   KinetixImage* outputImage() const { return _output; }
 };
@@ -359,6 +367,8 @@ public:
     _properties.setIntProperty(kOfxImageEffectPropTemporalClipAccess, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedComponents, kOfxImageComponentRGBA, 0);
     _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextFilter, 0);
+    _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextGenerator, 1);
+    _properties.setStringProperty(kOfxImageEffectPropSupportedContexts, kOfxImageEffectContextTransition, 2);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipDepths, 0);
     _properties.setIntProperty(kOfxImageEffectPropSupportsMultipleClipPARs, 0);
     _properties.setIntProperty(kOfxImageEffectPropSetableFrameRate, 0);
@@ -544,10 +554,11 @@ static bool acceptedOfxStatus(OfxStatus status) {
 // once for the lifetime of this isolated worker process.
 static std::string renderPersistentFrame(
     OFX::Host::ImageEffect::ImageEffectPlugin* plugin,
-    RenderContext& context) {
+    RenderContext& context,
+    const std::string& contextName) {
   try {
     std::unique_ptr<OFX::Host::ImageEffect::Instance> instance(
-      plugin->createInstance(kOfxImageEffectContextFilter, &context));
+      plugin->createInstance(contextName, &context));
     if (!instance) return "OpenFX filter context could not be instantiated.";
 
     OfxStatus status = instance->createInstanceAction();
@@ -610,7 +621,8 @@ static int servePersistentOpenFxWorker(
     const std::string& folder,
     const std::string& identifier,
     int width,
-    int height) {
+    int height,
+    const std::string& contextName) {
   RenderContext context;
   context.width = width;
   context.height = height;
@@ -646,10 +658,14 @@ static int servePersistentOpenFxWorker(
     std::cout.flush();
     std::cout.rdbuf(std::cerr.rdbuf());
 
+    if (!plugin->getContext(contextName)) {
+      throw std::runtime_error("OpenFX plugin does not expose the requested context: " + contextName);
+    }
+
     std::string header;
     while (std::getline(std::cin, header)) {
       const auto fields = split(header, '\t');
-      if (fields.size() != 4) {
+      if (fields.size() != 6) {
         std::cout.rdbuf(protocolStdout);
         std::cout << "ERR\tInvalid persistent OpenFX frame header.\n";
         std::cout.flush();
@@ -677,18 +693,49 @@ static int servePersistentOpenFxWorker(
       context.time = time;
       context.overrides.clear();
       context.stringOverrides.clear();
+      context.auxiliaryInputs.clear();
       parseOverrides(fields[3], context);
-
-      std::cin.read(
-        reinterpret_cast<char*>(context.input.data()),
-        static_cast<std::streamsize>(expectedBytes));
+      int auxiliaryCount = -1;
+      try { auxiliaryCount = std::stoi(fields[4]); } catch (...) {}
+      const auto auxiliaryNames = fields[5] == "-" ? std::vector<std::string>{} : split(fields[5], ',');
+      if (auxiliaryCount < 0 || auxiliaryCount > 16 || static_cast<std::size_t>(auxiliaryCount) != auxiliaryNames.size()) {
+        std::cout.rdbuf(protocolStdout);
+        std::cout << "ERR\tInvalid auxiliary OpenFX input count.\n";
+        std::cout.flush();
+        std::cout.rdbuf(std::cerr.rdbuf());
+        continue;
+      }
+      bool invalidAuxiliary = false;
+      for (const auto& name : auxiliaryNames) {
+        if (name.empty() || name.size() > 128 || name == kOfxImageEffectOutputClipName ||
+            name == kOfxImageEffectSimpleSourceClipName || name.find_first_of("\\t\\r\\n,;") != std::string::npos) invalidAuxiliary = true;
+      }
+      if (invalidAuxiliary) {
+        std::cout.rdbuf(protocolStdout);
+        std::cout << "ERR\tInvalid auxiliary OpenFX clip name.\n";
+        std::cout.flush();
+        std::cout.rdbuf(std::cerr.rdbuf());
+        continue;
+      }
+      std::cin.read(reinterpret_cast<char*>(context.input.data()), static_cast<std::streamsize>(expectedBytes));
       if (static_cast<std::size_t>(std::cin.gcount()) != expectedBytes) {
         std::cerr << "Persistent OpenFX worker received a truncated RGBA frame.\n";
         break;
       }
+      bool truncatedAuxiliary = false;
+      for (const auto& name : auxiliaryNames) {
+        auto& pixels = context.auxiliaryInputs[name];
+        pixels.resize(expectedBytes);
+        std::cin.read(reinterpret_cast<char*>(pixels.data()), static_cast<std::streamsize>(expectedBytes));
+        if (static_cast<std::size_t>(std::cin.gcount()) != expectedBytes) { truncatedAuxiliary = true; break; }
+      }
+      if (truncatedAuxiliary) {
+        std::cerr << "Persistent OpenFX worker received a truncated auxiliary clip frame.\n";
+        break;
+      }
       std::fill(context.output.begin(), context.output.end(), 0);
 
-      const std::string renderError = renderPersistentFrame(plugin, context);
+      const std::string renderError = renderPersistentFrame(plugin, context, contextName);
       std::cout.rdbuf(protocolStdout);
       if (renderError.empty()) {
         std::cout << "OK\t" << expectedBytes << "\n";
@@ -731,7 +778,7 @@ int main(int argc, char** argv) {
   if (argc == 4 && std::string(argv[1]) == "--describe") {
     return describeOpenFxPlugin(argv[2], argv[3]);
   }
-  if (argc == 6 && std::string(argv[1]) == "--serve") {
+  if ((argc == 6 || argc == 7) && std::string(argv[1]) == "--serve") {
     int width = 0;
     int height = 0;
     try {
@@ -741,7 +788,8 @@ int main(int argc, char** argv) {
       std::cerr << "Invalid persistent OpenFX worker dimensions.\\n";
       return 2;
     }
-    return servePersistentOpenFxWorker(argv[2], argv[3], width, height);
+    const std::string contextName = argc == 7 ? argv[6] : kOfxImageEffectContextFilter;
+    return servePersistentOpenFxWorker(argv[2], argv[3], width, height, contextName);
   }
   if (argc < 8 || argc > 9) {
     std::cerr << "Usage: kinetix-ofx-host <plugin-folder> <plugin-id> <width> <height> <fps> <duration> <time> [param-overrides]\n";
