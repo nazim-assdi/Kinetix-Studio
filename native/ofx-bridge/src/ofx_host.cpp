@@ -100,7 +100,7 @@ public:
   KinetixImage(OFX::Host::ImageEffect::ClipInstance& clip,
                RenderContext& context,
                bool outputImage,
-               const std::vector<unsigned char>* connectedInput = nullptr)
+               std::vector<unsigned char>* connectedInput = nullptr)
     : OFX::Host::ImageEffect::Image(
         clip,
         1.0,
@@ -454,44 +454,46 @@ int describeOpenFxPlugin(const std::string& folder, const std::string& identifie
     binaryCache->setPluginSeekEnabled(true);
     binaryCache->addFileToPath(folder, true);
     binaryCache->scanPluginFiles();
+
     auto* plugin = apiCache.getPluginById(identifier);
     if (!plugin) {
-      std::cerr << "OpenFX plugin identifier was not found: " << identifier << "\n";
-      OFX::Host::PluginCache::clearPluginCache();
-      return 3;
+      throw std::runtime_error("OpenFX plugin identifier was not found: " + identifier);
     }
-    const auto& availableContextSet = plugin->getContexts();
+
+    const auto& availableContexts = plugin->getContexts();
     std::vector<std::string> contexts;
-    for (const auto& supported : availableContextSet) {
+    for (const auto& supported : availableContexts) {
       if (supported == kOfxImageEffectContextFilter ||
           supported == kOfxImageEffectContextGenerator ||
           supported == kOfxImageEffectContextTransition ||
-          supported == kOfxImageEffectContextGeneral) contexts.push_back(supported);
+          supported == kOfxImageEffectContextGeneral) {
+        contexts.push_back(supported);
+      }
     }
+
     std::string contextName = requestedContext;
     if (contextName.empty()) {
-      if (availableContextSet.count(kOfxImageEffectContextFilter)) contextName = kOfxImageEffectContextFilter;
-      else if (availableContextSet.count(kOfxImageEffectContextGenerator)) contextName = kOfxImageEffectContextGenerator;
-      else if (availableContextSet.count(kOfxImageEffectContextTransition)) contextName = kOfxImageEffectContextTransition;
-      else if (availableContextSet.count(kOfxImageEffectContextGeneral)) contextName = kOfxImageEffectContextGeneral;
-      else if (!availableContextSet.empty()) contextName = *availableContextSet.begin();
+      if (availableContexts.count(kOfxImageEffectContextFilter)) contextName = kOfxImageEffectContextFilter;
+      else if (availableContexts.count(kOfxImageEffectContextGenerator)) contextName = kOfxImageEffectContextGenerator;
+      else if (availableContexts.count(kOfxImageEffectContextTransition)) contextName = kOfxImageEffectContextTransition;
+      else if (availableContexts.count(kOfxImageEffectContextGeneral)) contextName = kOfxImageEffectContextGeneral;
+      else if (!availableContexts.empty()) contextName = *availableContexts.begin();
     }
+
     auto* descriptor = plugin->getContext(contextName);
     if (!descriptor) {
-      std::cerr << "OpenFX plugin does not expose the requested context: " << contextName << "\n";
-      OFX::Host::PluginCache::clearPluginCache();
-      return 4;
+      throw std::runtime_error("OpenFX plugin does not expose the requested context: " + contextName);
     }
 
     std::vector<std::string> clips;
     for (const auto* clip : descriptor->getClipsByOrder()) {
       if (!clip) continue;
       std::ostringstream item;
-      item << "{\\"name\\":\\"" << jsonEscape(clip->getName())
-           << "\\",\\"label\\":\\"" << jsonEscape(clip->getLabel())
-           << "\\",\\"isOutput\\":" << (clip->isOutput() ? "true" : "false")
-           << ",\\"isOptional\\":" << (clip->isOptional() ? "true" : "false")
-           << ",\\"isMask\\":" << (clip->isMask() ? "true" : "false") << "}";
+      item << "{\"name\":\"" << jsonEscape(clip->getName())
+           << "\",\"label\":\"" << jsonEscape(clip->getLabel())
+           << "\",\"isOutput\":" << (clip->isOutput() ? "true" : "false")
+           << ",\"isOptional\":" << (clip->isOptional() ? "true" : "false")
+           << ",\"isMask\":" << (clip->isMask() ? "true" : "false") << "}";
       clips.push_back(item.str());
       if (clips.size() >= 32) break;
     }
@@ -500,9 +502,11 @@ int describeOpenFxPlugin(const std::string& folder, const std::string& identifie
     for (const auto* parameter : descriptor->getParamList()) {
       if (!parameter) continue;
       const std::string type = parameter->getType();
-      const bool isInteger = type == kOfxParamTypeInteger || type == kOfxParamTypeBoolean || type == kOfxParamTypeChoice;
+      const bool isInteger = type == kOfxParamTypeInteger ||
+        type == kOfxParamTypeBoolean || type == kOfxParamTypeChoice;
       if (!isInteger && type != kOfxParamTypeDouble) continue;
       if (parameter->getSecret()) continue;
+
       const auto& properties = parameter->getProperties();
       double defaultValue = 0.0;
       double minimum = isInteger ? -1000.0 : -10000.0;
@@ -527,32 +531,48 @@ int describeOpenFxPlugin(const std::string& folder, const std::string& identifie
         const double increment = properties.getDoubleProperty(kOfxParamPropIncrement);
         if (std::isfinite(increment) && increment > 0.0) step = increment;
       } catch (...) {}
+
       if (!std::isfinite(defaultValue)) defaultValue = 0.0;
       if (!std::isfinite(minimum)) minimum = isInteger ? -1000.0 : -10000.0;
       if (!std::isfinite(maximum) || maximum <= minimum) maximum = isInteger ? 1000.0 : 10000.0;
       defaultValue = std::max(minimum, std::min(maximum, defaultValue));
       std::string label = parameter->getLabel();
       if (label.empty()) label = parameter->getName();
-      std::ostringstream json;
-    json << "{\\"ok\\":true,\\"identifier\\":\\"" << jsonEscape(identifier)
-         << "\\",\\"label\\":\\"" << jsonEscape(descriptor->getLabel())
-         << "\\",\\"context\\":\\"" << jsonEscape(contextName)
-         << "\\",\\"contexts\\":[";
+
+      std::ostringstream item;
+      item.precision(12);
+      item << "{\"id\":\"" << jsonEscape(parameter->getName())
+           << "\",\"label\":\"" << jsonEscape(label)
+           << "\",\"type\":\"" << jsonEscape(type)
+           << "\",\"defaultValue\":" << defaultValue
+           << ",\"min\":" << minimum
+           << ",\"max\":" << maximum
+           << ",\"step\":" << step << "}";
+      parameters.push_back(item.str());
+      if (parameters.size() >= 128) break;
+    }
+
+    std::ostringstream json;
+    json << "{\"ok\":true,\"identifier\":\"" << jsonEscape(identifier)
+         << "\",\"label\":\"" << jsonEscape(descriptor->getLabel())
+         << "\",\"context\":\"" << jsonEscape(contextName)
+         << "\",\"contexts\":[";
     for (std::size_t index = 0; index < contexts.size(); ++index) {
       if (index) json << ',';
-      json << "\\\"" << jsonEscape(contexts[index]) << "\\\"";
+      json << "\"" << jsonEscape(contexts[index]) << "\"";
     }
-    json << "],\\"clips\\":[";
+    json << "],\"clips\":[";
     for (std::size_t index = 0; index < clips.size(); ++index) {
       if (index) json << ',';
       json << clips[index];
     }
-    json << "],\\"parameters\\":[";
+    json << "],\"parameters\":[";
     for (std::size_t index = 0; index < parameters.size(); ++index) {
       if (index) json << ',';
       json << parameters[index];
     }
     json << "]}";
+
     OFX::Host::PluginCache::clearPluginCache();
     std::cout.rdbuf(originalStdout);
     std::cout << json.str() << "\n";
@@ -563,12 +583,11 @@ int describeOpenFxPlugin(const std::string& folder, const std::string& identifie
     std::cout.rdbuf(originalStdout);
     return 5;
   } catch (...) {
-    std::cerr << "OpenFX descriptor query failed with an unknown native exception.\n";
+    std::cerr << "OpenFX descriptor query failed with an unknown exception.\n";
     OFX::Host::PluginCache::clearPluginCache();
     std::cout.rdbuf(originalStdout);
     return 6;
   }
-
 }
 
 static bool acceptedOfxStatus(OfxStatus status) {
