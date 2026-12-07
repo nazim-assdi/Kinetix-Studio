@@ -18,6 +18,10 @@ const writeJson = async (path, value) => {
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, JSON.stringify(value, null, 2) + '\n');
 };
+const writeText = async (path, value) => {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, value, 'utf8');
+};
 const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 
 async function fetchResponse(url, tries = 4) {
