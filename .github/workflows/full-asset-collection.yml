@@ -1,7 +1,17 @@
 name: Build Full Kinetix 2K Asset Collection
 
 on:
+  # Manual runs may create either the complete 2K or 4K set; pushes default to 2K.
   workflow_dispatch:
+    inputs:
+      resolution:
+        description: Texture and graphic export resolution
+        required: true
+        type: choice
+        default: "2048"
+        options:
+          - "2048"
+          - "4096"
   push:
     branches:
       - main
@@ -26,15 +36,15 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Generate 1,000 SVG icons and 1,000 transparent graphics
-        run: npm run assets:pack -- --pack graphics --resolution 2048
+        run: npm run assets:pack -- --pack graphics --resolution "${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}"
       - name: Zip graphics collection
         run: |
           mkdir -p archives
-          (cd dist-asset-packs && zip -1 -qr ../archives/Kinetix-Graphics-2K.zip graphics)
+          (cd dist-asset-packs && zip -1 -qr ../archives/Kinetix-Graphics-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}.zip graphics)
       - uses: actions/upload-artifact@v4
         with:
           name: Kinetix-Full-Graphics
-          path: archives/Kinetix-Graphics-2K.zip
+          path: archives/Kinetix-Graphics-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -82,15 +92,15 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
       - name: Generate 40 PBR materials and 200 maps
-        run: npm run assets:pack -- --pack pbr-family --family "${{ matrix.family }}" --resolution 2048
+        run: npm run assets:pack -- --pack pbr-family --family "${{ matrix.family }}" --resolution "${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}"
       - name: Zip PBR family
         run: |
           mkdir -p archives
-          (cd dist-asset-packs && zip -1 -qr "../archives/Kinetix-PBR-${{ matrix.family }}-2K.zip" "pbr-materials/${{ matrix.family }}")
+          (cd dist-asset-packs && zip -1 -qr "../archives/Kinetix-PBR-${{ matrix.family }}-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}.zip" "pbr-materials/${{ matrix.family }}")
       - uses: actions/upload-artifact@v4
         with:
           name: Kinetix-Full-PBR-${{ matrix.family }}
-          path: archives/Kinetix-PBR-${{ matrix.family }}-2K.zip
+          path: archives/Kinetix-PBR-${{ matrix.family }}-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -114,6 +124,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "kinetix-full-2k-assets-${{ github.run_number }}" archives/*.zip archives/SHA256SUMS.txt \
-            --title "Kinetix Full 2K Asset Collection #${{ github.run_number }}" \
-            --notes "Full 2K collection: 1,000 editable SVG icons, 1,000 transparent graphic exports and 1,000 PBR materials delivered as 25 family ZIP files (5 maps per material). Each archive contains manifests and material metadata."
+          gh release create "kinetix-full-${resExpr}-assets-${{ github.run_number }}" archives/*.zip archives/SHA256SUMS.txt \
+            --title "Kinetix Full ${resExpr} Asset Collection #${{ github.run_number }}" \
+            --notes "Full ${resExpr} collection: 1,000 editable SVG icons, 1,000 transparent graphic exports and 1,000 PBR materials delivered as 25 family ZIP files (5 maps per material). Each archive contains manifests and material metadata."
