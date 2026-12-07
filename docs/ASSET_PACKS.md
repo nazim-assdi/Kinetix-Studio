@@ -63,3 +63,17 @@ For a 4K output, use **Actions → Build Kinetix downloadable asset packs** and 
 ## Creative collection workflow
 
 Use **Actions → Build Kinetix Camera, SFX and 3D Asset Packs** to create the Camera Studio JSON presets, 150 WAV sound effects and 500 GLB models. The main-branch push workflow publishes three separate ZIP files.
+
+## Camera preset integration
+
+The 244 Camera Studio presets now appear in the Scene 3D Studio Camera Inspector when a Perspective Camera is selected. Camera Moves and Camera Transitions create native transform and focal-length/FOV keyframes at the current scene time. Camera Shot presets update focal length/framing metadata and lens settings. Camera Effect presets enable the mapped viewport effects where the renderer supports them; remaining physical-lens parameters are retained on the camera as editable metadata. Camera Rig presets store a named rig profile on the camera.
+
+## Recorded CC0 sound effects
+
+The Project Bin SFX tab loads the separate Kenney CC0 OGG manifest when the recorded pack is bundled. Recorded sounds can be auditioned and inserted as ordinary audio media clips; procedural synthesizer presets remain available as an additional library. Run `npm run assets:recorded-sfx` to download the original OGG files into `public/audio/recorded-sfx/` and `dist-asset-packs/sfx-recorded/`. The installer workflow downloads these files before the offline application bundle is built.
+
+The recorded SFX workflow publishes `Kinetix-Recorded-SFX-CC0.zip` with its source URLs, asset manifest and license information.
+
+## High-fidelity Poly Haven 3D library
+
+The separate `scripts/build-polyhaven-3d-pack.mjs` job downloads 500 original Poly Haven model assets, converts the provider's glTF variants to standalone GLB files, keeps source authors/tags/polycounts/URLs, and groups them in batches of 50. Run `npm run assets:polyhaven` to build `dist-asset-packs/polyhaven-3d/`. Use **Actions → Build Kinetix Poly Haven Photorealistic 3D Library** to publish the 10 ZIP parts, global manifest and CC0 license notice. These are artist-authored high-fidelity models; not every model is a photogrammetry scan. Each model retains Poly Haven CC0 provenance and the release uses a visible **Powered by Poly Haven** credit.
