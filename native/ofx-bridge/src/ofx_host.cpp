@@ -1215,20 +1215,20 @@ int main(int argc, char** argv) {
       const OfxRectI renderWindow{0, 0, context.width, context.height};
       const OfxRectD renderRoi{0.0, 0.0, static_cast<double>(context.width), static_cast<double>(context.height)};
       const OfxTime frame = context.time * context.fps;
-      OfxStatus status = instance.beginRenderAction(frame, frame, 1.0, false, scale, true, false);
+      OfxStatus status = instance->beginRenderAction(frame, frame, 1.0, false, scale, true, false);
       if (status != kOfxStatOK && status != kOfxStatReplyDefault) {
         std::cerr << "OpenFX begin-render action failed: " << status << "\n";
         return 7;
       }
       std::map<OFX::Host::ImageEffect::ClipInstance*, OfxRectD> rois;
-      status = instance.getRegionOfInterestAction(frame, scale, renderRoi, rois);
+      status = instance->getRegionOfInterestAction(frame, scale, renderRoi, rois);
       if (status != kOfxStatOK && status != kOfxStatReplyDefault) {
         std::cerr << "OpenFX region-of-interest action failed: " << status << "\n";
-        instance.endRenderAction(frame, frame, 1.0, false, scale, true, false);
+        instance->endRenderAction(frame, frame, 1.0, false, scale, true, false);
         return 8;
       }
-      status = instance.renderAction(frame, kOfxImageFieldNone, renderWindow, scale, true, false, false);
-      const OfxStatus endStatus = instance.endRenderAction(frame, frame, 1.0, false, scale, true, false);
+      status = instance->renderAction(frame, kOfxImageFieldNone, renderWindow, scale, true, false, false);
+      const OfxStatus endStatus = instance->endRenderAction(frame, frame, 1.0, false, scale, true, false);
       if (status != kOfxStatOK && status != kOfxStatReplyDefault) {
         std::cerr << "OpenFX frame render failed: " << status << "\n";
         return 9;
