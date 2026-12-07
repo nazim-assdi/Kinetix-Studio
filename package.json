@@ -20,7 +20,9 @@
     "test:visual-qa": "tsx --test src/engine/effectVisualQA.test.ts",
     "prepare:bundle-qa-media": "node scripts/prepare-bundled-qa-media.mjs",
     "assets:pack": "node --import tsx scripts/build-asset-packs.mjs",
-    "assets:smoke": "node --import tsx scripts/build-asset-packs.mjs --pack graphics --resolution 64 --smoke && node --import tsx scripts/build-asset-packs.mjs --pack pbr-family --family concrete --resolution 64 --smoke"
+    "assets:smoke": "node --import tsx scripts/build-asset-packs.mjs --pack graphics --resolution 64 --smoke && node --import tsx scripts/build-asset-packs.mjs --pack pbr-family --family concrete --resolution 64 --smoke",
+    "assets:creative": "node scripts/build-creative-asset-packs.mjs",
+    "assets:creative:smoke": "node --check scripts/build-creative-asset-packs.mjs && node scripts/build-creative-asset-packs.mjs --pack all --smoke"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
