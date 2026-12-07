@@ -1894,6 +1894,7 @@ function applyAdvancedPostEffect(
         const frameBytes = new Uint8Array(pixels.data);
         const renderPromise = bridge.renderOpenFxFrame({
           identifier: fx.nativeOpenFx.identifier,
+          instanceId: fx.id,
           width,
           height,
           fps: frameContext.fps,
