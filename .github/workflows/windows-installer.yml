@@ -40,6 +40,9 @@ jobs:
       - name: Type-check
         run: npm run lint
 
+      - name: Download recorded CC0 SFX for offline app bundle
+        run: npm run assets:recorded-sfx
+
       - name: Build Windows installer
         run: npm run dist:win
 
