@@ -615,7 +615,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
               <div className="text-[11px] text-[#A7F3D0] break-all">{completedRender.name}</div>
               <div className="text-[11px] text-[#9BA1AD]">
-                Saved to Videos \\ Kinetix Editor Renders and added to Project Bin ({(completedRender.size / (1024 * 1024)).toFixed(1)} MB). No folder permission prompt is required.
+                Saved to Videos \\ Kinetix Editor Renders ({(completedRender.size / (1024 * 1024)).toFixed(1)} MB). {formatId === 'h264'
+                  ? 'Added to Project Bin for immediate preview.'
+                  : 'Master codecs are kept as external master files and are not added to browser preview, since the browser may not decode them.'}
               </div>
               <button type="button" onClick={() => void window.kinetixDesktop?.revealRenderedMedia(completedRender.id)} className="mt-1 flex items-center gap-1.5 rounded-md border border-[#278779]/60 bg-[#173B36] px-2.5 py-1.5 text-[11px] font-semibold text-[#A7F3D0] hover:bg-[#1D5148]">
                 <FolderOpen className="h-3.5 w-3.5" /> Show in Folder
