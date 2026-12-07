@@ -1,0 +1,88 @@
+name: Build Kinetix Poly Haven Photorealistic 3D Library
+
+on:
+  workflow_dispatch:
+    inputs:
+      resolution:
+        description: Preferred Poly Haven download resolution
+        required: true
+        type: choice
+        default: "2k"
+        options:
+          - "1k"
+          - "2k"
+  push:
+    branches:
+      - main
+    paths:
+      - scripts/build-polyhaven-3d-pack.mjs
+      - .github/workflows/polyhaven-3d-assets.yml
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out Kinetix main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Download 500 original Poly Haven models and convert to GLB
+        env:
+          POLYHAVEN_MODEL_LIMIT: 500
+          POLYHAVEN_MODEL_RESOLUTION: ${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2k' }}
+        run: npm run assets:polyhaven
+      - name: Validate all 500 CC0 GLB assets
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFile, access } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const root = 'dist-asset-packs/polyhaven-3d';
+          const manifest = JSON.parse(await readFile(join(root, 'manifest.json'), 'utf8'));
+          if (manifest.total !== 500 || manifest.assets.length !== 500) {
+            throw new Error('Expected 500 Poly Haven models, found ' + manifest.assets.length);
+          }
+          for (const model of manifest.assets) {
+            if (model.license !== 'CC0-1.0' || model.source !== 'Poly Haven' || model.format !== 'glb') {
+              throw new Error('Invalid source metadata for ' + model.id);
+            }
+            await access(join(root, model.file));
+          }
+          console.log('Verified all 500 CC0 GLB assets.');
+          NODE
+      - name: Create ten model ZIP archives and checksums
+        shell: bash
+        run: |
+          mkdir -p archives
+          for folder in dist-asset-packs/polyhaven-3d/models/part-*; do
+            part_name="$(basename "$folder")"
+            (cd dist-asset-packs/polyhaven-3d && zip -1 -qr "../../../archives/Kinetix-PolyHaven-3D-${part_name}.zip" "models/${part_name}")
+          done
+          cp dist-asset-packs/polyhaven-3d/manifest.json archives/Kinetix-PolyHaven-3D-manifest.json
+          cp dist-asset-packs/polyhaven-3d/LICENSE.txt archives/Kinetix-PolyHaven-3D-LICENSE.txt
+          (cd archives && sha256sum *.zip > SHA256SUMS.txt)
+          ls -lh archives
+      - name: Upload downloadable artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kinetix-PolyHaven-500-Models
+          path: archives/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish permanent GitHub Release downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "kinetix-polyhaven-500-models-${{ github.run_number }}" archives/* \
+            --title "Kinetix Poly Haven 500 High-Fidelity CC0 Models #${{ github.run_number }}" \
+            --notes "500 high-fidelity artist-authored 3D models downloaded from Poly Haven and converted to standalone GLB. Each part contains 50 models. CC0-1.0. Source and author metadata are preserved in the global manifest. Includes Powered by Poly Haven credit."
