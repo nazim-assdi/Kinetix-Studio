@@ -5012,9 +5012,17 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
 
       if (transition.style === 'iris') {
+        const originX = vector.x < 0 ? 0 : vector.x > 0 ? width : centerX;
+        const originY = vector.y < 0 ? 0 : vector.y > 0 ? height : centerY;
+        const irisRadius = Math.max(
+          Math.hypot(originX, originY),
+          Math.hypot(width - originX, originY),
+          Math.hypot(originX, height - originY),
+          Math.hypot(width - originX, height - originY)
+        );
         drawTransitionParticipant(outgoing, 1);
         if (p > 0) drawClippedParticipant(incoming, 1, () => {
-          ctx.arc(centerX, centerY, maxRadius * p, 0, Math.PI * 2);
+          ctx.arc(originX, originY, irisRadius * p, 0, Math.PI * 2);
         });
         return;
       }
@@ -5038,13 +5046,18 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
 
       if (transition.style === 'push' || transition.style === 'whip') {
+        const motionBlur = transition.style === 'whip' ? Math.sin(Math.PI * p) * 14 * strength : 0;
+        if (direction === 'center') {
+          drawTransitionParticipant(outgoing, 1, 0, 0, 1 + 0.08 * p, undefined, 0, motionBlur);
+          drawTransitionParticipant(incoming, p, 0, 0, 0.68 + 0.32 * p, undefined, 0, motionBlur);
+          return;
+        }
         const travelX = width * (transition.style === 'whip' ? 1.15 : 1) * strength;
         const travelY = height * (transition.style === 'whip' ? 1.15 : 1) * strength;
         const incomingX = vector.x * travelX * (1 - p);
         const incomingY = vector.y * travelY * (1 - p);
         const outgoingX = -vector.x * travelX * p;
         const outgoingY = -vector.y * travelY * p;
-        const motionBlur = transition.style === 'whip' ? Math.sin(Math.PI * p) * 14 * strength : 0;
         drawTransitionParticipant(outgoing, 1, outgoingX, outgoingY, 1, undefined, 0, motionBlur);
         drawTransitionParticipant(incoming, 1, incomingX, incomingY, 1, undefined, 0, motionBlur);
         return;
@@ -5052,16 +5065,30 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
       if (transition.style === 'zoom') {
         const startScale = Math.max(0.58, 0.92 - (strength - 1) * 0.12);
-        drawTransitionParticipant(outgoing, 1, 0, 0, 1 + 0.08 * p * strength);
-        drawTransitionParticipant(incoming, p, 0, 0, startScale + (1 - startScale) * p);
+        const drift = Math.min(width, height) * 0.07 * strength;
+        drawTransitionParticipant(
+          outgoing, 1, -vector.x * drift * p, -vector.y * drift * p,
+          1 + 0.08 * p * strength
+        );
+        drawTransitionParticipant(
+          incoming, p, vector.x * drift * (1 - p), vector.y * drift * (1 - p),
+          startScale + (1 - startScale) * p
+        );
         return;
       }
 
       if (transition.style === 'spin') {
         const spinSign = vector.x + vector.y < 0 ? -1 : 1;
         const turn = Math.PI * 1.35 * strength;
-        drawTransitionParticipant(outgoing, 1 - p * 0.35, 0, 0, 1 - 0.2 * p, undefined, -spinSign * turn * p);
-        drawTransitionParticipant(incoming, p, 0, 0, 0.58 + 0.42 * p, undefined, spinSign * turn * (1 - p));
+        const drift = Math.min(width, height) * 0.08 * strength;
+        drawTransitionParticipant(
+          outgoing, 1 - p * 0.35, -vector.x * drift * p, -vector.y * drift * p,
+          1 - 0.2 * p, undefined, -spinSign * turn * p
+        );
+        drawTransitionParticipant(
+          incoming, p, vector.x * drift * (1 - p), vector.y * drift * (1 - p),
+          0.58 + 0.42 * p, undefined, spinSign * turn * (1 - p)
+        );
         return;
       }
 
@@ -5076,11 +5103,13 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           if (p < start) continue;
           const local = Math.max(0, Math.min(1, (p - start) / Math.max(0.001, 1 - start)));
           const bandHeight = height / bands + 1;
-          const offset = vector.x * offsetLimit * (1 - local) * (index % 2 === 0 ? 1 : -0.55);
+          const offsetX = (vector.x !== 0 ? vector.x : (index % 2 === 0 ? 1 : -1) * 0.35)
+            * offsetLimit * (1 - local) * (index % 2 === 0 ? 1 : -0.55);
+          const offsetY = vector.y * offsetLimit * (1 - local) * (index % 3 === 0 ? 1 : -0.3);
           const y = index * height / bands;
           drawClippedParticipant(incoming, 1, () => {
             ctx.rect(0, y, width, bandHeight);
-          }, offset, 0, 1, 0, (1 - local) * 2);
+          }, offsetX, offsetY, 1, 0, (1 - local) * 2);
         }
         return;
       }
@@ -5089,10 +5118,19 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         crossDissolve();
         const flashAlpha = Math.max(0, Math.min(0.92, Math.sin(Math.PI * p) * 0.72 * strength));
         if (flashAlpha > 0.001) {
+          const flashVector = direction === 'center' ? { x: 1, y: 1 } : vector;
+          const flash = ctx.createLinearGradient(
+            flashVector.x < 0 ? width : 0, flashVector.y < 0 ? height : 0,
+            flashVector.x > 0 ? width : 0, flashVector.y > 0 ? height : 0
+          );
+          flash.addColorStop(0, 'rgba(255,255,255,0.16)');
+          flash.addColorStop(0.44, 'rgba(255,255,255,0.9)');
+          flash.addColorStop(0.56, 'rgba(255,255,255,1)');
+          flash.addColorStop(1, 'rgba(255,255,255,0.12)');
           ctx.save();
           ctx.globalCompositeOperation = 'screen';
           ctx.globalAlpha = flashAlpha;
-          ctx.fillStyle = '#FFFFFF';
+          ctx.fillStyle = flash;
           ctx.fillRect(0, 0, width, height);
           ctx.restore();
         }
@@ -5103,9 +5141,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         crossDissolve();
         const burnAlpha = Math.max(0, Math.min(0.85, Math.sin(Math.PI * p) * 0.58 * strength));
         if (burnAlpha > 0.001) {
+          const burnVector = direction === 'center' ? { x: 1, y: 1 } : vector;
           const gradient = ctx.createLinearGradient(
-            vector.x < 0 ? width : 0, vector.y < 0 ? height : 0,
-            vector.x > 0 ? width : 0, vector.y > 0 ? height : 0
+            burnVector.x < 0 ? width : 0, burnVector.y < 0 ? height : 0,
+            burnVector.x > 0 ? width : 0, burnVector.y > 0 ? height : 0
           );
           gradient.addColorStop(0, 'rgba(255,45,8,0)');
           gradient.addColorStop(0.34, 'rgba(255,95,18,0.72)');
@@ -5123,7 +5162,15 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
       if (transition.style === 'blur-dissolve') {
         const blur = Math.sin(Math.PI * p) * 20 * strength;
-        crossDissolve(blur);
+        const drift = Math.min(width, height) * 0.035 * strength;
+        drawTransitionParticipant(
+          outgoing, 1, -vector.x * drift * p, -vector.y * drift * p,
+          1 + 0.025 * p, undefined, 0, blur
+        );
+        drawTransitionParticipant(
+          incoming, p, vector.x * drift * (1 - p), vector.y * drift * (1 - p),
+          0.96 + 0.04 * p, undefined, 0, blur
+        );
         return;
       }
 
