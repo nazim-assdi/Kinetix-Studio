@@ -1747,7 +1747,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     key={track.id}
                     data-track-id={track.id}
                     style={{ height: expandedHeight }}
-                    className="relative overflow-hidden"
                     onDragOver={(e) => {
                       e.preventDefault();
                       const hasTransitionPreset = Array.from(e.dataTransfer.types).includes('application/x-kinetix-transition');
@@ -1801,7 +1800,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       const assetId = e.dataTransfer.getData('application/x-kinetix-asset');
                       if (assetId) onDropAssetOnTrack(assetId, track.id, dropTime);
                     }}
-                    className={`relative ${
+                    className={`relative overflow-hidden ${
                       track.locked ? 'opacity-60' : ''
                     } ${tool === 'razor' ? 'cursor-crosshair' : ''}`}
                     onClick={(event) => handleTrackGapClick(event, track, trackClips, baseHeight)}
