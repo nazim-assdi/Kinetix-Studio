@@ -7,9 +7,9 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { createEffectInstance, EFFECT_LIBRARY } from './timelineOps';
 import { createTimelineTransition } from './transitions';
 import { MEGA_CATALOG } from '../data/megaCatalog';
-import type { TimelineClip, TimelineTrack } from '../types/editor';
+import type { EffectItem, TimelineClip, TimelineTrack } from '../types/editor';
 import { renderRegisteredPluginEffect, listRegisteredEffectPlugins } from './effectPlugins';
-import type { EffectItem, TimelineClip } from '../types/editor';
+
 import { createMediaCache, renderCompositionFrame, settleNativeOpenFxFrame } from '../renderer/canvasRenderer';
 
 const mediaDir = resolve(process.env.KINETIX_QA_MEDIA_DIR ?? 'artifacts/visual-qa-media');
