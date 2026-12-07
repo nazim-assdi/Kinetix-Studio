@@ -4526,6 +4526,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             surfaceContext.clearRect(0, 0, width, height);
 
             const sourceId = metadata.inputConnections?.[input.name];
+            // Preserve OFX optional-clip semantics: an unconnected optional input
+            // remains disconnected, rather than becoming a connected transparent frame.
+            if (!sourceId && input.isOptional) continue;
             const sourceClip = sourceId ? clips.find((candidate) => candidate.id === sourceId) : undefined;
             const isActive = Boolean(sourceClip &&
               sourceClip.id !== clip.id &&
