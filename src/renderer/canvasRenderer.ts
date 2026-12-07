@@ -4892,7 +4892,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       offsetX = 0,
       offsetY = 0,
       scale = 1,
-      revealRect?: { x: number; y: number; width: number; height: number }
+      revealRect?: { x: number; y: number; width: number; height: number },
+      rotation = 0,
+      blur = 0
     ) => {
       ctx.save();
       if (revealRect) {
@@ -4900,14 +4902,16 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         ctx.rect(revealRect.x, revealRect.y, revealRect.width, revealRect.height);
         ctx.clip();
       }
-      if (offsetX !== 0 || offsetY !== 0 || scale !== 1) {
+      if (offsetX !== 0 || offsetY !== 0 || scale !== 1 || rotation !== 0) {
         ctx.beginPath();
         ctx.rect(0, 0, width, height);
         ctx.clip();
         ctx.translate(width / 2 + offsetX, height / 2 + offsetY);
+        if (rotation !== 0) ctx.rotate(rotation);
         ctx.scale(scale, scale);
         ctx.translate(-width / 2, -height / 2);
       }
+      if (blur > 0.01) ctx.filter = 'blur(' + Math.min(48, blur).toFixed(2) + 'px)';
       const boundedAlpha = Math.max(0, Math.min(1, alpha));
       ctx.globalAlpha = boundedAlpha;
       const box = drawSingleClipToContext(ctx, clip, false, boundedAlpha);
@@ -4915,11 +4919,50 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (box) selectedBox = box;
     };
 
+    const drawClippedParticipant = (
+      clip: TimelineClip,
+      alpha: number,
+      buildClipPath: () => void,
+      offsetX = 0,
+      offsetY = 0,
+      scale = 1,
+      rotation = 0,
+      blur = 0
+    ) => {
+      ctx.save();
+      ctx.beginPath();
+      buildClipPath();
+      ctx.clip();
+      drawTransitionParticipant(clip, alpha, offsetX, offsetY, scale, undefined, rotation, blur);
+      ctx.restore();
+    };
+
+    const transitionDirectionVectors = {
+      left: { x: -1, y: 0 },
+      right: { x: 1, y: 0 },
+      up: { x: 0, y: -1 },
+      down: { x: 0, y: 1 },
+      'top-left': { x: -0.7071, y: -0.7071 },
+      'top-right': { x: 0.7071, y: -0.7071 },
+      'bottom-left': { x: -0.7071, y: 0.7071 },
+      'bottom-right': { x: 0.7071, y: 0.7071 },
+      center: { x: 0, y: 0 },
+    } as const;
+
     const drawEditPointTransition = (pair: (typeof activeTransitions)[number]) => {
       const { outgoing, incoming, transition, progress } = pair;
       const p = Math.max(0, Math.min(1, progress));
       const direction = transition.direction;
+      const vector = transitionDirectionVectors[direction];
       const strength = Math.max(0.5, Math.min(1.8, transition.intensity));
+      const centerX = width / 2;
+      const centerY = height / 2;
+      const maxRadius = Math.hypot(centerX, centerY);
+      const crossDissolve = (blur = 0) => {
+        drawTransitionParticipant(outgoing, 1, 0, 0, 1, undefined, 0, blur);
+        drawTransitionParticipant(incoming, p, 0, 0, 1, undefined, 0, blur);
+      };
+
       if (transition.style === 'dip-black' || transition.style === 'dip-white') {
         if (p < 0.5) drawTransitionParticipant(outgoing, 1);
         else drawTransitionParticipant(incoming, 1);
@@ -4933,37 +4976,185 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
         return;
       }
+
       if (transition.style === 'wipe') {
         drawTransitionParticipant(outgoing, 1);
-        const revealWidth = width * p;
-        const revealHeight = height * p;
-        const revealRect = direction === 'right'
-          ? { x: width - revealWidth, y: 0, width: revealWidth, height }
-          : direction === 'up'
-            ? { x: 0, y: height - revealHeight, width, height: revealHeight }
-            : direction === 'down'
-              ? { x: 0, y: 0, width, height: revealHeight }
-              : { x: 0, y: 0, width: revealWidth, height };
-        if (p > 0) drawTransitionParticipant(incoming, 1, 0, 0, 1, revealRect);
+        if (p <= 0) return;
+        if (direction === 'left' || direction === 'right' || direction === 'up' || direction === 'down') {
+          const revealRect = direction === 'right'
+            ? { x: width * (1 - p), y: 0, width: width * p, height }
+            : direction === 'up'
+              ? { x: 0, y: 0, width, height: height * p }
+              : direction === 'down'
+                ? { x: 0, y: height * (1 - p), width, height: height * p }
+                : { x: 0, y: 0, width: width * p, height };
+          drawTransitionParticipant(incoming, 1, 0, 0, 1, revealRect);
+          return;
+        }
+        if (direction === 'center') {
+          drawClippedParticipant(incoming, 1, () => {
+            ctx.arc(centerX, centerY, maxRadius * p, 0, Math.PI * 2);
+          });
+          return;
+        }
+        const k = p * 2;
+        let points: Array<[number, number]> = k <= 1
+          ? [[0, 0], [k, 0], [0, k]]
+          : [[0, 0], [1, 0], [1, k - 1], [k - 1, 1], [0, 1]];
+        if (direction.includes('right')) points = points.map(([x, y]): [number, number] => [1 - x, y]);
+        if (direction.includes('bottom')) points = points.map(([x, y]): [number, number] => [x, 1 - y]);
+        drawClippedParticipant(incoming, 1, () => {
+          ctx.moveTo(points[0][0] * width, points[0][1] * height);
+          points.slice(1).forEach(([x, y]) => ctx.lineTo(x * width, y * height));
+          ctx.closePath();
+        });
         return;
       }
-      if (transition.style === 'push') {
-        const travelX = width * strength;
-        const travelY = height * strength;
-        const incomingX = direction === 'left' ? -travelX * (1 - p) : direction === 'right' ? travelX * (1 - p) : 0;
-        const outgoingX = direction === 'left' ? travelX * p : direction === 'right' ? -travelX * p : 0;
-        const incomingY = direction === 'up' ? -travelY * (1 - p) : direction === 'down' ? travelY * (1 - p) : 0;
-        const outgoingY = direction === 'up' ? travelY * p : direction === 'down' ? -travelY * p : 0;
-        drawTransitionParticipant(outgoing, 1, outgoingX, outgoingY);
-        drawTransitionParticipant(incoming, 1, incomingX, incomingY);
-        return;
-      }
-      if (transition.style === 'zoom') {
+
+      if (transition.style === 'iris') {
         drawTransitionParticipant(outgoing, 1);
-        const startScale = Math.max(0.72, 0.94 - (strength - 1) * 0.06);
+        if (p > 0) drawClippedParticipant(incoming, 1, () => {
+          ctx.arc(centerX, centerY, maxRadius * p, 0, Math.PI * 2);
+        });
+        return;
+      }
+
+      if (transition.style === 'radial') {
+        drawTransitionParticipant(outgoing, 1);
+        if (p > 0) {
+          const startAngles = {
+            left: Math.PI, right: 0, up: -Math.PI / 2, down: Math.PI / 2,
+            'top-left': -Math.PI * 3 / 4, 'top-right': -Math.PI / 4,
+            'bottom-left': Math.PI * 3 / 4, 'bottom-right': Math.PI / 4, center: -Math.PI / 2,
+          } as const;
+          const startAngle = startAngles[direction];
+          drawClippedParticipant(incoming, 1, () => {
+            ctx.moveTo(centerX, centerY);
+            ctx.arc(centerX, centerY, maxRadius, startAngle, startAngle + Math.PI * 2 * p);
+            ctx.closePath();
+          });
+        }
+        return;
+      }
+
+      if (transition.style === 'push' || transition.style === 'whip') {
+        const travelX = width * (transition.style === 'whip' ? 1.15 : 1) * strength;
+        const travelY = height * (transition.style === 'whip' ? 1.15 : 1) * strength;
+        const incomingX = vector.x * travelX * (1 - p);
+        const incomingY = vector.y * travelY * (1 - p);
+        const outgoingX = -vector.x * travelX * p;
+        const outgoingY = -vector.y * travelY * p;
+        const motionBlur = transition.style === 'whip' ? Math.sin(Math.PI * p) * 14 * strength : 0;
+        drawTransitionParticipant(outgoing, 1, outgoingX, outgoingY, 1, undefined, 0, motionBlur);
+        drawTransitionParticipant(incoming, 1, incomingX, incomingY, 1, undefined, 0, motionBlur);
+        return;
+      }
+
+      if (transition.style === 'zoom') {
+        const startScale = Math.max(0.58, 0.92 - (strength - 1) * 0.12);
+        drawTransitionParticipant(outgoing, 1, 0, 0, 1 + 0.08 * p * strength);
         drawTransitionParticipant(incoming, p, 0, 0, startScale + (1 - startScale) * p);
         return;
       }
+
+      if (transition.style === 'spin') {
+        const spinSign = vector.x + vector.y < 0 ? -1 : 1;
+        const turn = Math.PI * 1.35 * strength;
+        drawTransitionParticipant(outgoing, 1 - p * 0.35, 0, 0, 1 - 0.2 * p, undefined, -spinSign * turn * p);
+        drawTransitionParticipant(incoming, p, 0, 0, 0.58 + 0.42 * p, undefined, spinSign * turn * (1 - p));
+        return;
+      }
+
+      if (transition.style === 'glitch') {
+        drawTransitionParticipant(outgoing, 1);
+        const bands = 18;
+        const offsetLimit = Math.max(8, Math.min(width, height) * 0.12 * strength);
+        for (let index = 0; index < bands; index++) {
+          const thresholdSeed = Math.sin((index + 1) * 127.1 + 311.7) * 43758.5453;
+          const threshold = thresholdSeed - Math.floor(thresholdSeed);
+          const start = threshold * 0.82;
+          if (p < start) continue;
+          const local = Math.max(0, Math.min(1, (p - start) / Math.max(0.001, 1 - start)));
+          const bandHeight = height / bands + 1;
+          const offset = vector.x * offsetLimit * (1 - local) * (index % 2 === 0 ? 1 : -0.55);
+          const y = index * height / bands;
+          drawClippedParticipant(incoming, 1, () => {
+            ctx.rect(0, y, width, bandHeight);
+          }, offset, 0, 1, 0, (1 - local) * 2);
+        }
+        return;
+      }
+
+      if (transition.style === 'flash') {
+        crossDissolve();
+        const flashAlpha = Math.max(0, Math.min(0.92, Math.sin(Math.PI * p) * 0.72 * strength));
+        if (flashAlpha > 0.001) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          ctx.globalAlpha = flashAlpha;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+        }
+        return;
+      }
+
+      if (transition.style === 'film-burn') {
+        crossDissolve();
+        const burnAlpha = Math.max(0, Math.min(0.85, Math.sin(Math.PI * p) * 0.58 * strength));
+        if (burnAlpha > 0.001) {
+          const gradient = ctx.createLinearGradient(
+            vector.x < 0 ? width : 0, vector.y < 0 ? height : 0,
+            vector.x > 0 ? width : 0, vector.y > 0 ? height : 0
+          );
+          gradient.addColorStop(0, 'rgba(255,45,8,0)');
+          gradient.addColorStop(0.34, 'rgba(255,95,18,0.72)');
+          gradient.addColorStop(0.62, 'rgba(255,204,74,0.9)');
+          gradient.addColorStop(1, 'rgba(255,235,180,0)');
+          ctx.save();
+          ctx.globalCompositeOperation = 'screen';
+          ctx.globalAlpha = burnAlpha;
+          ctx.fillStyle = gradient;
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+        }
+        return;
+      }
+
+      if (transition.style === 'blur-dissolve') {
+        const blur = Math.sin(Math.PI * p) * 20 * strength;
+        crossDissolve(blur);
+        return;
+      }
+
+      if (transition.style === 'tile-shatter') {
+        drawTransitionParticipant(outgoing, 1);
+        const columns = 8;
+        const rows = 6;
+        const tileWidth = width / columns;
+        const tileHeight = height / rows;
+        const offset = Math.min(width, height) * 0.045 * strength;
+        for (let row = 0; row < rows; row++) {
+          for (let column = 0; column < columns; column++) {
+            const seed = Math.sin((column + 1) * 127.1 + (row + 1) * 311.7 + 17) * 43758.5453;
+            const order = seed - Math.floor(seed);
+            if (p < order) continue;
+            const local = Math.max(0, Math.min(1, (p - order) / Math.max(0.001, 1 - order)));
+            const x = column * tileWidth;
+            const y = row * tileHeight;
+            drawClippedParticipant(incoming, 1, () => {
+              ctx.rect(x, y, tileWidth + 1, tileHeight + 1);
+            },
+            vector.x * offset * (1 - local),
+            vector.y * offset * (1 - local),
+            0.94 + 0.06 * local,
+            (1 - local) * 0.05,
+            (1 - local) * 1.6);
+          }
+        }
+        return;
+      }
+
       // A true alpha cross-dissolve: the outgoing image remains underneath while
       // the incoming image is composited over it from transparent to opaque.
       drawTransitionParticipant(outgoing, 1);

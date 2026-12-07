@@ -121,29 +121,73 @@ export function createTimelineTransition(
   fps: number
 ): TimelineTransition {
   const identity = `${item.id} ${item.name} ${item.basePresetId ?? ''}`.toLowerCase();
-  const style: TimelineTransition['style'] = identity.includes('zoom') || identity.includes('punch')
-    ? 'zoom'
-    : identity.includes('whip') || identity.includes('spin') || identity.includes('slam')
-      ? 'push'
-      : identity.includes('glitch') || identity.includes('sweep')
-        ? 'wipe'
-        : identity.includes('light') || identity.includes('flash') || identity.includes('burn')
-          ? 'dip-white'
-          : identity.includes('impact')
-            ? 'dip-black'
-            : 'cross-dissolve';
-  const rawDirection = item.motionVariant?.direction ?? 'left';
-  const direction: TimelineTransitionDirection = rawDirection === 'up' || rawDirection === 'down'
-    ? rawDirection
-    : rawDirection === 'right' || rawDirection === 'top-right' || rawDirection === 'bottom-right'
-      ? 'right'
-      : rawDirection === 'top-left' || rawDirection === 'bottom-left'
-        ? 'left'
-        : 'left';
-  const minDuration = 2 / Math.max(1, fps);
+  const supportedStyles: TimelineTransition['style'][] = [
+    'cross-dissolve', 'dip-black', 'dip-white', 'wipe', 'push', 'zoom',
+    'whip', 'spin', 'glitch', 'flash', 'film-burn', 'blur-dissolve',
+    'iris', 'radial', 'tile-shatter',
+  ];
+  const explicitStyle = item.transitionStyle && supportedStyles.includes(item.transitionStyle)
+    ? item.transitionStyle
+    : undefined;
+  const baseId = (item.basePresetId ?? item.id).toLowerCase();
+  const legacyStyleByBaseId: Record<string, TimelineTransition['style']> = {
+    'whip_pan_transition': 'whip',
+    'zoom_punch_transition': 'zoom',
+    'glitch_flicker_in': 'glitch',
+    'film_burn_flash': 'flash',
+    'flip_3d_in': 'spin',
+    'kinetic_scale_drop': 'push',
+    'iris_reveal_transition': 'iris',
+    'radial_wipe_transition': 'radial',
+    'prism_flash_transition': 'flash',
+    'film_burn_transition': 'film-burn',
+    'soft_focus_dissolve_transition': 'blur-dissolve',
+    'digital_tile_shatter_transition': 'tile-shatter',
+  };
+  const inferredStyle: TimelineTransition['style'] = identity.includes('tile') || identity.includes('shatter') || identity.includes('block dissolve')
+    ? 'tile-shatter'
+    : identity.includes('iris') || identity.includes('circle reveal')
+      ? 'iris'
+      : identity.includes('radial')
+        ? 'radial'
+        : identity.includes('film burn')
+          ? 'film-burn'
+          : identity.includes('blur') || identity.includes('focus dissolve')
+            ? 'blur-dissolve'
+            : identity.includes('glitch')
+              ? 'glitch'
+              : identity.includes('flash') || identity.includes('flare')
+                ? 'flash'
+                : identity.includes('whip')
+                  ? 'whip'
+                  : identity.includes('spin') || identity.includes('flip')
+                    ? 'spin'
+                    : identity.includes('zoom') || identity.includes('punch')
+                      ? 'zoom'
+                      : identity.includes('slam') || identity.includes('impact') || identity.includes('push')
+                        ? 'push'
+                        : identity.includes('wipe') || identity.includes('sweep')
+                          ? 'wipe'
+                          : 'cross-dissolve';
+  const style = explicitStyle ?? legacyStyleByBaseId[baseId] ?? inferredStyle;
+
+  const allowedDirections: TimelineTransitionDirection[] = [
+    'left', 'right', 'up', 'down', 'top-left', 'top-right',
+    'bottom-left', 'bottom-right', 'center',
+  ];
+  const requestedDirection = item.motionVariant?.direction;
+  const direction = requestedDirection && allowedDirections.includes(requestedDirection)
+    ? requestedDirection
+    : 'left';
+
+  const safeFps = Number.isFinite(fps) && fps > 0 ? fps : 30;
+  const minDuration = 2 / Math.max(1, safeFps);
   const requestedDuration = item.motionVariant?.duration ?? 0.75;
-  const duration = Math.max(minDuration, Math.min(3.5, requestedDuration));
-  const intensity = Math.max(0.5, Math.min(1.8, item.motionVariant?.intensity ?? 1));
+  const safeDuration = Number.isFinite(requestedDuration) ? requestedDuration : 0.75;
+  const duration = Math.max(minDuration, Math.min(3.5, safeDuration));
+  const requestedIntensity = item.motionVariant?.intensity ?? 1;
+  const safeIntensity = Number.isFinite(requestedIntensity) ? requestedIntensity : 1;
+  const intensity = Math.max(0.5, Math.min(1.8, safeIntensity));
 
   return {
     id: `transition_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,

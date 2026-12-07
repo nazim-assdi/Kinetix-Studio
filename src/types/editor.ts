@@ -865,8 +865,13 @@ export interface TimelineTrack {
   audioFx?: Partial<Record<AudioFxId, number>>;
 }
 
-export type TimelineTransitionStyle = 'cross-dissolve' | 'dip-black' | 'dip-white' | 'wipe' | 'push' | 'zoom';
-export type TimelineTransitionDirection = 'left' | 'right' | 'up' | 'down';
+export type TimelineTransitionStyle =
+  | 'cross-dissolve' | 'dip-black' | 'dip-white' | 'wipe' | 'push' | 'zoom'
+  | 'whip' | 'spin' | 'glitch' | 'flash' | 'film-burn' | 'blur-dissolve'
+  | 'iris' | 'radial' | 'tile-shatter';
+export type TimelineTransitionDirection =
+  | 'left' | 'right' | 'up' | 'down'
+  | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'center';
 
 export interface TimelineTransition {
   id: string;
@@ -997,6 +1002,8 @@ export interface MotionPresetItem {
   description: string;
   accentColor: string;
   sfxPreset?: SfxPresetName;
+  /** Explicit two-clip edit-point renderer used by transition-library presets. */
+  transitionStyle?: TimelineTransitionStyle;
   basePresetId?: string;
   effectType?: EffectType;
   effectParams?: Record<string, number>;

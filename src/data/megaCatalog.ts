@@ -6,6 +6,7 @@ import {
   ParticleLayerProps,
   PresetPackVendor,
   ShapeLayerProps,
+  TimelineTransitionStyle,
 } from '../types/editor';
 import { MOTION_PRESET_PACKS } from './motionPresets';
 import { COLOR_PALETTES } from './colorPalettes';
@@ -216,19 +217,26 @@ function buildMegaCatalog(): MotionPresetItem[] {
 
   const vendors: PresetPackVendor[] = ['FX'];
 
-  // 1. Transition Pack with SFX (240 items)
+  // 1. Transition Pack: 12 distinct renderers × 9 directions × 4 timing/intensity tiers = 432 variants.
   const transitionBases: {
     prefix: string;
     basePresetId: string;
+    transitionStyle: TimelineTransitionStyle;
     sfxPreset: 'sfx-whoosh' | 'sfx-glitch' | 'sfx-boom' | 'sfx-shimmer';
     accentColor: string;
   }[] = [
-    { prefix: 'Whip Pan', basePresetId: 'whip_pan_transition', sfxPreset: 'sfx-whoosh', accentColor: '#EC4899' },
-    { prefix: 'Zoom Punch', basePresetId: 'zoom_punch_transition', sfxPreset: 'sfx-boom', accentColor: '#F59E0B' },
-    { prefix: 'Cyber Glitch Cut', basePresetId: 'glitch_flicker_in', sfxPreset: 'sfx-glitch', accentColor: '#F43F5E' },
-    { prefix: 'Anamorphic Light Sweep', basePresetId: 'film_burn_flash', sfxPreset: 'sfx-shimmer', accentColor: '#38BDF8' },
-    { prefix: '3D Card Spin', basePresetId: 'flip_3d_in', sfxPreset: 'sfx-whoosh', accentColor: '#8B5CF6' },
-    { prefix: 'Impact Slam', basePresetId: 'kinetic_scale_drop', sfxPreset: 'sfx-boom', accentColor: '#6366F1' },
+    { prefix: 'Whip Pan Blur', basePresetId: 'whip_pan_transition', transitionStyle: 'whip', sfxPreset: 'sfx-whoosh', accentColor: '#EC4899' },
+    { prefix: 'Zoom Punch', basePresetId: 'zoom_punch_transition', transitionStyle: 'zoom', sfxPreset: 'sfx-boom', accentColor: '#F59E0B' },
+    { prefix: 'Cyber Glitch Cut', basePresetId: 'glitch_flicker_in', transitionStyle: 'glitch', sfxPreset: 'sfx-glitch', accentColor: '#F43F5E' },
+    { prefix: 'Directional Wipe', basePresetId: 'film_burn_flash', transitionStyle: 'wipe', sfxPreset: 'sfx-shimmer', accentColor: '#38BDF8' },
+    { prefix: '3D Card Spin', basePresetId: 'flip_3d_in', transitionStyle: 'spin', sfxPreset: 'sfx-whoosh', accentColor: '#8B5CF6' },
+    { prefix: 'Impact Push', basePresetId: 'kinetic_scale_drop', transitionStyle: 'push', sfxPreset: 'sfx-boom', accentColor: '#6366F1' },
+    { prefix: 'Iris Reveal', basePresetId: 'iris_reveal_transition', transitionStyle: 'iris', sfxPreset: 'sfx-shimmer', accentColor: '#A78BFA' },
+    { prefix: 'Radial Sweep', basePresetId: 'radial_wipe_transition', transitionStyle: 'radial', sfxPreset: 'sfx-whoosh', accentColor: '#22D3EE' },
+    { prefix: 'Prism Flash Burst', basePresetId: 'prism_flash_transition', transitionStyle: 'flash', sfxPreset: 'sfx-shimmer', accentColor: '#FBBF24' },
+    { prefix: 'Film Burn Dissolve', basePresetId: 'film_burn_transition', transitionStyle: 'film-burn', sfxPreset: 'sfx-shimmer', accentColor: '#F97316' },
+    { prefix: 'Soft Focus Dissolve', basePresetId: 'soft_focus_dissolve_transition', transitionStyle: 'blur-dissolve', sfxPreset: 'sfx-whoosh', accentColor: '#93C5FD' },
+    { prefix: 'Digital Tile Shatter', basePresetId: 'digital_tile_shatter_transition', transitionStyle: 'tile-shatter', sfxPreset: 'sfx-glitch', accentColor: '#A3E635' },
   ];
   const directions: { label: string; value: NonNullable<MotionPresetItem['motionVariant']>['direction'] }[] = [
     { label: 'From Left', value: 'left' },
@@ -239,8 +247,7 @@ function buildMegaCatalog(): MotionPresetItem[] {
     { label: 'Top Right', value: 'top-right' },
     { label: 'Bottom Left', value: 'bottom-left' },
     { label: 'Bottom Right', value: 'bottom-right' },
-    { label: 'Center Punch', value: 'center' },
-    { label: 'Diagonal Sweep', value: 'bottom-right' },
+    { label: 'Center Reveal', value: 'center' },
   ];
   const intensities = [
     { label: 'Soft', value: 0.65, duration: 0.85 },
@@ -263,6 +270,7 @@ function buildMegaCatalog(): MotionPresetItem[] {
           accentColor: tb.accentColor,
           sfxPreset: tb.sfxPreset,
           basePresetId: tb.basePresetId,
+          transitionStyle: tb.transitionStyle,
           motionVariant: { direction: dir.value, intensity: inten.value, duration: inten.duration },
         });
         seq++;
