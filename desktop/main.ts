@@ -658,6 +658,10 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
     return { clipName, bytes };
   }) : [];
   if (new Set(inputs.map((input) => input.clipName)).size !== inputs.length) throw new Error('Auxiliary OpenFX clip names must be unique.');
+  const workerMemoryBytes = expectedBytes * (1 + inputs.length);
+  if (workerMemoryBytes > 64 * 1024 * 1024) {
+    throw new Error('This OpenFX multi-input graph exceeds the 64 MiB worker frame-memory budget. Reduce preview resolution or connect fewer inputs.');
+  }
   const overrides = Object.entries(request.params ?? {}).slice(0, 64).map(([key, value]) => {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) return '';
     const safeValue = typeof value === 'number'

@@ -2704,7 +2704,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                     <span className="font-mono text-[#9B8A72]">{inputClip.name}</span>
                                   </span>
                                   <select aria-label={'OpenFX input connection ' + inputClip.name}
-                                    value={fx.nativeOpenFx.inputConnections?.[inputClip.name] ?? ''}
+                                    value={fx.nativeOpenFx?.inputConnections?.[inputClip.name] ?? ''}
                                     onChange={(event) => {
                                       const next = { ...(fx.nativeOpenFx?.inputConnections ?? {}) };
                                       if (event.target.value) next[inputClip.name] = event.target.value;
