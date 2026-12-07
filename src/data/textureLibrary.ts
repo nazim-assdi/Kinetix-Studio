@@ -140,12 +140,17 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
       const grain = preset.scale * (0.6 + (preset.index % 7) * 0.08);
       if (preset.pattern === 'wood') {
         const warp = (n0 - 0.5) * 0.2 + (n1 - 0.5) * 0.08;
-        pattern = 0.52 + 0.23 * Math.sin((v + warp) * size * 0.12 * grain + n2 * 3.4) + (n2 - 0.5) * 0.5;
+        const grainCycles = 9 + (preset.index % 9);
+        const phase = (v * grainCycles + warp * 0.16 + n2 * 0.025) * Math.PI * 2;
+        pattern = 0.52 + 0.23 * Math.sin(phase) + (n2 - 0.5) * 0.5;
       } else if (preset.pattern === 'metal') {
-        pattern = 0.54 + (n3 - 0.5) * 0.35 + Math.sin((preset.index % 2 ? v : u) * size * (0.75 + grain * 0.3)) * 0.055;
+        const axis = preset.index % 2 ? v : u;
+        const cycles = 18 + (preset.index % 17);
+        pattern = 0.54 + (n3 - 0.5) * 0.35 + Math.sin(axis * cycles * Math.PI * 2) * 0.055;
       } else if (preset.pattern === 'fabric') {
-        const gx = Math.pow(Math.max(0, Math.cos(u * size * 0.48 * grain)), 12);
-        const gy = Math.pow(Math.max(0, Math.cos(v * size * 0.48 * grain)), 12);
+        const cycles = 24 + (preset.index % 17);
+        const gx = Math.pow(Math.max(0, Math.cos(u * cycles * Math.PI * 2)), 12);
+        const gy = Math.pow(Math.max(0, Math.cos(v * cycles * Math.PI * 2)), 12);
         pattern = 0.4 + (gx + gy) * 0.19 + broad * 0.25;
       } else if (preset.pattern === 'marble') {
         const vein = Math.abs(Math.sin((u * 7 + v * 4 + (n0 - 0.5) * 1.8) * Math.PI * 2 + n1 * 3));
@@ -157,35 +162,45 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
         const grout = Math.min(gx, gy);
         pattern = broad * 0.65 + smoothStep(0.015, 0.075, grout) * 0.24 + detail * 0.1;
       } else if (preset.pattern === 'glass') {
-        const rings = Math.sin((n0 * 6 + n1 * 2) * Math.PI + Math.hypot(u - 0.5, v - 0.5) * 30);
+        const rings = Math.sin((Math.sin(u * Math.PI * 8) + Math.sin(v * Math.PI * 8)) * 2.1 + n0 * 2.4 + n1 * 1.1);
         pattern = 0.55 + rings * 0.12 + (n2 - 0.5) * 0.35;
       } else if (preset.pattern === 'water') {
-        const wave = Math.sin((v * 12 + n0 * 2.8 + Math.sin(u * 12) * 0.3) * Math.PI * 2);
+        const wave = Math.sin((v * 12 + n0 * 2.8 + Math.sin(u * Math.PI * 16) * 0.3) * Math.PI * 2);
         pattern = 0.5 + wave * 0.18 + broad * 0.32;
       } else if (preset.pattern === 'grunge') {
-        const fleck = hashNoise(Math.floor(u * size / 2), Math.floor(v * size / 2), timeSeed + 131);
+        const cells = Math.max(32, Math.round(size * 0.5));
+        const cellX = Math.floor(u * cells) % cells;
+        const cellY = Math.floor(v * cells) % cells;
+        const fleck = hashNoise(cellX, cellY, timeSeed + 131);
         pattern = broad * 0.52 + (fleck > 0.92 ? -0.45 : fleck < 0.035 ? 0.28 : 0.16) + n3 * 0.3;
       } else if (preset.pattern === 'sand') {
-        const grainNoise = hashNoise(Math.floor(u * size * grain), Math.floor(v * size * grain), timeSeed + 191);
+        const cells = Math.max(16, Math.round(32 * grain));
+        const grainNoise = hashNoise(Math.floor(u * cells) % cells, Math.floor(v * cells) % cells, timeSeed + 191);
         pattern = broad * 0.42 + grainNoise * 0.45 + n2 * 0.13;
       } else if (preset.pattern === 'paper') {
-        const fiber = Math.sin((u * 0.35 + v * 0.8) * size * 0.38 + n1 * 4) * 0.06;
+        const fiber = Math.sin((u * 6 + v * 11 + n1 * 0.4) * Math.PI * 2) * 0.06;
         pattern = 0.5 + broad * 0.34 + fiber + (n3 - 0.5) * 0.18;
       } else if (preset.pattern === 'digital') {
-        const cell = Math.floor(u * (12 + preset.index % 13)) + Math.floor(v * (12 + preset.index % 13)) * 3;
-        pattern = 0.5 + broad * 0.25 + (hashNoise(cell, Math.floor(v * 32), timeSeed + 77) - 0.5) * 0.45;
+        const cells = 12 + (preset.index % 13);
+        const cellX = Math.floor(u * cells) % cells;
+        const cellY = Math.floor(v * cells) % cells;
+        const cell = cellX + cellY * cells;
+        pattern = 0.5 + broad * 0.25 + (hashNoise(cell, cellY, timeSeed + 77) - 0.5) * 0.45;
       } else if (preset.pattern === 'geometric') {
-        const gx = Math.abs(Math.sin(u * Math.PI * (4 + preset.index % 8)));
-        const gy = Math.abs(Math.sin(v * Math.PI * (4 + preset.index % 8)));
+        const cycles = 4 + (preset.index % 8);
+        const gx = Math.abs(Math.sin(u * Math.PI * 2 * cycles));
+        const gy = Math.abs(Math.sin(v * Math.PI * 2 * cycles));
         pattern = 0.35 + Math.min(gx, gy) * 0.45 + broad * 0.2;
       } else if (preset.pattern === 'rubber') {
-        const ridges = Math.sin((u + v * 0.2) * size * 0.15 * grain);
+        const xCycles = 8 + (preset.index % 7);
+        const yCycles = 3 + (preset.index % 5);
+        const ridges = Math.sin((u * xCycles + v * yCycles) * Math.PI * 2);
         pattern = 0.42 + ridges * 0.08 + broad * 0.45;
       } else if (preset.pattern === 'organic') {
         const cells = Math.sin((n0 * 4 + n1 * 1.5) * Math.PI);
         pattern = 0.5 + cells * 0.15 + (broad - 0.5) * 0.55 + (n3 - 0.5) * 0.2;
       }
-      const lighting = 0.91 + 0.11 * Math.sin((u * 0.65 + v * 0.37) * Math.PI * 2);
+      const lighting = 0.94 + 0.06 * Math.sin((u * 2 + v * 3) * Math.PI * 2);
       const t = Math.max(0, Math.min(1, pattern * lighting));
       const i = (y * size + x) * 4;
       image.data[i] = mix(r0, r1, t);
