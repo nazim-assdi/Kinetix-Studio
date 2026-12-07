@@ -659,6 +659,7 @@ async function export3d() {
   for(let f=0;f<familyLimit;f++){
     const family=FAMILIES[f];
     const familyFolder=safe(family[0]);
+    await mkdir(join(root,familyFolder),{recursive:true});
     for(let variant=0;variant<(smoke?1:10);variant++){
       total++;
       const id='kx3d-'+String(total).padStart(4,'0');
