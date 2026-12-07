@@ -17,6 +17,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <new>
+#include <vector>
 #include "ofxImageEffect.h"
 #include "ofxMemory.h"
 #include "ofxMultiThread.h"
