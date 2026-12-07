@@ -514,6 +514,7 @@ export interface StartServerOptions {
   staticDirectory?: string;
   useVite?: boolean;
   resolveRenderedMedia?: (id: string) => string | null;
+  resolveProxyMedia?: (id: string) => string | null;
 }
 
 /** Starts the local API + Vite/static web server and resolves when it is listening. */
@@ -539,6 +540,28 @@ export async function startServer(options: StartServerOptions = {}) {
         if (error && !res.headersSent) {
           const statusCode = (error as Error & { statusCode?: number }).statusCode ?? 404;
           res.status(statusCode).json({ error: 'Could not open the rendered media file.' });
+        }
+      });
+    });
+  }
+
+  if (options.resolveProxyMedia) {
+    app.get('/api/proxies/:id', (req, res) => {
+      const id = req.params.id;
+      if (!/^[a-f0-9]{64}$/i.test(id)) {
+        res.status(400).json({ error: 'Invalid preview proxy identifier.' });
+        return;
+      }
+      const filePath = options.resolveProxyMedia?.(id);
+      if (!filePath) {
+        res.status(404).json({ error: 'Preview proxy is unavailable. Rebuild it from the original source media.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+      res.sendFile(filePath, (error) => {
+        if (error && !res.headersSent) {
+          const statusCode = (error as Error & { statusCode?: number }).statusCode ?? 404;
+          res.status(statusCode).json({ error: 'Could not open the preview proxy file.' });
         }
       });
     });

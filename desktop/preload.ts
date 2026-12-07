@@ -1,4 +1,6 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+
+type ProxyProgressUpdate = { assetId: string; progress: number };
 
 type RenderStream = 'video' | 'audio';
 type AlembicImportResult = {
@@ -16,6 +18,17 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   saveGeminiApiKey: (key: string): Promise<boolean> => ipcRenderer.invoke('kinetix:save-gemini-key', key),
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
+  getFilePath: (file: File): string => webUtils.getPathForFile(file),
+  generateProxy: (request: {
+    assetId: string; sourcePath: string; duration: number; fps: number;
+    width?: number; height?: number; maxHeight?: number;
+  }): Promise<{ id: string; fileName: string; size: number; width: number; height: number; fps: number; duration: number; src: string }> =>
+    ipcRenderer.invoke('kinetix:proxy-generate', request),
+  onProxyProgress: (callback: (update: ProxyProgressUpdate) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, update: ProxyProgressUpdate) => callback(update);
+    ipcRenderer.on('kinetix:proxy-progress', listener);
+    return () => ipcRenderer.removeListener('kinetix:proxy-progress', listener);
+  },
   scanOpenFxPlugins: (): Promise<{
     scanOnly: true;
     folder: string;

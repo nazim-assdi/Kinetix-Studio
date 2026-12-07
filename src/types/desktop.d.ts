@@ -7,6 +7,14 @@ declare global {
       saveGeminiApiKey: (key: string) => Promise<boolean>;
       removeGeminiApiKey: () => Promise<boolean>;
       listSystemFonts: () => Promise<string[]>;
+      getFilePath: (file: File) => string;
+      generateProxy: (request: {
+        assetId: string; sourcePath: string; duration: number; fps: number;
+        width?: number; height?: number; maxHeight?: number;
+      }) => Promise<{
+        id: string; fileName: string; size: number; width: number; height: number; fps: number; duration: number; src: string;
+      }>;
+      onProxyProgress: (callback: (update: { assetId: string; progress: number }) => void) => () => void;
       scanOpenFxPlugins: () => Promise<{
         scanOnly: true;
         folder: string;

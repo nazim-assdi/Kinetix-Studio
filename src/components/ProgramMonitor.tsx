@@ -423,6 +423,13 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     return clips.map((clip, index) => index === selectedIndex ? preview : clip);
   }, [clips, selectedClipId, previewPreset, composition.fps]);
 
+  const viewportClips = React.useMemo(
+    () => previewClips.map((clip) =>
+      clip.kind === 'video' && clip.proxySrc ? { ...clip, src: clip.proxySrc } : clip
+    ),
+    [previewClips],
+  );
+
   const previewPlayheadTime = React.useMemo(() => {
     if (!previewPreset || previewPreset.category !== 'Transition' || isPlaying || !selectedClipId) return playheadTime;
     const anchor = clips.find((clip) => clip.id === selectedClipId);
@@ -1609,7 +1616,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 tool={tool}
                 composition={composition}
                 tracks={tracks}
-                clips={previewClips}
+                clips={viewportClips}
                 playheadTime={previewPlayheadTime}
                 selectedClipId={selectedClipId}
                 showSafeMargins={showSafeMargins}

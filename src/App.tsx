@@ -225,7 +225,7 @@ async function makePortableMediaUrl(
 }
 
 function stripClipSource(clip: TimelineClip): TimelineClip {
-  const { src: _src, ...rest } = clip;
+  const { src: _src, proxyId: _proxyId, proxySrc: _proxySrc, ...rest } = clip;
   return {
     ...rest,
     precompData: clip.precompData ? { ...clip.precompData, clips: clip.precompData.clips.map(stripClipSource) } : undefined,
@@ -237,19 +237,32 @@ function restoreClipSource(clip: TimelineClip, assetById: Map<string, ProjectAss
     ...clip,
     effects: dedupeEffectStack(clip.effects ?? []),
     src: assetById.get(clip.assetId)?.src ?? clip.src,
+    proxyId: assetById.get(clip.assetId)?.proxyId ?? clip.proxyId,
+    proxySrc: assetById.get(clip.assetId)?.proxySrc ?? clip.proxySrc,
     precompData: clip.precompData ? { ...clip.precompData, clips: clip.precompData.clips.map((child) => restoreClipSource(child, assetById)) } : undefined,
   };
 }
 
 async function createPortableProjectPayload(
   project: Omit<SavedProjectPayload, 'version' | 'savedAt' | 'assets'> & { assets: ProjectAsset[] },
-  mediaCache: Map<string, string> = new Map()
+  mediaCache: Map<string, string> = new Map(),
+  includeDesktopMediaMetadata = false
 ): Promise<SavedProjectPayload> {
   const savedAssets = await Promise.all(project.assets.map(async (asset) => {
     const src = await makePortableMediaUrl(asset.src, mediaCache);
     const thumbnail = asset.thumbnail === asset.src ? undefined : await makePortableMediaUrl(asset.thumbnail, mediaCache);
     const defaultPrecomp = asset.defaultPrecomp ? { ...asset.defaultPrecomp, clips: asset.defaultPrecomp.clips.map(stripClipSource) } : undefined;
-    return { ...asset, src, thumbnail, defaultPrecomp };
+    return {
+      ...asset,
+      src,
+      thumbnail,
+      defaultPrecomp,
+      // Local autosaves can resume proxy generation/reuse; exported project files
+      // must not contain the creator's machine-specific absolute paths or localhost URLs.
+      sourcePath: includeDesktopMediaMetadata ? asset.sourcePath : undefined,
+      proxyId: includeDesktopMediaMetadata ? asset.proxyId : undefined,
+      proxySrc: includeDesktopMediaMetadata ? asset.proxySrc : undefined,
+    };
   }));
   const savedStack = project.compositionStack?.map((entry) => ({ ...entry, clips: entry.clips.map(stripClipSource) }));
   return {
@@ -338,6 +351,7 @@ export default function App() {
   );
   const [compositionStack, setCompositionStack] = useState<CompositionStackEntry[]>(initialSave?.compositionStack ?? []);
   const [assets, setAssets] = useState<ProjectAsset[]>(initialSave?.assets ?? INITIAL_ASSETS);
+  const [proxyProgress, setProxyProgress] = useState<Record<string, number>>({});
   const [tracks, setTracks] = useState<TimelineTrack[]>(
     initialSave?.tracks ?? INITIAL_TRACKS
   );
@@ -511,6 +525,16 @@ export default function App() {
   const autosaveRevisionRef = useRef(0);
 
   useEffect(() => {
+    const unsubscribe = window.kinetixDesktop?.onProxyProgress((update) => {
+      setProxyProgress((previous) => ({
+        ...previous,
+        [update.assetId]: Math.max(0, Math.min(100, update.progress)),
+      }));
+    });
+    return () => unsubscribe?.();
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
     let restoredExistingProject = false;
     void loadProjectFromIndexedDb()
@@ -585,7 +609,7 @@ export default function App() {
         try {
           const payload = await createPortableProjectPayload({
             composition, tracks, clips, assets, markers, workArea, compositionStack,
-          }, portableMediaCacheRef.current);
+          }, portableMediaCacheRef.current, true);
           if (revision !== autosaveRevisionRef.current) return;
           let localBackupSaved = false;
           try {
@@ -807,6 +831,8 @@ export default function App() {
         duration: asset.duration,
         sourceIn: 0,
         src: asset.src,
+        proxyId: asset.proxyId,
+        proxySrc: asset.proxySrc,
         is3D: asset.kind === 'camera' || asset.kind === 'light',
         blendMode: 'normal',
         transform: {
@@ -1333,6 +1359,42 @@ export default function App() {
     });
   };
 
+  const handleGenerateProxy = useCallback(async (asset: ProjectAsset) => {
+    const desktop = window.kinetixDesktop;
+    if (!desktop?.generateProxy || !asset.sourcePath) {
+      window.alert('Proxy generation requires the Kinetix desktop app. Re-import this video from the desktop Project Bin to register its source file.');
+      return;
+    }
+    setProxyProgress((previous) => ({ ...previous, [asset.id]: 0 }));
+    try {
+      const proxy = await desktop.generateProxy({
+        assetId: asset.id,
+        sourcePath: asset.sourcePath,
+        duration: asset.duration,
+        fps: composition.fps,
+        width: asset.width,
+        height: asset.height,
+        maxHeight: 540,
+      });
+      setAssets((previous) => previous.map((item) => item.id === asset.id
+        ? { ...item, proxyId: proxy.id, proxySrc: proxy.src }
+        : item));
+      setClips((previous) => previous.map((clip) => clip.assetId === asset.id
+        ? { ...clip, proxyId: proxy.id, proxySrc: proxy.src }
+        : clip));
+      setSaveBadgeText(`Preview proxy ready · ${asset.name}`);
+      window.setTimeout(() => setSaveBadgeText(null), 2400);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Could not create preview proxy media.');
+    } finally {
+      setProxyProgress((previous) => {
+        const next = { ...previous };
+        delete next[asset.id];
+        return next;
+      });
+    }
+  }, [composition.fps]);
+
   const handleImportFiles = (fileList: FileList) => {
     Array.from(fileList).forEach((file) => {
       const lower = file.name.toLowerCase();
@@ -1380,6 +1442,14 @@ export default function App() {
 
       const url = URL.createObjectURL(file);
       const mime = file.type;
+      let desktopSourcePath: string | undefined;
+      if (mime.startsWith('video/')) {
+        try {
+          desktopSourcePath = window.kinetixDesktop?.getFilePath(file) || undefined;
+        } catch {
+          desktopSourcePath = undefined;
+        }
+      }
       if (mime.startsWith('image/')) {
         setAssets((prev) => [
           {
@@ -1405,6 +1475,7 @@ export default function App() {
               name: file.name,
               kind: 'video',
               src: url,
+              sourcePath: desktopSourcePath,
               duration: Number(dur.toFixed(2)),
               width: vid.videoWidth,
               height: vid.videoHeight,
@@ -2898,7 +2969,7 @@ export default function App() {
   // Project Save & Load: portable project files plus durable IndexedDB autosave.
   const handleSaveProject = async () => {
     try {
-      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current);
+      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current, true);
       const projectId = currentProjectId ?? `project_${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now().toString(36)}`;
       const projectName = currentProjectName || composition.name;
       await saveProjectToIndexedDb(payload);
@@ -2920,7 +2991,7 @@ export default function App() {
   };
 
   const handleSaveProjectAs = async (name: string, folder: string) => {
-    const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current);
+    const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current, true);
     const projectId = `project_${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now().toString(36)}`;
     await saveNamedProject(payload, { id: projectId, name, folder });
     await saveProjectToIndexedDb(payload);
@@ -3942,6 +4013,9 @@ export default function App() {
               onChangeTab={setLeftTab}
               onImportFiles={handleImportFiles}
               onRemoveAsset={handleRemoveAsset}
+              proxySupported={Boolean(window.kinetixDesktop?.generateProxy)}
+              proxyProgress={proxyProgress}
+              onGenerateProxy={handleGenerateProxy}
               onUpdateSelectedTextProps={(patch: Partial<TextLayerProps>) => {
                 if (!selectedClip) return;
                 updateClipById(selectedClip.id, (clip) => clip.textProps

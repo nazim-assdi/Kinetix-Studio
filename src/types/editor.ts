@@ -650,6 +650,11 @@ export interface ProjectAsset {
   name: string;
   kind: MediaKind;
   src?: string;
+  /** Desktop-only original media path used for native transcode jobs. */
+  sourcePath?: string;
+  /** Content-addressed CFR proxy used by the preview monitor only. */
+  proxyId?: string;
+  proxySrc?: string;
   duration: number;
   width?: number;
   height?: number;
@@ -757,6 +762,9 @@ export interface TimelineClip {
   duration: number;
   sourceIn: number;
   src?: string;
+  /** Preview-only proxy; final export continues to read the original src. */
+  proxyId?: string;
+  proxySrc?: string;
   is3D: boolean;
   parentId?: string | null;
   blendMode: BlendMode;

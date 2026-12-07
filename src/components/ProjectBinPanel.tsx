@@ -108,6 +108,9 @@ interface ProjectBinPanelProps {
   onChangeTab: (tab: LeftDockTab) => void;
   onImportFiles: (files: FileList) => void;
   onRemoveAsset: (assetId: string) => void;
+  proxySupported: boolean;
+  proxyProgress: Record<string, number>;
+  onGenerateProxy: (asset: ProjectAsset) => void;
   onUpdateSelectedTextProps: (patch: Partial<TextLayerProps>) => void;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
   onCreateMultiCamera: (assets: ProjectAsset[], offsets?: Record<string, number>) => void;
@@ -179,6 +182,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onChangeTab,
   onImportFiles,
   onRemoveAsset,
+  proxySupported,
+  proxyProgress,
+  onGenerateProxy,
   onUpdateSelectedTextProps,
   onAddAssetToTimeline,
   onCreateMultiCamera,
@@ -767,9 +773,29 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     <div className="text-xs font-medium text-[#E6E8EC] truncate">{asset.name}</div>
                     <div className="text-[10px] text-[#8D95A5] font-mono-tabular">
                       {asset.kind} · {asset.duration.toFixed(1)}s
+                      {asset.proxySrc && <span className="text-[#6FC7A6]"> · Proxy Ready</span>}
+                      {proxyProgress[asset.id] !== undefined && (
+                        <span className="text-[#93C5FD]"> · Transcoding {Math.round(proxyProgress[asset.id])}%</span>
+                      )}
                     </div>
                   </div>
 
+                  {asset.kind === 'video' && proxySupported && asset.sourcePath && (
+                    <button
+                      type="button"
+                      onClick={() => onGenerateProxy(asset)}
+                      disabled={proxyProgress[asset.id] !== undefined}
+                      title={asset.proxySrc ? 'Rebuild preview proxy' : 'Generate low-resolution preview proxy'}
+                      aria-label={asset.proxySrc ? `Rebuild proxy for ${asset.name}` : `Generate proxy for ${asset.name}`}
+                      className="p-1.5 rounded-md bg-[#252B35] hover:bg-[#284C65] text-[#9CCBEA] hover:text-white transition-colors shrink-0 disabled:opacity-50 disabled:cursor-wait"
+                    >
+                      {proxyProgress[asset.id] !== undefined
+                        ? <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        : asset.proxySrc
+                          ? <Check className="w-3.5 h-3.5 text-[#6FC7A6]" />
+                          : <HardDrive className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onAddAssetToTimeline(asset)}

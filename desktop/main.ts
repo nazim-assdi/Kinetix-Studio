@@ -11,11 +11,13 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { startServer } from '../server';
+import { ProxyMediaManager, type ProxyMediaRequest } from './proxyMedia';
 
 let localServer: Server | null = null;
 let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
+let proxyMediaManager: ProxyMediaManager | null = null;
 
 const RENDER_QUALITY = {
   compact: { preset: 'slow', crf: 22, audioBitrate: '160k' },
@@ -690,6 +692,16 @@ function startFfmpegForSession(session: RenderSession): void {
   });
 }
 
+ipcMain.handle('kinetix:proxy-generate', async (_event, request: ProxyMediaRequest) => {
+  if (!proxyMediaManager) throw new Error('The native proxy media service is not ready.');
+  if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Kinetix Editor window is not available.');
+  const result = await proxyMediaManager.generate(request);
+  return {
+    ...result,
+    src: `http://127.0.0.1:${DESKTOP_SERVER_PORT}/api/proxies/${result.id}`,
+  };
+});
+
 ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) => {
   if (!request || typeof request !== 'object') throw new Error('Invalid render settings.');
   const width = Math.floor(Number(request.width));
@@ -842,8 +854,19 @@ async function createMainWindow(): Promise<void> {
 
   process.env.FFMPEG_PATH = ffmpegExecutablePath();
   await loadRenderRegistry();
+  proxyMediaManager ??= new ProxyMediaManager(
+    path.join(app.getPath('userData'), 'Media Proxies'),
+    ffmpegExecutablePath,
+    (assetId, progress) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('kinetix:proxy-progress', { assetId, progress });
+      }
+    },
+  );
+  await proxyMediaManager.load();
   localServer = await startServer({
     resolveRenderedMedia,
+    resolveProxyMedia: (id) => proxyMediaManager?.resolve(id) ?? null,
     port: DESKTOP_SERVER_PORT,
     host: '127.0.0.1',
     staticDirectory: rendererDirectory,
@@ -917,6 +940,7 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   quitting = true;
+  proxyMediaManager?.cancelAll();
   // Native OFX code runs outside Electron. Stop every active worker before
   // the host exits so plug-ins cannot keep orphaned render processes alive.
   for (const worker of openFxWorkers.values()) stopOpenFxWorker(worker);
