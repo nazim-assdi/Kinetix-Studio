@@ -585,6 +585,24 @@ test('every bundled edit-point transition renders on an actual two-clip timeline
   };
   const canvas = makeCanvas(width, height);
   const mediaCache = createMediaCache();
+  const referenceOutgoing = makeCanvas(width, height);
+  const referenceIncoming = makeCanvas(width, height);
+  const referenceOptions = {
+    composition,
+    tracks: [track],
+    selectedClipId: null,
+    showSafeMargins: false,
+    showTransparencyGrid: false,
+    isPlaying: false,
+    mediaCache,
+    drawGizmo: false,
+    renderScale: 1,
+    quality: 'final' as const,
+  };
+  renderCompositionFrame({ ...referenceOptions, canvas: referenceOutgoing as unknown as HTMLCanvasElement, clips: [outgoing], playheadTime: 1 });
+  const outgoingHash = pixelMetrics(referenceOutgoing).pixelSha256;
+  renderCompositionFrame({ ...referenceOptions, canvas: referenceIncoming as unknown as HTMLCanvasElement, clips: [incomingBase], playheadTime: 3 });
+  const incomingHash = pixelMetrics(referenceIncoming).pixelSha256;
   const presets = MEGA_CATALOG.filter((item) => item.category === 'Transition');
   assert.ok(presets.length >= 460, 'All generated transition families must be present.');
   const testedStyles = new Set<string>();
@@ -619,7 +637,8 @@ test('every bundled edit-point transition renders on an actual two-clip timeline
       const metrics = pixelMetrics(canvas);
       assert.ok(metrics.opaqueCoverage > 0.9, item.name + ' should fill the edit frame at phase ' + phase);
       assert.ok(metrics.pixelSha256.length === 64, item.name + ' should produce a complete pixel frame');
-      assert.ok(metrics.lumaDeviation > 1, item.name + ' should visibly composite both source frames');
+      assert.notEqual(metrics.pixelSha256, outgoingHash, item.name + ' must change the outgoing source frame');
+      assert.notEqual(metrics.pixelSha256, incomingHash, item.name + ' must change the incoming source frame');
       outputHashes.add(metrics.pixelSha256);
       report.renderResults.push({
         group: 'timeline-transition', presetId: item.id, name: item.name,

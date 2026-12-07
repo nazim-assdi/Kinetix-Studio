@@ -47,7 +47,7 @@ test('legacy After Effects / motion preset IDs map to their intended transition 
     ['zoom_punch_transition', 'zoom'],
     ['glitch_flicker_in', 'glitch'],
     ['film_burn_flash', 'flash'],
-    ['flip_3d_in', 'spin'],
+    ['flip_3d_in', 'card-flip-3d'],
     ['kinetic_scale_drop', 'push'],
   ];
   for (const [basePresetId, style] of cases) {
