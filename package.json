@@ -18,7 +18,8 @@
     "dist:win": "npm run prepare:bundle-qa-media && powershell -NoProfile -ExecutionPolicy Bypass -File scripts/generate-windows-icon.ps1 && npm run build && npm run desktop:build && electron-builder --win nsis --x64 --publish never",
     "test:ffmpeg": "node scripts/smoke-test-ffmpeg-pipes.mjs",
     "test:visual-qa": "tsx --test src/engine/effectVisualQA.test.ts",
-    "prepare:bundle-qa-media": "node scripts/prepare-bundled-qa-media.mjs"
+    "prepare:bundle-qa-media": "node scripts/prepare-bundled-qa-media.mjs",
+    "assets:pack": "node --import tsx scripts/build-asset-packs.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
