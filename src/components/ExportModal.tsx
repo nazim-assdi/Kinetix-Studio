@@ -208,7 +208,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       // Mix all timeline audio offline at a fixed 48 kHz clock. FFmpeg muxes this
       // PCM stream with H.264 video, so the final MP4 has one consistent timeline.
       setFrameLabel('Mixing timeline audio...');
-      const pcm = await renderTimelineAudioPcm({
+      let pcm = await renderTimelineAudioPcm({
         clips,
         tracks,
         startSec,
@@ -232,8 +232,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
-      if (renderSession.audioSampleRate !== 48_000 || pcm.length !== renderSession.audioSampleFrames * 2) {
-        throw new Error('Native Media Core audio clock does not match the offline PCM mix.');
+      if (renderSession.audioSampleRate !== 48_000) {
+        throw new Error('Native Media Core returned an unsupported audio sample rate.');
+      }
+      // The legacy export duration is rounded to centiseconds. Align the offline
+      // mix to the C++ sample clock by trimming excess samples or padding silence.
+      const expectedPcmFloats = renderSession.audioSampleFrames * 2;
+      if (pcm.length !== expectedPcmFloats) {
+        const alignedPcm = new Float32Array(expectedPcmFloats);
+        alignedPcm.set(pcm.subarray(0, Math.min(pcm.length, expectedPcmFloats)));
+        pcm = alignedPcm;
       }
       if (renderSession.rgbaFrameBytes !== outW * outH * 4 || renderSession.frameCount < 1 ||
           renderSession.timeBaseNumerator < 1 || renderSession.timeBaseDenominator < 1) {
