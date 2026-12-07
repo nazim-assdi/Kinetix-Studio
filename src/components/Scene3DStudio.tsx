@@ -33,6 +33,7 @@ import {
   type SculptMaskOperation,
 } from '../engine/sculptMasks3d';
 import { subdivideBufferGeometry } from '../engine/procedural3d';
+import { CAMERA_STUDIO_PRESETS, getCameraStudioPresets, type CameraStudioPreset } from '../data/cameraStudioLibrary';
 import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, type SceneSimulationRig, type HairGroomController, type HairGroomBrushMode } from '../engine/sceneSimulations3d';
 import { createVolumetricFluidRig, type VolumeEmitterMode, type VolumeEmitterSettings, type VolumeFluidRig } from '../engine/volumetricFluid3d';
 import { SceneViewportPostFX3D, applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from '../engine/scenePostEffects3d';
@@ -55,6 +56,8 @@ type TransformKey = {
   scale: [number, number, number];
   easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
   bezier?: BezierPoints;
+  /** Vertical field of view in degrees, animated from cinema focal length presets. */
+  fov?: number;
 };
 type SceneEntry = { id: string; name: string; kind: SceneKind; visible: boolean; depth: number };
 type InspectorSnapshot = {
@@ -310,6 +313,13 @@ function applyKeyframes(scene: THREE.Scene, time: number): void {
       THREE.MathUtils.lerp(before.scale[1], after.scale[1], t),
       THREE.MathUtils.lerp(before.scale[2], after.scale[2], t)
     );
+    const perspectiveCamera = object as THREE.PerspectiveCamera;
+    if (perspectiveCamera.isPerspectiveCamera && (typeof before.fov === 'number' || typeof after.fov === 'number')) {
+      const fromFov = typeof before.fov === 'number' ? before.fov : perspectiveCamera.fov;
+      const toFov = typeof after.fov === 'number' ? after.fov : fromFov;
+      perspectiveCamera.fov = THREE.MathUtils.clamp(THREE.MathUtils.lerp(fromFov, toFov, t), 5, 150);
+      perspectiveCamera.updateProjectionMatrix();
+    }
   });
 }
 
@@ -450,7 +460,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const fontRef = useRef<Font | null>(null);
   const [entries, setEntries] = useState<SceneEntry[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [cameraPresetCategory, setCameraPresetCategory] = useState<CameraStudioPreset['category']>('Camera Move');
+  const [selectedCameraPresetId, setSelectedCameraPresetId] = useState('dolly-push-in-balanced');
   const [inspector, setInspector] = useState<InspectorSnapshot | null>(null);
+  const cameraPresetItems = useMemo(() => getCameraStudioPresets(cameraPresetCategory), [cameraPresetCategory]);
+  const selectedCameraPreset = useMemo(() => cameraPresetItems.find((preset) => preset.id === selectedCameraPresetId) ?? cameraPresetItems[0] ?? null, [cameraPresetItems, selectedCameraPresetId]);
   const [error, setError] = useState('');
   const [status, setStatus] = useState('Ready');
   const [toolMode, setToolMode] = useState<'select' | 'translate' | 'rotate' | 'scale'>('select');
@@ -1302,6 +1316,118 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     camera.updateProjectionMatrix();
     refreshScene();
   }, [refreshScene]);
+
+  const applyCameraStudioPreset = useCallback((preset: CameraStudioPreset | null) => {
+    const camera = selectedRef.current as THREE.PerspectiveCamera | null;
+    if (!preset) return;
+    if (!camera?.isPerspectiveCamera) {
+      setStatus('Select a Perspective Camera first');
+      return;
+    }
+    const startTime = Math.max(0, currentTime);
+    const sensorHeightMm = 24;
+    const focalToFov = (focalLengthMm: number) =>
+      THREE.MathUtils.radToDeg(2 * Math.atan(sensorHeightMm / (2 * Math.max(4, focalLengthMm))));
+    const basePosition = camera.position.clone();
+    const baseRotation = camera.quaternion.clone();
+    const duration = Math.max(0.05, preset.duration ?? 2.5);
+    const existing = (camera.userData.transformKeys as TransformKey[] | undefined) ?? [];
+
+    const addRecipeKeyframes = (recipe: NonNullable<CameraStudioPreset['keyframes']>) => {
+      const keys: TransformKey[] = recipe.map((frame) => {
+        const offset = new THREE.Vector3(...frame.position).applyQuaternion(baseRotation);
+        const rotationOffset = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+          THREE.MathUtils.degToRad(frame.rotationDegrees[0]),
+          THREE.MathUtils.degToRad(frame.rotationDegrees[1]),
+          THREE.MathUtils.degToRad(frame.rotationDegrees[2]),
+          'XYZ'
+        ));
+        return {
+          time: startTime + frame.time,
+          position: [
+            basePosition.x + offset.x,
+            basePosition.y + offset.y,
+            basePosition.z + offset.z,
+          ],
+          quaternion: baseRotation.clone().multiply(rotationOffset).toArray() as [number, number, number, number],
+          scale: [camera.scale.x, camera.scale.y, camera.scale.z],
+          easing: 'bezier',
+          bezier: preset.easing ?? [0.25, 0.1, 0.25, 1],
+          fov: focalToFov(frame.focalLengthMm),
+        };
+      });
+      const endTime = startTime + duration;
+      const kept = existing.filter((key) => key.time < startTime - 0.0001 || key.time > endTime + 0.0001);
+      camera.userData.transformKeys = [...kept, ...keys].sort((a, b) => a.time - b.time);
+      setKeyframeCount((camera.userData.transformKeys as TransformKey[]).length);
+    };
+
+    if (preset.category === 'Camera Move' || preset.category === 'Camera Transition') {
+      if (preset.keyframes?.length) addRecipeKeyframes(preset.keyframes);
+      camera.userData.kinetixCameraMotion = { presetId: preset.id, name: preset.name, duration, startTime };
+      setStatus('Applied camera animation: ' + preset.name);
+    } else if (preset.category === 'Camera Shot') {
+      const focalLength = preset.focalLengthMm ?? 50;
+      camera.fov = focalToFov(focalLength);
+      camera.updateProjectionMatrix();
+      camera.userData.kinetixCameraShot = {
+        presetId: preset.id,
+        name: preset.name,
+        focalLengthMm: focalLength,
+        aperture: preset.aperture ?? 2.8,
+        framing: preset.framing ?? 'custom',
+        ...(preset.parameters ?? {}),
+      };
+      setStatus('Applied camera framing: ' + preset.name);
+    } else if (preset.category === 'Camera Effect') {
+      const effects = (camera.userData.kinetixCameraEffects ?? {}) as Record<string, unknown>;
+      camera.userData.kinetixCameraEffects = {
+        ...effects,
+        [preset.effectId ?? preset.id]: { presetId: preset.id, name: preset.name, ...(preset.parameters ?? {}) },
+      };
+      switch (preset.effectId) {
+        case 'chromatic-aberration': setChromaticAberrationEnabled(true); break;
+        case 'vignette': setVignetteEnabled(true); break;
+        case 'motion-blur': setMotionBlurEnabled(true); break;
+        case 'lens-flare': setBloomEnabled(true); setGodRaysEnabled(true); break;
+        case 'camera-shake':
+        case 'handheld-jitter':
+        case 'film-gate-weave': {
+          const amount = Number(preset.parameters?.amount ?? 0.5);
+          const frequency = Number(preset.parameters?.frequencyHz ?? 4);
+          const shakeDuration = 2;
+          const steps = Math.max(4, Math.round(frequency * shakeDuration));
+          const recipe = Array.from({ length: steps + 1 }, (_, index) => {
+            const t = (index / steps) * shakeDuration;
+            const falloff = 1 - index / (steps + 1);
+            return {
+              time: t,
+              position: [
+                Math.sin(index * 2.17) * amount * 0.08 * falloff,
+                Math.cos(index * 1.73) * amount * 0.05 * falloff,
+                0,
+              ] as [number, number, number],
+              rotationDegrees: [
+                Math.cos(index * 1.91) * amount * 1.4 * falloff,
+                Math.sin(index * 1.37) * amount * 1.8 * falloff,
+                Math.sin(index * 2.41) * amount * 0.45 * falloff,
+              ] as [number, number, number],
+              focalLengthMm: 50,
+            };
+          });
+          addRecipeKeyframes(recipe);
+          break;
+        }
+        default:
+          break;
+      }
+      setStatus('Applied camera effect: ' + preset.name);
+    } else if (preset.category === 'Camera Rig') {
+      camera.userData.kinetixCameraRig = { presetId: preset.id, name: preset.name, ...(preset.parameters ?? {}) };
+      setStatus('Applied camera rig profile: ' + preset.name);
+    }
+    refreshScene();
+  }, [currentTime, refreshScene]);
 
   const setGeometryValue = useCallback((field: keyof MeshGeometryParams, value: number) => {
     const object = selectedRef.current;
@@ -3065,12 +3191,53 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
                 </div>
               </>}
 
-              {inspector.kind === 'camera' && <div className="border-t border-[#2A3747] pt-3">
+              {inspector.kind === 'camera' && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
                 <div className="mb-2 text-[9px] font-semibold uppercase tracking-[0.14em] text-[#8EA3BD]">Camera · Perspective Lens</div>
                 <div className="grid grid-cols-3 gap-2">
                   {numberField('FOV °', inspector.cameraFov, (value) => setCameraValue('fov', value), 1)}
                   {numberField('Near Clip', inspector.cameraNear, (value) => setCameraValue('near', value), 0.01)}
                   {numberField('Far Clip', inspector.cameraFar, (value) => setCameraValue('far', value), 1)}
+                </div>
+                <div className="border-t border-[#2A3747] pt-2.5">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#8EA3BD]">Camera Studio Presets</span>
+                    <span className="text-[9px] text-[#71849B]">{CAMERA_STUDIO_PRESETS.length} ready</span>
+                  </div>
+                  <select
+                    value={cameraPresetCategory}
+                    onChange={(event) => {
+                      const next = event.target.value as CameraStudioPreset['category'];
+                      const first = getCameraStudioPresets(next)[0];
+                      setCameraPresetCategory(next);
+                      if (first) setSelectedCameraPresetId(first.id);
+                    }}
+                    className="mb-1.5 w-full rounded border border-[#34445A] bg-[#111A25] px-2 py-1.5 text-[10px] text-[#DCE7F5]"
+                    aria-label="Camera preset category"
+                  >
+                    <option value="Camera Move">Camera Moves (80)</option>
+                    <option value="Camera Shot">Camera Shots (40)</option>
+                    <option value="Camera Transition">Camera Transitions (64)</option>
+                    <option value="Camera Effect">Camera Effects (48)</option>
+                    <option value="Camera Rig">Camera Rigs (12)</option>
+                  </select>
+                  <select
+                    value={selectedCameraPreset?.id ?? ''}
+                    onChange={(event) => setSelectedCameraPresetId(event.target.value)}
+                    className="w-full rounded border border-[#34445A] bg-[#111A25] px-2 py-1.5 text-[10px] text-[#DCE7F5]"
+                    aria-label="Camera preset"
+                  >
+                    {cameraPresetItems.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                  </select>
+                  {selectedCameraPreset && <p className="mt-1.5 text-[9px] leading-4 text-[#8294AA]">{selectedCameraPreset.description}</p>}
+                  <button
+                    type="button"
+                    disabled={!selectedCameraPreset}
+                    onClick={() => applyCameraStudioPreset(selectedCameraPreset)}
+                    className="mt-2 w-full rounded border border-[#365F8E] bg-[#19304A] px-2.5 py-2 text-[10px] font-semibold text-[#D7E9FF] hover:bg-[#24466A] disabled:opacity-40"
+                  >
+                    Apply to Selected Camera
+                  </button>
+                  <p className="mt-1 text-[8px] leading-3.5 text-[#65778F]">Moves and transitions create native camera transform/FOV keyframes at the current scene time. Lens effects enable the matching viewport post-effects when supported.</p>
                 </div>
               </div>}
               {isLight && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
