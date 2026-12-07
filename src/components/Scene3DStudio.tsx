@@ -2793,14 +2793,19 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
             <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Size <input aria-label="Sculpt brush size" type="range" min="0.05" max="2" step="0.05" value={sculptRadius} onChange={(event) => setSculptRadius(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
             <label className="flex items-center gap-1 text-[9px] text-[#D6C0A1]">Strength <input aria-label="Sculpt brush strength" type="range" min="0.01" max="1" step="0.01" value={sculptStrength} onChange={(event) => setSculptStrength(Number(event.target.value))} className="w-14 accent-[#D49A5A]" /></label>
           </>}
-          <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import GLB / OBJ / FBX</button>
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]" title="Import one or multiple GLB, glTF, OBJ or FBX files; Poly Haven CC0 models are supported"><Upload className="h-3.5 w-3.5" />Import 3D Models</button>
+          <span className="hidden xl:inline text-[9px] text-[#7F9BBA]" title="CC0 high-fidelity model source">Powered by Poly Haven · CC0</span>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
-          <input ref={fileInputRef} type="file" accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz,.k4dscene.json" className="hidden" onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) void importModel(file);
+          <input ref={fileInputRef} type="file" multiple accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz,.k4dscene.json" className="hidden" onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = '';
+            if (files.length > 100) {
+              setError('Import up to 100 3D models at a time. Split larger Poly Haven packs into smaller batches.');
+              return;
+            }
+            for (const file of files) void importModel(file);
           }} />
         </div>
       </header>
