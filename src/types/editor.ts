@@ -1008,6 +1008,11 @@ export interface MotionPresetItem {
   description: string;
   accentColor: string;
   sfxPreset?: SfxPresetName;
+  /** Real bundled sound file path; when present this is played as media, not synthesized. */
+  audioAssetUrl?: string;
+  audioAssetDuration?: number;
+  audioAssetLicense?: string;
+  audioAssetSource?: string;
   /** Explicit two-clip edit-point renderer used by transition-library presets. */
   transitionStyle?: TimelineTransitionStyle;
   basePresetId?: string;
