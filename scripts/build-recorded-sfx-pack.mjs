@@ -2,34 +2,61 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { unzipSync } from 'fflate';
 
-const PACKS = [
-  { id: 'ui-audio', name: 'UI Audio', url: 'https://kenney.nl/media/pages/assets/ui-audio/490d233f68-1677590494/kenney_ui-audio.zip', page: 'https://kenney.nl/assets/ui-audio', expectedCount: 50, tags: ['ui', 'click', 'hover', 'confirm', 'interface'] },
-  { id: 'interface-sounds', name: 'Interface Sounds', url: 'https://kenney.nl/media/pages/assets/interface-sounds/fa43c1dd4d-1677589452/kenney_interface-sounds.zip', page: 'https://kenney.nl/assets/interface-sounds', expectedCount: 100, tags: ['ui', 'interface', 'button', 'notification'] },
-  { id: 'impact-sounds', name: 'Impact Sounds', url: 'https://kenney.nl/media/pages/assets/impact-sounds/87b4ddecda-1677589768/kenney_impact-sounds.zip', page: 'https://kenney.nl/assets/impact-sounds', expectedCount: 130, tags: ['impact', 'hit', 'collision', 'foley'] },
-  { id: 'sci-fi-sounds', name: 'Sci-Fi Sounds', url: 'https://kenney.nl/media/pages/assets/sci-fi-sounds/6b296f9ecf-1677589334/kenney_sci-fi-sounds.zip', page: 'https://kenney.nl/assets/sci-fi-sounds', expectedCount: 70, tags: ['sci-fi', 'laser', 'energy', 'technology'] },
-  { id: 'digital-audio', name: 'Digital Audio', url: 'https://kenney.nl/media/pages/assets/digital-audio/216eac4753-1677590265/kenney_digital-audio.zip', page: 'https://kenney.nl/assets/digital-audio', expectedCount: 60, tags: ['digital', 'arcade', 'power-up', 'synth'] },
-];
-
-const args = process.argv.slice(2);
-const smoke = args.includes('--smoke');
+const SOURCE_REPO = 'Barty-Bart/motion-graphics';
+const SOURCE_COMMIT = '3d83d987d658601d8a1269eb691622bdcd427335';
+const SOURCE_ARCHIVE = 'https://codeload.github.com/' + SOURCE_REPO + '/zip/' + SOURCE_COMMIT;
+const USER_AGENT = 'Kinetix-Editor-CC0-Audio-Pack-Builder/1.0 (+https://github.com/nazim-assdi/Kinetix-Studio)';
+const SMOKE = process.argv.includes('--smoke');
 const runtimeRoot = resolve('public/audio/recorded-sfx');
 const packRoot = resolve('dist-asset-packs/sfx-recorded');
-const userAgent = 'Kinetix-Editor-Recorded-SFX-Builder/1.0 (+https://github.com/nazim-assdi/Kinetix-Studio)';
+
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
-const safeName = (name) => String(name).normalize('NFKD').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase();
+const safePath = (value) => String(value).replace(/\\/g, '/').replace(/^\/+/, '').split('/')
+  .filter((part) => part && part !== '.' && part !== '..')
+  .map((part) => part.replace(/[^a-zA-Z0-9._-]+/g, '-'))
+  .join('/');
 const ensureDir = (path) => mkdir(path, { recursive: true });
-const writeText = async (path, text) => { await ensureDir(dirname(path)); await writeFile(path, text, 'utf8'); };
+const writeText = async (path, text) => {
+  await ensureDir(dirname(path));
+  await writeFile(path, text, 'utf8');
+};
 
 async function main() {
-  assert(PACKS.length === 5, 'Expected five CC0 Kenney source packs.');
-  const expectedTotal = PACKS.reduce((sum, pack) => sum + pack.expectedCount, 0);
-  assert(expectedTotal === 410, 'Expected 410 source OGG files.');
-  for (const pack of PACKS) {
-    const url = new URL(pack.url);
-    assert(url.protocol === 'https:' && url.hostname === 'kenney.nl', 'Unexpected upstream SFX host.');
+  const response = await fetch(SOURCE_ARCHIVE, { headers: { 'User-Agent': USER_AGENT, 'Accept': 'application/zip,application/octet-stream' } });
+  if (!response.ok) throw new Error('CC0 SFX source archive returned HTTP ' + response.status);
+  const archive = new Uint8Array(await response.arrayBuffer());
+  assert(archive.length > 10000 && archive[0] === 0x50 && archive[1] === 0x4b,
+    'CC0 SFX source archive is not a valid ZIP response.');
+  const entries = unzipSync(archive);
+  const manifestEntry = Object.entries(entries).find(([path]) =>
+    path.endsWith('/skills/sound-effects/sfx/manifest.json')
+  );
+  const licenseEntry = Object.entries(entries).find(([path]) =>
+    path.endsWith('/skills/sound-effects/LICENSES.md')
+  );
+  assert(manifestEntry, 'Pinned sound library did not contain its manifest.');
+  assert(licenseEntry, 'Pinned sound library did not contain its CC0 license record.');
+  const sourcePrefix = manifestEntry[0].slice(0, -'manifest.json'.length);
+  const sourceManifest = JSON.parse(new TextDecoder().decode(manifestEntry[1]));
+  const candidates = [
+    ...(Array.isArray(sourceManifest.default_kit) ? sourceManifest.default_kit : []),
+    ...(Array.isArray(sourceManifest.bundled) ? sourceManifest.bundled : []),
+  ].filter((asset) => asset && asset.bundled !== false && asset.file && asset.license === 'CC0 1.0');
+  const unique = new Map();
+  for (const asset of candidates) unique.set(asset.file, asset);
+  const assets = [...unique.values()];
+  assert(assets.length === 109, 'Expected 109 CC0 bundled/default-kit audio files, found ' + assets.length + '.');
+  const licenceText = new TextDecoder().decode(licenseEntry[1]);
+  assert(licenceText.includes('Bundled sound effects') && licenceText.includes('CC0 1.0'),
+    'Source licence file does not identify the sound assets as CC0.');
+  for (const asset of assets) {
+    const filePath = sourcePrefix + safePath(asset.file);
+    assert(entries[filePath] && entries[filePath].length > 100,
+      'Missing or invalid CC0 audio asset: ' + asset.file);
+    assert(/^https:\/\//.test(asset.source_url || ''), 'Missing original source URL: ' + asset.file);
   }
-  if (smoke) {
-    process.stdout.write('Recorded SFX source manifest validated: 5 official Kenney CC0 packs, 410 expected OGG files.\n');
+  if (SMOKE) {
+    process.stdout.write('Verified ' + assets.length + ' real CC0 OGG sound files with original source metadata.\n');
     return;
   }
 
@@ -37,98 +64,67 @@ async function main() {
   await rm(packRoot, { recursive: true, force: true });
   await ensureDir(runtimeRoot);
   await ensureDir(packRoot);
-
   const manifest = {
-    title: 'Kinetix Recorded Sound Effects - Kenney CC0',
+    title: 'Kinetix Recorded Sound Effects - CC0 Library',
     version: 1,
-    format: 'OGG Vorbis',
-    total: 0,
+    format: 'OGG Vorbis 48 kHz',
+    total: assets.length,
     license: 'CC0-1.0',
     licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-    attribution: 'Kenney (CC0)',
+    sourceRepository: 'https://github.com/' + SOURCE_REPO,
+    sourceCommit: SOURCE_COMMIT,
     assets: [],
-    sourcePacks: PACKS.map(({ id, name, page, expectedCount }) => ({ id, name, page, expectedCount, license: 'CC0-1.0' })),
   };
 
-  for (const pack of PACKS) {
-    process.stdout.write('Downloading Kenney ' + pack.name + '...\n');
-    const response = await fetch(pack.url, { headers: { 'User-Agent': userAgent } });
-    if (!response.ok) throw new Error('Kenney download failed for ' + pack.id + ': HTTP ' + response.status);
-    const archive = new Uint8Array(await response.arrayBuffer());
-    assert(archive.length > 1000, 'Kenney archive was unexpectedly small: ' + pack.id);
-    const entries = unzipSync(archive);
-    const files = Object.entries(entries).filter(([path, data]) =>
-      data.length > 0 &&
-      path.toLowerCase().endsWith('.ogg') &&
-      !path.startsWith('__MACOSX/') &&
-      !path.split('/').some((part) => part.startsWith('._'))
-    );
-    assert(files.length >= Math.floor(pack.expectedCount * 0.8),
-      'Expected at least ' + Math.floor(pack.expectedCount * 0.8) + ' OGG files from ' + pack.id + ', got ' + files.length);
-
-    const packDirectory = join(runtimeRoot, pack.id);
-    await ensureDir(packDirectory);
-    const bundleDirectory = join(packRoot, pack.id);
-    await ensureDir(bundleDirectory);
-    let packCount = 0;
-
-    for (const [archivePath, data] of files) {
-      const basename = archivePath.split('/').pop() || 'sound.ogg';
-      const filename = safeName(basename);
-      const relativePath = pack.id + '/' + filename;
-      if (manifest.assets.some((asset) => asset.file === relativePath)) continue;
-      await writeFile(join(packDirectory, filename), data);
-      await writeFile(join(bundleDirectory, filename), data);
-      const displayName = basename.replace(/\.ogg$/i, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
-      manifest.assets.push({
-        id: 'kenney-' + pack.id + '-' + safeName(filename.replace(/\.ogg$/i, '')),
-        name: displayName || pack.name,
-        category: pack.name,
-        vendor: 'Kenney · CC0',
-        source: 'Kenney',
-        sourcePack: pack.id,
-        sourceUrl: pack.page,
-        license: 'CC0-1.0',
-        licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
-        format: 'ogg',
-        mimeType: 'audio/ogg',
-        tags: pack.tags,
-        file: relativePath,
-        durationSeconds: null,
-      });
-      packCount++;
-    }
-
-    const licenseEntry = Object.entries(entries).find(([path]) => /(^|\/)license\.txt$/i.test(path));
-    const licenseText = licenseEntry
-      ? new TextDecoder().decode(licenseEntry[1])
-      : 'This Kenney audio pack is published as CC0 on its official asset page: ' + pack.page;
-    await writeText(join(packDirectory, 'LICENSE.txt'), licenseText);
-    await writeText(join(bundleDirectory, 'LICENSE.txt'), licenseText);
-    process.stdout.write('Imported ' + packCount + ' OGG files from ' + pack.name + '.\n');
+  for (const item of assets) {
+    const relative = safePath(item.file);
+    const sourcePath = sourcePrefix + item.file;
+    const bytes = entries[sourcePath];
+    const outputPath = join(runtimeRoot, relative);
+    const bundlePath = join(packRoot, relative);
+    await ensureDir(dirname(outputPath));
+    await ensureDir(dirname(bundlePath));
+    await writeFile(outputPath, bytes);
+    await writeFile(bundlePath, bytes);
+    const displayName = item.title || relative.split('/').pop()?.replace(/\.ogg$/i, '').replace(/[_-]+/g, ' ') || 'Sound Effect';
+    const source = String(item.attribution || item.creator || 'CC0 contributor');
+    manifest.assets.push({
+      id: 'cc0-' + relative.replace(/\.ogg$/i, '').replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase(),
+      name: displayName,
+      category: item.category || relative.split('/')[0] || 'SFX',
+      vendor: 'CC0 Sound Library',
+      source,
+      sourceUrl: item.source_url,
+      license: 'CC0-1.0',
+      licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/',
+      format: 'ogg',
+      mimeType: 'audio/ogg',
+      file: relative,
+      durationSeconds: Number(item.duration_s) || null,
+      note: item.note || '',
+    });
   }
 
-  assert(manifest.assets.length >= 350, 'Recorded SFX import is incomplete: ' + manifest.assets.length + ' files.');
-  manifest.total = manifest.assets.length;
-  const json = JSON.stringify(manifest, null, 2) + '\n';
-  await writeText(join(runtimeRoot, 'manifest.json'), json);
-  await writeText(join(packRoot, 'manifest.json'), json);
-  const notice = [
-    '# Kinetix Recorded SFX Pack',
+  await writeText(join(runtimeRoot, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  await writeText(join(packRoot, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
+  await writeText(join(runtimeRoot, 'LICENSES.md'), licenceText);
+  await writeText(join(packRoot, 'LICENSES.md'), licenceText);
+  const readme = [
+    '# Kinetix Recorded CC0 Sound Effects',
     '',
-    '- ' + manifest.total + ' original OGG sound files imported from five official Kenney audio packs.',
-    '- License: CC0-1.0 (public-domain dedication); files may be used commercially and redistributed.',
-    '- Files are included as OGG Vorbis, without procedural resynthesis.',
-    '- manifest.json records the original Kenney pack, source page, filename, category and license for every sound.',
+    '- 109 actual OGG sound assets (not generated by the Kinetix synthesizer).',
+    '- Includes Kenney and Freesound CC0 sounds across whoosh, click, impact, riser, pop, transition, glitch, typing, ambience and interface categories.',
+    '- 48 kHz OGG Vorbis source files with a per-asset source URL, creator credit, category and CC0 licence in manifest.json.',
+    '- CC0-1.0 permits commercial use, modification and redistribution.',
+    '- Upstream repository: https://github.com/' + SOURCE_REPO,
+    '- Pinned source commit: ' + SOURCE_COMMIT,
     '',
-    ...PACKS.map((pack) => '- ' + pack.name + ': ' + pack.page),
-    '',
-    'The individual source pack pages and their included License.txt notices govern provenance. Do not imply that Kenney endorses Kinetix.',
+    'This pack excludes Mixkit runtime-only files because those terms do not permit redistribution as a standalone sound library.',
     '',
   ].join('\n');
-  await writeText(join(runtimeRoot, 'README.md'), notice);
-  await writeText(join(packRoot, 'README.md'), notice);
-  process.stdout.write('Recorded SFX collection complete: ' + manifest.total + ' CC0 OGG files.\n');
+  await writeText(join(runtimeRoot, 'README.md'), readme);
+  await writeText(join(packRoot, 'README.md'), readme);
+  process.stdout.write('Recorded CC0 SFX collection complete: ' + manifest.total + ' files.\n');
 }
 
 main().catch((error) => {
