@@ -97,6 +97,8 @@ type RenderRequest = {
   projectName: string;
   quality?: RenderQualityId;
   format?: RenderFormatId;
+  /** 16-bit RGBA PQ / Rec.2020 input for supported 10-bit master codecs. */
+  hdr10?: boolean;
 };
 type RenderSession = {
   child: ReturnType<typeof spawn> | null;
@@ -111,6 +113,8 @@ type RenderSession = {
   duration: number;
   quality: RenderQualityId;
   format: RenderFormatId;
+  hdr10: boolean;
+  videoFrameBytes: number;
   stderr: string;
   done: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | null;
 };
@@ -839,20 +843,29 @@ function startFfmpegForSession(session: RenderSession): void {
   const audioArgs = session.format === 'h264'
     ? ['-c:a', 'aac', '-b:a', quality.audioBitrate]
     : [...format.audioArgs];
+  const inputPixelFormat = session.hdr10 ? 'rgba64le' : 'rgba';
+  const inputColorArgs = session.hdr10
+    ? ['-color_range', 'pc', '-colorspace', 'gbr', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084']
+    : [];
+  const outputColorArgs = session.hdr10
+    ? ['-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc',
+      '-color_range', 'tv', '-movflags', '+faststart+write_colr']
+    : [...format.containerArgs];
   const args = [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-thread_queue_size', '512',
-    '-f', 'rawvideo', '-pixel_format', 'rgba',
+    '-f', 'rawvideo', '-pixel_format', inputPixelFormat,
+    ...inputColorArgs,
     '-video_size', String(session.width) + 'x' + String(session.height),
     '-framerate', String(session.fps), '-i', 'pipe:0',
     '-thread_queue_size', '512',
     '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', session.audioPath,
     '-map', '0:v:0', '-map', '1:a:0',
     ...videoArgs,
+    ...outputColorArgs,
     ...audioArgs,
     '-ar', '48000',
     '-af', 'apad', '-t', session.duration.toFixed(3),
-    ...format.containerArgs,
     '-max_muxing_queue_size', '1024',
     session.outputPath,
   ];
@@ -931,6 +944,12 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   const format = typeof request.format === 'string' && Object.prototype.hasOwnProperty.call(RENDER_FORMATS, request.format)
     ? request.format as RenderFormatId
     : 'h264';
+  const hdr10 = request.hdr10 === true;
+  const hdr10CompatibleFormats: RenderFormatId[] = ['prores422hq', 'prores4444', 'dnxhrhqx', 'dnxhr444'];
+  if (hdr10 && !hdr10CompatibleFormats.includes(format)) {
+    throw new Error('PQ / Rec.2020 HDR output is available with ProRes 422 HQ/4444 and DNxHR HQX/444 masters only.');
+  }
+  const videoFrameBytes = width * height * (hdr10 ? 8 : 4);
   const fileName = `${projectFolder.slice(0, 48)}_${timestamp}.${RENDER_FORMATS[format].extension}`;
   const outputPath = path.join(outputDirectory, fileName);
   const audioPath = path.join(outputDirectory, `.${renderId}.audio.f32le.tmp`);
@@ -950,6 +969,8 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
     duration,
     quality,
     format,
+    hdr10,
+    videoFrameBytes,
     stderr: '',
     done: null,
   };
@@ -958,6 +979,7 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
     frameCount:nativePlan.frameCount,timeBaseNumerator:nativePlan.timeBaseNumerator,
     timeBaseDenominator:nativePlan.timeBaseDenominator,audioSampleRate:nativePlan.audioSampleRate,
     audioSampleFrames:nativePlan.audioSampleFrames,rgbaFrameBytes:nativePlan.rgbaFrameBytes,
+    videoFrameBytes,
     recommendedQueueFrames:nativePlan.recommendedQueueFrames };
 });
 

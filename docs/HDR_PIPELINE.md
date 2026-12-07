@@ -10,12 +10,15 @@ Kinetix now includes a standalone Float32 scene-linear RGBA compositor core with
 - Controls: opacity, exposure (stops), contrast, saturation, Rec.709 / Rec.2020 luma coefficients.
 - GPU implementation uses WGSL storage buffers of `vec4<f32>`; CPU fallback uses the same grading/compositing model.
 
-## Integration status
+## Runtime integration
 
-This is the float32 HDR compositing foundation, not yet the active timeline rendering backend. The current editor timeline still decodes and renders through the Chromium/Canvas2D 8-bit sRGB path, and export receives an 8-bit RGBA frame before encoding. The new HDR compositor must be connected to native float-capable media decoding, float layer surfaces, effect execution, display transforms and HDR-capable output encoders before the full timeline can be called GPU-native HDR.
+- Program Monitor offers an opt-in Float32 scene-linear finishing pass. The composed preview is converted from 8-bit sRGB to Float32, processed by WebGPU when available (CPU fallback otherwise), then passed through an SDR display transform.
+- Export can use the same Float32 finishing stage.
+- ProRes 422 HQ/4444 and DNxHR HQX/444 can optionally accept 16-bit RGBA PQ/Rec.2020 and write 10-bit masters with BT.2020 / SMPTE ST 2084 colour tags. SDR pixels are mapped with 100-nit paper white and a 1,000-nit output ceiling.
+- Source decoding, individual layer effects and primary timeline composition still use Chromium/Canvas2D 8-bit sRGB. This does not recover native HDR camera detail, nor does it make the timeline a fully GPU-native float pipeline.
 
 ## OpenFX
 
-OpenFX GPU rendering remains disabled until Kinetix creates the relevant per-platform OpenGL/CUDA/Metal/OpenCL contexts and supplies the matching OFX GPU texture/buffer handles. WebGPU resources cannot be passed to OFX GPU plugins as if they were interchangeable.
+OpenFX GPU rendering remains disabled until Kinetix creates per-platform OpenGL/CUDA/Metal/OpenCL contexts and supplies the corresponding OFX GPU texture/buffer handles. WebGPU resources are not interchangeable with those APIs.
 
 OverlayInteractV2 DrawSuite commands are captured by the isolated host and shown in preview. Pointer/key forwarding and stateful live interact management are not yet complete.

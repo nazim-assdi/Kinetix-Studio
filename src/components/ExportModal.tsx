@@ -14,7 +14,12 @@ import {
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import type { ProjectAsset } from '../types/editor';
-import { createLinearCompositor } from '../renderer/gpuCompositor';
+import {
+  createHdrTimelineCompositor,
+  encodeHdr10Rec2020Rgba64,
+  linearFloat32ToSrgb8Display,
+  srgb8ToLinearFloat32,
+} from '../renderer/hdrTimelineCompositor';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -96,6 +101,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [motionBlurAngle, setMotionBlurAngle] = useState(180);
   const [motionBlurSamples, setMotionBlurSamples] = useState<2 | 4 | 8>(4);
   const [linearWorkingColorEnabled, setLinearWorkingColorEnabled] = useState(false);
+  const [hdr10Enabled, setHdr10Enabled] = useState(false);
   const [linearExposureStops, setLinearExposureStops] = useState(0);
   const [linearContrast, setLinearContrast] = useState(1);
   const [linearSaturation, setLinearSaturation] = useState(1);
@@ -135,6 +141,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const aspectPreset = ASPECT_PRESETS.find((item) => item.id === aspectId) ?? ASPECT_PRESETS[0];
   const qualityPreset = QUALITY_PRESETS.find((item) => item.id === qualityId) ?? QUALITY_PRESETS[0];
   const formatPreset = EXPORT_FORMATS.find((item) => item.id === formatId) ?? EXPORT_FORMATS[2];
+  const hdr10Supported = ['prores422hq', 'prores4444', 'dnxhrhqx', 'dnxhr444'].includes(formatId);
+  const hdr10Active = hdr10Enabled && hdr10Supported;
   const exportRatio = aspectPreset.ratio ?? composition.width / Math.max(1, composition.height);
   const portrait = exportRatio < 1;
   const outW = portrait ? preset.height : preset.width;
@@ -202,7 +210,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setCompletedRender(null);
     abortRef.current = false;
     let renderId: string | null = null;
-    let linearCompositor: Awaited<ReturnType<typeof createLinearCompositor>> | null = null;
+    let hdrCompositor: Awaited<ReturnType<typeof createHdrTimelineCompositor>> | null = null;
 
     try {
       const canvas = document.createElement('canvas');
@@ -235,13 +243,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         projectName: composition.name,
         quality: qualityId,
         format: formatId,
+        hdr10: hdr10Active,
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
-      if (linearWorkingColorEnabled) {
-        setFrameLabel('Preparing linear-light colour pipeline...');
-        linearCompositor = await createLinearCompositor(true);
-        setFrameLabel('Linear-light finishing active · ' + linearCompositor.backend.toUpperCase());
+      if (linearWorkingColorEnabled || hdr10Active) {
+        setFrameLabel('Preparing Float32 scene-linear colour pipeline...');
+        hdrCompositor = await createHdrTimelineCompositor(true);
+        setFrameLabel('Float32 finishing active · ' + hdrCompositor.backend.toUpperCase());
       }
       if (renderSession.audioSampleRate !== 48_000) {
         throw new Error('Native Media Core returned an unsupported audio sample rate.');
@@ -254,7 +263,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         alignedPcm.set(pcm.subarray(0, Math.min(pcm.length, expectedPcmFloats)));
         pcm = alignedPcm;
       }
-      if (renderSession.rgbaFrameBytes !== outW * outH * 4 || renderSession.frameCount < 1 ||
+      const expectedVideoFrameBytes = outW * outH * (hdr10Active ? 8 : 4);
+      if (renderSession.rgbaFrameBytes !== outW * outH * 4 ||
+          renderSession.videoFrameBytes !== expectedVideoFrameBytes || renderSession.frameCount < 1 ||
           renderSession.timeBaseNumerator < 1 || renderSession.timeBaseDenominator < 1) {
         throw new Error('Native Media Core returned an incompatible frame schedule.');
       }
@@ -340,13 +351,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (abortRef.current) throw new Error('Render cancelled.');
 
         const pixels = context.getImageData(0, 0, outW, outH);
-        let outputPixels: Uint8Array | Uint8ClampedArray = pixels.data;
-        if (linearCompositor) {
-          outputPixels = await linearCompositor.processFrame(pixels.data, outW, outH, {
-            exposureStops: linearExposureStops,
-            contrast: linearContrast,
-            saturation: linearSaturation,
-          });
+        let outputPixels: Uint8Array | Uint8ClampedArray | Uint16Array = pixels.data;
+        if (hdrCompositor) {
+          const sceneLinear = srgb8ToLinearFloat32(pixels.data);
+          const transparentOverlay = new Float32Array(sceneLinear.length);
+          const graded = await hdrCompositor.composite(
+            sceneLinear, transparentOverlay, outW, outH, {
+              exposureStops: linearExposureStops,
+              contrast: linearContrast,
+              saturation: linearSaturation,
+              primaries: 'rec709',
+            }
+          );
+          outputPixels = hdr10Active
+            ? encodeHdr10Rec2020Rgba64(graded, 100, 1000)
+            : linearFloat32ToSrgb8Display(graded);
         }
         if (frameIndex === 0) {
           try { renderThumbnail = canvas.toDataURL('image/jpeg', 0.72); } catch { /* Thumbnail is optional. */ }
@@ -357,8 +376,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const frameBuffer = pixelData.byteOffset === 0 && pixelData.byteLength === pixelData.buffer.byteLength
           ? pixelData.buffer
           : pixelData.buffer.slice(pixelData.byteOffset, pixelData.byteOffset + pixelData.byteLength);
-        if (frameBuffer.byteLength !== renderSession.rgbaFrameBytes) {
-          throw new Error('Rendered RGBA frame size does not match the native media-core contract.');
+        if (frameBuffer.byteLength !== renderSession.videoFrameBytes) {
+          throw new Error('Rendered video frame size does not match the native media-core input format.');
         }
         await desktop.writeRenderChunk(renderId, 'video', frameBuffer as ArrayBuffer);
 
@@ -408,7 +427,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'Native FFmpeg render failed.');
       setStatus('error');
     } finally {
-      linearCompositor?.destroy();
+      hdrCompositor?.destroy();
     }
   };
 
@@ -577,7 +596,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <label className="flex items-center gap-2 text-[11px] font-semibold text-[#D4E4F8]">
               <input type="checkbox" checked={linearWorkingColorEnabled} disabled={status === 'rendering'}
                 onChange={(event) => setLinearWorkingColorEnabled(event.target.checked)} />
-              Linear-Light Colour Finishing · WebGPU / CPU Fallback
+              Float32 Scene-Linear Colour Finishing · WebGPU / CPU Fallback
             </label>
             {linearWorkingColorEnabled && (
               <div className="grid grid-cols-3 gap-2">
@@ -599,7 +618,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </div>
             )}
             <p className="text-[9px] leading-4 text-[#7E91AA]">
-              Colour math and layer compositing are calculated in linear light. WebGPU compute is used when available, with a matching CPU fallback. This is an export finishing stage; current timeline frames still enter as 8-bit sRGB RGBA, so it is not a full float/HDR-native working pipeline.
+              The final composition is promoted to Float32 scene-linear RGBA before finishing. WebGPU is used when available; otherwise the CPU path runs. Source decoding, layer effects and primary timeline composition still produce 8-bit sRGB frames, so this cannot restore highlight detail that is absent from the source.
+            </p>
+          </div>
+
+          <div className="rounded border border-[#36516D] bg-[#101B28] p-3 space-y-2">
+            <label className={`flex items-center gap-2 text-[11px] font-semibold ${hdr10Supported ? 'text-[#D4E4F8]' : 'text-[#7E8594]'}`}>
+              <input type="checkbox" checked={hdr10Enabled} disabled={status === 'rendering' || !hdr10Supported}
+                onChange={(event) => setHdr10Enabled(event.target.checked)} />
+              PQ / Rec.2020 · 10-bit HDR master
+            </label>
+            <p className="text-[9px] leading-4 text-[#7E91AA]">
+              {hdr10Supported
+                ? 'Writes 16-bit RGBA PQ/Rec.2020 frames into a compatible 10-bit master, tagged BT.2020 / SMPTE ST 2084. SDR content is mapped with 100-nit paper white and a 1,000-nit ceiling; native camera HDR detail is not recovered.'
+                : 'Choose ProRes 422 HQ, ProRes 4444, DNxHR HQX or DNxHR 444 to enable PQ / Rec.2020 output.'}
             </p>
           </div>
 
@@ -632,7 +664,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="rounded border border-[#33445B] bg-[#101822] p-3 text-[10px] leading-4 text-[#AFC4DD] space-y-1">
               <p className="font-semibold text-[#D4E4F8]">{formatPreset.spec}</p>
               <p>{formatPreset.note}</p>
-              <p>Pipeline note: rendered frames are currently 8-bit RGBA SDR. 10-bit master codecs preserve that render at higher codec precision; they do not create true 10-bit source detail or HDR.</p>
+              <p>Pipeline note: {hdr10Active ? 'PQ / Rec.2020 10-bit master output is enabled. The upstream source decode and layer renderer remain 8-bit sRGB.' : 'Rendered frames are 8-bit RGBA SDR. 10-bit master codecs preserve that SDR render at higher codec precision; they do not create HDR unless PQ / Rec.2020 is enabled.'}</p>
             </div>
           )}
 
@@ -648,7 +680,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <span className="text-[#E6E8EC] font-mono-tabular">
                 {formatId === 'h264'
                   ? `H.264 CRF ${qualityPreset.crf} · ${qualityPreset.preset} · AAC ${qualityPreset.audioBitrate}`
-                  : formatPreset.spec}
+                  : hdr10Active ? `PQ / Rec.2020 · 10-bit · ${formatPreset.label}` : formatPreset.spec}
               </span>
             </div>
             <div className="flex justify-between">

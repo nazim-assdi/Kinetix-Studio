@@ -70,7 +70,7 @@ declare global {
       }) => Promise<{
         renderId:string; fileName:string; width:number; height:number; fps:number; duration:number;
         frameCount:number; timeBaseNumerator:number; timeBaseDenominator:number;
-        audioSampleRate:number; audioSampleFrames:number; rgbaFrameBytes:number; recommendedQueueFrames:number;
+        audioSampleRate:number; audioSampleFrames:number; rgbaFrameBytes:number; videoFrameBytes:number; recommendedQueueFrames:number;
       }>;
       writeRenderChunk: (renderId: string, stream: 'video' | 'audio', bytes: ArrayBuffer) => Promise<boolean>;
       endRenderStream: (renderId: string, stream: 'video' | 'audio') => Promise<boolean>;
