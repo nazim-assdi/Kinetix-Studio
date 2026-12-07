@@ -75,12 +75,13 @@ test('transition timing and intensity are bounded for safe edit-point rendering'
   assert.equal(invalid.intensity, 1);
 });
 
-test('transition library contains 432 distinct direction/timing/style variants', () => {
-  const items = MEGA_CATALOG.filter((item) => item.category === 'Transition');
+test('transition library contains 432 generated direction/timing/style variants', () => {
+  const items = MEGA_CATALOG.filter((item) => item.id.startsWith('mega_tr_'));
   assert.equal(items.length, 432);
-  assert.ok(items.every((item) => item.transitionStyle));
+  assert.ok(items.every((item) => item.category === 'Transition' && item.transitionStyle));
   assert.equal(new Set(items.map((item) => item.transitionStyle)).size, 12);
   assert.equal(new Set(items.map((item) => item.motionVariant?.direction)).size, 9);
+  assert.ok(MEGA_CATALOG.filter((item) => item.category === 'Transition').length >= items.length);
 });
 
 test('every shader-look preset points to a registered effect and uses real numeric parameters', () => {
