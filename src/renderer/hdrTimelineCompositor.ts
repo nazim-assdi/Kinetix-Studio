@@ -190,7 +190,7 @@ export function encodeHdr10Rec2020Rgba64(
     output[index] = Math.round(pqEncodeNits(Math.min(masteringPeakNits, r2020 * paperWhiteNits)) * 65535);
     output[index + 1] = Math.round(pqEncodeNits(Math.min(masteringPeakNits, g2020 * paperWhiteNits)) * 65535);
     output[index + 2] = Math.round(pqEncodeNits(Math.min(masteringPeakNits, b2020 * paperWhiteNits)) * 65535);
-    output[index + 3] = 65535;
+    output[index + 3] = Math.round(clamp(Number.isFinite(input[index + 3]) ? input[index + 3] : 0, 0, 1) * 65535);
   }
   return output;
 }

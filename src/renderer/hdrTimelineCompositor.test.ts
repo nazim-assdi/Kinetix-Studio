@@ -41,6 +41,12 @@ test('Rec.2020 primaries and saturation controls are accepted', () => {
   assert.ok(output.every(Number.isFinite));
 });
 
+test('HDR10 RGBA64 output preserves fractional transparency for alpha-capable masters', async () => {
+  const { encodeHdr10Rec2020Rgba64 } = await import('./hdrTimelineCompositor');
+  const encoded = encodeHdr10Rec2020Rgba64(new Float32Array([1, 0.5, 0.25, 0.25]));
+  assert.ok(Math.abs(encoded[3] - Math.round(0.25 * 65535)) <= 1);
+});
+
 test('dimensions, lengths and NaN input are rejected', () => {
   assert.throws(() => compositeHdrCpu(new Float32Array(3), new Float32Array(4), 1, 1), /Float32/);
   assert.throws(() => compositeHdrCpu(new Float32Array(4), new Float32Array(4), 0, 1), /dimensions/);
