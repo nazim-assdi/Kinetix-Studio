@@ -363,14 +363,14 @@ public:
 
   void refreshForCurrentFrame() {
     if (_lastFrameSerial == _context.frameSerial) return;
-    const overrideIt = _context.overrides.find(getName());
+    const auto overrideIt = _context.overrides.find(getName());
     if (overrideIt != _context.overrides.end()) {
       for (std::size_t i = 0; i < std::min<std::size_t>(
           overrideIt->second.size(), static_cast<std::size_t>(dimensions())); ++i) {
         _values[i] = overrideIt->second[i];
       }
     }
-    const stringIt = _context.stringOverrides.find(getName());
+    const auto stringIt = _context.stringOverrides.find(getName());
     if (stringIt != _context.stringOverrides.end()) _stringValue = stringIt->second;
     _lastFrameSerial = _context.frameSerial;
   }
