@@ -24,7 +24,9 @@
     "assets:creative": "node scripts/build-creative-asset-packs.mjs",
     "assets:creative:smoke": "node --check scripts/build-creative-asset-packs.mjs && node scripts/build-creative-asset-packs.mjs --pack all --smoke",
     "assets:recorded-sfx": "node scripts/build-recorded-sfx-pack.mjs",
-    "assets:recorded-sfx:smoke": "node scripts/build-recorded-sfx-pack.mjs --smoke"
+    "assets:recorded-sfx:smoke": "node scripts/build-recorded-sfx-pack.mjs --smoke",
+    "assets:polyhaven": "node scripts/build-polyhaven-3d-pack.mjs",
+    "assets:polyhaven:smoke": "node scripts/build-polyhaven-3d-pack.mjs --smoke"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
