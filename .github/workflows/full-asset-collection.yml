@@ -1,0 +1,119 @@
+name: Build Full Kinetix 2K Asset Collection
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - docs/ASSET_PACKS.md
+
+permissions:
+  contents: write
+
+jobs:
+  graphics:
+    name: Build graphics SVG and PNG collection
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Generate 1,000 SVG icons and 1,000 transparent graphics
+        run: npm run assets:pack -- --pack graphics --resolution 2048
+      - name: Zip graphics collection
+        run: |
+          mkdir -p archives
+          (cd dist-asset-packs && zip -1 -qr ../archives/Kinetix-Graphics-2K.zip graphics)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kinetix-Full-Graphics
+          path: archives/Kinetix-Graphics-2K.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  pbr:
+    name: Build PBR family ${{ matrix.family }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        family:
+          - concrete
+          - marble
+          - granite
+          - slate
+          - sandstone
+          - oak
+          - walnut
+          - bamboo
+          - aluminum
+          - steel
+          - copper
+          - rust
+          - leather
+          - denim
+          - linen
+          - wool
+          - paper
+          - ceramic
+          - brick
+          - glass
+          - ice
+          - water
+          - sand
+          - plaster
+          - grunge
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Generate 40 PBR materials and 200 maps
+        run: npm run assets:pack -- --pack pbr-family --family "${{ matrix.family }}" --resolution 2048
+      - name: Zip PBR family
+        run: |
+          mkdir -p archives
+          (cd dist-asset-packs && zip -1 -qr "../archives/Kinetix-PBR-${{ matrix.family }}-2K.zip" "pbr-materials/${{ matrix.family }}")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kinetix-Full-PBR-${{ matrix.family }}
+          path: archives/Kinetix-PBR-${{ matrix.family }}-2K.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish complete 2K collection
+    runs-on: ubuntu-latest
+    needs: [graphics, pbr]
+    steps:
+      - name: Download all graphics and PBR archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Kinetix-Full-*
+          path: archives
+          merge-multiple: true
+      - name: Generate SHA-256 checksums
+        run: |
+          cd archives
+          sha256sum *.zip > SHA256SUMS.txt
+          ls -lh
+      - name: Publish permanent GitHub Release downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "kinetix-full-2k-assets-${{ github.run_number }}" archives/*.zip archives/SHA256SUMS.txt \
+            --title "Kinetix Full 2K Asset Collection #${{ github.run_number }}" \
+            --notes "Full 2K collection: 1,000 editable SVG icons, 1,000 transparent graphic exports and 1,000 PBR materials delivered as 25 family ZIP files (5 maps per material). Each archive contains manifests and material metadata."
