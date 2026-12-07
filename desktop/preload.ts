@@ -58,6 +58,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   startNativeRender: (options: {
     width: number; height: number; fps: number; duration: number; projectName: string;
     quality: 'compact' | 'balanced' | 'master' | 'max' | 'fast';
+    format: 'h264' | 'prores422' | 'prores422hq' | 'prores4444' | 'dnxhrhq' | 'dnxhrhqx' | 'dnxhr444' | 'ffv1';
   }): Promise<{ renderId: string; fileName: string; width: number; height: number; fps: number; duration: number }> =>
     ipcRenderer.invoke('kinetix:render-start', options),
   writeRenderChunk: (renderId: string, stream: RenderStream, bytes: ArrayBuffer): Promise<boolean> =>
