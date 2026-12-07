@@ -418,7 +418,7 @@ async function renderWithPersistentOpenFxWorker(
 
     const auxiliaryNames = request.auxiliaryInputs.map((input) => input.clipName);
     const header = Buffer.from(
-      [request.fps, request.duration, request.time, request.overrides || '-', auxiliaryNames.length, auxiliaryNames.join(',') || '-'].join('\t') + '\n',
+      [request.fps, request.duration, request.time, request.overrides || '-', auxiliaryNames.length, auxiliaryNames.join(',') || '-', 'frame'].join('\t') + '\n',
       'utf8',
     );
     const framePayload = Buffer.concat([header, request.inputBytes, ...request.auxiliaryInputs.map((input) => input.bytes)]);
@@ -491,6 +491,58 @@ async function renderWithPersistentOpenFxWorker(
   }
 }
 
+async function dispatchPersistentOpenFxInteraction(
+  pluginFolder: string,
+  identifier: string,
+  instanceId: string,
+  width: number,
+  height: number,
+  contextName: string,
+  fps: number,
+  duration: number,
+  time: number,
+  event: 'down' | 'move' | 'up',
+  x: number,
+  y: number,
+  pressure: number,
+): Promise<boolean> {
+  const key = [pluginFolder, identifier, instanceId, width, height, contextName].join('\u0000');
+  const worker = openFxWorkers.get(key);
+  if (!worker || worker.closed || worker.child.killed) return false;
+  const action = event === 'down' ? 'penDown' : event === 'move' ? 'penMotion' : 'penUp';
+  const header = Buffer.from(
+    [fps, duration, time, '-', 0, '-', [action, x, y, pressure].join(',')].join('\t') + '\n',
+    'utf8',
+  );
+  const task = worker.queue.then(async () => {
+    await worker.ready;
+    if (worker.closed || worker.child.killed || !worker.child.stdin) return false;
+    await new Promise<void>((resolve, reject) => {
+      worker.child.stdin!.write(header, (error?: Error | null) => error ? reject(error) : resolve());
+    });
+    const response = await readOpenFxWorkerLine(worker);
+    if (response.startsWith('ERR\t')) throw new Error(response.slice(4) || 'OpenFX overlay pointer action failed.');
+    const [status, lengthText] = response.split('\t');
+    const length = Number(lengthText);
+    if (status !== 'EVENT_OK' || !Number.isInteger(length) || length < 2 || length > 1024 * 1024) {
+      throw new Error('OpenFX worker returned an invalid overlay-event response.');
+    }
+    const payload = await readOpenFxWorkerBytes(worker, length);
+    const commands = JSON.parse(payload.toString('utf8')) as unknown;
+    if (!Array.isArray(commands) || commands.length > 512) {
+      throw new Error('OpenFX worker returned invalid overlay-event commands.');
+    }
+    return true;
+  });
+  worker.queue = task.then(() => undefined, () => undefined);
+  try {
+    return await task;
+  } catch (error) {
+    stopOpenFxWorker(worker);
+    throw error;
+  }
+}
+
 async function dispatchPersistentOpenFxFrame(
   hostPath: string,
   pluginFolder: string,
@@ -504,8 +556,9 @@ async function dispatchPersistentOpenFxFrame(
   inputBytes: Buffer,
   contextName: string,
   auxiliaryInputs: Array<{ clipName: string; bytes: Buffer }>,
+  instanceId: string,
 ): Promise<OpenFxFrameResult> {
-  const key = [pluginFolder, identifier, width, height, contextName].join('\u0000');
+  const key = [pluginFolder, identifier, instanceId, width, height, contextName].join('\u0000');
   let worker = openFxWorkers.get(key);
   if (!worker || worker.closed || worker.child.killed) {
     worker = createOpenFxWorker(key, hostPath, pluginFolder, identifier, width, height, contextName);
@@ -676,10 +729,12 @@ ipcMain.handle('kinetix:describe-openfx-plugin', async (_event, identifierInput:
 });
 
 ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
-  identifier: string; width: number; height: number; fps: number; duration: number; time: number;
+  identifier: string; instanceId: string; width: number; height: number; fps: number; duration: number; time: number;
   bytes: Uint8Array; params?: Record<string, number | string>; context?: string; inputs?: Array<{ clipName: string; bytes: Uint8Array }>;
 }) => {
   const identifier = String(request?.identifier ?? '').trim();
+  const instanceId = String(request?.instanceId ?? '').trim();
+  if (!/^[A-Za-z0-9_.:-]{1,160}$/.test(instanceId)) throw new Error('Invalid OpenFX effect instance key.');
   const approved = approvedOpenFxPlugins.get(identifier);
   if (!approved) throw new Error('Enable this trusted OpenFX plug-in before rendering it.');
   const width = Math.floor(Number(request.width));
@@ -727,7 +782,45 @@ ipcMain.handle('kinetix:render-openfx-frame', async (_event, request: {
   await access(hostPath);
   return dispatchPersistentOpenFxFrame(
     hostPath, approved.pluginFolder, identifier,
-    width, height, fps, duration, time, overrides, inputBytes, contextName, inputs,
+    width, height, fps, duration, time, overrides, inputBytes, contextName, inputs, instanceId,
+  );
+});
+
+ipcMain.handle('kinetix:interact-openfx', async (_event, request: {
+  identifier: string; instanceId: string; width: number; height: number; fps: number;
+  duration: number; time: number; context?: string; event: 'down' | 'move' | 'up';
+  x: number; y: number; pressure: number;
+}) => {
+  const identifier = String(request?.identifier ?? '').trim();
+  const instanceId = String(request?.instanceId ?? '').trim();
+  const approved = approvedOpenFxPlugins.get(identifier);
+  if (!approved) throw new Error('Enable this trusted OpenFX plug-in before interacting with its overlay.');
+  if (!/^[A-Za-z0-9_.:-]{1,160}$/.test(instanceId)) throw new Error('Invalid OpenFX effect instance key.');
+  const width = Math.floor(Number(request.width));
+  const height = Math.floor(Number(request.height));
+  const fps = Number(request.fps);
+  const duration = Number(request.duration);
+  const time = Number(request.time);
+  const x = Number(request.x);
+  const y = Number(request.y);
+  const pressure = Number(request.pressure);
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+      width > 3840 || height > 2160 || width * height > 4_000_000) throw new Error('Invalid OpenFX interaction viewport size.');
+  if (!Number.isFinite(fps) || fps <= 0 || fps > 120 ||
+      !Number.isFinite(duration) || duration <= 0 || duration > 3600 ||
+      !Number.isFinite(time) || time < 0 || time > duration ||
+      !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(pressure) ||
+      x < 0 || y < 0 || x > width || y > height || pressure < 0 || pressure > 1) {
+    throw new Error('Invalid OpenFX overlay pointer coordinates or timing.');
+  }
+  if (!['down', 'move', 'up'].includes(request.event)) throw new Error('Unsupported OpenFX pointer event.');
+  const contextName = String(request.context ?? 'OfxImageEffectContextFilter');
+  if (!['OfxImageEffectContextFilter', 'OfxImageEffectContextGenerator', 'OfxImageEffectContextTransition', 'OfxImageEffectContextGeneral'].includes(contextName)) {
+    throw new Error('Unsupported OpenFX interaction context.');
+  }
+  return dispatchPersistentOpenFxInteraction(
+    approved.pluginFolder, identifier, instanceId, width, height, contextName,
+    fps, duration, time, request.event, x, y, pressure,
   );
 });
 
