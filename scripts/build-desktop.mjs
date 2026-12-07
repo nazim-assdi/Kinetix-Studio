@@ -195,5 +195,26 @@ if (cmake.error || cmake.status !== 0) {
     await copyFile(renderHostPath, path.join(nativeTargetDir, 'kinetix-ofx-host' + suffix));
     console.info('Native OpenFX HostSupport render smoke test passed: real OFX filter rendered a 2×2 RGBA frame.');
 
+    const ctest = spawnSync('ctest', ['--test-dir', 'native/ofx-bridge/build', '--output-on-failure'],
+      { encoding: 'utf8', windowsHide: true, timeout: 60000 });
+    if (ctest.error || ctest.status !== 0) throw new Error('Native C++ media-core tests failed: ' +
+      (ctest.error?.message || ctest.stdout || ctest.stderr || 'unknown CTest error'));
+    console.info('Native C++ media-core unit tests passed.');
+
+    const mediaEnginePath = path.join(outputDir, 'kinetix-media-engine' + suffix);
+    await access(mediaEnginePath);
+    const planSmoke = spawnSync(mediaEnginePath, ['--plan', '1920', '1080', '24', '1', '1000000'],
+      { encoding: 'utf8', windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024 });
+    if (planSmoke.error || planSmoke.status !== 0) throw new Error('Native media-engine plan smoke test failed: ' +
+      (planSmoke.error?.message || planSmoke.stderr || 'unknown engine error'));
+    const plan = JSON.parse(String(planSmoke.stdout ?? ''));
+    if (plan.engine !== 'Kinetix Native Media Core' || plan.frameCount !== 24 ||
+        plan.timeBaseNumerator !== 1 || plan.timeBaseDenominator !== 24 ||
+        plan.audioSampleRate !== 48000 || plan.audioSampleFrames !== 48000 ||
+        plan.rgbaFrameBytes !== 1920 * 1080 * 4) {
+      throw new Error('Native media-engine plan smoke test returned invalid clock or buffer metadata.');
+    }
+    await copyFile(mediaEnginePath, path.join(nativeTargetDir, 'kinetix-media-engine' + suffix));
+    console.info('Native C++ media engine plan smoke test passed and runtime copied for packaging.');
   }
 }

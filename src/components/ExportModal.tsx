@@ -232,6 +232,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
+      if (renderSession.audioSampleRate !== 48_000 || pcm.length !== renderSession.audioSampleFrames * 2) {
+        throw new Error('Native Media Core audio clock does not match the offline PCM mix.');
+      }
+      if (renderSession.rgbaFrameBytes !== outW * outH * 4 || renderSession.frameCount < 1 ||
+          renderSession.timeBaseNumerator < 1 || renderSession.timeBaseDenominator < 1) {
+        throw new Error('Native Media Core returned an incompatible frame schedule.');
+      }
 
       // Feed PCM first and close that input. FFmpeg can then read video frames
       // continuously without waiting on an audio pipe that has not been written.
@@ -245,7 +252,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       }
       await desktop.endRenderStream(renderId, 'audio');
 
-      const totalFrames = Math.max(1, Math.ceil(exportDuration * exportFps));
+      // C++ supplies the authoritative integer frame count and rational PTS base.
+      const totalFrames = renderSession.frameCount;
       let renderThumbnail: string | undefined;
       const frameComposition = {
         ...composition,
@@ -261,7 +269,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
       for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
         if (abortRef.current) throw new Error('Render cancelled.');
-        const time = Math.min(endSec, startSec + frameIndex / exportFps);
+        const ptsSeconds = frameIndex * renderSession.timeBaseNumerator / renderSession.timeBaseDenominator;
+        const time = Math.min(endSec, startSec + ptsSeconds);
         if (motionBlurEnabled && temporalSampleCanvas) {
           context.clearRect(0, 0, outW, outH);
           context.globalCompositeOperation = 'lighter';
@@ -321,6 +330,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         const frameBuffer = pixelData.byteOffset === 0 && pixelData.byteLength === pixelData.buffer.byteLength
           ? pixelData.buffer
           : pixelData.buffer.slice(pixelData.byteOffset, pixelData.byteOffset + pixelData.byteLength);
+        if (frameBuffer.byteLength !== renderSession.rgbaFrameBytes) {
+          throw new Error('Rendered RGBA frame size does not match the native media-core contract.');
+        }
         await desktop.writeRenderChunk(renderId, 'video', frameBuffer as ArrayBuffer);
 
         if (frameIndex % 2 === 0 || frameIndex === totalFrames - 1) {

@@ -54,7 +54,9 @@ declare global {
         quality: 'compact' | 'balanced' | 'master' | 'max' | 'fast';
         format: 'h264' | 'prores422' | 'prores422hq' | 'prores4444' | 'dnxhrhq' | 'dnxhrhqx' | 'dnxhr444' | 'ffv1';
       }) => Promise<{
-        renderId: string; fileName: string; width: number; height: number; fps: number; duration: number;
+        renderId:string; fileName:string; width:number; height:number; fps:number; duration:number;
+        frameCount:number; timeBaseNumerator:number; timeBaseDenominator:number;
+        audioSampleRate:number; audioSampleFrames:number; rgbaFrameBytes:number; recommendedQueueFrames:number;
       }>;
       writeRenderChunk: (renderId: string, stream: 'video' | 'audio', bytes: ArrayBuffer) => Promise<boolean>;
       endRenderStream: (renderId: string, stream: 'video' | 'audio') => Promise<boolean>;

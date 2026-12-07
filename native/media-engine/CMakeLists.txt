@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.20)
+project(kinetix_media_engine LANGUAGES CXX)
+add_library(kinetix-media-core STATIC src/media_core.cpp)
+target_include_directories(kinetix-media-core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_features(kinetix-media-core PUBLIC cxx_std_17)
+set_target_properties(kinetix-media-core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+add_executable(kinetix-media-engine src/media_engine_main.cpp)
+target_link_libraries(kinetix-media-engine PRIVATE kinetix-media-core)
+target_compile_features(kinetix-media-engine PRIVATE cxx_std_17)
+add_executable(kinetix-media-core-tests tests/media_core_tests.cpp)
+target_link_libraries(kinetix-media-core-tests PRIVATE kinetix-media-core)
+target_compile_features(kinetix-media-core-tests PRIVATE cxx_std_17)
+foreach(t kinetix-media-engine kinetix-media-core-tests)
+ set_target_properties(${t} PROPERTIES CXX_EXTENSIONS OFF
+ RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+ RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_BINARY_DIR}/bin"
+ RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin"
+ RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_BINARY_DIR}/bin"
+ RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_BINARY_DIR}/bin")
+endforeach()
+if(MSVC)
+ target_compile_options(kinetix-media-core PRIVATE /W4 /permissive- /EHsc)
+ target_compile_options(kinetix-media-engine PRIVATE /W4 /permissive- /EHsc)
+ target_compile_options(kinetix-media-core-tests PRIVATE /W4 /permissive- /EHsc)
+ target_compile_definitions(kinetix-media-engine PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+else()
+ target_compile_options(kinetix-media-core PRIVATE -Wall -Wextra -Wpedantic)
+ target_compile_options(kinetix-media-engine PRIVATE -Wall -Wextra -Wpedantic)
+ target_compile_options(kinetix-media-core-tests PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+add_test(NAME kinetix-native-media-core COMMAND kinetix-media-core-tests)

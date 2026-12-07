@@ -160,6 +160,12 @@ function ffmpegExecutablePath(): string {
     ? path.join(process.resourcesPath, 'ffmpeg', executable)
     : path.join(app.getAppPath(), 'node_modules', 'ffmpeg-static', executable);
 }
+function nativeMediaEnginePath(): string {
+  const executable = process.platform === 'win32' ? 'kinetix-media-engine.exe' : 'kinetix-media-engine';
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'native', executable)
+    : path.join(process.cwd(), 'dist-electron', 'native', executable);
+}
 
 function assertRenderSession(id: string): RenderSession {
   const session = renderSessions.get(id);
@@ -789,6 +795,29 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   try { await access(ffmpegPath); } catch {
     throw new Error('The FFmpeg codec engine is missing. Reinstall Kinetix Editor or install the desktop build with its bundled FFmpeg runtime.');
   }
+  // The C++ core owns the authoritative timeline frame and 48 kHz audio clocks.
+  const mediaEnginePath = nativeMediaEnginePath();
+  try { await access(mediaEnginePath); } catch {
+    throw new Error('The Kinetix Native Media Core is missing. Rebuild or reinstall the desktop application.');
+  }
+  const durationMicroseconds = Math.round(duration * 1_000_000);
+  const { stdout: planOutput } = await execFileAsync(mediaEnginePath,
+    ['--plan',String(width),String(height),String(fps),'1',String(durationMicroseconds)],
+    { windowsHide: true, timeout: 5000, maxBuffer: 64 * 1024 });
+  const nativePlan = JSON.parse(String(planOutput ?? '')) as {
+    engine?: string; frameCount?: number; timeBaseNumerator?: number; timeBaseDenominator?: number;
+    audioSampleRate?: number; audioSampleFrames?: number; rgbaFrameBytes?: number; recommendedQueueFrames?: number;
+  };
+  if (nativePlan.engine !== 'Kinetix Native Media Core' ||
+      !Number.isSafeInteger(nativePlan.frameCount) || Number(nativePlan.frameCount) < 1 ||
+      !Number.isSafeInteger(nativePlan.timeBaseNumerator) || Number(nativePlan.timeBaseNumerator) < 1 ||
+      !Number.isSafeInteger(nativePlan.timeBaseDenominator) || Number(nativePlan.timeBaseDenominator) < 1 ||
+      nativePlan.audioSampleRate !== 48_000 ||
+      !Number.isSafeInteger(nativePlan.audioSampleFrames) || Number(nativePlan.audioSampleFrames) < 1 ||
+      nativePlan.rgbaFrameBytes !== width * height * 4 ||
+      !Number.isSafeInteger(nativePlan.recommendedQueueFrames) || Number(nativePlan.recommendedQueueFrames) < 1) {
+    throw new Error('The Native Media Core returned an invalid frame/audio schedule.');
+  }
 
   const projectFolder = safeProjectFolder(String(request.projectName || 'Untitled Project'));
   const outputDirectory = path.join(renderOutputRoot(), projectFolder);
@@ -821,7 +850,11 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
     done: null,
   };
   renderSessions.set(renderId, session);
-  return { renderId, fileName, width, height, fps, duration };
+  return { renderId, fileName, width, height, fps, duration,
+    frameCount:nativePlan.frameCount,timeBaseNumerator:nativePlan.timeBaseNumerator,
+    timeBaseDenominator:nativePlan.timeBaseDenominator,audioSampleRate:nativePlan.audioSampleRate,
+    audioSampleFrames:nativePlan.audioSampleFrames,rgbaFrameBytes:nativePlan.rgbaFrameBytes,
+    recommendedQueueFrames:nativePlan.recommendedQueueFrames };
 });
 
 ipcMain.handle('kinetix:render-write-chunk', async (_event, renderId: string, streamKind: 'video' | 'audio', bytes: ArrayBuffer) => {
