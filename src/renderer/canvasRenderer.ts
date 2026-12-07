@@ -65,6 +65,18 @@ interface TextFluidPreviewCache {
   maskHeight: number;
 }
 
+type NativeOpenFxOverlayCommand = {
+  kind: 'primitive' | 'text';
+  primitive?: number;
+  points?: Array<[number, number]>;
+  text?: string;
+  position?: [number, number];
+  alignment?: number;
+  colour: [number, number, number, number];
+  lineWidth: number;
+  stipple: number;
+};
+
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
@@ -73,8 +85,9 @@ export interface MediaCache {
   rotoBrushMasks: Map<string, { signature: string; alpha: string; canvas: HTMLCanvasElement }>;
   textPathCaches: Map<string, { signature: string; path: SVGPathElement; length: number; midpoint: DOMPoint }>;
   text3DRenderer: Text3DAnimatorRenderer;
-  /** CPU-rendered OpenFX frame cache for asynchronous desktop preview rendering. */
+  /** CPU-rendered OpenFX frames and API-independent OverlayInteractV2 preview commands. */
   nativeOpenFxFrames: Map<string, ImageData>;
+  nativeOpenFxOverlays: Map<string, NativeOpenFxOverlayCommand[]>;
   nativeOpenFxPending: Set<string>;
   nativeOpenFxFailed: Set<string>;
   nativeOpenFxPromises: Map<string, Promise<void>>;
@@ -95,6 +108,7 @@ export function createMediaCache(): MediaCache {
     textPathCaches: new Map(),
     text3DRenderer: new Text3DAnimatorRenderer(),
     nativeOpenFxFrames: new Map(),
+    nativeOpenFxOverlays: new Map(),
     nativeOpenFxPending: new Set(),
     nativeOpenFxFailed: new Set(),
     nativeOpenFxPromises: new Map(),
@@ -1745,6 +1759,75 @@ function renderAdvancedWarpEffect(
   return true;
 }
 
+function drawNativeOpenFxOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  commands: NativeOpenFxOverlayCommand[]
+): void {
+  const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+  const toCanvasY = (value: number) => height - value;
+  const dashPatterns: number[][] = [[], [1, 3], [8, 6], [8, 3, 2, 3], [2, 3, 8, 3]];
+  for (const command of commands) {
+    const [red, green, blue, alpha] = command.colour;
+    const rgba = `rgba(${Math.round(clamp01(red) * 255)}, ${Math.round(clamp01(green) * 255)}, ${Math.round(clamp01(blue) * 255)}, ${clamp01(alpha)})`;
+    ctx.save();
+    ctx.strokeStyle = rgba;
+    ctx.fillStyle = rgba;
+    ctx.lineWidth = Math.max(0, Math.min(64, command.lineWidth));
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash(dashPatterns[command.stipple] ?? []);
+    if (command.kind === 'text' && command.position && command.text !== undefined) {
+      const alignment = command.alignment ?? 0x11;
+      ctx.textAlign = (alignment & 0x03) === 0x02 ? 'right' : (alignment & 0x03) === 0x03 ? 'center' : 'left';
+      ctx.textBaseline = (alignment & 0x0c) === 0x04 ? 'top'
+        : (alignment & 0x0c) === 0x08 ? 'bottom'
+          : (alignment & 0x10) === 0x10 ? 'alphabetic' : 'middle';
+      ctx.fillText(command.text, command.position[0], toCanvasY(command.position[1]));
+      ctx.restore();
+      continue;
+    }
+    const points = command.points ?? [];
+    if (points.length < 2) { ctx.restore(); continue; }
+    const point = (index: number) => [points[index][0], toCanvasY(points[index][1])] as const;
+    const primitive = command.primitive ?? -1;
+    ctx.beginPath();
+    if (primitive === 0) {
+      for (let index = 0; index + 1 < points.length; index += 2) {
+        const a = point(index); const b = point(index + 1);
+        ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      }
+      ctx.stroke();
+    } else if (primitive === 1 || primitive === 2) {
+      const first = point(0); ctx.moveTo(first[0], first[1]);
+      for (let index = 1; index < points.length; index++) {
+        const p = point(index); ctx.lineTo(p[0], p[1]);
+      }
+      if (primitive === 2) ctx.closePath();
+      ctx.stroke();
+    } else if (primitive === 3 || primitive === 5) {
+      const a = point(0); const b = point(1);
+      const x = Math.min(a[0], b[0]); const y = Math.min(a[1], b[1]);
+      const w = Math.abs(b[0] - a[0]); const h = Math.abs(b[1] - a[1]);
+      if (primitive === 3) {
+        ctx.rect(x, y, w, h);
+        ctx.fill();
+      } else {
+        ctx.ellipse(x + w / 2, y + h / 2, Math.max(0.5, w / 2), Math.max(0.5, h / 2), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (primitive === 4) {
+      const first = point(0); ctx.moveTo(first[0], first[1]);
+      for (let index = 1; index < points.length; index++) {
+        const p = point(index); ctx.lineTo(p[0], p[1]);
+      }
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
 function applyAdvancedPostEffect(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -1792,6 +1875,10 @@ function applyAdvancedPostEffect(
     ctx.clearRect(0, 0, width, height);
     if (cached) {
       ctx.putImageData(cached, 0, 0);
+      // OverlayInteractV2 is an editor viewport aid, not part of rendered/exported pixels.
+      if (quality === 'preview') {
+        drawNativeOpenFxOverlay(ctx, width, height, mediaCache.nativeOpenFxOverlays.get(cacheKey) ?? []);
+      }
     } else {
       // Keep the native source image visible while the isolated worker renders.
       ctx.drawImage(input, 0, 0, width, height);
@@ -1819,18 +1906,21 @@ function applyAdvancedPostEffect(
             clipName: input.clipName,
             bytes: new Uint8Array(input.bytes),
           })),
-        }).then((outputBytes) => {
-          if (outputBytes.byteLength !== width * height * 4) {
-            throw new Error('Native OpenFX frame size mismatch.');
+        }).then((frameResult) => {
+          if (!frameResult || frameResult.bytes.byteLength !== width * height * 4 ||
+              !Array.isArray(frameResult.overlay) || frameResult.overlay.length > 512) {
+            throw new Error('Native OpenFX frame/overlay response mismatch.');
           }
-          const output = new ImageData(new Uint8ClampedArray(outputBytes), width, height);
+          const output = new ImageData(new Uint8ClampedArray(frameResult.bytes), width, height);
           mediaCache.nativeOpenFxFrames.set(cacheKey, output);
+          mediaCache.nativeOpenFxOverlays.set(cacheKey, frameResult.overlay);
           mediaCache.nativeOpenFxFailed.delete(cacheKey);
           mediaCache.nativeOpenFxErrors.delete(cacheKey);
           while (mediaCache.nativeOpenFxFrames.size > 8) {
             const oldest = mediaCache.nativeOpenFxFrames.keys().next().value;
             if (oldest === undefined) break;
             mediaCache.nativeOpenFxFrames.delete(oldest);
+            mediaCache.nativeOpenFxOverlays.delete(oldest);
           }
           mediaCache.nativeOpenFxFrameReady?.();
         }).catch((error) => {

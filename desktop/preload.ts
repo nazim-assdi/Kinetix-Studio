@@ -3,6 +3,19 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 type ProxyProgressUpdate = { assetId: string; progress: number };
 
 type RenderStream = 'video' | 'audio';
+type OpenFxOverlayCommand = {
+  kind: 'primitive' | 'text';
+  primitive?: number;
+  points?: Array<[number, number]>;
+  text?: string;
+  position?: [number, number];
+  alignment?: number;
+  colour: [number, number, number, number];
+  lineWidth: number;
+  stipple: number;
+};
+
+
 type AlembicImportResult = {
   fileName: string;
   info: { appName: string; objectCount: number; hasAnimation: boolean; fps: number; startTime: number; endTime: number };
@@ -55,7 +68,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     identifier: string; width: number; height: number; fps: number; duration: number; time: number;
     bytes: Uint8Array; params?: Record<string, number | string>; context?: string;
     inputs?: Array<{ clipName: string; bytes: Uint8Array }>;
-  }): Promise<Uint8Array> => ipcRenderer.invoke('kinetix:render-openfx-frame', request),
+  }): Promise<{ bytes: Uint8Array; overlay: OpenFxOverlayCommand[] }> => ipcRenderer.invoke('kinetix:render-openfx-frame', request),
   importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
   startNativeRender: (options: {
     width: number; height: number; fps: number; duration: number; projectName: string;

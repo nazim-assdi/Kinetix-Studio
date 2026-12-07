@@ -1,5 +1,17 @@
 export {};
 
+type NativeOpenFxOverlayCommand = {
+  kind: 'primitive' | 'text';
+  primitive?: number;
+  points?: Array<[number, number]>;
+  text?: string;
+  position?: [number, number];
+  alignment?: number;
+  colour: [number, number, number, number];
+  lineWidth: number;
+  stipple: number;
+};
+
 declare global {
   interface Window {
     kinetixDesktop?: {

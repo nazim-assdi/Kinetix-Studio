@@ -258,6 +258,20 @@ ipcMain.handle('kinetix:list-system-fonts', async () => {
 });
 
 
+type OpenFxOverlayCommand = {
+  kind: 'primitive' | 'text';
+  primitive?: number;
+  points?: Array<[number, number]>;
+  text?: string;
+  position?: [number, number];
+  alignment?: number;
+  colour: [number, number, number, number];
+  lineWidth: number;
+  stipple: number;
+};
+
+type OpenFxFrameResult = { bytes: Uint8Array; overlay: OpenFxOverlayCommand[] };
+
 type OpenFxWorker = {
   key: string;
   child: ReturnType<typeof spawn>;
@@ -391,7 +405,7 @@ async function renderWithPersistentOpenFxWorker(
     auxiliaryInputs: Array<{ clipName: string; bytes: Buffer }>;
     expectedBytes: number;
   },
-): Promise<Uint8Array> {
+): Promise<OpenFxFrameResult> {
   const operation = (async () => {
     await worker.ready;
     if (worker.closed || worker.child.killed || !worker.child.stdin) {
@@ -415,20 +429,53 @@ async function renderWithPersistentOpenFxWorker(
     if (response.startsWith('ERR\t')) {
       throw new Error(response.slice(4) || 'OpenFX frame rendering failed.');
     }
-    const [status, lengthText] = response.split('\t');
+    const [status, lengthText, overlayLengthText] = response.split('\t');
     const outputLength = Number(lengthText);
-    if (status !== 'OK' || outputLength !== request.expectedBytes) {
-      throw new Error('OpenFX worker returned an invalid frame response.');
+    const overlayLength = Number(overlayLengthText);
+    if (status !== 'OK' || outputLength !== request.expectedBytes ||
+        !Number.isInteger(overlayLength) || overlayLength < 2 || overlayLength > 1024 * 1024) {
+      throw new Error('OpenFX worker returned an invalid frame/overlay response.');
     }
+    const overlayBytes = await readOpenFxWorkerBytes(worker, overlayLength);
+    let overlayValue: unknown;
+    try { overlayValue = JSON.parse(overlayBytes.toString('utf8')); }
+    catch { throw new Error('OpenFX worker returned malformed overlay JSON.'); }
+    if (!Array.isArray(overlayValue) || overlayValue.length > 512) {
+      throw new Error('OpenFX worker returned an invalid overlay command list.');
+    }
+    const overlay: OpenFxOverlayCommand[] = overlayValue.map((item: any) => {
+      const kind = item?.kind;
+      const colour = item?.colour;
+      const finitePair = (value: unknown) => Array.isArray(value) && value.length === 2 &&
+        value.every((part) => typeof part === 'number' && Number.isFinite(part));
+      if ((kind !== 'primitive' && kind !== 'text') ||
+          !Array.isArray(colour) || colour.length !== 4 ||
+          !colour.every((part: unknown) => typeof part === 'number' && Number.isFinite(part)) ||
+          typeof item.lineWidth !== 'number' || !Number.isFinite(item.lineWidth) ||
+          typeof item.stipple !== 'number' || !Number.isInteger(item.stipple)) {
+        throw new Error('OpenFX worker returned an unsafe overlay command.');
+      }
+      if (kind === 'text') {
+        if (typeof item.text !== 'string' || item.text.length > 4096 || !finitePair(item.position) ||
+            !Number.isInteger(item.alignment)) throw new Error('OpenFX worker returned an invalid text overlay.');
+        return { kind, text: item.text, position: item.position, alignment: item.alignment,
+          colour, lineWidth: item.lineWidth, stipple: item.stipple };
+      }
+      if (!Number.isInteger(item.primitive) || item.primitive < 0 || item.primitive > 5 ||
+          !Array.isArray(item.points) || item.points.length < 2 || item.points.length > 1024 ||
+          !item.points.every(finitePair)) throw new Error('OpenFX worker returned an invalid primitive overlay.');
+      return { kind, primitive: item.primitive, points: item.points,
+        colour, lineWidth: item.lineWidth, stipple: item.stipple };
+    });
     const output = await readOpenFxWorkerBytes(worker, outputLength);
-    return new Uint8Array(output);
+    return { bytes: new Uint8Array(output), overlay };
   })();
 
   let timeout: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
       operation,
-      new Promise<Uint8Array>((_resolve, reject) => {
+      new Promise<OpenFxFrameResult>((_resolve, reject) => {
         timeout = setTimeout(() => reject(new Error('OpenFX rendering exceeded the 30-second worker time limit.')), 30_000);
       }),
     ]);
