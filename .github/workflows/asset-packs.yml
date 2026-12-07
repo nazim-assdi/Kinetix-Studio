@@ -1,0 +1,106 @@
+name: Build Kinetix downloadable asset packs
+
+on:
+  workflow_dispatch:
+    inputs:
+      pack:
+        description: Asset pack to build
+        required: true
+        type: choice
+        default: graphics
+        options:
+          - graphics
+          - pbr-family
+          - pbr-all
+      family:
+        description: Material family (used by pbr-family)
+        required: true
+        type: choice
+        default: concrete
+        options:
+          - concrete
+          - marble
+          - granite
+          - slate
+          - sandstone
+          - oak
+          - walnut
+          - bamboo
+          - aluminum
+          - steel
+          - copper
+          - rust
+          - leather
+          - denim
+          - linen
+          - wool
+          - paper
+          - ceramic
+          - brick
+          - glass
+          - ice
+          - water
+          - sand
+          - plaster
+          - grunge
+      resolution:
+        description: Output resolution
+        required: true
+        type: choice
+        default: "2048"
+        options:
+          - "2048"
+          - "4096"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out main source
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install project dependencies
+        run: npm install --no-audit --no-fund
+      - name: Generate real asset files
+        run: |
+          npm run assets:pack -- --pack "${{ inputs.pack }}" --family "${{ inputs.family }}" --resolution "${{ inputs.resolution }}"
+      - name: Create downloadable archives
+        shell: bash
+        run: |
+          mkdir -p dist-asset-packs/archives
+          if [[ "${{ inputs.pack }}" == "graphics" ]]; then
+            (cd dist-asset-packs && zip -1 -qr "archives/Kinetix-Graphics-Assets-${{ inputs.resolution }}.zip" graphics)
+          elif [[ "${{ inputs.pack }}" == "pbr-family" ]]; then
+            (cd dist-asset-packs && zip -1 -qr "archives/Kinetix-PBR-${{ inputs.family }}-${{ inputs.resolution }}.zip" "pbr-materials/${{ inputs.family }}")
+          else
+            for folder in dist-asset-packs/pbr-materials/*; do
+              family_name="$(basename "$folder")"
+              (cd dist-asset-packs && zip -1 -qr "archives/Kinetix-PBR-${family_name}-2048.zip" "pbr-materials/${family_name}")
+            done
+          fi
+          (cd dist-asset-packs/archives && sha256sum *.zip > SHA256SUMS.txt)
+          du -sh dist-asset-packs/archives
+      - name: Upload downloadable workflow artifact
+        if: ${{ inputs.pack != 'pbr-all' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kinetix-Asset-Pack-${{ github.run_number }}
+          path: dist-asset-packs/archives/*
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish permanent GitHub release downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "kinetix-assets-${{ github.run_number }}" dist-asset-packs/archives/*.zip \
+            --title "Kinetix Asset Pack #${{ github.run_number }}" \
+            --notes "Generated from the Kinetix Studio preset library. See the included README and manifest files for contents, map resolutions and PBR metadata."
