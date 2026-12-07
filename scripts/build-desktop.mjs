@@ -195,7 +195,11 @@ if (cmake.error || cmake.status !== 0) {
     await copyFile(renderHostPath, path.join(nativeTargetDir, 'kinetix-ofx-host' + suffix));
     console.info('Native OpenFX HostSupport render smoke test passed: real OFX filter rendered a 2×2 RGBA frame.');
 
-    const ctest = spawnSync('ctest', ['--test-dir', 'native/ofx-bridge/build', '--output-on-failure'],
+    const ctestArgs = ['--test-dir', 'native/ofx-bridge/build', '--output-on-failure'];
+    // Visual Studio is a multi-config generator; CTest needs the selected
+    // configuration to resolve the Release executable in its test manifest.
+    if (process.platform === 'win32') ctestArgs.push('-C', 'Release');
+    const ctest = spawnSync('ctest', ctestArgs,
       { encoding: 'utf8', windowsHide: true, timeout: 60000 });
     if (ctest.error || ctest.status !== 0) throw new Error('Native C++ media-core tests failed: ' +
       (ctest.error?.message || ctest.stdout || ctest.stderr || 'unknown CTest error'));
