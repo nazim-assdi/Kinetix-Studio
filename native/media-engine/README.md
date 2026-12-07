@@ -13,8 +13,10 @@ Electron uses `kinetix-media-engine --plan` to establish the frame count, ration
 timebase, PCM sample count and RGBA byte contract. ExportModal consumes and validates
 that native plan before sending frames and audio to the existing FFmpeg encoder.
 
+Offline operation: the current Electron renderer reads local file/blob media through its bundled Chromium decoder, while audio preview/mixing uses local Web Audio and export uses the bundled FFmpeg executable. The desktop shell blocks renderer HTTP/HTTPS/WebSocket requests to non-loopback hosts, so core editing does not depend on a CDN or remote media service.
+
 Current limitations: frames are still rendered as 8-bit RGBA; video decoding remains
-on Chromium; FFmpeg is still launched by Electron for encoding. There is not yet an
+on Chromium (not a completed native libav decoder); FFmpeg is still launched by Electron for encoding. There is not yet an
 in-process libavformat/libavcodec decoder, GPU compositor, 16-bit/float colour
 pipeline or native audio DSP graph.
 

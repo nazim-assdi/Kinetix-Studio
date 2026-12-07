@@ -23,6 +23,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Verify offline local media pipeline
+        run: npm run test:offline
       - name: Run engine tests
         run: npm test
       - name: Type-check

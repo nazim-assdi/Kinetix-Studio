@@ -6,7 +6,7 @@
 #include <string_view>
 namespace {
 bool number(std::string_view s,std::uint64_t& v){if(s.empty())return false;auto r=std::from_chars(s.data(),s.data()+s.size(),v);return r.ec==std::errc{}&&r.ptr==s.data()+s.size();}
-void caps(){std::cout<<"{\"engine\":\"Kinetix Native Media Core\",\"version\":\"0.1.0\",\"language\":\"C++17\",\"rationalFrameScheduler\":true,\"audioSampleClock\":true,\"boundedFrameQueue\":true,\"decodeBackend\":\"Chromium media pipeline (current)\",\"gpuBackend\":\"not integrated\",\"nativeFfmpegLibraries\":false}"<<std::endl;}
+void caps(){std::cout<<"{\"engine\":\"Kinetix Native Media Core\",\"version\":\"0.1.0\",\"language\":\"C++17\",\"rationalFrameScheduler\":true,\"audioSampleClock\":true,\"boundedFrameQueue\":true,\"decodeBackend\":\"Chromium local-file media pipeline (offline-capable)\",\"nativeDecoder\":false,\"gpuBackend\":\"not integrated\",\"nativeFfmpegLibraries\":false}"<<std::endl;}
 void planJson(const kinetix::media::FramePlan&p){
  std::cout<<"{\"engine\":\"Kinetix Native Media Core\",\"version\":\"0.1.0\","
  <<"\"width\":"<<p.width<<",\"height\":"<<p.height<<",\"fpsNumerator\":"<<p.fpsNumerator<<",\"fpsDenominator\":"<<p.fpsDenominator

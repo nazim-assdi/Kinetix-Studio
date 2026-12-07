@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell } from 'electron';
 import { access, mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -12,6 +12,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { startServer } from '../server';
 import { ProxyMediaManager, type ProxyMediaRequest } from './proxyMedia';
+import { isAllowedOfflineCoreRequest } from './offlineNetworkPolicy';
 
 let localServer: Server | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -124,6 +125,34 @@ const openFxWorkerProcesses = new Set<ReturnType<typeof spawn>>();
 const renderLibraryRoot = () => path.join(app.getPath('userData'), 'Project Renders');
 const renderOutputRoot = () => path.join(app.getPath('videos'), 'Kinetix Editor Renders');
 const renderRegistryPath = () => path.join(renderLibraryRoot(), 'render-index.json');
+
+let blockedExternalRendererRequests = 0;
+
+/**
+ * Core editing must never depend on a CDN, remote font, hosted media URL or
+ * external web API. Local assets (file/blob/data) and the loopback-only
+ * Electron/Express bridge remain available. Optional Gemini calls are made
+ * by the local Node server only when an AI feature is explicitly requested.
+ */
+function installOfflineCoreNetworkGuard(): void {
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+    (details, callback) => {
+      if (isAllowedOfflineCoreRequest(details.url)) {
+        callback({ cancel: false });
+        return;
+      }
+
+      blockedExternalRendererRequests += 1;
+      if (blockedExternalRendererRequests <= 8) {
+        let host = 'unknown host';
+        try { host = new URL(details.url).host; } catch { /* Keep a safe diagnostic label. */ }
+        console.info(`[Offline Core] Blocked remote renderer request to ${host}.`);
+      }
+      callback({ cancel: true });
+    },
+  );
+}
 
 async function loadRenderRegistry(): Promise<void> {
   try {
@@ -1028,6 +1057,7 @@ async function createMainWindow(): Promise<void> {
 app.whenReady().then(async () => {
   try {
     app.setName('Kinetix Editor');
+    installOfflineCoreNetworkGuard();
     Menu.setApplicationMenu(null);
     app.setAppUserModelId('com.ntech.kinetixstudio');
     await createMainWindow();
