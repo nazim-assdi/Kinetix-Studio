@@ -637,7 +637,9 @@ function createGlb(name, id, category, description, parts) {
     nodes,meshes,materials,accessors,bufferViews,buffers:[{byteLength:bin.length}],
     extras:{id,category,description,source:'procedural-original'},
   };
-  const jsonBytes=padBuffer(Buffer.from(JSON.stringify(json),'utf8'));
+  const rawJson=Buffer.from(JSON.stringify(json),'utf8');
+  const jsonPadding=(4-(rawJson.length%4))%4;
+  const jsonBytes=jsonPadding?Buffer.concat([rawJson,Buffer.alloc(jsonPadding,0x20)]):rawJson;
   const binBytes=padBuffer(bin);
   const totalLength=12+8+jsonBytes.length+8+binBytes.length;
   const header=Buffer.alloc(12);header.writeUInt32LE(0x46546c67,0);header.writeUInt32LE(2,4);header.writeUInt32LE(totalLength,8);
@@ -649,6 +651,7 @@ async function export3d() {
   const root=join(outputRoot,'3d-assets');
   await mkdir(root,{recursive:true});
   const manifest={title:'Kinetix 500 Original 3D Asset Collection',version:1,format:'glTF 2.0 Binary (.glb)',total:500,units:'meters',assets:[]};
+  assert(FAMILIES.length===50,'Expected 50 3D asset families, found '+FAMILIES.length+'.');
   const familyLimit=smoke?1:FAMILIES.length;
   let total=0;
   for(let f=0;f<familyLimit;f++){
@@ -661,11 +664,21 @@ async function export3d() {
       const parts=createAssetParts(family[1],variant,palette);
       assert(parts.length>=3,'3D asset recipe produced too few parts: '+family[0]);
       const filename=id+'-'+safe(family[0])+'.glb';
-      await writeFile(join(root,familyFolder,filename),createGlb(family[0]+' '+String(variant+1).padStart(2,'0'),id,family[0],family[2],parts));
+      const glb=createGlb(family[0]+' '+String(variant+1).padStart(2,'0'),id,family[0],family[2],parts);
+      assert(glb.readUInt32LE(0)===0x46546c67 && glb.readUInt32LE(4)===2 && glb.readUInt32LE(8)===glb.length,'Invalid GLB header for '+id);
+      const jsonLength=glb.readUInt32LE(12);
+      const jsonType=glb.readUInt32LE(16);
+      assert(jsonType===0x4e4f534a,'Missing GLB JSON chunk for '+id);
+      const gltf=JSON.parse(glb.toString('utf8',20,20+jsonLength).trim());
+      assert(gltf.asset.version==='2.0' && gltf.meshes.length===parts.length,'GLB content validation failed for '+id);
+      await writeFile(join(root,familyFolder,filename),glb);
       manifest.assets.push({id,name:family[0]+' '+String(variant+1).padStart(2,'0'),category:family[0],description:family[2],format:'glb',file:familyFolder+'/'+filename,meshParts:parts.length,source:'procedural-original',license:'Kinetix original procedural asset'});
       if(total%50===0)process.stdout.write('Exported '+total+'/500 GLB assets\n');
     }
   }
+  assert(smoke?manifest.assets.length===1:manifest.assets.length===500,'3D asset count validation failed: '+manifest.assets.length);
+  manifest.total=manifest.assets.length;
+  manifest.targetTotal=500;
   await writeJson(join(root,'manifest.json'),manifest);
   await writeText(join(root,'README.md'),[
     '# Kinetix 3D Asset Collection',
