@@ -27,7 +27,67 @@ const RENDER_QUALITY = {
   fast: { preset: 'veryfast', crf: 21, audioBitrate: '160k' },
 } as const;
 
+const RENDER_FORMATS = {
+  h264: {
+    label: 'H.264 MP4',
+    extension: 'mp4',
+    videoArgs: [],
+    audioArgs: [],
+    containerArgs: ['-movflags', '+faststart'],
+  },
+  prores422: {
+    label: 'Apple ProRes 422',
+    extension: 'mov',
+    videoArgs: ['-c:v', 'prores_ks', '-profile:v', '2', '-pix_fmt', 'yuv422p10le', '-vendor', 'apl0', '-tag:v', 'apcn'],
+    audioArgs: ['-c:a', 'pcm_s24le'],
+    containerArgs: ['-movflags', '+faststart'],
+  },
+  prores422hq: {
+    label: 'Apple ProRes 422 HQ',
+    extension: 'mov',
+    videoArgs: ['-c:v', 'prores_ks', '-profile:v', '3', '-pix_fmt', 'yuv422p10le', '-vendor', 'apl0', '-tag:v', 'apch'],
+    audioArgs: ['-c:a', 'pcm_s24le'],
+    containerArgs: ['-movflags', '+faststart'],
+  },
+  prores4444: {
+    label: 'Apple ProRes 4444 + Alpha',
+    extension: 'mov',
+    videoArgs: ['-c:v', 'prores_ks', '-profile:v', '4', '-pix_fmt', 'yuva444p10le', '-vendor', 'apl0', '-tag:v', 'ap4h'],
+    audioArgs: ['-c:a', 'pcm_s24le'],
+    containerArgs: ['-movflags', '+faststart'],
+  },
+  dnxhrhq: {
+    label: 'Avid DNxHR HQ',
+    extension: 'mov',
+    videoArgs: ['-c:v', 'dnxhd', '-profile:v', 'dnxhr_hq', '-pix_fmt', 'yuv422p'],
+    audioArgs: ['-c:a', 'pcm_s24le'],
+    containerArgs: ['-movflags', '+faststart'],
+  },
+  dnxhrhqx: {
+    label: 'Avid DNxHR HQX 10-bit',
+    extension: 'mov',
+    videoArgs: ['-c:v', 'dnxhd', '-profile:v', 'dnxhr_hqx', '-pix_fmt', 'yuv422p10le'],
+    audioArgs: ['-c:a', 'pcm_s24le'],
+    containerArgs: ['-movflags', '+faststart'],
+  },
+  dnxhr444: {
+    label: 'Avid DNxHR 444',
+    extension: 'mov',
+    videoArgs: ['-c:v', 'dnxhd', '-profile:v', 'dnxhr_444', '-pix_fmt', 'yuv444p10le'],
+    audioArgs: ['-c:a', 'pcm_s24le'],
+    containerArgs: ['-movflags', '+faststart'],
+  },
+  ffv1: {
+    label: 'FFV1 Lossless',
+    extension: 'mkv',
+    videoArgs: ['-c:v', 'ffv1', '-level', '3', '-coder', '1', '-context', '1', '-g', '1', '-slicecrc', '1', '-pix_fmt', 'bgra'],
+    audioArgs: ['-c:a', 'pcm_s24le'],
+    containerArgs: [],
+  },
+} as const;
+
 type RenderQualityId = keyof typeof RENDER_QUALITY;
+type RenderFormatId = keyof typeof RENDER_FORMATS;
 type RenderRequest = {
   width: number;
   height: number;
@@ -35,6 +95,7 @@ type RenderRequest = {
   duration: number;
   projectName: string;
   quality?: RenderQualityId;
+  format?: RenderFormatId;
 };
 type RenderSession = {
   child: ReturnType<typeof spawn> | null;
@@ -48,6 +109,7 @@ type RenderSession = {
   fps: number;
   duration: number;
   quality: RenderQualityId;
+  format: RenderFormatId;
   stderr: string;
   done: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | null;
 };
@@ -658,21 +720,30 @@ ipcMain.handle('kinetix:remove-gemini-key', async () => {
 function startFfmpegForSession(session: RenderSession): void {
   if (session.child) throw new Error('The FFmpeg encoder has already started.');
   const quality = RENDER_QUALITY[session.quality];
+  const format = RENDER_FORMATS[session.format];
+  const videoArgs = session.format === 'h264'
+    ? ['-c:v', 'libx264', '-preset', quality.preset, '-crf', String(quality.crf),
+      '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-tag:v', 'avc1',
+      '-g', String(session.fps * 2), '-keyint_min', String(session.fps)]
+    : [...format.videoArgs];
+  const audioArgs = session.format === 'h264'
+    ? ['-c:a', 'aac', '-b:a', quality.audioBitrate]
+    : [...format.audioArgs];
   const args = [
     '-hide_banner', '-loglevel', 'error', '-y',
     '-thread_queue_size', '512',
     '-f', 'rawvideo', '-pixel_format', 'rgba',
-    '-video_size', `${session.width}x${session.height}`,
+    '-video_size', String(session.width) + 'x' + String(session.height),
     '-framerate', String(session.fps), '-i', 'pipe:0',
     '-thread_queue_size', '512',
     '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', session.audioPath,
     '-map', '0:v:0', '-map', '1:a:0',
-    '-c:v', 'libx264', '-preset', quality.preset, '-crf', String(quality.crf),
-    '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-tag:v', 'avc1',
-    '-g', String(session.fps * 2), '-keyint_min', String(session.fps),
-    '-c:a', 'aac', '-b:a', quality.audioBitrate, '-ar', '48000',
+    ...videoArgs,
+    ...audioArgs,
+    '-ar', '48000',
     '-af', 'apad', '-t', session.duration.toFixed(3),
-    '-movflags', '+faststart', '-max_muxing_queue_size', '1024',
+    ...format.containerArgs,
+    '-max_muxing_queue_size', '1024',
     session.outputPath,
   ];
   const child = spawn(session.ffmpegPath, args, { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
@@ -724,7 +795,10 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   await mkdir(outputDirectory, { recursive: true });
   const renderId = randomUUID();
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const fileName = `${projectFolder.slice(0, 48)}_${timestamp}.mp4`;
+  const format = typeof request.format === 'string' && Object.prototype.hasOwnProperty.call(RENDER_FORMATS, request.format)
+    ? request.format as RenderFormatId
+    : 'h264';
+  const fileName = `${projectFolder.slice(0, 48)}_${timestamp}.${RENDER_FORMATS[format].extension}`;
   const outputPath = path.join(outputDirectory, fileName);
   const audioPath = path.join(outputDirectory, `.${renderId}.audio.f32le.tmp`);
   const audioInput = createWriteStream(audioPath, { flags: 'wx' });
@@ -742,6 +816,7 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
     fps,
     duration,
     quality,
+    format,
     stderr: '',
     done: null,
   };
