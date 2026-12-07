@@ -1,4 +1,4 @@
-name: Build Full Kinetix 2K Asset Collection
+name: Build Full Kinetix Asset Collection
 
 on:
   # Manual runs may create either the complete 2K or 4K set; pushes default to 2K.
@@ -105,7 +105,7 @@ jobs:
           retention-days: 30
 
   publish:
-    name: Publish complete 2K collection
+    name: Publish complete asset collection
     runs-on: ubuntu-latest
     needs: [graphics, pbr]
     steps:
@@ -124,6 +124,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "kinetix-full-${resExpr}-assets-${{ github.run_number }}" archives/*.zip archives/SHA256SUMS.txt \
-            --title "Kinetix Full ${resExpr} Asset Collection #${{ github.run_number }}" \
-            --notes "Full ${resExpr} collection: 1,000 editable SVG icons, 1,000 transparent graphic exports and 1,000 PBR materials delivered as 25 family ZIP files (5 maps per material). Each archive contains manifests and material metadata."
+          gh release create "kinetix-full-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}-assets-${{ github.run_number }}" archives/*.zip archives/SHA256SUMS.txt \
+            --title "Kinetix Full ${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }} Asset Collection #${{ github.run_number }}" \
+            --notes "Full ${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }} collection: 1,000 editable SVG icons, 1,000 transparent graphic exports and 1,000 PBR materials delivered as 25 family ZIP files (5 maps per material). Each archive contains manifests and material metadata."
