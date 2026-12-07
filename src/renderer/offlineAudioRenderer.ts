@@ -168,7 +168,7 @@ export async function renderTimelineAudioPcm(options: {
           const voiceTrack = options.tracks.find((item) => item.id === voice.trackId);
           const active = timelineTime >= voice.start &&
             timelineTime < voice.start + voice.duration &&
-            voiceTrack && !voiceTrack.muted && (!hasSolo || voiceTrack.solo);
+            voiceTrack && !voiceTrack.muted && (!hasSoloTrack || voiceTrack.solo);
           return active ? Math.max(duck, voice.duckingAmount ?? 12) : duck;
         }, 0);
         if (!clip.isVoiceover && voiceoverDuck > 0) level *= Math.pow(10, -voiceoverDuck / 20);

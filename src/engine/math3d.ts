@@ -14,9 +14,9 @@ export interface WorldTransform3D extends Vector3 {
   anchorY?: number;
   anchorZ?: number;
   scale: number;
-  scaleX: number;
-  scaleY: number;
-  scaleZ: number;
+  scaleX?: number;
+  scaleY?: number;
+  scaleZ?: number;
   rotation: number;
   rotationX: number;
   rotationY: number;
@@ -258,9 +258,12 @@ export function reparentClipPreservingWorldTransform(
     w: parentOrientation.w,
   };
   const safeParentScale = Math.abs(parentWorld.scale) > 0.0001 ? parentWorld.scale : 100;
-  const safeParentScaleX = Math.abs(parentWorld.scaleX) > 0.0001 ? parentWorld.scaleX : safeParentScale;
-  const safeParentScaleY = Math.abs(parentWorld.scaleY) > 0.0001 ? parentWorld.scaleY : safeParentScale;
-  const safeParentScaleZ = Math.abs(parentWorld.scaleZ) > 0.0001 ? parentWorld.scaleZ : safeParentScale;
+  const parentScaleX = parentWorld.scaleX ?? parentWorld.scale;
+  const parentScaleY = parentWorld.scaleY ?? parentWorld.scale;
+  const parentScaleZ = parentWorld.scaleZ ?? parentWorld.scale;
+  const safeParentScaleX = Math.abs(parentScaleX) > 0.0001 ? parentScaleX : safeParentScale;
+  const safeParentScaleY = Math.abs(parentScaleY) > 0.0001 ? parentScaleY : safeParentScale;
+  const safeParentScaleZ = Math.abs(parentScaleZ) > 0.0001 ? parentScaleZ : safeParentScale;
   const safeParentOpacity = parentWorld.opacity > 0.0001 ? parentWorld.opacity : 100;
 
   const worldToLocal = (world: WorldTransform3D): TransformState => {
@@ -281,9 +284,9 @@ export function reparentClipPreservingWorldTransform(
       z: relativePosition.z * 100 / safeParentScaleZ,
       anchorZ: world.anchorZ ?? 0,
       scale: world.scale * 100 / safeParentScale,
-      scaleX: world.scaleX * 100 / safeParentScaleX,
-      scaleY: world.scaleY * 100 / safeParentScaleY,
-      scaleZ: world.scaleZ * 100 / safeParentScaleZ,
+      scaleX: (world.scaleX ?? world.scale) * 100 / safeParentScaleX,
+      scaleY: (world.scaleY ?? world.scale) * 100 / safeParentScaleY,
+      scaleZ: (world.scaleZ ?? world.scale) * 100 / safeParentScaleZ,
       rotation: localEuler.rotation,
       rotationX: localEuler.rotationX,
       rotationY: localEuler.rotationY,
@@ -540,8 +543,8 @@ export function projectLayerThroughCamera(
   const worldAxisY = rotateVector3({ x: 0, y: 1, z: 0 }, getWorldOrientation(world));
   const viewAxisX = rotateVector3(worldAxisX, cameraInverse);
   const viewAxisY = rotateVector3(worldAxisY, cameraInverse);
-  const layerScaleX = world.scaleX / 100;
-  const layerScaleY = world.scaleY / 100;
+  const layerScaleX = (world.scaleX ?? world.scale) / 100;
+  const layerScaleY = (world.scaleY ?? world.scale) / 100;
   const ux = viewAxisX.x * layerScaleX;
   const uy = viewAxisX.y * layerScaleX;
   const uz = viewAxisX.z * layerScaleX;

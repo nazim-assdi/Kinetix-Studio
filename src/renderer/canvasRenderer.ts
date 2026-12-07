@@ -2691,8 +2691,8 @@ function renderOrthographic3DView(
       const baseH = clip.shapeProps
         ? (shapeTransform?.shapeHeight ?? clip.shapeProps.height)
         : clip.kind === 'text' ? Math.max(48, (clip.textProps?.fontSize ?? 28) * 1.5) : 100;
-      const halfW = baseW * world.scaleX / 200;
-      const halfH = baseH * world.scaleY / 200;
+      const halfW = baseW * (world.scaleX ?? world.scale) / 200;
+      const halfH = baseH * (world.scaleY ?? world.scale) / 200;
       const projectLocalPoint = (local: { x: number; y: number; z: number }) => {
         const rotated = rotateVector3(local, orientation);
         return projectPoint({
@@ -2707,7 +2707,7 @@ function renderOrthographic3DView(
       ];
       const planeCorners = localCorners.map((point) => projectLocalPoint({ ...point, z: 0 }));
       const extrusion = clip.is3D && clip.kind === 'shape'
-        ? Math.max(0, Math.min(2000, (clip.shapeProps?.depth ?? 0) * world.scaleZ / 100))
+        ? Math.max(0, Math.min(2000, (clip.shapeProps?.depth ?? 0) * (world.scaleZ ?? world.scale) / 100))
         : 0;
 
       if (extrusion > 0) {
