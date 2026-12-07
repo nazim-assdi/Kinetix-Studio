@@ -136,6 +136,8 @@ interface ProjectBinPanelProps {
   onPreviewCatalogPreset: (item: MotionPresetItem | null) => void;
   onPreviewSfx: (preset: NonNullable<MotionPresetItem['sfxPreset']>) => void;
   onAddSfxToTimeline: (preset: NonNullable<MotionPresetItem['sfxPreset']>) => void;
+  onPreviewRecordedSfx?: (src: string) => void;
+  onAddRecordedSfxToTimeline?: (preset: MotionPresetItem) => void;
   onUpdateColorGrade: (clipId: string, grade: ColorWheelGrade) => void;
   onUpdateColorGraph: (clipId: string, graph: ColorNodeGraph) => void;
   onUpdateTrackData: (clipId: string, data: MotionTrackData) => void;
@@ -207,6 +209,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onApplyUserMotionTemplate,
   onPreviewSfx,
   onAddSfxToTimeline,
+  onPreviewRecordedSfx,
+  onAddRecordedSfxToTimeline,
   onUpdateColorGrade,
   onUpdateColorGraph,
   onUpdateTrackData,
@@ -240,6 +244,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [nativeOpenFxError, setNativeOpenFxError] = useState('');
   const [expandedPresetId, setExpandedPresetId] = useState<string | null>(null);
   const [graphicExportSize, setGraphicExportSize] = useState<2048 | 4096>(2048);
+  const [recordedSfxPresets, setRecordedSfxPresets] = useState<MotionPresetItem[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem('kinetix_library_favorites_v1') || '[]');
@@ -287,6 +292,39 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       }
     };
     void loadKeyStatus();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadRecordedSfx = async () => {
+      try {
+        const basePath = (import.meta.env.BASE_URL || '/').replace(/\/$/, '') + '/audio/recorded-sfx/manifest.json';
+        const response = await fetch(basePath);
+        if (!response.ok) return;
+        const manifest = await response.json() as { assets?: Array<{
+          id: string; name: string; category: string; description?: string; file: string;
+          license?: string; source?: string; sourceUrl?: string;
+        }> };
+        if (cancelled || !Array.isArray(manifest.assets)) return;
+        const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
+        setRecordedSfxPresets(manifest.assets.filter((asset) => asset && typeof asset.file === 'string').map((asset) => ({
+          id: asset.id,
+          name: asset.name,
+          vendor: 'FX',
+          category: 'Effects',
+          description: (asset.category || 'Sound Effect') + ' · ' + (asset.source || 'Recorded') + ' · ' + (asset.license || 'CC0'),
+          accentColor: '#14B8A6',
+          audioAssetUrl: baseUrl + '/audio/recorded-sfx/' + asset.file.split('/').map(encodeURIComponent).join('/'),
+          audioAssetDuration: 2.5,
+          audioAssetLicense: asset.license || 'CC0-1.0',
+          audioAssetSource: asset.sourceUrl || 'https://kenney.nl/assets',
+        })));
+      } catch {
+        // The procedural SFX library remains available when the recorded pack is not bundled.
+      }
+    };
+    void loadRecordedSfx();
     return () => { cancelled = true; };
   }, []);
 
@@ -404,15 +442,24 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     });
   };
 
+  const previewSfxPreset = (preset: MotionPresetItem) => {
+    if (preset.audioAssetUrl) onPreviewRecordedSfx?.(preset.audioAssetUrl);
+    else if (preset.sfxPreset) onPreviewSfx(preset.sfxPreset);
+  };
+  const addSfxPreset = (preset: MotionPresetItem) => {
+    if (preset.audioAssetUrl) onAddRecordedSfxToTimeline?.(preset);
+    else if (preset.sfxPreset) onAddSfxToTimeline(preset.sfxPreset);
+  };
+
   const filteredPacks = useMemo(() => {
     const source = activeTab === 'sfx'
-      ? SFX_LIBRARY
+      ? [...recordedSfxPresets, ...SFX_LIBRARY]
       : activeTab === 'transitions'
         ? TRANSITION_LIBRARY_ITEMS
         : PRESET_LIBRARY_ITEMS;
     const filtered = source.filter(
       (p) =>
-        (activeTab !== 'sfx' || Boolean(p.sfxPreset)) &&
+        (activeTab !== 'sfx' || Boolean(p.sfxPreset || p.audioAssetUrl)) &&
         (vendorFilter === 'All' || p.vendor === vendorFilter) &&
         (activeTab !== 'packs' || categoryFilter === 'All' || p.category === categoryFilter) &&
         (!favoritesOnly || activeTab === 'sfx' || favoriteIds.includes(p.id)) &&
@@ -427,7 +474,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       Number(favoriteIds.includes(b.id)) - Number(favoriteIds.includes(a.id)) || a.name.localeCompare(b.name)
     );
     return filtered;
-  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode]);
+  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets]);
   const filteredAnimationPresets = filteredPacks.filter((item) => item.category === 'Animation');
 
   const saveAiApiKey = async () => {
@@ -592,7 +639,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   ? 'Search installed system fonts...'
                   : activeTab === 'effects'
                   ? `Search ${EFFECT_LIBRARY.length + SHADER_EFFECT_PRESET_ITEMS.length} effects and shader looks...`
-                  : activeTab === 'sfx' ? 'Search procedural SFX...' : activeTab === 'transitions' ? 'Search transitions...' : `Search ${PRESET_LIBRARY_ITEMS.length.toLocaleString()} presets...`
+                  : activeTab === 'sfx' ? 'Search recorded and procedural SFX...' : activeTab === 'transitions' ? 'Search transitions...' : `Search ${PRESET_LIBRARY_ITEMS.length.toLocaleString()} presets...`
               }
               aria-label="Search dock items"
               className="w-full bg-[#111215] border border-[#2B303A] rounded pl-8 pr-2.5 py-1.5 text-xs text-[#E6E8EC] placeholder:text-[#6E7685] focus:outline-none focus:border-[#3B82F6]"
@@ -1341,7 +1388,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate text-xs font-medium text-[#E6E8EC]">{preset.name}</span>
-                          {preset.sfxPreset && <Volume2 className="h-3 w-3 shrink-0 text-[#14B8A6]" aria-label="Includes SFX" />}
+                          {(preset.sfxPreset || preset.audioAssetUrl) && <Volume2 className="h-3 w-3 shrink-0 text-[#14B8A6]" aria-label="Includes SFX" />}
                         </span>
                         <span className="block text-[10px] text-[#8D95A5]">{preset.vendor} · {preset.category}</span>
                         <span className="mt-0.5 block text-[10px] leading-snug text-[#6E7685]">{activeTab === 'transitions' ? 'Drag to the join between two clips · Applied at the cut point' : preset.description}</span>
@@ -1425,8 +1472,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                       <div className="flex items-center gap-1.5">
                         {activeTab === 'sfx' ? (
                           <>
-                            <button type="button" onClick={() => onPreviewSfx(preset.sfxPreset!)} className="rounded bg-[#1E3332] px-2 py-1 text-[10px] text-[#5EEAD4] hover:bg-[#24504D]">Play SFX</button>
-                            <button type="button" onClick={() => onAddSfxToTimeline(preset.sfxPreset!)} className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A]">Add to Timeline</button>
+                            <button type="button" onClick={() => previewSfxPreset(preset)} className="rounded bg-[#1E3332] px-2 py-1 text-[10px] text-[#5EEAD4] hover:bg-[#24504D]">Play SFX</button>
+                            <button type="button" onClick={() => addSfxPreset(preset)} className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A]">Add to Timeline</button>
                           </>
                         ) : (
                           <>
