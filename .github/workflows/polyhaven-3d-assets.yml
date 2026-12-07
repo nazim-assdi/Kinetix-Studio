@@ -86,3 +86,20 @@ jobs:
           gh release create "kinetix-polyhaven-500-models-${{ github.run_number }}" archives/* \
             --title "Kinetix Poly Haven 500 High-Fidelity CC0 Models #${{ github.run_number }}" \
             --notes "500 high-fidelity artist-authored 3D models downloaded from Poly Haven and converted to standalone GLB. Each part contains 50 models. CC0-1.0. Source and author metadata are preserved in the global manifest. Includes Powered by Poly Haven credit."
+      - name: Upload standalone GLB files for in-app 3D Asset Library
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: kinetix-polyhaven-500-models-${{ github.run_number }}
+        shell: bash
+        run: |
+          mapfile -d '' models < <(find dist-asset-packs/polyhaven-3d/models -type f -name '*.glb' -print0 | sort -z)
+          if [ "${#models[@]}" -ne 500 ]; then
+            echo "Expected 500 standalone GLB files, found ${#models[@]}" >&2
+            exit 1
+          fi
+          echo "Publishing ${#models[@]} individual GLB downloads for Kinetix 3D Asset Library."
+          for ((offset=0; offset<${#models[@]}; offset+=25)); do
+            batch=("${models[@]:offset:25}")
+            echo "Uploading GLB files $((offset+1))-$((offset+${#batch[@]})) of 500"
+            gh release upload "$RELEASE_TAG" "${batch[@]}"
+          done
