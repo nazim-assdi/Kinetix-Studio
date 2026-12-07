@@ -70,9 +70,9 @@ The 244 Camera Studio presets now appear in the Scene 3D Studio Camera Inspector
 
 ## Recorded CC0 sound effects
 
-The Project Bin SFX tab loads the separate Kenney CC0 OGG manifest when the recorded pack is bundled. Recorded sounds can be auditioned and inserted as ordinary audio media clips; procedural synthesizer presets remain available as an additional library. Run `npm run assets:recorded-sfx` to download the original OGG files into `public/audio/recorded-sfx/` and `dist-asset-packs/sfx-recorded/`. The installer workflow downloads these files before the offline application bundle is built.
+The Project Bin SFX tab loads the separate CC0 OGG manifest when the recorded pack is bundled. Recorded sounds can be auditioned and inserted as ordinary audio media clips; procedural synthesizer presets remain available as an additional library. Run `npm run assets:recorded-sfx` to download 109 original Kenney/Freesound CC0 OGG files into `public/audio/recorded-sfx/` and `dist-asset-packs/sfx-recorded/`. The installer workflow downloads these files before the offline application bundle is built.
 
-The recorded SFX workflow publishes `Kinetix-Recorded-SFX-CC0.zip` with its source URLs, asset manifest and license information.
+The recorded SFX workflow publishes `Kinetix-Recorded-SFX-CC0.zip` with its source URLs, creator credits, asset manifest and licence information. Mixkit files are excluded because its runtime-only terms do not allow redistribution in a standalone sound library.
 
 ## High-fidelity Poly Haven 3D library
 
