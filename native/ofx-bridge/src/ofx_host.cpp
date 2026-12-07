@@ -1113,6 +1113,10 @@ static int servePersistentOpenFxWorker(
       if (!std::cout.good()) break;
     }
 
+    // Destroy instances before unloading the plug-in binary: OverlayInteract's
+    // destructor calls kOfxActionDestroyInstance through the plug-in entry point.
+    persistentOverlay.reset();
+    persistentInstance.reset();
     OFX::Host::PluginCache::clearPluginCache();
     std::cout.rdbuf(protocolStdout);
     return 0;

@@ -149,7 +149,7 @@ if (cmake.error || cmake.status !== 0) {
       const amount = 128 / 255;
       return Math.round(value * (1 - amount) + (255 - value) * amount);
     }));
-    const penDownHeader = Buffer.from('30\t1\t0.25\t-\t0\t-\tpenDown,14,17,0.75\n', 'utf8');
+    const penDownHeader = Buffer.from('30\t1\t0.25\t-\t0\t-\tpenDown,1,1,0.75\n', 'utf8');
     const persistentInput = Buffer.concat([
       firstFrameHeader, input,
       penDownHeader,
@@ -166,8 +166,9 @@ if (cmake.error || cmake.status !== 0) {
     });
     if (persistentSmoke.error || persistentSmoke.status !== 0) {
       const diagnostic = persistentSmoke.stderr ? Buffer.from(persistentSmoke.stderr).toString('utf8') : '';
-      throw new Error('Persistent native OpenFX worker smoke test failed: ' +
-        (persistentSmoke.error?.message || diagnostic || ('exit code ' + persistentSmoke.status + ', signal ' + persistentSmoke.signal)));
+      throw new Error('Persistent native OpenFX worker smoke test failed: status=' + persistentSmoke.status +
+        ' signal=' + persistentSmoke.signal + ' error=' + (persistentSmoke.error?.message ?? 'none') +
+        (diagnostic ? '\\n' + diagnostic : ''));
     }
 
     const persistentOutput = Buffer.from(persistentSmoke.stdout ?? []);
@@ -192,7 +193,7 @@ if (cmake.error || cmake.status !== 0) {
       const commands = JSON.parse(persistentOutput.subarray(persistentOffset, end).toString('utf8'));
       persistentOffset = end;
       const points = commands.filter((command) => command.kind === 'primitive').flatMap((command) => command.points ?? []);
-      if (!points.some((point) => point[0] === 14 && point[1] === 17)) {
+      if (!points.some((point) => point[0] === 1 && point[1] === 1)) {
         throw new Error('OpenFX overlay did not draw the pointer position supplied by PenDown.');
       }
     };
@@ -215,7 +216,7 @@ if (cmake.error || cmake.status !== 0) {
       }
       if (expectedPenPoint) {
         const points = overlayCommands.filter((command) => command.kind === 'primitive').flatMap((command) => command.points ?? []);
-        if (!points.some((point) => point[0] === 14 && point[1] === 17)) {
+        if (!points.some((point) => point[0] === 1 && point[1] === 1)) {
           throw new Error('Persistent OpenFX overlay state was lost between pointer event and the next frame.');
         }
       }
