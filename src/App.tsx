@@ -112,38 +112,55 @@ const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v2';
 const CUSTOM_WORKSPACES_KEY = 'kinetix_custom_workspaces_v1';
 type StudioPanelLayout = Record<StudioPanelId, PanelRect>;
 
-function createDefaultPanelLayout(): StudioPanelLayout {
-  const viewportWidth = typeof window === 'undefined' ? 1600 : window.innerWidth;
-  const viewportHeight = typeof window === 'undefined' ? 980 : window.innerHeight;
-  const stageHeight = Math.max(520, viewportHeight - 52);
-  const leftWidth = Math.round(Math.max(260, Math.min(340, viewportWidth * 0.22)));
-  const rightX = leftWidth + 18;
-  const controlsWidth = leftWidth;
-  const rightWidth = Math.max(360, viewportWidth - rightX - controlsWidth - 36);
-  const controlsHeight = Math.max(300, stageHeight - 16);
+function createDefaultPanelLayout(availableWidth?: number, availableHeight?: number): StudioPanelLayout {
+  const viewportWidth = Math.max(520, Math.floor(availableWidth ??
+    (typeof window === 'undefined' ? 1600 : window.innerWidth)));
+  // The work area is the <main> stage, below the 48px toolbar and above the 28px footer.
+  const stageHeight = Math.max(300, Math.floor(availableHeight ??
+    (typeof window === 'undefined' ? 904 : window.innerHeight - 76)));
+  const sideWidth = Math.round(Math.max(156, Math.min(320, viewportWidth * 0.20)));
+  const controlsWidth = sideWidth;
+  const rightX = sideWidth + 16;
+  const rightWidth = Math.max(220, viewportWidth - rightX - controlsWidth - 28);
+  const controlsHeight = Math.max(150, stageHeight - 16);
   return {
     controls: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
     text: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
     shape: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
-    project: {
-      x: 8,
-      y: 8,
-      w: leftWidth,
-      h: stageHeight - 16,
-    },
+    project: { x: 8, y: 8, w: sideWidth, h: Math.max(150, stageHeight - 16) },
     preview: {
       x: rightX,
       y: 8,
       w: rightWidth,
-      h: Math.round(stageHeight * 0.58),
+      h: Math.max(170, Math.round(stageHeight * 0.58)),
     },
     timeline: {
       x: rightX,
       y: Math.round(stageHeight * 0.60),
       w: rightWidth,
-      h: Math.round(stageHeight * 0.37),
+      h: Math.max(130, Math.round(stageHeight * 0.37)),
     },
   };
+}
+
+function fitPanelLayoutToBounds(layout: StudioPanelLayout, width: number, height: number): StudioPanelLayout {
+  const safeWidth = Math.max(160, Math.floor(width));
+  const safeHeight = Math.max(140, Math.floor(height));
+  const minWidth = Math.min(220, safeWidth - 16);
+  const minHeight = Math.min(150, safeHeight - 16);
+  const fitted = {} as StudioPanelLayout;
+  (Object.keys(layout) as StudioPanelId[]).forEach((id) => {
+    const rect = layout[id];
+    const w = Math.max(minWidth, Math.min(safeWidth - 16, rect.w));
+    const h = Math.max(minHeight, Math.min(safeHeight - 16, rect.h));
+    fitted[id] = {
+      x: Math.max(8, Math.min(safeWidth - w - 8, rect.x)),
+      y: Math.max(8, Math.min(safeHeight - h - 8, rect.y)),
+      w: w,
+      h: h,
+    };
+  });
+  return fitted;
 }
 
 function readPanelLayout(): StudioPanelLayout {
@@ -435,7 +452,8 @@ export default function App() {
   const [currentProjectName, setCurrentProjectName] = useState(initialSave?.composition.name ?? INITIAL_COMPOSITION.name);
   const [currentProjectFolder, setCurrentProjectFolder] = useState('My Projects');
 
-  // Floating, resizable workspace panels. Geometry is remembered on this PC.
+  // Floating workspace panels use the actual available stage size, not the outer monitor dimensions.
+  const studioStageRef = useRef<HTMLElement | null>(null);
   const [panelLayout, setPanelLayout] = useState<StudioPanelLayout>(() => readPanelLayout());
   const [panelZOrder, setPanelZOrder] = useState<StudioPanelId[]>(['controls', 'text', 'shape', 'project', 'preview', 'timeline']);
   const focusPanel = useCallback((panelId: StudioPanelId) => {
@@ -449,10 +467,44 @@ export default function App() {
     focusPanel(clip?.kind === 'text' ? 'text' : clip?.kind === 'shape' ? 'shape' : 'controls');
   }, [clips, focusPanel]);
   const resetPanel = useCallback((panelId: StudioPanelId) => {
-    setPanelLayout((previous) => ({
+    const stage = studioStageRef.current;
+    const defaults = createDefaultPanelLayout(stage?.clientWidth, stage?.clientHeight);
+    setPanelLayout((previous) => fitPanelLayoutToBounds({
       ...previous,
-      [panelId]: createDefaultPanelLayout()[panelId],
-    }));
+      [panelId]: defaults[panelId],
+    }, stage?.clientWidth ?? window.innerWidth, stage?.clientHeight ?? Math.max(300, window.innerHeight - 76)));
+  }, []);
+
+  const fitWorkspaceToScreen = useCallback(() => {
+    const stage = studioStageRef.current;
+    setPanelLayout(createDefaultPanelLayout(stage?.clientWidth, stage?.clientHeight));
+  }, []);
+
+  useEffect(() => {
+    const stage = studioStageRef.current;
+    if (!stage) return;
+    const fitToStage = () => {
+      const width = stage.clientWidth;
+      const height = stage.clientHeight;
+      if (width < 160 || height < 140) return;
+      setPanelLayout((previous) => {
+        const next = fitPanelLayoutToBounds(previous, width, height);
+        const unchanged = (Object.keys(next) as StudioPanelId[]).every((id) => {
+          const before = previous[id];
+          const after = next[id];
+          return before.x === after.x && before.y === after.y && before.w === after.w && before.h === after.h;
+        });
+        return unchanged ? previous : next;
+      });
+    };
+    fitToStage();
+    const observer = new ResizeObserver(fitToStage);
+    observer.observe(stage);
+    window.addEventListener('resize', fitToStage);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', fitToStage);
+    };
   }, []);
 
   useEffect(() => {
@@ -495,7 +547,8 @@ export default function App() {
   }, [workspace, leftTab, viewLayout, panelLayout]);
 
   const handleApplyWorkspaceProfile = useCallback((profile: SavedWorkspaceProfile) => {
-    const defaults = createDefaultPanelLayout();
+    const stage = studioStageRef.current;
+    const defaults = createDefaultPanelLayout(stage?.clientWidth, stage?.clientHeight);
     const next = { ...defaults };
     (Object.keys(defaults) as StudioPanelId[]).forEach((id) => {
       const rect = profile.panelLayout?.[id];
@@ -506,7 +559,11 @@ export default function App() {
     setWorkspace(profile.workspace);
     setLeftTab(profile.leftTab);
     setViewLayout(profile.viewLayout);
-    setPanelLayout(next);
+    setPanelLayout(fitPanelLayoutToBounds(
+      next,
+      stage?.clientWidth ?? window.innerWidth,
+      stage?.clientHeight ?? Math.max(300, window.innerHeight - 76),
+    ));
     setWorkspaceManagerOpen(false);
     setSaveBadgeText('Workspace loaded · ' + profile.name);
     window.setTimeout(() => setSaveBadgeText(null), 2200);
@@ -4198,7 +4255,7 @@ export default function App() {
         onExportProjectFile={handleExportProjectFile}
         />
 
-      <main className="relative flex-1 min-h-0 overflow-hidden bg-[#101216]">
+      <main ref={studioStageRef} data-studio-stage="true" className="relative flex-1 min-h-0 overflow-hidden bg-[#101216]">
         {(() => {
           const dockNode = (
             <ProjectBinPanel
