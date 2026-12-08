@@ -459,7 +459,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
   const filteredPacks = useMemo(() => {
     const source = activeTab === 'sfx'
-      ? [...recordedSfxPresets, ...SFX_LIBRARY]
+      ? (recordedSfxPresets.length > 0 ? recordedSfxPresets : SFX_LIBRARY)
       : activeTab === 'transitions'
         ? TRANSITION_LIBRARY_ITEMS
         : activeTab === 'assets'
