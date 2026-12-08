@@ -511,10 +511,12 @@ interface Scene3DStudioProps {
   onClose: () => void;
   pendingSvgAsset?: SvgMeshRequest | null;
   sharedSceneDocument?: string;
+  sharedSceneSelectedObjectId?: string | null;
+  onSharedSceneSelect?: (id: string | null) => void;
   onSceneDocumentChange?: (document: string) => void;
 }
 
-export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, pendingSvgAsset, sharedSceneDocument = '', onSceneDocumentChange }) => {
+export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, pendingSvgAsset, sharedSceneDocument = '', sharedSceneSelectedObjectId = null, onSharedSceneSelect, onSceneDocumentChange }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const sharedSceneDocumentRef = useRef(sharedSceneDocument);
@@ -723,7 +725,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
 
   const selectObject = useCallback((object: THREE.Object3D | null) => {
     selectedRef.current = object;
-    setSelectedId(object ? String(object.userData.kinetixId) : null);
+    const nextId = object ? String(object.userData.kinetixId) : null;
+    setSelectedId(nextId);
+    onSharedSceneSelect?.(nextId);
     if (object && (object as THREE.Mesh).isMesh && !(object as THREE.InstancedMesh).isInstancedMesh) {
       const mesh = object as THREE.Mesh;
       setMaskVertexCount(updateSculptMaskPreview(mesh));
@@ -751,7 +755,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       helperScene.add(helper);
     }
     refreshScene();
-  }, [refreshScene]);
+  }, [refreshScene, onSharedSceneSelect]);
 
   const findById = useCallback((id: string): THREE.Object3D | null => {
     let found: THREE.Object3D | null = null;
@@ -1516,8 +1520,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     const restored = parseShared3DScene(sharedSceneDocument);
     if (restored) [...restored.children].forEach((object) => scene.add(object));
     lastPublishedSceneDocumentRef.current = sharedSceneDocument;
-    selectObject(null);
-  }, [isOpen, sharedSceneDocument, selectObject]);
+    selectObject(sharedSceneSelectedObjectId ? findById(sharedSceneSelectedObjectId) : null);
+  }, [isOpen, sharedSceneDocument, sharedSceneSelectedObjectId, selectObject, findById]);
+
+  useEffect(() => {
+    if (!isOpen || !sceneRef.current || selectedId === sharedSceneSelectedObjectId) return;
+    selectObject(sharedSceneSelectedObjectId ? findById(sharedSceneSelectedObjectId) : null);
+  }, [isOpen, selectedId, sharedSceneSelectedObjectId, findById, selectObject]);
 
   useEffect(() => {
     playingRef.current = isPlaying;

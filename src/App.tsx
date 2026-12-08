@@ -341,6 +341,7 @@ function createCompactAutosave(payload: SavedProjectPayload): SavedProjectPayloa
 interface TimelineSnapshot {
   tracks: TimelineTrack[];
   clips: TimelineClip[];
+  sharedSceneDocument?: string;
 }
 
 interface AiAction {
@@ -403,6 +404,7 @@ export default function App() {
     }))
   );
   const [sharedSceneDocument, setSharedSceneDocument] = useState<string>(initialSave?.sharedSceneDocument ?? '');
+  const [sharedSceneSelectedObjectId, setSharedSceneSelectedObjectId] = useState<string | null>(null);
   const timelineEndTime = useMemo(
     () => clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration),
     [clips, composition.duration]
@@ -641,6 +643,7 @@ export default function App() {
         setComposition(restored.composition);
         setCompositionStack(restored.compositionStack ?? []);
         setSharedSceneDocument(restored.sharedSceneDocument ?? '');
+        setSharedSceneSelectedObjectId(null);
         setAssets(restored.assets ?? INITIAL_ASSETS);
         setTracks(restored.tracks);
         setClips(restored.clips);
@@ -747,27 +750,36 @@ export default function App() {
     [tracks, clips]
   );
 
+  const handleSharedSceneDocumentChange = useCallback((document: string) => {
+    if (document === sharedSceneDocument) return;
+    setPast((previous) => [...previous.slice(-29), { tracks, clips, sharedSceneDocument }]);
+    setFuture([]);
+    setSharedSceneDocument(document);
+  }, [tracks, clips, sharedSceneDocument]);
+
   const handleUndo = useCallback(() => {
     setPast((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
-      setFuture((f) => [{ tracks, clips }, ...f]);
+      setFuture((f) => [{ tracks, clips, sharedSceneDocument }, ...f]);
       setTracks(last.tracks);
       setClips(last.clips);
+      if (last.sharedSceneDocument !== undefined) setSharedSceneDocument(last.sharedSceneDocument);
       return prev.slice(0, -1);
     });
-  }, [tracks, clips]);
+  }, [tracks, clips, sharedSceneDocument]);
 
   const handleRedo = useCallback(() => {
     setFuture((prev) => {
       if (prev.length === 0) return prev;
       const next = prev[0];
-      setPast((p) => [...p, { tracks, clips }]);
+      setPast((p) => [...p, { tracks, clips, sharedSceneDocument }]);
       setTracks(next.tracks);
       setClips(next.clips);
+      if (next.sharedSceneDocument !== undefined) setSharedSceneDocument(next.sharedSceneDocument);
       return prev.slice(1);
     });
-  }, [tracks, clips]);
+  }, [tracks, clips, sharedSceneDocument]);
 
   const handleChangeWorkspace = (w: WorkspacePreset) => {
     setWorkspace(w);
@@ -3248,6 +3260,7 @@ export default function App() {
     const restored = restoreProjectMedia(saved);
     setComposition(restored.composition);
     setSharedSceneDocument(restored.sharedSceneDocument ?? '');
+        setSharedSceneSelectedObjectId(null);
     setAssets(restored.assets ?? INITIAL_ASSETS);
     setTracks(restored.tracks);
     setClips(restored.clips);
@@ -3271,6 +3284,7 @@ export default function App() {
     setComposition({ ...INITIAL_COMPOSITION, name });
     setCompositionStack([]);
     setSharedSceneDocument('');
+    setSharedSceneSelectedObjectId(null);
     setAssets([]);
     setTracks(INITIAL_TRACKS);
     setClips([]);
@@ -3327,6 +3341,7 @@ export default function App() {
         setComposition(restored.composition);
         setCompositionStack(restored.compositionStack ?? []);
         setSharedSceneDocument(restored.sharedSceneDocument ?? '');
+        setSharedSceneSelectedObjectId(null);
         setAssets(restored.assets ?? INITIAL_ASSETS);
         commitHistory(restored.tracks, restored.clips);
         if (Array.isArray(restored.markers)) setMarkers(restored.markers);
@@ -4084,6 +4099,7 @@ export default function App() {
     setComposition(settings);
     setCompositionStack([]);
     setSharedSceneDocument('');
+    setSharedSceneSelectedObjectId(null);
     setAssets([]);
     setTracks(INITIAL_TRACKS.map((track) => ({ ...track })));
     setClips([]);
@@ -4745,7 +4761,11 @@ export default function App() {
                 onReset={() => resetPanel('preview')}
               >
               <ProgramMonitor
-                composition={composition} tracks={tracks} clips={clips} sharedSceneDocument={sharedSceneDocument} playheadTime={playheadTime}
+                composition={composition} tracks={tracks} clips={clips} sharedSceneDocument={sharedSceneDocument}
+                sharedSceneSelectedObjectId={sharedSceneSelectedObjectId}
+                onSharedSceneSelect={setSharedSceneSelectedObjectId}
+                onSharedSceneDocumentChange={handleSharedSceneDocumentChange}
+                playheadTime={playheadTime}
                 isPlaying={isPlaying} loopEnabled={loopEnabled} selectedClipId={selectedClipId}
                 tool={tool} mediaCache={mediaCache} previewPreset={previewPreset}
                 viewLayout={viewLayout} onChangeViewLayout={setViewLayout}
@@ -4936,7 +4956,9 @@ export default function App() {
         isOpen={threeDStudioOpen}
         pendingSvgAsset={pendingSvgMesh}
         sharedSceneDocument={sharedSceneDocument}
-        onSceneDocumentChange={setSharedSceneDocument}
+        sharedSceneSelectedObjectId={sharedSceneSelectedObjectId}
+        onSharedSceneSelect={setSharedSceneSelectedObjectId}
+        onSceneDocumentChange={handleSharedSceneDocumentChange}
         onClose={() => setThreeDStudioOpen(false)}
       />
 

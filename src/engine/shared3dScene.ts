@@ -63,7 +63,7 @@ function cloneForSharedScene(source: THREE.Object3D): THREE.Object3D {
 }
 
 /** Serialize top-level Kinetix objects, excluding viewport-only helpers. */
-export function serializeShared3DScene(scene: THREE.Scene): string {
+export function serializeShared3DScene(scene: THREE.Object3D): string {
   const roots: THREE.Object3D[] = [];
   scene.traverse((object) => {
     if (object.userData.kinetixObject !== true) return;
@@ -131,6 +131,38 @@ function easedProgress(progress: number, key: SharedTransformKey): number {
   if (key.easing === 'ease-in-out') return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
   if (key.easing === 'bezier') return bezierProgress(t, key.bezier ?? [0.42, 0, 0.58, 1]);
   return t;
+}
+
+/** Return a transform keyframe at a playhead time using Studio's frame tolerance. */
+export function getSharedSceneKeyframeAtTime(object: THREE.Object3D, time: number): SharedTransformKey | null {
+  const keys = (object.userData.transformKeys as SharedTransformKey[] | undefined) ?? [];
+  return keys.find((key) => Math.abs(key.time - time) <= 0.015) ?? null;
+}
+export function hasSharedSceneKeyframeAtTime(object: THREE.Object3D, time: number): boolean {
+  return getSharedSceneKeyframeAtTime(object, time) !== null;
+}
+export function upsertSharedSceneKeyframe(object: THREE.Object3D, time: number): SharedTransformKey {
+  const previous = (object.userData.transformKeys as SharedTransformKey[] | undefined) ?? [];
+  const existing = getSharedSceneKeyframeAtTime(object, time);
+  const key: SharedTransformKey = {
+    time: Math.max(0, time),
+    position: [object.position.x, object.position.y, object.position.z],
+    quaternion: [object.quaternion.x, object.quaternion.y, object.quaternion.z, object.quaternion.w],
+    scale: [object.scale.x, object.scale.y, object.scale.z],
+    easing: existing?.easing ?? 'bezier',
+    bezier: existing?.bezier ?? [0.42, 0, 0.58, 1],
+  };
+  const camera = object as THREE.PerspectiveCamera;
+  if (camera.isPerspectiveCamera) key.fov = camera.fov;
+  object.userData.transformKeys = [...previous.filter((item) => Math.abs(item.time - time) > 0.015), key].sort((a, b) => a.time - b.time);
+  return key;
+}
+export function removeSharedSceneKeyframeAtTime(object: THREE.Object3D, time: number): boolean {
+  const previous = (object.userData.transformKeys as SharedTransformKey[] | undefined) ?? [];
+  const next = previous.filter((key) => Math.abs(key.time - time) > 0.015);
+  if (next.length === previous.length) return false;
+  object.userData.transformKeys = next;
+  return true;
 }
 
 /** Evaluate Scene3DStudio transform keys at the active Timeline playhead. */

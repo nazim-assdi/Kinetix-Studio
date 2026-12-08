@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { applySharedSceneKeyframes, parseShared3DScene, serializeShared3DScene } from './shared3dScene';
+import { applySharedSceneKeyframes, hasSharedSceneKeyframeAtTime, parseShared3DScene, removeSharedSceneKeyframeAtTime, serializeShared3DScene, upsertSharedSceneKeyframe } from './shared3dScene';
 
 test('Shared 3D scene round-trips objects, stable IDs and editable materials', () => {
   const scene = new THREE.Scene();
@@ -31,4 +31,19 @@ test('Shared 3D scene keyframes evaluate at the Timeline playhead', () => {
   applySharedSceneKeyframes(object, 1);
   assert.deepEqual(object.position.toArray(), [5, 2, -1]);
   assert.deepEqual(object.scale.toArray(), [2, 2, 2]);
+});
+
+test('Shared 3D keyframes can be created, replaced and removed at the playhead', () => {
+  const object = new THREE.Group();
+  object.position.set(1, 2, 3);
+  upsertSharedSceneKeyframe(object, 1);
+  assert.equal(hasSharedSceneKeyframeAtTime(object, 1.01), true);
+  object.position.set(4, 5, 6);
+  const replacement = upsertSharedSceneKeyframe(object, 1.01);
+  const keys = object.userData.transformKeys as Array<{ time: number; position: number[] }>;
+  assert.equal(keys.length, 1);
+  assert.deepEqual(replacement.position, [4, 5, 6]);
+  assert.equal(removeSharedSceneKeyframeAtTime(object, 1), true);
+  assert.equal(hasSharedSceneKeyframeAtTime(object, 1), false);
+  assert.equal(removeSharedSceneKeyframeAtTime(object, 1), false);
 });

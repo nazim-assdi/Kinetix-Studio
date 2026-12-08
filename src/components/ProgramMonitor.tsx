@@ -173,6 +173,9 @@ interface ProgramMonitorProps {
   tracks: TimelineTrack[];
   clips: TimelineClip[];
   sharedSceneDocument?: string;
+  sharedSceneSelectedObjectId?: string | null;
+  onSharedSceneSelect?: (id: string | null) => void;
+  onSharedSceneDocumentChange?: (document: string) => void;
   playheadTime: number;
   isPlaying: boolean;
   loopEnabled: boolean;
@@ -210,6 +213,9 @@ interface ViewportSlotProps {
   tracks: TimelineTrack[];
   clips: TimelineClip[];
   sharedSceneDocument?: string;
+  sharedSceneSelectedObjectId?: string | null;
+  onSharedSceneSelect?: (id: string | null) => void;
+  onSharedSceneDocumentChange?: (document: string) => void;
   playheadTime: number;
   selectedClipId: string | null;
   showSafeMargins: boolean;
@@ -239,6 +245,9 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   tracks,
   clips,
   sharedSceneDocument = '',
+  sharedSceneSelectedObjectId = null,
+  onSharedSceneSelect,
+  onSharedSceneDocumentChange,
   playheadTime,
   selectedClipId,
   showSafeMargins,
@@ -356,6 +365,9 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         tracks={tracks}
         clips={clips}
         sharedSceneDocument={sharedSceneDocument}
+        sharedSceneSelectedObjectId={sharedSceneSelectedObjectId}
+        onSharedSceneSelect={onSharedSceneSelect}
+        onSharedSceneDocumentChange={onSharedSceneDocumentChange}
         playheadTime={playheadTime}
         isPlaying={isPlaying}
         selectedClipId={selectedClipId}
@@ -395,6 +407,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   tracks,
   clips,
   sharedSceneDocument = '',
+  sharedSceneSelectedObjectId = null,
+  onSharedSceneSelect,
+  onSharedSceneDocumentChange,
   playheadTime,
   isPlaying,
   loopEnabled,
@@ -1952,6 +1967,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 tracks={tracks}
                 clips={viewportClips}
                 sharedSceneDocument={sharedSceneDocument}
+                sharedSceneSelectedObjectId={sharedSceneSelectedObjectId}
+                onSharedSceneSelect={onSharedSceneSelect}
+                onSharedSceneDocumentChange={onSharedSceneDocumentChange}
                 playheadTime={previewPlayheadTime}
                 selectedClipId={selectedClipId}
                 showSafeMargins={showSafeMargins}

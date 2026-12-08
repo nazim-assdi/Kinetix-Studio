@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
@@ -7,6 +7,7 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { createOpenTypeTextGeometry } from '../engine/opentypeTextGeometry';
 import type { CompositionSettings, TimelineClip, TimelineTrack, ViewportOrbitState } from '../types/editor';
 import type { MediaCache } from '../renderer/canvasRenderer';
@@ -18,7 +19,7 @@ import {
   isSupported3DModelFileName,
 } from '../engine/scene3dViewportProfile';
 import { getClipSourceElapsedTime } from '../engine/keyframes';
-import { applySharedSceneKeyframes, parseShared3DScene } from '../engine/shared3dScene';
+import { applySharedSceneKeyframes, getSharedSceneKeyframeAtTime, hasSharedSceneKeyframeAtTime, parseShared3DScene, removeSharedSceneKeyframeAtTime, serializeShared3DScene, upsertSharedSceneKeyframe } from '../engine/shared3dScene';
 import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
 
 interface Timeline3DViewportProps {
@@ -26,6 +27,9 @@ interface Timeline3DViewportProps {
   tracks: TimelineTrack[];
   clips: TimelineClip[];
   sharedSceneDocument?: string;
+  sharedSceneSelectedObjectId?: string | null;
+  onSharedSceneSelect?: (id: string | null) => void;
+  onSharedSceneDocumentChange?: (document: string) => void;
   playheadTime: number;
   isPlaying: boolean;
   selectedClipId: string | null;
@@ -344,6 +348,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   tracks,
   clips,
   sharedSceneDocument = '',
+  sharedSceneSelectedObjectId = null,
+  onSharedSceneSelect,
+  onSharedSceneDocumentChange,
   playheadTime,
   isPlaying,
   selectedClipId,
@@ -362,6 +369,16 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const clipsRootRef = useRef<THREE.Group | null>(null);
   const sharedSceneRootRef = useRef<THREE.Group | null>(null);
+  const sharedSelectionHelperRef = useRef<THREE.BoxHelper | null>(null);
+  const transformControlsRef = useRef<TransformControls | null>(null);
+  const selectedSharedObjectRef = useRef<THREE.Object3D | null>(null);
+  const transformDraggingRef = useRef(false);
+  const pointerDownRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const autoKeyRef = useRef(true);
+  const playheadTimeRef = useRef(playheadTime);
+  const isPlayingRef = useRef(isPlaying);
+  const documentChangeCallbackRef = useRef(onSharedSceneDocumentChange);
+  documentChangeCallbackRef.current = onSharedSceneDocumentChange;
   const clipRecordsRef = useRef<Map<string, ClipObjectRecord>>(new Map());
   const targetOrbitRef = useRef(orbit);
   const currentTargetRef = useRef(new THREE.Vector3());
@@ -371,10 +388,57 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const defaultFontRef = useRef<Font | null>(null);
   const [defaultFontVersion, setDefaultFontVersion] = React.useState(0);
+  const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate' | 'scale'>('translate');
+  const [autoKey, setAutoKey] = useState(true);
+  const [selectedSharedObjectName, setSelectedSharedObjectName] = useState('');
   const selectedClipIdRef = useRef(selectedClipId);
 
   useEffect(() => { targetOrbitRef.current = orbit; }, [orbit]);
   useEffect(() => { selectedClipIdRef.current = selectedClipId; }, [selectedClipId]);
+  useEffect(() => { playheadTimeRef.current = playheadTime; }, [playheadTime]);
+  useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+  useEffect(() => { autoKeyRef.current = autoKey; }, [autoKey]);
+
+  const attachSharedSelection = useCallback((object: THREE.Object3D | null, notify = true) => {
+    selectedSharedObjectRef.current = object;
+    const id = object ? String(object.userData.kinetixId ?? '') || null : null;
+    setSelectedSharedObjectName(object?.name ?? '');
+    const controls = transformControlsRef.current;
+    controls?.detach();
+    if (object && !isPlayingRef.current) controls?.attach(object);
+    const scene = sceneRef.current;
+    if (sharedSelectionHelperRef.current) {
+      scene?.remove(sharedSelectionHelperRef.current);
+      sharedSelectionHelperRef.current.geometry.dispose();
+      const oldMaterial = sharedSelectionHelperRef.current.material;
+      if (Array.isArray(oldMaterial)) oldMaterial.forEach((entry) => entry.dispose());
+      else oldMaterial.dispose();
+      sharedSelectionHelperRef.current = null;
+    }
+    if (object && scene) {
+      const helper = new THREE.BoxHelper(object, 0x72a9ff);
+      helper.renderOrder = 900;
+      sharedSelectionHelperRef.current = helper;
+      scene.add(helper);
+    }
+    if (notify && id !== sharedSceneSelectedObjectId) onSharedSceneSelect?.(id);
+  }, [onSharedSceneSelect, sharedSceneSelectedObjectId]);
+
+  const commitSharedSceneEdit = useCallback(() => {
+    const root = sharedSceneRootRef.current;
+    if (!root) return;
+    root.updateMatrixWorld(true);
+    documentChangeCallbackRef.current?.(serializeShared3DScene(root));
+  }, []);
+
+  const toggleSharedSceneKeyframe = useCallback(() => {
+    const object = selectedSharedObjectRef.current;
+    if (!object || isPlayingRef.current) return;
+    const time = Math.max(0, Math.round(playheadTimeRef.current * 30) / 30);
+    if (getSharedSceneKeyframeAtTime(object, time)) removeSharedSceneKeyframeAtTime(object, time);
+    else upsertSharedSceneKeyframe(object, time);
+    commitSharedSceneEdit();
+  }, [commitSharedSceneEdit]);
 
   useEffect(() => {
     let cancelled = false;
@@ -510,6 +574,26 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       gizmos.add(rings);
       rotationRingsRef.current = rings;
 
+      const transformControls = new TransformControls(camera, canvas);
+      transformControls.setMode('translate');
+      transformControls.setSpace('world');
+      transformControls.size = 0.85;
+      transformControls.addEventListener('dragging-changed', (event) => {
+        const dragging = Boolean((event as unknown as { value: boolean }).value);
+        transformDraggingRef.current = dragging;
+        if (!dragging) {
+          const selected = selectedSharedObjectRef.current;
+          if (selected && autoKeyRef.current) upsertSharedSceneKeyframe(selected, Math.max(0, Math.round(playheadTimeRef.current * 30) / 30));
+          commitSharedSceneEdit();
+        }
+      });
+      transformControls.addEventListener('objectChange', () => {
+        selectedSharedObjectRef.current?.updateMatrixWorld(true);
+        sharedSelectionHelperRef.current?.update();
+      });
+      scene.add(transformControls.getHelper());
+      transformControlsRef.current = transformControls;
+
       sceneRef.current = scene;
       cameraRef.current = camera;
       clipsRootRef.current = root;
@@ -554,6 +638,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         camera.lookAt(currentTargetRef.current);
         camera.updateMatrixWorld();
         if (selectedHelperRef.current?.visible) selectedHelperRef.current.update();
+        sharedSelectionHelperRef.current?.update();
         scene.traverse((object) => {
           const record = object.userData as { kinetixVideoTexture?: THREE.VideoTexture };
           if (record.kinetixVideoTexture) record.kinetixVideoTexture.needsUpdate = true;
@@ -572,6 +657,18 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       cancelAnimationFrame(frameRequestRef.current);
       resizeObserverRef.current?.disconnect();
       resizeObserverRef.current = null;
+      transformControlsRef.current?.detach();
+      transformControlsRef.current?.dispose();
+      transformControlsRef.current = null;
+      if (sharedSelectionHelperRef.current) {
+        sceneRef.current?.remove(sharedSelectionHelperRef.current);
+        sharedSelectionHelperRef.current.geometry.dispose();
+        const helperMaterial = sharedSelectionHelperRef.current.material;
+        if (Array.isArray(helperMaterial)) helperMaterial.forEach((entry) => entry.dispose());
+        else helperMaterial.dispose();
+        sharedSelectionHelperRef.current = null;
+      }
+      selectedSharedObjectRef.current = null;
       clipRecordsRef.current.forEach((record) => disposeTree(record.root));
       clipRecordsRef.current.clear();
       if (sceneRef.current) disposeTree(sceneRef.current);
@@ -590,6 +687,17 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
+    transformControlsRef.current?.detach();
+    selectedSharedObjectRef.current = null;
+    setSelectedSharedObjectName('');
+    if (sharedSelectionHelperRef.current) {
+      scene.remove(sharedSelectionHelperRef.current);
+      sharedSelectionHelperRef.current.geometry.dispose();
+      const oldMaterial = sharedSelectionHelperRef.current.material;
+      if (Array.isArray(oldMaterial)) oldMaterial.forEach((entry) => entry.dispose());
+      else oldMaterial.dispose();
+      sharedSelectionHelperRef.current = null;
+    }
     if (sharedSceneRootRef.current) {
       scene.remove(sharedSceneRootRef.current);
       disposeTree(sharedSceneRootRef.current);
@@ -605,8 +713,31 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   }, [sharedSceneDocument]);
 
   useEffect(() => {
+    const root = sharedSceneRootRef.current;
+    if (!root) {
+      attachSharedSelection(null, false);
+      return;
+    }
+    let selected: THREE.Object3D | null = null;
+    if (sharedSceneSelectedObjectId) root.traverse((object) => {
+      if (object.userData.kinetixId === sharedSceneSelectedObjectId) selected = object;
+    });
+    attachSharedSelection(selected, false);
+  }, [sharedSceneDocument, sharedSceneSelectedObjectId, attachSharedSelection]);
+
+  useEffect(() => {
     if (sharedSceneRootRef.current) applySharedSceneKeyframes(sharedSceneRootRef.current, playheadTime);
+    sharedSelectionHelperRef.current?.update();
   }, [playheadTime]);
+
+  useEffect(() => { transformControlsRef.current?.setMode(gizmoMode); }, [gizmoMode]);
+  useEffect(() => {
+    const controls = transformControlsRef.current;
+    if (!controls) return;
+    controls.enabled = Boolean(selectedSharedObjectRef.current) && !isPlaying;
+    if (isPlaying) controls.detach();
+    else if (selectedSharedObjectRef.current) controls.attach(selectedSharedObjectRef.current);
+  }, [isPlaying, sharedSceneSelectedObjectId]);
 
   useEffect(() => {
     const root = clipsRootRef.current;
@@ -781,16 +912,85 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     height: Math.max(100, zoomLevel) + '%',
     flex: 'none' as const,
   };
+  const pickSharedObject = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    const camera = cameraRef.current;
+    const root = sharedSceneRootRef.current;
+    if (!canvas || !camera || !root || isPlayingRef.current) return;
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const ndc = new THREE.Vector2(
+      ((event.clientX - bounds.left) / bounds.width) * 2 - 1,
+      -((event.clientY - bounds.top) / bounds.height) * 2 + 1,
+    );
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(ndc, camera);
+    const intersections = raycaster.intersectObject(root, true);
+    let selected: THREE.Object3D | null = null;
+    for (const hit of intersections) {
+      let candidate: THREE.Object3D | null = hit.object;
+      while (candidate && candidate !== root) {
+        if (candidate.userData.kinetixObject === true && candidate.userData.kinetixId) {
+          selected = candidate;
+          break;
+        }
+        candidate = candidate.parent;
+      }
+      if (selected) break;
+    }
+    attachSharedSelection(selected);
+  };
+  const selectedKeyExists = selectedSharedObjectRef.current
+    ? hasSharedSceneKeyframeAtTime(selectedSharedObjectRef.current, Math.max(0, Math.round(playheadTime * 30) / 30))
+    : false;
   return (
-    <canvas
-      ref={canvasRef}
-      data-testid="viewport-orbit-webgl"
-      onPointerDown={(event) => canvasRef.current && onPointerDown?.(event, canvasRef.current, 'orbit')}
-      onPointerMove={(event) => canvasRef.current && onPointerMove?.(event, canvasRef.current, 'orbit')}
-      onPointerUp={(event) => canvasRef.current && onPointerUp?.(event, canvasRef.current, 'orbit')}
-      onPointerCancel={(event) => canvasRef.current && onPointerUp?.(event, canvasRef.current, 'orbit')}
-      style={{ ...sizeStyle, objectFit: 'contain', display: 'block' }}
-      className="block max-w-none max-h-none cursor-grab"
-    />
+    <div className="relative shrink-0" style={sizeStyle}>
+      <canvas
+        ref={canvasRef}
+        data-testid="viewport-orbit-webgl"
+        onPointerDown={(event) => {
+          if (transformDraggingRef.current) return;
+          pointerDownRef.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+          if (canvasRef.current) onPointerDown?.(event, canvasRef.current, 'orbit');
+        }}
+        onPointerMove={(event) => {
+          if (!transformDraggingRef.current && canvasRef.current) onPointerMove?.(event, canvasRef.current, 'orbit');
+        }}
+        onPointerUp={(event) => {
+          const start = pointerDownRef.current;
+          pointerDownRef.current = null;
+          if (start && start.pointerId === event.pointerId && !transformDraggingRef.current &&
+            Math.hypot(event.clientX - start.x, event.clientY - start.y) < 5) pickSharedObject(event);
+          if (canvasRef.current) onPointerUp?.(event, canvasRef.current, 'orbit');
+        }}
+        onPointerCancel={(event) => {
+          pointerDownRef.current = null;
+          if (canvasRef.current) onPointerUp?.(event, canvasRef.current, 'orbit');
+        }}
+        style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+        className="block max-w-none max-h-none cursor-grab"
+      />
+      <div className="absolute left-2 top-2 z-30 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-1 rounded-md border border-[#35475E] bg-[#0D1722]/95 p-1.5 shadow-lg backdrop-blur-sm" onPointerDown={(event) => event.stopPropagation()}>
+        <span className="max-w-[120px] truncate px-1.5 text-[9px] font-semibold text-[#C8DAF0]">{selectedSharedObjectName || '3D Scene'}</span>
+        <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
+        {(['translate', 'rotate', 'scale'] as const).map((mode) => (
+          <button key={mode} type="button" disabled={!sharedSceneSelectedObjectId || isPlaying}
+            aria-pressed={gizmoMode === mode} onClick={() => setGizmoMode(mode)}
+            title={mode === 'translate' ? 'Move selected 3D object' : mode === 'rotate' ? 'Rotate selected 3D object' : 'Scale selected 3D object'}
+            className={'rounded px-2 py-1 text-[9px] ' + (gizmoMode === mode ? 'bg-[#24517B] text-white' : 'text-[#9FB4CB] hover:bg-[#203144] disabled:opacity-40')}>
+            {mode === 'translate' ? 'Move' : mode === 'rotate' ? 'Rotate' : 'Scale'}
+          </button>
+        ))}
+        <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
+        <button type="button" disabled={!sharedSceneSelectedObjectId || isPlaying} aria-pressed={autoKey}
+          onClick={() => setAutoKey((current) => !current)} title="Record a keyframe when the transform drag ends"
+          className={'rounded px-2 py-1 text-[9px] ' + (autoKey ? 'bg-[#214C3D] text-[#B5F4D1]' : 'text-[#9FB4CB] hover:bg-[#203144] disabled:opacity-40')}>Auto Key</button>
+        <button type="button" disabled={!sharedSceneSelectedObjectId || isPlaying} onClick={toggleSharedSceneKeyframe}
+          title={selectedKeyExists ? 'Remove keyframe at the playhead' : 'Add keyframe at the playhead'}
+          className={'rounded border px-2 py-1 text-[9px] disabled:opacity-40 ' + (selectedKeyExists ? 'border-[#B58B43] bg-[#3B2E19] text-[#FFE3A1]' : 'border-[#42628A] text-[#C5D9F3] hover:bg-[#203144]')}>
+          {selectedKeyExists ? 'Remove Key' : 'Add Key'}
+        </button>
+      </div>
+    </div>
   );
 };
