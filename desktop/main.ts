@@ -927,6 +927,12 @@ ipcMain.handle('kinetix:remove-gemini-key', async () => {
 
 function startFfmpegForSession(session: RenderSession): void {
   if (session.child) throw new Error('The FFmpeg encoder has already started.');
+  // Raw RGBA packets are large: a single UHD 4K frame is ~33 MB. FFmpeg's
+  // default 512-packet thread queue could therefore reserve many gigabytes on
+  // an integrated-GPU / 8 GB desktop. Keep the worst-case queued video payload
+  // near 128 MiB and let Node's pipe backpressure pace the encoder.
+  const rawVideoFrameBytes = session.width * session.height * (session.hdr10 ? 8 : 4);
+  const videoQueueFrames = Math.max(2, Math.min(8, Math.floor((128 * 1024 * 1024) / Math.max(1, rawVideoFrameBytes))));
   const quality = RENDER_QUALITY[session.quality];
   const format = RENDER_FORMATS[session.format];
   const videoArgs = session.format === 'h264'
@@ -948,12 +954,12 @@ function startFfmpegForSession(session: RenderSession): void {
     : [...format.containerArgs];
   const args = [
     '-hide_banner', '-loglevel', 'error', '-y',
-    '-thread_queue_size', '512',
+    '-thread_queue_size', String(videoQueueFrames),
     '-f', 'rawvideo', '-pixel_format', inputPixelFormat,
     ...inputColorArgs,
     '-video_size', String(session.width) + 'x' + String(session.height),
     '-framerate', String(session.fps), '-i', 'pipe:0',
-    '-thread_queue_size', '512',
+    '-thread_queue_size', '64',
     '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', session.audioPath,
     '-map', '0:v:0', '-map', '1:a:0',
     ...videoArgs,
