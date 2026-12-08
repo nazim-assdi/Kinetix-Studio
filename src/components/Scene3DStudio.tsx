@@ -41,6 +41,7 @@ import { createVolumetricFluidRig, type VolumeEmitterMode, type VolumeEmitterSet
 import { SceneViewportPostFX3D, applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from '../engine/scenePostEffects3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
 import { BezierCurveEditor3D, type BezierPoints } from './BezierCurveEditor3D';
+import { Scene3DAnimationTimeline } from './Scene3DAnimationTimeline';
 import {
   Box, Circle, Cylinder, Cone, CircleDot, Layers, Lightbulb, Camera, Download,
   Upload, X, Plus, Trash2, Copy, Eye, EyeOff, Grid3X3, Axis3D, Move3D,
@@ -547,6 +548,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const temporalBlurRef = useRef<{ targets: THREE.WebGLRenderTarget[]; scene: THREE.Scene; camera: THREE.OrthographicCamera; material: THREE.ShaderMaterial; width: number; height: number; samples: 4 | 8 } | null>(null);
   const motionBlurConfigRef = useRef({ enabled: false, shutterAngle: 180, samples: 4 as 4 | 8 });
   const timeRef = useRef(0);
+  const autoKeyRef = useRef(false);
+  const timelineDurationRef = useRef(10);
   const lastFrameRef = useRef(0);
   const lastUiRef = useRef(0);
   const raycasterRef = useRef(new THREE.Raycaster());
@@ -1196,7 +1199,26 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       transform.setMode('translate');
       transform.setSpace('local');
       transform.addEventListener('dragging-changed', (event) => {
-        orbit.enabled = !(event as unknown as { value: boolean }).value;
+        const dragging = (event as unknown as { value: boolean }).value;
+        orbit.enabled = !dragging;
+        if (!dragging && autoKeyRef.current && selectedRef.current) {
+          const object = selectedRef.current;
+          const time = Math.max(0, Math.round(timeRef.current * 30) / 30);
+          const key: TransformKey = {
+            time,
+            position: [object.position.x, object.position.y, object.position.z],
+            quaternion: [object.quaternion.x, object.quaternion.y, object.quaternion.z, object.quaternion.w],
+            scale: [object.scale.x, object.scale.y, object.scale.z],
+            easing: 'bezier',
+            bezier: [0.42, 0, 0.58, 1],
+          };
+          const cameraObject = object as THREE.PerspectiveCamera;
+          if (cameraObject.isPerspectiveCamera) key.fov = cameraObject.fov;
+          const previous = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
+          object.userData.transformKeys = [...previous.filter((item) => Math.abs(item.time - time) > 0.015), key].sort((a, b) => a.time - b.time);
+          setKeyframeCount((object.userData.transformKeys as TransformKey[]).length);
+          refreshScene();
+        }
       });
       transform.addEventListener('objectChange', () => {
         if (selectionHelperRef.current) selectionHelperRef.current.update();
@@ -1302,7 +1324,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         if (playingRef.current && !pathTracerRef.current) {
           frameDelta = lastFrameRef.current ? Math.min(0.06, (now - lastFrameRef.current) / 1000) : 0;
           let nextTime = timeRef.current + frameDelta;
-          if (nextTime > 10) nextTime = 0;
+          if (nextTime > timelineDurationRef.current) nextTime = 0;
           timeRef.current = nextTime;
           applyKeyframes(scene, nextTime);
           animationMixersRef.current.forEach(({ mixer }) => mixer.setTime(nextTime));
@@ -4040,25 +4062,20 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       <ProceduralGraphEditor isOpen={showProceduralGraph} onClose={() => setShowProceduralGraph(false)} onApply={applyProceduralGeometry} />
       <BezierCurveEditor3D isOpen={curveEditorOpen} points={curvePoints} onChange={setCurvePoints} onApply={applyCurveToSelectedKeys} onClose={() => setCurveEditorOpen(false)} />
 
-      <footer className="flex h-[116px] shrink-0 flex-col border-t border-[#263242] bg-[#0E151E]">
-        <div className="flex items-center justify-between border-b border-[#253244] px-3 py-2">
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#9EADC0]">3D Animation Timeline</span>
-            <span className="rounded bg-[#1D2B3C] px-1.5 py-0.5 text-[9px] text-[#9BC7FF]">{keyframeCount} selected keyframes</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button type="button" onClick={() => setCurrentTime(0)} className="rounded border border-[#34445A] px-2 py-1 text-[10px] text-[#B9C9DC] hover:bg-[#233247]">Start</button>
-            <button type="button" onClick={() => setIsPlaying((value) => !value)} className="flex items-center gap-1 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1 text-[10px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]">{isPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}{isPlaying ? 'Pause' : 'Play'}</button>
-            <button type="button" onClick={recordKeyframe} disabled={!selectedId} className="flex items-center gap-1 rounded border border-[#4B536D] px-2.5 py-1 text-[10px] text-[#D6D9F3] hover:bg-[#282D45] disabled:opacity-40"><KeyRound className="h-3 w-3" />Record Keyframe</button>
-            <button type="button" onClick={openCurveEditor} disabled={!selectedId || keyframeCount < 2} className="flex items-center gap-1 rounded border border-[#4B536D] px-2.5 py-1 text-[10px] text-[#D6D9F3] hover:bg-[#282D45] disabled:opacity-40"><GitBranch className="h-3 w-3" />Bezier Graph</button>
-          </div>
-        </div>
-        <div className="flex flex-1 items-center gap-3 px-3">
-          <span className="w-12 shrink-0 font-mono text-[11px] text-[#A6C9F4]">{currentTime.toFixed(2)}s</span>
-          <input type="range" min="0" max="10" step="0.01" value={currentTime} onChange={(event) => setCurrentTime(Number(event.target.value))} className="w-full accent-[#72A9EE]" />
-          <span className="w-10 shrink-0 text-right font-mono text-[10px] text-[#71849A]">10.00s</span>
-        </div>
-      </footer>
+      <Scene3DAnimationTimeline
+        entries={entries}
+        selectedId={selectedId}
+        getObject={findById}
+        onSelectObject={(id) => selectObject(findById(id))}
+        currentTime={currentTime}
+        onSeek={setCurrentTime}
+        isPlaying={isPlaying}
+        onTogglePlay={() => setIsPlaying((value) => !value)}
+        onRefresh={refreshScene}
+        onAutoKeyChange={(enabled) => { autoKeyRef.current = enabled; }}
+        onDurationChange={(duration) => { timelineDurationRef.current = duration; }}
+        onOpenCurveEditor={openCurveEditor}
+      />
     </div>
   );
 };
