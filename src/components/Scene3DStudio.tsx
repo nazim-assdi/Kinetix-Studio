@@ -214,6 +214,50 @@ function createGeometry(kind: MeshKind, p: MeshGeometryParams): THREE.BufferGeom
   }
 }
 
+function createEditablePhysicalMaterial(source: THREE.Material): THREE.MeshPhysicalMaterial {
+  const standard = source as THREE.MeshStandardMaterial;
+  const physicalSource = source as THREE.MeshPhysicalMaterial;
+  const upgraded = new THREE.MeshPhysicalMaterial({
+    color: standard.color?.clone() ?? new THREE.Color(0xffffff),
+    roughness: Number.isFinite(standard.roughness) ? standard.roughness : 0.55,
+    metalness: Number.isFinite(standard.metalness) ? standard.metalness : 0,
+    clearcoat: Number.isFinite(physicalSource.clearcoat) ? physicalSource.clearcoat : 0,
+    clearcoatRoughness: Number.isFinite(physicalSource.clearcoatRoughness) ? physicalSource.clearcoatRoughness : 0.1,
+    emissive: standard.emissive?.clone() ?? new THREE.Color(0x000000),
+    emissiveIntensity: Number.isFinite(standard.emissiveIntensity) ? standard.emissiveIntensity : 1,
+    map: standard.map ?? null,
+    alphaMap: standard.alphaMap ?? null,
+    aoMap: standard.aoMap ?? null,
+    aoMapIntensity: standard.aoMapIntensity ?? 1,
+    lightMap: standard.lightMap ?? null,
+    lightMapIntensity: standard.lightMapIntensity ?? 1,
+    emissiveMap: standard.emissiveMap ?? null,
+    roughnessMap: standard.roughnessMap ?? null,
+    metalnessMap: standard.metalnessMap ?? null,
+    normalMap: standard.normalMap ?? null,
+    normalScale: standard.normalScale?.clone() ?? new THREE.Vector2(1, 1),
+    bumpMap: standard.bumpMap ?? null,
+    bumpScale: standard.bumpScale ?? 1,
+    displacementMap: standard.displacementMap ?? null,
+    displacementScale: standard.displacementScale ?? 1,
+    displacementBias: standard.displacementBias ?? 0,
+    envMap: standard.envMap ?? null,
+    transparent: source.transparent,
+    opacity: source.opacity,
+    side: source.side,
+    depthWrite: source.depthWrite,
+    depthTest: source.depthTest,
+    alphaTest: source.alphaTest,
+    blending: source.blending,
+    vertexColors: Boolean(standard.vertexColors),
+    flatShading: Boolean(standard.flatShading),
+  });
+  upgraded.name = source.name;
+  upgraded.userData = { ...source.userData };
+  upgraded.needsUpdate = true;
+  return upgraded;
+}
+
 function getEditableMaterial(object: THREE.Object3D): THREE.Material | null {
   let found: THREE.Material | null = null;
   object.traverse((node) => {
@@ -1590,9 +1634,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     object.traverse((node) => {
       const mesh = node as THREE.Mesh;
       if (!mesh.isMesh) return;
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      mats.forEach((material) => {
-        const physical = material as THREE.MeshPhysicalMaterial;
+      const sourceMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      const editableMaterials = sourceMaterials.map((source) => {
+        const physical = (source as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial
+          ? source as THREE.MeshPhysicalMaterial
+          : createEditablePhysicalMaterial(source);
+        ensureGoboMaterial(physical);
         if (field === 'color') physical.color.set(String(value));
         else if (field === 'emissive') physical.emissive.set(String(value));
         else if (field === 'roughness') physical.roughness = THREE.MathUtils.clamp(Number(value), 0, 1);
@@ -1603,11 +1650,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           physical.transparent = physical.opacity < 0.999;
           physical.depthWrite = physical.opacity >= 0.999;
         }
-        material.needsUpdate = true;
+        physical.needsUpdate = true;
+        return physical;
       });
+      mesh.material = Array.isArray(mesh.material) ? editableMaterials : editableMaterials[0];
     });
     refreshScene();
-  }, [refreshScene]);
+  }, [ensureGoboMaterial, refreshScene]);
 
   const loadEnvironmentFile = useCallback(async (file: File) => {
     const scene = sceneRef.current;
