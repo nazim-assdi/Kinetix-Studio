@@ -172,6 +172,7 @@ interface ProgramMonitorProps {
   composition: CompositionSettings;
   tracks: TimelineTrack[];
   clips: TimelineClip[];
+  sharedSceneDocument?: string;
   playheadTime: number;
   isPlaying: boolean;
   loopEnabled: boolean;
@@ -208,6 +209,7 @@ interface ViewportSlotProps {
   composition: CompositionSettings;
   tracks: TimelineTrack[];
   clips: TimelineClip[];
+  sharedSceneDocument?: string;
   playheadTime: number;
   selectedClipId: string | null;
   showSafeMargins: boolean;
@@ -236,6 +238,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   composition,
   tracks,
   clips,
+  sharedSceneDocument = '',
   playheadTime,
   selectedClipId,
   showSafeMargins,
@@ -352,6 +355,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         composition={composition}
         tracks={tracks}
         clips={clips}
+        sharedSceneDocument={sharedSceneDocument}
         playheadTime={playheadTime}
         isPlaying={isPlaying}
         selectedClipId={selectedClipId}
@@ -390,6 +394,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   composition,
   tracks,
   clips,
+  sharedSceneDocument = '',
   playheadTime,
   isPlaying,
   loopEnabled,
@@ -1946,6 +1951,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 composition={composition}
                 tracks={tracks}
                 clips={viewportClips}
+                sharedSceneDocument={sharedSceneDocument}
                 playheadTime={previewPlayheadTime}
                 selectedClipId={selectedClipId}
                 showSafeMargins={showSafeMargins}
