@@ -1110,9 +1110,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   };
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) ?? null;
-  const selectAllKeyframes = () => {
+  const selectAllKeyframes = (targetClipId?: string) => {
     const unlockedTrackIds = new Set(tracks.filter((track) => !track.locked).map((track) => track.id));
-    const all = clips.flatMap((clip) => {
+    const sourceClips = targetClipId ? clips.filter((clip) => clip.id === targetClipId) : clips;
+    const all = sourceClips.flatMap((clip) => {
       if (!unlockedTrackIds.has(clip.trackId)) return [];
       return KEYFRAME_PROPERTY_ORDER.flatMap((prop) => (clip.keyframes[prop] ?? []).map((keyframe) => ({
         clipId: clip.id, prop, kfId: keyframe.id, easing: keyframe.easing,
@@ -1124,6 +1125,16 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       onSelectClip(all[0].clipId);
       setExpandedKeyframeTrackId(clips.find((clip) => clip.id === all[0].clipId)?.trackId ?? null);
     }
+  };
+
+  const deleteSelectedKeyframesForClip = (targetClipId: string) => {
+    const selected = selectedKfGroup.filter((item) => item.clipId === targetClipId);
+    const targets = selected.length
+      ? selected
+      : selectedKf?.clipId === targetClipId ? [selectedKf] : [];
+    targets.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
+    setSelectedKf(null);
+    setSelectedKfGroup((previous) => previous.filter((item) => item.clipId !== targetClipId));
   };
 
   const selectedTransitionPair = selectedClip
@@ -2216,10 +2227,24 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       );
                     })()}
                     {expandedClip && <div style={{ position: 'absolute', left: 0, right: 0, top: baseHeight, height: KEYFRAME_HEADER_HEIGHT }}
-                      className="flex items-center gap-2 border-t border-[#354154] bg-[#111925]/95 px-3 text-[9px] font-semibold text-[#9BB9E1] pointer-events-none">
-                      <ChevronDown className="h-3 w-3" />
-                      <span>{expandedClip.name} · Keyframe Sub-Pane</span>
-                      <span className="ml-auto font-normal text-[#72849C]">{laneProperties.length} properties</span>
+                      className="flex items-center gap-2 border-t border-[#354154] bg-[#111925]/95 px-2 text-[9px] font-semibold text-[#9BB9E1]">
+                      <ChevronDown className="h-3 w-3 shrink-0" />
+                      <span className="truncate">{expandedClip.name} · Keyframe Sub-Pane</span>
+                      <div className="ml-auto flex shrink-0 items-center gap-1 pointer-events-auto">
+                        <span className="font-normal text-[#72849C]">{laneProperties.length} properties</span>
+                        <button type="button" disabled={track.locked || !KEYFRAME_PROPERTY_ORDER.some((property) => (expandedClip.keyframes[property] ?? []).length > 0)}
+                          onClick={(event) => { event.stopPropagation(); selectAllKeyframes(expandedClip.id); }}
+                          title="Select every keyframe on this layer" aria-label="Select all keyframes on this layer"
+                          className="rounded border border-[#34445B] bg-[#1A2637] px-1.5 py-0.5 text-[8px] font-semibold text-[#BFD8FF] hover:bg-[#263B57] disabled:cursor-not-allowed disabled:opacity-40">
+                          Select All
+                        </button>
+                        <button type="button" disabled={track.locked || !(selectedKfGroup.some((item) => item.clipId === expandedClip.id) || selectedKf?.clipId === expandedClip.id)}
+                          onClick={(event) => { event.stopPropagation(); deleteSelectedKeyframesForClip(expandedClip.id); }}
+                          title="Delete selected keyframes on this layer" aria-label="Delete selected keyframes on this layer"
+                          className="inline-flex items-center gap-1 rounded border border-[#633640] bg-[#321F29] px-1.5 py-0.5 text-[8px] font-semibold text-[#FCA5A5] hover:bg-[#512833] disabled:cursor-not-allowed disabled:opacity-40">
+                          <Trash2 className="h-2.5 w-2.5" /> Delete
+                        </button>
+                      </div>
                     </div>}
                     {expandedClip && laneProperties.map((property, laneIndex) => (
                       <div key={property}

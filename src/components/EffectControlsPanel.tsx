@@ -42,7 +42,7 @@ import {
 import { evaluateClipMask, evaluateClipTransform, playbackRateToSpeedDurationPercent, speedDurationPercentToPlaybackRate } from '../engine/keyframes';
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
 import { EFFECT_LIBRARY } from '../engine/timelineOps';
-import { EXPRESSION_TEMPLATES } from '../engine/expressions';
+import { EXPRESSION_TEMPLATES, validateExpressionSyntax } from '../engine/expressions';
 import { getTextAnimatorDefinition, LEGACY_TEXT_ANIMATORS, TEXT_ANIMATORS } from '../data/textAnimators';
 import { RgbColorControl } from './RgbColorControl';
 import { GradientEditor } from './GradientEditor';
@@ -722,10 +722,15 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       <div className="flex items-center gap-1.5 min-w-0">
                         <button
                           type="button"
-                          onClick={() =>
-                            onToggleStopwatch(selectedClip.id, row.prop)
-                          }
-                          title={`Toggle ${row.label} Keyframes (Stopwatch)`}
+                          onClick={(event) => {
+                            if (event.altKey) {
+                              event.preventDefault();
+                              if (expr === undefined) onUpdateExpression(selectedClip.id, row.prop, 'value');
+                              return;
+                            }
+                            onToggleStopwatch(selectedClip.id, row.prop);
+                          }}
+                          title={`Toggle ${row.label} keyframes · Alt+click to edit an expression`}
                           aria-label={`Toggle ${row.label} keyframing`}
                           aria-pressed={keyframingActive}
                           className={`p-0.5 rounded transition-colors ${
@@ -742,7 +747,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                             onUpdateExpression(
                               selectedClip.id,
                               row.prop,
-                              expr !== undefined ? null : 'value + wiggle(3, 18)'
+                              expr !== undefined ? null : 'value'
                             )
                           }
                           title={`Toggle AE Expression for ${row.label}`}
@@ -796,41 +801,35 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     </div>
 
                     {expr !== undefined && (
-                      <div className="flex items-center gap-1 pt-0.5">
-                        <input
-                          type="text"
-                          aria-label={`${row.label} Expression`}
-                          value={expr}
-                          onChange={(e) =>
-                            onUpdateExpression(
-                              selectedClip.id,
-                              row.prop,
-                              e.target.value
-                            )
-                          }
-                          className="flex-1 bg-[#0E1013] border border-[#14B8A6]/50 rounded px-1.5 py-0.5 text-[10px] font-mono text-[#5EEAD4] focus:outline-none"
-                        />
-                        <select
-                          aria-label={`${row.label} Expression Preset`}
-                          value=""
-                          onChange={(e) => {
-                            if (e.target.value) {
-                              onUpdateExpression(
-                                selectedClip.id,
-                                row.prop,
-                                e.target.value
-                              );
-                            }
-                          }}
-                          className="bg-[#111215] border border-[#2B303A] rounded px-1 py-0.5 text-[10px] text-[#9BA1AD]"
-                        >
-                          <option value="">fx</option>
-                          {EXPRESSION_TEMPLATES.map((t) => (
-                            <option key={t.label} value={t.expr}>
-                              {t.label}
-                            </option>
-                          ))}
-                        </select>
+                      <div className="space-y-1 pt-0.5">
+                        <div className="flex items-start gap-1">
+                          <textarea
+                            aria-label={`${row.label} Expression`}
+                            rows={4}
+                            spellCheck={false}
+                            value={expr}
+                            onChange={(e) => onUpdateExpression(selectedClip.id, row.prop, e.target.value)}
+                            placeholder="Write an expression…"
+                            className="min-h-[68px] flex-1 resize-y rounded border border-[#8B3A43]/70 bg-[#24171B] px-2 py-1.5 text-[10px] font-mono leading-relaxed text-[#FCA5A5] placeholder:text-[#95666C] focus:border-[#F87171] focus:outline-none"
+                          />
+                          <select
+                            aria-label={`${row.label} Expression Language Menu`}
+                            title="Expression Language Menu · insert a ready-made expression"
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) onUpdateExpression(selectedClip.id, row.prop, e.target.value);
+                            }}
+                            className="max-w-[112px] rounded border border-[#4C3038] bg-[#21171B] px-1.5 py-1 text-[9px] text-[#F3B7BA]"
+                          >
+                            <option value="">fx menu</option>
+                            {EXPRESSION_TEMPLATES.map((t) => (
+                              <option key={t.label} value={t.expr}>{t.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className={`text-[9px] ${validateExpressionSyntax(expr) ? 'text-[#7DD3A8]' : 'text-[#FCA5A5]'}`}>
+                          {validateExpressionSyntax(expr) ? 'Expression ready' : 'Syntax not supported yet · preview keeps the base value'}
+                        </div>
                       </div>
                     )}
                   </div>

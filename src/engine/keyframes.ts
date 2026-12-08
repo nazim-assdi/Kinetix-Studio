@@ -334,12 +334,28 @@ export function evaluateClipTransform(
     );
     const expr = exp[prop];
     if (!expr) return interpolated;
+    const propertyKeyframes = clip.keyframes[prop] ?? [];
+    const globalKeyframes = propertyKeyframes.map((keyframe) => ({
+      time: clip.start + keyframe.time,
+      value: keyframe.value,
+    }));
+    const frameDuration = 1 / 30;
+    const sampleValueAtTime = (sampleTime: number) =>
+      interpolateKeyframes(propertyKeyframes, sampleTime - clip.start, baseVal);
+    const sampleVelocityAtTime = (sampleTime: number) => {
+      const delta = Math.max(0.00001, frameDuration / 100);
+      return (sampleValueAtTime(sampleTime + delta) - sampleValueAtTime(sampleTime - delta)) / (2 * delta);
+    };
     return evaluateExpression(expr, {
       time: globalTime,
       localTime,
       duration: clip.duration,
       value: interpolated,
       seedOffset,
+      frameDuration,
+      keyframes: globalKeyframes,
+      valueAtTime: sampleValueAtTime,
+      velocityAtTime: sampleVelocityAtTime,
     });
   };
 

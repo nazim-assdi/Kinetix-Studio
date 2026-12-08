@@ -1263,13 +1263,44 @@ test('analyzeMotionTrack and applyTrackPointsToTargetClip generate tracking keyf
   assert.equal(tracked.keyframes.y?.length, points.length);
 });
 
-test('AE expression engine evaluates wiggle, loopOut, math, and rejects unsafe syntax', () => {
+test('AE expression engine evaluates AE wiggle, keyframe loops, Bounce recipes, and rejects unsafe syntax', () => {
   const ctx = { time: 1.5, localTime: 1.5, duration: 4, value: 100 };
-  const wig = evaluateExpression('value + wiggle(3, 25)', ctx);
+  const wig = evaluateExpression('wiggle(3, 25)', ctx);
   assert.ok(Number.isFinite(wig) && wig >= 75 && wig <= 125 && wig !== 100);
 
-  const looped = evaluateExpression('loopOut(2) * 10', { ...ctx, localTime: 3.0 });
-  assert.equal(looped, 1250);
+  const legacyLoop = evaluateExpression('loopOut(2) * 10', { ...ctx, localTime: 3.0 });
+  assert.equal(legacyLoop, 1250);
+
+  const keys = [{ time: 0, value: 0 }, { time: 1, value: 100 }];
+  const sample = (time: number) => Math.max(0, Math.min(100, time * 100));
+  const velocity = (time: number) => (sample(time + 0.0001) - sample(time - 0.0001)) / 0.0002;
+  const bounce = [
+    'amp = 0.1;', 'freq = 2.0;', 'decay = 2.0;', 'n = 0;',
+    'if (numKeys > 0) {',
+    ' n = nearestKey(time).index;',
+    ' if (key(n).time > time) { n--; }',
+    '}',
+    'if (n == 0) { value; }',
+    'else {',
+    ' t = time - key(n).time;',
+    ' if (n > 0 && t < 1) {',
+    '  v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);',
+    '  value + amp * v * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);',
+    ' } else { value; }',
+    '}',
+  ].join('\n');
+  const bounceValue = evaluateExpression(bounce, {
+    time: 1.05, localTime: 1.05, duration: 2, value: 100,
+    keyframes: keys, frameDuration: 1 / 30,
+    valueAtTime: sample, velocityAtTime: velocity,
+  });
+  assert.ok(bounceValue > 100 && Number.isFinite(bounceValue));
+  assert.equal(validateExpressionSyntax(bounce), true);
+
+  const pingPong = evaluateExpression('loopOut("pingpong")', {
+    ...ctx, time: 1.5, keyframes: keys, valueAtTime: sample,
+  });
+  assert.equal(pingPong, 50);
 
   assert.equal(validateExpressionSyntax('wiggle(4, 20)'), true);
   assert.equal(validateExpressionSyntax('window.location'), false);
