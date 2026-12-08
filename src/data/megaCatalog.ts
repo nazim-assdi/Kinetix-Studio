@@ -346,7 +346,7 @@ function buildMegaCatalog(): MotionPresetItem[] {
       effectTypes: ['glow', 'fastboxblur', 'blur', 'directionalblur', 'halation'],
       variants: ['Dreamy Mist', 'Macro Defocus', 'Gaussian Soft', 'Directional Streak', 'Bokeh Halation'],
       tiers: ['Subtle', 'Medium', 'Heavy', 'Extreme'],
-      makeParams: (v, t) => {
+      makeParams: (v, t): Record<string, number> => {
         const strength = 4 + t * 5;
         if (v === 0) return { intensity: 24 + t * 16, radius: 10 + strength * 2, hue: 205 };
         if (v === 1) return { radius: 5 + strength * 1.5, iterations: 2 + t };
