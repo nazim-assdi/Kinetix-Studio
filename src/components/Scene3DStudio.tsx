@@ -2021,12 +2021,16 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       }
       root.traverse((node) => {
         const mesh = node as THREE.Mesh;
-        if (mesh.isMesh) {
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-          const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-          materials.forEach(ensureGoboMaterial);
+        if (!mesh.isMesh) return;
+        if (node !== root && !node.userData.kinetixObject) {
+          node.userData.kinetixObject = true;
+          node.userData.kinetixId = createId();
+          node.userData.kinetixKind = 'mesh' satisfies SceneKind;
         }
+        mesh.castShadow = shadows;
+        mesh.receiveShadow = shadows;
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        materials.forEach(ensureGoboMaterial);
       });
       scene.add(root);
       selectObject(root);
