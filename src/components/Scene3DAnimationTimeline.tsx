@@ -445,7 +445,7 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
         <div className="flex w-[172px] shrink-0 flex-col border-r border-[#263242] bg-[#101823]">
           <div className="flex h-[34px] shrink-0 items-center border-b border-[#2D3B4F] px-3 text-[9px] font-semibold uppercase tracking-[0.12em] text-[#7F94AE]">Scene / Channel</div>
           <div ref={labelsBodyRef} onScroll={handleLabelsScroll} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-            {rows.map(({ entry }) => (
+            {rows.map(({ entry, tracks }) => (
               <div key={entry.id} className="border-b border-[#263242]">
                 <button type="button" onClick={() => onSelectObject(entry.id)} className={'flex h-[24px] w-full items-center gap-2 px-2 text-left text-[10px] ' + (selectedId === entry.id ? 'bg-[#203750] text-[#E6F1FF]' : 'text-[#A8B6C8] hover:bg-[#1A2634]')}>
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#6E9CCB]" />
