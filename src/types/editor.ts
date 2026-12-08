@@ -97,6 +97,7 @@ export type LeftDockTab =
   | 'backup'
   | 'captions'
   | 'studio'
+  | 'online'
   | 'ai';
 
 export type WorkspacePreset =
