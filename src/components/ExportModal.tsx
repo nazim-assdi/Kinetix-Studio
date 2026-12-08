@@ -4,7 +4,6 @@ import {
   CompositionSettings,
   TimelineClip,
   TimelineTrack,
-  WorkAreaRange,
 } from '../types/editor';
 import {
   awaitMediaReadyForFrame,
@@ -31,7 +30,6 @@ interface ExportModalProps {
   clips: TimelineClip[];
   mediaCache: MediaCache;
   playheadTime?: number;
-  workArea?: WorkAreaRange;
   onRenderAdded?: (asset: ProjectAsset) => void;
 }
 
@@ -91,7 +89,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   clips,
   mediaCache,
   playheadTime = 0,
-  workArea,
   onRenderAdded,
 }) => {
   const [resId, setResId] = useState<string>(() => getDefaultResolutionId(composition.width, composition.height));
@@ -104,8 +101,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [linearExposureStops, setLinearExposureStops] = useState(0);
   const [linearContrast, setLinearContrast] = useState(1);
   const [linearSaturation, setLinearSaturation] = useState(1);
-  // A fresh export always defaults to the complete sequence. Work Area is opt-in.
-  const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>('full');
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>(
     'idle'
   );
@@ -119,10 +114,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   useEffect(() => {
     setExportFps(composition.fps);
   }, [composition.fps]);
-
-  useEffect(() => {
-    if (isOpen) setRangeMode('full');
-  }, [isOpen]);
 
   useEffect(() => {
     setResId(getDefaultResolutionId(composition.width, composition.height));
@@ -150,8 +141,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  const exportRange = resolveExportRange(composition.duration, clips, rangeMode, workArea);
-  const { sequenceEndTime, startSec, endSec, exportDuration } = exportRange;
+  const exportRange = resolveExportRange(clips);
+  const { lastLayerEndTime, startSec, endSec, exportDuration } = exportRange;
 
   const handleSnapshotPng = async () => {
     try {
@@ -503,28 +494,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </select>
             </div>
 
-            <div>
-              <label
-                htmlFor="export-range-select"
-                className="block text-[11px] text-[#9BA1AD] mb-1"
-              >
-                Render Range
-              </label>
-              <select
-                id="export-range-select"
-                disabled={status === 'rendering'}
-                value={rangeMode}
-                onChange={(e) => setRangeMode(e.target.value as 'full' | 'workArea')}
-                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
-              >
-                <option value="full">Full Sequence · Last Layer (0.0s – {sequenceEndTime.toFixed(1)}s)</option>
-                {workArea && (
-                  <option value="workArea">
-                    Work Area ({workArea.inTime.toFixed(1)}s – {workArea.outTime.toFixed(1)}s)
-                  </option>
-                )}
-              </select>
-            </div>
 
             <div>
               <label htmlFor="export-format-select" className="block text-[11px] text-[#9BA1AD] mb-1">Master / Delivery Format</label>
@@ -609,7 +578,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               </span>
             </div>
             <div className="flex justify-between">
-              <span>Render Duration</span>
+              <span>Auto · Last Layer End</span>
               <span className="text-[#E6E8EC] font-mono-tabular">
                 {exportDuration.toFixed(1)}s ({startSec.toFixed(1)}s → {endSec.toFixed(1)}s)
               </span>

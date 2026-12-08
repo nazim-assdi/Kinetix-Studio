@@ -154,30 +154,27 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
 
 
 
-test('full export range reaches the furthest of the declared sequence and last layer', () => {
-  const clips = [
+test('export automatically ends at the furthest layer end, ignoring sequence length and work area', () => {
+  const range = resolveExportRange([
     { start: 0, duration: 12 },
     { start: 18, duration: 9 },
-  ];
-  const range = resolveExportRange(20, clips, 'full', { enabled: true, inTime: 0, outTime: 10 });
+  ]);
   assert.equal(range.startSec, 0);
-  assert.equal(range.sequenceEndTime, 27);
+  assert.equal(range.lastLayerEndTime, 27);
   assert.equal(range.endSec, 27);
   assert.equal(range.exportDuration, 27);
 });
 
-test('full export uses the full sequence length when the last layer ends earlier', () => {
-  const range = resolveExportRange(90, [{ start: 0, duration: 16 }], 'full');
-  assert.equal(range.endSec, 90);
-  assert.equal(range.exportDuration, 90);
+test('export duration follows the largest layer end', () => {
+  const range = resolveExportRange([{ start: 0, duration: 16 }, { start: 32, duration: 3 }]);
+  assert.equal(range.endSec, 35);
+  assert.equal(range.exportDuration, 35);
 });
 
-test('work area is used only when explicitly selected and remains capped to the real sequence end', () => {
-  const clips = [{ start: 0, duration: 60 }];
-  const range = resolveExportRange(50, clips, 'workArea', { enabled: true, inTime: 10, outTime: 28 });
-  assert.equal(range.startSec, 10);
-  assert.equal(range.endSec, 28);
-  assert.equal(range.exportDuration, 18);
+test('empty timelines retain a minimal valid render duration', () => {
+  const range = resolveExportRange([]);
+  assert.equal(range.endSec, 0.2);
+  assert.equal(range.exportDuration, 0.2);
 });
 
 test('new clips move off an occupied target lane and use only a time-available unlocked lane', () => {
