@@ -1359,7 +1359,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             className="rounded border border-[#39465A] bg-[#182231] p-1.5 text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">
             <Activity className="h-3.5 w-3.5" />
           </button>
-          <button type="button" onClick={selectAllKeyframes} disabled={!clips.some((clip) => Object.values(clip.keyframes ?? {}).some((frames) => Boolean(frames?.length)))} title="Select every transform and layer keyframe across unlocked tracks" className="rounded border border-[#39465A] bg-[#182231] px-2 py-1 text-[9px] font-semibold text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">All KF</button>
+          <button type="button" onClick={() => selectAllKeyframes()} disabled={!clips.some((clip) => Object.values(clip.keyframes ?? {}).some((frames) => Boolean(frames?.length)))} title="Select every transform and layer keyframe across unlocked tracks" className="rounded border border-[#39465A] bg-[#182231] px-2 py-1 text-[9px] font-semibold text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">All KF</button>
           {selectedKfGroup.length > 0 && <span className="text-[9px] font-mono-tabular text-[#BDADE8]">{selectedKfGroup.length} selected</span>}
           {selectedKf && (
             <div className="flex items-center gap-1 rounded-lg border border-[#4A3C69] bg-gradient-to-r from-[#211B31] to-[#171923] px-2 py-1 shadow-[0_0_16px_rgba(139,92,246,0.08)]">
