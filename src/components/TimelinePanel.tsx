@@ -334,7 +334,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editingTrackName, setEditingTrackName] = useState('');
   const trackRenameCancelledRef = useRef(false);
-  const [verticalZoom, setVerticalZoom] = useState(100);
+  const [trackHeightOverrides, setTrackHeightOverrides] = useState<Record<string, number>>({});
+  const trackHeightResizeRef = useRef<{ pointerId: number; trackId: string; startY: number; height: number } | null>(null);
+  const timelineZoomRailRef = useRef<HTMLDivElement>(null);
+  const timelineZoomDragRef = useRef<{ pointerId: number; mode: 'pan' | 'left' | 'right'; startX: number; startScroll: number; startThumbWidth: number; railWidth: number; totalWidth: number; viewportWidth: number; startZoom: number } | null>(null);
+  const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
+  const [timelineViewportWidth, setTimelineViewportWidth] = useState(0);
   const [playbackAutoScroll, setPlaybackAutoScroll] = useState<'none' | 'page' | 'smooth'>(() => {
     try {
       const saved = window.localStorage.getItem('kinetix_timeline_playback_autoscroll');
@@ -480,12 +485,23 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     if (headers && Math.abs(headers.scrollTop - event.currentTarget.scrollTop) > 1) {
       headers.scrollTop = event.currentTarget.scrollTop;
     }
+    setTimelineScrollLeft(event.currentTarget.scrollLeft);
   };
 
   useEffect(() => {
     try { window.localStorage.setItem('kinetix_timeline_playback_autoscroll', playbackAutoScroll); }
     catch { /* Session-only when storage is unavailable. */ }
   }, [playbackAutoScroll]);
+
+  useEffect(() => {
+    const viewport = lanesScrollRef.current;
+    if (!viewport) return;
+    const updateSize = () => setTimelineViewportWidth(viewport.clientWidth);
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const viewport = lanesScrollRef.current;
@@ -516,6 +532,98 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     element.scrollLeft = Math.max(0, anchor.time * pxPerSecond - anchor.viewportX);
     pendingZoomAnchorRef.current = null;
   }, [pxPerSecond]);
+
+  const getTrackBaseHeight = (track: TimelineTrack) =>
+    Math.max(24, Math.min(240, Math.round(trackHeightOverrides[track.id] ?? track.height)));
+
+  const handleTrackHeightResizeStart = (event: React.PointerEvent<HTMLElement>, track: TimelineTrack, height: number) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    trackHeightResizeRef.current = { pointerId: event.pointerId, trackId: track.id, startY: event.clientY, height };
+    const origin = trackHeightResizeRef.current;
+    const move = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== origin.pointerId) return;
+      const nextHeight = Math.max(24, Math.min(240, Math.round(origin.height + moveEvent.clientY - origin.startY)));
+      setTrackHeightOverrides((previous) => previous[track.id] === nextHeight ? previous : { ...previous, [track.id]: nextHeight });
+    };
+    const finish = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== origin.pointerId) return;
+      trackHeightResizeRef.current = null;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  };
+
+  const getTimelineZoomMetrics = () => {
+    const viewport = lanesScrollRef.current;
+    const rail = timelineZoomRailRef.current;
+    const viewWidth = Math.max(1, timelineViewportWidth || viewport?.clientWidth || 1);
+    const fullWidth = Math.max(viewWidth, totalWidth);
+    const railWidth = Math.max(1, rail?.clientWidth || viewWidth);
+    const thumbWidth = Math.min(railWidth, Math.max(22, viewWidth / fullWidth * railWidth));
+    const maxScroll = Math.max(0, fullWidth - viewWidth);
+    const left = maxScroll > 0 ? timelineScrollLeft / maxScroll * Math.max(0, railWidth - thumbWidth) : 0;
+    return { viewWidth, fullWidth, railWidth, thumbWidth, maxScroll, left };
+  };
+
+  const beginTimelineZoomDrag = (event: React.PointerEvent<HTMLElement>, mode: 'pan' | 'left' | 'right') => {
+    if (event.button !== 0) return;
+    const viewport = lanesScrollRef.current;
+    const metrics = getTimelineZoomMetrics();
+    if (!viewport || !timelineZoomRailRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    timelineZoomDragRef.current = {
+      pointerId: event.pointerId, mode, startX: event.clientX,
+      startScroll: viewport.scrollLeft, startThumbWidth: metrics.thumbWidth,
+      railWidth: metrics.railWidth, totalWidth: metrics.fullWidth,
+      viewportWidth: metrics.viewWidth, startZoom: pxPerSecond,
+    };
+    const drag = timelineZoomDragRef.current;
+    const move = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== drag.pointerId) return;
+      const dx = moveEvent.clientX - drag.startX;
+      if (drag.mode === 'pan') {
+        const nextScroll = clamp(drag.startScroll + dx * drag.totalWidth / drag.railWidth, 0, Math.max(0, drag.totalWidth - drag.viewportWidth));
+        viewport.scrollLeft = nextScroll;
+        setTimelineScrollLeft(nextScroll);
+        return;
+      }
+      const direction = drag.mode === 'right' ? 1 : -1;
+      const nextWidth = Math.max(18, Math.min(drag.railWidth, drag.startThumbWidth + direction * dx));
+      const nextZoom = clamp(drag.startZoom * drag.startThumbWidth / nextWidth, 4, maxTimelineZoom);
+      const anchorTime = (drag.startScroll + drag.viewportWidth / 2) / drag.startZoom;
+      pendingZoomAnchorRef.current = { time: anchorTime, viewportX: drag.viewportWidth / 2 };
+      setPxPerSecond(nextZoom);
+    };
+    const finish = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== drag.pointerId) return;
+      timelineZoomDragRef.current = null;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+  };
+
+  const handleTimelineZoomRailPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    const viewport = lanesScrollRef.current;
+    const metrics = getTimelineZoomMetrics();
+    if (!viewport) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const clickX = event.clientX - rect.left;
+    const nextScroll = clamp(clickX / metrics.railWidth * metrics.fullWidth - metrics.viewWidth / 2, 0, metrics.maxScroll);
+    viewport.scrollLeft = nextScroll;
+    setTimelineScrollLeft(nextScroll);
+  };
 
   const handleTrackHeaderResizeStart = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || trackHeaderResizeRef.current) return;
@@ -767,7 +875,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     return () => window.removeEventListener('keydown', handleTimelineNavigation);
   }, [composition.fps, composition.duration, clips, tracks, playheadTime, selectedClipId, onSeek, onRippleTrim, editPointTimes]);
 
-  const totalWidth = Math.max(1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
+  const totalWidth = Math.max(timelineViewportWidth || 1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
+  const timelineZoomMetrics = getTimelineZoomMetrics();
+  const timelineThumbLeft = timelineZoomMetrics.left;
+  const timelineThumbWidth = timelineZoomMetrics.thumbWidth;
 
   const timeFromClientX = (clientX: number): number => {
     const el = lanesScrollRef.current;
@@ -1118,7 +1229,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
     const startX = event.clientX;
     const startY = event.clientY;
-    const volumeGraphHeight = Math.max(16, Math.round((track?.height ?? 56) * verticalZoom / 100) - 30);
+    const volumeGraphHeight = Math.max(16, Math.round(track?.height ?? 56) - 30);
     const unitsPerPixel =
       prop === 'volume' ? 200 / volumeGraphHeight :
       prop === 'rotation' || prop === 'rotationX' || prop === 'rotationY' ? 2 :
@@ -1518,7 +1629,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             {tracks.map((track) => {
               const trackClips = clipsByTrack.get(track.id) ?? [];
               const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
-              const baseHeight = Math.max(6, Math.round(track.height * verticalZoom / 100));
+              const baseHeight = getTrackBaseHeight(track);
               const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
               const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
               const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
@@ -1528,7 +1639,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 key={track.id}
                 data-track-id={track.id}
                 style={{ height: expandedHeight }}
-                className="overflow-hidden bg-[#181A1F]"
+                className="relative overflow-hidden bg-[#181A1F]"
               >
                 <div
                   style={{ height: baseHeight }}
@@ -1691,6 +1802,16 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   </button>
                 </div>
                 </div>
+                <div
+                  role="separator"
+                  aria-label={"Resize " + track.name + " track height"}
+                  aria-orientation="horizontal"
+                  onPointerDown={(event) => handleTrackHeightResizeStart(event, track, baseHeight)}
+                  onDoubleClick={() => setTrackHeightOverrides((previous) => { const next = { ...previous }; delete next[track.id]; return next; })}
+                  title="Drag to change track height · Double-click to reset"
+                  style={{ top: baseHeight - 2 }}
+                  className="absolute left-0 right-0 z-20 h-1 cursor-row-resize bg-transparent transition-colors hover:bg-[#60A5FA]/70"
+                />
                 {expandedClip && <div style={{ height: KEYFRAME_HEADER_HEIGHT }} className="flex items-center gap-1.5 border-t border-[#354154] bg-[#111925] px-3 text-[9px] font-semibold text-[#9BB9E1]">
                   <ChevronDown className="h-3 w-3" />
                   <span className="truncate">{expandedClip.name} · Keyframes</span>
@@ -1727,7 +1848,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           ref={lanesScrollRef}
           onPointerDown={(event) => { beginTimelinePan(event); }}
           onWheel={(event) => {
-            if (event.shiftKey) {
+            if (event.altKey || event.ctrlKey) {
+              event.preventDefault();
+              const viewport = event.currentTarget;
+              const rect = viewport.getBoundingClientRect();
+              const viewportX = Math.max(0, Math.min(viewport.clientWidth, event.clientX - rect.left));
+              const anchorTime = (viewport.scrollLeft + viewportX) / pxPerSecond;
+              pendingZoomAnchorRef.current = { time: anchorTime, viewportX };
+              setPxPerSecond((value) => clamp(Math.round(value * (event.deltaY < 0 ? 1.15 : 1 / 1.15)), 4, maxTimelineZoom));
+            } else if (event.shiftKey) {
               event.preventDefault();
               const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
               event.currentTarget.scrollLeft += delta;
@@ -1819,7 +1948,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               {tracks.map((track) => {
                 const trackClips = clipsByTrack.get(track.id) ?? [];
                 const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
-                const baseHeight = Math.max(6, Math.round(track.height * verticalZoom / 100));
+                const baseHeight = getTrackBaseHeight(track);
                 const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
                 const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
                 const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
@@ -2503,18 +2632,39 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             </div>
           </div>
         </div>
-            </div>
-            <div className="w-3 shrink-0 border-l border-[#263242] bg-[#141922] px-[2px] py-1">
-              <input type="range" aria-label="Vertical layer height zoom" min={1} max={1000} step={1} value={verticalZoom}
-                onChange={(event) => setVerticalZoom(Number(event.target.value))}
-                className="timeline-zoom-scrollbar timeline-zoom-scrollbar-vertical"
-                style={{ writingMode: 'vertical-lr', direction: 'rtl' }} />
-            </div>
           </div>
-          <div className="h-3 shrink-0 border-t border-[#263242] bg-[#141922] pr-3 pl-1">
-            <input type="range" aria-label="Horizontal timeline zoom" min={4} max={maxTimelineZoom} step={1} value={pxPerSecond}
-              onChange={(event) => setPxPerSecond(Number(event.target.value))}
-              className="timeline-zoom-scrollbar w-full" />
+          <div
+            ref={timelineZoomRailRef}
+            role="scrollbar"
+            aria-label="Timeline zoom and horizontal navigation"
+            aria-orientation="horizontal"
+            aria-valuemin={4}
+            aria-valuemax={maxTimelineZoom}
+            aria-valuenow={Math.round(pxPerSecond)}
+            onPointerDown={handleTimelineZoomRailPointerDown}
+            onWheel={(event) => {
+              event.preventDefault();
+              const viewport = lanesScrollRef.current;
+              if (!viewport) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              const viewportX = Math.max(0, Math.min(viewport.clientWidth, (event.clientX - rect.left) / Math.max(1, rect.width) * viewport.clientWidth));
+              const anchorTime = (viewport.scrollLeft + viewportX) / pxPerSecond;
+              pendingZoomAnchorRef.current = { time: anchorTime, viewportX };
+              setPxPerSecond((value) => clamp(Math.round(value * (event.deltaY < 0 ? 1.15 : 1 / 1.15)), 4, maxTimelineZoom));
+            }}
+            className="relative mx-2 mb-1 mt-1 h-3 shrink-0 cursor-pointer rounded-full border border-[#2B394D] bg-[#151F2C] shadow-inner"
+          >
+            <div
+              onPointerDown={(event) => beginTimelineZoomDrag(event, 'pan')}
+              title="Drag to pan the visible timeline range"
+              style={{ left: timelineThumbLeft, width: timelineThumbWidth, minWidth: 18 }}
+              className="absolute top-0 h-full cursor-grab rounded-full border border-[#739CC7] bg-[#385E87] active:cursor-grabbing"
+            >
+              <button type="button" aria-label="Zoom timeline from the left edge" onPointerDown={(event) => beginTimelineZoomDrag(event, 'left')}
+                className="absolute -left-0.5 -top-1 h-5 w-2 cursor-ew-resize rounded-sm border border-[#A9C9EA] bg-[#8DB8E5]" />
+              <button type="button" aria-label="Zoom timeline from the right edge" onPointerDown={(event) => beginTimelineZoomDrag(event, 'right')}
+                className="absolute -right-0.5 -top-1 h-5 w-2 cursor-ew-resize rounded-sm border border-[#A9C9EA] bg-[#8DB8E5]" />
+            </div>
           </div>
         </div>
       </div>
