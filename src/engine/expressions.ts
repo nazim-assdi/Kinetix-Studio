@@ -24,7 +24,7 @@ const SAFE_IDENTIFIERS = new Set([
   'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs',
   'max', 'min', 'round', 'floor', 'ceil', 'pow', 'exp', 'log', 'log10',
   'sign', 'trunc', 'PI', 'E', 'cycle', 'pingpong', 'offset', 'continue',
-  'amp', 'freq', 'decay', 'n', 't', 'v', 'i', 'j', 'k',
+  'amp', 'freq', 'decay', 'n', 't', 'v', 'i', 'j', 'k', 'index',
 ]);
 const SAFE_CALLS = new Set([
   'if', 'wiggle', 'loopOut', 'key', 'nearestKey',
