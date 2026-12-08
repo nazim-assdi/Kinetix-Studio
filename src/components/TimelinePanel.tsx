@@ -1858,7 +1858,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
               const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
               const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
-              const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + (laneProperties.length + textAnimationLanes.length) * KEYFRAME_LANE_HEIGHT : 0);
+              const expandedHeight = baseHeight + (expandedClip ? keyframeHeaderHeight + (laneProperties.length + textAnimationLanes.length) * keyframeLaneHeight : 0);
               return (
               <div
                 key={track.id}
@@ -2037,12 +2037,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   style={{ top: baseHeight - 2 }}
                   className="absolute left-0 right-0 z-20 h-1 cursor-row-resize bg-transparent transition-colors hover:bg-[#60A5FA]/70"
                 />
-                {expandedClip && <div style={{ height: KEYFRAME_HEADER_HEIGHT }} className="flex items-center gap-1.5 border-t border-[#354154] bg-[#111925] px-3 text-[9px] font-semibold text-[#9BB9E1]">
+                {expandedClip && <div style={{ height: keyframeHeaderHeight }} className="flex items-center gap-1.5 border-t border-[#354154] bg-[#111925] px-3 text-[9px] font-semibold text-[#9BB9E1]">
                   <ChevronDown className="h-3 w-3" />
                   <span className="truncate">{expandedClip.name} · Keyframes</span>
                 </div>}
                 {laneProperties.map((property) => (
-                  <div key={property} style={{ height: KEYFRAME_LANE_HEIGHT }}
+                  <div key={property} style={{ height: keyframeLaneHeight }}
                     className="flex items-center border-t border-[#252A34] bg-[#151922] px-3 pl-7 text-[9px] font-medium text-[#8993A3] tracking-wide"
                     title={KEYFRAME_PROPERTY_LABELS[property]}>
                     <span className="truncate">{KEYFRAME_PROPERTY_LABELS[property]}</span>
@@ -2177,7 +2177,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
                 const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
                 const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
-                const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + (laneProperties.length + textAnimationLanes.length) * KEYFRAME_LANE_HEIGHT : 0);
+                const expandedHeight = baseHeight + (expandedClip ? keyframeHeaderHeight + (laneProperties.length + textAnimationLanes.length) * keyframeLaneHeight : 0);
                 return (
                   <div
                     key={track.id}
@@ -2657,7 +2657,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         </div>
                       );
                     })()}
-                    {expandedClip && <div style={{ position: 'absolute', left: 0, right: 0, top: baseHeight, height: KEYFRAME_HEADER_HEIGHT }}
+                    {expandedClip && <div style={{ position: 'absolute', left: 0, right: 0, top: baseHeight, height: keyframeHeaderHeight }}
                       className="flex items-center gap-2 border-t border-[#354154] bg-[#111925]/95 px-2 text-[9px] font-semibold text-[#9BB9E1]">
                       <ChevronDown className="h-3 w-3 shrink-0" />
                       <span className="truncate">{expandedClip.name} · Keyframe Sub-Pane</span>
@@ -2682,8 +2682,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         data-testid={`keyframe-lane-${expandedClip.id}-${property}`}
                         data-keyframe-property={property}
                         style={{ position: 'absolute', left: 0, right: 0,
-                          top: baseHeight + KEYFRAME_HEADER_HEIGHT + laneIndex * KEYFRAME_LANE_HEIGHT,
-                          height: KEYFRAME_LANE_HEIGHT }}
+                          top: baseHeight + keyframeHeaderHeight + laneIndex * keyframeLaneHeight,
+                          height: keyframeLaneHeight }}
                         onDoubleClick={(event) => {
                           if (!onSetKeyframeAtTime || track.locked) return;
                           event.preventDefault(); event.stopPropagation();
@@ -2755,7 +2755,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       </div>
                     ))}
                     {expandedClip && textAnimationLanes.map((lane, laneIndex) => {
-                      const rowTop = baseHeight + KEYFRAME_HEADER_HEIGHT + (laneProperties.length + laneIndex) * KEYFRAME_LANE_HEIGHT;
+                      const rowTop = baseHeight + keyframeHeaderHeight + (laneProperties.length + laneIndex) * keyframeLaneHeight;
                       const updateLaneFrames = (nextFrames: Array<Keyframe | TextAnimatorColorKeyframe | TextContentKeyframe>) => {
                         if (!onUpdateTextProps || track.locked) return;
                         if (lane.kind === 'content' && expandedClip.textProps) {
@@ -2819,7 +2819,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         <div key={lane.id}
                           data-testid={'text-animation-lane-' + expandedClip.id + '-' + lane.id}
                           data-text-animation-lane={lane.id}
-                          style={{ position: 'absolute', left: 0, right: 0, top: rowTop, height: KEYFRAME_LANE_HEIGHT }}
+                          style={{ position: 'absolute', left: 0, right: 0, top: rowTop, height: keyframeLaneHeight }}
                           onDoubleClick={addLaneKeyframe}
                           className={'absolute border-t border-[#293342]/90 ' + (lane.kind === 'label' ? 'bg-[#101923]/90' : 'bg-[#131D29]/85 hover:bg-[#1A2939]/95')}
                           title={lane.kind === 'label' ? lane.label : 'Double-click the row to add a keyframe · Double-click a diamond to remove it'}>
@@ -2883,6 +2883,60 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 }}
                 className="absolute rounded-full border-2 border-[#151922] bg-[#536174] hover:bg-[#7890AD] cursor-grab active:cursor-grabbing"
               />
+            </div>
+            <div
+              ref={timelineVerticalZoomRailRef}
+              role="scrollbar"
+              tabIndex={0}
+              aria-label="Timeline vertical zoom"
+              aria-orientation="vertical"
+              aria-valuemin={50}
+              aria-valuemax={250}
+              aria-valuenow={Math.round(timelineTrackZoom)}
+              onPointerDown={handleTimelineVerticalZoomRailPointerDown}
+              onWheel={(event) => {
+                event.preventDefault();
+                const viewport = lanesScrollRef.current;
+                if (!viewport) return;
+                const rect = event.currentTarget.getBoundingClientRect();
+                const viewportY = Math.max(0, Math.min(viewport.clientHeight,
+                  (event.clientY - rect.top) / Math.max(1, rect.height) * viewport.clientHeight));
+                const logicalY = (viewport.scrollTop + viewportY) * 100 / timelineTrackZoom;
+                pendingVerticalZoomAnchorRef.current = { logicalY, viewportY };
+                setTimelineTrackZoom((value) => clamp(
+                  Math.round(value * (event.deltaY < 0 ? 1.15 : 1 / 1.15)),
+                  50, 250,
+                ));
+              }}
+              className="relative my-1 mr-1 w-3 shrink-0 rounded-full border border-[#252D39] bg-[#151922] shadow-inner outline-none focus-visible:ring-1 focus-visible:ring-[#60A5FA]"
+            >
+              <div
+                onPointerDown={(event) => beginTimelineVerticalDrag(event as React.PointerEvent<HTMLDivElement>)}
+                title={`Drag to scroll · Vertical zoom ${Math.round(timelineTrackZoom)}%`}
+                style={{
+                  top: timelineVerticalMetrics.top,
+                  height: timelineVerticalMetrics.thumbHeight,
+                  minHeight: 18,
+                  left: 1,
+                  right: 1,
+                }}
+                className="absolute rounded-full border-2 border-[#151922] bg-[#536174] hover:bg-[#7890AD] cursor-grab active:cursor-grabbing"
+              >
+                <button
+                  type="button"
+                  aria-label="Zoom timeline tracks from the top edge"
+                  title="Drag to zoom track heights"
+                  onPointerDown={(event) => beginTimelineVerticalZoomDrag(event, 'top')}
+                  className="absolute -left-1 -top-1 h-2.5 w-4 cursor-ns-resize rounded-sm border border-[#718096] bg-[#536174] hover:bg-[#A8C3E7]"
+                />
+                <button
+                  type="button"
+                  aria-label="Zoom timeline tracks from the bottom edge"
+                  title="Drag to zoom track heights"
+                  onPointerDown={(event) => beginTimelineVerticalZoomDrag(event, 'bottom')}
+                  className="absolute -bottom-1 -left-1 h-2.5 w-4 cursor-ns-resize rounded-sm border border-[#718096] bg-[#536174] hover:bg-[#A8C3E7]"
+                />
+              </div>
             </div>
           </div>
         <div
