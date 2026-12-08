@@ -44,6 +44,9 @@ export function gradientToCss(value: GradientFill): string {
 export const GradientEditor: React.FC<GradientEditorProps> = ({
   label, value, fallbackStart, fallbackEnd, onChange,
 }) => {
+  const [colorDrafts, setColorDrafts] = React.useState<Record<number, string>>({});
+  React.useEffect(() => { setColorDrafts({}); }, [value]);
+
   const gradient: GradientFill = value ?? {
     type: 'linear',
     angle: 0,
@@ -122,9 +125,16 @@ export const GradientEditor: React.FC<GradientEditorProps> = ({
                     value={/^#[0-9a-f]{6}$/i.test(stop.color) ? stop.color : '#FFFFFF'}
                     onChange={(event) => updateStop(index, { color: event.target.value.toUpperCase() })}
                     className="h-7 w-9 cursor-pointer rounded border border-[#3B4657] bg-transparent" />
-                  <input type="text" aria-label={`Gradient stop ${index + 1} HEX colour`} value={stop.color}
-                    onChange={(event) => updateStop(index, { color: event.target.value })}
-                    spellCheck={false} maxLength={32}
+                  <input type="text" aria-label={`Gradient stop ${index + 1} HEX colour`} value={colorDrafts[index] ?? stop.color}
+                    onChange={(event) => {
+                      const draft = event.target.value.toUpperCase();
+                      setColorDrafts((current) => ({ ...current, [index]: draft }));
+                      if (/^#[0-9A-F]{6}$/.test(draft) || /^#[0-9A-F]{3}$/.test(draft)) {
+                        updateStop(index, { color: draft });
+                      }
+                    }}
+                    onBlur={() => setColorDrafts((current) => { const next = { ...current }; delete next[index]; return next; })}
+                    spellCheck={false} maxLength={7}
                     className="min-w-0 rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 font-mono text-[9px] text-white" />
                   <label className="text-[8px] text-[#8393A8]">Position %
                     <input type="number" min={0} max={100} step={0.1}
