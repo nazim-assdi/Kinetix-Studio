@@ -1,5 +1,6 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell } from 'electron';
-import { access, mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { unzipSync } from 'fflate';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createWriteStream } from 'node:fs';
@@ -1164,6 +1165,339 @@ ipcMain.handle('kinetix:render-cancel', async (_event, renderId: string) => {
   try { await unlink(session.audioPath); } catch { /* Ignore temporary cleanup errors. */ }
   try { await unlink(session.outputPath); } catch { /* Ignore partial cleanup errors. */ }
   return true;
+});
+
+
+type InstalledExtensionHost = 'kinetix' | 'adobe-uxp' | 'adobe-cep';
+type InstalledExtension = {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  host: InstalledExtensionHost;
+  sourceFormat: string;
+  hostApps: string[];
+  entryPath: string;
+  requestedPermissions: string[];
+  grantedPermissions: string[];
+  enabled: boolean;
+  compatibility: 'native' | 'metadata-only';
+  compatibilityNote: string;
+  files: string[];
+};
+
+const extensionInstallRoot = () => path.join(app.getPath('userData'), 'Extensions');
+const extensionSafePermissions = new Set([
+  'project:read', 'timeline:read', 'timeline:seek', 'layer:create', 'ui:notify',
+]);
+const extensionAllowedFileTypes = new Set([
+  '.html', '.htm', '.js', '.mjs', '.css', '.json', '.xml', '.svg', '.png',
+  '.jpg', '.jpeg', '.webp', '.gif', '.woff', '.woff2', '.ttf', '.otf', '.txt', '.md',
+]);
+
+function normalizeExtensionArchivePath(raw: string): string {
+  const value = String(raw ?? '').replace(/\\/g, '/');
+  if (!value || value.startsWith('/') || /^[a-z]:/i.test(value) || value.includes('\0')) {
+    throw new Error('The extension archive contains an unsafe file path.');
+  }
+  const normalized = path.posix.normalize(value);
+  if (normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    throw new Error('The extension archive contains a path traversal entry.');
+  }
+  return normalized;
+}
+
+function extensionText(bytes: Uint8Array | undefined): string {
+  return bytes ? new TextDecoder('utf-8', { fatal: false }).decode(bytes) : '';
+}
+
+function extensionString(value: unknown, fallback: string, max = 180): string {
+  const result = typeof value === 'string' ? value.trim() : '';
+  return (result || fallback).slice(0, max);
+}
+
+function extensionEntryPath(value: unknown): string {
+  if (typeof value === 'string') return normalizeExtensionArchivePath(value);
+  if (value && typeof value === 'object' && 'path' in value) {
+    return normalizeExtensionArchivePath(String((value as { path?: unknown }).path ?? ''));
+  }
+  return '';
+}
+
+function extensionMimeType(filePath: string): string {
+  const extension = path.posix.extname(filePath).toLowerCase();
+  const types: Record<string, string> = {
+    '.html': 'text/html', '.htm': 'text/html', '.js': 'text/javascript',
+    '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+    '.xml': 'application/xml', '.svg': 'image/svg+xml', '.png': 'image/png',
+    '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+    '.gif': 'image/gif', '.woff': 'font/woff', '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf', '.otf': 'font/otf', '.txt': 'text/plain', '.md': 'text/markdown',
+  };
+  return types[extension] ?? 'application/octet-stream';
+}
+
+function extensionDataUrl(filePath: string, bytes: Uint8Array): string {
+  return 'data:' + extensionMimeType(filePath) + ';base64,' + Buffer.from(bytes).toString('base64');
+}
+
+async function listInstalledExtensions(): Promise<InstalledExtension[]> {
+  const root = extensionInstallRoot();
+  await mkdir(root, { recursive: true });
+  const directories = await readdir(root, { withFileTypes: true });
+  const items: InstalledExtension[] = [];
+  for (const entry of directories) {
+    if (!entry.isDirectory() || !/^[a-f0-9-]{36}$/i.test(entry.name)) continue;
+    try {
+      const metadata = JSON.parse(await readFile(path.join(root, entry.name, 'kinetix-installed.json'), 'utf8')) as InstalledExtension;
+      if (metadata.id === entry.name && ['kinetix', 'adobe-uxp', 'adobe-cep'].includes(metadata.host)) {
+        items.push(metadata);
+      }
+    } catch {
+      // A damaged extension is omitted from the list; it never runs during discovery.
+    }
+  }
+  return items.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+ipcMain.handle('kinetix:extensions:list', async () => listInstalledExtensions());
+
+ipcMain.handle('kinetix:extensions:install', async () => {
+  if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Kinetix Editor window is not available.');
+  const selection = await dialog.showOpenDialog(mainWindow, {
+    title: 'Install Extension Package',
+    properties: ['openFile'],
+    filters: [{ name: 'Extension packages', extensions: ['kxp', 'zip', 'ccx', 'zxp'] }],
+  });
+  if (selection.canceled || !selection.filePaths[0]) return null;
+  const packagePath = selection.filePaths[0];
+  const sourceFormat = path.extname(packagePath).slice(1).toLowerCase();
+  const packageBytes = await readFile(packagePath);
+  if (packageBytes.byteLength > 32 * 1024 * 1024) {
+    throw new Error('Extension package is larger than the 32 MB install limit.');
+  }
+
+  let archive: Record<string, Uint8Array>;
+  try {
+    archive = unzipSync(new Uint8Array(packageBytes));
+  } catch {
+    throw new Error('This file is not a readable ZIP-based extension package.');
+  }
+  const archivePaths = Object.keys(archive);
+  if (archivePaths.length === 0 || archivePaths.length > 300) {
+    throw new Error('The extension package must contain between 1 and 300 files.');
+  }
+  const normalizedArchive = new Map<string, Uint8Array>();
+  let uncompressedBytes = 0;
+  for (const rawPath of archivePaths) {
+    if (rawPath.endsWith('/')) continue;
+    const normalized = normalizeExtensionArchivePath(rawPath);
+    if (normalizedArchive.has(normalized)) throw new Error('The extension package contains duplicate file paths.');
+    const bytes = archive[rawPath];
+    uncompressedBytes += bytes.byteLength;
+    if (bytes.byteLength > 12 * 1024 * 1024 || uncompressedBytes > 48 * 1024 * 1024) {
+      throw new Error('The extension expands beyond the safe 48 MB install limit.');
+    }
+    normalizedArchive.set(normalized, bytes);
+  }
+
+  const cepManifestPath = [...normalizedArchive.keys()].find((candidate) => /(^|\/)CSXS\/manifest\.xml$/i.test(candidate));
+  const uxpManifestPath = [...normalizedArchive.keys()].find((candidate) => /(^|\/)manifest\.json$/i.test(candidate));
+  let host: InstalledExtensionHost;
+  let manifestRoot = '';
+  let entryPath = '';
+  let name = path.basename(packagePath, path.extname(packagePath));
+  let version = '1.0.0';
+  let author = 'Unknown';
+  let description = '';
+  let externalId = '';
+  let hostApps: string[] = [];
+  let requestedPermissions: string[] = [];
+
+  if (cepManifestPath) {
+    host = 'adobe-cep';
+    manifestRoot = cepManifestPath.slice(0, cepManifestPath.length - 'CSXS/manifest.xml'.length);
+    const xml = extensionText(normalizedArchive.get(cepManifestPath));
+    externalId = xml.match(/<Extension\b[^>]*\bId=["']([^"']+)["']/i)?.[1] ?? '';
+    const mainPath = xml.match(/<MainPath>\s*([^<]+)\s*<\/MainPath>/i)?.[1]?.trim() ?? '';
+    const menuName = xml.match(/<Menu>\s*([^<]+)\s*<\/Menu>/i)?.[1]?.trim();
+    name = extensionString(menuName, path.basename(packagePath, path.extname(packagePath)));
+    version = extensionString(xml.match(/<ExtensionBundleVersion>\s*([^<]+)\s*<\/ExtensionBundleVersion>/i)?.[1], 'Unknown');
+    author = extensionString(xml.match(/<ExtensionBundleName>\s*([^<]+)\s*<\/ExtensionBundleName>/i)?.[1], 'Adobe CEP author');
+    if (/\bPPRO\b|\bPremiere/i.test(xml)) hostApps.push('Premiere Pro');
+    if (/\bAEFT\b|After Effects/i.test(xml)) hostApps.push('After Effects');
+    if (mainPath && !mainPath.startsWith('http:') && !mainPath.startsWith('https:')) {
+      entryPath = normalizeExtensionArchivePath(path.posix.join(manifestRoot, mainPath));
+    }
+  } else if (uxpManifestPath) {
+    let manifest: Record<string, unknown>;
+    try {
+      manifest = JSON.parse(extensionText(normalizedArchive.get(uxpManifestPath))) as Record<string, unknown>;
+    } catch {
+      throw new Error('The extension manifest.json could not be parsed.');
+    }
+    const entrypoints = Array.isArray(manifest.entrypoints) ? manifest.entrypoints as Array<Record<string, unknown>> : [];
+    const panel = entrypoints.find((item) => item.type === 'panel') ?? entrypoints.find((item) => item.type === 'command');
+    const mainPath = panel?.mainPath ?? manifest.main;
+    manifestRoot = uxpManifestPath.slice(0, uxpManifestPath.length - 'manifest.json'.length);
+    entryPath = mainPath ? normalizeExtensionArchivePath(path.posix.join(manifestRoot, extensionEntryPath(mainPath))) : '';
+    const manifestHost = String(manifest.host ?? '').toLowerCase();
+    if (manifest.kinetixExtension === true || manifestHost === 'kinetix') {
+      host = 'kinetix';
+      requestedPermissions = Array.isArray(manifest.permissions)
+        ? manifest.permissions.filter((value): value is string => typeof value === 'string' && extensionSafePermissions.has(value))
+        : [];
+    } else {
+      host = 'adobe-uxp';
+      hostApps = manifestHost.includes('after') ? ['After Effects'] :
+        manifestHost.includes('premiere') ? ['Premiere Pro'] : ['Adobe UXP host'];
+    }
+    const manifestId = typeof manifest.id === 'string' ? manifest.id : '';
+    externalId = manifestId;
+    name = extensionString(manifest.name, name);
+    version = extensionString(manifest.version, 'Unknown', 40);
+    author = extensionString(manifest.author, 'Unknown');
+    description = extensionString(manifest.description, '', 500);
+  } else {
+    throw new Error('No supported Kinetix, CEP or UXP manifest was found in this package.');
+  }
+
+  if (!entryPath || !normalizedArchive.has(entryPath)) {
+    // CEP and UXP packages can still be inventoried when the panel entrypoint is missing.
+    if (host === 'kinetix') throw new Error('The Kinetix extension panel entry file is missing from the package.');
+    entryPath = '';
+  }
+  if (entryPath && !['.html', '.htm'].includes(path.posix.extname(entryPath).toLowerCase())) {
+    if (host === 'kinetix') throw new Error('Kinetix extension panel entrypoints must be an HTML file.');
+    entryPath = '';
+  }
+
+  const safeId = randomUUID();
+  const safeFiles: string[] = [];
+  const extensionDirectory = path.join(extensionInstallRoot(), safeId);
+  await mkdir(extensionDirectory, { recursive: true });
+  try {
+    for (const [relativePath, bytes] of normalizedArchive) {
+      if (!extensionAllowedFileTypes.has(path.posix.extname(relativePath).toLowerCase())) continue;
+      const destination = path.resolve(extensionDirectory, ...relativePath.split('/'));
+      if (!destination.startsWith(extensionDirectory + path.sep)) throw new Error('Unsafe extension destination path.');
+      await mkdir(path.dirname(destination), { recursive: true });
+      await writeFile(destination, bytes, { flag: 'wx' });
+      safeFiles.push(relativePath);
+    }
+    const record: InstalledExtension = {
+      id: safeId,
+      name: extensionString(name, 'Unnamed Extension'),
+      version: extensionString(version, 'Unknown', 40),
+      author: extensionString(author, 'Unknown'),
+      description: extensionString(description, host === 'kinetix' ? 'Kinetix panel extension.' : 'Adobe extension package detected.', 500),
+      host,
+      sourceFormat,
+      hostApps,
+      entryPath,
+      requestedPermissions: [...new Set(requestedPermissions)].slice(0, 5),
+      grantedPermissions: [],
+      enabled: false,
+      compatibility: host === 'kinetix' ? 'native' : 'metadata-only',
+      compatibilityNote: host === 'kinetix'
+        ? 'Kinetix Extension API · sandboxed panel'
+        : 'Adobe package recognised. Adobe-specific host APIs are not implemented in Kinetix; this package is inventoried but not executable.',
+      files: safeFiles,
+    };
+    await writeFile(path.join(extensionDirectory, 'kinetix-installed.json'), JSON.stringify(record, null, 2), 'utf8');
+    return record;
+  } catch (error) {
+    await rm(extensionDirectory, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+});
+
+ipcMain.handle('kinetix:extensions:set-state', async (_event, request: {
+  id: string; enabled: boolean; grantedPermissions: string[];
+}) => {
+  const id = String(request?.id ?? '');
+  if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Error('Invalid extension id.');
+  const directory = path.join(extensionInstallRoot(), id);
+  const metadataPath = path.join(directory, 'kinetix-installed.json');
+  const record = JSON.parse(await readFile(metadataPath, 'utf8')) as InstalledExtension;
+  if (record.host !== 'kinetix' && request.enabled) {
+    throw new Error('This Adobe extension requires its original Adobe host application and cannot be activated in Kinetix.');
+  }
+  const allowed = new Set(record.requestedPermissions.filter((permission) => extensionSafePermissions.has(permission)));
+  const grantedPermissions = Array.isArray(request.grantedPermissions)
+    ? [...new Set(request.grantedPermissions.filter((permission) => typeof permission === 'string' && allowed.has(permission)))].slice(0, 5)
+    : [];
+  const next = { ...record, enabled: Boolean(request.enabled) && record.host === 'kinetix', grantedPermissions };
+  await writeFile(metadataPath, JSON.stringify(next, null, 2), 'utf8');
+  return next;
+});
+
+ipcMain.handle('kinetix:extensions:remove', async (_event, idInput: string) => {
+  const id = String(idInput ?? '');
+  if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Error('Invalid extension id.');
+  await rm(path.join(extensionInstallRoot(), id), { recursive: true, force: true });
+  return true;
+});
+
+ipcMain.handle('kinetix:extensions:load-panel', async (_event, idInput: string) => {
+  const id = String(idInput ?? '');
+  if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Error('Invalid extension id.');
+  const directory = path.join(extensionInstallRoot(), id);
+  const record = JSON.parse(await readFile(path.join(directory, 'kinetix-installed.json'), 'utf8')) as InstalledExtension;
+  if (record.host !== 'kinetix' || !record.enabled || !record.entryPath) {
+    throw new Error('Only enabled Kinetix panel extensions can be launched. Adobe packages need their original host APIs.');
+  }
+  const fileMap = new Map<string, Uint8Array>();
+  for (const relativePath of record.files) {
+    const safePath = normalizeExtensionArchivePath(relativePath);
+    const source = path.resolve(directory, ...safePath.split('/'));
+    if (!source.startsWith(directory + path.sep)) continue;
+    try { fileMap.set(safePath, new Uint8Array(await readFile(source))); } catch { /* Ignore missing optional assets. */ }
+  }
+  const htmlBytes = fileMap.get(record.entryPath);
+  if (!htmlBytes) throw new Error('The extension panel HTML file is missing.');
+  const baseDirectory = path.posix.dirname(record.entryPath);
+  const resolveLocalAsset = (rawReference: string): { path: string; bytes: Uint8Array } | null => {
+    const reference = rawReference.trim().replace(/\\/g, '/').split(/[?#]/, 1)[0];
+    if (!reference || reference.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(reference) || reference.startsWith('//')) return null;
+    const resolved = path.posix.normalize(path.posix.join(baseDirectory, decodeURIComponent(reference)));
+    if (resolved === '..' || resolved.startsWith('../')) return null;
+    const bytes = fileMap.get(resolved);
+    return bytes ? { path: resolved, bytes } : null;
+  };
+  let html = extensionText(htmlBytes);
+  html = html.replace(/<base\b[^>]*>/gi, '');
+  html = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>/gi, '');
+  html = html.replace(/<script\b([^>]*?)\bsrc=(["'])([^"']+)\2([^>]*)>\s*<\/script>/gi, (_match, before: string, _quote: string, reference: string, after: string) => {
+    const asset = resolveLocalAsset(reference);
+    if (!asset || !/\.(m?js)$/i.test(asset.path)) return '<!-- external or missing extension script blocked -->';
+    const code = extensionText(asset.bytes).replace(/<\/script/gi, '<\\/script');
+    return '<script' + before.replace(/\s*type=["']module["']/i, ' type="module"') + after + '>' + code + '</script>';
+  });
+  html = html.replace(/<link\b([^>]*?)\bhref=(["'])([^"']+)\2([^>]*)>/gi, (_match, before: string, _quote: string, reference: string, after: string) => {
+    const asset = resolveLocalAsset(reference);
+    if (!asset || path.posix.extname(asset.path).toLowerCase() !== '.css') return '<!-- external extension stylesheet blocked -->';
+    let css = extensionText(asset.bytes);
+    css = css.replace(/url\((["']?)([^)"']+)\1\)/gi, (match, _q: string, url: string) => {
+      const resource = resolveLocalAsset(url);
+      return resource ? 'url("' + extensionDataUrl(resource.path, resource.bytes) + '")' : 'none';
+    });
+    return '<style>' + css.replace(/<\/style/gi, '<\\/style') + '</style>';
+  });
+  html = html.replace(/\s(?:src|href)=("|')((?!data:|blob:|#|https?:|mailto:)[^"']+)\1/gi, (match, quote: string, reference: string) => {
+    const asset = resolveLocalAsset(reference);
+    if (!asset) return '';
+    const extension = path.posix.extname(asset.path).toLowerCase();
+    if (!['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.woff', '.woff2', '.ttf', '.otf'].includes(extension)) return '';
+    return ' src=' + quote + extensionDataUrl(asset.path, asset.bytes) + quote;
+  });
+  return {
+    id: record.id,
+    name: record.name,
+    html,
+    permissions: record.grantedPermissions,
+  };
 });
 
 async function createMainWindow(): Promise<void> {
