@@ -432,6 +432,7 @@ interface Scene3DStudioProps {
 export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, pendingSvgAsset }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const animationMixersRef = useRef<Map<THREE.Object3D, { mixer: THREE.AnimationMixer; clips: THREE.AnimationClip[] }>>(new Map());
   const helperSceneRef = useRef<THREE.Scene | null>(null);
   const gizmoSceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -1196,6 +1197,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           if (nextTime > 10) nextTime = 0;
           timeRef.current = nextTime;
           applyKeyframes(scene, nextTime);
+          animationMixersRef.current.forEach(({ mixer }) => mixer.setTime(nextTime));
           scene.traverse((object) => {
             const rig = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
             if (rig) rig.step(frameDelta);
@@ -1276,6 +1278,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         pathTrace.hiddenObjects.forEach((visible, object) => { object.visible = visible; });
         pathTracerRef.current = null;
       }
+      animationMixersRef.current.forEach(({ mixer }, root) => {
+        mixer.stopAllAction();
+        mixer.uncacheRoot(root);
+      });
+      animationMixersRef.current.clear();
       viewportPostFxRef.current?.dispose();
       viewportPostFxRef.current = null;
       keyLightRef.current = null;
@@ -1339,6 +1346,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     timeRef.current = currentTime;
     if (!isPlaying && sceneRef.current) {
       applyKeyframes(sceneRef.current, currentTime);
+      animationMixersRef.current.forEach(({ mixer }) => mixer.setTime(currentTime));
       refreshScene();
     }
   }, [currentTime, isPlaying, refreshScene]);
@@ -1692,6 +1700,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     if (!object || !scene) return;
     if (physicsWorldRef.current || physicsStartingRef.current) stopPhysicsRef.current?.();
     object.traverse((node) => {
+      const playback = animationMixersRef.current.get(node);
+      if (playback) {
+        playback.mixer.stopAllAction();
+        playback.mixer.uncacheRoot(node);
+        animationMixersRef.current.delete(node);
+      }
       const light = node as THREE.Object3D & {
         isDirectionalLight?: boolean;
         isSpotLight?: boolean;
@@ -1713,6 +1727,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     if (!object || !scene) return;
     const sourceVolumeRig = object.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
     const sourceSimulation = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
+    const sourceAnimation = animationMixersRef.current.get(object);
     let clone: THREE.Object3D;
     if (sourceVolumeRig) {
       const settingsCopy = { ...(object.userData.kinetixVolumeSettings as VolumeEmitterSettings) };
@@ -1740,6 +1755,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       clone = object.clone(true);
     }
 
+    if (sourceAnimation && !sourceVolumeRig && !sourceSimulation) {
+      const mixer = new THREE.AnimationMixer(clone);
+      sourceAnimation.clips.forEach((clip) => mixer.clipAction(clip).play());
+      animationMixersRef.current.set(clone, { mixer, clips: sourceAnimation.clips });
+      mixer.setTime(timeRef.current);
+    }
     clone.traverse((node) => {
       if (node.userData.kinetixObject) node.userData.kinetixId = createId();
       const renderable = node as THREE.Mesh | THREE.Points;
@@ -1894,15 +1915,25 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     );
   }, [frameSelection, ensureGoboMaterial, markObject, polyHavenLoadingId, selectObject]);
 
-  const importModel = useCallback(async (file: File) => {
+  const importModel = useCallback(async (file: File, companionFiles: File[] = [file]) => {
     const scene = sceneRef.current;
     if (!scene) return;
     setError('');
     setStatus('Loading ' + file.name + '...');
-    const attachImportedModel = (root: THREE.Object3D, animationCount = 0, disposeUsd?: () => void) => {
+    const attachImportedModel = (root: THREE.Object3D, animations: THREE.AnimationClip[] = [], disposeUsd?: () => void) => {
+      if (disposeUsd) root.userData.kinetixUsdDispose = disposeUsd;
+      if (sceneRef.current !== scene) {
+        disposeObject(root);
+        return;
+      }
       const name = file.name.replace(/\.[^.]+$/, '').slice(0, 80) || 'Imported Model';
       markObject(root, 'model', name);
-      if (disposeUsd) root.userData.kinetixUsdDispose = disposeUsd;
+      if (animations.length) {
+        const mixer = new THREE.AnimationMixer(root);
+        animations.forEach((clip) => mixer.clipAction(clip).play());
+        animationMixersRef.current.set(root, { mixer, clips: animations });
+        mixer.setTime(timeRef.current);
+      }
       root.traverse((node) => {
         const mesh = node as THREE.Mesh;
         if (mesh.isMesh) {
@@ -1914,7 +1945,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       });
       scene.add(root);
       selectObject(root);
-      setStatus(animationCount ? 'Imported ' + file.name + ' · ' + animationCount + ' animation clip(s)' : 'Imported model: ' + file.name);
+      setStatus(animations.length ? 'Imported ' + file.name + ' · ' + animations.length + ' animation clip(s) ready' : 'Imported model: ' + file.name);
     };
     try {
       const extension = file.name.toLowerCase().split('.').pop();
@@ -2006,7 +2037,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         });
         try {
           await loaded.complete;
-          attachImportedModel(loaded.root, 0, loaded.dispose);
+          attachImportedModel(loaded.root, [], loaded.dispose);
           setStatus('OpenUSD stage imported · ' + file.name);
         } catch (cause) {
           loaded.dispose();
@@ -2028,12 +2059,45 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         throw new Error('Supported formats are USD, USDA, USDC, USDZ, GLB, glTF, OBJ and FBX.');
       }
       const data = extension === 'gltf' ? await file.text() : await file.arrayBuffer();
-      new GLTFLoader().parse(data, '', (gltf) => {
-        attachImportedModel(gltf.scene, gltf.animations.length);
-      }, (cause) => {
-        setError(cause instanceof Error ? cause.message : 'Could not parse this glTF model.');
-        setStatus('Import failed');
+      const manager = new THREE.LoadingManager();
+      const resourceUrls: string[] = [];
+      const resourceByName = new Map<string, string>();
+      for (const resourceFile of companionFiles) {
+        const objectUrl = URL.createObjectURL(resourceFile);
+        resourceUrls.push(objectUrl);
+        const pathName = (resourceFile as File & { webkitRelativePath?: string }).webkitRelativePath || resourceFile.name;
+        const normalized = pathName.replace(/\\/g, '/').replace(/^\.\/+/, '').toLowerCase();
+        resourceByName.set(normalized, objectUrl);
+        const basename = normalized.split('/').pop();
+        if (basename) resourceByName.set(basename, objectUrl);
+      }
+      let resourcesReleased = false;
+      const releaseResources = () => {
+        if (resourcesReleased) return;
+        resourcesReleased = true;
+        resourceUrls.forEach((url) => URL.revokeObjectURL(url));
+      };
+      manager.setURLModifier((url) => {
+        let normalized = url;
+        try { normalized = decodeURIComponent(url); } catch { /* Keep the original URI when it is not encoded. */ }
+        normalized = normalized.replace(/\\/g, '/').split(/[?#]/, 1)[0].replace(/^\.\/+/, '').toLowerCase();
+        const basename = normalized.split('/').pop();
+        return resourceByName.get(normalized) ?? (basename ? resourceByName.get(basename) : undefined) ?? url;
       });
+      manager.onLoad = releaseResources;
+      try {
+        new GLTFLoader(manager).parse(data, '', (gltf) => {
+          attachImportedModel(gltf.scene, gltf.animations);
+          releaseResources();
+        }, (cause) => {
+          releaseResources();
+          setError(cause instanceof Error ? cause.message : 'Could not parse this glTF model. Check that its .bin and texture files were selected together.');
+          setStatus('Import failed');
+        });
+      } catch (cause) {
+        releaseResources();
+        throw cause;
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not open this model.');
       setStatus('Import failed');
@@ -2220,17 +2284,24 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     setStatus('Building GLB scene...');
     setError('');
     const exporter = new GLTFExporter();
-    const animations = buildAnimationClips(scene);
-    exporter.parse(scene, (result) => {
-      const blob = result instanceof ArrayBuffer
-        ? new Blob([result], { type: 'model/gltf-binary' })
-        : new Blob([JSON.stringify(result)], { type: 'model/gltf+json' });
-      downloadBlob(blob, 'Kinetix-3D-Scene.glb');
-      setStatus('GLB export complete');
-    }, (cause) => {
+    const timelineAnimations = buildAnimationClips(scene);
+    const importedAnimations = Array.from(animationMixersRef.current.values()).flatMap((entry) => entry.clips);
+    const animations = [...timelineAnimations, ...importedAnimations];
+    try {
+      exporter.parse(scene, (result) => {
+        const blob = result instanceof ArrayBuffer
+          ? new Blob([result], { type: 'model/gltf-binary' })
+          : new Blob([JSON.stringify(result)], { type: 'model/gltf+json' });
+        downloadBlob(blob, 'Kinetix-3D-Scene.glb');
+        setStatus('GLB export complete');
+      }, (cause) => {
+        setError(cause instanceof Error ? cause.message : 'GLB export failed.');
+        setStatus('Export failed');
+      }, { binary: true, onlyVisible: true, animations, trs: false });
+    } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'GLB export failed.');
       setStatus('Export failed');
-    }, { binary: true, onlyVisible: true, animations, trs: false });
+    }
   }, []);
 
   const stopPathTracing = useCallback(() => {
@@ -3058,7 +3129,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
               setError('Import up to 100 3D models at a time. Split larger Poly Haven packs into smaller batches.');
               return;
             }
-            for (const file of files) void importModel(file);
+            for (const file of files) void importModel(file, files);
           }} />
         </div>
       </header>
