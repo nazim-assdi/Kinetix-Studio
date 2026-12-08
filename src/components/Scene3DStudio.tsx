@@ -481,6 +481,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const physicsFrameRef = useRef<number | null>(null);
   const physicsInitTokenRef = useRef(0);
   const physicsStartingRef = useRef(false);
+  const stopPhysicsRef = useRef<(() => void) | null>(null);
   const [physicsActive, setPhysicsActive] = useState(false);
   const [isPathTracing, setIsPathTracing] = useState(false);
   const [pathTraceSamples, setPathTraceSamples] = useState(0);
@@ -1689,7 +1690,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     const object = selectedRef.current;
     const scene = sceneRef.current;
     if (!object || !scene) return;
-    if (physicsWorldRef.current || physicsStartingRef.current) stopPhysics();
+    if (physicsWorldRef.current || physicsStartingRef.current) stopPhysicsRef.current?.();
     object.traverse((node) => {
       const light = node as THREE.DirectionalLight | THREE.SpotLight;
       if ((light.isDirectionalLight || light.isSpotLight) && light.target?.parent === scene) {
@@ -1700,7 +1701,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     disposeObject(object);
     selectObject(null);
     setStatus('Object deleted');
-  }, [selectObject, stopPhysics]);
+  }, [selectObject]);
 
   const duplicateSelected = useCallback(() => {
     const object = selectedRef.current;
@@ -2365,6 +2366,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     setPhysicsActive(false);
     setStatus('Physics simulation stopped');
   }, []);
+  stopPhysicsRef.current = stopPhysics;
 
   const startPhysics = useCallback(async () => {
     if (physicsStartingRef.current) return;
