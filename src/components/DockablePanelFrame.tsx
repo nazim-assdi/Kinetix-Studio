@@ -45,6 +45,11 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
     onFocus();
     activePointer.current = event.pointerId;
 
+    const stage = event.currentTarget.closest('[data-studio-stage="true"]') as HTMLElement | null;
+    const stageWidth = Math.max(1, stage?.clientWidth ?? window.innerWidth);
+    const stageHeight = Math.max(1, stage?.clientHeight ?? window.innerHeight);
+    const minPanelWidth = Math.min(240, Math.max(140, stageWidth - 16));
+    const minPanelHeight = Math.min(170, Math.max(120, stageHeight - 16));
     const startX = event.clientX;
     const startY = event.clientY;
     const origin = { ...rect };
@@ -65,8 +70,8 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
       const dy = pointerEvent.clientY - startY;
 
       if (mode === 'move') {
-        const nextX = Math.max(80 - origin.w, Math.min(window.innerWidth - 80, origin.x + dx));
-        const nextY = Math.max(0, Math.min(window.innerHeight - 56, origin.y + dy));
+        const nextX = Math.max(80 - origin.w, Math.min(stageWidth - 80, origin.x + dx));
+        const nextY = Math.max(0, Math.min(stageHeight - 56, origin.y + dy));
         finalRect = { ...origin, x: Math.round(nextX), y: Math.round(nextY) };
         setPreviewRect(finalRect);
         return;
@@ -74,9 +79,9 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
 
       if (mode === 'resize-width') {
         const rightEdge = origin.x + origin.w;
-        const maxWidth = Math.max(240, rightEdge - 248);
+        const maxWidth = Math.max(minPanelWidth, rightEdge - 8);
         const minDelta = origin.w - maxWidth;
-        const maxDelta = origin.w - 240;
+        const maxDelta = origin.w - minPanelWidth;
         const delta = Math.max(minDelta, Math.min(maxDelta, dx));
         finalRect = {
           ...origin,
@@ -86,12 +91,12 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
         setPreviewRect(finalRect);
         return;
       }
-      const maxWidth = Math.max(240, window.innerWidth - origin.x - 8);
-      const maxHeight = Math.max(170, window.innerHeight - origin.y - 62);
+      const maxWidth = Math.max(minPanelWidth, stageWidth - origin.x - 8);
+      const maxHeight = Math.max(minPanelHeight, stageHeight - origin.y - 8);
       finalRect = {
         ...origin,
-        w: Math.round(Math.max(240, Math.min(maxWidth, origin.w + dx))),
-        h: Math.round(Math.max(170, Math.min(maxHeight, origin.h + dy))),
+        w: Math.round(Math.max(minPanelWidth, Math.min(maxWidth, origin.w + dx))),
+        h: Math.round(Math.max(minPanelHeight, Math.min(maxHeight, origin.h + dy))),
       };
       setPreviewRect(finalRect);
     };
