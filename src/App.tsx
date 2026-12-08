@@ -309,6 +309,7 @@ async function createPortableProjectPayload(
     version: 2, savedAt: new Date().toISOString(), composition: project.composition, tracks: project.tracks,
     clips: project.clips.map(stripClipSource), assets: savedAssets, markers: project.markers, workArea: project.workArea,
     compositionStack: savedStack,
+    sharedSceneDocument: project.sharedSceneDocument,
   };
 }
 
@@ -401,6 +402,7 @@ export default function App() {
       effects: dedupeEffectStack(clip.effects ?? []),
     }))
   );
+  const [sharedSceneDocument, setSharedSceneDocument] = useState<string>(initialSave?.sharedSceneDocument ?? '');
   const timelineEndTime = useMemo(
     () => clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration),
     [clips, composition.duration]
@@ -638,6 +640,7 @@ export default function App() {
         const restored = restoreProjectMedia(stored);
         setComposition(restored.composition);
         setCompositionStack(restored.compositionStack ?? []);
+        setSharedSceneDocument(restored.sharedSceneDocument ?? '');
         setAssets(restored.assets ?? INITIAL_ASSETS);
         setTracks(restored.tracks);
         setClips(restored.clips);
@@ -692,7 +695,7 @@ export default function App() {
         if (revision !== autosaveRevisionRef.current) return;
         try {
           const payload = await createPortableProjectPayload({
-            composition, tracks, clips, assets, markers, workArea, compositionStack,
+            composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument,
           }, portableMediaCacheRef.current, true);
           if (revision !== autosaveRevisionRef.current) return;
           let localBackupSaved = false;
@@ -731,7 +734,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [
     projectStorageReady, autoSaveEnabled, sequenceSetupOpen, composition, tracks, clips, assets, markers, workArea, compositionStack,
-    currentProjectId, currentProjectName, currentProjectFolder,
+    currentProjectId, currentProjectName, currentProjectFolder, sharedSceneDocument,
   ]);
 
   const commitHistory = useCallback(
@@ -3206,7 +3209,7 @@ export default function App() {
   // Project Save & Load: portable project files plus durable IndexedDB autosave.
   const handleSaveProject = async () => {
     try {
-      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current, true);
+      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument, portableMediaCacheRef.current, true);
       const projectId = currentProjectId ?? `project_${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now().toString(36)}`;
       const projectName = currentProjectName || composition.name;
       await saveProjectToIndexedDb(payload);
@@ -3228,7 +3231,7 @@ export default function App() {
   };
 
   const handleSaveProjectAs = async (name: string, folder: string) => {
-    const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current, true);
+    const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument, portableMediaCacheRef.current, true);
     const projectId = `project_${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now().toString(36)}`;
     await saveNamedProject(payload, { id: projectId, name, folder });
     await saveProjectToIndexedDb(payload);
@@ -3244,6 +3247,7 @@ export default function App() {
     if (!saved) throw new Error('This saved project is missing from the local project library.');
     const restored = restoreProjectMedia(saved);
     setComposition(restored.composition);
+    setSharedSceneDocument(restored.sharedSceneDocument ?? '');
     setAssets(restored.assets ?? INITIAL_ASSETS);
     setTracks(restored.tracks);
     setClips(restored.clips);
@@ -3266,6 +3270,7 @@ export default function App() {
     setIsPlaying(false);
     setComposition({ ...INITIAL_COMPOSITION, name });
     setCompositionStack([]);
+    setSharedSceneDocument('');
     setAssets([]);
     setTracks(INITIAL_TRACKS);
     setClips([]);
@@ -3283,7 +3288,7 @@ export default function App() {
 
   const handleExportProjectFile = async () => {
     try {
-      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack }, portableMediaCacheRef.current);
+      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument, portableMediaCacheRef.current);
       const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -3321,6 +3326,7 @@ export default function App() {
         try { window.localStorage.removeItem('kinetix_current_project_id_v1'); } catch { /* optional */ }
         setComposition(restored.composition);
         setCompositionStack(restored.compositionStack ?? []);
+        setSharedSceneDocument(restored.sharedSceneDocument ?? '');
         setAssets(restored.assets ?? INITIAL_ASSETS);
         commitHistory(restored.tracks, restored.clips);
         if (Array.isArray(restored.markers)) setMarkers(restored.markers);
@@ -4077,6 +4083,7 @@ export default function App() {
   const handleCreateSequence = (settings: CompositionSettings) => {
     setComposition(settings);
     setCompositionStack([]);
+    setSharedSceneDocument('');
     setAssets([]);
     setTracks(INITIAL_TRACKS.map((track) => ({ ...track })));
     setClips([]);
@@ -4738,7 +4745,7 @@ export default function App() {
                 onReset={() => resetPanel('preview')}
               >
               <ProgramMonitor
-                composition={composition} tracks={tracks} clips={clips} playheadTime={playheadTime}
+                composition={composition} tracks={tracks} clips={clips} sharedSceneDocument={sharedSceneDocument} playheadTime={playheadTime}
                 isPlaying={isPlaying} loopEnabled={loopEnabled} selectedClipId={selectedClipId}
                 tool={tool} mediaCache={mediaCache} previewPreset={previewPreset}
                 viewLayout={viewLayout} onChangeViewLayout={setViewLayout}
@@ -4925,7 +4932,13 @@ export default function App() {
         onOpenProject={handleOpenLibraryProject}
       />
 
-      <Scene3DStudio isOpen={threeDStudioOpen} pendingSvgAsset={pendingSvgMesh} onClose={() => setThreeDStudioOpen(false)} />
+      <Scene3DStudio
+        isOpen={threeDStudioOpen}
+        pendingSvgAsset={pendingSvgMesh}
+        sharedSceneDocument={sharedSceneDocument}
+        onSceneDocumentChange={setSharedSceneDocument}
+        onClose={() => setThreeDStudioOpen(false)}
+      />
 
       <WorkspaceManagerModal
         isOpen={workspaceManagerOpen}
