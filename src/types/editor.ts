@@ -1129,6 +1129,8 @@ export interface SavedProjectPayload {
   markers?: TimelineMarker[];
   workArea?: WorkAreaRange;
   compositionStack?: CompositionStackEntry[];
+  /** Shared editable 3D scene used by Scene3DStudio and Timeline Orbit preview. */
+  sharedSceneDocument?: string;
 }
 
 export interface CompositionStackEntry {
