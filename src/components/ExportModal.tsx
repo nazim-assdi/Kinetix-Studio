@@ -15,6 +15,7 @@ import {
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import type { ProjectAsset } from '../types/editor';
+import { resolveExportRange } from '../engine/exportRange';
 import {
   createHdrTimelineCompositor,
   encodeHdr10Rec2020Rgba64,
@@ -103,9 +104,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [linearExposureStops, setLinearExposureStops] = useState(0);
   const [linearContrast, setLinearContrast] = useState(1);
   const [linearSaturation, setLinearSaturation] = useState(1);
-  const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>(
-    workArea?.enabled ? 'workArea' : 'full'
-  );
+  // A fresh export always defaults to the complete sequence. Work Area is opt-in.
+  const [rangeMode, setRangeMode] = useState<'full' | 'workArea'>('full');
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>(
     'idle'
   );
@@ -119,6 +119,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   useEffect(() => {
     setExportFps(composition.fps);
   }, [composition.fps]);
+
+  useEffect(() => {
+    if (isOpen) setRangeMode('full');
+  }, [isOpen]);
 
   useEffect(() => {
     setResId(getDefaultResolutionId(composition.width, composition.height));
@@ -146,15 +150,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  const contentEndTime = clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), 0);
-  const renderEndLimit = Math.max(0.2, contentEndTime);
-  const startSec = rangeMode === 'workArea' && workArea
-    ? Math.min(Math.max(0, workArea.inTime), Math.max(0, renderEndLimit - 0.2))
-    : 0;
-  const endSec = rangeMode === 'workArea' && workArea
-    ? Math.min(renderEndLimit, Math.max(startSec + 0.2, workArea.outTime))
-    : renderEndLimit;
-  const exportDuration = Number((endSec - startSec).toFixed(2));
+  const exportRange = resolveExportRange(composition.duration, clips, rangeMode, workArea);
+  const { sequenceEndTime, startSec, endSec, exportDuration } = exportRange;
 
   const handleSnapshotPng = async () => {
     try {
@@ -520,7 +517,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 onChange={(e) => setRangeMode(e.target.value as 'full' | 'workArea')}
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
               >
-                <option value="full">All Layers (0.0s – {contentEndTime.toFixed(1)}s)</option>
+                <option value="full">Full Sequence · Last Layer (0.0s – {sequenceEndTime.toFixed(1)}s)</option>
                 {workArea && (
                   <option value="workArea">
                     Work Area ({workArea.inTime.toFixed(1)}s – {workArea.outTime.toFixed(1)}s)

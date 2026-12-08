@@ -18,6 +18,7 @@ import {
   resolveActiveColorGrade,
 } from './lumetri';
 import { DEFAULT_TIMELINE_TRANSITION, createTimelineTransition, findAdjacentOutgoingClip, findNearestTransitionPair, resolveTransitionPairForClip, getTransitionProgress } from './transitions';
+import { resolveExportRange } from './exportRange';
 import {
   interpolateKeyframes,
   sampleMotionPath,
@@ -152,6 +153,32 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
 }
 
 
+
+test('full export range reaches the furthest of the declared sequence and last layer', () => {
+  const clips = [
+    { start: 0, duration: 12 },
+    { start: 18, duration: 9 },
+  ];
+  const range = resolveExportRange(20, clips, 'full', { enabled: true, inTime: 0, outTime: 10 });
+  assert.equal(range.startSec, 0);
+  assert.equal(range.sequenceEndTime, 27);
+  assert.equal(range.endSec, 27);
+  assert.equal(range.exportDuration, 27);
+});
+
+test('full export uses the full sequence length when the last layer ends earlier', () => {
+  const range = resolveExportRange(90, [{ start: 0, duration: 16 }], 'full');
+  assert.equal(range.endSec, 90);
+  assert.equal(range.exportDuration, 90);
+});
+
+test('work area is used only when explicitly selected and remains capped to the real sequence end', () => {
+  const clips = [{ start: 0, duration: 60 }];
+  const range = resolveExportRange(50, clips, 'workArea', { enabled: true, inTime: 10, outTime: 28 });
+  assert.equal(range.startSec, 10);
+  assert.equal(range.endSec, 28);
+  assert.equal(range.exportDuration, 18);
+});
 
 test('new clips move off an occupied target lane and use only a time-available unlocked lane', () => {
   const makeTrack = (id: string, locked = false) => ({
