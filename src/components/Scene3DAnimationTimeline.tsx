@@ -335,15 +335,15 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
     setTimelineScrollLeft(event.currentTarget.scrollLeft);
     const labels = labelsBodyRef.current;
-    if (labels && Math.abs(labels.scrollTop - Math.max(0, event.currentTarget.scrollTop - RULER_HEIGHT)) > 1) {
-      labels.scrollTop = Math.max(0, event.currentTarget.scrollTop - RULER_HEIGHT);
+    if (labels && Math.abs(labels.scrollTop - event.currentTarget.scrollTop) > 1) {
+      labels.scrollTop = event.currentTarget.scrollTop;
     }
   };
 
   const handleLabelsScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const viewport = viewportRef.current;
-    if (viewport && Math.abs(viewport.scrollTop - (event.currentTarget.scrollTop + RULER_HEIGHT)) > 1) {
-      viewport.scrollTop = event.currentTarget.scrollTop + RULER_HEIGHT;
+    if (viewport && Math.abs(viewport.scrollTop - event.currentTarget.scrollTop) > 1) {
+      viewport.scrollTop = event.currentTarget.scrollTop;
     }
   };
 
