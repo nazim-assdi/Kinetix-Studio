@@ -53,6 +53,7 @@ import {
   resolveTransitionPairForClip,
 } from '../engine/transitions';
 import { VoiceoverRecorder } from './VoiceoverRecorder';
+import { Shared3DKeyframeTracks } from './Shared3DKeyframeTracks';
 
 
 const KEYFRAME_LANE_HEIGHT = 18;
@@ -199,6 +200,10 @@ function getTextAnimationSubtracks(clip: TimelineClip | null): TextAnimationSubt
 
 interface TimelinePanelProps {
   composition: CompositionSettings;
+  sharedSceneDocument?: string;
+  sharedSceneSelectedObjectId?: string | null;
+  onSharedSceneSelect?: (id: string) => void;
+  onSharedSceneDocumentChange?: (document: string) => void;
   tracks: TimelineTrack[];
   clips: TimelineClip[];
   playheadTime: number;
@@ -272,6 +277,10 @@ interface TimelinePanelProps {
 
 export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   composition,
+  sharedSceneDocument = '',
+  sharedSceneSelectedObjectId = null,
+  onSharedSceneSelect,
+  onSharedSceneDocumentChange,
   tracks,
   clips,
   playheadTime,
@@ -1827,6 +1836,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
         </div>
       </div>
+
+      <Shared3DKeyframeTracks
+        document={sharedSceneDocument}
+        selectedObjectId={sharedSceneSelectedObjectId}
+        playheadTime={playheadTime}
+        onSelectObject={(id) => onSharedSceneSelect?.(id)}
+        onSeek={onSeek}
+        onDocumentChange={(document) => onSharedSceneDocumentChange?.(document)}
+      />
 
       {/* Track Headers + Scrollable Lanes */}
       <div className="flex-1 flex min-h-0 overflow-hidden">

@@ -4806,6 +4806,10 @@ export default function App() {
       >
         <TimelinePanel
           composition={composition}
+          sharedSceneDocument={sharedSceneDocument}
+          sharedSceneSelectedObjectId={sharedSceneSelectedObjectId}
+          onSharedSceneSelect={setSharedSceneSelectedObjectId}
+          onSharedSceneDocumentChange={handleSharedSceneDocumentChange}
           tracks={tracks}
           clips={clips}
           playheadTime={playheadTime}
