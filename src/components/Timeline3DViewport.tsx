@@ -15,6 +15,7 @@ import {
   KINETIX_3D_VIEWPORT_PROFILE,
   KINETIX_DEFAULT_CAMERA_RADIUS,
   KINETIX_ORBIT_DAMPING_SECONDS,
+  isSupported3DModelFileName,
 } from '../engine/scene3dViewportProfile';
 import { getClipSourceElapsedTime } from '../engine/keyframes';
 import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
@@ -217,7 +218,7 @@ function makeClipRecord(
     (light as THREE.PointLight | THREE.SpotLight | THREE.DirectionalLight).castShadow = Boolean(props?.castShadows);
     root.add(light);
     const marker = new THREE.Mesh(
-      new THREE.SphereGeometry(9, 16, 12),
+      new THREE.SphereGeometry(80, 16, 12),
       new THREE.MeshBasicMaterial({ color: props?.color || '#FDE68A' }),
     );
     root.add(marker);
@@ -423,7 +424,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       grid.position.y = groundProfile.y + 0.998;
       scene.add(grid);
       const axes = new THREE.AxesHelper(2.2);
-      axes.position.y = groundProfile.y + 0.002;
+      axes.position.y = groundProfile.y + 1;
       scene.add(axes);
       const floor = new THREE.Mesh(
         new THREE.PlaneGeometry(groundProfile.size, groundProfile.size),
@@ -672,10 +673,11 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         THREE.MathUtils.degToRad(-world.rotation),
         'ZYX',
       );
+      const modelUnitCompensation = record.modelUrl ? 1 / KINETIX_3D_VIEWPORT_PROFILE.timelineUnitsPerPixel : 1;
       recordRoot.scale.set(
-        (world.scaleX ?? world.scale) / 100,
-        (world.scaleY ?? world.scale) / 100,
-        (world.scaleZ ?? world.scale) / 100,
+        ((world.scaleX ?? world.scale) / 100) * modelUnitCompensation,
+        ((world.scaleY ?? world.scale) / 100) * modelUnitCompensation,
+        ((world.scaleZ ?? world.scale) / 100) * modelUnitCompensation,
       );
       record.mixer?.setTime(Math.max(0, getClipSourceElapsedTime(clip, playheadTime)));
       if (record.light && 'intensity' in record.light && clip.lightProps) {
