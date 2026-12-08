@@ -1,0 +1,551 @@
+import React, { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { CompositionSettings, TimelineClip, TimelineTrack, ViewportOrbitState } from '../types/editor';
+import type { MediaCache } from '../renderer/canvasRenderer';
+import { resolveWorldTransform } from '../engine/math3d';
+import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
+
+interface Timeline3DViewportProps {
+  composition: CompositionSettings;
+  tracks: TimelineTrack[];
+  clips: TimelineClip[];
+  playheadTime: number;
+  selectedClipId: string | null;
+  mediaCache: MediaCache;
+  renderTick: number;
+  zoomLevel: number;
+  orbit: ViewportOrbitState;
+  onMediaLoaded: () => void;
+  onPointerDown?: (event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: 'orbit') => void;
+  onPointerMove?: (event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: 'orbit') => void;
+  onPointerUp?: (event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: 'orbit') => void;
+}
+
+type ClipObjectRecord = {
+  clipId: string;
+  root: THREE.Group;
+  mesh: THREE.Mesh | null;
+  mediaTexture: THREE.Texture | null;
+  dynamicVideoTexture: THREE.VideoTexture | null;
+  cameraHelper: THREE.CameraHelper | null;
+  light: THREE.Light | null;
+};
+
+function disposeTree(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    const renderable = object as THREE.Mesh;
+    if (renderable.geometry) renderable.geometry.dispose();
+    const materials = renderable.material
+      ? Array.isArray(renderable.material) ? renderable.material : [renderable.material]
+      : [];
+    materials.forEach((material) => {
+      const map = (material as THREE.MeshStandardMaterial).map;
+      map?.dispose();
+      material.dispose();
+    });
+  });
+}
+
+function makeTextTexture(clip: TimelineClip): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1536;
+  canvas.height = 768;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Could not create the 3D text preview texture.');
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  const props = clip.textProps;
+  if (props?.backgroundEnabled && props.backgroundColor && props.backgroundColor !== 'transparent') {
+    context.fillStyle = props.backgroundColor;
+    context.fillRect(20, 20, canvas.width - 40, canvas.height - 40);
+  }
+  const lines = String(props?.text ?? clip.name).split('\n').slice(0, 12);
+  const fontSize = Math.max(22, Math.min(220, (props?.fontSize ?? 72) * 1.8));
+  const weight = props?.fontWeight ?? 700;
+  const family = props?.fontFamily?.trim() || 'Arial';
+  context.font = String(weight) + ' ' + fontSize + 'px "' + family.replace(/["\\]/g, '') + '", sans-serif';
+  context.textAlign = props?.align === 'left' ? 'left' : props?.align === 'right' ? 'right' : 'center';
+  context.textBaseline = 'middle';
+  context.lineJoin = 'round';
+  const color = props?.color || '#E7F0FF';
+  const lineHeight = fontSize * Math.max(1, Math.min(2, props?.lineHeight ?? 1.18));
+  const totalHeight = lineHeight * lines.length;
+  const startY = canvas.height / 2 - totalHeight / 2 + lineHeight / 2;
+  const x = context.textAlign === 'left' ? 32 : context.textAlign === 'right' ? canvas.width - 32 : canvas.width / 2;
+  lines.forEach((line, index) => {
+    const y = startY + index * lineHeight;
+    if ((props?.strokeWidth ?? 0) > 0 && props?.strokeEnabled !== false) {
+      context.strokeStyle = props?.strokeColor || '#172033';
+      context.lineWidth = Math.max(1, props?.strokeWidth ?? 1) * 1.7;
+      context.strokeText(line, x, y, canvas.width - 64);
+    }
+    context.fillStyle = color;
+    context.fillText(line, x, y, canvas.width - 64);
+  });
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function makeImageTexture(
+  clip: TimelineClip,
+  mediaCache: MediaCache,
+  onMediaLoaded: () => void,
+): THREE.Texture | null {
+  if (!clip.src) return null;
+  const imageKinds = clip.kind === 'image' || clip.kind === 'still' || clip.kind === 'graphic';
+  if (imageKinds) {
+    let image = mediaCache.images.get(clip.src);
+    if (!image) {
+      image = new Image();
+      image.crossOrigin = 'anonymous';
+      image.onload = onMediaLoaded;
+      image.onerror = () => undefined;
+      image.src = clip.src;
+      mediaCache.images.set(clip.src, image);
+    }
+    if (image.complete && image.naturalWidth > 0) {
+      const texture = new THREE.Texture(image);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 4;
+      texture.needsUpdate = true;
+      return texture;
+    }
+    return null;
+  }
+  if (clip.kind === 'video') {
+    let video = mediaCache.videos.get(clip.src);
+    if (!video) {
+      video = document.createElement('video');
+      video.src = clip.src;
+      video.crossOrigin = 'anonymous';
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+      video.addEventListener('loadeddata', onMediaLoaded, { once: true });
+      mediaCache.videos.set(clip.src, video);
+    }
+    if (video.readyState >= 2 && video.videoWidth > 0) {
+      const texture = new THREE.VideoTexture(video);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.minFilter = THREE.LinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      return texture;
+    }
+  }
+  return null;
+}
+
+function makeClipRecord(
+  clip: TimelineClip,
+  composition: CompositionSettings,
+  mediaCache: MediaCache,
+  onMediaLoaded: () => void,
+): ClipObjectRecord {
+  const root = new THREE.Group();
+  root.name = clip.name;
+  root.userData.kinetixClipId = clip.id;
+  if (clip.kind === 'camera') {
+    const camera = new THREE.PerspectiveCamera(
+      Math.max(12, Math.min(120, clip.cameraProps?.fov ?? 50)),
+      composition.width / Math.max(1, composition.height),
+      Math.max(0.01, clip.cameraProps?.nearClip ?? 0.1),
+      Math.max(100, clip.cameraProps?.farClip ?? 4000),
+    );
+    camera.position.z = 120;
+    const helper = new THREE.CameraHelper(camera);
+    root.add(camera);
+    root.add(helper);
+    return { clipId: clip.id, root, mesh: null, mediaTexture: null, dynamicVideoTexture: null, cameraHelper: helper, light: null };
+  }
+  if (clip.kind === 'light') {
+    const props = clip.lightProps;
+    let light: THREE.Light;
+    if (props?.lightType === 'ambient' || props?.lightType === 'dome') {
+      light = new THREE.HemisphereLight(props?.color || '#E5F0FF', '#3B4656', Math.max(0, props?.intensity ?? 1));
+    } else if (props?.lightType === 'parallel') {
+      light = new THREE.DirectionalLight(props?.color || '#FFFFFF', Math.max(0, props?.intensity ?? 1));
+      light.castShadow = Boolean(props?.castShadows);
+    } else if (props?.lightType === 'spot') {
+      const spot = new THREE.SpotLight(
+        props?.color || '#FFFFFF',
+        Math.max(0, props?.intensity ?? 1),
+        Math.max(1, props?.falloff ?? 100),
+        THREE.MathUtils.degToRad(Math.max(1, Math.min(89, props?.coneAngle ?? 42))),
+        THREE.MathUtils.clamp(props?.coneFeather ?? 0.25, 0, 1),
+      );
+      spot.position.z = 120;
+      spot.target.position.z = -120;
+      root.add(spot.target);
+      light = spot;
+    } else if (props?.lightType === 'area') {
+      light = new THREE.PointLight(props?.color || '#FFFFFF', Math.max(0, props?.intensity ?? 1), Math.max(1, props?.falloff ?? 100));
+    } else {
+      light = new THREE.PointLight(props?.color || '#FFFFFF', Math.max(0, props?.intensity ?? 1), Math.max(1, props?.falloff ?? 100));
+    }
+    light.castShadow = Boolean(props?.castShadows) && (light as THREE.PointLight).isPointLight;
+    root.add(light);
+    const marker = new THREE.Mesh(
+      new THREE.SphereGeometry(9, 16, 12),
+      new THREE.MeshBasicMaterial({ color: props?.color || '#FDE68A' }),
+    );
+    root.add(marker);
+    return { clipId: clip.id, root, mesh: marker, mediaTexture: null, dynamicVideoTexture: null, cameraHelper: null, light };
+  }
+
+  let width = 180;
+  let height = 100;
+  let depth = clip.is3D ? 10 : 1.5;
+  if (clip.shapeProps) {
+    width = Math.max(1, clip.shapeProps.width);
+    height = Math.max(1, clip.shapeProps.height);
+    depth = Math.max(1.5, clip.shapeProps.depth ?? 0);
+  } else if (clip.textProps) {
+    const text = clip.textProps.text || clip.name;
+    width = Math.max(180, text.length * (clip.textProps.fontSize ?? 28) * 0.62);
+    height = Math.max(48, (clip.textProps.fontSize ?? 28) * 1.5);
+    depth = Math.max(1.5, clip.textProps.extrusionDepth ?? 0);
+  } else if (clip.solidProps) {
+    width = clip.solidProps.width;
+    height = clip.solidProps.height;
+  }
+
+  const texture = clip.textProps
+    ? makeTextTexture(clip)
+    : makeImageTexture(clip, mediaCache, onMediaLoaded);
+  let material: THREE.MeshPhysicalMaterial;
+  const baseColor = clip.shapeProps?.fillColor || clip.solidProps?.color || (clip.textProps ? '#FFFFFF' : clip.colorLabel || '#7894B5');
+  if (texture) {
+    material = new THREE.MeshPhysicalMaterial({
+      color: '#FFFFFF',
+      map: texture,
+      transparent: true,
+      alphaTest: clip.textProps ? 0.012 : 0,
+      metalness: clip.textProps ? 0.18 : 0.02,
+      roughness: clip.textProps ? 0.3 : 0.72,
+      clearcoat: clip.textProps ? 0.25 : 0.04,
+      side: THREE.DoubleSide,
+    });
+  } else {
+    material = new THREE.MeshPhysicalMaterial({
+      color: baseColor,
+      metalness: clip.is3D ? 0.26 : 0.04,
+      roughness: clip.shapeProps ? 0.38 : 0.66,
+      clearcoat: clip.shapeProps ? 0.25 : 0.04,
+      side: THREE.DoubleSide,
+    });
+  }
+  material.transparent = (clip.textProps !== undefined) || (clip.shapeProps?.fillOpacity ?? 100) < 100;
+  material.opacity = THREE.MathUtils.clamp((clip.shapeProps?.fillOpacity ?? 100) / 100, 0, 1);
+  const geometry = depth > 1.6
+    ? new THREE.BoxGeometry(width, height, depth)
+    : new THREE.PlaneGeometry(width, height);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.userData.kinetixClipId = clip.id;
+  root.add(mesh);
+  return {
+    clipId: clip.id, root, mesh, mediaTexture: texture,
+    dynamicVideoTexture: texture instanceof THREE.VideoTexture ? texture : null,
+    cameraHelper: null, light: null,
+  };
+}
+
+export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
+  composition,
+  tracks,
+  clips,
+  playheadTime,
+  selectedClipId,
+  mediaCache,
+  renderTick,
+  zoomLevel,
+  orbit,
+  onMediaLoaded,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const clipsRootRef = useRef<THREE.Group | null>(null);
+  const clipRecordsRef = useRef<Map<string, ClipObjectRecord>>(new Map());
+  const targetOrbitRef = useRef(orbit);
+  const currentTargetRef = useRef(new THREE.Vector3());
+  const selectedHelperRef = useRef<THREE.BoxHelper | null>(null);
+  const rotationRingsRef = useRef<THREE.Group | null>(null);
+  const frameRequestRef = useRef(0);
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
+
+  useEffect(() => { targetOrbitRef.current = orbit; }, [orbit]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let alive = true;
+    let renderer: THREE.WebGLRenderer | null = null;
+    let pmrem: THREE.PMREMGenerator | null = null;
+    let environment: THREE.Texture | null = null;
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0D0F14');
+    const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 24_000);
+    const root = new THREE.Group();
+    root.name = 'Kinetix Timeline 3D Layers';
+    scene.add(root);
+
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: false,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: false,
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.05;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+      pmrem = new THREE.PMREMGenerator(renderer);
+      const room = new RoomEnvironment();
+      environment = pmrem.fromScene(room, 0.04).texture;
+      room.dispose();
+      scene.environment = environment;
+
+      const grid = new THREE.GridHelper(3600, 48, 0x49627e, 0x263548);
+      grid.position.y = -262;
+      scene.add(grid);
+      const axes = new THREE.AxesHelper(220);
+      axes.position.y = -261.5;
+      scene.add(axes);
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(3600, 3600),
+        new THREE.MeshStandardMaterial({ color: '#111A26', roughness: 0.92, metalness: 0.02, side: THREE.DoubleSide }),
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.y = -263;
+      floor.receiveShadow = true;
+      scene.add(floor);
+
+      scene.add(new THREE.HemisphereLight(0xddeaff, 0x252b35, 1.2));
+      const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
+      keyLight.position.set(420, 780, 520);
+      keyLight.castShadow = true;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.camera.near = 1;
+      keyLight.shadow.camera.far = 6000;
+      keyLight.shadow.camera.left = -2200;
+      keyLight.shadow.camera.right = 2200;
+      keyLight.shadow.camera.top = 2200;
+      keyLight.shadow.camera.bottom = -2200;
+      keyLight.shadow.bias = -0.00015;
+      keyLight.shadow.normalBias = 0.025;
+      scene.add(keyLight);
+      scene.add(new THREE.DirectionalLight(0xc7dcff, 0.65).position.set(-500, 300, -600));
+
+      const gizmos = new THREE.Group();
+      gizmos.name = 'Kinetix 3D Selection Helpers';
+      scene.add(gizmos);
+      const selection = new THREE.BoxHelper(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)), 0x72a9ff);
+      selection.visible = false;
+      gizmos.add(selection);
+      selectedHelperRef.current = selection;
+
+      const rings = new THREE.Group();
+      rings.visible = false;
+      const ringDefs = [
+        { color: 0xf87171, rotation: [0, 0, 0] as [number, number, number] },
+        { color: 0x4ade80, rotation: [Math.PI / 2, 0, 0] as [number, number, number] },
+        { color: 0x60a5fa, rotation: [0, Math.PI / 2, 0] as [number, number, number] },
+      ];
+      ringDefs.forEach((definition) => {
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(104, 1.8, 8, 96),
+          new THREE.MeshBasicMaterial({ color: definition.color, depthTest: false }),
+        );
+        ring.rotation.set(...definition.rotation);
+        rings.add(ring);
+      });
+      gizmos.add(rings);
+      rotationRingsRef.current = rings;
+
+      sceneRef.current = scene;
+      cameraRef.current = camera;
+      clipsRootRef.current = root;
+      rendererRef.current = renderer;
+
+      const resize = () => {
+        if (!alive || !canvas.isConnected || !rendererRef.current || !cameraRef.current) return;
+        const width = Math.max(1, canvas.clientWidth);
+        const height = Math.max(1, canvas.clientHeight);
+        cameraRef.current.aspect = width / height;
+        cameraRef.current.updateProjectionMatrix();
+        rendererRef.current.setSize(width, height, false);
+      };
+      const observer = new ResizeObserver(resize);
+      observer.observe(canvas);
+      resize();
+      resizeObserverRef.current = observer;
+
+      let lastTime = 0;
+      const tick = (now: number) => {
+        if (!alive || !rendererRef.current || !sceneRef.current || !cameraRef.current) return;
+        const delta = lastTime ? Math.min(0.06, (now - lastTime) / 1000) : 1 / 60;
+        lastTime = now;
+        const targetOrbit = targetOrbitRef.current;
+        const radius = 2400 / Math.max(0.2, Math.min(15, targetOrbit.zoom));
+        const yaw = THREE.MathUtils.degToRad(targetOrbit.yaw);
+        const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(targetOrbit.pitch, -82, 82));
+        const target = new THREE.Vector3(targetOrbit.panX, -targetOrbit.panY, 0);
+        const direction = new THREE.Vector3(
+          Math.sin(yaw) * Math.cos(pitch),
+          Math.sin(pitch),
+          Math.cos(yaw) * Math.cos(pitch),
+        );
+        const desiredPosition = target.clone().add(direction.multiplyScalar(radius));
+        const damping = 1 - Math.exp(-delta * 22);
+        currentTargetRef.current.lerp(target, damping);
+        camera.position.lerp(desiredPosition, damping);
+        camera.lookAt(currentTargetRef.current);
+        camera.updateMatrixWorld();
+        if (selectedHelperRef.current?.visible) selectedHelperRef.current.update();
+        scene.traverse((object) => {
+          const record = object.userData as { kinetixVideoTexture?: THREE.VideoTexture };
+          if (record.kinetixVideoTexture) record.kinetixVideoTexture.needsUpdate = true;
+        });
+        rendererRef.current.render(scene, camera);
+        frameRequestRef.current = requestAnimationFrame(tick);
+      };
+      frameRequestRef.current = requestAnimationFrame(tick);
+    } catch (cause) {
+      console.error('Kinetix Timeline WebGL 3D viewport failed:', cause);
+      if (renderer) renderer.dispose();
+    }
+
+    return () => {
+      alive = false;
+      cancelAnimationFrame(frameRequestRef.current);
+      resizeObserverRef.current?.disconnect();
+      resizeObserverRef.current = null;
+      clipRecordsRef.current.forEach((record) => disposeTree(record.root));
+      clipRecordsRef.current.clear();
+      if (sceneRef.current) disposeTree(sceneRef.current);
+      try { environment?.dispose(); } catch { /* Ignore GPU disposal errors. */ }
+      try { pmrem?.dispose(); } catch { /* Ignore GPU disposal errors. */ }
+      renderer?.dispose();
+      rendererRef.current = null;
+      sceneRef.current = null;
+      cameraRef.current = null;
+      clipsRootRef.current = null;
+      selectedHelperRef.current = null;
+      rotationRingsRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const root = clipsRootRef.current;
+    const scene = sceneRef.current;
+    if (!root || !scene) return;
+    clipRecordsRef.current.forEach((record) => {
+      root.remove(record.root);
+      disposeTree(record.root);
+    });
+    clipRecordsRef.current.clear();
+    clips.forEach((clip) => {
+      if (['audio', 'adjustment', 'null', 'particles', 'visualizer'].includes(clip.kind)) return;
+      const record = makeClipRecord(clip, composition, mediaCache, onMediaLoaded);
+      clipRecordsRef.current.set(clip.id, record);
+      root.add(record.root);
+    });
+  }, [clips, composition, mediaCache, renderTick, onMediaLoaded]);
+
+  useEffect(() => {
+    const selectedTrackIds = new Set(
+      tracks.filter((track) => track.kind === 'video' && track.visible && (!tracks.some((item) => item.kind === 'video' && item.solo) || track.solo))
+        .map((track) => track.id),
+    );
+    clipRecordsRef.current.forEach((record, clipId) => {
+      const clip = clips.find((item) => item.id === clipId);
+      const recordRoot = record.root;
+      if (!clip) { recordRoot.visible = false; return; }
+      const active = selectedTrackIds.has(clip.trackId) &&
+        playheadTime >= clip.start && playheadTime <= clip.start + clip.duration &&
+        (clip.kind === 'camera' ? shouldUseCameraLayer(clip, clips) :
+          clip.kind === 'light' ? shouldUseLightLayer(clip, clips) :
+            shouldRenderVisualLayer(clip, clips));
+      recordRoot.visible = active && clip.enabled !== false;
+      if (!active) return;
+      const world = resolveWorldTransform(clip, clips, playheadTime);
+      recordRoot.position.set(world.x, -world.y, world.z);
+      if (world.orientation) recordRoot.quaternion.set(world.orientation.x, world.orientation.y, world.orientation.z, world.orientation.w);
+      else recordRoot.rotation.set(
+        THREE.MathUtils.degToRad(-world.rotationX),
+        THREE.MathUtils.degToRad(world.rotationY),
+        THREE.MathUtils.degToRad(-world.rotation),
+        'ZYX',
+      );
+      recordRoot.scale.set(
+        (world.scaleX ?? world.scale) / 100,
+        (world.scaleY ?? world.scale) / 100,
+        (world.scaleZ ?? world.scale) / 100,
+      );
+      if (record.light && 'intensity' in record.light && clip.lightProps) {
+        (record.light as THREE.PointLight).intensity = Math.max(0, clip.lightProps.intensity);
+        record.light.color.set(clip.lightProps.color);
+      }
+      if (record.cameraHelper) {
+        const camera = record.root.children.find((child) => (child as THREE.PerspectiveCamera).isPerspectiveCamera) as THREE.PerspectiveCamera | undefined;
+        if (camera && clip.cameraProps) {
+          camera.fov = Math.max(12, Math.min(120, clip.cameraProps.fov));
+          camera.updateProjectionMatrix();
+        }
+      }
+      if (record.mesh) {
+        const material = record.mesh.material as THREE.MeshPhysicalMaterial;
+        material.opacity = THREE.MathUtils.clamp(world.opacity / 100, 0, 1) *
+          ((clip.shapeProps?.fillOpacity ?? 100) / 100);
+        material.transparent = material.opacity < 0.999 || Boolean(clip.textProps);
+      }
+    });
+    const helper = selectedHelperRef.current;
+    const selected = selectedClipId ? clipRecordsRef.current.get(selectedClipId) : null;
+    if (helper && selected?.root.visible && selected.mesh) {
+      helper.setFromObject(selected.mesh);
+      helper.visible = true;
+      if (rotationRingsRef.current) {
+        rotationRingsRef.current.position.copy(selected.root.position);
+        rotationRingsRef.current.quaternion.copy(selected.root.quaternion);
+        rotationRingsRef.current.visible = true;
+      }
+    } else {
+      if (helper) helper.visible = false;
+      if (rotationRingsRef.current) rotationRingsRef.current.visible = false;
+    }
+  }, [clips, tracks, playheadTime, selectedClipId]);
+
+  const scaledOverflow = 0;
+  const sizeStyle = {
+    width: Math.max(100, zoomLevel) + '%',
+    height: Math.max(100, zoomLevel) + '%',
+    flex: 'none' as const,
+  };
+  return (
+    <canvas
+      ref={canvasRef}
+      data-testid="viewport-orbit-webgl"
+      onPointerDown={(event) => canvasRef.current && onPointerDown?.(event, canvasRef.current, 'orbit')}
+      onPointerMove={(event) => canvasRef.current && onPointerMove?.(event, canvasRef.current, 'orbit')}
+      onPointerUp={(event) => canvasRef.current && onPointerUp?.(event, canvasRef.current, 'orbit')}
+      onPointerCancel={(event) => canvasRef.current && onPointerUp?.(event, canvasRef.current, 'orbit')}
+      style={{ ...sizeStyle, objectFit: 'contain', display: 'block' }}
+      className="block max-w-none max-h-none cursor-grab"
+    />
+  );
+};
