@@ -132,6 +132,67 @@ async function encodeAndDecode({
   console.log(`FFmpeg ${label} encode + decoded-pixel verification passed: ${file.size} bytes.`);
 }
 
+async function smokeUhd4k(directory, audioPath) {
+  const width = 3840;
+  const height = 2160;
+  const fps = 24;
+  const frameBytes = width * height * 4;
+  // A single opaque blue-green UHD frame exercises the 33 MB raw input packet.
+  const frame = Buffer.allocUnsafe(frameBytes);
+  for (let offset = 0; offset < frameBytes; offset += 4) {
+    frame[offset] = 32;
+    frame[offset + 1] = 142;
+    frame[offset + 2] = 196;
+    frame[offset + 3] = 255;
+  }
+  const outputPath = path.join(directory, 'smoke-uhd-4k.mp4');
+  const child = spawn(ffmpegPath, [
+    '-hide_banner', '-loglevel', 'error', '-y',
+    // Four UHD packets cap queued raw-video memory near 128 MiB.
+    '-thread_queue_size', '4',
+    '-f', 'rawvideo', '-pixel_format', 'rgba',
+    '-video_size', width + 'x' + height, '-framerate', String(fps), '-i', 'pipe:0',
+    '-thread_queue_size', '64',
+    '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', audioPath,
+    '-map', '0:v:0', '-map', '1:a:0',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22',
+    '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-tag:v', 'avc1',
+    '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-af', 'apad',
+    '-frames:v', '1', '-movflags', '+faststart',
+    outputPath,
+  ], { windowsHide: true, stdio: ['pipe', 'ignore', 'pipe'] });
+  let stderr = '';
+  child.stderr?.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
+  child.stdin?.on('error', () => {});
+  const finished = new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code) => code === 0 ? resolve() : reject(new Error(stderr || '4K FFmpeg encode failed with exit code ' + code + '.')));
+  });
+  try {
+    await writeFrame(child.stdin, frame);
+    child.stdin.end();
+    await finished;
+  } catch (error) {
+    try { await finished; } catch (ffmpegError) { throw ffmpegError; }
+    throw error;
+  }
+
+  const file = await stat(outputPath);
+  if (file.size < 512) throw new Error('4K FFmpeg output is unexpectedly small (' + file.size + ' bytes).');
+  const decodedFrame = await decodeFirstFrame(outputPath, width, height);
+  if (decodedFrame.length !== frameBytes) {
+    throw new Error('4K decoded frame has ' + decodedFrame.length + ' bytes; expected ' + frameBytes + '.');
+  }
+  let nonBlackPixels = 0;
+  for (let offset = 0; offset < decodedFrame.length; offset += 4) {
+    if (decodedFrame[offset] + decodedFrame[offset + 1] + decodedFrame[offset + 2] > 30) nonBlackPixels++;
+  }
+  if (nonBlackPixels < width * height * 0.95) {
+    throw new Error('4K decoded output is black or unexpectedly empty (' + nonBlackPixels + '/' + width * height + ' non-black pixels).');
+  }
+  console.log('FFmpeg 3840x2160 H.264 encode + decoded-pixel verification passed: ' + file.size + ' bytes.');
+}
+
 const directory = await mkdtemp(path.join(tmpdir(), 'kinetix-ffmpeg-smoke-'));
 const audioPath = path.join(directory, 'audio.f32le');
 try {
@@ -211,6 +272,7 @@ try {
     },
   ];
   for (const test of tests) await encodeAndDecode(test, directory, audioPath);
+  await smokeUhd4k(directory, audioPath);
 } finally {
   await rm(directory, { recursive: true, force: true });
 }
