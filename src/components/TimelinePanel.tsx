@@ -2802,7 +2802,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               />
             </div>
           </div>
-        </div>
         <div
             ref={timelineZoomRailRef}
             role="scrollbar"
