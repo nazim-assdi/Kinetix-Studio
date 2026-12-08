@@ -15,7 +15,15 @@ import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { createOpenTypeTextGeometry, getOpenTypeFontName } from '../engine/opentypeTextGeometry';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { KINETIX_3D_VIEWPORT_PROFILE } from '../engine/scene3dViewportProfile';
-import { parseShared3DScene, serializeShared3DScene } from '../engine/shared3dScene';
+import {
+  applySharedSceneKeyframes,
+  getSharedScenePropertyKeys,
+  parseShared3DScene,
+  removeSharedScenePropertyKeyframe,
+  serializeShared3DScene,
+  upsertSharedSceneKeyframe,
+  upsertSharedScenePropertyKeyframe,
+} from '../engine/shared3dScene';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
@@ -322,97 +330,32 @@ function collectSceneEntries(scene: THREE.Scene): SceneEntry[] {
   return entries;
 }
 
-function bezierCoordinate(t: number, a: number, b: number): number {
-  const inverse = 1 - t;
-  return 3 * inverse * inverse * t * a + 3 * inverse * t * t * b + t * t * t;
-}
-
-function bezierProgress(x: number, points: BezierPoints): number {
-  const [x1, y1, x2, y2] = points;
-  let low = 0;
-  let high = 1;
-  let parameter = THREE.MathUtils.clamp(x, 0, 1);
-  for (let iteration = 0; iteration < 12; iteration++) {
-    const estimate = bezierCoordinate(parameter, x1, x2);
-    if (Math.abs(estimate - x) < 0.0005) break;
-    if (estimate < x) low = parameter;
-    else high = parameter;
-    parameter = (low + high) * 0.5;
-  }
-  return bezierCoordinate(parameter, y1, y2);
-}
-
-function easeKeyframeProgress(progress: number, key: TransformKey, property?: 'position' | 'rotation' | 'scale'): number {
-  const t = THREE.MathUtils.clamp(progress, 0, 1);
-  const easing = property ? key.easingByProperty?.[property] ?? key.easing : key.easing;
-  const bezier = property ? key.bezierByProperty?.[property] ?? key.bezier : key.bezier;
-  if (easing === 'ease-in') return t * t;
-  if (easing === 'ease-out') return 1 - Math.pow(1 - t, 2);
-  if (easing === 'ease-in-out') return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-  if (easing === 'bezier') return bezierProgress(t, bezier ?? [0.42, 0, 0.58, 1]);
-  return t;
-}
-
 function applyKeyframes(scene: THREE.Scene, time: number): void {
-  scene.traverse((object) => {
-    const keys = object.userData.transformKeys as TransformKey[] | undefined;
-    if (!keys?.length) return;
-    const sorted = [...keys].sort((a, b) => a.time - b.time);
-    let before = sorted[0];
-    let after = sorted[sorted.length - 1];
-    for (let i = 0; i < sorted.length - 1; i++) {
-      if (time >= sorted[i].time && time <= sorted[i + 1].time) {
-        before = sorted[i];
-        after = sorted[i + 1];
-        break;
-      }
-      if (time < sorted[0].time) after = sorted[0];
-      if (time > sorted[sorted.length - 1].time) before = sorted[sorted.length - 1];
-    }
-    const span = Math.max(0.000001, after.time - before.time);
-    const linearT = THREE.MathUtils.clamp((time - before.time) / span, 0, 1);
-    const positionT = easeKeyframeProgress(linearT, before, 'position');
-    const rotationT = easeKeyframeProgress(linearT, before, 'rotation');
-    const scaleT = easeKeyframeProgress(linearT, before, 'scale');
-    const fovT = easeKeyframeProgress(linearT, before);
-    object.position.set(
-      THREE.MathUtils.lerp(before.position[0], after.position[0], positionT),
-      THREE.MathUtils.lerp(before.position[1], after.position[1], positionT),
-      THREE.MathUtils.lerp(before.position[2], after.position[2], positionT)
-    );
-    const q1 = new THREE.Quaternion(...before.quaternion);
-    const q2 = new THREE.Quaternion(...after.quaternion);
-    object.quaternion.copy(q1).slerp(q2, rotationT);
-    object.scale.set(
-      THREE.MathUtils.lerp(before.scale[0], after.scale[0], scaleT),
-      THREE.MathUtils.lerp(before.scale[1], after.scale[1], scaleT),
-      THREE.MathUtils.lerp(before.scale[2], after.scale[2], scaleT)
-    );
-    const perspectiveCamera = object as THREE.PerspectiveCamera;
-    if (perspectiveCamera.isPerspectiveCamera && (typeof before.fov === 'number' || typeof after.fov === 'number')) {
-      const fromFov = typeof before.fov === 'number' ? before.fov : perspectiveCamera.fov;
-      const toFov = typeof after.fov === 'number' ? after.fov : fromFov;
-      perspectiveCamera.fov = THREE.MathUtils.clamp(THREE.MathUtils.lerp(fromFov, toFov, fovT), 5, 150);
-      perspectiveCamera.updateProjectionMatrix();
-    }
-  });
+  applySharedSceneKeyframes(scene, time);
 }
 
 function buildAnimationClips(scene: THREE.Scene): THREE.AnimationClip[] {
   const tracks: THREE.KeyframeTrack[] = [];
   let duration = 0;
   scene.traverse((object) => {
-    const keys = object.userData.transformKeys as TransformKey[] | undefined;
-    if (!keys || keys.length < 2) return;
-    const sorted = [...keys].sort((a, b) => a.time - b.time);
-    const times = sorted.map((key) => key.time);
-    duration = Math.max(duration, times[times.length - 1] ?? 0);
-    const positions = sorted.flatMap((key) => key.position);
-    const rotations = sorted.flatMap((key) => key.quaternion);
-    const scales = sorted.flatMap((key) => key.scale);
-    tracks.push(new THREE.VectorKeyframeTrack(object.name + '.position', times, positions));
-    tracks.push(new THREE.QuaternionKeyframeTrack(object.name + '.quaternion', times, rotations));
-    tracks.push(new THREE.VectorKeyframeTrack(object.name + '.scale', times, scales));
+    const positions = getSharedScenePropertyKeys(object, 'position');
+    const rotations = getSharedScenePropertyKeys(object, 'rotation');
+    const scales = getSharedScenePropertyKeys(object, 'scale');
+    if (positions.length >= 2) {
+      const times = positions.map((key) => key.time);
+      duration = Math.max(duration, times[times.length - 1] ?? 0);
+      tracks.push(new THREE.VectorKeyframeTrack(object.name + '.position', times, positions.flatMap((key) => key.value)));
+    }
+    if (rotations.length >= 2) {
+      const times = rotations.map((key) => key.time);
+      duration = Math.max(duration, times[times.length - 1] ?? 0);
+      tracks.push(new THREE.QuaternionKeyframeTrack(object.name + '.quaternion', times, rotations.flatMap((key) => key.value)));
+    }
+    if (scales.length >= 2) {
+      const times = scales.map((key) => key.time);
+      duration = Math.max(duration, times[times.length - 1] ?? 0);
+      tracks.push(new THREE.VectorKeyframeTrack(object.name + '.scale', times, scales.flatMap((key) => key.value)));
+    }
   });
   return tracks.length ? [new THREE.AnimationClip('Kinetix Scene Animation', Math.max(0.1, duration), tracks)] : [];
 }
@@ -725,8 +668,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     if (selected) setInspector(readSnapshot(selected));
     else setInspector(null);
     if (selected) {
-      const keys = selected.userData.transformKeys as TransformKey[] | undefined;
-      setKeyframeCount(keys?.length ?? 0);
+      const propertyKeyCount = getSharedScenePropertyKeys(selected, 'position').length
+        + getSharedScenePropertyKeys(selected, 'rotation').length
+        + getSharedScenePropertyKeys(selected, 'scale').length;
+      setKeyframeCount(propertyKeyCount);
     } else setKeyframeCount(0);
   }, [onSceneDocumentChange]);
 
@@ -1247,26 +1192,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         if (!dragging && autoKeyRef.current && selectedRef.current) {
           const object = selectedRef.current;
           const time = Math.max(0, Math.round(timeRef.current * 30) / 30);
-          const key: TransformKey = {
-            time,
-            position: [object.position.x, object.position.y, object.position.z],
-            quaternion: [object.quaternion.x, object.quaternion.y, object.quaternion.z, object.quaternion.w],
-            scale: [object.scale.x, object.scale.y, object.scale.z],
-            easing: 'bezier',
-            bezier: [0.42, 0, 0.58, 1],
-          };
-          const cameraObject = object as THREE.PerspectiveCamera;
-          if (cameraObject.isPerspectiveCamera) key.fov = cameraObject.fov;
-          const previous = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
-          const existing = previous.find((item) => Math.abs(item.time - time) <= 0.015);
-          if (existing) {
-            key.easing = existing.easing ?? key.easing;
-            key.bezier = existing.bezier ?? key.bezier;
-            key.easingByProperty = existing.easingByProperty;
-            key.bezierByProperty = existing.bezierByProperty;
-          }
-          object.userData.transformKeys = [...previous.filter((item) => Math.abs(item.time - time) > 0.015), key].sort((a, b) => a.time - b.time);
-          setKeyframeCount((object.userData.transformKeys as TransformKey[]).length);
+          upsertSharedSceneKeyframe(object, time);
+          setKeyframeCount(
+            getSharedScenePropertyKeys(object, 'position').length
+            + getSharedScenePropertyKeys(object, 'rotation').length
+            + getSharedScenePropertyKeys(object, 'scale').length
+          );
           refreshScene();
         }
       });
@@ -1680,7 +1611,21 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       const endTime = startTime + duration;
       const kept = existing.filter((key) => key.time < startTime - 0.0001 || key.time > endTime + 0.0001);
       camera.userData.transformKeys = [...kept, ...keys].sort((a, b) => a.time - b.time);
-      setKeyframeCount((camera.userData.transformKeys as TransformKey[]).length);
+      (['position', 'rotation', 'scale'] as const).forEach((property) => {
+        getSharedScenePropertyKeys(camera, property)
+          .filter((propertyKey) => propertyKey.time >= startTime - 0.0001 && propertyKey.time <= endTime + 0.0001)
+          .forEach((propertyKey) => removeSharedScenePropertyKeyframe(camera, propertyKey.time, property));
+      });
+      keys.forEach((key) => {
+        upsertSharedScenePropertyKeyframe(camera, key.time, 'position', key.position);
+        upsertSharedScenePropertyKeyframe(camera, key.time, 'rotation', key.quaternion);
+        upsertSharedScenePropertyKeyframe(camera, key.time, 'scale', key.scale);
+      });
+      setKeyframeCount(
+        getSharedScenePropertyKeys(camera, 'position').length
+        + getSharedScenePropertyKeys(camera, 'rotation').length
+        + getSharedScenePropertyKeys(camera, 'scale').length
+      );
     };
 
     if (preset.category === 'Camera Move' || preset.category === 'Camera Transition') {
@@ -2004,25 +1949,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const recordKeyframe = useCallback(() => {
     const object = selectedRef.current;
     if (!object) return;
-    const key: TransformKey = {
-      time: currentTime,
-      position: [object.position.x, object.position.y, object.position.z],
-      quaternion: [object.quaternion.x, object.quaternion.y, object.quaternion.z, object.quaternion.w],
-      scale: [object.scale.x, object.scale.y, object.scale.z],
-      easing: 'bezier',
-      bezier: [0.42, 0, 0.58, 1],
-    };
-    const previous = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
-    const existing = previous.find((item) => Math.abs(item.time - currentTime) <= 0.015);
-    if (existing) {
-      key.easing = existing.easing ?? key.easing;
-      key.bezier = existing.bezier ?? key.bezier;
-      key.easingByProperty = existing.easingByProperty;
-      key.bezierByProperty = existing.bezierByProperty;
-    }
-    const next = previous.filter((item) => Math.abs(item.time - currentTime) > 0.015);
-    next.push(key);
-    object.userData.transformKeys = next.sort((a, b) => a.time - b.time);
+    upsertSharedSceneKeyframe(object, currentTime);
     refreshScene();
     setStatus('Transform keyframe recorded at ' + currentTime.toFixed(2) + 's');
   }, [currentTime, refreshScene]);
