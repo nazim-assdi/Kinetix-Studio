@@ -362,21 +362,47 @@ function buildAnimationClips(scene: THREE.Scene): THREE.AnimationClip[] {
 }
 
 function disposeObject(object: THREE.Object3D): void {
-  const disposeUsd = object.userData.kinetixUsdDispose;
-  if (typeof disposeUsd === 'function') {
-    try { disposeUsd(); } catch { /* Ignore USD worker cleanup errors. */ }
-    delete object.userData.kinetixUsdDispose;
-  }
-  const simulation = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
-  simulation?.dispose();
-  const volumeRig = object.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
-  volumeRig?.dispose();
+  const disposedGeometries = new Set<THREE.BufferGeometry>();
+  const disposedMaterials = new Set<THREE.Material>();
+  const disposedTextures = new Set<THREE.Texture>();
+
   object.traverse((node) => {
-    const mesh = node as THREE.Mesh;
-    if (mesh.geometry) mesh.geometry.dispose();
-    const material = mesh.material;
-    if (Array.isArray(material)) material.forEach((item) => item.dispose());
-    else if (material) material.dispose();
+    const disposeUsd = node.userData.kinetixUsdDispose;
+    if (typeof disposeUsd === 'function') {
+      try { disposeUsd(); } catch { /* Ignore USD worker cleanup errors. */ }
+      delete node.userData.kinetixUsdDispose;
+    }
+
+    const simulation = node.userData.kinetixSimulation as SceneSimulationRig | undefined;
+    simulation?.dispose();
+    delete node.userData.kinetixSimulation;
+    const volumeRig = node.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
+    volumeRig?.dispose();
+    delete node.userData.kinetixVolumeRig;
+
+    const goboTexture = node.userData.kinetixGoboTexture as THREE.Texture | undefined;
+    if (goboTexture && !disposedTextures.has(goboTexture)) {
+      disposedTextures.add(goboTexture);
+      goboTexture.dispose();
+    }
+
+    const renderable = node as THREE.Mesh;
+    if (renderable.geometry && !disposedGeometries.has(renderable.geometry)) {
+      disposedGeometries.add(renderable.geometry);
+      renderable.geometry.dispose();
+    }
+    const material = renderable.material;
+    if (Array.isArray(material)) {
+      material.forEach((item) => {
+        if (!disposedMaterials.has(item)) {
+          disposedMaterials.add(item);
+          item.dispose();
+        }
+      });
+    } else if (material && !disposedMaterials.has(material)) {
+      disposedMaterials.add(material);
+      material.dispose();
+    }
   });
 }
 
@@ -451,8 +477,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const previousHairGroomPointRef = useRef<THREE.Vector3 | null>(null);
   const sculptLevelsRef = useRef<WeakMap<THREE.Mesh, THREE.BufferGeometry[]>>(new WeakMap());
   const physicsWorldRef = useRef<RAPIER.World | null>(null);
-  const physicsBodiesRef = useRef<Map<THREE.Object3D, RAPIER.RigidBody>>(new Map());
+  const physicsBodiesRef = useRef<Map<THREE.Object3D, { body: RAPIER.RigidBody; localCenter: THREE.Vector3 }>>(new Map());
   const physicsFrameRef = useRef<number | null>(null);
+  const physicsInitTokenRef = useRef(0);
+  const physicsStartingRef = useRef(false);
   const [physicsActive, setPhysicsActive] = useState(false);
   const [isPathTracing, setIsPathTracing] = useState(false);
   const [pathTraceSamples, setPathTraceSamples] = useState(0);
@@ -1659,22 +1687,27 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
 
   const deleteSelected = useCallback(() => {
     const object = selectedRef.current;
-    if (!object || !sceneRef.current) return;
+    const scene = sceneRef.current;
+    if (!object || !scene) return;
+    if (physicsWorldRef.current || physicsStartingRef.current) stopPhysics();
     object.traverse((node) => {
-      const texture = node.userData.kinetixGoboTexture as THREE.Texture | undefined;
-      texture?.dispose();
+      const light = node as THREE.DirectionalLight | THREE.SpotLight;
+      if ((light.isDirectionalLight || light.isSpotLight) && light.target?.parent === scene) {
+        scene.remove(light.target);
+      }
     });
     object.parent?.remove(object);
     disposeObject(object);
     selectObject(null);
     setStatus('Object deleted');
-  }, [selectObject]);
+  }, [selectObject, stopPhysics]);
 
   const duplicateSelected = useCallback(() => {
     const object = selectedRef.current;
     const scene = sceneRef.current;
     if (!object || !scene) return;
     const sourceVolumeRig = object.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
+    const sourceSimulation = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
     let clone: THREE.Object3D;
     if (sourceVolumeRig) {
       const settingsCopy = { ...(object.userData.kinetixVolumeSettings as VolumeEmitterSettings) };
@@ -1686,27 +1719,42 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       clone.position.copy(object.position);
       clone.quaternion.copy(object.quaternion);
       clone.scale.copy(object.scale);
+    } else if (sourceSimulation) {
+      const created = sourceSimulation.type === 'cloth' ? createClothRig()
+        : sourceSimulation.type === 'soft-body' ? createSoftBodyRig()
+        : sourceSimulation.type === 'fem-soft-body' ? createFEMSoftBody()
+        : sourceSimulation.type === 'fluid' ? createFluidRig()
+        : createHairRig();
+      clone = created.root;
+      Object.assign(created.rig.settings, sourceSimulation.settings);
+      clone.userData.kinetixSimulation = created.rig;
+      clone.position.copy(object.position);
+      clone.quaternion.copy(object.quaternion);
+      clone.scale.copy(object.scale);
     } else {
       clone = object.clone(true);
     }
+
     clone.traverse((node) => {
+      if (node.userData.kinetixObject) node.userData.kinetixId = createId();
       const renderable = node as THREE.Mesh | THREE.Points;
       const isMesh = (renderable as THREE.Mesh).isMesh;
       const isPoints = (renderable as THREE.Points).isPoints;
       if (!isMesh && !isPoints) return;
+      if (renderable.geometry) renderable.geometry = renderable.geometry.clone();
       if (Array.isArray(renderable.material)) renderable.material = renderable.material.map((item) => item.clone());
-      else renderable.material = renderable.material.clone();
+      else if (renderable.material) renderable.material = renderable.material.clone();
       if (isMesh) {
-        const materials = Array.isArray(renderable.material) ? renderable.material : [renderable.material];
+        const materials = Array.isArray(renderable.material) ? renderable.material : renderable.material ? [renderable.material] : [];
         materials.forEach(ensureGoboMaterial);
       }
     });
     markObject(clone, object.userData.kinetixKind as SceneKind, object.name + ' Copy');
     clone.position.x += 0.7;
     clone.position.z += 0.35;
-    scene.add(clone);
+    (object.parent ?? scene).add(clone);
     selectObject(clone);
-    setStatus(sourceVolumeRig ? 'Independent fluid simulation duplicated' : 'Object duplicated');
+    setStatus(sourceVolumeRig || sourceSimulation ? 'Independent simulation duplicated' : 'Object duplicated');
   }, [ensureGoboMaterial, markObject, selectObject]);
 
   const recordKeyframe = useCallback(() => {
@@ -1776,12 +1824,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     const camera = cameraRef.current;
     const orbit = orbitRef.current;
     if (!object || !camera || !orbit) return;
+    object.updateWorldMatrix(true, false);
     const bounds = new THREE.Box3().setFromObject(object);
-    if (bounds.isEmpty()) return;
-    const center = bounds.getCenter(new THREE.Vector3());
-    const size = bounds.getSize(new THREE.Vector3());
-    const radius = Math.max(size.x, size.y, size.z, 1) * 1.65;
+    const center = bounds.isEmpty() ? object.getWorldPosition(new THREE.Vector3()) : bounds.getCenter(new THREE.Vector3());
+    const size = bounds.isEmpty() ? new THREE.Vector3(1, 1, 1) : bounds.getSize(new THREE.Vector3());
+    const radius = Math.max(size.x, size.y, size.z, 0.5) * 1.65;
     const direction = camera.position.clone().sub(orbit.target).normalize();
+    if (direction.lengthSq() < 1e-6) direction.set(1, 0.7, 1).normalize();
     orbit.target.copy(center);
     camera.position.copy(center).add(direction.multiplyScalar(radius));
     camera.near = Math.max(0.01, radius / 1000);
@@ -2306,6 +2355,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   }, []);
 
   const stopPhysics = useCallback(() => {
+    physicsInitTokenRef.current += 1;
+    physicsStartingRef.current = false;
     if (physicsFrameRef.current !== null) cancelAnimationFrame(physicsFrameRef.current);
     physicsFrameRef.current = null;
     physicsBodiesRef.current.clear();
@@ -2316,46 +2367,87 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   }, []);
 
   const startPhysics = useCallback(async () => {
+    if (physicsStartingRef.current) return;
     if (physicsWorldRef.current) { stopPhysics(); return; }
     const scene = sceneRef.current;
     if (!scene) return;
+    const initToken = ++physicsInitTokenRef.current;
+    physicsStartingRef.current = true;
     try {
+      setError('');
       setStatus('Initializing Rapier 3D physics...');
       await RAPIER.init();
+      if (initToken !== physicsInitTokenRef.current || sceneRef.current !== scene) return;
+
       const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
       world.createCollider(RAPIER.ColliderDesc.cuboid(100, 0.05, 100).setTranslation(0, -1, 0));
-      const bodies = new Map<THREE.Object3D, RAPIER.RigidBody>();
+      const bodies = new Map<THREE.Object3D, { body: RAPIER.RigidBody; localCenter: THREE.Vector3 }>();
+      scene.updateMatrixWorld(true);
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh;
-        if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || object.userData.kinetixStudioHelper || object.parent !== scene) return;
+        if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || !mesh.visible) return;
+
+        let ancestor = mesh.parent;
+        let excludedByAncestor = false;
+        while (ancestor && ancestor !== scene) {
+          if (!ancestor.visible || ancestor.userData.kinetixStudioHelper || ancestor.userData.kinetixSimulation
+            || ancestor.userData.kinetixVolumeRig || ancestor.userData.kinetixParticleEmitter) {
+            excludedByAncestor = true;
+            break;
+          }
+          ancestor = ancestor.parent;
+        }
+        if (excludedByAncestor || object.userData.kinetixStudioHelper
+          || object.userData.kinetixSimulation || object.userData.kinetixVolumeRig
+          || object.userData.kinetixParticleEmitter) return;
+
+        if (!mesh.matrixAutoUpdate) {
+          mesh.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
+          mesh.matrixAutoUpdate = true;
+        }
+        mesh.updateWorldMatrix(true, false);
         mesh.geometry.computeBoundingBox();
         const bounds = mesh.geometry.boundingBox;
         if (!bounds) return;
+        const localCenter = bounds.getCenter(new THREE.Vector3());
         const localSize = bounds.getSize(new THREE.Vector3());
+        if (localSize.lengthSq() < 1e-8) return;
         const worldScale = mesh.getWorldScale(new THREE.Vector3());
         const half = localSize.multiply(worldScale).multiplyScalar(0.5);
         const halfX = Math.max(0.025, Math.abs(half.x));
         const halfY = Math.max(0.025, Math.abs(half.y));
         const halfZ = Math.max(0.025, Math.abs(half.z));
-        const position = mesh.getWorldPosition(new THREE.Vector3());
+        const worldCenter = mesh.localToWorld(localCenter.clone());
         const rotation = mesh.getWorldQuaternion(new THREE.Quaternion());
         const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
-          .setTranslation(position.x, position.y, position.z)
+          .setTranslation(worldCenter.x, worldCenter.y, worldCenter.z)
           .setRotation({ x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w })
           .setLinearDamping(0.08)
           .setAngularDamping(0.12)
           .setCcdEnabled(true);
         const body = world.createRigidBody(bodyDesc);
         world.createCollider(RAPIER.ColliderDesc.cuboid(halfX, halfY, halfZ).setFriction(0.65).setRestitution(0.08), body);
-        bodies.set(mesh, body);
+        bodies.set(mesh, { body, localCenter });
       });
+
+      if (initToken !== physicsInitTokenRef.current || sceneRef.current !== scene) {
+        world.free();
+        return;
+      }
+      if (bodies.size === 0) {
+        world.free();
+        setError('Add a visible mesh or import a 3D model before starting physics.');
+        setStatus('No physics-ready mesh objects found');
+        return;
+      }
+
       physicsWorldRef.current = world;
       physicsBodiesRef.current = bodies;
       let previousTime = 0;
       let accumulator = 0;
       const fixedStep = 1 / 60;
       const tick = (now: number) => {
-        if (physicsWorldRef.current !== world) return;
+        if (physicsWorldRef.current !== world || sceneRef.current !== scene) return;
         const delta = previousTime ? Math.min(0.05, (now - previousTime) / 1000) : fixedStep;
         previousTime = now;
         accumulator += delta;
@@ -2363,14 +2455,29 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           world.step();
           accumulator -= fixedStep;
         }
-        bodies.forEach((body, object) => {
-          const translation = body.translation();
-          const rotation = body.rotation();
-          object.position.set(translation.x, translation.y, translation.z);
-          object.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
+        bodies.forEach(({ body: rigidBody, localCenter }, object) => {
+          const translation = rigidBody.translation();
+          const rotationData = rigidBody.rotation();
+          const worldRotation = new THREE.Quaternion(rotationData.x, rotationData.y, rotationData.z, rotationData.w).normalize();
+          const worldCenter = new THREE.Vector3(translation.x, translation.y, translation.z);
+          const worldScale = object.getWorldScale(new THREE.Vector3());
+          const worldOrigin = worldCenter.sub(localCenter.clone().multiply(worldScale).applyQuaternion(worldRotation));
+          const parent = object.parent;
+          if (parent) {
+            parent.updateWorldMatrix(true, false);
+            object.position.copy(parent.worldToLocal(worldOrigin));
+            const parentWorldRotation = parent.getWorldQuaternion(new THREE.Quaternion());
+            object.quaternion.copy(parentWorldRotation.invert().multiply(worldRotation));
+          } else {
+            object.position.copy(worldOrigin);
+            object.quaternion.copy(worldRotation);
+          }
           object.updateMatrixWorld(true);
         });
-        if (now % 80 < 17) refreshScene();
+        if (now - lastUiRef.current > 80) {
+          lastUiRef.current = now;
+          refreshScene();
+        }
         physicsFrameRef.current = requestAnimationFrame(tick);
       };
       setPhysicsActive(true);
@@ -2379,16 +2486,33 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     } catch (cause) {
       stopPhysics();
       setError(cause instanceof Error ? 'Physics initialization failed: ' + cause.message : 'Physics engine could not start.');
+    } finally {
+      if (initToken === physicsInitTokenRef.current) physicsStartingRef.current = false;
     }
   }, [refreshScene, stopPhysics]);
 
   useEffect(() => () => {
+    physicsInitTokenRef.current += 1;
+    physicsStartingRef.current = false;
     if (physicsFrameRef.current !== null) cancelAnimationFrame(physicsFrameRef.current);
     physicsFrameRef.current = null;
     physicsBodiesRef.current.clear();
     physicsWorldRef.current?.free();
     physicsWorldRef.current = null;
   }, []);
+
+  useEffect(() => {
+    if (isOpen) return;
+    if (physicsWorldRef.current || physicsStartingRef.current) stopPhysics();
+    playingRef.current = false;
+    setIsPlaying(false);
+    setPhysicsActive(false);
+    setSculptMode(false);
+    setHairGroomMode(false);
+    setMaskMode(false);
+    setCurveEditorOpen(false);
+    setShowPolyHavenLibrary(false);
+  }, [isOpen, stopPhysics]);
 
   const applyProceduralGeometry = useCallback((geometry: THREE.BufferGeometry, instances: THREE.Matrix4[]) => {
     const scene = sceneRef.current;
