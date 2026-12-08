@@ -310,7 +310,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         if (!response.ok) return;
         const manifest = await response.json() as { assets?: Array<{
           id: string; name: string; category: string; description?: string; file: string;
-          license?: string; source?: string; sourceUrl?: string;
+          durationSeconds?: number | null; license?: string; source?: string; sourceUrl?: string;
         }> };
         if (cancelled || !Array.isArray(manifest.assets)) return;
         const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
@@ -322,7 +322,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           description: (asset.category || 'Sound Effect') + ' · ' + (asset.source || 'Recorded') + ' · ' + (asset.license || 'CC0'),
           accentColor: '#14B8A6',
           audioAssetUrl: baseUrl + '/audio/recorded-sfx/' + asset.file.split('/').map(encodeURIComponent).join('/'),
-          audioAssetDuration: 2.5,
+          audioAssetDuration: asset.durationSeconds ?? 2.5,
           audioAssetLicense: asset.license || 'CC0-1.0',
           audioAssetSource: asset.sourceUrl || 'https://kenney.nl/assets',
         })));
