@@ -81,6 +81,9 @@ export function serializeShared3DScene(scene: THREE.Scene): string {
   documentRoot.userData.kinetixSharedSceneVersion = 1;
   try {
     roots.forEach((object) => documentRoot.add(cloneForSharedScene(object)));
+    // Object3D.position/quaternion/scale can be newer than .matrix between
+    // editor events; update the full hierarchy before Object3D.toJSON serializes it.
+    documentRoot.updateMatrixWorld(true);
     return JSON.stringify(documentRoot.toJSON());
   } catch (error) {
     console.warn('Kinetix shared 3D scene snapshot was skipped:', error);
