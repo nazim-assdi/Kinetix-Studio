@@ -39,10 +39,10 @@ function buildExtensionDocument(payload: KinetixExtensionPanelPayload): string {
     'layers:Object.freeze({add:kind=>call("layer.add",kind||"text")}),ui:Object.freeze({notify:message=>call("ui.notify",String(message||""))})});' +
     'window.dispatchEvent(new CustomEvent("kinetix-extension-ready"));})();</script>';
   const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\' data: blob:; style-src \'unsafe-inline\' data:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src \'none\'; object-src \'none\'; frame-src \'none\'; form-action \'none\'; base-uri \'none\'">';
-  const html = payload.html.replace(/<base\b[^>]*>/gi, '').replace(/<meta\b[^>]*http-equiv\s*=\\s*["']?Content-Security-Policy["']?[^>]*>/gi, '');
+  const html = payload.html.replace(/<base\b[^>]*>/gi, '').replace(/<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy["']?[^>]*>/gi, '');
   const additions = csp + bootstrap;
-  return /<head\\b[^>]*>/i.test(html)
-    ? html.replace(/<head\\b[^>]*>/i, (head) => head + additions)
+  return /<head\b[^>]*>/i.test(html)
+    ? html.replace(/<head\b[^>]*>/i, (head) => head + additions)
     : '<!doctype html><html><head>' + additions + '</head><body>' + html + '</body></html>';
 }
 
