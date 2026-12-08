@@ -358,8 +358,10 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const defaultFontRef = useRef<Font | null>(null);
   const [defaultFontVersion, setDefaultFontVersion] = React.useState(0);
   const [clipRecordsVersion, setClipRecordsVersion] = React.useState(0);
+  const selectedClipIdRef = useRef(selectedClipId);
 
   useEffect(() => { targetOrbitRef.current = orbit; }, [orbit]);
+  useEffect(() => { selectedClipIdRef.current = selectedClipId; }, [selectedClipId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -635,7 +637,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             record.mixer = mixer;
           }
           record.root.updateMatrixWorld(true);
-          if (selectedClipId === record.clipId && selectedHelperRef.current) {
+          if (selectedClipIdRef.current === record.clipId && selectedHelperRef.current) {
             selectedHelperRef.current.setFromObject(record.root);
             selectedHelperRef.current.visible = true;
           }
@@ -654,7 +656,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         record.modelRoot = undefined;
       });
     };
-  }, [clipRecordsVersion, clips, selectedClipId]);
+  }, [clipRecordsVersion, clips]);
 
   useEffect(() => {
     const selectedTrackIds = new Set(
