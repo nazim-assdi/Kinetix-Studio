@@ -2715,7 +2715,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               aria-valuenow={Math.round(timelineScrollTop)}
               onPointerDown={handleTimelineVerticalRailPointerDown}
               onKeyDown={handleTimelineVerticalRailKeyDown}
-              className={`relative my-1 mr-1 w-3 shrink-0 rounded-full border border-[#2B394D] bg-[#151F2C] shadow-inner outline-none focus-visible:ring-1 focus-visible:ring-[#60A5FA] ${timelineVerticalMetrics.maxScroll > 0 ? 'cursor-pointer' : 'opacity-35'}`}
+              className={`relative my-1 mr-1 w-3 shrink-0 rounded-full border border-[#252D39] bg-[#151922] shadow-inner outline-none focus-visible:ring-1 focus-visible:ring-[#60A5FA] ${timelineVerticalMetrics.maxScroll > 0 ? 'cursor-pointer' : 'opacity-35'}`}
             >
               <div
                 onPointerDown={beginTimelineVerticalDrag}
@@ -2727,7 +2727,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   left: 1,
                   right: 1,
                 }}
-                className="absolute rounded-full border border-[#739CC7] bg-[#385E87] cursor-grab active:cursor-grabbing"
+                className="absolute rounded-full border-2 border-[#151922] bg-[#536174] hover:bg-[#7890AD] cursor-grab active:cursor-grabbing"
               />
             </div>
           </div>
@@ -2751,18 +2751,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               pendingZoomAnchorRef.current = { time: anchorTime, viewportX };
               setPxPerSecond((value) => clamp(Math.round(value * (event.deltaY < 0 ? 1.15 : 1 / 1.15)), 4, maxTimelineZoom));
             }}
-            className="relative mx-2 mb-1 mt-1 h-3 shrink-0 cursor-pointer rounded-full border border-[#2B394D] bg-[#151F2C] shadow-inner"
+            className="relative mx-2 mb-1 mt-1 h-3 shrink-0 cursor-pointer rounded-full border border-[#252D39] bg-[#151922] shadow-inner"
           >
             <div
               onPointerDown={(event) => beginTimelineZoomDrag(event, 'pan')}
               title="Drag to pan the visible timeline range"
               style={{ left: timelineThumbLeft, width: timelineThumbWidth, minWidth: 18 }}
-              className="absolute top-0 h-full cursor-grab rounded-full border border-[#739CC7] bg-[#385E87] active:cursor-grabbing"
+              className="absolute top-0 h-full cursor-grab rounded-full border border-2 border-[#151922] bg-[#536174] hover:bg-[#7890AD] active:cursor-grabbing"
             >
               <button type="button" aria-label="Zoom timeline from the left edge" onPointerDown={(event) => beginTimelineZoomDrag(event, 'left')}
-                className="absolute -left-0.5 -top-1 h-5 w-2 cursor-ew-resize rounded-sm border border-[#A9C9EA] bg-[#8DB8E5]" />
+                className="absolute -left-0.5 -top-1 h-5 w-2 cursor-ew-resize rounded-sm border border-[#718096] bg-[#536174]" />
               <button type="button" aria-label="Zoom timeline from the right edge" onPointerDown={(event) => beginTimelineZoomDrag(event, 'right')}
-                className="absolute -right-0.5 -top-1 h-5 w-2 cursor-ew-resize rounded-sm border border-[#A9C9EA] bg-[#8DB8E5]" />
+                className="absolute -right-0.5 -top-1 h-5 w-2 cursor-ew-resize rounded-sm border border-[#718096] bg-[#536174]" />
             </div>
           </div>
         </div>
