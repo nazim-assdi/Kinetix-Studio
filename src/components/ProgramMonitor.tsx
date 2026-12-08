@@ -56,6 +56,7 @@ import {
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
 import type { HdrPrimaries, HdrTimelineCompositor } from '../renderer/hdrTimelineCompositor';
+import { KINETIX_KINETIX_DEFAULT_ORBIT_VIEW } from '../engine/scene3dViewportProfile';
 import {
   createHdrTimelineCompositor,
   linearFloat32ToSrgb8Display,
@@ -95,9 +96,7 @@ function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>,
   };
 }
 
-const DEFAULT_ORBIT_VIEW: ViewportOrbitState = {
-  yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0,
-};
+
 
 type OrbitRotationAxis = 'x' | 'y' | 'z';
 
@@ -475,7 +474,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       setHdrCompositor(null);
     };
   }, []);
-  const [orbitView, setOrbitView] = useState<ViewportOrbitState>(DEFAULT_ORBIT_VIEW);
+  const [orbitView, setOrbitView] = useState<ViewportOrbitState>(KINETIX_DEFAULT_ORBIT_VIEW);
   const previewOverflow = Math.round(Math.min(800, Math.max(240, Math.max(composition.width, composition.height) * 0.35)));
   const heavyPreviewSequence = composition.width * composition.height >= 8_294_400 || clips.length >= 48;
   const basePreviewRenderScale = previewQuality === 'low-latency' ? 0.35
@@ -1692,7 +1691,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               <input aria-label="3D Orbit Zoom" title={`3D Orbit Zoom · ${orbitView.zoom.toFixed(1)}×`} type="range" min={0.2} max={15} step={0.1} value={orbitView.zoom} onChange={(event) => setOrbitView((current) => ({ ...current, zoom: Number(event.target.value) }))} className="w-20 studio-slider" />
               <span className="w-8 text-center font-mono-tabular text-[9px] text-[#D8C8F9]">{orbitView.zoom.toFixed(1)}×</span>
               <button type="button" onClick={() => setOrbitView((current) => ({ ...current, zoom: Math.min(15, current.zoom * 1.2) }))} title="3D Zoom In" aria-label="3D Zoom In" className="rounded p-1 text-[#C4B5FD] hover:bg-[#332747]"><ZoomIn className="h-3 w-3" /></button>
-              <button type="button" onClick={() => setOrbitView(DEFAULT_ORBIT_VIEW)} title="Reset Orbit Camera" className="rounded border border-[#493A61] px-1.5 py-1 text-[9px] text-[#D8C8F9] hover:bg-[#332747]">Reset</button>
+              <button type="button" onClick={() => setOrbitView(KINETIX_DEFAULT_ORBIT_VIEW)} title="Reset Orbit Camera" className="rounded border border-[#493A61] px-1.5 py-1 text-[9px] text-[#D8C8F9] hover:bg-[#332747]">Reset</button>
             </div>
           )}
 
