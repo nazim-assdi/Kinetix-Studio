@@ -17,13 +17,17 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { KINETIX_3D_VIEWPORT_PROFILE } from '../engine/scene3dViewportProfile';
 import {
   applySharedSceneKeyframes,
+  getSharedSceneChannelKeys,
   getSharedScenePropertyKeys,
   parseShared3DScene,
   removeSharedScenePropertyKeyframe,
   serializeShared3DScene,
+  upsertSharedSceneChannelKeyframe,
   upsertSharedSceneKeyframe,
   upsertSharedScenePropertyKeyframe,
+  updateSharedSceneChannelKeyframe,
   updateSharedScenePropertyKeyframe,
+  type SharedSceneTransformChannel,
 } from '../engine/shared3dScene';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
@@ -63,7 +67,7 @@ import {
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
 type SculptMaskTool = 'brush' | 'blur' | 'smudge' | 'rectangle' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
 type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model' | 'volume' | 'simulation';
-type TransformProperty = 'position' | 'rotation' | 'scale';
+type TransformProperty = SharedSceneTransformChannel;
 type TransformKey = {
   time: number;
   position: [number, number, number];
@@ -339,20 +343,26 @@ function applyKeyframes(scene: THREE.Scene, time: number): void {
 function buildAnimationClips(scene: THREE.Scene): THREE.AnimationClip[] {
   const tracks: THREE.KeyframeTrack[] = [];
   let duration = 0;
+  const axes = [
+    { channel: 'positionX', path: '.position[x]', radians: false },
+    { channel: 'positionY', path: '.position[y]', radians: false },
+    { channel: 'positionZ', path: '.position[z]', radians: false },
+    { channel: 'rotationX', path: '.rotation[x]', radians: true },
+    { channel: 'rotationY', path: '.rotation[y]', radians: true },
+    { channel: 'rotationZ', path: '.rotation[z]', radians: true },
+  ] as const;
   scene.traverse((object) => {
-    const positions = getSharedScenePropertyKeys(object, 'position');
-    const rotations = getSharedScenePropertyKeys(object, 'rotation');
+    axes.forEach(({ channel, path, radians }) => {
+      const keys = getSharedSceneChannelKeys(object, channel);
+      if (keys.length < 2) return;
+      const times = keys.map((key) => key.time);
+      duration = Math.max(duration, times[times.length - 1] ?? 0);
+      const values = keys.map((key) => radians
+        ? THREE.MathUtils.degToRad(key.value as number)
+        : key.value as number);
+      tracks.push(new THREE.NumberKeyframeTrack(object.name + path, times, values));
+    });
     const scales = getSharedScenePropertyKeys(object, 'scale');
-    if (positions.length >= 2) {
-      const times = positions.map((key) => key.time);
-      duration = Math.max(duration, times[times.length - 1] ?? 0);
-      tracks.push(new THREE.VectorKeyframeTrack(object.name + '.position', times, positions.flatMap((key) => key.value)));
-    }
-    if (rotations.length >= 2) {
-      const times = rotations.map((key) => key.time);
-      duration = Math.max(duration, times[times.length - 1] ?? 0);
-      tracks.push(new THREE.QuaternionKeyframeTrack(object.name + '.quaternion', times, rotations.flatMap((key) => key.value)));
-    }
     if (scales.length >= 2) {
       const times = scales.map((key) => key.time);
       duration = Math.max(duration, times[times.length - 1] ?? 0);
@@ -671,8 +681,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     if (selected) setInspector(readSnapshot(selected));
     else setInspector(null);
     if (selected) {
-      const propertyKeyCount = getSharedScenePropertyKeys(selected, 'position').length
-        + getSharedScenePropertyKeys(selected, 'rotation').length
+      const propertyKeyCount = (
+        ['positionX', 'positionY', 'positionZ', 'rotationX', 'rotationY', 'rotationZ'] as const
+      ).reduce((sum, channel) => sum + getSharedSceneChannelKeys(selected, channel).length, 0)
         + getSharedScenePropertyKeys(selected, 'scale').length;
       setKeyframeCount(propertyKeyCount);
     } else setKeyframeCount(0);
@@ -1196,11 +1207,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           const object = selectedRef.current;
           const time = Math.max(0, Math.round(timeRef.current * 30) / 30);
           upsertSharedSceneKeyframe(object, time);
-          setKeyframeCount(
-            getSharedScenePropertyKeys(object, 'position').length
-            + getSharedScenePropertyKeys(object, 'rotation').length
-            + getSharedScenePropertyKeys(object, 'scale').length
-          );
+          setKeyframeCount((
+            ['positionX', 'positionY', 'positionZ', 'rotationX', 'rotationY', 'rotationZ'] as const
+          ).reduce((sum, channel) => sum + getSharedSceneChannelKeys(object, channel).length, 0)
+            + getSharedScenePropertyKeys(object, 'scale').length);
           refreshScene();
         }
       });
@@ -1626,16 +1636,28 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         rotation: retainedRotationKeys,
         scale: retainedScaleKeys,
       };
+      const retainedAxisTracks = { ...((camera.userData.transformAxisTracks as Record<string, unknown> | undefined) ?? {}) };
+      (['positionX', 'positionY', 'positionZ', 'rotationX', 'rotationY', 'rotationZ'] as const).forEach((channel) => {
+        retainedAxisTracks[channel] = getSharedSceneChannelKeys(camera, channel)
+          .filter((propertyKey) => propertyKey.time < startTime - 0.0001 || propertyKey.time > endTime + 0.0001);
+      });
+      camera.userData.transformAxisTracks = retainedAxisTracks;
       keys.forEach((key) => {
         upsertSharedScenePropertyKeyframe(camera, key.time, 'position', key.position);
         upsertSharedScenePropertyKeyframe(camera, key.time, 'rotation', key.quaternion);
         upsertSharedScenePropertyKeyframe(camera, key.time, 'scale', key.scale);
+        upsertSharedSceneChannelKeyframe(camera, key.time, 'positionX', key.position[0]);
+        upsertSharedSceneChannelKeyframe(camera, key.time, 'positionY', key.position[1]);
+        upsertSharedSceneChannelKeyframe(camera, key.time, 'positionZ', key.position[2]);
+        const euler = new THREE.Euler().setFromQuaternion(new THREE.Quaternion(...key.quaternion), 'XYZ');
+        upsertSharedSceneChannelKeyframe(camera, key.time, 'rotationX', THREE.MathUtils.radToDeg(euler.x));
+        upsertSharedSceneChannelKeyframe(camera, key.time, 'rotationY', THREE.MathUtils.radToDeg(euler.y));
+        upsertSharedSceneChannelKeyframe(camera, key.time, 'rotationZ', THREE.MathUtils.radToDeg(euler.z));
       });
-      setKeyframeCount(
-        getSharedScenePropertyKeys(camera, 'position').length
-        + getSharedScenePropertyKeys(camera, 'rotation').length
-        + getSharedScenePropertyKeys(camera, 'scale').length
-      );
+      setKeyframeCount((
+        ['positionX', 'positionY', 'positionZ', 'rotationX', 'rotationY', 'rotationZ'] as const
+      ).reduce((sum, channel) => sum + getSharedSceneChannelKeys(camera, channel).length, 0)
+        + getSharedScenePropertyKeys(camera, 'scale').length);
     };
 
     if (preset.category === 'Camera Move' || preset.category === 'Camera Transition') {
@@ -1968,7 +1990,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     const object = selectedRef.current;
     if (!object) return;
     if (property && typeof time === 'number') {
-      const selectedTrackKey = getSharedScenePropertyKeys(object, property)
+      const selectedTrackKey = getSharedSceneChannelKeys(object, property)
         .find((key) => Math.abs(key.time - time) <= 0.015);
       if (!selectedTrackKey) return;
       setCurveEditorTarget({ property, time });
@@ -1988,7 +2010,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     const object = selectedRef.current;
     if (!object) return;
     if (curveEditorTarget) {
-      updateSharedScenePropertyKeyframe(object, curveEditorTarget.time, curveEditorTarget.property, {
+      updateSharedSceneChannelKeyframe(object, curveEditorTarget.time, curveEditorTarget.property, {
         easing: 'bezier',
         bezier: [...curvePoints] as BezierPoints,
       });
