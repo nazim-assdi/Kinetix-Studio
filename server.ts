@@ -508,6 +508,378 @@ app.post('/api/graphic-generate', requireAiAccessKey, rateLimitAiRequests, async
   }
 });
 
+
+type CachedOnlineAsset = {
+  id: string;
+  provider: 'polyhaven' | 'ambientcg' | 'openverse';
+  title: string;
+  url: string;
+  filename: string;
+  contentType?: string;
+  expiresAt: number;
+};
+
+const onlineAssetCache = new Map<string, CachedOnlineAsset>();
+const ONLINE_ASSET_CACHE_MS = 15 * 60 * 1000;
+const ONLINE_ASSET_MAX_BYTES = 80 * 1024 * 1024;
+const ONLINE_ASSET_USER_AGENT = 'Kinetix-Studio-Online-Asset-Library/1.0 (+https://github.com/nazim-assdi/Kinetix-Studio)';
+
+function assetCacheKey(provider: string, id: string) {
+  return provider + ':' + id;
+}
+
+function rememberOnlineAsset(record: CachedOnlineAsset) {
+  onlineAssetCache.set(assetCacheKey(record.provider, record.id), record);
+  if (onlineAssetCache.size > 1200) {
+    const now = Date.now();
+    for (const [key, value] of onlineAssetCache) {
+      if (value.expiresAt <= now || onlineAssetCache.size > 900) onlineAssetCache.delete(key);
+    }
+  }
+}
+
+function isPublicHttpsUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.localhost') || host === '::1' || host === '0.0.0.0') return false;
+    if (/^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchOnlineJson(url: string, provider: CachedOnlineAsset['provider']) {
+  const headers: Record<string, string> = { Accept: 'application/json', 'User-Agent': ONLINE_ASSET_USER_AGENT };
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(18000) });
+  if (!response.ok) throw new Error(provider + ' returned HTTP ' + response.status + '.');
+  return await response.json() as unknown;
+}
+
+function getHttpStrings(value: unknown, output: string[] = [], depth = 0): string[] {
+  if (depth > 8 || !value || typeof value !== 'object') return output;
+  if (Array.isArray(value)) {
+    for (const item of value) getHttpStrings(item, output, depth + 1);
+    return output;
+  }
+  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof nested === 'string' && /^https:\/\//i.test(nested) &&
+        /(url|link|download|raw|preview|thumb|image)/i.test(key)) output.push(nested);
+    else getHttpStrings(nested, output, depth + 1);
+  }
+  return output;
+}
+
+function getFirstImageUrl(value: unknown, depth = 0): string | undefined {
+  if (depth > 7 || !value) return undefined;
+  if (typeof value === 'string') {
+    return /^https:\/\//i.test(value) && /\.(?:jpe?g|png|webp)(?:[?#]|$)/i.test(value) ? value : undefined;
+  }
+  if (Array.isArray(value)) {
+    for (const nested of value) {
+      const result = getFirstImageUrl(nested, depth + 1);
+      if (result) return result;
+    }
+    return undefined;
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    for (const key of ['thumbnail', 'thumbnailUrl', 'small', 'preview', 'previewUrl', 'image', 'url']) {
+      const result = getFirstImageUrl(record[key], depth + 1);
+      if (result) return result;
+    }
+    for (const nested of Object.values(record)) {
+      const result = getFirstImageUrl(nested, depth + 1);
+      if (result) return result;
+    }
+  }
+  return undefined;
+}
+
+function collectPolyhavenFiles(value: unknown, pathParts: string[] = [], output: Array<{
+  url: string; size: number; path: string[];
+}> = []): Array<{ url: string; size: number; path: string[] }> {
+  if (!value || typeof value !== 'object') return output;
+  if (Array.isArray(value)) {
+    value.forEach((nested, index) => collectPolyhavenFiles(nested, [...pathParts, String(index)], output));
+    return output;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.url === 'string' && /^https:\/\//i.test(record.url)) {
+    output.push({ url: record.url, size: Number(record.size) || 0, path: pathParts });
+    return output;
+  }
+  for (const [key, nested] of Object.entries(record)) {
+    collectPolyhavenFiles(nested, [...pathParts, key], output);
+  }
+  return output;
+}
+
+function choosePolyhavenFile(records: Array<{ url: string; size: number; path: string[] }>, kind: string) {
+  const withinLimit = records.filter((record) => !record.size || record.size <= ONLINE_ASSET_MAX_BYTES);
+  const candidates = withinLimit.length ? withinLimit : records;
+  const extension = (record: typeof candidates[number]) => {
+    try { return new URL(record.url).pathname.toLowerCase().split('.').pop() || ''; } catch { return ''; }
+  };
+  const score = (record: typeof candidates[number]) => {
+    const path = record.path.join('/').toLowerCase();
+    const ext = extension(record);
+    let value = 0;
+    if (kind === 'models') {
+      value += ext === 'glb' ? -100 : ext === 'gltf' ? -80 : ext === 'zip' && path.includes('gltf') ? -65 : 20;
+    } else if (kind === 'hdris') {
+      value += ext === 'hdr' ? -80 : ext === 'exr' ? -60 : 20;
+    } else {
+      value += ext === 'zip' ? -80 : ext === 'jpg' || ext === 'jpeg' || ext === 'png' ? -20 : 10;
+    }
+    if (path.includes('2k')) value -= 20;
+    else if (path.includes('1k')) value -= 14;
+    else if (path.includes('4k')) value += 6;
+    else if (path.includes('8k') || path.includes('16k') || path.includes('24k')) value += 35;
+    if (path.includes('diffuse') || path.includes('basecolor') || path.includes('albedo')) value -= 8;
+    if (record.size && record.size > 45 * 1024 * 1024) value += 50;
+    return value;
+  };
+  return [...candidates].sort((a, b) => score(a) - score(b))[0];
+}
+
+app.get('/api/online-assets', async (req, res) => {
+  try {
+    const provider = String(req.query.provider || '');
+    const kind = String(req.query.kind || 'all');
+    const query = String(req.query.q || '').trim().slice(0, 120);
+    const limit = Math.max(1, Math.min(40, Number(req.query.limit) || 24));
+    const includeAttribution = req.query.includeAttribution === 'true';
+    if (!['polyhaven', 'ambientcg', 'openverse'].includes(provider)) {
+      res.status(400).json({ error: 'Choose a supported online asset provider.' });
+      return;
+    }
+
+    const assets: Array<Record<string, unknown>> = [];
+    if (provider === 'polyhaven') {
+      const validKinds = new Set(['all', 'textures', 'hdris', 'models']);
+      if (!validKinds.has(kind)) {
+        res.status(400).json({ error: 'Unsupported Poly Haven category.' });
+        return;
+      }
+      const catalogue = await fetchOnlineJson(
+        'https://api.polyhaven.com/assets?t=' + encodeURIComponent(kind),
+        'polyhaven'
+      ) as Record<string, Record<string, unknown>>;
+      const normalizedQuery = query.toLowerCase();
+      for (const [id, metadata] of Object.entries(catalogue || {})) {
+        const typeValue = metadata?.type;
+        const actualKind = typeValue === 2 || typeValue === 'models' ? 'models'
+          : typeValue === 1 || typeValue === 'textures' ? 'textures'
+            : typeValue === 0 || typeValue === 'hdris' ? 'hdris' : kind;
+        if (kind !== 'all' && actualKind !== kind) continue;
+        const name = String(metadata?.name || id);
+        const description = String(metadata?.description || '');
+        const category = String(metadata?.category || '');
+        const tags = Array.isArray(metadata?.tags) ? metadata.tags.map(String) : [];
+        const haystack = [name, description, category, ...tags].join(' ').toLowerCase();
+        if (normalizedQuery && !haystack.includes(normalizedQuery)) continue;
+        const sourceUrl = 'https://polyhaven.com/a/' + encodeURIComponent(id);
+        const thumb = typeof metadata?.thumbnail_url === 'string' ? metadata.thumbnail_url : '';
+        const record = {
+          id, provider: 'polyhaven', title: name, kind: actualKind,
+          description: description.slice(0, 420), thumbnail: thumb,
+          sourceUrl, downloadUrl: '/api/online-assets/download?provider=polyhaven&id=' + encodeURIComponent(id) + '&kind=' + encodeURIComponent(actualKind),
+          license: 'CC0', licenseUrl: 'https://polyhaven.com/license',
+          tags, downloadCount: Number(metadata?.download_count) || 0,
+          format: actualKind === 'models' ? 'glb / gltf' : actualKind === 'hdris' ? 'hdr / exr' : 'pbr maps',
+        };
+        rememberOnlineAsset({
+          id, provider: 'polyhaven', title: name, url: sourceUrl,
+          filename: id + (actualKind === 'models' ? '.glb' : actualKind === 'hdris' ? '.hdr' : '.zip'),
+          contentType: 'application/octet-stream', expiresAt: Date.now() + ONLINE_ASSET_CACHE_MS,
+        });
+        assets.push(record);
+        if (assets.length >= limit) break;
+      }
+    } else if (provider === 'ambientcg') {
+      const typeMap: Record<string, string> = {
+        all: 'material,hdri,3d-model,plain-image,decal,atlas,brush,terrain',
+        material: 'material', hdri: 'hdri', '3d-model': '3d-model',
+        'plain-image': 'plain-image', decal: 'decal', atlas: 'atlas',
+      };
+      const selectedTypes = typeMap[kind];
+      if (!selectedTypes) {
+        res.status(400).json({ error: 'Unsupported ambientCG category.' });
+        return;
+      }
+      const params = new URLSearchParams({
+        type: selectedTypes, q: query, limit: String(limit),
+        sort: 'popular', include: 'title,type,shortDescription,longDescription,url,tags,downloads,previews,thumbnails,dimensions',
+      });
+      const payload = await fetchOnlineJson('https://ambientcg.com/api/v3/assets?' + params.toString(), 'ambientcg') as Record<string, unknown>;
+      const rawAssets = payload && typeof payload === 'object'
+        ? ((payload as Record<string, unknown>).assets ?? (payload as Record<string, unknown>).data ?? payload)
+        : [];
+      const entries = Array.isArray(rawAssets)
+        ? rawAssets.map((item, index) => [String(index), item] as const)
+        : Object.entries(rawAssets as Record<string, unknown>);
+      for (const [id, raw] of entries) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const name = String(item.title || item.name || id);
+        const description = String(item.shortDescription || item.short_description || item.longDescription || '');
+        const itemType = String(item.type || selectedTypes.split(',')[0]);
+        const links = getHttpStrings(item.downloads ?? item.download ?? {});
+        const downloadUrl = links.find((url) => /download|raw|file/i.test(url)) || links[0] || '';
+        const sourceUrl = typeof item.url === 'string' && item.url.startsWith('http')
+          ? item.url : 'https://ambientcg.com/a/' + encodeURIComponent(id);
+        const thumbnail = getFirstImageUrl(item.thumbnails ?? item.previews ?? item.preview ?? item.thumbnail);
+        const tags = Array.isArray(item.tags) ? item.tags.map(String) : [];
+        const cacheId = id + ':' + String(assets.length);
+        rememberOnlineAsset({
+          id: cacheId, provider: 'ambientcg', title: name,
+          url: downloadUrl || sourceUrl, filename: id + '.zip',
+          contentType: 'application/zip', expiresAt: Date.now() + ONLINE_ASSET_CACHE_MS,
+        });
+        assets.push({
+          id: cacheId, provider: 'ambientcg', title: name, kind: itemType,
+          description: description.slice(0, 420), thumbnail, sourceUrl,
+          downloadUrl: downloadUrl || undefined,
+          license: 'CC0', licenseUrl: 'https://docs.ambientcg.com/license/',
+          tags, format: downloadUrl ? 'download pack' : 'source page',
+          width: Number((item.dimensions as Record<string, unknown> | undefined)?.width) || undefined,
+          height: Number((item.dimensions as Record<string, unknown> | undefined)?.height) || undefined,
+        });
+      }
+    } else {
+      const mediaType = kind === 'audio' ? 'audio' : 'images';
+      if (!['audio', 'images'].includes(mediaType)) {
+        res.status(400).json({ error: 'Openverse provides images and audio search in this library.' });
+        return;
+      }
+      const licenses = includeAttribution ? 'cc0,pdm,by,by-sa' : 'cc0,pdm';
+      const params = new URLSearchParams({
+        q: query || (mediaType === 'audio' ? 'sound effect' : 'cinematic'),
+        license: licenses,
+        license_type: 'commercial',
+        filter_dead: 'true',
+        mature: 'false',
+        page_size: String(limit),
+      });
+      const payload = await fetchOnlineJson('https://api.openverse.org/v1/' + mediaType + '/?' + params.toString(), 'openverse') as Record<string, unknown>;
+      const results = Array.isArray(payload.results) ? payload.results as Array<Record<string, unknown>> : [];
+      for (const item of results) {
+        const id = String(item.identifier || item.id || '');
+        const directUrl = String(item.url || '');
+        const sourceUrl = String(item.foreign_landing_url || item.detail_url || '');
+        if (!id || !isPublicHttpsUrl(directUrl) || !isPublicHttpsUrl(sourceUrl)) continue;
+        const license = String(item.license || 'unknown').toUpperCase();
+        if (!includeAttribution && license !== 'CC0' && license !== 'PDM') continue;
+        const title = String(item.title || 'Untitled media');
+        const creator = String(item.creator || '');
+        const attribution = typeof item.attribution === 'string' ? item.attribution : '';
+        const filetype = String(item.filetype || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const format = filetype || (mediaType === 'audio' ? 'mp3' : 'jpg');
+        const cachedId = id;
+        rememberOnlineAsset({
+          id: cachedId, provider: 'openverse', title, url: directUrl,
+          filename: title.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 60) + '.' + format,
+          contentType: mediaType === 'audio' ? 'audio/mpeg' : 'image/jpeg',
+          expiresAt: Date.now() + ONLINE_ASSET_CACHE_MS,
+        });
+        assets.push({
+          id: cachedId, provider: 'openverse', title,
+          kind: mediaType === 'audio' ? 'audio' : 'image',
+          description: String(item.description || item.category || '').slice(0, 420),
+          thumbnail: typeof item.thumbnail === 'string' ? item.thumbnail : undefined,
+          sourceUrl, downloadUrl: directUrl,
+          importUrl: '/api/online-assets/download?provider=openverse&id=' + encodeURIComponent(cachedId),
+          license, licenseUrl: String(item.license_url || 'https://creativecommons.org/share-your-work/cclicenses/'),
+          creator: creator || undefined, attribution: attribution || undefined,
+          format, width: Number(item.width) || undefined, height: Number(item.height) || undefined,
+          tags: Array.isArray(item.tags) ? item.tags.map((tag) => typeof tag === 'string' ? tag : String((tag as Record<string, unknown>)?.name || '')).filter(Boolean) : [],
+        });
+      }
+    }
+
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.json({ assets });
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : 'Online asset search failed.';
+    console.error('Online asset search failed:', message);
+    res.status(502).json({ error: message.slice(0, 240) });
+  }
+});
+
+app.get('/api/online-assets/download', async (req, res) => {
+  try {
+    const provider = String(req.query.provider || '');
+    const id = String(req.query.id || '');
+    if (!['polyhaven', 'ambientcg', 'openverse'].includes(provider) || !id || id.length > 180) {
+      res.status(400).json({ error: 'Invalid online asset download request.' });
+      return;
+    }
+    const cached = onlineAssetCache.get(assetCacheKey(provider, id));
+    if (!cached || cached.expiresAt <= Date.now()) {
+      res.status(404).json({ error: 'Asset details expired. Search again before downloading.' });
+      return;
+    }
+
+    let downloadUrl = cached.url;
+    if (provider === 'polyhaven') {
+      const kind = String(req.query.kind || 'textures');
+      if (!['textures', 'hdris', 'models'].includes(kind)) {
+        res.status(400).json({ error: 'Unsupported Poly Haven asset type.' });
+        return;
+      }
+      const files = await fetchOnlineJson('https://api.polyhaven.com/files/' + encodeURIComponent(id), 'polyhaven');
+      const choices = collectPolyhavenFiles(files);
+      const chosen = choosePolyhavenFile(choices, kind);
+      if (!chosen || !isPublicHttpsUrl(chosen.url) || !new URL(chosen.url).hostname.endsWith('polyhaven.org')) {
+        res.status(404).json({ error: 'No suitable public download file was found for this asset.' });
+        return;
+      }
+      downloadUrl = chosen.url;
+    } else if (!isPublicHttpsUrl(downloadUrl)) {
+      res.status(400).json({ error: 'The provider returned an unsupported download URL.' });
+      return;
+    }
+
+    const upstream = await fetch(downloadUrl, {
+      headers: { 'User-Agent': ONLINE_ASSET_USER_AGENT, Accept: '*/*' },
+      signal: AbortSignal.timeout(45000),
+    });
+    if (!upstream.ok || !upstream.body) {
+      res.status(502).json({ error: 'The asset provider could not deliver this file.' });
+      return;
+    }
+    const contentLength = Number(upstream.headers.get('content-length') || 0);
+    if (contentLength > ONLINE_ASSET_MAX_BYTES) {
+      res.status(413).json({ error: 'This asset exceeds the 80 MB direct-import limit. Use the provider page to download a larger package.' });
+      return;
+    }
+    const bytes = Buffer.from(await upstream.arrayBuffer());
+    if (bytes.length === 0 || bytes.length > ONLINE_ASSET_MAX_BYTES) {
+      res.status(413).json({ error: 'This asset is empty or larger than the 80 MB direct-import limit.' });
+      return;
+    }
+    const extFromUrl = (() => {
+      try { return new URL(downloadUrl).pathname.split('.').pop()?.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin'; }
+      catch { return 'bin'; }
+    })();
+    const baseName = cached.filename.replace(/[^a-z0-9._-]+/gi, '-').slice(0, 100) || 'online-asset.' + extFromUrl;
+    const fileName = baseName.includes('.') ? baseName : baseName + '.' + extFromUrl;
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || cached.contentType || 'application/octet-stream');
+    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Content-Disposition', 'attachment; filename="' + fileName.replace(/"/g, '') + '"');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(bytes);
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : 'Online asset download failed.';
+    console.error('Online asset download failed:', message);
+    if (!res.headersSent) res.status(502).json({ error: message.slice(0, 240) });
+  }
+});
+
+
 export interface StartServerOptions {
   port?: number;
   host?: string;
