@@ -48,6 +48,8 @@ import {
   projectLayerThroughCamera,
   resolveCameraViewState,
   resolveWorldTransform,
+  quaternionFromEuler,
+  rotateVector3,
 } from '../engine/math3d';
 import {
   MediaCache,
@@ -95,6 +97,76 @@ function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>,
 const DEFAULT_ORBIT_VIEW: ViewportOrbitState = {
   yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0,
 };
+
+type OrbitRotationAxis = 'x' | 'y' | 'z';
+
+function projectOrbitGizmoPoint(
+  point: { x: number; y: number; z: number },
+  orbit: ViewportOrbitState,
+  width: number,
+  height: number,
+) {
+  const yaw = (orbit.yaw * Math.PI) / 180;
+  const pitch = (Math.max(-82, Math.min(82, orbit.pitch)) * Math.PI) / 180;
+  const dx = point.x - orbit.panX;
+  const dy = point.y - orbit.panY;
+  const yawX = dx * Math.cos(yaw) - point.z * Math.sin(yaw);
+  const yawZ = dx * Math.sin(yaw) + point.z * Math.cos(yaw);
+  const pitchY = dy * Math.cos(pitch) - yawZ * Math.sin(pitch);
+  const pitchZ = dy * Math.sin(pitch) + yawZ * Math.cos(pitch);
+  const cameraDistance = 2400;
+  const perspective = cameraDistance / Math.max(420, cameraDistance + pitchZ);
+  const orbitScale = 0.42 * Math.max(0.2, Math.min(15, orbit.zoom)) * perspective;
+  return { x: width / 2 + yawX * orbitScale, y: height / 2 + pitchY * orbitScale };
+}
+
+function getOrbitRotationRings(
+  world: ReturnType<typeof resolveWorldTransform>,
+  orbit: ViewportOrbitState,
+  width: number,
+  height: number,
+) {
+  const orientation = world.orientation ?? quaternionFromEuler(world.rotationX, world.rotationY, world.rotation);
+  const anchorOffset = rotateVector3({ x: 0, y: 0, z: -(world.anchorZ ?? 0) }, orientation);
+  const origin = {
+    x: world.x + anchorOffset.x,
+    y: world.y + anchorOffset.y,
+    z: world.z + anchorOffset.z,
+  };
+  const axisX = rotateVector3({ x: 1, y: 0, z: 0 }, orientation);
+  const axisY = rotateVector3({ x: 0, y: 1, z: 0 }, orientation);
+  const axisZ = rotateVector3({ x: 0, y: 0, z: 1 }, orientation);
+  const ringDefs = [
+    { axis: 'x' as const, u: axisY, v: axisZ },
+    { axis: 'y' as const, u: axisZ, v: axisX },
+    { axis: 'z' as const, u: axisX, v: axisY },
+  ];
+  const center = projectOrbitGizmoPoint(origin, orbit, width, height);
+  return ringDefs.map((ring) => ({
+    axis: ring.axis,
+    center,
+    points: Array.from({ length: 73 }, (_, step) => {
+      const theta = (step / 72) * Math.PI * 2;
+      return projectOrbitGizmoPoint({
+        x: origin.x + (ring.u.x * Math.cos(theta) + ring.v.x * Math.sin(theta)) * 104,
+        y: origin.y + (ring.u.y * Math.cos(theta) + ring.v.y * Math.sin(theta)) * 104,
+        z: origin.z + (ring.u.z * Math.cos(theta) + ring.v.z * Math.sin(theta)) * 104,
+      }, orbit, width, height);
+    }),
+  }));
+}
+
+function distanceToPreviewSegment(
+  point: { x: number; y: number },
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSq = dx * dx + dy * dy;
+  const t = lengthSq <= 0.0001 ? 0 : Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSq));
+  return Math.hypot(point.x - (start.x + dx * t), point.y - (start.y + dy * t));
+}
 
 interface ProgramMonitorProps {
   composition: CompositionSettings;
@@ -528,6 +600,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     | { mode: 'resize-shape'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'resize-text'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; origScale: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'rotate'; clipId: string; centerX: number; centerY: number; startAngle: number; origRotation: number }
+    | { mode: 'rotate-axis'; clipId: string; axis: OrbitRotationAxis; centerX: number; centerY: number; startAngle: number; origRotation: number; origRotationX: number; origRotationY: number; promoteTo3D?: boolean }
     | { mode: 'move-anchor'; clipId: string; startClientX: number; startClientY: number; origAnchorX: number; origAnchorY: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'move-mask' | 'resize-mask' | 'draw-mask'; clipId: string; startClientX: number; startClientY: number; startLocalX: number; startLocalY: number; origMask: LayerMask; signX?: number; signY?: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'motion-handle'; clipId: string; pointIndex: number; handle: 'in' | 'out'; mirror: boolean };
@@ -600,6 +673,54 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       setActiveZoomAngle('active');
       setViewportZooms((current) => ({ ...current, active: Math.max(50, Math.min(250, current.active * (e.altKey ? 0.8 : 1.25))) }));
       return;
+    }
+    if (angle === 'orbit' && tool === 'select') {
+      const selectedForGizmo = clips.find((clip) =>
+        clip.id === selectedClipId &&
+        playheadTime >= clip.start &&
+        playheadTime <= clip.start + clip.duration
+      );
+      const selectedTrackForGizmo = selectedForGizmo
+        ? tracks.find((track) => track.id === selectedForGizmo.trackId)
+        : null;
+      if (selectedForGizmo && selectedForGizmo.kind !== 'audio' && !selectedTrackForGizmo?.locked) {
+        const world = resolveWorldTransform(selectedForGizmo, clips, playheadTime);
+        const rings = getOrbitRotationRings(world, orbitView, composition.width, composition.height);
+        let closestAxis: OrbitRotationAxis | null = null;
+        let closestDistance = Number.POSITIVE_INFINITY;
+        for (const ring of rings) {
+          for (let index = 1; index < ring.points.length; index++) {
+            const distance = distanceToPreviewSegment(
+              geometry,
+              ring.points[index - 1],
+              ring.points[index],
+            );
+            if (distance < closestDistance) {
+              closestDistance = distance;
+              closestAxis = ring.axis;
+            }
+          }
+        }
+        if (closestAxis && closestDistance <= 13) {
+          const transform = evaluateClipTransform(selectedForGizmo, playheadTime);
+          const center = rings[0].center;
+          dragRef.current = {
+            mode: 'rotate-axis',
+            clipId: selectedForGizmo.id,
+            axis: closestAxis,
+            centerX: center.x,
+            centerY: center.y,
+            startAngle: Math.atan2(geometry.y - center.y, geometry.x - center.x),
+            origRotation: transform.rotation,
+            origRotationX: transform.rotationX,
+            origRotationY: transform.rotationY,
+            promoteTo3D: !selectedForGizmo.is3D && selectedForGizmo.kind !== 'camera' && selectedForGizmo.kind !== 'light',
+          };
+          canvas.setPointerCapture(e.pointerId);
+          e.stopPropagation();
+          return;
+        }
+      }
     }
     if (angle === 'orbit') {
       const selected = e.altKey ? clips.find((clip) =>
@@ -1323,6 +1444,27 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           rotationY: drag.origRotationY + amountX,
           rotationX: drag.origRotationX + amountY,
         });
+      }
+      return;
+    }
+    if (drag.mode === 'rotate-axis') {
+      const angle = Math.atan2(geometry.y - drag.centerY, geometry.x - drag.centerX);
+      let delta = angle - drag.startAngle;
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      const degrees = (delta * 180) / Math.PI;
+      if (drag.axis === 'x') {
+        let rotationX = drag.origRotationX + degrees;
+        if (e.shiftKey) rotationX = Math.round(rotationX / 15) * 15;
+        onTransformClipCanvas(drag.clipId, { rotationX });
+      } else if (drag.axis === 'y') {
+        let rotationY = drag.origRotationY + degrees;
+        if (e.shiftKey) rotationY = Math.round(rotationY / 15) * 15;
+        onTransformClipCanvas(drag.clipId, { rotationY });
+      } else {
+        let rotation = drag.origRotation + degrees;
+        if (e.shiftKey) rotation = Math.round(rotation / 15) * 15;
+        onTransformClipCanvas(drag.clipId, { rotation });
       }
       return;
     }
