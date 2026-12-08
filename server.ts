@@ -742,7 +742,8 @@ app.get('/api/online-assets', async (req, res) => {
         assets.push({
           id: cacheId, provider: 'ambientcg', title: name, kind: itemType,
           description: description.slice(0, 420), thumbnail, sourceUrl,
-          downloadUrl: downloadUrl || undefined,
+          downloadUrl: downloadUrl ? '/api/online-assets/download?provider=ambientcg&id=' + encodeURIComponent(cacheId) : undefined,
+          importUrl: downloadUrl ? '/api/online-assets/download?provider=ambientcg&id=' + encodeURIComponent(cacheId) : undefined,
           license: 'CC0', licenseUrl: 'https://docs.ambientcg.com/license/',
           tags, format: downloadUrl ? 'download pack' : 'source page',
           width: Number((item.dimensions as Record<string, unknown> | undefined)?.width) || undefined,
@@ -856,11 +857,6 @@ app.get('/api/online-assets/download', async (req, res) => {
       res.status(413).json({ error: 'This asset exceeds the 80 MB direct-import limit. Use the provider page to download a larger package.' });
       return;
     }
-    const bytes = Buffer.from(await upstream.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > ONLINE_ASSET_MAX_BYTES) {
-      res.status(413).json({ error: 'This asset is empty or larger than the 80 MB direct-import limit.' });
-      return;
-    }
     const extFromUrl = (() => {
       try { return new URL(downloadUrl).pathname.split('.').pop()?.replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin'; }
       catch { return 'bin'; }
@@ -868,10 +864,30 @@ app.get('/api/online-assets/download', async (req, res) => {
     const baseName = cached.filename.replace(/[^a-z0-9._-]+/gi, '-').slice(0, 100) || 'online-asset.' + extFromUrl;
     const fileName = baseName.includes('.') ? baseName : baseName + '.' + extFromUrl;
     res.setHeader('Content-Type', upstream.headers.get('content-type') || cached.contentType || 'application/octet-stream');
-    res.setHeader('Content-Length', String(bytes.length));
+    if (contentLength > 0) res.setHeader('Content-Length', String(contentLength));
     res.setHeader('Content-Disposition', 'attachment; filename="' + fileName.replace(/"/g, '') + '"');
     res.setHeader('Cache-Control', 'private, no-store');
-    res.send(bytes);
+    const reader = upstream.body.getReader();
+    let receivedBytes = 0;
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (!chunk.value) continue;
+      receivedBytes += chunk.value.byteLength;
+      if (receivedBytes > ONLINE_ASSET_MAX_BYTES) {
+        await reader.cancel();
+        if (!res.headersSent) res.status(413).json({ error: 'This asset exceeds the 80 MB in-project download limit.' });
+        else res.destroy();
+        return;
+      }
+      if (!res.write(Buffer.from(chunk.value))) await new Promise<void>((resolve) => res.once('drain', resolve));
+    }
+    if (receivedBytes === 0) {
+      if (!res.headersSent) res.status(502).json({ error: 'The provider returned an empty file.' });
+      else res.end();
+      return;
+    }
+    res.end();
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : 'Online asset download failed.';
     console.error('Online asset download failed:', message);

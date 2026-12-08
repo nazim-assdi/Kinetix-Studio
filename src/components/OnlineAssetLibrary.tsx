@@ -31,6 +31,7 @@ type ProviderFilter = 'all' | 'polyhaven' | 'ambientcg' | 'openverse';
 
 interface OnlineAssetLibraryProps {
   onImportFiles: (files: FileList) => void;
+  onOpenProjectBin: () => void;
 }
 
 const CATEGORIES: Array<{ id: AssetKind; label: string; icon: React.ReactNode }> = [
@@ -138,7 +139,7 @@ const formatBytes = (bytes?: number) => {
   return Math.max(1, Math.round(bytes / 1024)) + ' KB';
 };
 
-export const OnlineAssetLibrary: React.FC<OnlineAssetLibraryProps> = ({ onImportFiles }) => {
+export const OnlineAssetLibrary: React.FC<OnlineAssetLibraryProps> = ({ onImportFiles, onOpenProjectBin }) => {
   const [category, setCategory] = useState<AssetKind>('all');
   const [provider, setProvider] = useState<ProviderFilter>('all');
   const [search, setSearch] = useState('');
@@ -149,6 +150,7 @@ export const OnlineAssetLibrary: React.FC<OnlineAssetLibraryProps> = ({ onImport
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [importingId, setImportingId] = useState<string | null>(null);
+  const [transferProgress, setTransferProgress] = useState<{ title: string; loaded: number; total: number; complete: boolean } | null>(null);
   const [selected, setSelected] = useState<OnlineAsset | null>(null);
 
   const sourceCards = useMemo(() => SOURCE_LINKS.filter((item) => item.categories.includes(category)), [category]);
@@ -215,35 +217,75 @@ export const OnlineAssetLibrary: React.FC<OnlineAssetLibraryProps> = ({ onImport
   }, [loadAssets]);
 
   const importAsset = async (asset: OnlineAsset) => {
-    if (!asset.importUrl || importingId) return;
+    const downloadUrl = asset.importUrl || asset.downloadUrl;
+    if (!downloadUrl || importingId) return;
     setImportingId(asset.id);
     setError('');
     setNotice('');
+    setTransferProgress({ title: asset.title, loaded: 0, total: 0, complete: false });
     try {
-      const response = await fetch(asset.importUrl);
-      if (!response.ok) throw new Error('The source could not provide a downloadable media file.');
-      const length = Number(response.headers.get('content-length') || 0);
-      if (length > 80 * 1024 * 1024) throw new Error('This file is too large for direct import. Download it from the source page instead.');
-      const blob = await response.blob();
-      if (blob.size > 80 * 1024 * 1024) throw new Error('This file is too large for direct import. Download it from the source page instead.');
-      const extension = asset.format || (asset.kind === 'audio' ? 'mp3' : 'jpg');
+      const response = await fetch(downloadUrl);
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as { error?: string };
+        throw new Error(payload.error || 'The source could not provide this asset file.');
+      }
+      const total = Number(response.headers.get('content-length') || 0);
+      if (total > 80 * 1024 * 1024) throw new Error('This asset is larger than the 80 MB in-project download limit. Open the source page for the full package.');
+      const chunks: Uint8Array[] = [];
+      let loaded = 0;
+      if (response.body) {
+        const reader = response.body.getReader();
+        try {
+          while (true) {
+            const result = await reader.read();
+            if (result.done) break;
+            if (!result.value) continue;
+            loaded += result.value.byteLength;
+            if (loaded > 80 * 1024 * 1024) {
+              await reader.cancel();
+              throw new Error('This asset is larger than the 80 MB in-project download limit. Open the source page for the full package.');
+            }
+            chunks.push(result.value);
+            setTransferProgress({ title: asset.title, loaded, total, complete: false });
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      } else {
+        const buffer = await response.arrayBuffer();
+        loaded = buffer.byteLength;
+        if (loaded > 80 * 1024 * 1024) throw new Error('This asset is larger than the 80 MB in-project download limit.');
+        chunks.push(new Uint8Array(buffer));
+      }
+      if (!loaded) throw new Error('The provider returned an empty file.');
+      const mime = response.headers.get('content-type') || 'application/octet-stream';
+      const blob = new Blob(chunks, { type: mime });
+      const disposition = response.headers.get('content-disposition') || '';
+      const encodedName = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+      const plainName = disposition.match(/filename="?([^";]+)"?/i)?.[1];
+      const safeFromHeader = (encodedName ? decodeURIComponent(encodedName) : plainName || '')
+        .split(/[\\/]/).pop()?.replace(/[<>:"|?*\u0000-\u001f]/g, '-').trim();
+      const fallbackExtension = asset.provider === 'ambientcg' ? 'zip'
+        : asset.provider === 'polyhaven' ? asset.kind === 'models' ? 'glb' : asset.kind === 'hdris' ? 'hdr' : 'zip'
+          : asset.kind === 'audio' ? 'mp3' : 'jpg';
+      const formatExtension = /^[a-z0-9]{1,8}$/i.test(asset.format || '') ? asset.format!.toLowerCase() : fallbackExtension;
       const baseName = asset.title.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-|-$/g, '').slice(0, 70) || 'online-asset';
-      const file = new File([blob], baseName + '.' + extension.replace(/^\./, ''), { type: blob.type || (asset.kind === 'audio' ? 'audio/mpeg' : 'image/jpeg') });
+      const fileName = safeFromHeader && safeFromHeader.includes('.') ? safeFromHeader : baseName + '.' + formatExtension;
+      const file = new File([blob], fileName, { type: mime });
+      Object.defineProperty(file, 'kinetixOnlineMetadata', {
+        value: { sourceUrl: asset.sourceUrl, license: asset.license, attribution: asset.attribution, provider: asset.provider },
+      });
       const transfer = new DataTransfer();
       transfer.items.add(file);
       onImportFiles(transfer.files);
-      setNotice('Added "' + asset.title + '" to the Project Bin.');
+      setTransferProgress({ title: asset.title, loaded, total: total || loaded, complete: true });
+      setNotice('Downloaded "' + asset.title + '" and added it to the Project Bin.');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not import this asset.');
+      setTransferProgress(null);
+      setError(cause instanceof Error ? cause.message : 'Could not download this asset.');
     } finally {
       setImportingId(null);
     }
-  };
-
-  const downloadAsset = (asset: OnlineAsset) => {
-    const url = asset.downloadUrl || asset.sourceUrl;
-    if (!url) return;
-    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -311,7 +353,24 @@ export const OnlineAssetLibrary: React.FC<OnlineAssetLibraryProps> = ({ onImport
           </div>
         )}
         {error && <div role="alert" className="mb-2 rounded border border-[#78404A] bg-[#2A1B21] p-2 text-[9px] leading-relaxed text-[#FFB9C2]">{error}</div>}
-        {notice && <div role="status" className="mb-2 rounded border border-[#315B51] bg-[#152720] p-2 text-[9px] leading-relaxed text-[#A7E6CF]">{notice}</div>}
+        {notice && (
+          <div role="status" className="mb-2 flex items-center justify-between gap-2 rounded border border-[#315B51] bg-[#152720] p-2 text-[9px] leading-relaxed text-[#A7E6CF]">
+            <span className="min-w-0">{notice}</span>
+            <button type="button" onClick={onOpenProjectBin} className="shrink-0 rounded bg-[#1F5547] px-2 py-1 font-semibold text-white hover:bg-[#286B59]">View in Project</button>
+          </div>
+        )}
+        {transferProgress && (
+          <div role="status" aria-live="polite" className="mb-2 rounded border border-[#314B69] bg-[#121F2D] px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 text-[9px]">
+              <span className="min-w-0 truncate font-medium text-[#DDEBFA]">{transferProgress.complete ? 'Added to Project' : 'Downloading'} · {transferProgress.title}</span>
+              <span className="shrink-0 font-mono text-[#9CC8FA]">{transferProgress.total ? Math.min(100, Math.round(transferProgress.loaded / transferProgress.total * 100)) : transferProgress.complete ? 100 : '…'}%</span>
+            </div>
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#26374B]">
+              <div className="h-full rounded-full bg-[#58A6F6] transition-[width]" style={{ width: (transferProgress.total ? Math.min(100, transferProgress.loaded / transferProgress.total * 100) : transferProgress.complete ? 100 : 8) + '%' }} />
+            </div>
+            <div className="mt-1 text-[8px] text-[#8299B3]">{(transferProgress.loaded / (1024 * 1024)).toFixed(1)} MB{transferProgress.total ? ' / ' + (transferProgress.total / (1024 * 1024)).toFixed(1) + ' MB' : ''}</div>
+          </div>
+        )}
 
         {selected && (
           <section className="mb-2 rounded-lg border border-[#3A526F] bg-[#172333] p-2.5">
@@ -334,17 +393,11 @@ export const OnlineAssetLibrary: React.FC<OnlineAssetLibraryProps> = ({ onImport
                 className="flex flex-1 items-center justify-center gap-1 rounded border border-[#44566C] px-2 py-1.5 text-[9px] text-[#D5E1EE] hover:bg-[#243449]">
                 <ExternalLink className="h-3 w-3" /> Source page
               </a>
-              {selected.importUrl && (
+              {(selected.importUrl || selected.downloadUrl) && (
                 <button type="button" onClick={() => void importAsset(selected)} disabled={Boolean(importingId)}
                   className="flex items-center gap-1 rounded bg-[#315A92] px-2 py-1.5 text-[9px] font-semibold text-white hover:bg-[#3C6EAE] disabled:opacity-45">
-                  {importingId === selected.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-                  Import
-                </button>
-              )}
-              {selected.downloadUrl && !selected.importUrl && (
-                <button type="button" onClick={() => downloadAsset(selected)}
-                  className="flex items-center gap-1 rounded bg-[#315A92] px-2 py-1.5 text-[9px] font-semibold text-white hover:bg-[#3C6EAE]">
-                  <Download className="h-3 w-3" /> Download
+                  {importingId === selected.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+                  Download to Project
                 </button>
               )}
             </div>

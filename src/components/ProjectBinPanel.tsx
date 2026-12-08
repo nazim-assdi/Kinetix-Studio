@@ -86,6 +86,43 @@ const PRESET_LIBRARY_ITEMS = LIBRARY_CATALOG_ITEMS.filter((item) => !isCatalogAs
 const TRANSITION_LIBRARY_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Transition');
 const SHADER_EFFECT_PRESET_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Effects');
 
+type DroppedFileEntry = {
+  isFile: boolean;
+  isDirectory: boolean;
+  file?: (success: (file: File) => void, failure?: (error: unknown) => void) => void;
+  createReader?: () => {
+    readEntries: (success: (entries: DroppedFileEntry[]) => void, failure?: (error: unknown) => void) => void;
+  };
+};
+
+async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> {
+  const items = Array.from(dataTransfer.items ?? []);
+  const entries = items.map((item) => {
+    const extended = item as DataTransferItem & { webkitGetAsEntry?: () => DroppedFileEntry | null };
+    return extended.webkitGetAsEntry?.() ?? null;
+  }).filter((entry): entry is DroppedFileEntry => Boolean(entry));
+  if (!entries.length) return Array.from(dataTransfer.files ?? []);
+
+  const files: File[] = [];
+  const walk = async (entry: DroppedFileEntry): Promise<void> => {
+    if (files.length >= 5000) return;
+    if (entry.isFile && entry.file) {
+      const file = await new Promise<File | null>((resolve) => entry.file!(resolve, () => resolve(null)));
+      if (file && !file.name.startsWith('.') && !['thumbs.db', 'desktop.ini'].includes(file.name.toLowerCase())) files.push(file);
+      return;
+    }
+    if (!entry.isDirectory || !entry.createReader) return;
+    const reader = entry.createReader();
+    while (files.length < 5000) {
+      const batch = await new Promise<DroppedFileEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) break;
+      for (const child of batch) await walk(child);
+    }
+  };
+  await Promise.all(entries.map(walk));
+  return files;
+}
+
 function downloadGraphicAsset(presetId: string, kind: 'icon' | 'png', format: 'svg' | 'png', size: number) {
   const dataUrl = format === 'svg'
     ? renderGraphicSvgDataUrl(presetId, kind)
@@ -271,10 +308,18 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     0.16, 1, 0.3, 1,
   ]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const [projectBinDropActive, setProjectBinDropActive] = useState(false);
+  const [projectBinDropMessage, setProjectBinDropMessage] = useState('');
   const [systemFonts, setSystemFonts] = useState<string[]>([
     'Arial', 'Calibri', 'Cambria', 'Consolas', 'Georgia', 'Segoe UI', 'Times New Roman', 'Verdana',
   ]);
   const [confirmRemoveAssetId, setConfirmRemoveAssetId] = useState<string | null>(null);
+
+  useEffect(() => {
+    folderInputRef.current?.setAttribute('webkitdirectory', '');
+    folderInputRef.current?.setAttribute('directory', '');
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -567,6 +612,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         return <Captions className="w-3.5 h-3.5 text-[#3B82F6]" />;
       case 'precomp':
         return <Layers className="w-3.5 h-3.5 text-[#C4B5FD]" />;
+      case 'file':
+        return <Package className="w-3.5 h-3.5 text-[#FBBF24]" />;
     }
   };
 
@@ -682,14 +729,37 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   }
                 }}
               />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded bg-[#232730] hover:bg-[#2C313D] border border-[#323845] text-xs font-medium text-[#E6E8EC] transition-colors"
-              >
-                <Upload className="w-3.5 h-3.5 text-[#3B82F6]" />
-                <span>Import Media / PSD / AI / SVG</span>
-              </button>
+              <input
+                ref={folderInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files && e.target.files.length > 0) {
+                    onImportFiles(e.target.files);
+                    setProjectBinDropMessage(`Imported ${e.target.files.length} files from folder.`);
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-[#232730] hover:bg-[#2C313D] border border-[#323845] text-[10px] font-medium text-[#E6E8EC] transition-colors"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#3B82F6]" /> Import Files
+                </button>
+                <button
+                  type="button"
+                  onClick={() => folderInputRef.current?.click()}
+                  className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-[#1A2B3B] hover:bg-[#223B53] border border-[#344C65] text-[10px] font-medium text-[#D7E9FC] transition-colors"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#7CB8F3]" /> Import Folder
+                </button>
+              </div>
+              <div className="text-[9px] text-[#718197]">You can also drag files or folders from your PC into this Project panel.</div>
+              {projectBinDropMessage && <div role="status" className="text-[9px] text-[#8EDDC3]">{projectBinDropMessage}</div>}
             </>
           )}
 
@@ -796,7 +866,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
       {/* Content Area */}
       <div className={activeTab === 'online' ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-2' : 'flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0'}>
-        {activeTab === 'online' && <OnlineAssetLibrary onImportFiles={onImportFiles} />}
+        {activeTab === 'online' && <OnlineAssetLibrary onImportFiles={onImportFiles} onOpenProjectBin={() => onChangeTab('bin')} />}
         {activeTab === 'source' && <SourceMonitorPanel assets={assets} fps={fps} onInsertAssetRange={onInsertAssetRange} />}
         {activeTab === 'remove' && <ContentAwareFillPanel selectedClip={selectedClip} onUpdate={onUpdateContentAwareFill} />}
         {activeTab === 'backup' && <MediaBackupPanel projectName={projectName} createProjectBackup={onCreateProjectBackup} />}
@@ -816,17 +886,46 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             onChangeDockTab={onChangeTab}
           />
         )}
-        {activeTab === 'bin' &&
-          (filteredAssets.length === 0 ? (
-            <p className="text-xs text-[#6E7685] text-center py-6">
-              No matching assets.
-            </p>
+        {activeTab === 'bin' && (
+          <div
+            className="relative min-h-full"
+            onDragOver={(event) => {
+              if (Array.from(event.dataTransfer.types).includes('Files')) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'copy';
+                setProjectBinDropActive(true);
+              }
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setProjectBinDropActive(false);
+            }}
+            onDrop={(event) => {
+              if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+              event.preventDefault();
+              setProjectBinDropActive(false);
+              void collectDroppedFiles(event.dataTransfer).then((droppedFiles) => {
+                if (!droppedFiles.length) {
+                  setProjectBinDropMessage('No readable files found in the dropped item.');
+                  return;
+                }
+                const transfer = new DataTransfer();
+                droppedFiles.forEach((file) => transfer.items.add(file));
+                onImportFiles(transfer.files);
+                setProjectBinDropMessage(`Added ${droppedFiles.length} file(s) to the Project Bin.`);
+              }).catch((error) => {
+                setProjectBinDropMessage(error instanceof Error ? error.message : 'Could not read the dropped folder.');
+              });
+            }}
+          >
+          {filteredAssets.length === 0 ? (
+            <p className="text-xs text-[#6E7685] text-center py-6">No matching assets. Drop files or folders here to import.</p>
           ) : (
             filteredAssets.map((asset) => (
               <React.Fragment key={asset.id}>
                 <div
-                  draggable
+                  draggable={asset.kind !== 'file'}
                   onDragStart={(e) => {
+                    if (asset.kind === 'file') { e.preventDefault(); return; }
                     e.dataTransfer.setData('application/x-kinetix-asset', asset.id);
                     e.dataTransfer.setData('text/plain', 'kinetix-asset:' + asset.id);
                     e.dataTransfer.effectAllowed = 'copy';
@@ -850,7 +949,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   <div className="flex-1 min-w-0">
                     <div className="text-xs font-medium text-[#E6E8EC] truncate">{asset.name}</div>
                     <div className="text-[10px] text-[#8D95A5] font-mono-tabular">
-                      {asset.kind} · {asset.duration.toFixed(1)}s
+                      {asset.kind === 'file'
+                        ? `File · ${(asset.fileExtension || 'data').toUpperCase()} · ${asset.fileSizeBytes ? (asset.fileSizeBytes / (1024 * 1024)).toFixed(1) + ' MB' : 'Imported'}`
+                        : `${asset.kind} · ${asset.duration.toFixed(1)}s`}
+                      {asset.license && <span className="text-[#A8C7A8]"> · {asset.license}</span>}
                       {asset.proxySrc && <span className="text-[#6FC7A6]"> · Proxy Ready</span>}
                       {proxyProgress[asset.id] !== undefined && (
                         <span className="text-[#93C5FD]"> · Transcoding {Math.round(proxyProgress[asset.id])}%</span>
@@ -874,15 +976,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           : <HardDrive className="w-3.5 h-3.5" />}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => onAddAssetToTimeline(asset)}
-                    title={`Insert ${asset.name} at playhead`}
-                    aria-label={`Insert ${asset.name} to timeline`}
-                    className="p-1.5 rounded-md bg-[#252B35] hover:bg-[#2563EB] text-[#C8CDD6] hover:text-white transition-colors shrink-0"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                  </button>
+                  {asset.kind !== 'file' && (
+                    <button
+                      type="button"
+                      onClick={() => onAddAssetToTimeline(asset)}
+                      title={`Insert ${asset.name} at playhead`}
+                      aria-label={`Insert ${asset.name} to timeline`}
+                      className="p-1.5 rounded-md bg-[#252B35] hover:bg-[#2563EB] text-[#C8CDD6] hover:text-white transition-colors shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setConfirmRemoveAssetId((current) => current === asset.id ? null : asset.id)}
@@ -918,6 +1022,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
               </React.Fragment>
             ))
           ))}
+          {projectBinDropActive && (
+            <div className="pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-[#6AA8F2] bg-[#10243A]/90 shadow-[0_0_28px_rgba(74,144,226,0.22)]">
+              <div className="text-center">
+                <FolderOpen className="mx-auto mb-2 h-8 w-8 text-[#9BCBFF]" />
+                <div className="text-sm font-semibold text-white">Drop to add to Project</div>
+                <div className="mt-1 text-[10px] text-[#B6CDE7]">Files and nested folders are supported</div>
+              </div>
+            </div>
+          )}
+          </div>
+        )}
 
         {activeTab === 'fonts' && (
           <div className="space-y-3">

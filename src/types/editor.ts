@@ -13,7 +13,8 @@ export type MediaKind =
   | 'particles'
   | 'visualizer'
   | 'caption'
-  | 'precomp';
+  | 'precomp'
+  | 'file';
 
 export type TrackKind = 'video' | 'audio';
 
@@ -768,6 +769,15 @@ export interface ProjectAsset {
   defaultCaption?: CaptionLayerProps;
   /** Reusable child sequence payload when this asset is a nested composition. */
   defaultPrecomp?: NestedCompositionData;
+  /** Original byte size for imported/downloaded project files. */
+  fileSizeBytes?: number;
+  /** Lowercase filename extension for generic project-bin files. */
+  fileExtension?: string;
+  /** Online asset provenance retained with the project. */
+  sourceUrl?: string;
+  license?: string;
+  attribution?: string;
+  provider?: string;
 }
 
 export type FusionNodeType =

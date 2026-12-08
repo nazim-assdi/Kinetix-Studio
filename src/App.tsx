@@ -879,6 +879,7 @@ export default function App() {
 
   const insertAssetToTimeline = useCallback(
     (asset: ProjectAsset, targetTrackId?: string, startTime?: number, sourceIn = 0, sourceDuration?: number) => {
+      if (asset.kind === 'file') return;
       const targetTrack = targetTrackId ? tracks.find((track) => track.id === targetTrackId) : undefined;
 
       // Dropping a video asset onto an audio lane extracts only its audio edit.
@@ -1419,6 +1420,16 @@ export default function App() {
   const handleImportFiles = (fileList: FileList) => {
     Array.from(fileList).forEach((file) => {
       const lower = file.name.toLowerCase();
+      const onlineMetadata = (file as File & { kinetixOnlineMetadata?: {
+        sourceUrl?: string; license?: string; attribution?: string; provider?: string;
+      } }).kinetixOnlineMetadata;
+      const importedFileMetadata = {
+        fileSizeBytes: file.size,
+        ...(onlineMetadata?.sourceUrl ? { sourceUrl: onlineMetadata.sourceUrl } : {}),
+        ...(onlineMetadata?.license ? { license: onlineMetadata.license } : {}),
+        ...(onlineMetadata?.attribution ? { attribution: onlineMetadata.attribution } : {}),
+        ...(onlineMetadata?.provider ? { provider: onlineMetadata.provider } : {}),
+      };
 
       if (lower.endsWith('.srt')) {
         handleImportSrt(file);
@@ -1480,6 +1491,7 @@ export default function App() {
             src: url,
             thumbnail: url,
             duration: 5,
+            ...importedFileMetadata,
           },
           ...prev,
         ]);
@@ -1500,6 +1512,7 @@ export default function App() {
               duration: Number(dur.toFixed(2)),
               width: vid.videoWidth,
               height: vid.videoHeight,
+              ...importedFileMetadata,
             },
             ...prev,
           ]);
@@ -1517,10 +1530,22 @@ export default function App() {
               src: url,
               duration: Number(dur.toFixed(2)),
               waveform: generateWaveformPeaks(Math.random() * 10, 100),
+              ...importedFileMetadata,
             },
             ...prev,
           ]);
-        };
+        } else {
+          const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : '';
+          setAssets((prev) => [{
+            id: `asset_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            name: file.name,
+            kind: 'file',
+            src: url,
+            duration: 0,
+            fileExtension: extension || undefined,
+            ...importedFileMetadata,
+          }, ...prev]);
+        }
       }
     });
   };
