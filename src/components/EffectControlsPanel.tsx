@@ -31,7 +31,6 @@ import {
   BlendMode,
   EffectType,
   EffectItem,
-  GradientFill,
   LayerMask,
   MotionPathData,
   TextAnimatorPreset,
@@ -46,6 +45,7 @@ import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
 import { getTextAnimatorDefinition, LEGACY_TEXT_ANIMATORS, TEXT_ANIMATORS } from '../data/textAnimators';
 import { RgbColorControl } from './RgbColorControl';
+import { GradientEditor } from './GradientEditor';
 import { TEXT_DESIGNS } from '../data/textDesigns';
 
 const FALLBACK_SYSTEM_FONTS = [
@@ -216,131 +216,6 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, un
       className={className} style={{ touchAction: 'none' }} />
     {unit && <span className="shrink-0 text-[9px] font-mono-tabular text-[#6C8DB8]">{unit}</span>}
   </div>;
-};
-
-interface GradientEditorProps {
-  label: string;
-  value?: GradientFill;
-  fallbackStart: string;
-  fallbackEnd: string;
-  onChange: (value: GradientFill | undefined) => void;
-}
-
-const GradientEditor: React.FC<GradientEditorProps> = ({ label, value, fallbackStart, fallbackEnd, onChange }) => {
-  const gradient: GradientFill = value ?? {
-    type: 'linear',
-    angle: 0,
-    stops: [{ offset: 0, color: fallbackStart, opacity: 1 }, { offset: 1, color: fallbackEnd, opacity: 1 }],
-  };
-  const stops = [...(gradient.stops.length >= 2 ? gradient.stops : [
-    { offset: 0, color: fallbackStart, opacity: 1 },
-    { offset: 1, color: fallbackEnd, opacity: 1 },
-  ])].sort((a, b) => a.offset - b.offset);
-
-  const updateStop = (index: number, patch: Partial<GradientFill['stops'][number]>) => {
-    const next = stops.map((stop, stopIndex) => stopIndex === index
-      ? { ...stop, ...patch, offset: Math.max(0, Math.min(1, patch.offset ?? stop.offset)), opacity: Math.max(0, Math.min(1, patch.opacity ?? stop.opacity ?? 1)) }
-      : stop);
-    onChange({ ...gradient, stops: next });
-  };
-
-  const addStop = () => {
-    if (stops.length >= 8) return;
-    let largestGap = -1;
-    let offset = 0.5;
-    let color = fallbackStart;
-    for (let index = 0; index < stops.length - 1; index++) {
-      const gap = stops[index + 1].offset - stops[index].offset;
-      if (gap > largestGap) {
-        largestGap = gap;
-        offset = (stops[index].offset + stops[index + 1].offset) / 2;
-        color = stops[index].color;
-      }
-    }
-    onChange({ ...gradient, stops: [...stops, { offset, color, opacity: 1 }].sort((a, b) => a.offset - b.offset) });
-  };
-
-  const previewColor = (color: string, opacity: number) => {
-    const hex = color.trim().match(/^#([0-9a-f]{6})$/i)?.[1] ?? color.trim().match(/^#([0-9a-f]{3})$/i)?.[1]?.split('').map((part) => part + part).join('');
-    if (hex) {
-      const channels = [0, 2, 4].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16));
-      return opacity >= 0.999 ? color : `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${opacity})`;
-    }
-    const rgba = color.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i);
-    if (rgba) return `rgba(${rgba[1]}, ${rgba[2]}, ${rgba[3]}, ${Math.max(0, Math.min(1, Number(rgba[4] ?? 1) * opacity))})`;
-    return color;
-  };
-  const previewStops = stops.map((stop) => `${previewColor(stop.color, stop.opacity ?? 1)} ${Math.round(stop.offset * 100)}%`).join(', ');
-  const preview = gradient.type === 'radial'
-    ? `radial-gradient(circle, ${previewStops})`
-    : `linear-gradient(${gradient.angle}deg, ${previewStops})`;
-
-  return (
-    <div className="rounded border border-[#303744] bg-[#11151C] p-2 space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold text-[#C8D5E6]">{label}</span>
-        <button type="button" onClick={() => onChange(value ? undefined : gradient)}
-          className={`rounded px-2 py-1 text-[9px] font-semibold ${value ? 'bg-[#3B294E] text-[#D9C4FF]' : 'bg-[#193A35] text-[#9FE6D3]'}`}>
-          {value ? 'Use Solid' : 'Use Gradient'}
-        </button>
-      </div>
-      {value && (
-        <>
-          <div className="h-7 rounded border border-[#3B4657]" style={{ background: preview }} aria-label="Gradient preview" />
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[9px] text-[#8794A6]">{stops.length} colour stops · drag sliders to tune the blend</span>
-            <button type="button" onClick={addStop} disabled={stops.length >= 8}
-              className="rounded border border-[#36557C] bg-[#17283B] px-2 py-1 text-[9px] font-semibold text-[#BFD8F6] disabled:opacity-40">+ Add Stop</button>
-          </div>
-          <div className="space-y-2">
-            {stops.map((stop, index) => (
-              <div key={index} className="rounded border border-[#2D3847] bg-[#0E141C] p-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[9px] font-semibold text-[#B9C8DA]">Stop {index + 1}</span>
-                  <span className="font-mono text-[9px] text-[#8DA6C4]">{Math.round(stop.offset * 100)}%</span>
-                  {stops.length > 2 && (
-                    <button type="button" onClick={() => onChange({ ...gradient, stops: stops.filter((_, stopIndex) => stopIndex !== index) })}
-                      aria-label={`Remove gradient stop ${index + 1}`}
-                      className="rounded px-1.5 py-0.5 text-[9px] text-[#E59AA3] hover:bg-[#352027]">Remove</button>
-                  )}
-                </div>
-                <div className="mt-1 grid grid-cols-[auto_1fr] items-center gap-2">
-                  <input type="color" aria-label={`Gradient stop ${index + 1} color`} value={stop.color}
-                    onChange={(event) => updateStop(index, { color: event.target.value.toUpperCase() })}
-                    className="h-7 w-9 cursor-pointer rounded border border-[#3B4657] bg-transparent" />
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="text-[8px] text-[#8393A8]">Position
-                      <input type="range" min={0} max={100} step={1} value={Math.round(stop.offset * 100)}
-                        onChange={(event) => updateStop(index, { offset: Number(event.target.value) / 100 })}
-                        className="mt-1 w-full accent-[#60A5FA]" />
-                    </label>
-                    <label className="text-[8px] text-[#8393A8]">Opacity · {Math.round((stop.opacity ?? 1) * 100)}%
-                      <input type="range" min={0} max={100} step={1} value={Math.round((stop.opacity ?? 1) * 100)}
-                        onChange={(event) => updateStop(index, { opacity: Number(event.target.value) / 100 })}
-                        className="mt-1 w-full accent-[#8B5CF6]" />
-                    </label>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="grid grid-cols-2 gap-2 items-end">
-            <label className="text-[9px] text-[#8794A6]">Gradient Type
-              <select value={gradient.type} onChange={(event) => onChange({ ...gradient, type: event.target.value as GradientFill['type'] })}
-                className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-2 py-1.5 text-[10px] text-white">
-                <option value="linear">Linear</option><option value="radial">Radial</option>
-              </select>
-            </label>
-            {gradient.type === 'linear' && <label className="text-[9px] text-[#8794A6]">Angle · {gradient.angle}°
-              <ScrubbyNumberInput ariaLabel={`${label} angle`} step={1} unit="°" value={gradient.angle}
-                onChange={(angle) => onChange({ ...gradient, angle })}
-                className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
-            </label>}
-          </div>
-        </>
-      )}
-    </div>
-  );
 };
 
 const BASE_ROWS: {
@@ -1567,7 +1442,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               Fill / Solid Color
             </span>
             <RgbColorControl label="Fill Color" value={selectedClip.solidProps.color}
-              onChange={(color) => onUpdateSolidProps(selectedClip.id, { color })} />
+              onChange={(color) => onUpdateSolidProps(selectedClip.id, { color, gradient: undefined })} />
+            <GradientEditor label="Fill Color Gradient" value={selectedClip.solidProps.gradient}
+              fallbackStart={selectedClip.solidProps.color} fallbackEnd="#3B82F6"
+              onChange={(gradient) => onUpdateSolidProps(selectedClip.id, { gradient })} />
           </div>
         )}
 
@@ -1797,7 +1675,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="rounded px-2 py-0.5 text-[10px] font-semibold text-[#9BA1AD] border border-[#303744] bg-[#11151B] hover:border-[#60A5FA] hover:text-white">None</button>
               </div>
               <RgbColorControl label="Text Background" value={selectedClip.textProps.backgroundColor ?? '#111827'}
-                onChange={(backgroundColor) => onUpdateTextProps(selectedClip.id, { backgroundColor, backgroundEnabled: true })} />
+                onChange={(backgroundColor) => onUpdateTextProps(selectedClip.id, { backgroundColor, backgroundGradient: undefined, backgroundEnabled: true })} />
+              <GradientEditor label="Text Background Gradient" value={selectedClip.textProps.backgroundGradient}
+                fallbackStart={selectedClip.textProps.backgroundColor ?? '#111827'} fallbackEnd="#3B82F6"
+                onChange={(backgroundGradient) => onUpdateTextProps(selectedClip.id, { backgroundGradient, backgroundEnabled: true })} />
               <div className="flex justify-end -mt-1">
                 <button type="button" aria-label="Remove text background" title="Remove text background box"
                   onClick={() => onUpdateTextProps(selectedClip.id, { backgroundEnabled: false, backgroundColor: undefined })}
@@ -1818,7 +1699,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
             </div>
-            <GradientEditor label="Text Fill Gradient · Linear / Radial" value={selectedClip.textProps.fillGradient}
+            <GradientEditor label="Text Fill Gradient" value={selectedClip.textProps.fillGradient}
               fallbackStart={selectedClip.textProps.color} fallbackEnd={selectedClip.textProps.strokeColor ?? '#38BDF8'}
               onChange={(fillGradient) => onUpdateTextProps(selectedClip.id, { fillGradient })} />
             <GradientEditor label="Text Outline Gradient" value={selectedClip.textProps.strokeGradient}

@@ -3,6 +3,7 @@ import {
   ColorWheelGrade,
   CompositionSettings,
   EffectItem,
+  GradientFill,
   LayerMask,
   RotoBrushFrame,
   PathPoint,
@@ -517,34 +518,71 @@ function drawPerspectiveLayerPlane(
   }
 }
 
+function gradientStopColor(stop: GradientFill['stops'][number]): string {
+  const opacity = Math.max(0, Math.min(1, stop.opacity ?? 1));
+  const hex = /^#([0-9a-f]{6})$/i.exec(stop.color);
+  if (hex) {
+    const channels = [0, 2, 4].map((offset) => Number.parseInt(hex[1].slice(offset, offset + 2), 16));
+    return opacity < 0.999
+      ? `rgba(${channels[0]}, ${channels[1]}, ${channels[2]}, ${opacity})`
+      : stop.color;
+  }
+  const rgba = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(stop.color);
+  if (rgba) {
+    const alpha = Math.max(0, Math.min(1, Number(rgba[4] ?? 1) * opacity));
+    return `rgba(${rgba[1]}, ${rgba[2]}, ${rgba[3]}, ${alpha})`;
+  }
+  return stop.color;
+}
+
 function createLayerGradient(
   ctx: CanvasRenderingContext2D,
-  gradient: NonNullable<NonNullable<TimelineClip['shapeProps']>['fillGradient']>,
+  gradient: GradientFill,
   width: number,
   height: number
 ): CanvasGradient {
-  const stops = [...gradient.stops].sort((a, b) => a.offset - b.offset).slice(0, 8);
-  const first = stops[0] ?? { offset: 0, color: '#38BDF8' };
-  const last = stops[stops.length - 1] ?? { offset: 1, color: '#A78BFA' };
-  const result = gradient.type === 'radial'
-    ? ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(1, Math.hypot(width, height) * 0.52))
-    : (() => {
-        const angle = (Number.isFinite(gradient.angle) ? gradient.angle : 0) * Math.PI / 180;
-        const halfLength = Math.max(1, (Math.abs(width * Math.cos(angle)) + Math.abs(height * Math.sin(angle))) / 2);
-        return ctx.createLinearGradient(-Math.cos(angle) * halfLength, -Math.sin(angle) * halfLength, Math.cos(angle) * halfLength, Math.sin(angle) * halfLength);
-      })();
-  const normalized = stops.length >= 2 ? stops : [first, { ...first, offset: 0 }, { ...last, offset: 1 }];
-  for (const stop of normalized) {
-    const colorMatch = /^#([0-9a-f]{6})$/i.exec(stop.color);
-    const alpha = Math.max(0, Math.min(1, stop.opacity ?? 1));
-    const color = colorMatch && alpha < 0.999
-      ? `rgba(${parseInt(colorMatch[1].slice(0, 2), 16)}, ${parseInt(colorMatch[1].slice(2, 4), 16)}, ${parseInt(colorMatch[1].slice(4, 6), 16)}, ${alpha})`
-      : stop.color;
-    result.addColorStop(Math.max(0, Math.min(1, stop.offset)), color);
+  const base = [...gradient.stops]
+    .filter((stop) => Number.isFinite(stop.offset))
+    .sort((a, b) => a.offset - b.offset)
+    .map((stop) => ({ ...stop, offset: Math.max(0, Math.min(1, stop.offset)) }));
+  const safeStops = base.length >= 2 ? base : [
+    { offset: 0, color: base[0]?.color ?? '#38BDF8', opacity: base[0]?.opacity ?? 1 },
+    { offset: 1, color: '#A78BFA', opacity: 1 },
+  ];
+  const reflected = gradient.type === 'reflected'
+    ? [
+        ...safeStops.map((stop) => ({ ...stop, offset: stop.offset * 0.5 })),
+        ...[...safeStops].reverse().map((stop) => ({ ...stop, offset: 0.5 + (1 - stop.offset) * 0.5 })),
+      ]
+    : safeStops;
+  const repeatCount = gradient.repeat ? Math.max(2, Math.min(16, Math.round(gradient.repeatCount ?? 4))) : 1;
+  const stops = Array.from({ length: repeatCount }, (_, cycle) =>
+    reflected.map((stop) => ({ ...stop, offset: (cycle + stop.offset) / repeatCount }))
+  ).flat().sort((a, b) => a.offset - b.offset);
+  const centerX = ((Math.max(0, Math.min(100, gradient.centerX ?? 50)) / 100) - 0.5) * width;
+  const centerY = ((Math.max(0, Math.min(100, gradient.centerY ?? 50)) / 100) - 0.5) * height;
+  const radians = (Number.isFinite(gradient.angle) ? gradient.angle : 0) * Math.PI / 180;
+  const radius = Math.max(1, Math.hypot(width, height) * 0.5 * Math.max(1, Math.min(200, gradient.radius ?? 100)) / 100);
+
+  let result: CanvasGradient;
+  if (gradient.type === 'radial') {
+    result = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, radius);
+  } else if (gradient.type === 'conic' && typeof ctx.createConicGradient === 'function') {
+    result = ctx.createConicGradient(radians, centerX, centerY);
+  } else {
+    const halfLength = Math.max(1, (Math.abs(width * Math.cos(radians)) + Math.abs(height * Math.sin(radians))) / 2);
+    result = ctx.createLinearGradient(
+      centerX - Math.cos(radians) * halfLength,
+      centerY - Math.sin(radians) * halfLength,
+      centerX + Math.cos(radians) * halfLength,
+      centerY + Math.sin(radians) * halfLength
+    );
+  }
+  for (const stop of stops) {
+    result.addColorStop(Math.max(0, Math.min(1, stop.offset)), gradientStopColor(stop));
   }
   return result;
 }
-
 function shadeHexColor(color: string, factor: number): string {
   const match = /^#?([0-9a-f]{6})$/i.exec(color);
   if (!match) return color;
@@ -3083,8 +3121,16 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     ctx.fillRect(-overflow, -overflow, stageWidth, stageHeight);
   }
   if (!showTransparencyGrid) {
-    ctx.fillStyle = composition.backgroundColor || '#090A0D';
-    ctx.fillRect(0, 0, width, height);
+    if (composition.backgroundGradient) {
+      ctx.save();
+      ctx.translate(width / 2, height / 2);
+      ctx.fillStyle = createLayerGradient(ctx, composition.backgroundGradient, width, height);
+      ctx.fillRect(-width / 2, -height / 2, width, height);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = composition.backgroundColor || '#090A0D';
+      ctx.fillRect(0, 0, width, height);
+    }
   }
 
   const videoTracks = [...tracks].filter((t) => t.kind === 'video').reverse();
@@ -3413,7 +3459,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     } else if (clip.kind === 'solid' && clip.solidProps) {
       baseW = clip.solidProps.width;
       baseH = clip.solidProps.height;
-      renderCtx.fillStyle = clip.solidProps.color;
+      renderCtx.fillStyle = clip.solidProps.gradient
+        ? createLayerGradient(renderCtx, clip.solidProps.gradient, baseW, baseH)
+        : clip.solidProps.color;
       renderCtx.fillRect(-baseW / 2, -baseH / 2, baseW, baseH);
     } else if (clip.kind === 'image' && clip.src) {
       const img = getOrLoadImage(mediaCache, clip.src, onMediaLoaded);
@@ -3921,14 +3969,16 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         renderCtx.clip();
       }
 
-      if (tp.backgroundEnabled !== false && (tp.backgroundColor || socialStyle > 0)) {
+      if (tp.backgroundEnabled !== false && (tp.backgroundColor || tp.backgroundGradient || socialStyle > 0)) {
         let bg = tp.backgroundColor ?? 'rgba(30, 41, 59, .86)';
         if (socialStyle === 9) bg = 'rgba(175, 225, 255, .30)';
         if (socialStyle === 10) bg = 'rgba(100, 116, 139, .18)';
         if (socialStyle === 11) bg = 'rgba(30, 41, 59, .94)';
         if (socialStyle === 13) bg = 'rgba(37, 99, 235, .92)';
         if (socialStyle === 4) bg = 'rgba(15, 23, 42, .92)';
-        renderCtx.fillStyle = bg;
+        renderCtx.fillStyle = tp.backgroundGradient
+          ? createLayerGradient(renderCtx, tp.backgroundGradient, baseW, baseH)
+          : bg;
         const rx = -baseW / 2;
         renderCtx.beginPath();
         const radius = Math.max(0, Math.min(200, tp.backgroundRadius ?? (socialStyle === 11 ? 18 : 6)));

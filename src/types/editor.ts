@@ -461,9 +461,18 @@ export interface GradientStop {
 }
 
 export interface GradientFill {
-  type: 'linear' | 'radial';
+  /** Linear, radial, conic/angular, or a mirrored linear gradient. */
+  type: 'linear' | 'radial' | 'conic' | 'reflected';
   angle: number;
   stops: GradientStop[];
+  /** Gradient origin as a percentage inside the layer bounds. */
+  centerX?: number;
+  centerY?: number;
+  /** Radial radius relative to the layer's half-diagonal. */
+  radius?: number;
+  /** Repeat the complete stop sequence across the gradient axis/radius. */
+  repeat?: boolean;
+  repeatCount?: number;
 }
 
 export interface TextLayerProps {
@@ -493,6 +502,7 @@ export interface TextLayerProps {
   baselineShift?: number;
   align: 'left' | 'center' | 'right' | 'justify';
   backgroundColor?: string;
+  backgroundGradient?: GradientFill;
   /** false explicitly removes both manual and preset-generated text backplates. */
   backgroundEnabled?: boolean;
   backgroundPadding?: number;
@@ -587,6 +597,7 @@ export interface PathLayerProps {
 
 export interface SolidLayerProps {
   color: string;
+  gradient?: GradientFill;
   width: number;
   height: number;
 }
@@ -912,6 +923,7 @@ export interface CompositionSettings {
   fps: number;
   duration: number;
   backgroundColor: string;
+  backgroundGradient?: GradientFill;
   /** How source media is fitted when the sequence aspect ratio differs. */
   fitMode?: 'contain' | 'cover' | 'stretch';
   /** 0..100 object-position for crop-to-fill media fitting. */
