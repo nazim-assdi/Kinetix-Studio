@@ -2585,12 +2585,17 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     playingRef.current = false;
     setIsPlaying(false);
     setPhysicsActive(false);
+    setIsPathTracing(false);
+    setPathTraceSamples(0);
     setSculptMode(false);
     setHairGroomMode(false);
     setMaskMode(false);
+    setShowAddMenu(false);
+    setShowProceduralGraph(false);
     setCurveEditorOpen(false);
     setShowPolyHavenLibrary(false);
-  }, [isOpen, stopPhysics]);
+    selectObject(null);
+  }, [isOpen, selectObject, stopPhysics]);
 
   const applyProceduralGeometry = useCallback((geometry: THREE.BufferGeometry, instances: THREE.Matrix4[]) => {
     const scene = sceneRef.current;
