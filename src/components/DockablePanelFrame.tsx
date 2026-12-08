@@ -48,8 +48,8 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
     const stage = event.currentTarget.closest('[data-studio-stage="true"]') as HTMLElement | null;
     const stageWidth = Math.max(1, stage?.clientWidth ?? window.innerWidth);
     const stageHeight = Math.max(1, stage?.clientHeight ?? window.innerHeight);
-    const minPanelWidth = Math.min(240, Math.max(140, stageWidth - 16));
-    const minPanelHeight = Math.min(170, Math.max(120, stageHeight - 16));
+    const minPanelWidth = Math.min(160, Math.max(120, stageWidth - 16));
+    const minPanelHeight = Math.min(140, Math.max(110, stageHeight - 16));
     const startX = event.clientX;
     const startY = event.clientY;
     const origin = { ...rect };
