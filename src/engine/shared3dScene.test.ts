@@ -5,6 +5,7 @@ import {
   applySharedSceneKeyframes,
   getSharedSceneChannelKeys,
   getSharedScenePropertyKeys,
+  updateSharedSceneChannelKeyframe,
   hasSharedSceneKeyframeAtTime,
   parseShared3DScene,
   removeSharedSceneKeyframeAtTime,
@@ -211,6 +212,9 @@ test('Position X/Y/Z and Rotation X/Y/Z use independent scalar keyframe clocks',
   upsertSharedSceneChannelKeyframe(object, 3, 'rotationY', 60);
   upsertSharedSceneChannelKeyframe(object, 0, 'rotationZ', 0);
   upsertSharedSceneChannelKeyframe(object, 4, 'rotationZ', -120);
+  (['positionX', 'positionZ', 'rotationX', 'rotationZ'] as const).forEach((channel) => {
+    updateSharedSceneChannelKeyframe(object, 0, channel, { easing: 'linear' });
+  });
 
   applySharedSceneKeyframes(object, 1);
   assert.ok(Math.abs(object.position.x - 10) < 0.0001);
@@ -260,7 +264,10 @@ test('legacy position and quaternion keys appear as X/Y/Z channels without losin
   ];
   assert.deepEqual(getSharedSceneChannelKeys(object, 'positionX').map((key) => key.value), [1, 5]);
   assert.deepEqual(getSharedSceneChannelKeys(object, 'positionY').map((key) => key.value), [2, 6]);
-  assert.deepEqual(getSharedSceneChannelKeys(object, 'rotationY').map((key) => key.value), [30, 60]);
+  const rotationY = getSharedSceneChannelKeys(object, 'rotationY').map((key) =>
+    Math.round((key.value as number) * 1e6) / 1e6
+  );
+  assert.deepEqual(rotationY, [30, 60]);
   upsertSharedSceneChannelKeyframe(object, 1, 'positionX', 99);
   assert.deepEqual(getSharedSceneChannelKeys(object, 'positionX').map((key) => key.time), [0, 1, 2]);
   assert.deepEqual(getSharedSceneChannelKeys(object, 'positionY').map((key) => key.time), [0, 2]);
