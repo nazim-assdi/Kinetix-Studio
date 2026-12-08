@@ -335,6 +335,7 @@ function buildMegaCatalog(): MotionPresetItem[] {
   const fxSpecs: {
     title: string;
     effectType: EffectType;
+    effectTypes?: EffectType[];
     variants: string[];
     tiers: string[];
     makeParams: (vIdx: number, tIdx: number) => Record<string, number>;
@@ -342,23 +343,36 @@ function buildMegaCatalog(): MotionPresetItem[] {
     {
       title: 'Optical Blur',
       effectType: 'blur',
-      variants: ['Dreamy Mist', 'Macro Defocus', 'Gaussian Soft', 'Tilt Shift', 'Bokeh Haze'],
+      effectTypes: ['glow', 'fastboxblur', 'blur', 'directionalblur', 'halation'],
+      variants: ['Dreamy Mist', 'Macro Defocus', 'Gaussian Soft', 'Directional Streak', 'Bokeh Halation'],
       tiers: ['Subtle', 'Medium', 'Heavy', 'Extreme'],
-      makeParams: (v, t) => ({ radius: 4 + v * 3 + t * 6 }),
+      makeParams: (v, t) => {
+        const strength = 4 + t * 5;
+        if (v === 0) return { intensity: 24 + t * 16, radius: 10 + strength * 2, hue: 205 };
+        if (v === 1) return { radius: 5 + strength * 1.5, iterations: 2 + t };
+        if (v === 2) return { radius: 2 + strength };
+        if (v === 3) return { amount: 8 + t * 12, angle: 20 + t * 22 };
+        return { intensity: 22 + t * 15, spread: 10 + strength * 2 };
+      },
     },
     {
       title: 'Directional Shutter Blur',
       effectType: 'motionblur',
-      variants: ['180° Shutter', '360° Whip', 'Vertical Streak', 'Diagonal Rush', 'Velocity Smear'],
+      variants: ['Horizontal Shutter', 'Whip Pan', 'Vertical Streak', 'Diagonal Rush', 'Velocity Smear'],
       tiers: ['Light', 'Fast', 'Hyper', 'Warp'],
-      makeParams: (v, t) => ({ amount: 12 + v * 6 + t * 14, angle: (v * 35) % 180 }),
+      makeParams: (v, t) => ({ amount: 10 + v * 4 + t * 12, angle: [0, 0, 90, 42, -28][v] + (t - 1.5) * 4 }),
     },
     {
       title: 'Cinema Halation Glow',
       effectType: 'glow',
       variants: ['Pro-Mist 1/4', 'Pro-Mist 1/2', 'Cyber Bloom', 'Solar Flare', 'Neon Halo'],
       tiers: ['Soft', 'Balanced', 'Radiant', 'Overdrive'],
-      makeParams: (v, t) => ({ intensity: 25 + t * 18 + v * 5, radius: 12 + t * 8 }),
+      makeParams: (v, t) => ({
+        intensity: 20 + t * 16 + v * 6,
+        radius: 10 + t * 7 + v * 2,
+        hue: [215, 32, 285, 42, 178][v],
+        mode: v,
+      }),
     },
     {
       title: 'Chromatic Prism',
@@ -379,14 +393,22 @@ function buildMegaCatalog(): MotionPresetItem[] {
       effectType: 'filmgrain',
       variants: ['Kodak 500T', '16mm Grit', 'Super 8mm', 'Fine Archival', 'ISO 3200'],
       tiers: ['Fine', 'Organic', 'Coarse', 'Raw'],
-      makeParams: (v, t) => ({ amount: 10 + t * 12 + v * 3, size: 1 + (t % 3) }),
+      makeParams: (v, t) => ({ amount: 8 + t * 12 + v * 3, size: 0.8 + (t % 3) * 0.9, seed: v * 19 + t * 7 }),
     },
     {
       title: 'Anamorphic Flare Rig',
       effectType: 'lensflare',
       variants: ['Blue Streak', 'Warm Sunset', 'Sci-Fi Horizon', 'Studio Key', 'Prism Halo'],
       tiers: ['Low', 'Medium', 'Bright', 'Blaze'],
-      makeParams: (v, t) => ({ brightness: 35 + t * 18, x: 20 + v * 15, y: 25 + (t * 10) }),
+      makeParams: (v, t) => ({
+        brightness: 28 + t * 17,
+        x: 18 + v * 16,
+        y: 20 + (t * 15),
+        hue: [212, 34, 185, 48, 292][v],
+        streak: 35 + v * 11 + t * 4,
+        streakAngle: [0, 8, -4, 90, 25][v],
+        streakWidth: 70 + (v % 3) * 35,
+      }),
     },
     {
       title: 'Fluid Wave Distort',
@@ -400,14 +422,25 @@ function buildMegaCatalog(): MotionPresetItem[] {
       effectType: 'vignette',
       variants: ['35mm Falloff', 'Anamorphic Oval', 'Dark Tunnel', 'Soft Frame', 'Spotlight'],
       tiers: ['25%', '50%', '75%', '95%'],
-      makeParams: (_v, t) => ({ amount: 25 + t * 22, softness: 45 + t * 10 }),
+      makeParams: (v, t) => ({
+        amount: 18 + t * 21,
+        softness: [78, 62, 30, 92, 48][v] + t * 1.5,
+        centerX: 50 + [0, 0, 0, 0, -14][v],
+        centerY: [50, 50, 50, 50, 38][v],
+        oval: [100, 158, 92, 122, 72][v],
+        rotation: [0, 0, 0, -12, 0][v],
+      }),
     },
     {
       title: 'Split-Tone Grade',
       effectType: 'tint',
       variants: ['Golden Hour', 'Arctic Blue', 'Amber Dusk', 'Teal Wash', 'Sunset Rose'],
       tiers: ['Light', 'Rich', 'Deep', 'Bold'],
-      makeParams: (v, t) => ({ warmth: v === 1 || v === 3 ? -40 - t * 15 : 30 + t * 15, amount: 20 + t * 15 }),
+      makeParams: (v, t) => ({
+        warmth: v === 1 || v === 3 ? -40 - t * 8 : 30 + t * 8,
+        hue: [38, 202, 24, 174, 345][v],
+        amount: 16 + t * 14,
+      }),
     },
     {
       title: 'Drop Shadow Depth',
@@ -421,7 +454,12 @@ function buildMegaCatalog(): MotionPresetItem[] {
       effectType: 'posterize',
       variants: ['Pop Art', 'Comic Ink', 'Retro 8-Bit', 'Screenprint', 'Duotone Cut'],
       tiers: ['12-Step', '8-Step', '5-Step', '3-Step'],
-      makeParams: (_v, t) => ({ levels: Math.max(2, 12 - t * 3) }),
+      makeParams: (v, t) => ({
+        levels: [12, 8, 6, 5, 9][v] - Math.min(3, t),
+        mode: v,
+        dither: [0.04, 0.02, 0, 0.12, 0][v] + t * 0.02,
+        hue: [0, 12, 0, 45, 292][v],
+      }),
     },
   ];
 
@@ -436,7 +474,7 @@ function buildMegaCatalog(): MotionPresetItem[] {
           category: 'Effects',
           description: `${vendor} live shader preset (${spec.effectType}).`,
           accentColor: '#8B5CF6',
-          effectType: spec.effectType,
+          effectType: spec.effectTypes?.[vIdx] ?? spec.effectType,
           effectParams: spec.makeParams(vIdx, tIdx),
         });
         seq++;
