@@ -51,6 +51,7 @@ type ClipObjectRecord = {
 };
 
 function disposeTree(root: THREE.Object3D): void {
+  const disposedTextures = new Set<THREE.Texture>();
   root.traverse((object) => {
     const renderable = object as THREE.Mesh;
     if (renderable.geometry) renderable.geometry.dispose();
@@ -58,8 +59,17 @@ function disposeTree(root: THREE.Object3D): void {
       ? Array.isArray(renderable.material) ? renderable.material : [renderable.material]
       : [];
     materials.forEach((material) => {
-      const map = (material as THREE.MeshStandardMaterial).map;
-      map?.dispose();
+      // GLTF/FBX/OBJ materials can own more than a base-color map (normal,
+      // roughness, metalness, emissive, alpha, AO, displacement, etc.).
+      // Release every direct texture slot once when the timeline model is removed.
+      Object.values(material as unknown as Record<string, unknown>).forEach((value) => {
+        if (!value || typeof value !== 'object') return;
+        const texture = value as THREE.Texture;
+        if (texture.isTexture && !disposedTextures.has(texture)) {
+          disposedTextures.add(texture);
+          texture.dispose();
+        }
+      });
       material.dispose();
     });
   });
