@@ -4640,6 +4640,7 @@ export default function App() {
           selectedClipId={selectedClipId}
           selectionIds={selectedClipIds}
           tool={tool}
+          onChangeTool={setTool}
           snapEnabled={snapEnabled}
           markers={markers}
           workArea={workArea}
