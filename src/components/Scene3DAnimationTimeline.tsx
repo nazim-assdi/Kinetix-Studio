@@ -1,6 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Diamond, GitBranch, KeyRound, Pause, Play, SkipBack, SkipForward, Trash2 } from 'lucide-react';
+import {
+  applySharedSceneKeyframes,
+  getSharedScenePropertyKeys,
+  removeSharedScenePropertyKeyframe,
+  serializeShared3DScene,
+  updateSharedScenePropertyKeyframe,
+  upsertSharedSceneKeyframe,
+  upsertSharedScenePropertyKeyframe,
+  type SharedScenePropertyKey,
+  type SharedSceneTransformProperty,
+} from '../engine/shared3dScene';
 
 export interface SceneAnimationEntry {
   id: string;
@@ -10,15 +21,13 @@ export interface SceneAnimationEntry {
   depth: number;
 }
 
-type SceneTransformKey = {
-  time: number;
-  position: [number, number, number];
-  quaternion: [number, number, number, number];
-  scale: [number, number, number];
-  easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
-  bezier?: [number, number, number, number];
-  fov?: number;
-};
+type TransformProperty = SharedSceneTransformProperty;
+type SceneTransformKey = SharedScenePropertyKey;
+const TRANSFORM_CHANNELS: Array<{ value: TransformProperty; label: string }> = [
+  { value: 'position', label: 'Position' },
+  { value: 'rotation', label: 'Rotation' },
+  { value: 'scale', label: 'Scale' },
+];
 
 interface Scene3DAnimationTimelineProps {
   entries: SceneAnimationEntry[];
@@ -41,20 +50,6 @@ const MAX_ZOOM = 480;
 const LANE_HEIGHT = 20;
 const GROUP_HEIGHT = 24;
 const RULER_HEIGHT = 34;
-
-function captureKey(object: THREE.Object3D, time: number): SceneTransformKey {
-  const key: SceneTransformKey = {
-    time,
-    position: [object.position.x, object.position.y, object.position.z],
-    quaternion: [object.quaternion.x, object.quaternion.y, object.quaternion.z, object.quaternion.w],
-    scale: [object.scale.x, object.scale.y, object.scale.z],
-    easing: 'bezier',
-    bezier: [0.42, 0, 0.58, 1],
-  };
-  const camera = object as THREE.PerspectiveCamera;
-  if (camera.isPerspectiveCamera) key.fov = camera.fov;
-  return key;
-}
 
 function formatSceneTime(time: number): string {
   const safe = Math.max(0, time);
@@ -87,26 +82,40 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   const [timelineZoom, setTimelineZoom] = useState(72);
   const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
   const [selectedKeyTime, setSelectedKeyTime] = useState<number | null>(null);
+  const [selectedKeyProperty, setSelectedKeyProperty] = useState<TransformProperty>('position');
   const [autoKey, setAutoKey] = useState(false);
 
   const rows = useMemo(() => entries.map((entry) => {
     const object = getObject(entry.id);
-    const keys = ((object?.userData.transformKeys as SceneTransformKey[] | undefined) ?? [])
-      .slice()
-      .sort((a, b) => a.time - b.time);
-    return { entry, object, keys };
+    const tracks = {
+      position: object ? getSharedScenePropertyKeys(object, 'position') : [],
+      rotation: object ? getSharedScenePropertyKeys(object, 'rotation') : [],
+      scale: object ? getSharedScenePropertyKeys(object, 'scale') : [],
+    };
+    return { entry, object, tracks };
   }), [entries, getObject]);
 
   const duration = useMemo(() => {
-    const latest = rows.reduce((max, row) => Math.max(max, row.keys[row.keys.length - 1]?.time ?? 0), 0);
+    const latest = rows.reduce((max, row) => Math.max(
+      max,
+      ...TRANSFORM_CHANNELS.flatMap((channel) => row.tracks[channel.value].map((key) => key.time)),
+      0
+    ), 0);
     return Math.max(10, Math.ceil((latest + 2) * FRAME_RATE) / FRAME_RATE);
   }, [rows]);
 
   const selectedRow = rows.find((row) => row.entry.id === selectedId) ?? null;
-  const selectedKeys = selectedRow?.keys ?? [];
-  const selectedKey = selectedKeyTime === null
+  const selectedKeys = selectedRow
+    ? TRANSFORM_CHANNELS.flatMap((channel) => selectedRow.tracks[channel.value].map((key) => ({
+        time: key.time,
+        property: channel.value,
+      }))).sort((a, b) => a.time - b.time)
+    : [];
+  const selectedKey = selectedKeyTime === null || !selectedRow
     ? null
-    : selectedKeys.find((key) => Math.abs(key.time - selectedKeyTime) < 1 / FRAME_RATE / 2) ?? null;
+    : selectedRow.tracks[selectedKeyProperty].find((key) =>
+        Math.abs(key.time - selectedKeyTime) < 1 / FRAME_RATE / 2
+      ) ?? null;
   const totalWidth = Math.max(viewportRef.current?.clientWidth ?? 760, duration * timelineZoom);
   const viewportWidth = Math.max(1, viewportRef.current?.clientWidth ?? 760);
   const thumbWidthPct = Math.min(100, viewportWidth / totalWidth * 100);
@@ -133,11 +142,8 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   }, [timelineZoom]);
 
   const setObjectKey = useCallback((object: THREE.Object3D, time: number) => {
-    const key = captureKey(object, time);
-    const previous = (object.userData.transformKeys as SceneTransformKey[] | undefined) ?? [];
-    const next = previous.filter((item) => Math.abs(item.time - time) > 0.015);
-    next.push(key);
-    object.userData.transformKeys = next.sort((a, b) => a.time - b.time);
+    upsertSharedSceneKeyframe(object, time);
+    setSelectedKeyProperty('position');
     setSelectedKeyTime(time);
     onRefresh();
   }, [onRefresh]);
@@ -152,20 +158,15 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   const deleteSelectedKey = useCallback(() => {
     const object = selectedId ? getObject(selectedId) : null;
     if (!object || selectedKeyTime === null) return;
-    const keys = (object.userData.transformKeys as SceneTransformKey[] | undefined) ?? [];
-    const next = keys.filter((key) => Math.abs(key.time - selectedKeyTime) > 0.015);
-    object.userData.transformKeys = next;
+    if (!removeSharedScenePropertyKeyframe(object, selectedKeyTime, selectedKeyProperty)) return;
     setSelectedKeyTime(null);
     onRefresh();
-  }, [getObject, onRefresh, selectedId, selectedKeyTime]);
+  }, [getObject, onRefresh, selectedId, selectedKeyProperty, selectedKeyTime]);
 
   const setSelectedEasing = (easing: NonNullable<SceneTransformKey['easing']>) => {
     const object = selectedId ? getObject(selectedId) : null;
-    if (!object || selectedKeyTime === null) return;
-    const keys = (object.userData.transformKeys as SceneTransformKey[] | undefined) ?? [];
-    object.userData.transformKeys = keys.map((key) =>
-      Math.abs(key.time - selectedKeyTime) <= 0.015 ? { ...key, easing } : key
-    ).sort((a, b) => a.time - b.time);
+    if (!object || selectedKeyTime === null || !selectedKey) return;
+    updateSharedScenePropertyKeyframe(object, selectedKeyTime, selectedKeyProperty, { easing });
     onRefresh();
   };
 
@@ -174,6 +175,7 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
       ? [...selectedKeys].reverse().find((key) => key.time < currentTime - 0.5 / FRAME_RATE)
       : selectedKeys.find((key) => key.time > currentTime + 0.5 / FRAME_RATE);
     if (target) {
+      setSelectedKeyProperty(target.property);
       setSelectedKeyTime(target.time);
       onSeek(target.time);
       if (selectedId) onSelectObject(selectedId);
@@ -203,21 +205,45 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
     window.addEventListener('pointercancel', up);
   };
 
-  const handleLaneDoubleClick = (event: React.MouseEvent<HTMLDivElement>, object: THREE.Object3D, id: string) => {
+  const handleLaneDoubleClick = (
+    event: React.MouseEvent<HTMLDivElement>,
+    object: THREE.Object3D,
+    id: string,
+    property: TransformProperty
+  ) => {
+    if ((event.target as HTMLElement).closest('button')) return;
     event.preventDefault();
     event.stopPropagation();
     const rect = event.currentTarget.getBoundingClientRect();
-    const time = Math.max(0, Math.min(duration, (event.clientX - rect.left) / timelineZoom));
+    const time = Math.round(Math.max(0, Math.min(duration, (event.clientX - rect.left) / timelineZoom)) * FRAME_RATE) / FRAME_RATE;
+    const sample = object.clone(true);
+    applySharedSceneKeyframes(sample, time);
+    if (property === 'position') {
+      upsertSharedScenePropertyKeyframe(object, time, 'position', sample.position.toArray() as [number, number, number]);
+    } else if (property === 'rotation') {
+      upsertSharedScenePropertyKeyframe(object, time, 'rotation', sample.quaternion.toArray() as [number, number, number, number]);
+    } else {
+      upsertSharedScenePropertyKeyframe(object, time, 'scale', sample.scale.toArray() as [number, number, number]);
+    }
+    setSelectedKeyProperty(property);
+    setSelectedKeyTime(time);
     onSelectObject(id);
-    setObjectKey(object, Math.round(time * FRAME_RATE) / FRAME_RATE);
-    onSeek(Math.round(time * FRAME_RATE) / FRAME_RATE);
+    onRefresh();
+    onSeek(time);
   };
 
-  const handleKeyPointerDown = (event: React.PointerEvent<HTMLButtonElement>, object: THREE.Object3D, id: string, key: SceneTransformKey) => {
+  const handleKeyPointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    object: THREE.Object3D,
+    id: string,
+    property: TransformProperty,
+    key: SceneTransformKey
+  ) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
     onSelectObject(id);
+    setSelectedKeyProperty(property);
     setSelectedKeyTime(key.time);
     rootRef.current?.focus();
     const startX = event.clientX;
@@ -225,13 +251,21 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
     let lastTime = key.time;
     const move = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== event.pointerId) return;
-      const nextTime = Math.max(0, Math.min(duration, Math.round((initialTime + (moveEvent.clientX - startX) / timelineZoom) * FRAME_RATE) / FRAME_RATE));
+      const nextTime = Math.max(0, Math.min(duration,
+        Math.round((initialTime + (moveEvent.clientX - startX) / timelineZoom) * FRAME_RATE) / FRAME_RATE
+      ));
       if (Math.abs(nextTime - lastTime) < 1 / FRAME_RATE / 2) return;
-      const keys = (object.userData.transformKeys as SceneTransformKey[] | undefined) ?? [];
-      if (keys.some((item) => item !== keys.find((candidate) => Math.abs(candidate.time - lastTime) < 0.015) && Math.abs(item.time - nextTime) < 0.015)) return;
-      const source = keys.find((item) => Math.abs(item.time - lastTime) < 0.015);
-      if (!source) return;
-      object.userData.transformKeys = keys.map((item) => item === source ? { ...item, time: nextTime } : item).sort((a, b) => a.time - b.time);
+      const keys = getSharedScenePropertyKeys(object, property);
+      const source = keys.find((candidate) => Math.abs(candidate.time - lastTime) <= 0.015);
+      if (!source || keys.some((candidate) =>
+        Math.abs(candidate.time - nextTime) <= 0.015 && Math.abs(candidate.time - lastTime) > 0.015
+      )) return;
+      removeSharedScenePropertyKeyframe(object, lastTime, property);
+      upsertSharedScenePropertyKeyframe(object, nextTime, property, source.value as never);
+      updateSharedScenePropertyKeyframe(object, nextTime, property, {
+        easing: source.easing,
+        bezier: source.bezier,
+      });
       lastTime = nextTime;
       setSelectedKeyTime(nextTime);
       onRefresh();
@@ -415,7 +449,7 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
                 <button type="button" onClick={() => onSelectObject(entry.id)} className={'flex h-[24px] w-full items-center gap-2 px-2 text-left text-[10px] ' + (selectedId === entry.id ? 'bg-[#203750] text-[#E6F1FF]' : 'text-[#A8B6C8] hover:bg-[#1A2634]')}>
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#6E9CCB]" />
                   <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-                  <span className="text-[8px] text-[#627891]">{((getObject(entry.id)?.userData.transformKeys as SceneTransformKey[] | undefined) ?? []).length || ''}</span>
+                  <span className="text-[8px] text-[#627891]">{TRANSFORM_CHANNELS.reduce((sum, channel) => sum + tracks[channel.value].length, 0) || ''}</span>
                 </button>
                 {(['Position', 'Rotation', 'Scale'] as const).map((label) => (
                   <div key={label} className="flex h-[20px] items-center border-t border-[#202D3D] pl-6 text-[9px] text-[#8094AD]">{label}</div>
@@ -442,16 +476,40 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
               </div>
             </div>
 
-            {rows.map(({ entry, object, keys }) => (
+            {rows.map(({ entry, object, tracks }) => (
               <div key={entry.id} className="border-b border-[#263242]">
                 <div onClick={() => onSelectObject(entry.id)} className={'flex h-[24px] items-center border-b border-[#2A3B4F] px-2 text-[9px] font-semibold ' + (selectedId === entry.id ? 'bg-[#1A3046] text-[#BBD8F7]' : 'bg-[#111B27] text-[#8199B5]')}>
                   <span>{entry.name}</span>
                   <span className="ml-2 font-normal text-[#617A94]">Transform</span>
                 </div>
-                {(['Position', 'Rotation', 'Scale'] as const).map((channel) => (
-                  <div key={channel} onDoubleClick={(event) => { if (object) handleLaneDoubleClick(event, object, entry.id); }} title="Double-click to create a transform keyframe at this time" className="relative h-[20px] border-t border-[#1F2B39] bg-[#101924] hover:bg-[#162435]">
-                    {keys.map((key, index) => (
-                      <button key={index} type="button" onPointerDown={(event) => object && handleKeyPointerDown(event, object, entry.id, key)} onClick={(event) => { event.stopPropagation(); onSelectObject(entry.id); setSelectedKeyTime(key.time); onSeek(key.time); rootRef.current?.focus(); }} onDoubleClick={(event) => event.stopPropagation()} title={channel + ' · ' + key.time.toFixed(3) + 's · ' + (key.easing ?? 'linear')} aria-label={entry.name + ' ' + channel + ' keyframe at ' + key.time.toFixed(3) + ' seconds'} style={{ left: key.time * timelineZoom - 6, top: 4 }} className={'absolute z-10 flex h-3 w-3 rotate-45 items-center justify-center border ' + (selectedId === entry.id && selectedKeyTime !== null && Math.abs(selectedKeyTime - key.time) < 0.015 ? 'border-white bg-[#A78BFA] shadow-[0_0_0_3px_rgba(167,139,250,.2)]' : 'border-[#E5B84B] bg-[#6B4C17] hover:bg-[#D69E27]')}><Diamond className="h-2 w-2 -rotate-45 fill-current text-[#FFF1C2]" /></button>
+                {TRANSFORM_CHANNELS.map((channel) => (
+                  <div key={channel.value}
+                    onDoubleClick={(event) => { if (object) handleLaneDoubleClick(event, object, entry.id, channel.value); }}
+                    title={'Double-click empty ' + channel.label + ' lane to add an independent keyframe'}
+                    className="relative h-[20px] border-t border-[#1F2B39] bg-[#101924] hover:bg-[#162435]">
+                    {tracks[channel.value].map((key) => (
+                      <button key={key.time} type="button"
+                        onPointerDown={(event) => object && handleKeyPointerDown(event, object, entry.id, channel.value, key)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onSelectObject(entry.id);
+                          setSelectedKeyProperty(channel.value);
+                          setSelectedKeyTime(key.time);
+                          onSeek(key.time);
+                          rootRef.current?.focus();
+                        }}
+                        onDoubleClick={(event) => event.stopPropagation()}
+                        title={channel.label + ' · ' + key.time.toFixed(3) + 's · ' + (key.easing ?? 'linear')}
+                        aria-label={entry.name + ' ' + channel.label + ' keyframe at ' + key.time.toFixed(3) + ' seconds'}
+                        style={{ left: key.time * timelineZoom - 6, top: 4 }}
+                        className={'absolute z-10 flex h-3 w-3 rotate-45 items-center justify-center border ' + (
+                          selectedId === entry.id && selectedKeyProperty === channel.value
+                            && selectedKeyTime !== null && Math.abs(selectedKeyTime - key.time) < 0.015
+                            ? 'border-white bg-[#A78BFA] shadow-[0_0_0_3px_rgba(167,139,250,.2)]'
+                            : 'border-[#E5B84B] bg-[#6B4C17] hover:bg-[#D69E27]'
+                        )}>
+                        <Diamond className="h-2 w-2 -rotate-45 fill-current text-[#FFF1C2]" />
+                      </button>
                     ))}
                   </div>
                 ))}
