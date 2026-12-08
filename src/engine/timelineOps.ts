@@ -71,7 +71,7 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
     name: 'Cinema Glow',
     category: 'Stylize',
     description: 'Soft highlight bloom and atmospheric halation.',
-    defaultParams: { intensity: 45, radius: 18 },
+    defaultParams: { intensity: 45, radius: 18, hue: 215, mode: 0 },
   },
   {
     type: 'dropshadow',
@@ -85,14 +85,14 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
     name: '35mm Film Grain',
     category: 'Stylize',
     description: 'Organic cinema emulsion grain texture.',
-    defaultParams: { amount: 18, size: 2 },
+    defaultParams: { amount: 18, size: 2, seed: 0 },
   },
   {
     type: 'posterize',
     name: 'Posterize Levels',
     category: 'Stylize',
     description: 'Quantizes tonal steps for graphic look.',
-    defaultParams: { levels: 6 },
+    defaultParams: { levels: 6, mode: 0, dither: 0, hue: 0 },
   },
   {
     type: 'color',
@@ -113,14 +113,14 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
     name: 'Duotone Tint',
     category: 'Color Correction',
     description: 'Warm/cool cinematic split-tone wash.',
-    defaultParams: { warmth: 25, amount: 35 },
+    defaultParams: { warmth: 25, amount: 35, hue: 38 },
   },
   {
     type: 'vignette',
     name: 'Edge Vignette',
     category: 'Color Correction',
     description: 'Optical lens falloff around frame perimeter.',
-    defaultParams: { amount: 55, softness: 65 },
+    defaultParams: { amount: 55, softness: 65, centerX: 50, centerY: 50, oval: 100, rotation: 0 },
   },
   {
     type: 'chromatic',
@@ -148,7 +148,7 @@ export const EFFECT_LIBRARY: EffectDefinition[] = [
     name: 'Anamorphic Lens Flare',
     category: 'Generate',
     description: 'Horizontal anamorphic optical streak & flare.',
-    defaultParams: { brightness: 65, x: 50, y: 35 },
+    defaultParams: { brightness: 65, x: 50, y: 35, hue: 215, streak: 65, streakAngle: 0, streakWidth: 100 },
   },
   {
     type: 'chromakey',
