@@ -357,7 +357,6 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const defaultFontRef = useRef<Font | null>(null);
   const [defaultFontVersion, setDefaultFontVersion] = React.useState(0);
-  const [clipRecordsVersion, setClipRecordsVersion] = React.useState(0);
   const selectedClipIdRef = useRef(selectedClipId);
 
   useEffect(() => { targetOrbitRef.current = orbit; }, [orbit]);
@@ -589,7 +588,6 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       clipRecordsRef.current.set(clip.id, record);
       root.add(record.root);
     });
-    setClipRecordsVersion((value) => value + 1);
   }, [clips, composition, mediaCache, renderTick, onMediaLoaded, defaultFontVersion]);
 
   useEffect(() => {
@@ -658,7 +656,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         record.modelRoot = undefined;
       });
     };
-  }, [clipRecordsVersion, clips]);
+  }, [clips, composition, mediaCache, renderTick, onMediaLoaded, defaultFontVersion]);
 
   useEffect(() => {
     const selectedTrackIds = new Set(
