@@ -1692,7 +1692,11 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     if (!object || !scene) return;
     if (physicsWorldRef.current || physicsStartingRef.current) stopPhysicsRef.current?.();
     object.traverse((node) => {
-      const light = node as THREE.DirectionalLight | THREE.SpotLight;
+      const light = node as THREE.Object3D & {
+        isDirectionalLight?: boolean;
+        isSpotLight?: boolean;
+        target?: THREE.Object3D;
+      };
       if ((light.isDirectionalLight || light.isSpotLight) && light.target?.parent === scene) {
         scene.remove(light.target);
       }
@@ -2486,6 +2490,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       setStatus('Rapier rigid-body simulation running · ' + bodies.size + ' bodies');
       physicsFrameRef.current = requestAnimationFrame(tick);
     } catch (cause) {
+      if (initToken !== physicsInitTokenRef.current || sceneRef.current !== scene) return;
       stopPhysics();
       setError(cause instanceof Error ? 'Physics initialization failed: ' + cause.message : 'Physics engine could not start.');
     } finally {
