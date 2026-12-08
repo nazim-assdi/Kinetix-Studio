@@ -14,6 +14,7 @@ import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { createOpenTypeTextGeometry, getOpenTypeFontName } from '../engine/opentypeTextGeometry';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { KINETIX_3D_VIEWPORT_PROFILE } from '../engine/scene3dViewportProfile';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
@@ -1123,10 +1124,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     try {
       const activeRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
       renderer = activeRenderer;
-      activeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      activeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, KINETIX_3D_VIEWPORT_PROFILE.pixelRatioMax));
       activeRenderer.outputColorSpace = THREE.SRGBColorSpace;
       activeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-      activeRenderer.toneMappingExposure = 1.05;
+      activeRenderer.toneMappingExposure = KINETIX_3D_VIEWPORT_PROFILE.toneMappingExposure;
       activeRenderer.shadowMap.enabled = shadows;
       activeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -1135,7 +1136,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       const pmremGenerator = new THREE.PMREMGenerator(activeRenderer);
       pmremGeneratorRef.current = pmremGenerator;
       const roomEnvironment = new RoomEnvironment();
-      const environmentTexture = pmremGenerator.fromScene(roomEnvironment, 0.04).texture;
+      const environmentTexture = pmremGenerator.fromScene(roomEnvironment, KINETIX_3D_VIEWPORT_PROFILE.environment.blur).texture;
       roomEnvironment.dispose();
       scene.environment = environmentTexture;
       environmentTextureRef.current = environmentTexture;
@@ -1144,9 +1145,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       whiteGobo.colorSpace = THREE.NoColorSpace;
       whiteGobo.needsUpdate = true;
       goboFallbackTextureRef.current = whiteGobo;
-      const camera = new THREE.PerspectiveCamera(48, 1, 0.01, 4000);
-      camera.position.set(6, 4.2, 7);
-      camera.lookAt(0, 0.3, 0);
+      const cameraProfile = KINETIX_3D_VIEWPORT_PROFILE.camera;
+      const camera = new THREE.PerspectiveCamera(cameraProfile.fov, 1, cameraProfile.near, cameraProfile.far);
+      camera.position.set(...cameraProfile.position);
+      camera.lookAt(...cameraProfile.target);
 
       activeRenderer.domElement.style.display = 'block';
       activeRenderer.domElement.style.width = '100%';
@@ -1162,38 +1164,52 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       const axes = new THREE.AxesHelper(2.2);
       helperScene.add(axes);
 
-      const hemisphere = new THREE.HemisphereLight(0xddeaff, 0x252b35, 1.2);
+      const lightProfile = KINETIX_3D_VIEWPORT_PROFILE.lighting;
+      const hemisphere = new THREE.HemisphereLight(
+        lightProfile.hemisphere.skyColor,
+        lightProfile.hemisphere.groundColor,
+        lightProfile.hemisphere.intensity,
+      );
       scene.add(hemisphere);
-      const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
-      keyLight.position.set(4, 8, 5);
+      const keyLight = new THREE.DirectionalLight(lightProfile.key.color, lightProfile.key.intensity);
+      keyLight.position.set(...lightProfile.key.position);
       keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(2048, 2048);
-      keyLight.shadow.camera.near = 0.1;
-      keyLight.shadow.camera.far = 50;
-      keyLight.shadow.camera.left = -12;
-      keyLight.shadow.camera.right = 12;
-      keyLight.shadow.camera.top = 12;
-      keyLight.shadow.camera.bottom = -12;
+      keyLight.shadow.mapSize.set(lightProfile.key.shadowMapSize, lightProfile.key.shadowMapSize);
+      keyLight.shadow.camera.near = lightProfile.key.shadowNear;
+      keyLight.shadow.camera.far = lightProfile.key.shadowFar;
+      keyLight.shadow.camera.left = -lightProfile.key.shadowBounds;
+      keyLight.shadow.camera.right = lightProfile.key.shadowBounds;
+      keyLight.shadow.camera.top = lightProfile.key.shadowBounds;
+      keyLight.shadow.camera.bottom = -lightProfile.key.shadowBounds;
+      keyLight.shadow.bias = lightProfile.key.shadowBias;
+      keyLight.shadow.normalBias = lightProfile.key.shadowNormalBias;
       scene.add(keyLight);
       keyLightRef.current = keyLight;
 
       const ground = new THREE.Mesh(
-        new THREE.PlaneGeometry(200, 200),
-        new THREE.MeshStandardMaterial({ color: '#111A26', roughness: 0.92, metalness: 0.02 })
+        new THREE.PlaneGeometry(
+          KINETIX_3D_VIEWPORT_PROFILE.lighting.ground.size,
+          KINETIX_3D_VIEWPORT_PROFILE.lighting.ground.size,
+        ),
+        new THREE.MeshStandardMaterial({
+          color: KINETIX_3D_VIEWPORT_PROFILE.lighting.ground.color,
+          roughness: KINETIX_3D_VIEWPORT_PROFILE.lighting.ground.roughness,
+          metalness: KINETIX_3D_VIEWPORT_PROFILE.lighting.ground.metalness,
+        })
       );
       ground.name = 'Studio Ground';
       ground.rotation.x = -Math.PI / 2;
-      ground.position.y = -1;
+      ground.position.y = KINETIX_3D_VIEWPORT_PROFILE.lighting.ground.y;
       ground.receiveShadow = true;
       ground.userData.kinetixStudioHelper = true;
       scene.add(ground);
 
       const orbit = new OrbitControls(camera, activeRenderer.domElement);
       orbit.enableDamping = true;
-      orbit.dampingFactor = 0.065;
-      orbit.minDistance = 0.35;
-      orbit.maxDistance = 500;
-      orbit.target.set(0, 0.35, 0);
+      orbit.dampingFactor = cameraProfile.dampingFactor;
+      orbit.minDistance = cameraProfile.minDistance;
+      orbit.maxDistance = cameraProfile.maxDistance;
+      orbit.target.set(...cameraProfile.target);
 
       const transform = new TransformControls(camera, activeRenderer.domElement);
       transform.setMode('translate');
