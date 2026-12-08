@@ -10,7 +10,9 @@ test('Shared 3D scene round-trips objects, stable IDs and editable materials', (
   mesh.userData = { kinetixObject: true, kinetixId: 'shared-cube-1', kinetixKind: 'mesh' };
   mesh.position.set(2, 3, 4);
   scene.add(mesh);
-  const restored = parseShared3DScene(serializeShared3DScene(scene));
+  const document = serializeShared3DScene(scene);
+  assert.equal(serializeShared3DScene(scene), document, 'unchanged objects must serialize deterministically');
+  const restored = parseShared3DScene(document);
   let object: THREE.Object3D | undefined;
   restored?.traverse((entry) => { if (entry.userData.kinetixId === 'shared-cube-1') object = entry; });
   assert.ok(restored);
