@@ -280,6 +280,67 @@ function textGeometry(text: string, font: Font, depth = 0.18): TextGeometry {
   geometry.computeVertexNormals();
   return geometry;
 }
+function createCpuExtrudedTextFallback(options: Editable3DTextOptions): HTMLCanvasElement | null {
+  try {
+    const canvas = document.createElement('canvas');
+    const width = Math.max(480, Math.min(2048, Math.ceil(options.width * 1.5)));
+    const height = Math.max(270, Math.min(1280, Math.ceil(options.height * 1.5)));
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    const lines = options.text.split(/\r?\n/);
+    const family = (options.fontFamily ?? 'Arial').replace(/["\\]/g, '');
+    let fontSize = THREE.MathUtils.clamp(options.fontSize * 1.45, 26, 190);
+    const weight = Math.round(THREE.MathUtils.clamp(options.fontWeight ?? 700, 100, 900));
+    const style = options.fontStyle === 'italic' ? 'italic' : 'normal';
+    const maxWidth = width - 72;
+    const setFont = () => { context.font = `${style} ${weight} ${fontSize}px "${family}", Arial, sans-serif`; };
+    setFont();
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const widest = Math.max(0, ...lines.map((line) => context.measureText(line).width));
+      if (widest <= maxWidth && lines.length * fontSize * 1.2 <= height - 48) break;
+      fontSize *= 0.88;
+      setFont();
+    }
+    const lineHeight = Math.max(fontSize, (options.lineHeight ?? options.fontSize * 1.18) * 1.5);
+    const firstY = height * 0.5 - (lines.length - 1) * lineHeight * 0.5;
+    const extrusion = THREE.MathUtils.clamp(options.extrusionDepth * 1.35, 1, 54);
+    const angle = (options.extrusionAngle ?? 60) * Math.PI / 180;
+    const stepCount = Math.round(THREE.MathUtils.clamp(extrusion / 2, 2, 28));
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.lineJoin = 'round';
+    context.shadowBlur = 0;
+    // CPU fallback keeps the selected system/imported font and visible depth when
+    // WebGL is unavailable; the normal path above remains real editable mesh geometry.
+    for (let step = stepCount; step >= 1; step--) {
+      const amount = step / stepCount;
+      context.fillStyle = options.sideColor || '#334155';
+      context.strokeStyle = options.sideColor || '#334155';
+      context.lineWidth = Math.max(1, fontSize * 0.015);
+      lines.forEach((line, index) => {
+        const x = width * 0.5 + Math.cos(angle) * extrusion * amount;
+        const y = firstY + index * lineHeight - Math.sin(angle) * extrusion * amount;
+        context.strokeText(line, x, y, maxWidth);
+        context.fillText(line, x, y, maxWidth);
+      });
+    }
+    context.fillStyle = options.color;
+    context.strokeStyle = options.color;
+    context.lineWidth = Math.max(1, fontSize * 0.012);
+    lines.forEach((line, index) => {
+      const y = firstY + index * lineHeight;
+      context.strokeText(line, width * 0.5, y, maxWidth);
+      context.fillText(line, width * 0.5, y, maxWidth);
+    });
+    return canvas;
+  } catch {
+    return null;
+  }
+}
+
+
 function splitTextGlyphs(text: string): string[] {
   const intl = Intl as unknown as {
     Segmenter?: new (locale?: string, options?: { granularity: 'grapheme' }) => {
