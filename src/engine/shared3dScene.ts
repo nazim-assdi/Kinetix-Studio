@@ -314,7 +314,7 @@ export function upsertSharedSceneChannelKeyframe<P extends SharedSceneTransformC
       object, time, 'scale', value as SharedSceneTransformValueMap['scale'],
     ) as SharedScenePropertyKey<SharedSceneChannelValueMap[P]>;
   }
-  const previous = getSharedSceneChannelKeys(object, channel);
+  const previous = getSharedSceneChannelKeys(object, channel) as SharedScenePropertyKey<number>[];
   const existing = previous.find((key) => Math.abs(key.time - time) <= 0.015);
   const nextKey: SharedScenePropertyKey<number> = {
     ...(existing ?? { easing: 'bezier' as const, bezier: [0.42, 0, 0.58, 1] as [number, number, number, number] }),

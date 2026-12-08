@@ -151,7 +151,7 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
 
   const setObjectKey = useCallback((object: THREE.Object3D, time: number) => {
     upsertSharedSceneKeyframe(object, time);
-    setSelectedKeyProperty('position');
+    setSelectedKeyProperty('positionX');
     setSelectedKeyTime(time);
     onRefresh();
   }, [onRefresh]);
