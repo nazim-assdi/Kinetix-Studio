@@ -86,7 +86,7 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   const [timelineZoom, setTimelineZoom] = useState(72);
   const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
   const [selectedKeyTime, setSelectedKeyTime] = useState<number | null>(null);
-  const [selectedKeyProperty, setSelectedKeyProperty] = useState<TransformProperty>('position');
+  const [selectedKeyProperty, setSelectedKeyProperty] = useState<TransformProperty>('positionX');
   const [autoKey, setAutoKey] = useState(false);
 
   const rows = useMemo(() => entries.map((entry) => {

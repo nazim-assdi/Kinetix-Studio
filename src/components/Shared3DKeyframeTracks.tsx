@@ -16,7 +16,7 @@ import {
 
 type Easing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
 type TransformProperty = SharedSceneTransformChannel;
-type TrackKey = SharedScenePropertyKey;
+type TrackKey = SharedScenePropertyKey<number | number[]>;
 
 interface Props {
   document: string;

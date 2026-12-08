@@ -3,12 +3,15 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
   applySharedSceneKeyframes,
+  getSharedSceneChannelKeys,
   getSharedScenePropertyKeys,
   hasSharedSceneKeyframeAtTime,
   parseShared3DScene,
   removeSharedSceneKeyframeAtTime,
+  removeSharedSceneChannelKeyframe,
   removeSharedScenePropertyKeyframe,
   serializeShared3DScene,
+  upsertSharedSceneChannelKeyframe,
   upsertSharedSceneKeyframe,
   upsertSharedScenePropertyKeyframe,
 } from './shared3dScene';
@@ -191,4 +194,93 @@ test('Independent transform tracks survive shared-scene project serialization', 
   assert.deepEqual(getSharedScenePropertyKeys(loaded, 'position').map((key) => key.time), [0.25, 1.5]);
   assert.deepEqual(getSharedScenePropertyKeys(loaded, 'rotation').map((key) => key.time), [0.75]);
   assert.deepEqual(getSharedScenePropertyKeys(loaded, 'scale').map((key) => key.time), [2.25]);
+});
+
+
+test('Position X/Y/Z and Rotation X/Y/Z use independent scalar keyframe clocks', () => {
+  const object = new THREE.Group();
+  upsertSharedSceneChannelKeyframe(object, 0, 'positionX', 0);
+  upsertSharedSceneChannelKeyframe(object, 2, 'positionX', 20);
+  upsertSharedSceneChannelKeyframe(object, 1, 'positionY', 8);
+  upsertSharedSceneChannelKeyframe(object, 3, 'positionY', 16);
+  upsertSharedSceneChannelKeyframe(object, 0, 'positionZ', -4);
+  upsertSharedSceneChannelKeyframe(object, 4, 'positionZ', 4);
+  upsertSharedSceneChannelKeyframe(object, 0, 'rotationX', 0);
+  upsertSharedSceneChannelKeyframe(object, 2, 'rotationX', 90);
+  upsertSharedSceneChannelKeyframe(object, 1, 'rotationY', 30);
+  upsertSharedSceneChannelKeyframe(object, 3, 'rotationY', 60);
+  upsertSharedSceneChannelKeyframe(object, 0, 'rotationZ', 0);
+  upsertSharedSceneChannelKeyframe(object, 4, 'rotationZ', -120);
+
+  applySharedSceneKeyframes(object, 1);
+  assert.ok(Math.abs(object.position.x - 10) < 0.0001);
+  assert.ok(Math.abs(object.position.y - 8) < 0.0001);
+  assert.ok(Math.abs(object.position.z + 2) < 0.0001);
+  assert.ok(Math.abs(THREE.MathUtils.radToDeg(object.rotation.x) - 45) < 0.0001);
+  assert.ok(Math.abs(THREE.MathUtils.radToDeg(object.rotation.y) - 30) < 0.0001);
+  assert.ok(Math.abs(THREE.MathUtils.radToDeg(object.rotation.z) + 30) < 0.0001);
+});
+
+test('moving or deleting one axis key does not touch sibling axes or Scale', () => {
+  const object = new THREE.Group();
+  upsertSharedSceneChannelKeyframe(object, 0, 'positionX', 0);
+  upsertSharedSceneChannelKeyframe(object, 1, 'positionX', 10);
+  upsertSharedSceneChannelKeyframe(object, 0.5, 'positionY', 5);
+  upsertSharedSceneChannelKeyframe(object, 0.75, 'rotationZ', 45);
+  upsertSharedSceneChannelKeyframe(object, 2, 'scale', [2, 2, 2]);
+
+  const moving = getSharedSceneChannelKeys(object, 'positionX').find((key) => key.time === 1);
+  assert.ok(moving);
+  removeSharedSceneChannelKeyframe(object, 1, 'positionX');
+  upsertSharedSceneChannelKeyframe(object, 1.5, 'positionX', moving.value as number);
+
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'positionX').map((key) => key.time), [0, 1.5]);
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'positionY').map((key) => key.time), [0.5]);
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'rotationZ').map((key) => key.time), [0.75]);
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'scale').map((key) => key.time), [2]);
+});
+
+test('legacy position and quaternion keys appear as X/Y/Z channels without losing source values', () => {
+  const object = new THREE.Group();
+  object.userData.transformKeys = [
+    {
+      time: 0,
+      position: [1, 2, 3],
+      quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, Math.PI / 6, Math.PI / 3)).toArray(),
+      scale: [1, 1, 1],
+      easing: 'linear',
+    },
+    {
+      time: 2,
+      position: [5, 6, 7],
+      quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, Math.PI / 3, Math.PI / 2)).toArray(),
+      scale: [2, 2, 2],
+      easing: 'linear',
+    },
+  ];
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'positionX').map((key) => key.value), [1, 5]);
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'positionY').map((key) => key.value), [2, 6]);
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'rotationY').map((key) => key.value), [30, 60]);
+  upsertSharedSceneChannelKeyframe(object, 1, 'positionX', 99);
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'positionX').map((key) => key.time), [0, 1, 2]);
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'positionY').map((key) => key.time), [0, 2]);
+  assert.deepEqual(getSharedSceneChannelKeys(object, 'rotationZ').map((key) => key.time), [0, 2]);
+});
+
+test('axis keyframes survive shared-scene project serialization', () => {
+  const scene = new THREE.Scene();
+  const object = new THREE.Group();
+  object.userData = { kinetixObject: true, kinetixId: 'axis-track-object' };
+  upsertSharedSceneChannelKeyframe(object, 0.5, 'positionX', 12);
+  upsertSharedSceneChannelKeyframe(object, 1.25, 'rotationY', 45);
+  scene.add(object);
+  const restored = parseShared3DScene(serializeShared3DScene(scene));
+  assert.ok(restored);
+  let loaded: THREE.Object3D | null = null;
+  restored.traverse((entry) => {
+    if (entry.userData.kinetixId === 'axis-track-object') loaded = entry;
+  });
+  assert.ok(loaded);
+  assert.deepEqual(getSharedSceneChannelKeys(loaded, 'positionX').map((key) => key.time), [0.5]);
+  assert.deepEqual(getSharedSceneChannelKeys(loaded, 'rotationY').map((key) => key.time), [1.25]);
 });
