@@ -1126,72 +1126,113 @@ export async function awaitMediaReadyForFrame(
     transitionMediaIds.add(incoming.id);
   }
 
-  const activeMediaClips = clips.filter(
-    (c) =>
-      (c.kind === 'image' || c.kind === 'video') &&
-      Boolean(c.src) &&
-      ((playheadTime >= c.start && playheadTime <= c.start + c.duration) || transitionMediaIds.has(c.id))
+  const activeMediaClips = clips.filter((clip) =>
+    (clip.kind === 'image' || clip.kind === 'video') &&
+    Boolean(clip.src) &&
+    ((playheadTime >= clip.start && playheadTime < clip.start + clip.duration) || transitionMediaIds.has(clip.id))
   );
 
-  await Promise.all(
-    activeMediaClips.map(async (clip) => {
-      if (!clip.src) return;
-      if (clip.kind === 'image') {
-        let img = cache.images.get(clip.src);
-        if (!img) {
-          img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.src = clip.src;
-          cache.images.set(clip.src, img);
-        }
-        if (!img.complete) {
-          await new Promise<void>((resolve) => {
-            const done = () => resolve();
-            img!.addEventListener('load', done, { once: true });
-            img!.addEventListener('error', done, { once: true });
-            setTimeout(done, 1500);
-          });
-        }
-      } else if (clip.kind === 'video') {
-        let video = cache.videos.get(clip.src);
-        if (!video) {
-          video = document.createElement('video');
-          video.src = clip.src;
-          video.muted = true;
-          video.playsInline = true;
-          video.crossOrigin = 'anonymous';
-          video.preload = 'auto';
-          cache.videos.set(clip.src, video);
-        }
-        if (video.readyState < 2) {
-          await new Promise<void>((resolve) => {
-            const done = () => resolve();
-            video!.addEventListener('loadeddata', done, { once: true });
-            video!.addEventListener('error', done, { once: true });
-            setTimeout(done, 2000);
-          });
-        }
-        if (video.readyState >= 2) {
-          if (!video.paused) video.pause();
-          const target = Math.max(
-            0,
-            Math.min(
-              video.duration || 0,
-              clip.sourceIn + getClipLocalTime(clip, playheadTime)
-            )
-          );
-          if (Math.abs(video.currentTime - target) > 0.03) {
-            await new Promise<void>((resolve) => {
-              const done = () => resolve();
-              video!.addEventListener('seeked', done, { once: true });
-              video!.currentTime = target;
-              setTimeout(done, 450);
-            });
-          }
-        }
+  await Promise.all(activeMediaClips.map(async (clip) => {
+    if (!clip.src) return;
+    if (clip.kind === 'image') {
+      let image = cache.images.get(clip.src);
+      if (!image) {
+        image = new Image();
+        image.crossOrigin = 'anonymous';
+        image.src = clip.src;
+        cache.images.set(clip.src, image);
       }
-    })
-  );
+      if (!image.complete) {
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const finish = (error?: Error) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            image!.removeEventListener('load', onLoad);
+            image!.removeEventListener('error', onError);
+            error ? reject(error) : resolve();
+          };
+          const onLoad = () => finish();
+          const onError = () => finish(new Error(`Could not decode image layer “${clip.name}” for render.`));
+          const timer = window.setTimeout(() => finish(new Error(`Image layer “${clip.name}” did not finish loading for render.`)), 10000);
+          image!.addEventListener('load', onLoad, { once: true });
+          image!.addEventListener('error', onError, { once: true });
+        });
+      }
+      if (!image.complete || image.naturalWidth < 1 || image.naturalHeight < 1) {
+        throw new Error(`Image layer “${clip.name}” is unavailable or failed to decode. Re-link the source and render again.`);
+      }
+      return;
+    }
+
+    let video = cache.videos.get(clip.src);
+    if (!video) {
+      video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.crossOrigin = 'anonymous';
+      video.preload = 'auto';
+      video.src = clip.src;
+      cache.videos.set(clip.src, video);
+    }
+    if (video.readyState < 2) {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+          window.clearTimeout(timer);
+          video!.removeEventListener('loadeddata', onLoaded);
+          video!.removeEventListener('error', onError);
+        };
+        const finish = (error?: Error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          error ? reject(error) : resolve();
+        };
+        const onLoaded = () => finish();
+        const onError = () => finish(new Error(`Video layer “${clip.name}” could not be decoded for render.`));
+        const timer = window.setTimeout(() => finish(new Error(`Video layer “${clip.name}” did not decode in time. Check its media file or create a proxy.`)), 10000);
+        video!.addEventListener('loadeddata', onLoaded, { once: true });
+        video!.addEventListener('error', onError, { once: true });
+      });
+    }
+    if (video.readyState < 2 || video.videoWidth < 1 || video.videoHeight < 1) {
+      throw new Error(`Video layer “${clip.name}” has no decoded frame. Re-link the source or transcode it to H.264 and try again.`);
+    }
+
+    if (!video.paused) video.pause();
+    const target = Math.max(0, Math.min(Math.max(0, (video.duration || 0) - 0.0001),
+      clip.sourceIn + getClipLocalTime(clip, playheadTime)));
+    if (Math.abs(video.currentTime - target) > 0.015) {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+          window.clearTimeout(timer);
+          video!.removeEventListener('seeked', onSeeked);
+          video!.removeEventListener('error', onError);
+        };
+        const finish = (error?: Error) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          error ? reject(error) : resolve();
+        };
+        const onSeeked = () => {
+          if (video!.readyState >= 2 && Math.abs(video!.currentTime - target) <= 0.08) finish();
+        };
+        const onError = () => finish(new Error(`Video layer “${clip.name}” failed while seeking to ${target.toFixed(3)}s.`));
+        const timer = window.setTimeout(() => finish(new Error(`Video layer “${clip.name}” could not seek to ${target.toFixed(3)}s. Try generating a proxy or transcoding the source.`)), 8000);
+        video!.addEventListener('seeked', onSeeked);
+        video!.addEventListener('error', onError, { once: true });
+        try { video!.currentTime = target; }
+        catch { finish(new Error(`Video layer “${clip.name}” could not seek to the requested frame.`)); }
+      });
+    }
+    if (video.readyState < 2 || video.videoWidth < 1 || video.videoHeight < 1) {
+      throw new Error(`Video layer “${clip.name}” has no usable frame at ${target.toFixed(3)}s.`);
+    }
+  }));
 }
 
 function toCompositeOp(mode: BlendMode): GlobalCompositeOperation {

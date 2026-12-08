@@ -8,6 +8,7 @@ import {
 } from '../types/editor';
 import {
   awaitMediaReadyForFrame,
+  createMediaCache,
   MediaCache,
   renderCompositionFrame,
   settleNativeOpenFxFrame,
@@ -96,7 +97,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [qualityId, setQualityId] = useState<ExportQualityId>('master');
-  const [formatId, setFormatId] = useState<ExportFormatId>('prores422hq');
+  const [formatId, setFormatId] = useState<ExportFormatId>('h264');
   const [linearWorkingColorEnabled, setLinearWorkingColorEnabled] = useState(false);
   const [hdr10Enabled, setHdr10Enabled] = useState(false);
   const [linearExposureStops, setLinearExposureStops] = useState(0);
@@ -208,8 +209,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     abortRef.current = false;
     let renderId: string | null = null;
     let hdrCompositor: Awaited<ReturnType<typeof createHdrTimelineCompositor>> | null = null;
+    let renderMediaCache: MediaCache | null = null;
 
     try {
+      // The monitor and offline renderer must never seek the same video elements.
+      renderMediaCache = createMediaCache();
+      renderMediaCache.text3DRenderer = mediaCache.text3DRenderer;
       const canvas = document.createElement('canvas');
       canvas.width = outW;
       canvas.height = outH;
@@ -292,8 +297,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (abortRef.current) throw new Error('Render cancelled.');
         const ptsSeconds = frameIndex * renderSession.timeBaseNumerator / renderSession.timeBaseDenominator;
         const time = Math.min(endSec, startSec + ptsSeconds);
-        await awaitMediaReadyForFrame(mediaCache, clips, time, exportFps);
-        await settleNativeOpenFxFrame(mediaCache, () => renderCompositionFrame({
+        await awaitMediaReadyForFrame(renderMediaCache, clips, time, exportFps);
+        await settleNativeOpenFxFrame(renderMediaCache, () => renderCompositionFrame({
           canvas,
           composition: frameComposition,
           tracks,
@@ -304,7 +309,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           showTransparencyGrid: false,
           cameraAngle: 'active',
           isPlaying: false,
-          mediaCache,
+          mediaCache: renderMediaCache,
           drawGizmo: false,
           motionBlurEnabled: true,
           quality: 'final',
@@ -389,6 +394,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setStatus('error');
     } finally {
       hdrCompositor?.destroy();
+      if (renderMediaCache) {
+        for (const video of renderMediaCache.videos.values()) {
+          try { video.pause(); video.removeAttribute('src'); video.load(); } catch { /* Release export-only decoder resources. */ }
+        }
+        renderMediaCache.videos.clear();
+        renderMediaCache.images.clear();
+        renderMediaCache.scratch.clear();
+      }
     }
   };
 

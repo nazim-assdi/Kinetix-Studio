@@ -29,6 +29,25 @@ function writeFrame(stream, frame) {
   });
 }
 
+
+async function decodeFirstFrame(outputPath, width, height) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(ffmpegPath, [
+      '-hide_banner', '-loglevel', 'error', '-i', outputPath,
+      '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgba', 'pipe:1',
+    ], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks = [];
+    let stderr = '';
+    child.stdout?.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+    child.stderr?.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-4000); });
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code === 0) resolve(Buffer.concat(chunks));
+      else reject(new Error(stderr || `Could not decode a frame from ${path.basename(outputPath)}.`));
+    });
+  });
+}
+
 async function encodeAndDecode({
   label, extension, videoArgs, audioArgs, containerArgs = [],
   inputPixelFormat = 'rgba', inputColorArgs = [], outputColorArgs = [],
@@ -98,7 +117,19 @@ async function encodeAndDecode({
   const file = await stat(outputPath);
   if (file.size < 512) throw new Error(`${label} output is unexpectedly small (${file.size} bytes).`);
   await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-i', outputPath, '-f', 'null', '-']);
-  console.log(`FFmpeg ${label} encode + decode passed: ${file.size} bytes.`);
+  const decodedFrame = await decodeFirstFrame(outputPath, width, height);
+  const expectedBytes = width * height * 4;
+  if (decodedFrame.length !== expectedBytes) {
+    throw new Error(`${label} decoded frame has ${decodedFrame.length} bytes; expected ${expectedBytes}.`);
+  }
+  let nonBlackPixels = 0;
+  for (let offset = 0; offset < decodedFrame.length; offset += 4) {
+    if (decodedFrame[offset] + decodedFrame[offset + 1] + decodedFrame[offset + 2] > 30) nonBlackPixels++;
+  }
+  if (nonBlackPixels < width * height * 0.95) {
+    throw new Error(`${label} decoded output is black or unexpectedly empty (${nonBlackPixels}/${width * height} non-black pixels).`);
+  }
+  console.log(`FFmpeg ${label} encode + decoded-pixel verification passed: ${file.size} bytes.`);
 }
 
 const directory = await mkdtemp(path.join(tmpdir(), 'kinetix-ffmpeg-smoke-'));
