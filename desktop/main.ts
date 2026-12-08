@@ -1485,13 +1485,17 @@ ipcMain.handle('kinetix:extensions:load-panel', async (_event, idInput: string) 
     });
     return '<style>' + css.replace(/<\/style/gi, '<\\/style') + '</style>';
   });
-  html = html.replace(/\s(?:src|href)=("|')((?!data:|blob:|#|https?:|mailto:)[^"']+)\1/gi, (match, quote: string, reference: string) => {
-    const asset = resolveLocalAsset(reference);
-    if (!asset) return '';
-    const extension = path.posix.extname(asset.path).toLowerCase();
-    if (!['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.woff', '.woff2', '.ttf', '.otf'].includes(extension)) return '';
-    return ' src=' + quote + extensionDataUrl(asset.path, asset.bytes) + quote;
-  });
+  html = html.replace(/<(img|source|video|audio)\b([^>]*?)\bsrc=("|')([^"']+)\3([^>]*)>/gi,
+    (_match, tag: string, before: string, quote: string, reference: string, after: string) => {
+      if (/^(data:|blob:)/i.test(reference)) return '<' + tag + before + ' src=' + quote + reference + quote + after + '>';
+      const asset = resolveLocalAsset(reference);
+      if (!asset) return '<' + tag + before + after + '>';
+      const extension = path.posix.extname(asset.path).toLowerCase();
+      if (!['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.woff', '.woff2', '.ttf', '.otf'].includes(extension)) {
+        return '<' + tag + before + after + '>';
+      }
+      return '<' + tag + before + ' src=' + quote + extensionDataUrl(asset.path, asset.bytes) + quote + after + '>';
+    });
   return {
     id: record.id,
     name: record.name,
