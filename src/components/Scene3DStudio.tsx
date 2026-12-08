@@ -3578,6 +3578,17 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
                 while (root && !root.userData.kinetixObject) root = root.parent;
                 if (root) selectObject(root);
               }
+            }}
+            onPointerCancel={(event) => {
+              pointerDownRef.current = null;
+              maskDragRef.current = false;
+              maskShapeStartRef.current = null;
+              maskShapePointsRef.current = [];
+              hairGroomDragRef.current = false;
+              previousHairGroomPointRef.current = null;
+              sculptDragRef.current = false;
+              previousSculptPointRef.current = null;
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
             }} />
           {sculptMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#765A3D] bg-[#2A2118]/90 px-2.5 py-1.5 text-[10px] text-[#F4D9B6]">Sculpt: {sculptBrushMode} · drag on the selected mesh · BVH accelerated</div>}
           {hairGroomMode && <div className="pointer-events-none absolute bottom-12 left-3 z-20 rounded border border-[#3B7467] bg-[#142B26]/95 px-2.5 py-1.5 text-[10px] text-[#C7F0E2]">Hair Groom: {hairGroomTool} · drag over the strands · {selectedHairGroom?.guideCount ?? 0} editable guides</div>}
