@@ -367,7 +367,7 @@ export function removeSharedSceneChannelKeyframe(
   const next = previous.filter((key) => Math.abs(key.time - time) > 0.015);
   if (next.length === previous.length) return false;
   const tracks = { ...((object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined) ?? {}) };
-  tracks[channel] = next;
+  tracks[channel as SharedSceneAxisChannel] = next;
   object.userData.transformAxisTracks = tracks;
   return true;
 }
