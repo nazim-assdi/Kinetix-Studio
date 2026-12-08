@@ -1020,7 +1020,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   </div>
                 )}
               </React.Fragment>
-            ))
+            )))
           ))}
           {projectBinDropActive && (
             <div className="pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-[#6AA8F2] bg-[#10243A]/90 shadow-[0_0_28px_rgba(74,144,226,0.22)]">
