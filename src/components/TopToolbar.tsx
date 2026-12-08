@@ -37,6 +37,8 @@ import {
   Stamp,
   Eraser,
   ArrowLeftRight,
+  Puzzle,
+  PackagePlus,
 } from 'lucide-react';
 import { LeftDockTab, MediaKind, ShapeLayerProps, ToolMode, ViewLayoutMode, WorkspacePreset } from '../types/editor';
 
@@ -70,6 +72,7 @@ interface TopToolbarProps {
   onChangeViewLayout: (layout: ViewLayoutMode) => void;
   onOpen3DStudio: () => void;
   onOpenWorkspaceManager: () => void;
+  onOpenExtensions: () => void;
   isPrecompEditing?: boolean;
   onExitPrecomp?: () => void;
 }
@@ -104,10 +107,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onChangeViewLayout,
   onOpen3DStudio,
   onOpenWorkspaceManager,
+  onOpenExtensions,
   isPrecompEditing = false,
   onExitPrecomp,
 }) => {
-  const [activeDropdown, setActiveDropdown] = useState<'file' | 'edit' | 'effect' | 'view' | 'layer' | 'shape' | null>(null);
+  const [activeDropdown, setActiveDropdown] = useState<'file' | 'edit' | 'effect' | 'view' | 'extensions' | 'layer' | 'shape' | null>(null);
   const [selectedShapeType, setSelectedShapeType] = useState<ShapeLayerProps['shapeType']>('rect');
   const [shapeMode, setShapeMode] = useState<'shape' | 'mask'>('shape');
   const loadInputRef = React.useRef<HTMLInputElement>(null);
@@ -323,6 +327,29 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 ] as [ViewLayoutMode, string, React.ReactNode][]).map(([layout, label, icon]) => (
                   <button key={layout} type="button" role="menuitemradio" aria-checked={viewLayout === layout} onClick={() => { onChangeViewLayout(layout); setActiveDropdown(null); }} className={`w-full flex items-center gap-2 rounded px-2.5 py-2 text-left text-xs hover:bg-[#252B35] ${viewLayout === layout ? 'text-[#93C5FD]' : 'text-[#E6E8EC]'}`}>{icon}{label}</button>
                 ))}
+              </div>
+            )}
+          </div>
+          <div className="relative">
+            <button type="button" data-kinetix-toolbar-dropdown="trigger"
+              onClick={() => setActiveDropdown((menu) => menu === 'extensions' ? null : 'extensions')}
+              aria-expanded={activeDropdown === 'extensions'}
+              className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] font-semibold transition-colors ${activeDropdown === 'extensions' ? 'bg-[#303642] text-white' : 'text-[#C8CDD6] hover:bg-[#252932] hover:text-white'}`}>
+              <Puzzle className="h-3.5 w-3.5 text-[#9BC4F4]" />Extensions
+            </button>
+            {activeDropdown === 'extensions' && (
+              <div role="menu" data-kinetix-toolbar-dropdown="menu" aria-label="Extensions Menu"
+                className="absolute left-0 top-full z-[120] mt-1 w-56 rounded-md border border-[#303744] bg-[#181A1F] p-1.5 shadow-2xl">
+                <button type="button" role="menuitem" onClick={() => { onOpenExtensions(); setActiveDropdown(null); }}
+                  className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35]">
+                  <Puzzle className="h-3.5 w-3.5 text-[#93C5FD]" />Manage / Launch Extensions…
+                </button>
+                <button type="button" role="menuitem" onClick={() => { onOpenExtensions(); setActiveDropdown(null); }}
+                  className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35]">
+                  <PackagePlus className="h-3.5 w-3.5 text-[#7DD3C7]" />Install Extension Package…
+                </button>
+                <div className="my-1 border-t border-[#2B303A]" />
+                <div className="px-2.5 py-1 text-[9px] leading-relaxed text-[#8290A3]">Kinetix panels · Adobe CEP / UXP manifest detection · OpenFX remains in Effects</div>
               </div>
             )}
           </div>
