@@ -2999,6 +2999,47 @@ function renderOrthographic3DView(
       });
       ctx.fillStyle = '#F8FAFC';
       ctx.beginPath(); ctx.arc(axisOrigin.x, axisOrigin.y, 4, 0, Math.PI * 2); ctx.fill();
+
+      // Per-axis rotation rings: red X, green Y and blue Z, matching the 3D Studio gizmo.
+      const axisX = rotateVector3({ x: 1, y: 0, z: 0 }, orientation);
+      const axisY = rotateVector3({ x: 0, y: 1, z: 0 }, orientation);
+      const axisZ = rotateVector3({ x: 0, y: 0, z: 1 }, orientation);
+      const rotationRings = [
+        { label: 'X', color: '#F87171', u: axisY, v: axisZ },
+        { label: 'Y', color: '#4ADE80', u: axisZ, v: axisX },
+        { label: 'Z', color: '#60A5FA', u: axisX, v: axisY },
+      ];
+      const rotationRadius = 104;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      rotationRings.forEach((ring) => {
+        ctx.beginPath();
+        for (let step = 0; step <= 72; step++) {
+          const theta = (step / 72) * Math.PI * 2;
+          const point = projectPoint({
+            x: origin.x + (ring.u.x * Math.cos(theta) + ring.v.x * Math.sin(theta)) * rotationRadius,
+            y: origin.y + (ring.u.y * Math.cos(theta) + ring.v.y * Math.sin(theta)) * rotationRadius,
+            z: origin.z + (ring.u.z * Math.cos(theta) + ring.v.z * Math.sin(theta)) * rotationRadius,
+          });
+          if (step === 0) ctx.moveTo(point.x, point.y);
+          else ctx.lineTo(point.x, point.y);
+        }
+        ctx.strokeStyle = ring.color;
+        ctx.globalAlpha = 0.82;
+        ctx.lineWidth = 2.1;
+        ctx.stroke();
+        const labelPoint = projectPoint({
+          x: origin.x + ring.u.x * rotationRadius,
+          y: origin.y + ring.u.y * rotationRadius,
+          z: origin.z + ring.u.z * rotationRadius,
+        });
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = ring.color;
+        ctx.font = '700 11px "JetBrains Mono", monospace';
+        ctx.fillText(ring.label, labelPoint.x + 4, labelPoint.y - 4);
+      });
+      ctx.restore();
       ctx.restore();
     }
     ctx.restore();
