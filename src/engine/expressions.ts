@@ -17,9 +17,9 @@ export interface ExpressionContext {
 }
 
 const SAFE_IDENTIFIERS = new Set([
-  'if', 'else', 'true', 'false', 'let', 'const', 'var',
+  'if', 'else', 'true', 'false', 'let', 'const', 'var', 'frameDuration',
   'time', 'localTime', 'duration', 'value',
-  'wiggle', 'loopOut', 'loopIn', 'numKeys', 'key', 'nearestKey',
+  'wiggle', 'loopOut', 'numKeys', 'key', 'nearestKey',
   'valueAtTime', 'velocityAtTime', 'thisComp', 'Math',
   'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sqrt', 'abs',
   'max', 'min', 'round', 'floor', 'ceil', 'pow', 'exp', 'log', 'log10',
@@ -27,7 +27,7 @@ const SAFE_IDENTIFIERS = new Set([
   'amp', 'freq', 'decay', 'n', 't', 'v', 'i', 'j', 'k',
 ]);
 const SAFE_CALLS = new Set([
-  'if', 'wiggle', 'loopOut', 'loopIn', 'key', 'nearestKey',
+  'if', 'wiggle', 'loopOut', 'key', 'nearestKey',
   'valueAtTime', 'velocityAtTime', 'sin', 'cos', 'tan', 'asin', 'acos',
   'atan', 'atan2', 'sqrt', 'abs', 'max', 'min', 'round', 'floor', 'ceil',
   'pow', 'exp', 'log', 'log10', 'sign', 'trunc',
