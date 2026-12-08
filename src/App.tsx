@@ -99,6 +99,7 @@ import { EffectControlsPanel } from './components/EffectControlsPanel';
 import { TimelinePanel } from './components/TimelinePanel';
 import { ExportModal } from './components/ExportModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { ExtensionsManager, type ExtensionApiAction } from './components/ExtensionsManager';
 import { WorkspaceManagerModal, type SavedWorkspaceProfile } from './components/WorkspaceManagerModal';
 import { BezierGraphEditorModal } from './components/BezierGraphEditorModal';
 import { matchesShortcut, readShortcutBindings, writeShortcutBindings, DEFAULT_SHORTCUT_BINDINGS, type ShortcutAction, type ShortcutBindings } from './data/keyboardShortcuts';
@@ -406,6 +407,7 @@ export default function App() {
   const [threeDStudioOpen, setThreeDStudioOpen] = useState(false);
   const [pendingSvgMesh, setPendingSvgMesh] = useState<{ name: string; markup: string; depth: number; bevel: number; requestId: number } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [shortcutBindings, setShortcutBindings] = useState<ShortcutBindings>(() => readShortcutBindings());
   const [graphEditorOpen, setGraphEditorOpen] = useState(false);
   const [graphEditorTarget, setGraphEditorTarget] = useState<{ property?: AnimatableProperty; keyframeId?: string } | null>(null);
@@ -4098,6 +4100,56 @@ export default function App() {
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) ?? null;
 
+  const handleExtensionApiCall = useCallback(async (action: ExtensionApiAction, args: unknown[]): Promise<unknown> => {
+    switch (action) {
+      case 'project.getInfo':
+        return {
+          name: composition.name,
+          width: composition.width,
+          height: composition.height,
+          fps: composition.fps,
+          duration: composition.duration,
+        };
+      case 'timeline.getState':
+        return {
+          playheadTime,
+          fps: composition.fps,
+          duration: timelineEndTime,
+          trackCount: tracks.length,
+          clipCount: clips.length,
+          selectedClip: selectedClip ? {
+            id: selectedClip.id,
+            name: selectedClip.name,
+            kind: selectedClip.kind,
+            start: selectedClip.start,
+            duration: selectedClip.duration,
+          } : null,
+        };
+      case 'timeline.seek': {
+        const seconds = Number(args[0]);
+        if (!Number.isFinite(seconds)) throw new Error('Timeline seek requires a finite time in seconds.');
+        handleSeek(seconds);
+        return { playheadTime: clamp(seconds, 0, timelineEndTime) };
+      }
+      case 'layer.add': {
+        const kind = String(args[0] ?? 'text');
+        const supported: MediaKind[] = ['text', 'shape', 'solid', 'null', 'camera', 'light', 'particles'];
+        if (!supported.includes(kind as MediaKind)) throw new Error('This layer type is not available through the extension API.');
+        handleQuickAddLayer(kind as MediaKind);
+        return { created: true, kind };
+      }
+      case 'ui.notify': {
+        const message = String(args[0] ?? '').trim().slice(0, 180);
+        if (!message) throw new Error('Notification message is empty.');
+        setSaveBadgeText(message);
+        window.setTimeout(() => setSaveBadgeText(null), 2400);
+        return { shown: true };
+      }
+      default:
+        throw new Error('Unsupported Kinetix Extension API action.');
+    }
+  }, [composition, playheadTime, timelineEndTime, tracks.length, clips, selectedClip, handleSeek, handleQuickAddLayer]);
+
   return (
     <div
       data-testid="studio-root"
@@ -4136,6 +4188,7 @@ export default function App() {
         onChangeViewLayout={setViewLayout}
         onOpen3DStudio={() => { setIsPlaying(false); setThreeDStudioOpen(true); }}
         onOpenWorkspaceManager={() => setWorkspaceManagerOpen(true)}
+        onOpenExtensions={() => setExtensionsOpen(true)}
         isPrecompEditing={compositionStack.length > 0}
         onExitPrecomp={handleExitPrecomp}
         onExportProjectFile={handleExportProjectFile}
@@ -4799,6 +4852,13 @@ export default function App() {
         onResetBindings={handleResetShortcutBindings}
         onClose={() => setShortcutsOpen(false)}
       />
+
+      {extensionsOpen && (
+        <ExtensionsManager
+          onClose={() => setExtensionsOpen(false)}
+          onApiCall={handleExtensionApiCall}
+        />
+      )}
     </div>
   );
 }
