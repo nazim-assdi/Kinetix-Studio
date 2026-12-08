@@ -130,6 +130,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const formatPreset = EXPORT_FORMATS.find((item) => item.id === formatId) ?? EXPORT_FORMATS[2];
   // HDR10 controls are intentionally hidden and remain off.
   const hdr10Active = false;
+  // The default scene-linear controls are neutral (0 EV / 1.0 contrast / 1.0
+  // saturation). That transform is an exact identity, so avoid allocating
+  // full-frame Float32 and WebGPU buffers for 4K exports until a grade changes.
+  const sceneLinearPassRequired = SCENE_LINEAR_FINISHING.enabled && (
+    SCENE_LINEAR_FINISHING.exposureStops !== 0 ||
+    SCENE_LINEAR_FINISHING.contrast !== 1 ||
+    SCENE_LINEAR_FINISHING.saturation !== 1
+  );
   const exportRatio = aspectPreset.ratio ?? composition.width / Math.max(1, composition.height);
   const portrait = exportRatio < 1;
   const outW = portrait ? preset.height : preset.width;
@@ -232,7 +240,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
-      if (SCENE_LINEAR_FINISHING.enabled || hdr10Active) {
+      if (sceneLinearPassRequired || hdr10Active) {
         setFrameLabel('Preparing Float32 scene-linear colour pipeline...');
         hdrCompositor = await createHdrTimelineCompositor(true);
         setFrameLabel('Float32 finishing active · ' + hdrCompositor.backend.toUpperCase());
