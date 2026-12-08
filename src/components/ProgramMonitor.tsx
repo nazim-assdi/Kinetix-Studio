@@ -354,6 +354,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         tracks={tracks}
         clips={clips}
         playheadTime={playheadTime}
+        isPlaying={isPlaying}
         selectedClipId={selectedClipId}
         mediaCache={mediaCache}
         renderTick={renderTick}
