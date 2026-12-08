@@ -5,7 +5,6 @@ import {
   applySharedSceneKeyframes,
   getSharedScenePropertyKeys,
   removeSharedScenePropertyKeyframe,
-  serializeShared3DScene,
   updateSharedScenePropertyKeyframe,
   upsertSharedSceneKeyframe,
   upsertSharedScenePropertyKeyframe,
@@ -41,7 +40,7 @@ interface Scene3DAnimationTimelineProps {
   onRefresh: () => void;
   onAutoKeyChange: (enabled: boolean) => void;
   onDurationChange?: (duration: number) => void;
-  onOpenCurveEditor: () => void;
+  onOpenCurveEditor: (property: TransformProperty, time: number) => void;
 }
 
 const FRAME_RATE = 30;
@@ -436,7 +435,9 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
           <select aria-label="Keyframe interpolation" value={selectedKey?.easing ?? 'bezier'} disabled={!selectedKey} onChange={(event) => setSelectedEasing(event.target.value as NonNullable<SceneTransformKey['easing']>)} className="max-w-[100px] rounded border border-[#34445A] bg-[#111821] px-1 py-1 text-[9px] text-[#C9D8EA] disabled:opacity-40">
             <option value="linear">Linear</option><option value="ease-in">Ease In</option><option value="ease-out">Ease Out</option><option value="ease-in-out">Ease In/Out</option><option value="bezier">Bezier</option>
           </select>
-          <button type="button" onClick={onOpenCurveEditor} disabled={!selectedId || selectedKeys.length < 2} title="Edit selected object's Bezier animation curve" className="rounded border border-[#34445A] px-1.5 py-1 text-[#B7C8E3] hover:bg-[#233247] disabled:opacity-35"><GitBranch className="h-3 w-3" /></button>
+          <button type="button" onClick={() => selectedKeyTime !== null && onOpenCurveEditor(selectedKeyProperty, selectedKeyTime)}
+            disabled={!selectedId || !selectedKey} title="Edit selected transform sub-track Bezier curve"
+            className="rounded border border-[#34445A] px-1.5 py-1 text-[#B7C8E3] hover:bg-[#233247] disabled:opacity-35"><GitBranch className="h-3 w-3" /></button>
         </div>
       </div>
 

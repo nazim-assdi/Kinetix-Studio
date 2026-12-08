@@ -23,6 +23,7 @@ import {
   serializeShared3DScene,
   upsertSharedSceneKeyframe,
   upsertSharedScenePropertyKeyframe,
+  updateSharedScenePropertyKeyframe,
 } from '../engine/shared3dScene';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
@@ -62,6 +63,7 @@ import {
 type MeshKind = 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'plane' | 'torus-knot' | 'capsule' | 'dodecahedron' | 'icosahedron' | 'octahedron';
 type SculptMaskTool = 'brush' | 'blur' | 'smudge' | 'rectangle' | 'lasso' | 'ellipse' | 'curve' | 'line' | 'face-set';
 type SceneKind = 'mesh' | 'text' | 'group' | 'light' | 'camera' | 'model' | 'volume' | 'simulation';
+type TransformProperty = 'position' | 'rotation' | 'scale';
 type TransformKey = {
   time: number;
   position: [number, number, number];
@@ -545,6 +547,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const [morphWeight, setMorphWeight] = useState(0);
   const [curveEditorOpen, setCurveEditorOpen] = useState(false);
   const [curvePoints, setCurvePoints] = useState<BezierPoints>([0.42, 0, 0.58, 1]);
+  const [curveEditorTarget, setCurveEditorTarget] = useState<{ property: TransformProperty; time: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showPolyHavenLibrary, setShowPolyHavenLibrary] = useState(false);
   const [polyHavenModels, setPolyHavenModels] = useState<PolyHavenLibraryModel[]>([]);
@@ -1961,18 +1964,40 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     setStatus('Transform keyframe recorded at ' + currentTime.toFixed(2) + 's');
   }, [currentTime, refreshScene]);
 
-  const openCurveEditor = useCallback(() => {
+  const openCurveEditor = useCallback((property?: TransformProperty, time?: number) => {
     const object = selectedRef.current;
     if (!object) return;
-    const keys = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
-    const existing = keys.find((key) => key.easing === 'bezier' && key.bezier)?.bezier;
-    setCurvePoints(existing ? [...existing] as BezierPoints : [0.42, 0, 0.58, 1]);
+    if (property && typeof time === 'number') {
+      const selectedTrackKey = getSharedScenePropertyKeys(object, property)
+        .find((key) => Math.abs(key.time - time) <= 0.015);
+      if (!selectedTrackKey) return;
+      setCurveEditorTarget({ property, time });
+      setCurvePoints(selectedTrackKey.bezier
+        ? [...selectedTrackKey.bezier] as BezierPoints
+        : [0.42, 0, 0.58, 1]);
+    } else {
+      setCurveEditorTarget(null);
+      const keys = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
+      const existing = keys.find((key) => key.easing === 'bezier' && key.bezier)?.bezier;
+      setCurvePoints(existing ? [...existing] as BezierPoints : [0.42, 0, 0.58, 1]);
+    }
     setCurveEditorOpen(true);
   }, []);
 
   const applyCurveToSelectedKeys = useCallback(() => {
     const object = selectedRef.current;
     if (!object) return;
+    if (curveEditorTarget) {
+      updateSharedScenePropertyKeyframe(object, curveEditorTarget.time, curveEditorTarget.property, {
+        easing: 'bezier',
+        bezier: [...curvePoints] as BezierPoints,
+      });
+      setCurveEditorOpen(false);
+      setCurveEditorTarget(null);
+      refreshScene();
+      setStatus(curveEditorTarget.property + ' Bezier easing updated at ' + curveEditorTarget.time.toFixed(2) + 's');
+      return;
+    }
     const keys = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
     object.userData.transformKeys = keys.map((key, index) => index < keys.length - 1
       ? { ...key, easing: 'bezier' as const, bezier: [...curvePoints] as BezierPoints }
@@ -1980,7 +2005,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     setCurveEditorOpen(false);
     refreshScene();
     setStatus('Bezier curve applied to ' + Math.max(0, keys.length - 1) + ' animation segment(s)');
-  }, [curvePoints, refreshScene]);
+  }, [curveEditorTarget, curvePoints, refreshScene]);
 
   const setView = useCallback((view: 'perspective' | 'top' | 'front' | 'right') => {
     const camera = cameraRef.current;
@@ -4104,7 +4129,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         onRefresh={refreshScene}
         onAutoKeyChange={(enabled) => { autoKeyRef.current = enabled; }}
         onDurationChange={(duration) => { timelineDurationRef.current = duration; }}
-        onOpenCurveEditor={openCurveEditor}
+        onOpenCurveEditor={(property, time) => openCurveEditor(property, time)}
       />
     </div>
   );
