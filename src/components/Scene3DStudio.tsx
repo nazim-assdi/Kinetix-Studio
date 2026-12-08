@@ -490,6 +490,7 @@ function createLocalFileLoadingManager(files: readonly File[]): { manager: THREE
     return resourceByName.get(normalized) ?? (basename ? resourceByName.get(basename) : undefined) ?? url;
   });
   manager.onLoad = release;
+  window.setTimeout(release, 5 * 60 * 1000);
   return { manager, release };
 }
 
@@ -2138,7 +2139,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           materials.preload();
           const root = new OBJLoader(localFiles.manager).setMaterials(materials).parse(await file.text());
           attachImportedModel(root);
-          if (localFiles.manager.itemsLoaded === localFiles.manager.itemsTotal) localFiles.release();
+          
         } else {
           const root = new OBJLoader().parse(await file.text());
           attachImportedModel(root);
@@ -2149,7 +2150,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         const localFiles = createLocalFileLoadingManager(companionFiles);
         const root = new FBXLoader(localFiles.manager).parse(await file.arrayBuffer(), '');
         attachImportedModel(root);
-        if (localFiles.manager.itemsLoaded === localFiles.manager.itemsTotal) localFiles.release();
+        
         return;
       }
       if (extension !== 'glb' && extension !== 'gltf') {
