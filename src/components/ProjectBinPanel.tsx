@@ -97,10 +97,12 @@ type DroppedFileEntry = {
 
 async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<File[]> {
   const items = Array.from(dataTransfer.items ?? []);
-  const entries = items.map((item) => {
-    const extended = item as DataTransferItem & { webkitGetAsEntry?: () => DroppedFileEntry | null };
-    return extended.webkitGetAsEntry?.() ?? null;
-  }).filter((entry): entry is DroppedFileEntry => Boolean(entry));
+  const entries: DroppedFileEntry[] = [];
+  for (const item of items) {
+    const extended = item as DataTransferItem & { webkitGetAsEntry?: () => FileSystemEntry | null };
+    const entry = extended.webkitGetAsEntry?.();
+    if (entry) entries.push(entry as unknown as DroppedFileEntry);
+  }
   if (!entries.length) return Array.from(dataTransfer.files ?? []);
 
   const files: File[] = [];
