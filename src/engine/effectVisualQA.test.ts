@@ -372,6 +372,99 @@ test('every bundled plug-in renders against an actual ordinary-footage frame', a
   report.renderResults = results;
 });
 
+test('shader preset catalogue renders visually distinct looks instead of label-only duplicates', () => {
+  const width = 160;
+  const height = 90;
+  const track: TimelineTrack = {
+    id: 'qa-shader-track', name: 'V1', kind: 'video',
+    muted: false, solo: false, locked: false, visible: true, height: 72,
+  };
+  const composition = {
+    name: 'Shader Preset Distinction QA', width, height, fps: 30, duration: 2,
+    backgroundColor: '#080B12', fitMode: 'contain' as const,
+  };
+  const baseClip: TimelineClip = {
+    id: 'qa-shader-source',
+    assetId: 'qa-shader-source',
+    trackId: track.id,
+    name: 'Chromatic Test Pattern',
+    kind: 'solid',
+    start: 0,
+    duration: 2,
+    sourceIn: 0,
+    is3D: false,
+    blendMode: 'normal',
+    transform: { x: 0, y: 0, z: 0, scale: 100, rotation: 0, rotationX: 0, rotationY: 0, opacity: 100 },
+    keyframes: {},
+    effects: [],
+    volume: 100,
+    fadeIn: 0,
+    fadeOut: 0,
+    solidProps: {
+      color: '#FFFFFF',
+      width,
+      height,
+      gradient: {
+        type: 'linear',
+        angle: 24,
+        stops: [
+          { offset: 0, color: '#F43F5E' },
+          { offset: 0.22, color: '#F59E0B' },
+          { offset: 0.48, color: '#22C55E' },
+          { offset: 0.72, color: '#0EA5E9' },
+          { offset: 1, color: '#8B5CF6' },
+        ],
+      },
+    },
+    colorLabel: '#64748B',
+  };
+  const presets = MEGA_CATALOG.filter((item) => item.category === 'Effects');
+  assert.equal(presets.length, 240, 'The catalogue should contain 12 families × 5 looks × 4 strengths.');
+  const canvas = makeCanvas(width, height);
+  const mediaCache = createMediaCache();
+  const hashes = new Set<string>();
+  for (const preset of presets) {
+    assert.ok(preset.effectType, preset.name + ' must select a concrete renderer.');
+    const effect = createEffectInstance(preset.effectType!);
+    effect.id = 'qa_' + preset.id;
+    effect.name = preset.name;
+    effect.params = { ...effect.params, ...(preset.effectParams ?? {}) };
+    renderCompositionFrame({
+      canvas: canvas as unknown as HTMLCanvasElement,
+      composition,
+      tracks: [track],
+      clips: [{ ...baseClip, id: 'qa_' + preset.id, effects: [effect] }],
+      playheadTime: 0.8,
+      selectedClipId: null,
+      showSafeMargins: false,
+      showTransparencyGrid: false,
+      isPlaying: false,
+      mediaCache,
+      drawGizmo: false,
+      quality: 'final',
+    });
+    const metrics = pixelMetrics(canvas);
+    assert.ok(metrics.opaqueCoverage > 0.9, preset.name + ' should render a full frame.');
+    assert.ok(metrics.lumaDeviation > 1, preset.name + ' should retain visible image detail.');
+    hashes.add(metrics.pixelSha256);
+    report.renderResults.push({
+      group: 'shader-catalogue',
+      presetId: preset.id,
+      name: preset.name,
+      effectType: preset.effectType,
+      parameters: preset.effectParams,
+      ...metrics,
+    });
+  }
+  assert.ok(hashes.size > 180,
+    'Effect catalogue must contain more than 180 visually distinct rendered looks, not only different card names.');
+  report.stacks.push({
+    label: 'shader-catalogue-visual-distinction',
+    presetCount: presets.length,
+    uniqueRenderedLooks: hashes.size,
+  });
+});
+
 test('immersive 360 processors retain a valid equirectangular raster', async () => {
   const source = await loadSource('equirectangular-360.png');
   const ids = [
