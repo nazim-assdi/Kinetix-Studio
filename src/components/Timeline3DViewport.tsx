@@ -590,8 +590,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
 
   useEffect(() => {
     let cancelled = false;
+    const recordsForCleanup = [...clipRecordsRef.current.values()].filter((record) => record.modelUrl);
     const loadModels = async () => {
-      const records = [...clipRecordsRef.current.values()].filter((record) => record.modelUrl);
+      const records = recordsForCleanup;
       await Promise.all(records.map(async (record) => {
         const sourceClip = clips.find((clip) => clip.id === record.clipId);
         const url = record.modelUrl;
