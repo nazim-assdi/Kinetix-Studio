@@ -152,6 +152,19 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
 
 
 
+test('all 200 named text animation presets have distinct identities and per-preset timing', () => {
+  assert.equal(TEXT_ANIMATORS.length, 200);
+  assert.equal(new Set(TEXT_ANIMATORS.map((animator) => animator.id)).size, 200);
+  assert.equal(new Set(TEXT_ANIMATORS.map((animator) => animator.duration)).size, 200);
+  for (const animator of TEXT_ANIMATORS) {
+    const resolved = getTextAnimatorDefinition(animator.id);
+    assert.equal(resolved?.family, animator.family);
+    assert.equal(resolved?.variant, animator.variant);
+    assert.ok(animator.duration >= 0.42 && animator.duration <= 1.22);
+    assert.ok(animator.intensity >= 0.82 && animator.intensity <= 1.18);
+  }
+});
+
 test('Pen motion paths drive position by path length and support auto-orientation', () => {
   const path = {
     points: [{ x: -120, y: 0 }, { x: 120, y: 0 }],

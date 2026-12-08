@@ -137,7 +137,16 @@ const TEXT_EFFECT_GROUPS: { category: string; family: TextAnimatorFamily; names:
 /** 200 named Kinetix text effects; existing animator-* projects remain supported. */
 export const TEXT_ANIMATORS: TextAnimatorDefinition[] = TEXT_EFFECT_GROUPS.flatMap((group, groupIndex) => group.names.map((name, index) => {
   const variant = index + 1; const number = groupIndex * 25 + variant;
-  return { id: `textfx-${String(number).padStart(3, '0')}` as TextAnimatorPreset, name, category: group.category, family: group.family, variant, intensity: 1, duration: groupIndex === 1 ? 0.72 : 0.65 };
+  return {
+    id: `textfx-${String(number).padStart(3, '0')}` as TextAnimatorPreset,
+    name,
+    category: group.category,
+    family: group.family,
+    variant,
+    // Every named effect gets a distinct timing and motion-strength signature.
+    intensity: Number((0.82 + ((number - 1) % 9) * 0.045).toFixed(3)),
+    duration: Number((0.42 + (number - 1) * 0.004).toFixed(3)),
+  };
 }));
 const ANIMATOR_BY_ID = new Map([...TEXT_ANIMATORS, ...LEGACY_TEXT_ANIMATORS].map((item) => [item.id, item]));
 export function getTextAnimatorDefinition(id: TextAnimatorPreset | undefined): TextAnimatorDefinition | undefined { return id ? ANIMATOR_BY_ID.get(id) : undefined; }

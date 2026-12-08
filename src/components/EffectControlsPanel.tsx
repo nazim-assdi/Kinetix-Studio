@@ -23,6 +23,7 @@ import {
   ArrowDown,
   Route,
   Upload,
+  Play,
 } from 'lucide-react';
 import { getOpenTypeFontName } from '../engine/opentypeTextGeometry';
 import {
@@ -43,7 +44,7 @@ import { evaluateClipMask, evaluateClipTransform, playbackRateToSpeedDurationPer
 import { evaluateEffectParamValue } from '../engine/effectKeyframes';
 import { EFFECT_LIBRARY } from '../engine/timelineOps';
 import { EXPRESSION_TEMPLATES } from '../engine/expressions';
-import { LEGACY_TEXT_ANIMATORS, TEXT_ANIMATORS } from '../data/textAnimators';
+import { getTextAnimatorDefinition, LEGACY_TEXT_ANIMATORS, TEXT_ANIMATORS } from '../data/textAnimators';
 import { RgbColorControl } from './RgbColorControl';
 import { TEXT_DESIGNS } from '../data/textDesigns';
 
@@ -63,6 +64,7 @@ interface EffectControlsPanelProps {
   playheadTime: number;
   onSeek: (time: number) => void;
   onRequestFocus?: () => void;
+  onPreviewTextAnimation?: (clipId: string) => void;
   onUpdateProperty: (
     clipId: string,
     prop: AnimatableProperty,
@@ -429,6 +431,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   playheadTime,
   onSeek,
   onRequestFocus,
+  onPreviewTextAnimation,
   onUpdateProperty,
   onUpdateExpression,
   onToggleStopwatch,
@@ -1905,8 +1908,18 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <select
                   aria-label="Text Animator Preset"
                   value={selectedClip.textProps.animator ?? 'none'}
-                  onChange={(e) => onUpdateTextProps(selectedClip.id, { animator: e.target.value as TextAnimatorPreset })}
-                  className="w-48 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
+                  onChange={(e) => {
+                    const animator = e.target.value as TextAnimatorPreset;
+                    const definition = getTextAnimatorDefinition(animator);
+                    onUpdateTextProps(selectedClip.id, {
+                      animator,
+                      ...(definition ? {
+                        animatorIntensity: Math.round(definition.intensity * 100),
+                        animatorDuration: definition.duration,
+                      } : {}),
+                    });
+                  }}
+                  className="min-w-0 flex-1 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
                 >
                   <option value="none">Static / Keyframed</option>
                   <option value="typewriter">Typewriter</option>
@@ -1926,6 +1939,16 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     ))}
                   </optgroup>
                 </select>
+                <button
+                  type="button"
+                  onClick={() => onPreviewTextAnimation?.(selectedClip.id)}
+                  disabled={!selectedClip.textProps.animator || selectedClip.textProps.animator === 'none'}
+                  title="Preview this animation from the start of the text layer"
+                  aria-label="Preview selected text animation"
+                  className="shrink-0 rounded border border-[#35516F] bg-[#17283A] p-1.5 text-[#93C5FD] hover:border-[#60A5FA] hover:bg-[#203A55] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                </button>
               </div>
               {selectedClip.textProps.animator && selectedClip.textProps.animator !== 'none' && (
                 <div className="grid grid-cols-2 gap-2 pt-1">

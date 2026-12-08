@@ -4294,6 +4294,12 @@ export default function App() {
               playheadTime={playheadTime}
               onSeek={handleSeek}
               onRequestFocus={() => focusPanel(selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls')}
+              onPreviewTextAnimation={(clipId) => {
+                const target = clips.find((clip) => clip.id === clipId && clip.kind === 'text');
+                if (!target) return;
+                handleSeek(target.start);
+                setIsPlaying(true);
+              }}
               onApplyMotionPath={(targetClipId, sourcePathClipId) => {
                 const source = clips.find((clip) => clip.id === sourcePathClipId);
                 if (!source?.pathProps || source.pathProps.points.length < 2) return;
