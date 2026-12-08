@@ -183,7 +183,7 @@ interface TimelinePanelProps {
   onDeleteClips?: (clipIds: string[]) => void;
   onSetClipSpeed?: (clipIds: string[], speed: number) => void;
   onToggleLayerSwitch?: (clipId: string, flag: 'enabled' | 'locked' | 'solo' | 'is3D' | 'motionBlur') => void;
-  onAddLayer?: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType']) => void;
+  onAddLayer?: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType'], solidColor?: string) => void;
   onNestSelection?: (clipIds: string[]) => void;
   onOpenPrecomp?: (clipId: string) => void;
   panelHeight?: number;
@@ -2429,7 +2429,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           <div className="grid grid-cols-3 gap-1 p-1">{[25, 50, 75, 100, 125, 150, 200, 400, 800].map((percent) => <button key={percent} type="button" onClick={() => applySpeed(percent)} className={`rounded border border-[#34465D] px-1 py-1 text-[9px] font-mono text-[#C9DDF7] hover:bg-[#263B55] ${Math.round(100 / (targetClip?.speed ?? 1)) === percent ? 'bg-[#25446A]' : 'bg-[#1B2431]'}`}>{percent}</button>)}</div>
           {menuAction('Custom Speed…', () => { const raw = window.prompt('Enter Speed value (100 = normal; below 100 = faster; above 100 = slower)', String(Math.round(100 / (targetClip?.speed ?? 1)))); if (raw !== null) applySpeed(Number(raw)); else setLayerContextMenu(null); }, !onSetClipSpeed)}
           <div className="my-1 border-t border-[#2C394B]" /><div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#7F91A8]">Create Layer</div>
-          {([['Text Layer', 'text'], ['Shape Layer', 'shape'], ['Null Object', 'null'], ['Adjustment Layer', 'adjustment'], ['3D Camera', 'camera'], ['3D Light', 'light'], ['Solid Matte', 'solid']] as [string, MediaKind][]).map(([label, kind]) => menuAction(label, () => { onAddLayer?.(kind, kind === 'shape' ? 'rect' : undefined); setLayerContextMenu(null); }, !onAddLayer))}
+          {([['Text Layer', 'text'], ['Shape Layer', 'shape'], ['Null Object', 'null'], ['Adjustment Layer', 'adjustment'], ['3D Camera', 'camera'], ['3D Light', 'light'], ['Solid Matte', 'solid'], ['Fill Color Layer', 'solid', '#FFFFFF']] as [string, MediaKind, string?][]).map(([label, kind, solidColor]) => menuAction(label, () => { onAddLayer?.(kind, kind === 'shape' ? 'rect' : undefined, solidColor); setLayerContextMenu(null); }, !onAddLayer))}
           <div className="my-1 border-t border-[#2C394B]" />{menuAction('Close', () => setLayerContextMenu(null))}
         </div>;
       })()}

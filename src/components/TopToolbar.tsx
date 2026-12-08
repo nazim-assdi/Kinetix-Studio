@@ -56,7 +56,7 @@ interface TopToolbarProps {
   onRedo: () => void;
   snapEnabled: boolean;
   onToggleSnap: () => void;
-  onQuickAddLayer: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType']) => void;
+  onQuickAddLayer: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType'], solidColor?: string) => void;
   onSaveProject: () => void;
   onOpenProjectManager: () => void;
   onNewSequence: () => void;
@@ -232,10 +232,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     },
   ];
 
-  const layerOptions: { kind: MediaKind; label: string; icon: React.ReactNode }[] = [
-    { kind: 'text', label: 'Text Layer', icon: <Type className="w-3.5 h-3.5 text-[#A78BFA]" /> },
-    { kind: 'shape', label: 'Shape Layer', icon: <Square className="w-3.5 h-3.5 text-[#818CF8]" /> },
-    { kind: 'solid', label: 'Solid Matte', icon: <Box className="w-3.5 h-3.5 text-[#38BDF8]" /> },
+  const layerOptions: { id: string; kind: MediaKind; label: string; icon: React.ReactNode; solidColor?: string }[] = [
+    { id: 'text', kind: 'text', label: 'Text Layer', icon: <Type className="w-3.5 h-3.5 text-[#A78BFA]" /> },
+    { id: 'shape', kind: 'shape', label: 'Shape Layer', icon: <Square className="w-3.5 h-3.5 text-[#818CF8]" /> },
+    { id: 'solid-matte', kind: 'solid', label: 'Solid Matte', icon: <Box className="w-3.5 h-3.5 text-[#38BDF8]" /> },
+    { id: 'fill-color', kind: 'solid', label: 'Fill Color Layer', icon: <Paintbrush className="w-3.5 h-3.5 text-[#F9A8D4]" />, solidColor: '#FFFFFF' },
     { kind: 'null', label: 'Null Object', icon: <Crosshair className="w-3.5 h-3.5 text-[#F59E0B]" /> },
     { kind: 'adjustment', label: 'Adjustment Layer', icon: <Layers className="w-3.5 h-3.5 text-[#F472B6]" /> },
     { kind: 'camera', label: '3D Camera', icon: <Video className="w-3.5 h-3.5 text-[#F59E0B]" /> },
@@ -482,11 +483,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             >
               {layerOptions.map((opt) => (
                 <button
-                  key={opt.kind}
+                  key={opt.id}
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    onQuickAddLayer(opt.kind);
+                    onQuickAddLayer(opt.kind, undefined, opt.solidColor);
                     setActiveDropdown(null);
                   }}
                   className="w-full px-3 py-1.5 text-left text-xs text-[#E6E8EC] hover:bg-[#252932] flex items-center gap-2"

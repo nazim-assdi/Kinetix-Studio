@@ -1564,9 +1564,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
         {selectedClip.kind === 'solid' && selectedClip.solidProps && (
           <div className="p-3 space-y-2.5">
             <span className="text-xs font-semibold text-[#E6E8EC] block">
-              Solid Matte Settings
+              Fill / Solid Color
             </span>
-            <RgbColorControl label="Solid Fill" value={selectedClip.solidProps.color}
+            <RgbColorControl label="Fill Color" value={selectedClip.solidProps.color}
               onChange={(color) => onUpdateSolidProps(selectedClip.id, { color })} />
           </div>
         )}
