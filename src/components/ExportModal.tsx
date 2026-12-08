@@ -40,15 +40,16 @@ const RESOLUTION_PRESETS = [
   { id: '4k', label: '4K UHD (3840×2160)', width: 3840, height: 2160, bitrate: 70_000_000 },
 ] as const;
 
-type ExportQualityId = 'compact' | 'balanced' | 'master' | 'max' | 'fast';
+const EXPORT_QUALITY = 'master' as const;
 
-const QUALITY_PRESETS = [
-  { id: 'compact', label: 'Compact · smaller file', crf: 22, preset: 'slow', audioBitrate: '160k' },
-  { id: 'balanced', label: 'Balanced · recommended', crf: 20, preset: 'medium', audioBitrate: '192k' },
-  { id: 'master', label: 'Master · high quality', crf: 16, preset: 'slow', audioBitrate: '256k' },
-  { id: 'max', label: 'Kinetix Max · very slow / lowest loss', crf: 12, preset: 'veryslow', audioBitrate: '320k' },
-  { id: 'fast', label: 'Fast export', crf: 21, preset: 'veryfast', audioBitrate: '160k' },
-] as const;
+// Scene-linear finishing stays enabled with neutral defaults while its controls
+// remain hidden to keep the export panel focused.
+const SCENE_LINEAR_FINISHING = {
+  enabled: true,
+  exposureStops: 0,
+  contrast: 1,
+  saturation: 1,
+} as const;
 
 const EXPORT_FORMATS = [
   { id: 'h264', label: 'H.264 · MP4 Delivery', codec: 'H.264 / AAC', container: 'MP4', spec: 'Compressed 8-bit 4:2:0 delivery export.', note: 'Best for YouTube, social media and broad playback compatibility.' },
@@ -94,13 +95,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [resId, setResId] = useState<string>(() => getDefaultResolutionId(composition.width, composition.height));
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
-  const [qualityId, setQualityId] = useState<ExportQualityId>('master');
   const [formatId, setFormatId] = useState<ExportFormatId>('h264');
-  const [linearWorkingColorEnabled, setLinearWorkingColorEnabled] = useState(false);
-  const [hdr10Enabled, setHdr10Enabled] = useState(false);
-  const [linearExposureStops, setLinearExposureStops] = useState(0);
-  const [linearContrast, setLinearContrast] = useState(1);
-  const [linearSaturation, setLinearSaturation] = useState(1);
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>(
     'idle'
   );
@@ -132,10 +127,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const preset =
     RESOLUTION_PRESETS.find((r) => r.id === resId) ?? RESOLUTION_PRESETS[1];
   const aspectPreset = ASPECT_PRESETS.find((item) => item.id === aspectId) ?? ASPECT_PRESETS[0];
-  const qualityPreset = QUALITY_PRESETS.find((item) => item.id === qualityId) ?? QUALITY_PRESETS[0];
   const formatPreset = EXPORT_FORMATS.find((item) => item.id === formatId) ?? EXPORT_FORMATS[2];
-  const hdr10Supported = ['prores422hq', 'prores4444', 'dnxhrhqx', 'dnxhr444'].includes(formatId);
-  const hdr10Active = hdr10Enabled && hdr10Supported;
+  // HDR10 controls are intentionally hidden and remain off.
+  const hdr10Active = false;
   const exportRatio = aspectPreset.ratio ?? composition.width / Math.max(1, composition.height);
   const portrait = exportRatio < 1;
   const outW = portrait ? preset.height : preset.width;
@@ -232,13 +226,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         fps: exportFps,
         duration: exportDuration,
         projectName: composition.name,
-        quality: qualityId,
+        quality: EXPORT_QUALITY,
         format: formatId,
         hdr10: hdr10Active,
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
-      if (linearWorkingColorEnabled || hdr10Active) {
+      if (SCENE_LINEAR_FINISHING.enabled || hdr10Active) {
         setFrameLabel('Preparing Float32 scene-linear colour pipeline...');
         hdrCompositor = await createHdrTimelineCompositor(true);
         setFrameLabel('Float32 finishing active · ' + hdrCompositor.backend.toUpperCase());
@@ -312,9 +306,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           const transparentOverlay = new Float32Array(sceneLinear.length);
           const graded = await hdrCompositor.composite(
             sceneLinear, transparentOverlay, outW, outH, {
-              exposureStops: linearExposureStops,
-              contrast: linearContrast,
-              saturation: linearSaturation,
+              exposureStops: SCENE_LINEAR_FINISHING.exposureStops,
+              contrast: SCENE_LINEAR_FINISHING.contrast,
+              saturation: SCENE_LINEAR_FINISHING.saturation,
               primaries: 'rec709',
             }
           );
@@ -509,81 +503,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 ))}
               </select>
             </div>
-            {formatId === 'h264' && (
-              <div>
-                <label htmlFor="export-quality-select" className="block text-[11px] text-[#9BA1AD] mb-1">Quality / File Size</label>
-                <select
-                  id="export-quality-select"
-                  disabled={status === 'rendering'}
-                  value={qualityId}
-                  onChange={(e) => setQualityId(e.target.value as ExportQualityId)}
-                  className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
-                >
-                  {QUALITY_PRESETS.map((item) => (
-                    <option key={item.id} value={item.id}>{item.label}</option>
-                  ))}
-                </select>
-              </div>
-            )}
+
           </div>
 
-          <div className="rounded border border-[#36516D] bg-[#101B28] p-3 space-y-2">
-            <label className="flex items-center gap-2 text-[11px] font-semibold text-[#D4E4F8]">
-              <input type="checkbox" checked={linearWorkingColorEnabled} disabled={status === 'rendering'}
-                onChange={(event) => setLinearWorkingColorEnabled(event.target.checked)} />
-              Scene-linear Colour Finishing
-            </label>
-            {linearWorkingColorEnabled && (
-              <div className="grid grid-cols-3 gap-2">
-                <label className="text-[9px] text-[#91A7C1]">Exposure · {linearExposureStops.toFixed(1)} stops
-                  <input type="range" min={-3} max={3} step={0.1} value={linearExposureStops} disabled={status === 'rendering'}
-                    onChange={(event) => setLinearExposureStops(Number(event.target.value))}
-                    className="mt-1 w-full accent-[#60A5FA]" />
-                </label>
-                <label className="text-[9px] text-[#91A7C1]">Contrast · {linearContrast.toFixed(2)}
-                  <input type="range" min={0.5} max={1.8} step={0.05} value={linearContrast} disabled={status === 'rendering'}
-                    onChange={(event) => setLinearContrast(Number(event.target.value))}
-                    className="mt-1 w-full accent-[#60A5FA]" />
-                </label>
-                <label className="text-[9px] text-[#91A7C1]">Saturation · {linearSaturation.toFixed(2)}
-                  <input type="range" min={0} max={2} step={0.05} value={linearSaturation} disabled={status === 'rendering'}
-                    onChange={(event) => setLinearSaturation(Number(event.target.value))}
-                    className="mt-1 w-full accent-[#60A5FA]" />
-                </label>
-              </div>
-            )}
-          </div>
 
-          <div className="rounded border border-[#36516D] bg-[#101B28] p-3 space-y-2">
-            <label className={`flex items-center gap-2 text-[11px] font-semibold ${hdr10Supported ? 'text-[#D4E4F8]' : 'text-[#7E8594]'}`}>
-              <input type="checkbox" checked={hdr10Enabled} disabled={status === 'rendering' || !hdr10Supported}
-                onChange={(event) => setHdr10Enabled(event.target.checked)} />
-              10-bit HDR Output
-            </label>
-          </div>
-
-          <div className="rounded bg-[#111215] border border-[#262B34] p-3 text-xs text-[#9BA1AD] space-y-1">
-            <div className="flex justify-between">
-              <span>Output Dimensions</span>
-              <span className="text-[#E6E8EC] font-mono-tabular">
-                {outW} × {outH}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span>Codec / Quality</span>
-              <span className="text-[#E6E8EC] font-mono-tabular">
-                {formatId === 'h264'
-                  ? `H.264 CRF ${qualityPreset.crf} · ${qualityPreset.preset} · AAC ${qualityPreset.audioBitrate}`
-                  : hdr10Active ? `PQ / Rec.2020 · 10-bit · ${formatPreset.label}` : formatPreset.label}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span>Auto · Last Layer End</span>
-              <span className="text-[#E6E8EC] font-mono-tabular">
-                {exportDuration.toFixed(1)}s ({startSec.toFixed(1)}s → {endSec.toFixed(1)}s)
-              </span>
-            </div>
-          </div>
 
           {status === 'rendering' && (
             <div className="space-y-1.5">
