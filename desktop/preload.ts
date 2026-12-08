@@ -27,6 +27,23 @@ type AlembicImportResult = {
 };
 
 contextBridge.exposeInMainWorld('kinetixDesktop', {
+  listExtensions: (): Promise<Array<{
+    id: string; name: string; version: string; author: string; description: string;
+    host: 'kinetix' | 'adobe-uxp' | 'adobe-cep'; sourceFormat: string; hostApps: string[];
+    entryPath: string; requestedPermissions: string[]; grantedPermissions: string[];
+    enabled: boolean; compatibility: 'native' | 'metadata-only'; compatibilityNote: string; files: string[];
+  }>> => ipcRenderer.invoke('kinetix:extensions:list'),
+  installExtension: (): Promise<{
+    id: string; name: string; version: string; author: string; description: string;
+    host: 'kinetix' | 'adobe-uxp' | 'adobe-cep'; sourceFormat: string; hostApps: string[];
+    entryPath: string; requestedPermissions: string[]; grantedPermissions: string[];
+    enabled: boolean; compatibility: 'native' | 'metadata-only'; compatibilityNote: string; files: string[];
+  } | null> => ipcRenderer.invoke('kinetix:extensions:install'),
+  setExtensionState: (request: { id: string; enabled: boolean; grantedPermissions: string[] }) =>
+    ipcRenderer.invoke('kinetix:extensions:set-state', request),
+  removeExtension: (id: string): Promise<boolean> => ipcRenderer.invoke('kinetix:extensions:remove', id),
+  loadExtensionPanel: (id: string): Promise<{ id: string; name: string; html: string; permissions: string[] }> =>
+    ipcRenderer.invoke('kinetix:extensions:load-panel', id),
   hasGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:has-gemini-key'),
   saveGeminiApiKey: (key: string): Promise<boolean> => ipcRenderer.invoke('kinetix:save-gemini-key', key),
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
