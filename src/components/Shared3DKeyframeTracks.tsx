@@ -1,20 +1,22 @@
 import React, { useMemo, useState } from 'react';
+import * as THREE from 'three';
 import { ChevronDown, Cuboid, Diamond } from 'lucide-react';
-import { parseShared3DScene, serializeShared3DScene } from '../engine/shared3dScene';
+import {
+  applySharedSceneKeyframes,
+  getSharedScenePropertyKeys,
+  parseShared3DScene,
+  removeSharedScenePropertyKeyframe,
+  serializeShared3DScene,
+  updateSharedScenePropertyKeyframe,
+  upsertSharedScenePropertyKeyframe,
+  type SharedScenePropertyKey,
+  type SharedSceneTransformProperty,
+  type SharedSceneTransformValueMap,
+} from '../engine/shared3dScene';
 
 type Easing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
-type TransformProperty = 'position' | 'rotation' | 'scale';
-type TransformKey = {
-  time: number;
-  position: [number, number, number];
-  quaternion: [number, number, number, number];
-  scale: [number, number, number];
-  easing?: Easing;
-  bezier?: [number, number, number, number];
-  easingByProperty?: Partial<Record<TransformProperty, Easing>>;
-  bezierByProperty?: Partial<Record<TransformProperty, [number, number, number, number]>>;
-  fov?: number;
-};
+type TransformProperty = SharedSceneTransformProperty;
+type TrackKey = SharedScenePropertyKey;
 
 interface Props {
   document: string;
@@ -45,16 +47,34 @@ const EASINGS: Array<{ value: Easing; label: string }> = [
 function readObjects(document: string) {
   const root = parseShared3DScene(document);
   if (!root) return [];
-  const objects: Array<{ id: string; name: string; keys: TransformKey[] }> = [];
+  const objects: Array<{
+    id: string;
+    name: string;
+    tracks: Record<TransformProperty, TrackKey[]>;
+  }> = [];
   root.traverse((object) => {
     if (object.userData.kinetixObject !== true) return;
     const id = String(object.userData.kinetixId ?? '');
     if (!id) return;
-    const keys = ((object.userData.transformKeys as TransformKey[] | undefined) ?? [])
-      .filter((key) => Number.isFinite(key.time)).slice().sort((a, b) => a.time - b.time);
-    objects.push({ id, name: object.name || '3D Object', keys });
+    objects.push({
+      id,
+      name: object.name || '3D Object',
+      tracks: {
+        position: getSharedScenePropertyKeys(object, 'position'),
+        rotation: getSharedScenePropertyKeys(object, 'rotation'),
+        scale: getSharedScenePropertyKeys(object, 'scale'),
+      },
+    });
   });
   return objects;
+}
+
+function findObject(root: THREE.Group, objectId: string): THREE.Object3D | null {
+  let found: THREE.Object3D | null = null;
+  root.traverse((object) => {
+    if (String(object.userData.kinetixId ?? '') === objectId) found = object;
+  });
+  return found;
 }
 
 export const Shared3DKeyframeTracks: React.FC<Props> = ({
@@ -70,53 +90,90 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
   const rows = useMemo(() => readObjects(document), [document]);
   const duration = Math.max(10, Math.ceil(Math.max(
     playheadTime,
-    ...rows.flatMap((row) => row.keys.map((key) => key.time)),
+    ...rows.flatMap((row) => PROPERTIES.flatMap((property) => row.tracks[property.value].map((key) => key.time))),
     0
   ) + 2));
   const activeId = selectedKey?.objectId ?? selectedObjectId;
   const selectedRow = rows.find((row) => row.id === activeId);
-  const selectedTransformKey = selectedRow?.keys.find((key) =>
-    selectedKey && Math.abs(key.time - selectedKey.time) < 0.015
-  );
-  const selectedEasing = selectedTransformKey && selectedKey
-    ? selectedTransformKey.easingByProperty?.[selectedKey.property] ?? selectedTransformKey.easing ?? 'bezier'
+  const selectedTransformKey = selectedRow && selectedKey
+    ? selectedRow.tracks[selectedKey.property].find((key) => Math.abs(key.time - selectedKey.time) < 0.015)
     : null;
+  const selectedEasing = selectedTransformKey?.easing ?? 'bezier';
+  const totalKeyframes = rows.reduce((sum, row) =>
+    sum + PROPERTIES.reduce((trackSum, property) => trackSum + row.tracks[property.value].length, 0), 0);
 
-  const updatePropertyEasing = (objectId: string, time: number, property: TransformProperty, easing: Easing) => {
+  const updateEasing = (objectId: string, time: number, property: TransformProperty, easing: Easing) => {
     const root = parseShared3DScene(document);
     if (!root) return;
-    let changed = false;
-    root.traverse((object) => {
-      if (String(object.userData.kinetixId ?? '') !== objectId) return;
-      const keys = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
-      object.userData.transformKeys = keys.map((key) => {
-        if (Math.abs(key.time - time) > 0.015) return key;
-        const easingByProperty = { ...(key.easingByProperty ?? {}), [property]: easing };
-        const bezierByProperty = easing === 'bezier'
-          ? { ...(key.bezierByProperty ?? {}), [property]: key.bezierByProperty?.[property] ?? key.bezier ?? [0.42, 0, 0.58, 1] as [number, number, number, number] }
-          : key.bezierByProperty;
-        return { ...key, easingByProperty, ...(bezierByProperty ? { bezierByProperty } : {}) };
-      });
-      changed = true;
+    const object = findObject(root, objectId);
+    if (!object) return;
+    const existing = getSharedScenePropertyKeys(object, property).find((key) => Math.abs(key.time - time) <= 0.015);
+    if (!existing) return;
+    updateSharedScenePropertyKeyframe(object, time, property, {
+      easing,
+      bezier: easing === 'bezier' ? existing.bezier ?? [0.42, 0, 0.58, 1] : existing.bezier,
     });
-    if (changed) onDocumentChange(serializeShared3DScene(root));
+    onDocumentChange(serializeShared3DScene(root));
   };
 
-  const moveKey = (objectId: string, oldTime: number, nextTime: number) => {
+  const moveKey = (objectId: string, property: TransformProperty, oldTime: number, nextTime: number) => {
     const root = parseShared3DScene(document);
     if (!root) return false;
-    let moved = false;
-    root.traverse((object) => {
-      if (String(object.userData.kinetixId ?? '') !== objectId) return;
-      const keys = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
-      if (keys.some((key) => Math.abs(key.time - nextTime) <= 0.015 && Math.abs(key.time - oldTime) > 0.015)) return;
-      object.userData.transformKeys = keys.map((key) =>
-        Math.abs(key.time - oldTime) <= 0.015 ? { ...key, time: nextTime } : key
-      ).sort((a, b) => a.time - b.time);
-      moved = true;
+    const object = findObject(root, objectId);
+    if (!object) return false;
+    const keys = getSharedScenePropertyKeys(object, property);
+    const moving = keys.find((key) => Math.abs(key.time - oldTime) <= 0.015);
+    if (!moving || keys.some((key) =>
+      Math.abs(key.time - nextTime) <= 0.015 && Math.abs(key.time - oldTime) > 0.015
+    )) return false;
+    removeSharedScenePropertyKeyframe(object, oldTime, property);
+    upsertSharedScenePropertyKeyframe(
+      object,
+      nextTime,
+      property,
+      moving.value as SharedSceneTransformValueMap[typeof property]
+    );
+    updateSharedScenePropertyKeyframe(object, nextTime, property, {
+      easing: moving.easing,
+      bezier: moving.bezier,
     });
-    if (moved) onDocumentChange(serializeShared3DScene(root));
-    return moved;
+    onDocumentChange(serializeShared3DScene(root));
+    return true;
+  };
+
+  const createKey = (objectId: string, property: TransformProperty, time: number) => {
+    const sampleRoot = parseShared3DScene(document);
+    if (!sampleRoot) return;
+    applySharedSceneKeyframes(sampleRoot, time);
+    const sampleObject = findObject(sampleRoot, objectId);
+    if (!sampleObject) return;
+
+    const value: SharedSceneTransformValueMap[typeof property] = (
+      property === 'position'
+        ? sampleObject.position.toArray()
+        : property === 'rotation'
+          ? sampleObject.quaternion.toArray()
+          : sampleObject.scale.toArray()
+    ) as SharedSceneTransformValueMap[typeof property];
+
+    const root = parseShared3DScene(document);
+    if (!root) return;
+    const object = findObject(root, objectId);
+    if (!object) return;
+    upsertSharedScenePropertyKeyframe(object, time, property, value);
+    onDocumentChange(serializeShared3DScene(root));
+    onSelectObject(objectId);
+    setSelectedKey({ objectId, time, property });
+    onSeek(time);
+  };
+
+  const deleteKey = (objectId: string, property: TransformProperty, time: number) => {
+    const root = parseShared3DScene(document);
+    if (!root) return;
+    const object = findObject(root, objectId);
+    if (!object || !removeSharedScenePropertyKeyframe(object, time, property)) return;
+    onDocumentChange(serializeShared3DScene(root));
+    setSelectedKey(null);
   };
 
   const beginKeyDrag = (
@@ -147,7 +204,7 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       if (Math.abs(currentTime - time) > 0.0001) {
-        if (moveKey(objectId, time, currentTime)) onSeek(currentTime);
+        if (moveKey(objectId, property, time, currentTime)) onSeek(currentTime);
         else setSelectedKey({ objectId, time, property });
       } else onSeek(time);
     };
@@ -157,8 +214,6 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
   };
 
   if (!document.trim() || rows.length === 0) return null;
-  const totalKeyframes = rows.reduce((sum, row) => sum + row.keys.length, 0);
-
   return (
     <div className="shrink-0 border-b border-[#29384A] bg-[#101923]">
       <div className="flex h-7 items-center gap-2 border-b border-[#253346] px-3">
@@ -168,15 +223,15 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
           <Cuboid className="h-3 w-3" /> Shared 3D Objects
         </button>
         <span className="text-[9px] text-[#70869F]">
-          {rows.length} objects · {totalKeyframes} pose keys · 3 sub-tracks each
+          {rows.length} objects · {totalKeyframes} independent keys
         </span>
-        {selectedTransformKey && selectedKey && selectedEasing && (
+        {selectedTransformKey && selectedKey && (
           <div className="ml-auto flex items-center gap-1">
             <span className="text-[8px] text-[#8499B1]">{selectedKey.property} easing</span>
             <select
               aria-label={selectedKey.property + ' easing'}
               value={selectedEasing}
-              onChange={(event) => updatePropertyEasing(
+              onChange={(event) => updateEasing(
                 selectedKey.objectId,
                 selectedKey.time,
                 selectedKey.property,
@@ -199,7 +254,6 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
                   style={{ width: labelWidth }}>
                   <span className="truncate">{row.name}</span>
                 </button>
-                <span className="px-2 text-[8px] text-[#68819C]">{row.keys.length} keys</span>
               </div>
               {PROPERTIES.map((property) => (
                 <div key={property.value} className="flex h-[22px] border-b border-[#1E2A38] last:border-b-0">
@@ -208,14 +262,15 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
                     style={{ width: labelWidth }}>
                     <span className="text-[#68819C]">↳</span>
                     <span>{property.label}</span>
+                    <span className="ml-auto text-[8px] text-[#68819C]">{row.tracks[property.value].length}</span>
                   </button>
                   <div className="relative min-w-0 flex-1 overflow-hidden"
                     onDoubleClick={(event) => {
                       const rect = event.currentTarget.getBoundingClientRect();
-                      onSelectObject(row.id);
-                      onSeek(Math.max(0, Math.round(
+                      const time = Math.max(0, Math.round(
                         ((event.clientX - rect.left + scrollLeft) / pixelsPerSecond) * frameRate
-                      ) / frameRate));
+                      ) / frameRate);
+                      createKey(row.id, property.value, time);
                     }}>
                     <div className="absolute inset-0"
                       style={{
@@ -227,17 +282,26 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
                         <div key={second} className="absolute inset-y-0 border-l border-[#263548]"
                           style={{ left: second * pixelsPerSecond - scrollLeft }} />
                       ))}
-                      {row.keys.map((key) => {
+                      {row.tracks[property.value].map((key) => {
                         const isSelected = selectedKey?.objectId === row.id
                           && selectedKey.property === property.value
                           && Math.abs(selectedKey.time - key.time) < 0.015;
-                        const easing = key.easingByProperty?.[property.value] ?? key.easing ?? 'bezier';
                         return (
                           <button key={key.time} type="button"
                             aria-label={row.name + ' ' + property.label + ' keyframe at ' + key.time.toFixed(2) + ' seconds'}
                             onPointerDown={(event) => beginKeyDrag(event, row.id, key.time, property.value)}
-                            title={key.time.toFixed(3) + 's · ' + property.label + ' · ' + easing
-                              + ' · Pose time is shared; dragging retimes all three transform sub-tracks'}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Delete' || event.key === 'Backspace') {
+                                event.preventDefault();
+                                deleteKey(row.id, property.value, key.time);
+                              }
+                            }}
+                            onContextMenu={(event) => {
+                              event.preventDefault();
+                              deleteKey(row.id, property.value, key.time);
+                            }}
+                            title={key.time.toFixed(3) + 's · ' + property.label + ' · ' + (key.easing ?? 'bezier')
+                              + ' · Drag to retime only this sub-track · Double-click empty lane to add'}
                             style={{ left: key.time * pixelsPerSecond - scrollLeft - 5 }}
                             className={[
                               'absolute top-[5px] z-10 h-3 w-3 rotate-45 border cursor-ew-resize',
