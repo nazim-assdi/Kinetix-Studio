@@ -1357,9 +1357,6 @@ function buildFilterString(
     if (fx.type === 'blur') {
       const r = Math.max(0, fx.params.radius ?? 0);
       if (r > 0) filters.push(`blur(${r}px)`);
-    } else if (fx.type === 'motionblur') {
-      const amt = Math.max(0, fx.params.amount ?? 0);
-      if (amt > 0) filters.push(`blur(${(amt * 0.22).toFixed(1)}px)`);
     } else if (fx.type === 'sharpen') {
       const amt = Math.max(0, fx.params.amount ?? 35);
       filters.push(`contrast(${Math.round(100 + amt * 0.55)}%)`);
@@ -1376,10 +1373,6 @@ function buildFilterString(
       const sat = fx.params.saturation ?? 100;
       const light = fx.params.lightness ?? 100;
       filters.push(`hue-rotate(${hue}deg) saturate(${sat}%) brightness(${light}%)`);
-    } else if (fx.type === 'posterize') {
-      const lv = Math.max(2, fx.params.levels ?? 6);
-      const boost = 100 + (12 - Math.min(10, lv)) * 12;
-      filters.push(`contrast(${boost}%)`);
     }
   }
   return filters.length > 0 ? filters.join(' ') : 'none';
@@ -2263,34 +2256,86 @@ function applyPostOverlays(
         }
         ctx.restore();
       }
+    } else if (fx.type === 'motionblur') {
+      const snap = getScratchCanvas(mediaCache, 'motion-blur-' + fx.id, width, height);
+      const sourceContext = snap.getContext('2d');
+      if (sourceContext) {
+        sourceContext.save();
+        sourceContext.setTransform(1, 0, 0, 1, 0, 0);
+        sourceContext.clearRect(0, 0, width, height);
+        sourceContext.drawImage(ctx.canvas, 0, 0, width, height);
+        sourceContext.restore();
+        const amount = Math.max(0, Math.min(100, fx.params.amount ?? 24));
+        const radians = (fx.params.angle ?? 0) * Math.PI / 180;
+        const dx = Math.cos(radians) * amount;
+        const dy = Math.sin(radians) * amount;
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = 1;
+        ctx.drawImage(snap, 0, 0);
+        const passes = Math.max(5, Math.min(17, Math.round(5 + amount / 8)));
+        for (let index = 0; index < passes; index++) {
+          const offset = index / Math.max(1, passes - 1) - 0.5;
+          ctx.globalAlpha = 0.075 + 0.075 * (1 - Math.abs(offset) * 2);
+          ctx.drawImage(snap, dx * offset, dy * offset);
+        }
+        ctx.restore();
+      }
+    } else if (fx.type === 'glow') {
+      const snap = getScratchCanvas(mediaCache, 'post-glow-' + fx.id, width, height);
+      const sourceContext = snap.getContext('2d');
+      if (sourceContext) {
+        sourceContext.save();
+        sourceContext.setTransform(1, 0, 0, 1, 0, 0);
+        sourceContext.clearRect(0, 0, width, height);
+        sourceContext.drawImage(ctx.canvas, 0, 0, width, height);
+        sourceContext.restore();
+        const intensity = Math.max(0, Math.min(2, (fx.params.intensity ?? 45) / 100));
+        const radius = Math.max(0, Math.min(96, fx.params.radius ?? 18));
+        const hue = ((fx.params.hue ?? 215) % 360 + 360) % 360;
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        ctx.globalAlpha = Math.min(1, intensity * 0.72);
+        ctx.filter = `blur(${Math.max(1, radius)}px)`;
+        ctx.drawImage(snap, 0, 0);
+        ctx.filter = 'none';
+        const colorPass = Math.min(0.5, intensity * 0.18);
+        if (colorPass > 0.001) {
+          ctx.globalCompositeOperation = 'color';
+          ctx.globalAlpha = colorPass;
+          ctx.fillStyle = `hsl(${hue} 86% 64%)`;
+          ctx.fillRect(0, 0, width, height);
+        }
+        ctx.restore();
+      }
     } else if (fx.type === 'vignette') {
       const amount = Math.min(1, Math.max(0, (fx.params.amount ?? 50) / 100));
       const softness = Math.min(1, Math.max(0.1, (fx.params.softness ?? 65) / 100));
+      const centerX = (Math.max(0, Math.min(100, fx.params.centerX ?? 50)) / 100) * width;
+      const centerY = (Math.max(0, Math.min(100, fx.params.centerY ?? 50)) / 100) * height;
+      const oval = Math.max(0.35, Math.min(2, (fx.params.oval ?? 100) / 100));
+      const rotation = (fx.params.rotation ?? 0) * Math.PI / 180;
       const outerRadius = Math.hypot(width, height) * 0.54;
       const innerRadius = outerRadius * (0.25 + softness * 0.45);
-      const grad = ctx.createRadialGradient(
-        width / 2,
-        height / 2,
-        innerRadius,
-        width / 2,
-        height / 2,
-        outerRadius
-      );
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.rotate(rotation);
+      ctx.scale(oval, 1);
+      const grad = ctx.createRadialGradient(0, 0, innerRadius, 0, 0, outerRadius);
       grad.addColorStop(0, 'rgba(0,0,0,0)');
       grad.addColorStop(1, `rgba(0,0,0,${amount * 0.9})`);
-      ctx.save();
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
+      ctx.fillRect(-centerX, -centerY, width, height);
       ctx.restore();
     } else if (fx.type === 'tint') {
       const amt = Math.min(0.6, (fx.params.amount ?? 35) / 100);
       const warmth = fx.params.warmth ?? 25;
+      const hue = ((fx.params.hue ?? (warmth >= 0 ? 38 : 202)) % 360 + 360) % 360;
       ctx.save();
       ctx.globalCompositeOperation = 'color';
-      ctx.fillStyle =
-        warmth >= 0
-          ? `rgba(245, 158, 11, ${amt})`
-          : `rgba(56, 189, 248, ${amt})`;
+      ctx.fillStyle = `hsla(${hue}, 76%, 53%, ${amt})`;
       ctx.fillRect(0, 0, width, height);
       ctx.restore();
     } else if (fx.type === 'chromatic') {
@@ -2343,34 +2388,45 @@ function applyPostOverlays(
         ctx.restore();
       }
     } else if (fx.type === 'lensflare') {
-      const bright = Math.min(1, (fx.params.brightness ?? 65) / 100);
+      const bright = Math.max(0, Math.min(2, (fx.params.brightness ?? 65) / 100));
       const fxX = ((fx.params.x ?? 50) / 100) * width;
       const fxY = ((fx.params.y ?? 35) / 100) * height;
+      const hue = ((fx.params.hue ?? 215) % 360 + 360) % 360;
+      const streak = Math.max(0, Math.min(100, fx.params.streak ?? 65)) / 100;
+      const streakAngle = (fx.params.streakAngle ?? 0) * Math.PI / 180;
+      const streakWidth = Math.max(0.2, Math.min(2.5, (fx.params.streakWidth ?? 100) / 100));
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
-      const radial = ctx.createRadialGradient(fxX, fxY, 2, fxX, fxY, width * 0.35);
-      radial.addColorStop(0, `rgba(255, 240, 210, ${0.85 * bright})`);
-      radial.addColorStop(0.25, `rgba(96, 165, 250, ${0.35 * bright})`);
+      const radius = Math.max(8, width * 0.35);
+      const radial = ctx.createRadialGradient(fxX, fxY, 2, fxX, fxY, radius);
+      radial.addColorStop(0, `hsla(${hue}, 100%, 88%, ${Math.min(1, 0.9 * bright)})`);
+      radial.addColorStop(0.25, `hsla(${(hue + 76) % 360}, 88%, 66%, ${Math.min(0.8, 0.38 * bright)})`);
       radial.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = radial;
       ctx.fillRect(0, 0, width, height);
 
-      // Anamorphic horizontal streak
-      const streak = ctx.createLinearGradient(0, fxY, width, fxY);
-      streak.addColorStop(0, 'rgba(59,130,246,0)');
-      streak.addColorStop(0.5, `rgba(147,197,253,${0.48 * bright})`);
-      streak.addColorStop(1, 'rgba(59,130,246,0)');
-      ctx.fillStyle = streak;
-      ctx.fillRect(0, fxY - 4, width, 8);
+      ctx.translate(fxX, fxY);
+      ctx.rotate(streakAngle);
+      const halfLength = Math.max(width, height) * 0.72;
+      const beam = ctx.createLinearGradient(-halfLength, 0, halfLength, 0);
+      beam.addColorStop(0, `hsla(${hue}, 95%, 72%, 0)`);
+      beam.addColorStop(0.48, `hsla(${hue}, 95%, 82%, ${0.18 * bright * streak})`);
+      beam.addColorStop(0.5, `hsla(${hue}, 95%, 95%, ${0.78 * bright * streak})`);
+      beam.addColorStop(0.52, `hsla(${hue}, 95%, 82%, ${0.18 * bright * streak})`);
+      beam.addColorStop(1, `hsla(${hue}, 95%, 72%, 0)`);
+      ctx.fillStyle = beam;
+      ctx.fillRect(-halfLength, -Math.max(1, height * 0.0028 * streakWidth), halfLength * 2,
+        Math.max(2, height * 0.0056 * streakWidth));
       ctx.restore();
     } else if (fx.type === 'filmgrain') {
       const amt = Math.min(0.3, (fx.params.amount ?? 18) / 250);
       const size = Math.max(2, fx.params.size ?? 2);
       ctx.save();
       ctx.fillStyle = `rgba(255,255,255,${amt})`;
+      const seed = fx.params.seed ?? 0;
       for (let i = 0; i < 180; i++) {
-        const gx = ((Math.sin(i * 91.7 + time * 17) + 1) * 0.5) * width;
-        const gy = ((Math.cos(i * 47.3 + time * 29) + 1) * 0.5) * height;
+        const gx = ((Math.sin(i * 91.7 + time * 17 + seed * 3.17) + 1) * 0.5) * width;
+        const gy = ((Math.cos(i * 47.3 + time * 29 + seed * 5.31) + 1) * 0.5) * height;
         ctx.fillRect(gx, gy, size, size);
       }
       ctx.restore();
@@ -2402,6 +2458,64 @@ function applyPostOverlays(
         ctx.imageSmoothingEnabled = false;
         ctx.drawImage(tmp, 0, 0, width, height);
         ctx.restore();
+      }
+    } else if (fx.type === 'posterize') {
+      const source = getScratchCanvas(mediaCache, 'posterize-' + fx.id, width, height);
+      const sourceContext = source.getContext('2d', { willReadFrequently: true });
+      if (sourceContext) {
+        sourceContext.save();
+        sourceContext.setTransform(1, 0, 0, 1, 0, 0);
+        sourceContext.clearRect(0, 0, width, height);
+        sourceContext.drawImage(ctx.canvas, 0, 0, width, height);
+        sourceContext.restore();
+        const image = sourceContext.getImageData(0, 0, width, height);
+        const pixels = image.data;
+        const levels = Math.max(2, Math.min(32, Math.round(fx.params.levels ?? 6)));
+        const mode = Math.max(0, Math.min(4, Math.round(fx.params.mode ?? 0)));
+        const dither = Math.max(0, Math.min(1, (fx.params.dither ?? 0) / 100));
+        const hue = ((fx.params.hue ?? 0) % 360 + 360) % 360;
+        const step = 255 / Math.max(1, levels - 1);
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            const index = (y * width + x) * 4;
+            const alpha = pixels[index + 3];
+            if (alpha === 0) continue;
+            const noise = (Math.sin((x + 1) * 12.9898 + (y + 1) * 78.233 + mode * 31.7) * 43758.5453) % 1;
+            const offset = noise * 255 * dither;
+            let red = pixels[index], green = pixels[index + 1], blue = pixels[index + 2];
+            if (mode === 4) {
+              const luma = red * 0.2126 + green * 0.7152 + blue * 0.0722;
+              const value = Math.round(Math.max(0, Math.min(255, luma + offset)) / step) * step;
+              red = green = blue = value;
+            } else if (mode === 1) {
+              red = Math.round(Math.max(0, Math.min(255, red + offset)) / step) * step;
+              green = Math.round(Math.max(0, Math.min(255, green - offset * 0.35)) / step) * step;
+              blue = Math.round(Math.max(0, Math.min(255, blue + offset * 0.55)) / step) * step;
+            } else {
+              red = Math.round(Math.max(0, Math.min(255, red + offset)) / step) * step;
+              green = Math.round(Math.max(0, Math.min(255, green + offset)) / step) * step;
+              blue = Math.round(Math.max(0, Math.min(255, blue + offset)) / step) * step;
+            }
+            if (mode === 2) {
+              red = Math.min(255, red * 1.04);
+              blue *= 0.86;
+            } else if (mode === 3) {
+              const warm = Math.sin((x / Math.max(1, width - 1)) * Math.PI) * 0.12;
+              red *= 1 - warm;
+              blue = Math.min(255, blue + 26 * warm);
+            }
+            if (hue !== 0) {
+              const tint = hue / 360;
+              red = Math.min(255, red + Math.sin(tint * Math.PI * 2) * 7);
+              green = Math.min(255, green + Math.sin((tint + 1 / 3) * Math.PI * 2) * 7);
+              blue = Math.min(255, blue + Math.sin((tint + 2 / 3) * Math.PI * 2) * 7);
+            }
+            pixels[index] = red;
+            pixels[index + 1] = green;
+            pixels[index + 2] = blue;
+          }
+        }
+        ctx.putImageData(image, 0, 0);
       }
     }
   }
