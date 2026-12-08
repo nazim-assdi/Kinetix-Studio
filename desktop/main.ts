@@ -1416,7 +1416,8 @@ ipcMain.handle('kinetix:extensions:install', async () => {
     const mainPath = panel?.mainPath ?? manifest.main;
     manifestRoot = uxpManifestPath.slice(0, uxpManifestPath.length - 'manifest.json'.length);
     entryPath = mainPath ? normalizeExtensionArchivePath(path.posix.join(manifestRoot, extensionEntryPath(mainPath))) : '';
-    const manifestHost = String(manifest.host ?? '').toLowerCase();
+    const hostDescriptor = manifest.host;
+    const manifestHost = (typeof hostDescriptor === 'string' ? hostDescriptor : JSON.stringify(hostDescriptor ?? '')).toLowerCase();
     if (manifest.kinetixExtension === true || manifestHost === 'kinetix') {
       host = 'kinetix';
       requestedPermissions = Array.isArray(manifest.permissions)
@@ -1424,8 +1425,9 @@ ipcMain.handle('kinetix:extensions:install', async () => {
         : [];
     } else {
       host = 'adobe-uxp';
-      hostApps = manifestHost.includes('after') ? ['After Effects'] :
-        manifestHost.includes('premiere') ? ['Premiere Pro'] : ['Adobe UXP host'];
+      if (/aeft|after[ ._-]*effects|aftereffects/.test(manifestHost)) hostApps.push('After Effects');
+      if (/ppro|prld|premiere/.test(manifestHost)) hostApps.push('Premiere Pro');
+      if (hostApps.length === 0) hostApps.push('Adobe UXP host');
     }
     const manifestId = typeof manifest.id === 'string' ? manifest.id : '';
     externalId = manifestId;
