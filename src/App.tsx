@@ -1534,8 +1534,9 @@ export default function App() {
             },
             ...prev,
           ]);
-        } else {
-          const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : '';
+        };
+      } else {
+        const extension = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : '';
           setAssets((prev) => [{
             id: `asset_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
             name: file.name,
