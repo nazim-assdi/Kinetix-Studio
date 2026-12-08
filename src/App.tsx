@@ -1018,7 +1018,17 @@ export default function App() {
 
       const builtClip = buildClipFromAsset(asset, targetTrackId, startTime);
       if (!builtClip) return;
-      let newClip = { ...builtClip, sourceIn: Math.max(0, sourceIn), duration: Math.max(0.05, Math.min(sourceDuration ?? builtClip.duration, asset.duration - Math.max(0, sourceIn))) };
+      const sourceAssetDuration = asset.kind === 'file' && isSupported3DModelExtension(asset.fileExtension)
+        ? builtClip.duration
+        : asset.duration;
+      let newClip = {
+        ...builtClip,
+        sourceIn: Math.max(0, sourceIn),
+        duration: Math.max(0.05, Math.min(
+          sourceDuration ?? builtClip.duration,
+          sourceAssetDuration - Math.max(0, sourceIn),
+        )),
+      };
 
       let nextTracks = tracks;
       const companionAudio: TimelineClip[] = [];
