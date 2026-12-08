@@ -1,6 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
+import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { createOpenTypeTextGeometry } from '../engine/opentypeTextGeometry';
 import type { CompositionSettings, TimelineClip, TimelineTrack, ViewportOrbitState } from '../types/editor';
 import type { MediaCache } from '../renderer/canvasRenderer';
 import { resolveWorldTransform } from '../engine/math3d';
@@ -145,6 +148,7 @@ function makeClipRecord(
   composition: CompositionSettings,
   mediaCache: MediaCache,
   onMediaLoaded: () => void,
+  defaultFont: Font | null,
 ): ClipObjectRecord {
   const root = new THREE.Group();
   root.name = clip.name;
@@ -241,9 +245,51 @@ function makeClipRecord(
   }
   material.transparent = (clip.textProps !== undefined) || (clip.shapeProps?.fillOpacity ?? 100) < 100;
   material.opacity = THREE.MathUtils.clamp((clip.shapeProps?.fillOpacity ?? 100) / 100, 0, 1);
-  const geometry = depth > 1.6
-    ? new THREE.BoxGeometry(width, height, depth)
-    : new THREE.PlaneGeometry(width, height);
+  let geometry: THREE.BufferGeometry;
+  if (clip.textProps && (clip.textProps.extrusionDepth ?? 0) > 0.01) {
+    const text = clip.textProps.text || clip.name;
+    const extrusionDepth = Math.max(0.01, Math.min(500, clip.textProps.extrusionDepth ?? 8));
+    const bevelSize = Math.max(0, Math.min(40, clip.textProps.bevelSize ?? 0));
+    const bevelSegments = Math.max(1, Math.min(8, Math.round(clip.textProps.bevelSegments ?? 3)));
+    const customGeometry = clip.textProps.fontAssetData
+      ? createOpenTypeTextGeometry(text, clip.textProps.fontAssetData, {
+          fontSize: Math.max(1, clip.textProps.fontSize),
+          depth: extrusionDepth,
+          bevelSize,
+          bevelSegments,
+          lineHeight: clip.textProps.fontSize * (clip.textProps.lineHeight ?? 1.18),
+          extrusionAngle: clip.textProps.extrusionAngle ?? 60,
+        })
+      : null;
+    if (customGeometry) {
+      geometry = customGeometry;
+    } else if (defaultFont) {
+      geometry = new TextGeometry(text, {
+        font: defaultFont,
+        size: Math.max(1, clip.textProps.fontSize),
+        depth: extrusionDepth,
+        curveSegments: 12,
+        bevelEnabled: bevelSize > 0,
+        bevelThickness: Math.min(extrusionDepth * 0.35, bevelSize * 0.8),
+        bevelSize,
+        bevelSegments,
+      });
+      geometry.computeBoundingBox();
+      const textBounds = geometry.boundingBox;
+      if (textBounds) geometry.translate(
+        -(textBounds.min.x + textBounds.max.x) * 0.5,
+        -(textBounds.min.y + textBounds.max.y) * 0.5,
+        -textBounds.min.z,
+      );
+      geometry.computeVertexNormals();
+    } else {
+      geometry = new THREE.PlaneGeometry(width, height);
+    }
+  } else if (clip.shapeProps && depth > 1.6) {
+    geometry = new THREE.BoxGeometry(width, height, depth);
+  } else {
+    geometry = new THREE.PlaneGeometry(width, height);
+  }
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -284,8 +330,28 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const rotationRingsRef = useRef<THREE.Group | null>(null);
   const frameRequestRef = useRef(0);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
+  const defaultFontRef = useRef<Font | null>(null);
+  const [defaultFontVersion, setDefaultFontVersion] = React.useState(0);
 
   useEffect(() => { targetOrbitRef.current = orbit; }, [orbit]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/fonts/helvetiker_regular.typeface.json')
+      .then(async (response) => {
+        if (!response.ok) throw new Error('Default 3D font could not be loaded.');
+        return response.json();
+      })
+      .then((fontData) => {
+        if (cancelled) return;
+        defaultFontRef.current = new FontLoader().parse(fontData);
+        setDefaultFontVersion((value) => value + 1);
+      })
+      .catch(() => {
+        // Keep the text plane fallback if the bundled font is unavailable.
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -465,11 +531,11 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     clipRecordsRef.current.clear();
     clips.forEach((clip) => {
       if (['audio', 'adjustment', 'null', 'particles', 'visualizer'].includes(clip.kind)) return;
-      const record = makeClipRecord(clip, composition, mediaCache, onMediaLoaded);
+      const record = makeClipRecord(clip, composition, mediaCache, onMediaLoaded, defaultFontRef.current);
       clipRecordsRef.current.set(clip.id, record);
       root.add(record.root);
     });
-  }, [clips, composition, mediaCache, renderTick, onMediaLoaded]);
+  }, [clips, composition, mediaCache, renderTick, onMediaLoaded, defaultFontVersion]);
 
   useEffect(() => {
     const selectedTrackIds = new Set(
