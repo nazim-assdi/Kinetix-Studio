@@ -1446,9 +1446,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   }, [spaceMode]);
 
   useEffect(() => {
-    // Free the primary pointer gesture for sculpt and mask strokes/selections.
-    if (orbitRef.current) orbitRef.current.enabled = !sculptMode && !maskMode;
-  }, [sculptMode, maskMode]);
+    // Keep orbit gestures out of sculpt, mask and hair-groom brush strokes.
+    if (orbitRef.current) orbitRef.current.enabled = !sculptMode && !maskMode && !hairGroomMode;
+  }, [sculptMode, maskMode, hairGroomMode]);
 
   useEffect(() => {
     if (gridRef.current) gridRef.current.visible = showGrid;
@@ -3172,9 +3172,36 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           <button type="button" onClick={() => void importAlembic()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]"><Upload className="h-3.5 w-3.5" />Import ABC</button>
           <button type="button" onClick={() => void startPhysics()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (physicsActive ? 'border-[#9A5A5A] bg-[#351D24] text-[#FFD0D0]' : 'border-[#3B7961] bg-[#173329] text-[#C6F2DF] hover:bg-[#204A3A]')}><Activity className="h-3.5 w-3.5" />{physicsActive ? 'Stop Physics' : 'Simulate Physics'}</button>
           <span className="rounded border border-[#3B4A61] bg-[#121D29] px-2 py-1 text-[9px] text-[#9FB2CA]">{isPathTracing ? 'Path samples ' + pathTraceSamples : motionBlurEnabled ? '3D shutter blur ON' : 'Real-time PBR'}</span>
-          <button type="button" onClick={() => { setMaskMode(false); setHairGroomMode(false); setSculptMode((enabled) => !enabled); transformRef.current?.detach(); previousSculptPointRef.current = null; }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
-          <button type="button" onClick={() => { setMaskMode(false); setSculptMode(false); const next = !hairGroomMode; setHairGroomMode(next); hairGroomDragRef.current = false; previousHairGroomPointRef.current = null; if (next) transformRef.current?.detach(); else transformRef.current?.attach(selectedRef.current ?? new THREE.Object3D()); }} disabled={!selectedHairGroom} title="Comb, curl, lengthen or cut editable hair guides" className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (hairGroomMode ? 'border-[#4C8C78] bg-[#17372F] text-[#C5F3E5]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Waves className="h-3.5 w-3.5" />{hairGroomMode ? 'Exit Groom' : 'Groom Hair'}</button>
-          <button type="button" onClick={() => { const next = !maskMode; setMaskMode(next); setSculptMode(false); maskDragRef.current = false; maskShapeStartRef.current = null; transformRef.current?.detach(); }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (maskMode ? 'border-[#A34E58] bg-[#3C2028] text-[#FFD9DE]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{maskMode ? 'Exit Mask' : 'Mask'}</button>
+          <button type="button" onClick={() => {
+            const next = !sculptMode;
+            setMaskMode(false);
+            setHairGroomMode(false);
+            setSculptMode(next);
+            previousSculptPointRef.current = null;
+            if (next) transformRef.current?.detach();
+            else if (selectedRef.current) transformRef.current?.attach(selectedRef.current);
+          }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (sculptMode ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{sculptMode ? 'Exit Sculpt' : 'Sculpt'}</button>
+          <button type="button" onClick={() => {
+            setMaskMode(false);
+            setSculptMode(false);
+            const next = !hairGroomMode;
+            setHairGroomMode(next);
+            hairGroomDragRef.current = false;
+            previousHairGroomPointRef.current = null;
+            if (next) transformRef.current?.detach();
+            else if (selectedRef.current) transformRef.current?.attach(selectedRef.current);
+          }} disabled={!selectedHairGroom} title="Comb, curl, lengthen or cut editable hair guides" className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (hairGroomMode ? 'border-[#4C8C78] bg-[#17372F] text-[#C5F3E5]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Waves className="h-3.5 w-3.5" />{hairGroomMode ? 'Exit Groom' : 'Groom Hair'}</button>
+          <button type="button" onClick={() => {
+            const next = !maskMode;
+            setMaskMode(next);
+            setSculptMode(false);
+            setHairGroomMode(false);
+            maskDragRef.current = false;
+            maskShapeStartRef.current = null;
+            maskShapePointsRef.current = [];
+            if (next) transformRef.current?.detach();
+            else if (selectedRef.current) transformRef.current?.attach(selectedRef.current);
+          }} disabled={!selectedId} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (maskMode ? 'border-[#A34E58] bg-[#3C2028] text-[#FFD9DE]' : 'border-[#34445A] text-[#C9D8EA] hover:bg-[#202D3D]') + ' disabled:opacity-40'}><Brush className="h-3.5 w-3.5" />{maskMode ? 'Exit Mask' : 'Mask'}</button>
           <button type="button" onClick={subdivideSelectedMesh} disabled={!selectedId} title="Add one subdivision level to selected mesh" className="rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D] disabled:opacity-40">Subdivide</button>
           <div className="flex items-center gap-1 rounded border border-[#34445A] bg-[#121D29] px-1 py-0.5">
             <button type="button" onClick={() => changeSculptLevel(-1)} disabled={!selectedId || sculptLevelInfo.current <= 0} className="rounded px-1.5 py-1 text-[10px] text-[#B8C9DC] hover:bg-[#26384C] disabled:opacity-35">−</button>
@@ -3472,6 +3499,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
                 } else {
                   maskShapeStartRef.current = { x: event.clientX, y: event.clientY };
                   maskShapePointsRef.current = [{ x: event.clientX, y: event.clientY }];
+                  event.currentTarget.setPointerCapture(event.pointerId);
                   if (maskTool === 'face-set') applyMaskFaceAtPointer(event.clientX, event.clientY);
                 }
                 return;
@@ -3516,6 +3544,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
                 if (maskTool !== 'face-set' && Math.hypot(end.x - start.x, end.y - start.y) > 4) {
                   applyMaskShapeFromPointer(start, end, [...pathPoints, end]);
                 }
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
                 return;
               }
               if (hairGroomDragRef.current) {
