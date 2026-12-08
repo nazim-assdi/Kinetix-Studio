@@ -135,14 +135,176 @@ function easedProgress(progress: number, key: SharedTransformKey): number {
   return t;
 }
 
-/** Return a transform keyframe at a playhead time using Studio's frame tolerance. */
+export type SharedSceneTransformProperty = 'position' | 'rotation' | 'scale';
+export type SharedSceneTransformValueMap = {
+  position: [number, number, number];
+  rotation: [number, number, number, number];
+  scale: [number, number, number];
+};
+export type SharedScenePropertyKey<TValue extends number[] = number[]> = {
+  time: number;
+  value: TValue;
+  easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
+  bezier?: [number, number, number, number];
+};
+
+type SharedSceneTransformTracks = Partial<{
+  [P in SharedSceneTransformProperty]: SharedScenePropertyKey<SharedSceneTransformValueMap[P]>[];
+}>;
+
+function getLegacyPropertyKeys<P extends SharedSceneTransformProperty>(
+  object: THREE.Object3D,
+  property: P,
+): SharedScenePropertyKey<SharedSceneTransformValueMap[P]>[] {
+  const legacy = (object.userData.transformKeys as SharedTransformKey[] | undefined) ?? [];
+  return legacy.filter((key) => Number.isFinite(key.time)).map((key) => {
+    const value = (property === 'position'
+      ? key.position
+      : property === 'rotation' ? key.quaternion : key.scale) as SharedSceneTransformValueMap[P];
+    return {
+      time: key.time,
+      value: [...value] as SharedSceneTransformValueMap[P],
+      easing: key.easingByProperty?.[property] ?? key.easing,
+      bezier: key.bezierByProperty?.[property] ?? key.bezier,
+    };
+  }).sort((a, b) => a.time - b.time);
+}
+
+/** Read an independent property track, transparently adapting legacy pose keys. */
+export function getSharedScenePropertyKeys<P extends SharedSceneTransformProperty>(
+  object: THREE.Object3D,
+  property: P,
+): SharedScenePropertyKey<SharedSceneTransformValueMap[P]>[] {
+  const tracks = object.userData.transformTracks as SharedSceneTransformTracks | undefined;
+  const stored = tracks?.[property];
+  if (Array.isArray(stored)) {
+    return stored.filter((key) => Number.isFinite(key.time) && Array.isArray(key.value))
+      .map((key) => ({ ...key, value: [...key.value] as SharedSceneTransformValueMap[P] }))
+      .sort((a, b) => a.time - b.time);
+  }
+  return getLegacyPropertyKeys(object, property);
+}
+
+/** Insert or replace one property's key without changing the other two tracks. */
+export function upsertSharedScenePropertyKeyframe<P extends SharedSceneTransformProperty>(
+  object: THREE.Object3D,
+  time: number,
+  property: P,
+  value: SharedSceneTransformValueMap[P],
+): SharedScenePropertyKey<SharedSceneTransformValueMap[P]> {
+  const previous = getSharedScenePropertyKeys(object, property);
+  const existing = previous.find((key) => Math.abs(key.time - time) <= 0.015);
+  const nextKey: SharedScenePropertyKey<SharedSceneTransformValueMap[P]> = {
+    ...(existing ?? { easing: 'bezier' as const, bezier: [0.42, 0, 0.58, 1] as [number, number, number, number] }),
+    time: Math.max(0, time),
+    value: [...value] as SharedSceneTransformValueMap[P],
+  };
+  const tracks = { ...((object.userData.transformTracks as SharedSceneTransformTracks | undefined) ?? {}) };
+  tracks[property] = [
+    ...previous.filter((key) => Math.abs(key.time - time) > 0.015),
+    nextKey,
+  ].sort((a, b) => a.time - b.time) as never;
+  object.userData.transformTracks = tracks;
+  return nextKey;
+}
+
+/** Edit easing or handles on one property's keyframe only. */
+export function updateSharedScenePropertyKeyframe<P extends SharedSceneTransformProperty>(
+  object: THREE.Object3D,
+  time: number,
+  property: P,
+  patch: Partial<SharedScenePropertyKey<SharedSceneTransformValueMap[P]>>,
+): boolean {
+  const previous = getSharedScenePropertyKeys(object, property);
+  let changed = false;
+  const next = previous.map((key) => {
+    if (Math.abs(key.time - time) > 0.015) return key;
+    changed = true;
+    return { ...key, ...patch, value: [...(patch.value ?? key.value)] as SharedSceneTransformValueMap[P] };
+  });
+  if (!changed) return false;
+  const tracks = { ...((object.userData.transformTracks as SharedSceneTransformTracks | undefined) ?? {}) };
+  tracks[property] = next as never;
+  object.userData.transformTracks = tracks;
+  return true;
+}
+
+/** Remove only the selected property's keyframe. */
+export function removeSharedScenePropertyKeyframe(
+  object: THREE.Object3D,
+  time: number,
+  property: SharedSceneTransformProperty,
+): boolean {
+  const previous = getSharedScenePropertyKeys(object, property);
+  const next = previous.filter((key) => Math.abs(key.time - time) > 0.015);
+  if (next.length === previous.length) return false;
+  const tracks = { ...((object.userData.transformTracks as SharedSceneTransformTracks | undefined) ?? {}) };
+  tracks[property] = next as never;
+  object.userData.transformTracks = tracks;
+  return true;
+}
+
+function segmentFor<T extends { time: number }>(keys: T[], time: number): [T, T, number] | null {
+  if (!keys.length) return null;
+  if (keys.length === 1 || time <= keys[0].time) return [keys[0], keys[0], 0];
+  const last = keys[keys.length - 1];
+  if (time >= last.time) return [last, last, 0];
+  for (let index = 0; index < keys.length - 1; index++) {
+    const before = keys[index];
+    const after = keys[index + 1];
+    if (time >= before.time && time <= after.time) {
+      return [before, after, THREE.MathUtils.clamp(
+        (time - before.time) / Math.max(0.000001, after.time - before.time), 0, 1
+      )];
+    }
+  }
+  return [last, last, 0];
+}
+
+function trackEasedProgress(progress: number, key: { easing?: SharedTransformKey['easing']; bezier?: [number, number, number, number] }): number {
+  return easedProgress(progress, {
+    time: 0,
+    position: [0, 0, 0],
+    quaternion: [0, 0, 0, 1],
+    scale: [1, 1, 1],
+    easing: key.easing,
+    bezier: key.bezier,
+  });
+}
+
+function sampleVectorTrack<T extends [number, number, number] | [number, number, number, number]>(
+  keys: SharedScenePropertyKey<T>[],
+  time: number,
+): T | null {
+  const segment = segmentFor(keys, time);
+  if (!segment) return null;
+  const [before, after, progress] = segment;
+  const t = trackEasedProgress(progress, before);
+  return before.value.map((value, index) => THREE.MathUtils.lerp(value, after.value[index], t)) as T;
+}
+
+function sampleRotationTrack(keys: SharedScenePropertyKey<[number, number, number, number]>[], time: number): [number, number, number, number] | null {
+  const segment = segmentFor(keys, time);
+  if (!segment) return null;
+  const [before, after, progress] = segment;
+  const t = trackEasedProgress(progress, before);
+  return new THREE.Quaternion(...before.value)
+    .slerp(new THREE.Quaternion(...after.value), t)
+    .toArray() as [number, number, number, number];
+}
+
+/** Return a legacy pose key at a playhead time for existing Studio tools. */
 export function getSharedSceneKeyframeAtTime(object: THREE.Object3D, time: number): SharedTransformKey | null {
   const keys = (object.userData.transformKeys as SharedTransformKey[] | undefined) ?? [];
   return keys.find((key) => Math.abs(key.time - time) <= 0.015) ?? null;
 }
 export function hasSharedSceneKeyframeAtTime(object: THREE.Object3D, time: number): boolean {
-  return getSharedSceneKeyframeAtTime(object, time) !== null;
+  if (getSharedSceneKeyframeAtTime(object, time)) return true;
+  return (['position', 'rotation', 'scale'] as SharedSceneTransformProperty[])
+    .some((property) => getSharedScenePropertyKeys(object, property).some((key) => Math.abs(key.time - time) <= 0.015));
 }
+
+/** Record a full transform pose at one time, while writing each property to its own track. */
 export function upsertSharedSceneKeyframe(object: THREE.Object3D, time: number): SharedTransformKey {
   const previous = (object.userData.transformKeys as SharedTransformKey[] | undefined) ?? [];
   const existing = getSharedSceneKeyframeAtTime(object, time);
@@ -158,7 +320,13 @@ export function upsertSharedSceneKeyframe(object: THREE.Object3D, time: number):
   };
   const camera = object as THREE.PerspectiveCamera;
   if (camera.isPerspectiveCamera) key.fov = camera.fov;
-  object.userData.transformKeys = [...previous.filter((item) => Math.abs(item.time - time) > 0.015), key].sort((a, b) => a.time - b.time);
+  object.userData.transformKeys = [
+    ...previous.filter((item) => Math.abs(item.time - time) > 0.015),
+    key,
+  ].sort((a, b) => a.time - b.time);
+  upsertSharedScenePropertyKeyframe(object, time, 'position', key.position);
+  upsertSharedScenePropertyKeyframe(object, time, 'rotation', key.quaternion);
+  upsertSharedScenePropertyKeyframe(object, time, 'scale', key.scale);
   return key;
 }
 export function removeSharedSceneKeyframeAtTime(object: THREE.Object3D, time: number): boolean {
@@ -169,49 +337,30 @@ export function removeSharedSceneKeyframeAtTime(object: THREE.Object3D, time: nu
   return true;
 }
 
-/** Evaluate Scene3DStudio transform keys at the active Timeline playhead. */
+/** Evaluate each independent transform sub-track; fall back to legacy pose keys. */
 export function applySharedSceneKeyframes(root: THREE.Object3D, time: number): void {
   root.traverse((object) => {
-    const rawKeys = object.userData.transformKeys as SharedTransformKey[] | undefined;
-    const keys = rawKeys?.filter((key) =>
-      Number.isFinite(key.time) && Array.isArray(key.position) && key.position.length === 3 &&
-      Array.isArray(key.quaternion) && key.quaternion.length === 4 &&
-      Array.isArray(key.scale) && key.scale.length === 3
-    ).sort((a, b) => a.time - b.time);
-    if (!keys?.length) return;
-    let before = keys[0], after = keys[keys.length - 1];
-    for (let index = 0; index < keys.length - 1; index++) {
-      if (time >= keys[index].time && time <= keys[index + 1].time) { before = keys[index]; after = keys[index + 1]; break; }
-      if (time < keys[0].time) after = keys[0];
-      if (time > keys[keys.length - 1].time) before = keys[keys.length - 1];
-    }
-    const progress = THREE.MathUtils.clamp((time - before.time) / Math.max(0.000001, after.time - before.time), 0, 1);
-    const easingKey = (property: 'position' | 'rotation' | 'scale'): SharedTransformKey => ({
-      ...before,
-      easing: before.easingByProperty?.[property] ?? before.easing,
-      bezier: before.bezierByProperty?.[property] ?? before.bezier,
-    });
-    const positionT = easedProgress(progress, easingKey('position'));
-    const rotationT = easedProgress(progress, easingKey('rotation'));
-    const scaleT = easedProgress(progress, easingKey('scale'));
-    const fovT = easedProgress(progress, before);
-    object.position.set(
-      THREE.MathUtils.lerp(before.position[0], after.position[0], positionT),
-      THREE.MathUtils.lerp(before.position[1], after.position[1], positionT),
-      THREE.MathUtils.lerp(before.position[2], after.position[2], positionT),
-    );
-    object.quaternion.copy(new THREE.Quaternion(...before.quaternion)).slerp(new THREE.Quaternion(...after.quaternion), rotationT);
-    object.scale.set(
-      THREE.MathUtils.lerp(before.scale[0], after.scale[0], scaleT),
-      THREE.MathUtils.lerp(before.scale[1], after.scale[1], scaleT),
-      THREE.MathUtils.lerp(before.scale[2], after.scale[2], scaleT),
-    );
+    const position = sampleVectorTrack(getSharedScenePropertyKeys(object, 'position'), time);
+    const rotation = sampleRotationTrack(getSharedScenePropertyKeys(object, 'rotation'), time);
+    const scale = sampleVectorTrack(getSharedScenePropertyKeys(object, 'scale'), time);
+    if (position) object.position.fromArray(position);
+    if (rotation) object.quaternion.fromArray(rotation);
+    if (scale) object.scale.fromArray(scale);
+
+    const legacyKeys = ((object.userData.transformKeys as SharedTransformKey[] | undefined) ?? [])
+      .filter((key) => Number.isFinite(key.time))
+      .sort((a, b) => a.time - b.time);
     const camera = object as THREE.PerspectiveCamera;
-    if (camera.isPerspectiveCamera && (typeof before.fov === 'number' || typeof after.fov === 'number')) {
-      const fromFov = typeof before.fov === 'number' ? before.fov : camera.fov;
-      const toFov = typeof after.fov === 'number' ? after.fov : fromFov;
-      camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.lerp(fromFov, toFov, fovT), 5, 150);
-      camera.updateProjectionMatrix();
+    if (camera.isPerspectiveCamera && legacyKeys.some((key) => typeof key.fov === 'number')) {
+      const segment = segmentFor(legacyKeys, time);
+      if (segment) {
+        const [before, after, progress] = segment;
+        const t = trackEasedProgress(progress, before);
+        const fromFov = typeof before.fov === 'number' ? before.fov : camera.fov;
+        const toFov = typeof after.fov === 'number' ? after.fov : fromFov;
+        camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.lerp(fromFov, toFov, t), 5, 150);
+        camera.updateProjectionMatrix();
+      }
     }
   });
   root.updateMatrixWorld(true);
