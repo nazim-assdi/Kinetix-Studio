@@ -865,9 +865,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         else viewport.scrollLeft = Math.max(0, viewport.scrollLeft + direction * viewport.clientWidth * 0.85);
       } else if (event.key === '+' || event.key === '=') {
         event.preventDefault();
+        const anchorX = Math.max(0, Math.min(viewport.clientWidth, playheadTime * pxPerSecond - viewport.scrollLeft));
+        pendingZoomAnchorRef.current = { time: playheadTime, viewportX: anchorX };
         setPxPerSecond((value) => Math.min(Math.max(2400, composition.fps * 1000), Math.round(value * 1.2)));
       } else if (event.key === '-') {
         event.preventDefault();
+        const anchorX = Math.max(0, Math.min(viewport.clientWidth, playheadTime * pxPerSecond - viewport.scrollLeft));
+        pendingZoomAnchorRef.current = { time: playheadTime, viewportX: anchorX };
         setPxPerSecond((value) => Math.max(4, Math.round(value / 1.2)));
       }
     };
