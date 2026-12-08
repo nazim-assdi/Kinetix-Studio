@@ -1546,7 +1546,6 @@ export default function App() {
             fileExtension: extension || undefined,
             ...importedFileMetadata,
           }, ...prev]);
-        }
       }
     });
   };
