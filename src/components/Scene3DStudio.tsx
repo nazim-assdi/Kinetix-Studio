@@ -61,6 +61,8 @@ type TransformKey = {
   scale: [number, number, number];
   easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
   bezier?: BezierPoints;
+  easingByProperty?: Partial<Record<'position' | 'rotation' | 'scale', 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier'>>;
+  bezierByProperty?: Partial<Record<'position' | 'rotation' | 'scale', BezierPoints>>;
   /** Vertical field of view in degrees, animated from cinema focal length presets. */
   fov?: number;
 };
@@ -340,12 +342,14 @@ function bezierProgress(x: number, points: BezierPoints): number {
   return bezierCoordinate(parameter, y1, y2);
 }
 
-function easeKeyframeProgress(progress: number, key: TransformKey): number {
+function easeKeyframeProgress(progress: number, key: TransformKey, property?: 'position' | 'rotation' | 'scale'): number {
   const t = THREE.MathUtils.clamp(progress, 0, 1);
-  if (key.easing === 'ease-in') return t * t;
-  if (key.easing === 'ease-out') return 1 - Math.pow(1 - t, 2);
-  if (key.easing === 'ease-in-out') return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-  if (key.easing === 'bezier') return bezierProgress(t, key.bezier ?? [0.42, 0, 0.58, 1]);
+  const easing = property ? key.easingByProperty?.[property] ?? key.easing : key.easing;
+  const bezier = property ? key.bezierByProperty?.[property] ?? key.bezier : key.bezier;
+  if (easing === 'ease-in') return t * t;
+  if (easing === 'ease-out') return 1 - Math.pow(1 - t, 2);
+  if (easing === 'ease-in-out') return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  if (easing === 'bezier') return bezierProgress(t, bezier ?? [0.42, 0, 0.58, 1]);
   return t;
 }
 
@@ -367,19 +371,21 @@ function applyKeyframes(scene: THREE.Scene, time: number): void {
     }
     const span = Math.max(0.000001, after.time - before.time);
     const linearT = THREE.MathUtils.clamp((time - before.time) / span, 0, 1);
-    const t = easeKeyframeProgress(linearT, before);
+    const positionT = easeKeyframeProgress(linearT, before, 'position');
+    const rotationT = easeKeyframeProgress(linearT, before, 'rotation');
+    const scaleT = easeKeyframeProgress(linearT, before, 'scale');
     object.position.set(
-      THREE.MathUtils.lerp(before.position[0], after.position[0], t),
-      THREE.MathUtils.lerp(before.position[1], after.position[1], t),
-      THREE.MathUtils.lerp(before.position[2], after.position[2], t)
+      THREE.MathUtils.lerp(before.position[0], after.position[0], positionT),
+      THREE.MathUtils.lerp(before.position[1], after.position[1], positionT),
+      THREE.MathUtils.lerp(before.position[2], after.position[2], positionT)
     );
     const q1 = new THREE.Quaternion(...before.quaternion);
     const q2 = new THREE.Quaternion(...after.quaternion);
-    object.quaternion.copy(q1).slerp(q2, t);
+    object.quaternion.copy(q1).slerp(q2, rotationT);
     object.scale.set(
-      THREE.MathUtils.lerp(before.scale[0], after.scale[0], t),
-      THREE.MathUtils.lerp(before.scale[1], after.scale[1], t),
-      THREE.MathUtils.lerp(before.scale[2], after.scale[2], t)
+      THREE.MathUtils.lerp(before.scale[0], after.scale[0], scaleT),
+      THREE.MathUtils.lerp(before.scale[1], after.scale[1], scaleT),
+      THREE.MathUtils.lerp(before.scale[2], after.scale[2], scaleT)
     );
     const perspectiveCamera = object as THREE.PerspectiveCamera;
     if (perspectiveCamera.isPerspectiveCamera && (typeof before.fov === 'number' || typeof after.fov === 'number')) {

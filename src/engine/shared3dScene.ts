@@ -8,6 +8,8 @@ type SharedTransformKey = {
   scale: [number, number, number];
   easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
   bezier?: [number, number, number, number];
+  easingByProperty?: Partial<Record<'position' | 'rotation' | 'scale', 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier'>>;
+  bezierByProperty?: Partial<Record<'position' | 'rotation' | 'scale', [number, number, number, number]>>;
   fov?: number;
 };
 
@@ -182,17 +184,24 @@ export function applySharedSceneKeyframes(root: THREE.Object3D, time: number): v
       if (time > keys[keys.length - 1].time) before = keys[keys.length - 1];
     }
     const progress = THREE.MathUtils.clamp((time - before.time) / Math.max(0.000001, after.time - before.time), 0, 1);
-    const t = easedProgress(progress, before);
+    const easingKey = (property: 'position' | 'rotation' | 'scale'): SharedTransformKey => ({
+      ...before,
+      easing: before.easingByProperty?.[property] ?? before.easing,
+      bezier: before.bezierByProperty?.[property] ?? before.bezier,
+    });
+    const positionT = easedProgress(progress, easingKey('position'));
+    const rotationT = easedProgress(progress, easingKey('rotation'));
+    const scaleT = easedProgress(progress, easingKey('scale'));
     object.position.set(
-      THREE.MathUtils.lerp(before.position[0], after.position[0], t),
-      THREE.MathUtils.lerp(before.position[1], after.position[1], t),
-      THREE.MathUtils.lerp(before.position[2], after.position[2], t),
+      THREE.MathUtils.lerp(before.position[0], after.position[0], positionT),
+      THREE.MathUtils.lerp(before.position[1], after.position[1], positionT),
+      THREE.MathUtils.lerp(before.position[2], after.position[2], positionT),
     );
-    object.quaternion.copy(new THREE.Quaternion(...before.quaternion)).slerp(new THREE.Quaternion(...after.quaternion), t);
+    object.quaternion.copy(new THREE.Quaternion(...before.quaternion)).slerp(new THREE.Quaternion(...after.quaternion), rotationT);
     object.scale.set(
-      THREE.MathUtils.lerp(before.scale[0], after.scale[0], t),
-      THREE.MathUtils.lerp(before.scale[1], after.scale[1], t),
-      THREE.MathUtils.lerp(before.scale[2], after.scale[2], t),
+      THREE.MathUtils.lerp(before.scale[0], after.scale[0], scaleT),
+      THREE.MathUtils.lerp(before.scale[1], after.scale[1], scaleT),
+      THREE.MathUtils.lerp(before.scale[2], after.scale[2], scaleT),
     );
     const camera = object as THREE.PerspectiveCamera;
     if (camera.isPerspectiveCamera && (typeof before.fov === 'number' || typeof after.fov === 'number')) {

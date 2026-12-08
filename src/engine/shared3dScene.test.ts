@@ -47,3 +47,30 @@ test('Shared 3D keyframes can be created, replaced and removed at the playhead',
   assert.equal(hasSharedSceneKeyframeAtTime(object, 1), false);
   assert.equal(removeSharedSceneKeyframeAtTime(object, 1), false);
 });
+
+
+test('Shared 3D transform sub-tracks evaluate independent easing curves', () => {
+  const object = new THREE.Group();
+  object.userData.transformKeys = [
+    {
+      time: 0,
+      position: [0, 0, 0],
+      quaternion: [0, 0, 0, 1],
+      scale: [1, 1, 1],
+      easing: 'linear',
+      easingByProperty: { position: 'ease-in', rotation: 'ease-out', scale: 'linear' },
+    },
+    {
+      time: 2,
+      position: [10, 0, 0],
+      quaternion: [0, 0, 1, 0],
+      scale: [3, 3, 3],
+      easing: 'linear',
+    },
+  ];
+  applySharedSceneKeyframes(object, 1);
+  assert.ok(Math.abs(object.position.x - 2.5) < 0.0001, 'Position uses its own ease-in curve');
+  assert.ok(Math.abs(object.scale.x - 2) < 0.0001, 'Scale remains linear');
+  assert.ok(Math.abs(object.quaternion.z - Math.sin(Math.PI * 0.375)) < 0.0001,
+    'Rotation uses its own ease-out curve');
+});
