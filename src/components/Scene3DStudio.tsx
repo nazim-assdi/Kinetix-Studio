@@ -8,6 +8,7 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
@@ -1836,7 +1837,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       clone.quaternion.copy(object.quaternion);
       clone.scale.copy(object.scale);
     } else {
-      clone = object.clone(true);
+      clone = cloneSkeleton(object);
     }
 
     if (sourceAnimation && !sourceVolumeRig && !sourceSimulation) {
@@ -2149,7 +2150,8 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       if (extension === 'fbx') {
         const localFiles = createLocalFileLoadingManager(companionFiles);
         const root = new FBXLoader(localFiles.manager).parse(await file.arrayBuffer(), '');
-        attachImportedModel(root);
+        const animations = (root as THREE.Group & { animations?: THREE.AnimationClip[] }).animations ?? [];
+        attachImportedModel(root, animations);
         
         return;
       }
