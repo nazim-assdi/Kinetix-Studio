@@ -34,7 +34,21 @@ jobs:
       - name: Download 109 recorded CC0 SFX for the offline app bundle
         run: npm run assets:recorded-sfx
       - name: Validate recorded CC0 SFX manifest
-        run: node --input-type=module -e "import { readFile, access } from 'node:fs/promises'; import { join } from 'node:path'; const m=JSON.parse(await readFile('public/audio/recorded-sfx/manifest.json','utf8')); if(m.assets?.length!==109) throw new Error('Expected 109 CC0 sounds'); for(const a of m.assets){if(a.license!=='CC0-1.0'||!a.sourceUrl) throw new Error('Missing CC0 source record: '+a.id); await access(join('public/audio/recorded-sfx',a.file));} console.log('Verified 109 CC0 recorded SFX for Vite public assets.');"
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFile, access } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const manifest = JSON.parse(await readFile('public/audio/recorded-sfx/manifest.json', 'utf8'));
+          if (manifest.assets?.length !== 109) throw new Error('Expected exactly 109 CC0 recorded sounds.');
+          for (const asset of manifest.assets) {
+            if (asset.license !== 'CC0-1.0' || !asset.sourceUrl) {
+              throw new Error('Missing CC0 source record: ' + asset.id);
+            }
+            await access(join('public/audio/recorded-sfx', asset.file));
+          }
+          console.log('Verified 109 CC0 recorded SFX for Vite public assets.');
+          NODE
       - name: Smoke-test Poly Haven CC0 model import
         run: npm run assets:polyhaven:smoke
       - name: Type-check
