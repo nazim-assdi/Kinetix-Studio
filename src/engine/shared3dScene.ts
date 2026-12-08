@@ -136,12 +136,25 @@ function easedProgress(progress: number, key: SharedTransformKey): number {
 }
 
 export type SharedSceneTransformProperty = 'position' | 'rotation' | 'scale';
+export type SharedSceneTransformChannel =
+  | 'positionX' | 'positionY' | 'positionZ'
+  | 'rotationX' | 'rotationY' | 'rotationZ'
+  | 'scale';
 export type SharedSceneTransformValueMap = {
   position: [number, number, number];
   rotation: [number, number, number, number];
   scale: [number, number, number];
 };
-export type SharedScenePropertyKey<TValue extends number[] = number[]> = {
+export type SharedSceneChannelValueMap = {
+  positionX: number;
+  positionY: number;
+  positionZ: number;
+  rotationX: number;
+  rotationY: number;
+  rotationZ: number;
+  scale: [number, number, number];
+};
+export type SharedScenePropertyKey<TValue extends number | number[] = number[]> = {
   time: number;
   value: TValue;
   easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
@@ -150,6 +163,9 @@ export type SharedScenePropertyKey<TValue extends number[] = number[]> = {
 
 type SharedSceneTransformTracks = Partial<{
   [P in SharedSceneTransformProperty]: SharedScenePropertyKey<SharedSceneTransformValueMap[P]>[];
+}>;
+type SharedSceneAxisTracks = Partial<{
+  [P in Exclude<SharedSceneTransformChannel, 'scale'>]: SharedScenePropertyKey<number>[];
 }>;
 
 function getLegacyPropertyKeys<P extends SharedSceneTransformProperty>(
@@ -229,6 +245,140 @@ export function updateSharedScenePropertyKeyframe<P extends SharedSceneTransform
   return true;
 }
 
+const AXIS_CHANNELS = [
+  'positionX', 'positionY', 'positionZ',
+  'rotationX', 'rotationY', 'rotationZ',
+] as const satisfies readonly SharedSceneTransformChannel[];
+
+function unwrapEulerDegrees(value: number, previous: number | undefined): number {
+  if (previous === undefined) return value;
+  let result = value;
+  while (result - previous > 180) result -= 360;
+  while (result - previous < -180) result += 360;
+  return result;
+}
+
+function getLegacyAxisKeys(
+  object: THREE.Object3D,
+  channel: Exclude<SharedSceneTransformChannel, 'scale'>,
+): SharedScenePropertyKey<number>[] {
+  const isPosition = channel.startsWith('position');
+  const index = channel.endsWith('X') ? 0 : channel.endsWith('Y') ? 1 : 2;
+  const property = isPosition ? 'position' : 'rotation';
+  const source = getSharedScenePropertyKeys(object, property);
+  let previousAngle: number | undefined;
+  return source.map((key) => {
+    let value: number;
+    if (isPosition) {
+      value = key.value[index];
+    } else {
+      const euler = new THREE.Euler().setFromQuaternion(
+        new THREE.Quaternion(...(key.value as [number, number, number, number])),
+        'XYZ',
+      );
+      const radians = index === 0 ? euler.x : index === 1 ? euler.y : euler.z;
+      value = unwrapEulerDegrees(THREE.MathUtils.radToDeg(radians), previousAngle);
+      previousAngle = value;
+    }
+    return { time: key.time, value, easing: key.easing, bezier: key.bezier };
+  });
+}
+
+/** Read one scalar Position/Rotation channel or the existing vector Scale track. */
+export function getSharedSceneChannelKeys<P extends SharedSceneTransformChannel>(
+  object: THREE.Object3D,
+  channel: P,
+): SharedScenePropertyKey<SharedSceneChannelValueMap[P]>[] {
+  if (channel === 'scale') {
+    return getSharedScenePropertyKeys(object, 'scale') as SharedScenePropertyKey<SharedSceneChannelValueMap[P]>[];
+  }
+  const tracks = object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined;
+  const stored = tracks?.[channel];
+  if (Array.isArray(stored)) {
+    return stored.filter((key) => Number.isFinite(key.time) && typeof key.value === 'number')
+      .map((key) => ({ ...key }))
+      .sort((a, b) => a.time - b.time) as SharedScenePropertyKey<SharedSceneChannelValueMap[P]>[];
+  }
+  return getLegacyAxisKeys(object, channel) as SharedScenePropertyKey<SharedSceneChannelValueMap[P]>[];
+}
+
+/** Insert or replace one scalar axis key; other axes and Scale remain untouched. */
+export function upsertSharedSceneChannelKeyframe<P extends SharedSceneTransformChannel>(
+  object: THREE.Object3D,
+  time: number,
+  channel: P,
+  value: SharedSceneChannelValueMap[P],
+): SharedScenePropertyKey<SharedSceneChannelValueMap[P]> {
+  if (channel === 'scale') {
+    return upsertSharedScenePropertyKeyframe(
+      object, time, 'scale', value as SharedSceneTransformValueMap['scale'],
+    ) as SharedScenePropertyKey<SharedSceneChannelValueMap[P]>;
+  }
+  const previous = getSharedSceneChannelKeys(object, channel);
+  const existing = previous.find((key) => Math.abs(key.time - time) <= 0.015);
+  const nextKey: SharedScenePropertyKey<number> = {
+    ...(existing ?? { easing: 'bezier' as const, bezier: [0.42, 0, 0.58, 1] as [number, number, number, number] }),
+    time: Math.max(0, time),
+    value: value as number,
+  };
+  const tracks = { ...((object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined) ?? {}) };
+  tracks[channel] = [
+    ...previous.filter((key) => Math.abs(key.time - time) > 0.015),
+    nextKey,
+  ].sort((a, b) => a.time - b.time);
+  object.userData.transformAxisTracks = tracks;
+  return nextKey as SharedScenePropertyKey<SharedSceneChannelValueMap[P]>;
+}
+
+/** Edit easing/Bezier handles on one axis without touching sibling channels. */
+export function updateSharedSceneChannelKeyframe<P extends SharedSceneTransformChannel>(
+  object: THREE.Object3D,
+  time: number,
+  channel: P,
+  patch: Partial<SharedScenePropertyKey<SharedSceneChannelValueMap[P]>>,
+): boolean {
+  if (channel === 'scale') {
+    return updateSharedScenePropertyKeyframe(
+      object, time, 'scale', patch as Partial<SharedScenePropertyKey<[number, number, number]>>,
+    );
+  }
+  const previous = getSharedSceneChannelKeys(object, channel);
+  let changed = false;
+  const next = previous.map((key) => {
+    if (Math.abs(key.time - time) > 0.015) return key;
+    changed = true;
+    return { ...key, ...patch };
+  });
+  if (!changed) return false;
+  const tracks = { ...((object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined) ?? {}) };
+  tracks[channel] = next as SharedScenePropertyKey<number>[];
+  object.userData.transformAxisTracks = tracks;
+  return true;
+}
+
+/** Remove one Position/Rotation axis key without deleting another component's key. */
+export function removeSharedSceneChannelKeyframe(
+  object: THREE.Object3D,
+  time: number,
+  channel: SharedSceneTransformChannel,
+): boolean {
+  if (channel === 'scale') return removeSharedScenePropertyKeyframe(object, time, 'scale');
+  const previous = getSharedSceneChannelKeys(object, channel);
+  const next = previous.filter((key) => Math.abs(key.time - time) > 0.015);
+  if (next.length === previous.length) return false;
+  const tracks = { ...((object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined) ?? {}) };
+  tracks[channel] = next;
+  object.userData.transformAxisTracks = tracks;
+  return true;
+}
+
+function sampleScalarTrack(keys: SharedScenePropertyKey<number>[], time: number): number | null {
+  const segment = segmentFor(keys, time);
+  if (!segment) return null;
+  const [before, after, progress] = segment;
+  return THREE.MathUtils.lerp(before.value, after.value, trackEasedProgress(progress, before));
+}
+
 /** Remove only the selected property's keyframe. */
 export function removeSharedScenePropertyKeyframe(
   object: THREE.Object3D,
@@ -300,8 +450,8 @@ export function getSharedSceneKeyframeAtTime(object: THREE.Object3D, time: numbe
 }
 export function hasSharedSceneKeyframeAtTime(object: THREE.Object3D, time: number): boolean {
   if (getSharedSceneKeyframeAtTime(object, time)) return true;
-  return (['position', 'rotation', 'scale'] as SharedSceneTransformProperty[])
-    .some((property) => getSharedScenePropertyKeys(object, property).some((key) => Math.abs(key.time - time) <= 0.015));
+  return (['positionX', 'positionY', 'positionZ', 'rotationX', 'rotationY', 'rotationZ', 'scale'] as SharedSceneTransformChannel[])
+    .some((channel) => getSharedSceneChannelKeys(object, channel).some((key) => Math.abs(key.time - time) <= 0.015));
 }
 
 /** Record a full transform pose at one time, while writing each property to its own track. */
@@ -327,6 +477,13 @@ export function upsertSharedSceneKeyframe(object: THREE.Object3D, time: number):
   upsertSharedScenePropertyKeyframe(object, time, 'position', key.position);
   upsertSharedScenePropertyKeyframe(object, time, 'rotation', key.quaternion);
   upsertSharedScenePropertyKeyframe(object, time, 'scale', key.scale);
+  upsertSharedSceneChannelKeyframe(object, time, 'positionX', key.position[0]);
+  upsertSharedSceneChannelKeyframe(object, time, 'positionY', key.position[1]);
+  upsertSharedSceneChannelKeyframe(object, time, 'positionZ', key.position[2]);
+  const euler = object.rotation;
+  upsertSharedSceneChannelKeyframe(object, time, 'rotationX', THREE.MathUtils.radToDeg(euler.x));
+  upsertSharedSceneChannelKeyframe(object, time, 'rotationY', THREE.MathUtils.radToDeg(euler.y));
+  upsertSharedSceneChannelKeyframe(object, time, 'rotationZ', THREE.MathUtils.radToDeg(euler.z));
   return key;
 }
 export function removeSharedSceneKeyframeAtTime(object: THREE.Object3D, time: number): boolean {
@@ -337,17 +494,42 @@ export function removeSharedSceneKeyframeAtTime(object: THREE.Object3D, time: nu
   (['position', 'rotation', 'scale'] as SharedSceneTransformProperty[]).forEach((property) => {
     changed = removeSharedScenePropertyKeyframe(object, time, property) || changed;
   });
+  AXIS_CHANNELS.forEach((channel) => {
+    changed = removeSharedSceneChannelKeyframe(object, time, channel) || changed;
+  });
   return changed;
 }
 
-/** Evaluate each independent transform sub-track; fall back to legacy pose keys. */
+/** Evaluate Position XYZ, Rotation XYZ and Scale from independent keyframe clocks. */
 export function applySharedSceneKeyframes(root: THREE.Object3D, time: number): void {
   root.traverse((object) => {
-    const position = sampleVectorTrack(getSharedScenePropertyKeys(object, 'position'), time);
-    const rotation = sampleRotationTrack(getSharedScenePropertyKeys(object, 'rotation'), time);
+    const px = sampleScalarTrack(getSharedSceneChannelKeys(object, 'positionX'), time);
+    const py = sampleScalarTrack(getSharedSceneChannelKeys(object, 'positionY'), time);
+    const pz = sampleScalarTrack(getSharedSceneChannelKeys(object, 'positionZ'), time);
+    if (px !== null) object.position.x = px;
+    if (py !== null) object.position.y = py;
+    if (pz !== null) object.position.z = pz;
+
+    const axisTracks = object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined;
+    const hasRotationAxisKeys = (['rotationX', 'rotationY', 'rotationZ'] as const)
+      .some((channel) => Array.isArray(axisTracks?.[channel]));
+    if (hasRotationAxisKeys) {
+      const rx = sampleScalarTrack(getSharedSceneChannelKeys(object, 'rotationX'), time);
+      const ry = sampleScalarTrack(getSharedSceneChannelKeys(object, 'rotationY'), time);
+      const rz = sampleScalarTrack(getSharedSceneChannelKeys(object, 'rotationZ'), time);
+      object.rotation.set(
+        THREE.MathUtils.degToRad(rx ?? THREE.MathUtils.radToDeg(object.rotation.x)),
+        THREE.MathUtils.degToRad(ry ?? THREE.MathUtils.radToDeg(object.rotation.y)),
+        THREE.MathUtils.degToRad(rz ?? THREE.MathUtils.radToDeg(object.rotation.z)),
+        object.rotation.order,
+      );
+    } else {
+      // Preserve the previous quaternion SLERP path until an axis channel is explicitly edited.
+      const rotation = sampleRotationTrack(getSharedScenePropertyKeys(object, 'rotation'), time);
+      if (rotation) object.quaternion.fromArray(rotation);
+    }
+
     const scale = sampleVectorTrack(getSharedScenePropertyKeys(object, 'scale'), time);
-    if (position) object.position.fromArray(position);
-    if (rotation) object.quaternion.fromArray(rotation);
     if (scale) object.scale.fromArray(scale);
 
     const legacyKeys = ((object.userData.transformKeys as SharedTransformKey[] | undefined) ?? [])
