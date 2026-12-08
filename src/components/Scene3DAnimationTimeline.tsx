@@ -3,13 +3,14 @@ import * as THREE from 'three';
 import { Diamond, GitBranch, KeyRound, Pause, Play, SkipBack, SkipForward, Trash2 } from 'lucide-react';
 import {
   applySharedSceneKeyframes,
-  getSharedScenePropertyKeys,
-  removeSharedScenePropertyKeyframe,
-  updateSharedScenePropertyKeyframe,
+  getSharedSceneChannelKeys,
+  removeSharedSceneChannelKeyframe,
+  updateSharedSceneChannelKeyframe,
   upsertSharedSceneKeyframe,
-  upsertSharedScenePropertyKeyframe,
+  upsertSharedSceneChannelKeyframe,
   type SharedScenePropertyKey,
-  type SharedSceneTransformProperty,
+  type SharedSceneTransformChannel,
+  type SharedSceneChannelValueMap,
 } from '../engine/shared3dScene';
 
 export interface SceneAnimationEntry {
@@ -20,11 +21,15 @@ export interface SceneAnimationEntry {
   depth: number;
 }
 
-type TransformProperty = SharedSceneTransformProperty;
-type SceneTransformKey = SharedScenePropertyKey;
+type TransformProperty = SharedSceneTransformChannel;
+type SceneTransformKey = SharedScenePropertyKey<number | number[]>;
 const TRANSFORM_CHANNELS: Array<{ value: TransformProperty; label: string }> = [
-  { value: 'position', label: 'Position' },
-  { value: 'rotation', label: 'Rotation' },
+  { value: 'positionX', label: 'Position X' },
+  { value: 'positionY', label: 'Position Y' },
+  { value: 'positionZ', label: 'Position Z' },
+  { value: 'rotationX', label: 'Rotation X' },
+  { value: 'rotationY', label: 'Rotation Y' },
+  { value: 'rotationZ', label: 'Rotation Z' },
   { value: 'scale', label: 'Scale' },
 ];
 
@@ -87,9 +92,13 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   const rows = useMemo(() => entries.map((entry) => {
     const object = getObject(entry.id);
     const tracks = {
-      position: object ? getSharedScenePropertyKeys(object, 'position') : [],
-      rotation: object ? getSharedScenePropertyKeys(object, 'rotation') : [],
-      scale: object ? getSharedScenePropertyKeys(object, 'scale') : [],
+      positionX: object ? getSharedSceneChannelKeys(object, 'positionX') : [],
+      positionY: object ? getSharedSceneChannelKeys(object, 'positionY') : [],
+      positionZ: object ? getSharedSceneChannelKeys(object, 'positionZ') : [],
+      rotationX: object ? getSharedSceneChannelKeys(object, 'rotationX') : [],
+      rotationY: object ? getSharedSceneChannelKeys(object, 'rotationY') : [],
+      rotationZ: object ? getSharedSceneChannelKeys(object, 'rotationZ') : [],
+      scale: object ? getSharedSceneChannelKeys(object, 'scale') : [],
     };
     return { entry, object, tracks };
   }), [entries, getObject]);
@@ -157,7 +166,7 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   const deleteSelectedKey = useCallback(() => {
     const object = selectedId ? getObject(selectedId) : null;
     if (!object || selectedKeyTime === null) return;
-    if (!removeSharedScenePropertyKeyframe(object, selectedKeyTime, selectedKeyProperty)) return;
+    if (!removeSharedSceneChannelKeyframe(object, selectedKeyTime, selectedKeyProperty)) return;
     setSelectedKeyTime(null);
     onRefresh();
   }, [getObject, onRefresh, selectedId, selectedKeyProperty, selectedKeyTime]);
@@ -165,7 +174,7 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   const setSelectedEasing = (easing: NonNullable<SceneTransformKey['easing']>) => {
     const object = selectedId ? getObject(selectedId) : null;
     if (!object || selectedKeyTime === null || !selectedKey) return;
-    updateSharedScenePropertyKeyframe(object, selectedKeyTime, selectedKeyProperty, { easing });
+    updateSharedSceneChannelKeyframe(object, selectedKeyTime, selectedKeyProperty, { easing });
     onRefresh();
   };
 
@@ -217,13 +226,16 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
     const time = Math.round(Math.max(0, Math.min(duration, (event.clientX - rect.left) / timelineZoom)) * FRAME_RATE) / FRAME_RATE;
     const sample = object.clone(true);
     applySharedSceneKeyframes(sample, time);
-    if (property === 'position') {
-      upsertSharedScenePropertyKeyframe(object, time, 'position', sample.position.toArray() as [number, number, number]);
-    } else if (property === 'rotation') {
-      upsertSharedScenePropertyKeyframe(object, time, 'rotation', sample.quaternion.toArray() as [number, number, number, number]);
-    } else {
-      upsertSharedScenePropertyKeyframe(object, time, 'scale', sample.scale.toArray() as [number, number, number]);
-    }
+    const value: SharedSceneChannelValueMap[typeof property] = (
+      property === 'positionX' ? sample.position.x
+        : property === 'positionY' ? sample.position.y
+          : property === 'positionZ' ? sample.position.z
+            : property === 'rotationX' ? THREE.MathUtils.radToDeg(sample.rotation.x)
+              : property === 'rotationY' ? THREE.MathUtils.radToDeg(sample.rotation.y)
+                : property === 'rotationZ' ? THREE.MathUtils.radToDeg(sample.rotation.z)
+                  : sample.scale.toArray()
+    ) as SharedSceneChannelValueMap[typeof property];
+    upsertSharedSceneChannelKeyframe(object, time, property, value);
     setSelectedKeyProperty(property);
     setSelectedKeyTime(time);
     onSelectObject(id);
@@ -254,14 +266,17 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
         Math.round((initialTime + (moveEvent.clientX - startX) / timelineZoom) * FRAME_RATE) / FRAME_RATE
       ));
       if (Math.abs(nextTime - lastTime) < 1 / FRAME_RATE / 2) return;
-      const keys = getSharedScenePropertyKeys(object, property);
+      const keys = getSharedSceneChannelKeys(object, property);
       const source = keys.find((candidate) => Math.abs(candidate.time - lastTime) <= 0.015);
       if (!source || keys.some((candidate) =>
         Math.abs(candidate.time - nextTime) <= 0.015 && Math.abs(candidate.time - lastTime) > 0.015
       )) return;
-      removeSharedScenePropertyKeyframe(object, lastTime, property);
-      upsertSharedScenePropertyKeyframe(object, nextTime, property, source.value as never);
-      updateSharedScenePropertyKeyframe(object, nextTime, property, {
+      removeSharedSceneChannelKeyframe(object, lastTime, property);
+      upsertSharedSceneChannelKeyframe(
+        object, nextTime, property,
+        source.value as SharedSceneChannelValueMap[typeof property]
+      );
+      updateSharedSceneChannelKeyframe(object, nextTime, property, {
         easing: source.easing,
         bezier: source.bezier,
       });
@@ -452,8 +467,8 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
                   <span className="min-w-0 flex-1 truncate">{entry.name}</span>
                   <span className="text-[8px] text-[#627891]">{TRANSFORM_CHANNELS.reduce((sum, channel) => sum + tracks[channel.value].length, 0) || ''}</span>
                 </button>
-                {(['Position', 'Rotation', 'Scale'] as const).map((label) => (
-                  <div key={label} className="flex h-[20px] items-center border-t border-[#202D3D] pl-6 text-[9px] text-[#8094AD]">{label}</div>
+                {TRANSFORM_CHANNELS.map((channel) => (
+                  <div key={channel.value} className="flex h-[20px] items-center border-t border-[#202D3D] pl-6 text-[9px] text-[#8094AD]">{channel.label}</div>
                 ))}
               </div>
             ))}
