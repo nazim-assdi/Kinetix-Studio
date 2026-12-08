@@ -101,7 +101,7 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
     const move = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== event.pointerId) return;
       const next = Math.max(0, Math.min(duration, Math.round((time + (moveEvent.clientX - startX) / pixelsPerSecond) * frameRate) / frameRate));
-      if (Math.abs(next - currentTime) < 0.5 / FPS) return;
+      if (Math.abs(next - currentTime) < 0.5 / frameRate) return;
       currentTime = next;
       setSelectedKey({ objectId, time: next });
     };
@@ -153,7 +153,7 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
               <div className="relative min-w-0 flex-1 overflow-hidden" onDoubleClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 onSelectObject(row.id);
-                onSeek(Math.max(0, Math.round(((event.clientX - rect.left + scrollLeft) / pixelsPerSecond) * FPS) / FPS));
+                onSeek(Math.max(0, Math.round(((event.clientX - rect.left + scrollLeft) / pixelsPerSecond) * frameRate) / frameRate));
               }}>
                 <div className="absolute inset-0" style={{ backgroundImage: 'linear-gradient(to right, #263548 1px, transparent 1px)', backgroundSize: `${pixelsPerSecond}px 100%`, backgroundPositionX: -scrollLeft }}> 
                   {Array.from({ length: duration + 1 }, (_, second) => (
