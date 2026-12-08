@@ -6,7 +6,10 @@ interface SequenceSetupModalProps {
   isOpen: boolean;
   initialValue: CompositionSettings;
   onCreate: (settings: CompositionSettings) => void;
-  mode?: 'create' | 'edit';
+  mode?: 'create' | 'edit' | 'launch';
+  hasRestorableProject?: boolean;
+  onClose?: () => void;
+  onOpenProject?: () => void;
 }
 
 const SEQUENCE_PRESETS = [
@@ -23,6 +26,9 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
   initialValue,
   onCreate,
   mode = 'create',
+  hasRestorableProject = false,
+  onClose,
+  onOpenProject,
 }) => {
   const [presetId, setPresetId] = useState('1080p');
   const [name, setName] = useState('Untitled Sequence');
@@ -97,8 +103,8 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
               <Film className="h-5 w-5" />
             </div>
             <div>
-              <h2 id="sequence-setup-title" className="text-base font-semibold text-white">{mode === 'edit' ? 'Sequence Settings' : 'Create a Sequence'}</h2>
-              <p className="text-xs text-[#8D95A5]">{mode === 'edit' ? 'Update the active sequence without removing your timeline clips.' : 'Set your frame size, frame rate and timeline length before editing'}</p>
+              <h2 id="sequence-setup-title" className="text-base font-semibold text-white">{mode === 'edit' ? 'Sequence Settings' : mode === 'launch' ? 'Start a New Sequence' : 'Create a Sequence'}</h2>
+              <p className="text-xs text-[#8D95A5]">{mode === 'edit' ? 'Update the active sequence without removing your timeline clips.' : 'Choose a format, resolution, frame rate, duration and background before editing'}</p>
             </div>
           </div>
         </div>
@@ -199,7 +205,21 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center justify-end border-t border-[#2B303A] bg-[#13161B] px-5 py-4">
+        <div className="flex items-center justify-between gap-3 border-t border-[#2B303A] bg-[#13161B] px-5 py-4">
+          {mode === 'launch' ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={onOpenProject}
+                className="rounded-md border border-[#39485D] bg-[#1B222D] px-3 py-2 text-xs font-medium text-[#D5E2F2] hover:bg-[#273447]">
+                Open Existing Project
+              </button>
+              {hasRestorableProject && (
+                <button type="button" onClick={onClose}
+                  className="rounded-md border border-[#39485D] bg-transparent px-3 py-2 text-xs font-medium text-[#AEBBD0] hover:bg-[#222B38]">
+                  Continue Last Project
+                </button>
+              )}
+            </div>
+          ) : <span />}
           <button type="button" onClick={create}
             disabled={!Number.isFinite(width) || !Number.isFinite(height) || !Number.isFinite(duration) || duration <= 0}
             className="rounded-md bg-[#2563EB] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40">

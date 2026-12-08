@@ -391,7 +391,8 @@ export default function App() {
   });
   const [projectStorageReady, setProjectStorageReady] = useState(false);
   const [sequenceSetupOpen, setSequenceSetupOpen] = useState(false);
-  const [sequenceSetupMode, setSequenceSetupMode] = useState<'create' | 'edit'>('create');
+  const [sequenceSetupMode, setSequenceSetupMode] = useState<'create' | 'edit' | 'launch'>('create');
+  const [hasRestorableProject, setHasRestorableProject] = useState(Boolean(initialSave));
   const [tool, setTool] = useState<ToolMode>('select');
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [loopEnabled, setLoopEnabled] = useState(true);
@@ -538,7 +539,6 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false;
-    let restoredExistingProject = false;
     void loadProjectFromIndexedDb()
       .then((stored) => {
         if (
@@ -554,7 +554,7 @@ export default function App() {
         const localTime = Date.parse(initialSave?.savedAt || '');
         if (initialSave && Number.isFinite(localTime) && storedTime < localTime) return;
 
-        restoredExistingProject = true;
+        setHasRestorableProject(true);
         const restored = restoreProjectMedia(stored);
         setComposition(restored.composition);
         setCompositionStack(restored.compositionStack ?? []);
@@ -571,7 +571,8 @@ export default function App() {
       .finally(() => {
         if (!cancelled) {
           setProjectStorageReady(true);
-          if (!initialSave && !restoredExistingProject) setSequenceSetupOpen(true);
+          setSequenceSetupMode('launch');
+          setSequenceSetupOpen(true);
         }
       });
     return () => {
@@ -1075,7 +1076,7 @@ export default function App() {
   );
 
   const handleQuickAddLayer = useCallback(
-    (kind: MediaKind, selectedShapeType: NonNullable<ProjectAsset['defaultShape']>['shapeType'] = 'polygon') => {
+    (kind: MediaKind, selectedShapeType: NonNullable<ProjectAsset['defaultShape']>['shapeType'] = 'polygon', solidColor?: string) => {
       const defaults: Record<MediaKind, ProjectAsset> = {
         text: {
           id: `asset_txt_${Date.now()}`,
@@ -1109,10 +1110,14 @@ export default function App() {
         },
         solid: {
           id: `asset_sld_${Date.now()}`,
-          name: 'Solid Matte',
+          name: solidColor ? 'Fill Color' : 'Solid Matte',
           kind: 'solid',
           duration: 5,
-          defaultSolid: { color: '#141B2D', width: 1280, height: 720 },
+          defaultSolid: {
+            color: solidColor ?? '#141B2D',
+            width: composition.width,
+            height: composition.height,
+          },
         },
         null: {
           id: `asset_nul_${Date.now()}`,
@@ -1211,7 +1216,7 @@ export default function App() {
 
       insertAssetToTimeline(defaults[kind]);
     },
-    [insertAssetToTimeline]
+    [insertAssetToTimeline, composition.width, composition.height]
   );
 
   const handleNestClips = useCallback((clipIds: string[]) => {
@@ -4686,6 +4691,9 @@ export default function App() {
         isOpen={sequenceSetupOpen}
         initialValue={composition}
         mode={sequenceSetupMode}
+        hasRestorableProject={hasRestorableProject}
+        onClose={() => setSequenceSetupOpen(false)}
+        onOpenProject={() => { setSequenceSetupOpen(false); setProjectManagerOpen(true); }}
         onCreate={sequenceSetupMode === 'edit' ? handleUpdateSequenceSettings : handleCreateSequence}
       />
 
@@ -4707,7 +4715,6 @@ export default function App() {
         clips={clips}
         mediaCache={mediaCache}
         playheadTime={playheadTime}
-        workArea={workArea}
         onRenderAdded={(asset) => {
           setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
           setLeftTab('bin');
