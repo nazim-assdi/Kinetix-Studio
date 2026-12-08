@@ -232,7 +232,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     },
   ];
 
-  const layerOptions: { id: string; kind: MediaKind; label: string; icon: React.ReactNode; solidColor?: string }[] = [
+  const layerOptions: { id?: string; kind: MediaKind; label: string; icon: React.ReactNode; solidColor?: string }[] = [
     { id: 'text', kind: 'text', label: 'Text Layer', icon: <Type className="w-3.5 h-3.5 text-[#A78BFA]" /> },
     { id: 'shape', kind: 'shape', label: 'Shape Layer', icon: <Square className="w-3.5 h-3.5 text-[#818CF8]" /> },
     { id: 'solid-matte', kind: 'solid', label: 'Solid Matte', icon: <Box className="w-3.5 h-3.5 text-[#38BDF8]" /> },
@@ -483,7 +483,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             >
               {layerOptions.map((opt) => (
                 <button
-                  key={opt.id}
+                  key={opt.id ?? opt.label}
                   type="button"
                   role="menuitem"
                   onClick={() => {

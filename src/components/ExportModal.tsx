@@ -142,7 +142,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
   const exportRange = resolveExportRange(clips);
-  const { lastLayerEndTime, startSec, endSec, exportDuration } = exportRange;
+  const { startSec, endSec, exportDuration } = exportRange;
 
   const handleSnapshotPng = async () => {
     try {
