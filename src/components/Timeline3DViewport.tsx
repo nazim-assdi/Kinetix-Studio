@@ -7,6 +7,11 @@ import { createOpenTypeTextGeometry } from '../engine/opentypeTextGeometry';
 import type { CompositionSettings, TimelineClip, TimelineTrack, ViewportOrbitState } from '../types/editor';
 import type { MediaCache } from '../renderer/canvasRenderer';
 import { resolveWorldTransform } from '../engine/math3d';
+import {
+  KINETIX_3D_VIEWPORT_PROFILE,
+  KINETIX_DEFAULT_CAMERA_RADIUS,
+  KINETIX_ORBIT_DAMPING_SECONDS,
+} from '../engine/scene3dViewportProfile';
 import { getClipSourceElapsedTime } from '../engine/keyframes';
 import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
 
@@ -360,11 +365,17 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     let renderer: THREE.WebGLRenderer | null = null;
     let pmrem: THREE.PMREMGenerator | null = null;
     let environment: THREE.Texture | null = null;
+    const profile = KINETIX_3D_VIEWPORT_PROFILE;
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0D0F14');
-    const camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.1, 24_000);
+    scene.background = new THREE.Color(profile.background);
+    scene.environmentIntensity = profile.environment.intensity;
+    const camera = new THREE.PerspectiveCamera(profile.camera.fov, 16 / 9, profile.camera.near, profile.camera.far);
+    camera.position.set(...profile.camera.position);
+    camera.lookAt(...profile.camera.target);
+    currentTargetRef.current.set(...profile.camera.target);
     const root = new THREE.Group();
     root.name = 'Kinetix Timeline 3D Layers';
+    root.scale.setScalar(profile.timelineUnitsPerPixel);
     scene.add(root);
 
     try {
@@ -375,51 +386,60 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         powerPreference: 'high-performance',
         preserveDrawingBuffer: false,
       });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.pixelRatioMax));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.05;
+      renderer.toneMappingExposure = profile.toneMappingExposure;
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
       pmrem = new THREE.PMREMGenerator(renderer);
       const room = new RoomEnvironment();
-      environment = pmrem.fromScene(room, 0.04).texture;
+      environment = pmrem.fromScene(room, profile.environment.blur).texture;
       room.dispose();
       scene.environment = environment;
 
-      const grid = new THREE.GridHelper(3600, 48, 0x49627e, 0x263548);
-      grid.position.y = -262;
+      const groundProfile = profile.lighting.ground;
+      const grid = new THREE.GridHelper(30, 60, 0x49627e, 0x263548);
+      grid.position.y = groundProfile.y + 0.998;
       scene.add(grid);
-      const axes = new THREE.AxesHelper(220);
-      axes.position.y = -261.5;
+      const axes = new THREE.AxesHelper(2.2);
+      axes.position.y = groundProfile.y + 0.002;
       scene.add(axes);
       const floor = new THREE.Mesh(
-        new THREE.PlaneGeometry(3600, 3600),
-        new THREE.MeshStandardMaterial({ color: '#111A26', roughness: 0.92, metalness: 0.02, side: THREE.DoubleSide }),
+        new THREE.PlaneGeometry(groundProfile.size, groundProfile.size),
+        new THREE.MeshStandardMaterial({
+          color: groundProfile.color,
+          roughness: groundProfile.roughness,
+          metalness: groundProfile.metalness,
+          side: THREE.DoubleSide,
+        }),
       );
       floor.rotation.x = -Math.PI / 2;
-      floor.position.y = -263;
+      floor.position.y = groundProfile.y;
       floor.receiveShadow = true;
       scene.add(floor);
 
-      scene.add(new THREE.HemisphereLight(0xddeaff, 0x252b35, 1.2));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 2.1);
-      keyLight.position.set(420, 780, 520);
+      const hemisphereProfile = profile.lighting.hemisphere;
+      scene.add(new THREE.HemisphereLight(
+        hemisphereProfile.skyColor,
+        hemisphereProfile.groundColor,
+        hemisphereProfile.intensity,
+      ));
+      const keyProfile = profile.lighting.key;
+      const keyLight = new THREE.DirectionalLight(keyProfile.color, keyProfile.intensity);
+      keyLight.position.set(...keyProfile.position);
       keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.near = 1;
-      keyLight.shadow.camera.far = 6000;
-      keyLight.shadow.camera.left = -2200;
-      keyLight.shadow.camera.right = 2200;
-      keyLight.shadow.camera.top = 2200;
-      keyLight.shadow.camera.bottom = -2200;
-      keyLight.shadow.bias = -0.00015;
-      keyLight.shadow.normalBias = 0.025;
+      keyLight.shadow.mapSize.set(keyProfile.shadowMapSize, keyProfile.shadowMapSize);
+      keyLight.shadow.camera.near = keyProfile.shadowNear;
+      keyLight.shadow.camera.far = keyProfile.shadowFar;
+      keyLight.shadow.camera.left = -keyProfile.shadowBounds;
+      keyLight.shadow.camera.right = keyProfile.shadowBounds;
+      keyLight.shadow.camera.top = keyProfile.shadowBounds;
+      keyLight.shadow.camera.bottom = -keyProfile.shadowBounds;
+      keyLight.shadow.bias = keyProfile.shadowBias;
+      keyLight.shadow.normalBias = keyProfile.shadowNormalBias;
       scene.add(keyLight);
-      const fillLight = new THREE.DirectionalLight(0xc7dcff, 0.65);
-      fillLight.position.set(-500, 300, -600);
-      scene.add(fillLight);
 
       const gizmos = new THREE.Group();
       gizmos.name = 'Kinetix 3D Selection Helpers';
@@ -438,7 +458,12 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       ];
       ringDefs.forEach((definition) => {
         const ring = new THREE.Mesh(
-          new THREE.TorusGeometry(104, 1.8, 8, 96),
+          new THREE.TorusGeometry(
+            104 * profile.timelineUnitsPerPixel,
+            1.8 * profile.timelineUnitsPerPixel,
+            8,
+            96,
+          ),
           new THREE.MeshBasicMaterial({ color: definition.color, depthTest: false }),
         );
         ring.rotation.set(...definition.rotation);
@@ -471,17 +496,21 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         const delta = lastTime ? Math.min(0.06, (now - lastTime) / 1000) : 1 / 60;
         lastTime = now;
         const targetOrbit = targetOrbitRef.current;
-        const radius = 2400 / Math.max(0.2, Math.min(15, targetOrbit.zoom));
+        const radius = KINETIX_DEFAULT_CAMERA_RADIUS / Math.max(0.2, Math.min(15, targetOrbit.zoom));
         const yaw = THREE.MathUtils.degToRad(targetOrbit.yaw);
         const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(targetOrbit.pitch, -82, 82));
-        const target = new THREE.Vector3(targetOrbit.panX, -targetOrbit.panY, 0);
+        const target = new THREE.Vector3(
+          targetOrbit.panX * profile.timelineUnitsPerPixel,
+          profile.camera.target[1] - targetOrbit.panY * profile.timelineUnitsPerPixel,
+          profile.camera.target[2],
+        );
         const direction = new THREE.Vector3(
           Math.sin(yaw) * Math.cos(pitch),
           Math.sin(pitch),
           Math.cos(yaw) * Math.cos(pitch),
         );
         const desiredPosition = target.clone().add(direction.multiplyScalar(radius));
-        const damping = 1 - Math.exp(-delta * 22);
+        const damping = 1 - Math.exp(-delta / KINETIX_ORBIT_DAMPING_SECONDS);
         currentTargetRef.current.lerp(target, damping);
         camera.position.lerp(desiredPosition, damping);
         camera.lookAt(currentTargetRef.current);
@@ -591,8 +620,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       helper.setFromObject(selected.mesh);
       helper.visible = true;
       if (rotationRingsRef.current) {
-        rotationRingsRef.current.position.copy(selected.root.position);
-        rotationRingsRef.current.quaternion.copy(selected.root.quaternion);
+        selected.root.getWorldPosition(rotationRingsRef.current.position);
+        selected.root.getWorldQuaternion(rotationRingsRef.current.quaternion);
         rotationRingsRef.current.visible = true;
       }
     } else {
