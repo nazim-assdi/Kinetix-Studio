@@ -113,7 +113,7 @@ const CUSTOM_WORKSPACES_KEY = 'kinetix_custom_workspaces_v1';
 type StudioPanelLayout = Record<StudioPanelId, PanelRect>;
 
 function createDefaultPanelLayout(availableWidth?: number, availableHeight?: number): StudioPanelLayout {
-  const viewportWidth = Math.max(520, Math.floor(availableWidth ??
+  const viewportWidth = Math.max(400, Math.floor(availableWidth ??
     (typeof window === 'undefined' ? 1600 : window.innerWidth)));
   // The work area is the <main> stage, below the 48px toolbar and above the 28px footer.
   const stageHeight = Math.max(300, Math.floor(availableHeight ??
