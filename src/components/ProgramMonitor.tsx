@@ -61,6 +61,7 @@ import {
   linearFloat32ToSrgb8Display,
   srgb8ToLinearFloat32,
 } from '../renderer/hdrTimelineCompositor';
+import { Timeline3DViewport } from './Timeline3DViewport';
 
 
 function pointInProjectedQuad(
@@ -264,6 +265,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
 
   useEffect(() => {
+    if (angle === 'orbit') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ticket = ++hdrRenderTicket.current;
@@ -344,6 +346,26 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     hdrExposureStops,
     hdrPrimaries,
   ]);
+
+  if (angle === 'orbit') {
+    return (
+      <Timeline3DViewport
+        composition={composition}
+        tracks={tracks}
+        clips={clips}
+        playheadTime={playheadTime}
+        selectedClipId={selectedClipId}
+        mediaCache={mediaCache}
+        renderTick={renderTick}
+        zoomLevel={zoomLevel}
+        orbit={viewportOrbit}
+        onMediaLoaded={onMediaLoaded}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+      />
+    );
+  }
 
   return (
     <canvas
