@@ -16,6 +16,11 @@ import {
   Bookmark,
   Trash2,
   ArrowLeftRight,
+  ArrowLeft,
+  ArrowRight,
+  MoveHorizontal,
+  Timer,
+  ZoomIn,
   Activity,
   Waves,
 } from 'lucide-react';
@@ -201,6 +206,7 @@ interface TimelinePanelProps {
   selectedClipId: string | null;
   selectionIds?: string[];
   tool: ToolMode;
+  onChangeTool: (tool: ToolMode) => void;
   snapEnabled: boolean;
   markers?: TimelineMarker[];
   workArea?: WorkAreaRange;
@@ -273,6 +279,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   selectedClipId,
   selectionIds,
   tool,
+  onChangeTool,
   snapEnabled,
   markers = [],
   workArea,
@@ -323,6 +330,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
+  const [timelineToolsOpen, setTimelineToolsOpen] = useState(false);
   const [trackHeaderWidth, setTrackHeaderWidth] = useState(() => {
     try {
       const stored = Number(window.localStorage.getItem('kinetix_timeline_track_header_width'));
@@ -359,6 +367,23 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
   const [layerContextMenu, setLayerContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
   const [motionBlurMenu, setMotionBlurMenu] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!timelineToolsOpen) return;
+    const dismissOutside = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target?.closest('[data-kinetix-timeline-tools]')) setTimelineToolsOpen(false);
+    };
+    const dismissEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setTimelineToolsOpen(false);
+    };
+    window.addEventListener('pointerdown', dismissOutside);
+    window.addEventListener('keydown', dismissEscape);
+    return () => {
+      window.removeEventListener('pointerdown', dismissOutside);
+      window.removeEventListener('keydown', dismissEscape);
+    };
+  }, [timelineToolsOpen]);
+
   const [selectedTransitionIncomingId, setSelectedTransitionIncomingId] = useState<string | null>(null);
   const [transitionClipboard, setTransitionClipboard] = useState<TimelineTransition | null>(null);
   const [transitionContextMenu, setTransitionContextMenu] = useState<{ x: number; y: number; incomingClipId: string } | null>(null);
@@ -1469,6 +1494,52 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             <span>Audio Track</span>
           </button>
           {onAddVoiceover && <VoiceoverRecorder onRecorded={onAddVoiceover} />}
+
+          <div className="relative" data-kinetix-timeline-tools>
+            <button
+              type="button"
+              onClick={() => setTimelineToolsOpen((open) => !open)}
+              aria-label="Timeline tools"
+              aria-expanded={timelineToolsOpen}
+              title="Timeline editing tools"
+              className="flex items-center gap-1 rounded border border-[#2B303A] bg-[#111215] px-2 py-1 text-[10px] font-semibold text-[#C8CDD6] hover:bg-[#202833] hover:text-white"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5" />
+              <span>Timeline</span>
+              <ChevronDown className="h-3 w-3" />
+            </button>
+            {timelineToolsOpen && (
+              <div role="menu" aria-label="Timeline tools" className="absolute left-0 top-full z-[200] mt-1 w-60 rounded-lg border border-[#303744] bg-[#181A1F] p-1.5 shadow-2xl">
+                <div className="px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-[#7F8FA5]">Timeline</div>
+                {([
+                  ['track-select', 'Track Select Forward', 'A', <ArrowRight className="h-3.5 w-3.5" />],
+                  ['track-select-backward', 'Track Select Backward', 'Shift+A', <ArrowLeft className="h-3.5 w-3.5" />],
+                  ['ripple', 'Ripple Edit', 'Shift+B', <ArrowLeftRight className="h-3.5 w-3.5" />],
+                  ['rolling', 'Rolling Edit', 'N', <MoveHorizontal className="h-3.5 w-3.5" />],
+                  ['rate-stretch', 'Rate Stretch', 'R', <Timer className="h-3.5 w-3.5" />],
+                  ['slip', 'Slip Tool', 'Y', <ArrowLeftRight className="h-3.5 w-3.5" />],
+                  ['slide', 'Slide Tool', 'U', <MoveHorizontal className="h-3.5 w-3.5" />],
+                  ['zoom', 'Zoom Tool', 'Z', <ZoomIn className="h-3.5 w-3.5" />],
+                ] as [ToolMode, string, string, React.ReactNode][]).map(([id, label, shortcut, icon]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={tool === id}
+                    onClick={() => {
+                      onChangeTool(id);
+                      setTimelineToolsOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-[10px] ${tool === id ? 'bg-[#28466A] text-white' : 'text-[#C8CDD6] hover:bg-[#252B35]'}`}
+                  >
+                    {icon}
+                    <span className="flex-1">{label}</span>
+                    <kbd className="rounded bg-black/25 px-1.5 py-0.5 text-[9px] text-[#96A3B5]">{shortcut}</kbd>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
 
           <span className="px-2 text-[10px] text-[#77849A]" title="Click a layer's ▸ arrow to expand only that layer's keyframes">Layer ▸ Keyframes</span>
           <button
