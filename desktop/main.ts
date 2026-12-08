@@ -1196,6 +1196,79 @@ const extensionAllowedFileTypes = new Set([
   '.jpg', '.jpeg', '.webp', '.gif', '.woff', '.woff2', '.ttf', '.otf', '.txt', '.md',
 ]);
 
+function validateExtensionZipDirectory(bytes: Uint8Array): void {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const minimumEnd = Math.max(0, bytes.byteLength - 65_557);
+  let endOffset = -1;
+  for (let offset = bytes.byteLength - 22; offset >= minimumEnd; offset -= 1) {
+    if (view.getUint32(offset, true) === 0x06054b50) {
+      endOffset = offset;
+      break;
+    }
+  }
+  if (endOffset < 0) throw new Error('The extension archive has no valid ZIP directory footer.');
+  const diskNumber = view.getUint16(endOffset + 4, true);
+  const directoryDisk = view.getUint16(endOffset + 6, true);
+  const diskEntries = view.getUint16(endOffset + 8, true);
+  const totalEntries = view.getUint16(endOffset + 10, true);
+  const directorySize = view.getUint32(endOffset + 12, true);
+  const directoryOffset = view.getUint32(endOffset + 16, true);
+  const commentLength = view.getUint16(endOffset + 20, true);
+  if (diskNumber !== 0 || directoryDisk !== 0 || diskEntries !== totalEntries) {
+    throw new Error('Multi-disk extension archives are not supported.');
+  }
+  if (totalEntries === 0 || totalEntries > 300 || totalEntries === 0xffff ||
+      directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
+    throw new Error('The extension archive uses unsupported ZIP64 data or has too many entries.');
+  }
+  if (endOffset + 22 + commentLength > bytes.byteLength ||
+      directoryOffset + directorySize > endOffset) {
+    throw new Error('The extension archive directory bounds are invalid.');
+  }
+
+  let cursor = directoryOffset;
+  let totalUncompressed = 0;
+  for (let index = 0; index < totalEntries; index += 1) {
+    if (cursor + 46 > bytes.byteLength || view.getUint32(cursor, true) !== 0x02014b50) {
+      throw new Error('The extension archive contains an invalid ZIP directory entry.');
+    }
+    const flags = view.getUint16(cursor + 8, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const uncompressedSize = view.getUint32(cursor + 24, true);
+    const nameLength = view.getUint16(cursor + 28, true);
+    const extraLength = view.getUint16(cursor + 30, true);
+    const fileCommentLength = view.getUint16(cursor + 32, true);
+    const externalAttributes = view.getUint32(cursor + 38, true);
+    const recordEnd = cursor + 46 + nameLength + extraLength + fileCommentLength;
+    if (recordEnd > directoryOffset + directorySize || recordEnd > bytes.byteLength) {
+      throw new Error('The extension archive contains a truncated directory entry.');
+    }
+    if ((flags & 0x0001) !== 0) throw new Error('Encrypted extension archives are not supported.');
+    if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff) {
+      throw new Error('ZIP64 extension entries are not supported.');
+    }
+    const hostSystem = view.getUint16(cursor + 4, true) >>> 8;
+    const unixMode = externalAttributes >>> 16;
+    if (hostSystem === 3 && (unixMode & 0xf000) === 0xa000) {
+      throw new Error('Symbolic links are not allowed inside extension packages.');
+    }
+    const fileName = new TextDecoder('utf-8', { fatal: false })
+      .decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength));
+    if (fileName && !fileName.endsWith('/')) normalizeExtensionArchivePath(fileName);
+    if (uncompressedSize > 12 * 1024 * 1024) {
+      throw new Error('An extension file is larger than the 12 MB per-file limit.');
+    }
+    totalUncompressed += uncompressedSize;
+    if (totalUncompressed > 48 * 1024 * 1024) {
+      throw new Error('The extension package expands beyond the safe 48 MB limit.');
+    }
+    cursor = recordEnd;
+  }
+  if (cursor !== directoryOffset + directorySize) {
+    throw new Error('The extension archive directory length does not match its entries.');
+  }
+}
+
 function normalizeExtensionArchivePath(raw: string): string {
   const value = String(raw ?? '').replace(/\\/g, '/');
   if (!value || value.startsWith('/') || /^[a-z]:/i.test(value) || value.includes('\0')) {
@@ -1278,6 +1351,7 @@ ipcMain.handle('kinetix:extensions:install', async () => {
     throw new Error('Extension package is larger than the 32 MB install limit.');
   }
 
+  validateExtensionZipDirectory(new Uint8Array(packageBytes));
   let archive: Record<string, Uint8Array>;
   try {
     archive = unzipSync(new Uint8Array(packageBytes));
