@@ -4250,6 +4250,7 @@ export default function App() {
           setExtensionsStartInstall(Boolean(startInstall));
           setExtensionsOpen(true);
         }}
+        onFitWorkspace={fitWorkspaceToScreen}
         isPrecompEditing={compositionStack.length > 0}
         onExitPrecomp={handleExitPrecomp}
         onExportProjectFile={handleExportProjectFile}
