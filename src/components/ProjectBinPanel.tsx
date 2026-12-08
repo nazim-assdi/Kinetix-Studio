@@ -953,7 +953,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     <div className="text-xs font-medium text-[#E6E8EC] truncate">{asset.name}</div>
                     <div className="text-[10px] text-[#8D95A5] font-mono-tabular">
                       {asset.kind === 'file'
-                        ? `File · ${(asset.fileExtension || 'data').toUpperCase()} · ${asset.fileSizeBytes ? (asset.fileSizeBytes / (1024 * 1024)).toFixed(1) + ' MB' : 'Imported'}`
+                        ? `${isSupported3DModelExtension(asset.fileExtension) ? '3D Model' : 'File'} · ${(asset.fileExtension || 'data').toUpperCase()} · ${asset.fileSizeBytes ? (asset.fileSizeBytes / (1024 * 1024)).toFixed(1) + ' MB' : 'Imported'}`
                         : `${asset.kind} · ${asset.duration.toFixed(1)}s`}
                       {asset.license && <span className="text-[#A8C7A8]"> · {asset.license}</span>}
                       {asset.proxySrc && <span className="text-[#6FC7A6]"> · Proxy Ready</span>}
