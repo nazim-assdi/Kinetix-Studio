@@ -48,6 +48,14 @@ function cloneForSharedScene(source: THREE.Object3D): THREE.Object3D {
   let clone: THREE.Object3D;
   try { clone = cloneSkeleton(source); }
   finally { originals.forEach(({ object, userData }) => { object.userData = userData; }); }
+
+  // clone() normally assigns fresh UUIDs. Preserve authoring IDs so identical
+  // edits produce byte-identical documents and do not force Timeline model reloads.
+  const clonedObjects: THREE.Object3D[] = [];
+  clone.traverse((object) => clonedObjects.push(object));
+  originals.forEach(({ object }, index) => {
+    if (clonedObjects[index]) clonedObjects[index].uuid = object.uuid;
+  });
   clone.traverse((object) => {
     object.userData = (copySerializableUserData(object.userData) as THREE.Object3D['userData']) ?? {};
   });
@@ -68,6 +76,7 @@ export function serializeShared3DScene(scene: THREE.Scene): string {
   });
   if (!roots.length) return '';
   const documentRoot = new THREE.Group();
+  documentRoot.uuid = '00000000-0000-4000-8000-000000000001';
   documentRoot.name = 'Kinetix Shared 3D Scene';
   documentRoot.userData.kinetixSharedSceneVersion = 1;
   try {
