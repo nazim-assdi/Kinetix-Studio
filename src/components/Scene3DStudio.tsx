@@ -2183,7 +2183,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       setError(cause instanceof Error ? cause.message : 'Could not open this model.');
       setStatus('Import failed');
     }
-  }, [ensureGoboMaterial, markObject, selectObject]);
+  }, [ensureGoboMaterial, markObject, selectObject, shadows]);
 
 
   useEffect(() => {
