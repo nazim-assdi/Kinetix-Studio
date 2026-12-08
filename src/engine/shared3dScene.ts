@@ -164,9 +164,8 @@ export type SharedScenePropertyKey<TValue extends number | number[] = number[]> 
 type SharedSceneTransformTracks = Partial<{
   [P in SharedSceneTransformProperty]: SharedScenePropertyKey<SharedSceneTransformValueMap[P]>[];
 }>;
-type SharedSceneAxisTracks = Partial<{
-  [P in Exclude<SharedSceneTransformChannel, 'scale'>]: SharedScenePropertyKey<number>[];
-}>;
+type SharedSceneAxisChannel = Exclude<SharedSceneTransformChannel, 'scale'>;
+type SharedSceneAxisTracks = Partial<Record<SharedSceneAxisChannel, SharedScenePropertyKey<number>[]>>;
 
 function getLegacyPropertyKeys<P extends SharedSceneTransformProperty>(
   object: THREE.Object3D,
@@ -292,8 +291,9 @@ export function getSharedSceneChannelKeys<P extends SharedSceneTransformChannel>
   if (channel === 'scale') {
     return getSharedScenePropertyKeys(object, 'scale') as SharedScenePropertyKey<SharedSceneChannelValueMap[P]>[];
   }
+  const axisChannel = channel as SharedSceneAxisChannel;
   const tracks = object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined;
-  const stored = tracks?.[channel];
+  const stored = tracks?.[axisChannel];
   if (Array.isArray(stored)) {
     return stored.filter((key) => Number.isFinite(key.time) && typeof key.value === 'number')
       .map((key) => ({ ...key }))
@@ -322,7 +322,7 @@ export function upsertSharedSceneChannelKeyframe<P extends SharedSceneTransformC
     value: value as number,
   };
   const tracks = { ...((object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined) ?? {}) };
-  tracks[channel] = [
+  tracks[channel as SharedSceneAxisChannel] = [
     ...previous.filter((key) => Math.abs(key.time - time) > 0.015),
     nextKey,
   ].sort((a, b) => a.time - b.time);
@@ -351,7 +351,7 @@ export function updateSharedSceneChannelKeyframe<P extends SharedSceneTransformC
   });
   if (!changed) return false;
   const tracks = { ...((object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined) ?? {}) };
-  tracks[channel] = next as SharedScenePropertyKey<number>[];
+  tracks[channel as SharedSceneAxisChannel] = next as SharedScenePropertyKey<number>[];
   object.userData.transformAxisTracks = tracks;
   return true;
 }
