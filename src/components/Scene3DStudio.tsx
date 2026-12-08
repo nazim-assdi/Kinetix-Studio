@@ -6,6 +6,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
@@ -413,6 +414,39 @@ function downloadBlob(blob: Blob, filename: string): void {
   link.download = filename;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+}
+
+function createLocalFileLoadingManager(files: readonly File[]): { manager: THREE.LoadingManager; release: () => void } {
+  const manager = new THREE.LoadingManager();
+  const resourceUrls: string[] = [];
+  const resourceByName = new Map<string, string>();
+  const normalize = (value: string) => {
+    let decoded = value;
+    try { decoded = decodeURIComponent(value); } catch { /* Keep the original URI when it is not encoded. */ }
+    return decoded.replace(/\\/g, '/').replace(/^(\.\/)+/, '').split(/[?#]/, 1)[0].toLowerCase();
+  };
+  for (const file of files) {
+    const objectUrl = URL.createObjectURL(file);
+    resourceUrls.push(objectUrl);
+    const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+    const normalized = normalize(relativePath);
+    resourceByName.set(normalized, objectUrl);
+    const basename = normalized.split('/').pop();
+    if (basename) resourceByName.set(basename, objectUrl);
+  }
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    resourceUrls.forEach((url) => URL.revokeObjectURL(url));
+  };
+  manager.setURLModifier((url) => {
+    const normalized = normalize(url);
+    const basename = normalized.split('/').pop();
+    return resourceByName.get(normalized) ?? (basename ? resourceByName.get(basename) : undefined) ?? url;
+  });
+  manager.onLoad = release;
+  return { manager, release };
 }
 
 interface SvgMeshRequest {
@@ -2029,7 +2063,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         setStatus('Composing OpenUSD stage in WebAssembly...');
         const { loadUsd } = await import('@huggingface/usd-web-viewer');
         const loaded = await loadUsd(file.name, {
-          files: new Map([[file.name, file]]),
+          files: new Map(companionFiles.map((resourceFile) => [resourceFile.name, resourceFile])),
           textures: 'preview',
           maxTextureSize: 2048,
           maxTriangles: 20_000_000,
@@ -2046,45 +2080,36 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         return;
       }
       if (extension === 'obj') {
-        const root = new OBJLoader().parse(await file.text());
-        attachImportedModel(root);
+        const matchingMtl = companionFiles.find((candidate) =>
+          candidate !== file && candidate.name.toLowerCase() === file.name.replace(/\.obj$/i, '.mtl').toLowerCase()
+        );
+        if (matchingMtl) {
+          const localFiles = createLocalFileLoadingManager(companionFiles);
+          const materials = new MTLLoader(localFiles.manager).parse(await matchingMtl.text(), '');
+          materials.preload();
+          const root = new OBJLoader(localFiles.manager).setMaterials(materials).parse(await file.text());
+          attachImportedModel(root);
+          if (localFiles.manager.itemsLoaded === localFiles.manager.itemsTotal) localFiles.release();
+        } else {
+          const root = new OBJLoader().parse(await file.text());
+          attachImportedModel(root);
+        }
         return;
       }
       if (extension === 'fbx') {
-        const root = new FBXLoader().parse(await file.arrayBuffer(), '');
+        const localFiles = createLocalFileLoadingManager(companionFiles);
+        const root = new FBXLoader(localFiles.manager).parse(await file.arrayBuffer(), '');
         attachImportedModel(root);
+        if (localFiles.manager.itemsLoaded === localFiles.manager.itemsTotal) localFiles.release();
         return;
       }
       if (extension !== 'glb' && extension !== 'gltf') {
         throw new Error('Supported formats are USD, USDA, USDC, USDZ, GLB, glTF, OBJ and FBX.');
       }
       const data = extension === 'gltf' ? await file.text() : await file.arrayBuffer();
-      const manager = new THREE.LoadingManager();
-      const resourceUrls: string[] = [];
-      const resourceByName = new Map<string, string>();
-      for (const resourceFile of companionFiles) {
-        const objectUrl = URL.createObjectURL(resourceFile);
-        resourceUrls.push(objectUrl);
-        const pathName = (resourceFile as File & { webkitRelativePath?: string }).webkitRelativePath || resourceFile.name;
-        const normalized = pathName.replace(/\\/g, '/').replace(/^\.\/+/, '').toLowerCase();
-        resourceByName.set(normalized, objectUrl);
-        const basename = normalized.split('/').pop();
-        if (basename) resourceByName.set(basename, objectUrl);
-      }
-      let resourcesReleased = false;
-      const releaseResources = () => {
-        if (resourcesReleased) return;
-        resourcesReleased = true;
-        resourceUrls.forEach((url) => URL.revokeObjectURL(url));
-      };
-      manager.setURLModifier((url) => {
-        let normalized = url;
-        try { normalized = decodeURIComponent(url); } catch { /* Keep the original URI when it is not encoded. */ }
-        normalized = normalized.replace(/\\/g, '/').split(/[?#]/, 1)[0].replace(/^\.\/+/, '').toLowerCase();
-        const basename = normalized.split('/').pop();
-        return resourceByName.get(normalized) ?? (basename ? resourceByName.get(basename) : undefined) ?? url;
-      });
-      manager.onLoad = releaseResources;
+      const localFiles = createLocalFileLoadingManager(companionFiles);
+      const manager = localFiles.manager;
+      const releaseResources = localFiles.release;
       try {
         new GLTFLoader(manager).parse(data, '', (gltf) => {
           attachImportedModel(gltf.scene, gltf.animations);
@@ -3127,14 +3152,21 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
           <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
-          <input ref={fileInputRef} type="file" multiple accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz,.k4dscene.json" className="hidden" onChange={(event) => {
+          <input ref={fileInputRef} type="file" multiple accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz,.k4dscene.json,.bin,.mtl,.png,.jpg,.jpeg,.webp,.avif,.hdr,.exr" className="hidden" onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = '';
             if (files.length > 100) {
-              setError('Import up to 100 3D models at a time. Split larger Poly Haven packs into smaller batches.');
+              setError('Import up to 100 3D files at a time, including companion .bin, .mtl and texture files.');
               return;
             }
-            for (const file of files) void importModel(file, files);
+            const modelFiles = files.filter((file) =>
+              /\.(glb|gltf|obj|fbx|usd|usda|usdc|usdz)$/i.test(file.name) || file.name.toLowerCase().endsWith('.k4dscene.json')
+            );
+            if (modelFiles.length === 0) {
+              setError('Select a supported 3D model or scene file. Companion .bin, .mtl and texture files are loaded with their model.');
+              return;
+            }
+            for (const file of modelFiles) void importModel(file, files);
           }} />
         </div>
       </header>
