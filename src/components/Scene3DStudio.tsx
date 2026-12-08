@@ -1258,6 +1258,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           const cameraObject = object as THREE.PerspectiveCamera;
           if (cameraObject.isPerspectiveCamera) key.fov = cameraObject.fov;
           const previous = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
+          const existing = previous.find((item) => Math.abs(item.time - time) <= 0.015);
+          if (existing) {
+            key.easing = existing.easing ?? key.easing;
+            key.bezier = existing.bezier ?? key.bezier;
+            key.easingByProperty = existing.easingByProperty;
+            key.bezierByProperty = existing.bezierByProperty;
+          }
           object.userData.transformKeys = [...previous.filter((item) => Math.abs(item.time - time) > 0.015), key].sort((a, b) => a.time - b.time);
           setKeyframeCount((object.userData.transformKeys as TransformKey[]).length);
           refreshScene();
@@ -2006,6 +2013,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       bezier: [0.42, 0, 0.58, 1],
     };
     const previous = (object.userData.transformKeys as TransformKey[] | undefined) ?? [];
+    const existing = previous.find((item) => Math.abs(item.time - currentTime) <= 0.015);
+    if (existing) {
+      key.easing = existing.easing ?? key.easing;
+      key.bezier = existing.bezier ?? key.bezier;
+      key.easingByProperty = existing.easingByProperty;
+      key.bezierByProperty = existing.bezierByProperty;
+    }
     const next = previous.filter((item) => Math.abs(item.time - currentTime) > 0.015);
     next.push(key);
     object.userData.transformKeys = next.sort((a, b) => a.time - b.time);

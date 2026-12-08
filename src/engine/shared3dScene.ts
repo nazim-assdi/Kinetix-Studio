@@ -153,6 +153,8 @@ export function upsertSharedSceneKeyframe(object: THREE.Object3D, time: number):
     scale: [object.scale.x, object.scale.y, object.scale.z],
     easing: existing?.easing ?? 'bezier',
     bezier: existing?.bezier ?? [0.42, 0, 0.58, 1],
+    easingByProperty: existing?.easingByProperty ? { ...existing.easingByProperty } : undefined,
+    bezierByProperty: existing?.bezierByProperty ? { ...existing.bezierByProperty } : undefined,
   };
   const camera = object as THREE.PerspectiveCamera;
   if (camera.isPerspectiveCamera) key.fov = camera.fov;
