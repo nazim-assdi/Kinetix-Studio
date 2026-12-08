@@ -67,7 +67,11 @@ export const KINETIX_DEFAULT_ORBIT_VIEW: ViewportOrbitState = Object.freeze({
 });
 
 export const KINETIX_DEFAULT_CAMERA_RADIUS = defaultRadius;
-export const KINETIX_ORBIT_DAMPING_SECONDS = KINETIX_3D_VIEWPORT_PROFILE.camera.dampingFactor;
+// OrbitControls applies dampingFactor to the residual rotation delta once per
+// frame. Convert that discrete 60 Hz decay to an exponential time constant so
+// the custom Timeline orbit interpolator has the same perceived damping.
+export const KINETIX_ORBIT_DAMPING_SECONDS =
+  -1 / (60 * Math.log(1 - KINETIX_3D_VIEWPORT_PROFILE.camera.dampingFactor));
 
 /** File assets are timeline-capable 3D models only for formats with a supported browser loader. */
 export function isSupported3DModelExtension(extension?: string): boolean {
