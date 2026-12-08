@@ -192,6 +192,7 @@ export function applySharedSceneKeyframes(root: THREE.Object3D, time: number): v
     const positionT = easedProgress(progress, easingKey('position'));
     const rotationT = easedProgress(progress, easingKey('rotation'));
     const scaleT = easedProgress(progress, easingKey('scale'));
+    const fovT = easedProgress(progress, before);
     object.position.set(
       THREE.MathUtils.lerp(before.position[0], after.position[0], positionT),
       THREE.MathUtils.lerp(before.position[1], after.position[1], positionT),
@@ -207,7 +208,7 @@ export function applySharedSceneKeyframes(root: THREE.Object3D, time: number): v
     if (camera.isPerspectiveCamera && (typeof before.fov === 'number' || typeof after.fov === 'number')) {
       const fromFov = typeof before.fov === 'number' ? before.fov : camera.fov;
       const toFov = typeof after.fov === 'number' ? after.fov : fromFov;
-      camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.lerp(fromFov, toFov, t), 5, 150);
+      camera.fov = THREE.MathUtils.clamp(THREE.MathUtils.lerp(fromFov, toFov, fovT), 5, 150);
       camera.updateProjectionMatrix();
     }
   });
