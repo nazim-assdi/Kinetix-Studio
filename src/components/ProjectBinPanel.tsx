@@ -56,6 +56,7 @@ import {
   TextLayerProps,
 } from '../types/editor';
 import { EFFECT_CATEGORY_ORDER, EFFECT_LIBRARY } from '../engine/timelineOps';
+import { isSupported3DModelExtension } from '../engine/scene3dViewportProfile';
 import { MEGA_CATALOG } from '../data/megaCatalog';
 import { DaVinciColorPanel } from './DaVinciColorPanel';
 import { MotionTrackerPanel } from './MotionTrackerPanel';
@@ -925,9 +926,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             filteredAssets.map((asset) => (
               <React.Fragment key={asset.id}>
                 <div
-                  draggable={asset.kind !== 'file'}
+                  draggable={asset.kind !== 'file' || isSupported3DModelExtension(asset.fileExtension)}
                   onDragStart={(e) => {
-                    if (asset.kind === 'file') { e.preventDefault(); return; }
+                    if (asset.kind === 'file' && !isSupported3DModelExtension(asset.fileExtension)) { e.preventDefault(); return; }
                     e.dataTransfer.setData('application/x-kinetix-asset', asset.id);
                     e.dataTransfer.setData('text/plain', 'kinetix-asset:' + asset.id);
                     e.dataTransfer.effectAllowed = 'copy';
@@ -978,7 +979,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           : <HardDrive className="w-3.5 h-3.5" />}
                     </button>
                   )}
-                  {asset.kind !== 'file' && (
+                  {(asset.kind !== 'file' || isSupported3DModelExtension(asset.fileExtension)) && (
                     <button
                       type="button"
                       onClick={() => onAddAssetToTimeline(asset)}
