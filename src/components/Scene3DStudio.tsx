@@ -15,6 +15,7 @@ import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
 import { createOpenTypeTextGeometry, getOpenTypeFontName } from '../engine/opentypeTextGeometry';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { KINETIX_3D_VIEWPORT_PROFILE } from '../engine/scene3dViewportProfile';
+import { parseShared3DScene, serializeShared3DScene } from '../engine/shared3dScene';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
@@ -509,11 +510,16 @@ interface Scene3DStudioProps {
   isOpen: boolean;
   onClose: () => void;
   pendingSvgAsset?: SvgMeshRequest | null;
+  sharedSceneDocument?: string;
+  onSceneDocumentChange?: (document: string) => void;
 }
 
-export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, pendingSvgAsset }) => {
+export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, pendingSvgAsset, sharedSceneDocument = '', onSceneDocumentChange }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const sharedSceneDocumentRef = useRef(sharedSceneDocument);
+  sharedSceneDocumentRef.current = sharedSceneDocument;
+  const lastPublishedSceneDocumentRef = useRef(sharedSceneDocument);
   const animationMixersRef = useRef<Map<THREE.Object3D, { mixer: THREE.AnimationMixer; clips: THREE.AnimationClip[] }>>(new Map());
   const helperSceneRef = useRef<THREE.Scene | null>(null);
   const gizmoSceneRef = useRef<THREE.Scene | null>(null);
@@ -698,6 +704,13 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   const refreshScene = useCallback(() => {
     const scene = sceneRef.current;
     if (!scene) return;
+    if (!playingRef.current) {
+      const nextDocument = serializeShared3DScene(scene);
+      if (nextDocument !== lastPublishedSceneDocumentRef.current) {
+        lastPublishedSceneDocumentRef.current = nextDocument;
+        onSceneDocumentChange?.(nextDocument);
+      }
+    }
     setEntries(collectSceneEntries(scene));
     const selected = selectedRef.current;
     if (selected) setInspector(readSnapshot(selected));
@@ -706,7 +719,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       const keys = selected.userData.transformKeys as TransformKey[] | undefined;
       setKeyframeCount(keys?.length ?? 0);
     } else setKeyframeCount(0);
-  }, []);
+  }, [onSceneDocumentChange]);
 
   const selectObject = useCallback((object: THREE.Object3D | null) => {
     selectedRef.current = object;
@@ -1203,6 +1216,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       ground.receiveShadow = true;
       ground.userData.kinetixStudioHelper = true;
       scene.add(ground);
+      const restoredSharedScene = parseShared3DScene(sharedSceneDocumentRef.current);
+      if (restoredSharedScene) [...restoredSharedScene.children].forEach((object) => scene.add(object));
+      lastPublishedSceneDocumentRef.current = sharedSceneDocumentRef.current;
 
       const orbit = new OrbitControls(camera, activeRenderer.domElement);
       orbit.enableDamping = true;
@@ -1482,6 +1498,26 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       selectionHelperRef.current = null;
     };
   }, [isOpen, refreshScene, updateGoboProjectors]);
+
+  useEffect(() => {
+    if (!isOpen || !sceneRef.current || lastPublishedSceneDocumentRef.current === sharedSceneDocument) return;
+    const scene = sceneRef.current;
+    const roots: THREE.Object3D[] = [];
+    scene.traverse((object) => {
+      if (object.userData.kinetixObject !== true) return;
+      let parent = object.parent;
+      while (parent && parent !== scene) {
+        if (parent.userData.kinetixObject === true) return;
+        parent = parent.parent;
+      }
+      roots.push(object);
+    });
+    roots.forEach((object) => object.parent?.remove(object));
+    const restored = parseShared3DScene(sharedSceneDocument);
+    if (restored) [...restored.children].forEach((object) => scene.add(object));
+    lastPublishedSceneDocumentRef.current = sharedSceneDocument;
+    selectObject(null);
+  }, [isOpen, sharedSceneDocument, selectObject]);
 
   useEffect(() => {
     playingRef.current = isPlaying;
