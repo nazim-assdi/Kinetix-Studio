@@ -1067,8 +1067,12 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         const bounds = geometry.boundingBox;
         if (bounds) geometry.translate(-(bounds.min.x + bounds.max.x) * 0.5, -(bounds.min.y + bounds.max.y) * 0.5, 0);
       }
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+      geometry.computeVertexNormals();
       const textMaterial = new THREE.MeshPhysicalMaterial({
-        color: '#c1d8ff', metalness: 0.48, roughness: 0.24, clearcoat: 0.45,
+        color: '#E7F0FF', metalness: 0.32, roughness: 0.28, clearcoat: 0.35,
+        emissive: '#101D32', emissiveIntensity: 0.22,
       });
       ensureGoboMaterial(textMaterial);
       const mesh = new THREE.Mesh(geometry, textMaterial);
@@ -1076,10 +1080,34 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       mesh.userData.kinetixTextSettings = settings;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      mesh.visible = true;
       mesh.position.y = 0.1;
       scene.add(mesh);
       selectObject(mesh);
+      refreshScene();
       setStatus(settings.fontFamily ? `Editable OpenType text mesh created · ${settings.fontFamily}` : 'Editable 3D text mesh created');
+
+      // Newly-created text should be immediately visible, even when the user
+      // previously orbited or zoomed far away from the scene origin.
+      window.requestAnimationFrame(() => {
+        if (sceneRef.current !== scene || selectedRef.current !== mesh) return;
+        const camera = cameraRef.current;
+        const orbit = orbitRef.current;
+        if (!camera || !orbit) return;
+        mesh.updateWorldMatrix(true, false);
+        const bounds = new THREE.Box3().setFromObject(mesh);
+        const center = bounds.isEmpty() ? mesh.getWorldPosition(new THREE.Vector3()) : bounds.getCenter(new THREE.Vector3());
+        const size = bounds.isEmpty() ? new THREE.Vector3(1, 1, 1) : bounds.getSize(new THREE.Vector3());
+        const radius = Math.max(size.x, size.y, size.z, 0.5) * 1.65;
+        const direction = camera.position.clone().sub(orbit.target).normalize();
+        if (direction.lengthSq() < 1e-6) direction.set(1, 0.7, 1).normalize();
+        orbit.target.copy(center);
+        camera.position.copy(center).add(direction.multiplyScalar(radius));
+        camera.near = Math.max(0.01, radius / 1000);
+        camera.far = Math.max(4000, radius * 100);
+        camera.updateProjectionMatrix();
+        orbit.update();
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not create 3D text.');
     }
@@ -3633,8 +3661,9 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
               {selectedTextSettings && <div className="border-t border-[#2A3747] pt-3 space-y-2.5">
                 <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#BFD8F4]">Editable 3D Text Mesh</div>
                 <label className="block text-[10px] text-[#A3B4C9]">Text Content
-                  <input key={selectedId} type="text" defaultValue={selectedTextSettings.text}
-                    onBlur={(event) => { if (event.target.value !== selectedTextSettings.text) updateSelectedTextGeometry({ text: event.target.value }); }}
+                  <input key={selectedId} type="text" value={selectedTextSettings.text}
+                    aria-label="Edit 3D text content"
+                    onChange={(event) => updateSelectedTextGeometry({ text: event.currentTarget.value })}
                     onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); }}
                     className="mt-1 w-full rounded border border-[#34445A] bg-[#111821] px-2 py-1.5 text-[11px] text-white" />
                 </label>
