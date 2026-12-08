@@ -118,22 +118,41 @@ function createDefaultPanelLayout(availableWidth?: number, availableHeight?: num
   // The work area is the <main> stage, below the 48px toolbar and above the 28px footer.
   const stageHeight = Math.max(300, Math.floor(availableHeight ??
     (typeof window === 'undefined' ? 904 : window.innerHeight - 76)));
-  const sideWidth = Math.round(Math.max(156, Math.min(320, viewportWidth * 0.20)));
+  const controlsHeight = Math.max(130, stageHeight - 16);
+  if (viewportWidth < 1100) {
+    // Compact monitors use two columns: Project + Inspector stacked at left,
+    // Preview + Timeline stacked at right, so the panels never fight for width.
+    const sideWidth = Math.round(Math.max(140, Math.min(280, viewportWidth * 0.28)));
+    const rightX = sideWidth + 16;
+    const rightWidth = Math.max(160, viewportWidth - rightX - 8);
+    const inspectorY = Math.round(stageHeight * 0.48);
+    const inspectorHeight = Math.max(120, stageHeight - inspectorY - 8);
+    const inspectorRect = { x: 8, y: inspectorY, w: sideWidth, h: inspectorHeight };
+    return {
+      controls: inspectorRect,
+      text: inspectorRect,
+      shape: inspectorRect,
+      project: { x: 8, y: 8, w: sideWidth, h: Math.max(120, inspectorY - 16) },
+      preview: { x: rightX, y: 8, w: rightWidth, h: Math.max(150, Math.round(stageHeight * 0.58)) },
+      timeline: {
+        x: rightX,
+        y: Math.round(stageHeight * 0.60),
+        w: rightWidth,
+        h: Math.max(120, Math.round(stageHeight * 0.37)),
+      },
+    };
+  }
+
+  const sideWidth = Math.round(Math.max(180, Math.min(320, viewportWidth * 0.20)));
   const controlsWidth = sideWidth;
   const rightX = sideWidth + 16;
   const rightWidth = Math.max(220, viewportWidth - rightX - controlsWidth - 28);
-  const controlsHeight = Math.max(150, stageHeight - 16);
   return {
     controls: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
     text: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
     shape: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: controlsHeight },
     project: { x: 8, y: 8, w: sideWidth, h: Math.max(150, stageHeight - 16) },
-    preview: {
-      x: rightX,
-      y: 8,
-      w: rightWidth,
-      h: Math.max(170, Math.round(stageHeight * 0.58)),
-    },
+    preview: { x: rightX, y: 8, w: rightWidth, h: Math.max(170, Math.round(stageHeight * 0.58)) },
     timeline: {
       x: rightX,
       y: Math.round(stageHeight * 0.60),
@@ -146,7 +165,7 @@ function createDefaultPanelLayout(availableWidth?: number, availableHeight?: num
 function fitPanelLayoutToBounds(layout: StudioPanelLayout, width: number, height: number): StudioPanelLayout {
   const safeWidth = Math.max(160, Math.floor(width));
   const safeHeight = Math.max(140, Math.floor(height));
-  const minWidth = Math.min(220, safeWidth - 16);
+  const minWidth = Math.min(160, safeWidth - 16);
   const minHeight = Math.min(150, safeHeight - 16);
   const fitted = {} as StudioPanelLayout;
   (Object.keys(layout) as StudioPanelId[]).forEach((id) => {
@@ -176,8 +195,8 @@ function readPanelLayout(): StudioPanelLayout {
       if (
         rect &&
         [rect.x, rect.y, rect.w, rect.h].every((value) => Number.isFinite(value)) &&
-        rect.w >= 240 &&
-        rect.h >= 170
+        rect.w >= 140 &&
+        rect.h >= 120
       ) {
         result[id] = {
           x: Math.round(rect.x),
@@ -552,7 +571,7 @@ export default function App() {
     const next = { ...defaults };
     (Object.keys(defaults) as StudioPanelId[]).forEach((id) => {
       const rect = profile.panelLayout?.[id];
-      if (rect && [rect.x, rect.y, rect.w, rect.h].every(Number.isFinite) && rect.w >= 240 && rect.h >= 170) {
+      if (rect && [rect.x, rect.y, rect.w, rect.h].every(Number.isFinite) && rect.w >= 140 && rect.h >= 120) {
         next[id] = { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h) };
       }
     });
