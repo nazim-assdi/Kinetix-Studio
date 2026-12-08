@@ -374,6 +374,7 @@ function applyKeyframes(scene: THREE.Scene, time: number): void {
     const positionT = easeKeyframeProgress(linearT, before, 'position');
     const rotationT = easeKeyframeProgress(linearT, before, 'rotation');
     const scaleT = easeKeyframeProgress(linearT, before, 'scale');
+    const fovT = easeKeyframeProgress(linearT, before);
     object.position.set(
       THREE.MathUtils.lerp(before.position[0], after.position[0], positionT),
       THREE.MathUtils.lerp(before.position[1], after.position[1], positionT),
@@ -391,7 +392,7 @@ function applyKeyframes(scene: THREE.Scene, time: number): void {
     if (perspectiveCamera.isPerspectiveCamera && (typeof before.fov === 'number' || typeof after.fov === 'number')) {
       const fromFov = typeof before.fov === 'number' ? before.fov : perspectiveCamera.fov;
       const toFov = typeof after.fov === 'number' ? after.fov : fromFov;
-      perspectiveCamera.fov = THREE.MathUtils.clamp(THREE.MathUtils.lerp(fromFov, toFov, t), 5, 150);
+      perspectiveCamera.fov = THREE.MathUtils.clamp(THREE.MathUtils.lerp(fromFov, toFov, fovT), 5, 150);
       perspectiveCamera.updateProjectionMatrix();
     }
   });
