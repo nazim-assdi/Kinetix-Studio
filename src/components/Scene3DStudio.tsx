@@ -3219,7 +3219,22 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
     <div className="fixed inset-0 z-[120] flex flex-col bg-[#080B10] text-[#E8EEF8]" role="dialog" aria-modal="true" aria-label="Kinetix 3D Studio">
       <header className={'flex h-12 shrink-0 items-center justify-between border-b border-[#263242] bg-[#101720] px-3' + (typeof window !== 'undefined' && window.kinetixDesktop ? ' pr-[156px]' : '')}>
         <div className="flex min-w-0 items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-md border border-[#405777] bg-[#17263A] text-[#9CC7FF]"><Cuboid className="h-4 w-4" /></div>
+          <button
+            type="button"
+            data-testid="close-3d-studio"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onClose();
+            }}
+            title="Close 3D Studio and return to Kinetix"
+            aria-label="Close 3D Studio and return to Kinetix Editor"
+            className="flex shrink-0 items-center gap-1.5 rounded border border-[#3B506B] bg-[#17263A] px-2.5 py-1.5 text-[10px] font-semibold text-[#C8DCF5] hover:border-[#6595C8] hover:bg-[#203B58] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7CB7F3]"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>Back to Editor</span>
+          </button>
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#405777] bg-[#17263A] text-[#9CC7FF]"><Cuboid className="h-4 w-4" /></div>
           <div className="min-w-0">
             <div className="text-xs font-semibold tracking-wide">KINETIX 3D STUDIO</div>
             <div className="text-[9px] text-[#7E91AA]">Real-time mesh workspace · PBR · GLB</div>
@@ -3292,7 +3307,6 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           <span className="hidden xl:inline text-[9px] text-[#7F9BBA]" title="CC0 high-fidelity model source">Powered by Poly Haven · CC0</span>
           <button type="button" onClick={exportSceneObj} className="rounded border border-[#34445A] px-2 py-1.5 text-[10px] text-[#C9D8EA] hover:bg-[#202D3D]">OBJ</button>
           <button type="button" onClick={exportScene} className="flex items-center gap-1.5 rounded border border-[#4776A9] bg-[#1A3554] px-2.5 py-1.5 text-[11px] font-semibold text-[#DCEBFF] hover:bg-[#24476D]"><Download className="h-3.5 w-3.5" />Export GLB</button>
-          <button type="button" onClick={onClose} title="Close 3D Studio" className="ml-1 rounded p-1.5 text-[#9DAEC2] hover:bg-[#2A3544] hover:text-white"><X className="h-4 w-4" /></button>
           <input ref={fileInputRef} type="file" multiple accept=".glb,.gltf,.obj,.fbx,.usd,.usda,.usdc,.usdz,.k4dscene.json,.bin,.mtl,.png,.jpg,.jpeg,.webp,.avif,.hdr,.exr" className="hidden" onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = '';
