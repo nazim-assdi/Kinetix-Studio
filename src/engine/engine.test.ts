@@ -479,6 +479,32 @@ test('togglePropertyKeyframing seeds and freezes keyframes cleanly', () => {
   assert.equal(clip.transform.x, 180);
 });
 
+test('uniform Scale keyframes animate inherited X/Y/Z scale channels', () => {
+  let clip = makeClip();
+  clip = upsertKeyframe(clip, 'scale', 0, 100, 'linear');
+  clip = upsertKeyframe(clip, 'scale', 4, 200, 'linear');
+
+  const middle = evaluateClipTransform(clip, clip.start + 2);
+  assert.equal(middle.scale, 150);
+  assert.equal(middle.scaleX, 150);
+  assert.equal(middle.scaleY, 150);
+  assert.equal(middle.scaleZ, 150);
+});
+
+test('explicit axis scale keyframes remain independent of uniform Scale animation', () => {
+  let clip = makeClip();
+  clip = upsertKeyframe(clip, 'scale', 0, 100, 'linear');
+  clip = upsertKeyframe(clip, 'scale', 4, 200, 'linear');
+  clip = upsertKeyframe(clip, 'scaleX', 0, 300, 'linear');
+  clip = upsertKeyframe(clip, 'scaleX', 4, 400, 'linear');
+
+  const middle = evaluateClipTransform(clip, clip.start + 2);
+  assert.equal(middle.scale, 150);
+  assert.equal(middle.scaleX, 350);
+  assert.equal(middle.scaleY, 150);
+  assert.equal(middle.scaleZ, 150);
+});
+
 test('adjacent-frame keyframes are preserved and shape dimensions can be animated', () => {
   const shape = makeClip({
     kind: 'shape',

@@ -57,28 +57,12 @@ const FALLBACK_SYSTEM_FONTS = [
 ];
 const TEXT_DESIGN_CATEGORIES = Array.from(new Set(TEXT_DESIGNS.map((preset) => preset.category)));
 
-type LayerKeyframeDeleteTarget =
-  | { kind: 'property'; property: AnimatableProperty; keyframeId: string }
-  | { kind: 'effect'; effectId: string; paramKey: string; keyframeId: string };
-
-type LayerKeyframeMoveTarget =
-  | { kind: 'property'; property: AnimatableProperty; keyframeId: string }
-  | { kind: 'effect'; effectId: string; paramKey: string; keyframeId: string };
-
-type LayerKeyframePaneRow =
-  | { id: string; label: string; kind: 'property'; property: AnimatableProperty; frames: { id: string; time: number; value: number }[] }
-  | { id: string; label: string; kind: 'effect'; effectId: string; paramKey: string; frames: { id: string; time: number; value: number }[] };
-
-const getLayerKeyframeSelectionId = (rowId: string, keyframeId: string) => `${rowId}::${keyframeId}`;
-
 interface EffectControlsPanelProps {
   selectedClip: TimelineClip | null;
   allClips: TimelineClip[];
   playheadTime: number;
   onSeek: (time: number) => void;
   onRequestFocus?: () => void;
-  onDeleteLayerKeyframes: (clipId: string, targets: LayerKeyframeDeleteTarget[]) => void;
-  onMoveLayerKeyframe?: (clipId: string, target: LayerKeyframeMoveTarget, time: number, recordHistory?: boolean) => void;
   onUpdateProperty: (
     clipId: string,
     prop: AnimatableProperty,
@@ -445,8 +429,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   playheadTime,
   onSeek,
   onRequestFocus,
-  onDeleteLayerKeyframes,
-  onMoveLayerKeyframe,
   onUpdateProperty,
   onUpdateExpression,
   onToggleStopwatch,
@@ -512,7 +494,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       setRotoPropagationBusy(false);
     }
   };
-  const [selectedLayerKeyframeIds, setSelectedLayerKeyframeIds] = React.useState<string[]>([]);
   const [motionPathSourceId, setMotionPathSourceId] = React.useState('');
   const [textFontError, setTextFontError] = React.useState('');
   const [systemFonts, setSystemFonts] = React.useState<string[]>(FALLBACK_SYSTEM_FONTS);
@@ -570,7 +551,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   };
   React.useEffect(() => {
     if (selectedClip?.id) onRequestFocus?.();
-    setSelectedLayerKeyframeIds([]);
   }, [selectedClip?.id, onRequestFocus]);
   if (!selectedClip) {
     return (
@@ -623,33 +603,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const showTransform = selectedClip.kind !== 'audio' && selectedClip.kind !== 'adjustment';
   const visibleRows = BASE_ROWS.filter(
     (r) => (!r.only3D || selectedClip.is3D || selectedClip.kind === 'camera' || selectedClip.kind === 'light') && (!r.only2D || !selectedClip.is3D) && (!r.onlyShape || selectedClip.kind === 'shape')
-  );
-  const layerKeyframeRows: LayerKeyframePaneRow[] = [];
-  Object.entries(selectedClip.keyframes ?? {}).forEach(([property, frames]) => {
-    if (frames?.length) layerKeyframeRows.push({
-      id: `property-${property}`, label: BASE_ROWS.find((row) => row.prop === property)?.label ?? property,
-      kind: 'property', property: property as AnimatableProperty, frames,
-    });
-  });
-  selectedClip.effects.forEach((effect) => {
-    Object.entries(effect.keyframes ?? {}).forEach(([param, frames]) => {
-      if (frames?.length) layerKeyframeRows.push({
-        id: `effect-${effect.id}-${param}`, label: `${effect.name} · ${param}`,
-        kind: 'effect', effectId: effect.id, paramKey: param, frames,
-      });
-    });
-  });
-  const allLayerKeyframeIds = layerKeyframeRows.flatMap((row) =>
-    row.frames.map((frame) => getLayerKeyframeSelectionId(row.id, frame.id))
-  );
-  const selectedLayerKeyframeSet = new Set(selectedLayerKeyframeIds);
-  const selectedLayerKeyframeCount = allLayerKeyframeIds.filter((id) => selectedLayerKeyframeSet.has(id)).length;
-  const allLayerKeyframesSelected = allLayerKeyframeIds.length > 0 && selectedLayerKeyframeCount === allLayerKeyframeIds.length;
-  const selectedLayerKeyframeTargets: LayerKeyframeDeleteTarget[] = layerKeyframeRows.flatMap((row) =>
-    row.frames.filter((frame) => selectedLayerKeyframeSet.has(getLayerKeyframeSelectionId(row.id, frame.id)))
-      .map((frame): LayerKeyframeDeleteTarget => row.kind === 'property'
-        ? { kind: 'property', property: row.property, keyframeId: frame.id }
-        : { kind: 'effect', effectId: row.effectId, paramKey: row.paramKey, keyframeId: frame.id })
   );
   const isDescendantOfSelected = (candidate: TimelineClip): boolean => {
     const visited = new Set<string>();
@@ -807,9 +760,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             </div>
             {selectedClip.motionPath ? (
               <>
-                <p className="text-[10px] leading-relaxed text-[#8EA5B5]">
-                  Position follows the attached Pen/Vector path over this layer's duration. Select its tangent handles in the Preview to reshape the curve.
-                </p>
                 <label className="flex items-center justify-between gap-2 text-[10px] text-[#C8DCE7]">
                   <span>Auto-Orient along Path</span>
                   <input
@@ -845,9 +795,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   className="w-full rounded border border-[#256477] bg-[#12313B] px-2 py-1.5 text-[10px] font-semibold text-[#CFFAFE] hover:bg-[#164353] disabled:cursor-not-allowed disabled:opacity-40">
                   Apply Pen Path to Position
                 </button>
-                <p className="text-[9px] leading-relaxed text-[#758B99]">
-                  Draw a path with the Pen Tool or import an SVG/AI vector first. The path is copied onto this layer, so its source can be edited independently.
-                </p>
               </>
             )}
           </div>
@@ -1012,66 +959,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 );
               })}
             </div>
-
-            <section className="rounded-md border border-[#2B303A] bg-[#11151B] overflow-hidden">
-              <div className="flex items-center gap-2 border-b border-[#2B303A] px-2.5 py-2">
-                <span className="text-[11px] font-semibold text-[#DCE4F0]">Layer Keyframes</span>
-                <button type="button" disabled={allLayerKeyframeIds.length === 0}
-                  onClick={() => setSelectedLayerKeyframeIds(allLayerKeyframesSelected ? [] : allLayerKeyframeIds)}
-                  aria-label={allLayerKeyframesSelected ? 'Deselect all layer keyframes' : 'Select all layer keyframes'}
-                  className="ml-auto rounded border border-[#354153] bg-[#18202B] px-2 py-1 text-[9px] font-semibold text-[#B7C9E2] hover:border-[#6687B5] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed">
-                  {allLayerKeyframesSelected ? 'Deselect All' : 'Select All'}
-                </button>
-                <button type="button" disabled={selectedLayerKeyframeCount === 0}
-                  onClick={() => {
-                    onDeleteLayerKeyframes(selectedClip.id, selectedLayerKeyframeTargets);
-                    setSelectedLayerKeyframeIds([]);
-                  }}
-                  aria-label="Delete selected keyframes"
-                  className="inline-flex items-center gap-1 rounded border border-[#713A45] bg-[#321D25] px-2 py-1 text-[9px] font-semibold text-[#FCA5A5] hover:bg-[#51232F] hover:text-white disabled:opacity-35 disabled:cursor-not-allowed">
-                  <Trash2 className="h-3 w-3" />
-                  Delete
-                </button>
-              </div>
-              <div id="selected-layer-keyframes" className="p-2 space-y-2">
-                {layerKeyframeRows.length === 0
-                  ? <p className="px-1 py-2 text-[10px] text-[#7E899B]">No keyframes</p>
-                  : layerKeyframeRows.map((row) => (
-                    <div key={row.id} className="flex items-center gap-2 rounded bg-[#0D1117] px-2 py-1.5">
-                      <span className="w-24 shrink-0 truncate text-[10px] text-[#AEB9C9]" title={row.label}>{row.label}</span>
-                      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                        {row.frames.map((frame) => {
-                          const selectionId = getLayerKeyframeSelectionId(row.id, frame.id);
-                          const checked = selectedLayerKeyframeSet.has(selectionId);
-                          const target: LayerKeyframeMoveTarget = row.kind === 'property'
-                            ? { kind: 'property', property: row.property, keyframeId: frame.id }
-                            : { kind: 'effect', effectId: row.effectId, paramKey: row.paramKey, keyframeId: frame.id };
-                          return (
-                            <div key={frame.id} className={checked ? 'flex items-center gap-1 rounded border border-[#4B75B5] bg-[#1D3553] px-1' : 'flex items-center gap-1 rounded border border-[#303846] bg-[#18202B] px-1'}>
-                              <input type="checkbox" checked={checked}
-                                onChange={(changeEvent) => setSelectedLayerKeyframeIds((previous) => changeEvent.target.checked
-                                  ? [...previous.filter((id) => id !== selectionId), selectionId]
-                                  : previous.filter((id) => id !== selectionId))}
-                                aria-label={'Select keyframe for ' + row.label}
-                                className="h-3 w-3 cursor-pointer accent-[#60A5FA]" />
-                              <input type="range" min="0" max={Math.max(0.01, selectedClip.duration)} step="0.001" value={frame.time}
-                                onChange={(changeEvent) => onMoveLayerKeyframe?.(selectedClip.id, target, Number(changeEvent.target.value), false)}
-                                onPointerUp={(pointerEvent) => onMoveLayerKeyframe?.(selectedClip.id, target, Number(pointerEvent.currentTarget.value), true)}
-                                onKeyUp={(keyEvent) => onMoveLayerKeyframe?.(selectedClip.id, target, Number(keyEvent.currentTarget.value), true)}
-                                aria-label={'Drag keyframe for ' + row.label + ' left or right'}
-                                title="Drag left/right to retime this keyframe"
-                                className="w-20 cursor-ew-resize accent-[#60A5FA]" />
-                              <button type="button" onClick={() => onSeek(selectedClip.start + frame.time)}
-                                title={'Seek to ' + frame.time.toFixed(3) + ' seconds'}
-                                className="font-mono-tabular text-[9px] text-[#9DB3D1] hover:text-white">{frame.time.toFixed(2)}s</button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            </section>
 
             {/* Parent Layer, Blend Mode, Track Matte & Speed Remapping */}
             <div className="pt-1 space-y-2">

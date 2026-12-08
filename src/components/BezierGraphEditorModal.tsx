@@ -107,6 +107,7 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
   const [segmentIdx, setSegmentIdx] = useState<number>(0);
   const [curve, setCurve] = useState<[number, number, number, number]>(DEFAULT_CURVE);
   const [draggingHandle, setDraggingHandle] = useState<'p1' | 'p2' | null>(null);
+  const [graphPointer, setGraphPointer] = useState<{ x: number; y: number } | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(true);
   const [previewT, setPreviewT] = useState(0);
   const [winPos, setWinPos] = useState<{ x: number; y: number }>(() => ({ x: 24, y: typeof window === 'undefined' ? 90 : Math.max(48, window.innerHeight - 660) }));
@@ -191,35 +192,44 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
   const toSvgX = (nx: number) => gx0 + nx * gw;
   const toSvgY = (ny: number) => gy0 - ny * gh;
 
-  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingHandle || !svgRef.current) return;
-
-    // Convert screen coordinates through the SVG's real CTM. This accounts for
-    // responsive sizing, viewBox letterboxing and the graph panel's aspect ratio.
+  const getGraphPointerPosition = (clientX: number, clientY: number) => {
     const svg = svgRef.current;
-    let svgX: number;
-    let svgY: number;
+    if (!svg) return null;
+
     const matrix = svg.getScreenCTM();
     if (matrix) {
-      const point = svg.createSVGPoint();
-      point.x = e.clientX;
-      point.y = e.clientY;
-      const local = point.matrixTransform(matrix.inverse());
-      svgX = local.x;
-      svgY = local.y;
-    } else {
-      const rect = svg.getBoundingClientRect();
-      const scale = Math.min(rect.width / 360, rect.height / 260) || 1;
-      const renderedWidth = 360 * scale;
-      const renderedHeight = 260 * scale;
-      const offsetX = (rect.width - renderedWidth) / 2;
-      const offsetY = (rect.height - renderedHeight) / 2;
-      svgX = (e.clientX - rect.left - offsetX) / scale;
-      svgY = (e.clientY - rect.top - offsetY) / scale;
+      try {
+        const point = svg.createSVGPoint();
+        point.x = clientX;
+        point.y = clientY;
+        const local = point.matrixTransform(matrix.inverse());
+        return { x: local.x, y: local.y };
+      } catch {
+        // Fall through to the responsive bounding-box mapping below.
+      }
     }
 
-    const nx = Math.max(0, Math.min(1, Number(((svgX - gx0) / gw).toFixed(3))));
-    const ny = Math.max(-0.35, Math.min(1.35, Number(((gy0 - svgY) / gh).toFixed(3))));
+    const rect = svg.getBoundingClientRect();
+    const scale = Math.min(rect.width / 360, rect.height / 260) || 1;
+    const renderedWidth = 360 * scale;
+    const renderedHeight = 260 * scale;
+    const offsetX = (rect.width - renderedWidth) / 2;
+    const offsetY = (rect.height - renderedHeight) / 2;
+    return {
+      x: (clientX - rect.left - offsetX) / scale,
+      y: (clientY - rect.top - offsetY) / scale,
+    };
+  };
+
+  const handleSvgPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const position = getGraphPointerPosition(e.clientX, e.clientY);
+    if (!position) return;
+
+    setGraphPointer(position);
+    if (!draggingHandle) return;
+
+    const nx = Math.max(0, Math.min(1, Number(((position.x - gx0) / gw).toFixed(3))));
+    const ny = Math.max(-0.35, Math.min(1.35, Number(((gy0 - position.y) / gh).toFixed(3))));
 
     setCurve((previous) =>
       draggingHandle === 'p1'
@@ -416,7 +426,10 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
             onPointerMove={handleSvgPointerMove}
             onPointerUp={handleSvgPointerUp}
             onPointerCancel={handleSvgPointerUp}
-            className="w-full h-52 touch-none select-none cursor-crosshair"
+            onPointerLeave={() => { if (!draggingHandle) setGraphPointer(null); }}
+            onLostPointerCapture={() => setDraggingHandle(null)}
+            style={{ cursor: draggingHandle ? 'grabbing' : 'crosshair', touchAction: 'none' }}
+            className="w-full h-52 touch-none select-none"
           >
             {/* Grid lines */}
             {[0, 0.25, 0.5, 0.75, 1].map((g) => (
@@ -516,6 +529,16 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
               fill="#E6E8EC"
             />
 
+            {graphPointer && graphPointer.x >= gx0 && graphPointer.x <= gx0 + gw && graphPointer.y >= gy0 - gh && graphPointer.y <= gy0 && (
+              <g pointerEvents="none" data-testid="bezier-graph-cursor">
+                <line x1={gx0} y1={graphPointer.y} x2={gx0 + gw} y2={graphPointer.y}
+                  stroke="#9CA3AF" strokeOpacity="0.55" strokeDasharray="3 3" strokeWidth="1" />
+                <line x1={graphPointer.x} y1={gy0 - gh} x2={graphPointer.x} y2={gy0}
+                  stroke="#9CA3AF" strokeOpacity="0.55" strokeDasharray="3 3" strokeWidth="1" />
+                <circle cx={graphPointer.x} cy={graphPointer.y} r="4" fill="#FFFFFF" stroke="#60A5FA" strokeWidth="1.5" />
+              </g>
+            )}
+
             {/* Draggable Handle P1 */}
             <circle
               cx={toSvgX(x1)}
@@ -527,8 +550,10 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
               data-testid="bezier-handle-p1"
               className="cursor-grab active:cursor-grabbing"
               onPointerDown={(e) => {
+                e.preventDefault();
                 e.stopPropagation();
                 setDraggingHandle('p1');
+                setGraphPointer(getGraphPointerPosition(e.clientX, e.clientY));
                 try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* ignore */ }
               }}
             />
@@ -544,8 +569,10 @@ export const BezierGraphEditorModal: React.FC<BezierGraphEditorModalProps> = ({
               data-testid="bezier-handle-p2"
               className="cursor-grab active:cursor-grabbing"
               onPointerDown={(e) => {
+                e.preventDefault();
                 e.stopPropagation();
                 setDraggingHandle('p2');
+                setGraphPointer(getGraphPointerPosition(e.clientX, e.clientY));
                 try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* ignore */ }
               }}
             />

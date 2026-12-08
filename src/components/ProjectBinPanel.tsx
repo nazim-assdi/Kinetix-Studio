@@ -824,12 +824,15 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   draggable
                   onDragStart={(e) => {
                     e.dataTransfer.setData('application/x-kinetix-asset', asset.id);
+                    e.dataTransfer.setData('text/plain', 'kinetix-asset:' + asset.id);
+                    e.dataTransfer.effectAllowed = 'copy';
                   }}
                   className="group flex items-center gap-2.5 p-2 rounded-lg bg-gradient-to-r from-[#171A20] to-[#14161A] hover:from-[#202631] hover:to-[#1A1E26] border border-[#29303A] hover:border-[#3B82F6]/50 shadow-[0_2px_10px_rgba(0,0,0,0.12)] transition-colors"
                 >
                   <div className="w-12 h-9 rounded-md bg-[#0B0D11] border border-[#303744] overflow-hidden shrink-0 flex items-center justify-center">
                     {asset.thumbnail ? (
                       <img
+                        draggable={false}
                         src={asset.thumbnail}
                         alt={asset.name}
                         referrerPolicy="no-referrer"

@@ -344,6 +344,7 @@ export function evaluateClipTransform(
   };
 
   const baseRotation = evalProp('rotation', clip.transform.rotation, 7.8);
+  const uniformScale = evalProp('scale', clip.transform.scale, 6.4);
   const motionPathSample = clip.motionPath?.points.length
     ? sampleMotionPath(clip.motionPath, clip.duration > 0 ? (globalTime - clip.start) / clip.duration : 0)
     : null;
@@ -354,10 +355,10 @@ export function evaluateClipTransform(
     anchorX: evalProp('anchorX', clip.transform.anchorX ?? 0, 4.1),
     anchorY: evalProp('anchorY', clip.transform.anchorY ?? 0, 5.2),
     anchorZ: evalProp('anchorZ', clip.transform.anchorZ ?? 0, 5.8),
-    scale: evalProp('scale', clip.transform.scale, 6.4),
-    scaleX: evalProp('scaleX', clip.transform.scaleX ?? clip.transform.scale, 6.8),
-    scaleY: evalProp('scaleY', clip.transform.scaleY ?? clip.transform.scale, 7.4),
-    scaleZ: evalProp('scaleZ', clip.transform.scaleZ ?? clip.transform.scale, 7.9),
+    scale: uniformScale,
+    scaleX: evalProp('scaleX', clip.transform.scaleX ?? uniformScale, 6.8),
+    scaleY: evalProp('scaleY', clip.transform.scaleY ?? uniformScale, 7.4),
+    scaleZ: evalProp('scaleZ', clip.transform.scaleZ ?? uniformScale, 7.9),
     rotation: motionPathSample && clip.motionPath?.autoOrient ? baseRotation + motionPathSample.rotation : baseRotation,
     rotationX: evalProp('rotationX', clip.transform.rotationX ?? 0, 8.5),
     rotationY: evalProp('rotationY', clip.transform.rotationY ?? 0, 9.9),

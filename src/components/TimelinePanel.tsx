@@ -1791,8 +1791,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           // Ignore malformed preset payloads and continue with asset handling.
                         }
                       }
-                      const assetId = e.dataTransfer.getData('application/x-kinetix-asset');
-                      if (assetId) onDropAssetOnTrack(assetId, track.id, dropTime);
+                      const plainPayload = e.dataTransfer.getData('text/plain');
+                      const plainAssetId = plainPayload.startsWith('kinetix-asset:')
+                        ? plainPayload.slice('kinetix-asset:'.length)
+                        : '';
+                      const assetId = e.dataTransfer.getData('application/x-kinetix-asset') || plainAssetId;
+                      if (assetId && !track.locked) onDropAssetOnTrack(assetId, track.id, dropTime);
                     }}
                     className={`relative overflow-hidden ${
                       track.locked ? 'opacity-60' : ''
@@ -1836,9 +1840,25 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             setLayerContextMenu({ x: Math.max(8, Math.min(event.clientX, window.innerWidth - 245)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 430)), clipId: clip.id });
                           }}
                           onDragOver={(e) => {
-                            if (Array.from(e.dataTransfer.types).some((type) => type === 'application/x-kinetix-effect' || type === 'application/x-kinetix-preset')) e.preventDefault();
+                            if (Array.from(e.dataTransfer.types).some((type) =>
+                              type === 'application/x-kinetix-asset' ||
+                              type === 'application/x-kinetix-effect' ||
+                              type === 'application/x-kinetix-preset' ||
+                              type === 'text/plain'
+                            )) e.preventDefault();
                           }}
                           onDrop={(e) => {
+                            const plainPayload = e.dataTransfer.getData('text/plain');
+                            const plainAssetId = plainPayload.startsWith('kinetix-asset:')
+                              ? plainPayload.slice('kinetix-asset:'.length)
+                              : '';
+                            const assetId = e.dataTransfer.getData('application/x-kinetix-asset') || plainAssetId;
+                            if (assetId) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (!track.locked) onDropAssetOnTrack(assetId, track.id, timeFromClientX(e.clientX));
+                              return;
+                            }
                             const effectType = e.dataTransfer.getData('application/x-kinetix-effect');
                             const presetRaw = e.dataTransfer.getData('application/x-kinetix-preset');
                             if (!effectType && !presetRaw) return;

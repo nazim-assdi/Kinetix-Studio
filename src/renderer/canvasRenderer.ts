@@ -951,8 +951,16 @@ function applyPaintStrokes(
     : Math.abs(sourceTime - stroke.time) <= frameTolerance);
   if (!active.length) return;
 
-  const context = layerTexture.getContext('2d');
+  const paintCanvas = getScratchCanvas(cache, 'paint-overlay-' + clip.id, width, height);
+  const context = paintCanvas.getContext('2d');
   if (!context) return;
+  context.save();
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.globalAlpha = 1;
+  context.globalCompositeOperation = 'source-over';
+  context.filter = 'none';
+  context.clearRect(0, 0, width, height);
+  context.restore();
   const cloneStrokes = active.filter((stroke) => stroke.mode === 'clone' && stroke.cloneSource);
   let cloneSource: HTMLCanvasElement | null = null;
   if (cloneStrokes.length > 0) {
@@ -1042,6 +1050,16 @@ function applyPaintStrokes(
       context.fill();
     }
     context.restore();
+  }
+
+  const layerContext = layerTexture.getContext('2d');
+  if (layerContext) {
+    layerContext.save();
+    layerContext.setTransform(1, 0, 0, 1, 0, 0);
+    layerContext.globalAlpha = 1;
+    layerContext.globalCompositeOperation = 'source-over';
+    layerContext.drawImage(paintCanvas, 0, 0, width, height);
+    layerContext.restore();
   }
 }
 
