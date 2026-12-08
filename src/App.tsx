@@ -3209,7 +3209,7 @@ export default function App() {
   // Project Save & Load: portable project files plus durable IndexedDB autosave.
   const handleSaveProject = async () => {
     try {
-      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument, portableMediaCacheRef.current, true);
+      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument }, portableMediaCacheRef.current, true);
       const projectId = currentProjectId ?? `project_${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now().toString(36)}`;
       const projectName = currentProjectName || composition.name;
       await saveProjectToIndexedDb(payload);
@@ -3231,7 +3231,7 @@ export default function App() {
   };
 
   const handleSaveProjectAs = async (name: string, folder: string) => {
-    const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument, portableMediaCacheRef.current, true);
+    const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument }, portableMediaCacheRef.current, true);
     const projectId = `project_${typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Date.now().toString(36)}`;
     await saveNamedProject(payload, { id: projectId, name, folder });
     await saveProjectToIndexedDb(payload);
@@ -3288,7 +3288,7 @@ export default function App() {
 
   const handleExportProjectFile = async () => {
     try {
-      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument, portableMediaCacheRef.current);
+      const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument }, portableMediaCacheRef.current);
       const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
