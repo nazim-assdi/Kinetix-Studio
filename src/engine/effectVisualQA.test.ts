@@ -701,6 +701,7 @@ test('every bundled edit-point transition renders on an actual two-clip timeline
   const testedStyles = new Set<string>();
   const testedDirections = new Set<string>();
   const outputHashes = new Set<string>();
+  const representativeStyleHashes = new Map<string, string>();
 
   for (const item of presets) {
     const transition = createTimelineTransition(item, composition.fps);
@@ -733,6 +734,9 @@ test('every bundled edit-point transition renders on an actual two-clip timeline
       assert.notEqual(metrics.pixelSha256, outgoingHash, item.name + ' must change the outgoing source frame');
       assert.notEqual(metrics.pixelSha256, incomingHash, item.name + ' must change the incoming source frame');
       outputHashes.add(metrics.pixelSha256);
+      if (transition.direction === 'right' && Math.abs(transition.intensity - 0.9) < 0.0001 && phase === 0.28) {
+        representativeStyleHashes.set(transition.style, metrics.pixelSha256);
+      }
       report.renderResults.push({
         group: 'timeline-transition', presetId: item.id, name: item.name,
         style: transition.style, direction: transition.direction, phase, ...metrics,
@@ -744,6 +748,9 @@ test('every bundled edit-point transition renders on an actual two-clip timeline
   assert.ok(testedStyles.has('spin'), '2D Spin Roll remains a separate transition.');
   assert.equal(testedDirections.size, 9, 'All nine directions must be present in actual renderer tests.');
   assert.ok(outputHashes.size > 40, 'Transitions must produce visually distinct timeline frames.');
+  assert.equal(representativeStyleHashes.size, 13, 'Every transition renderer needs a standard comparison frame.');
+  assert.equal(new Set(representativeStyleHashes.values()).size, 13,
+    'All 13 transition rendering families must create distinct frames at the same direction, intensity and phase.');
   report.stacks.push({
     label: 'edit-point-transition-renderer-regression',
     presetCount: presets.length,
