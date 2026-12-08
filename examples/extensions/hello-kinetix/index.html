@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Hello Kinetix</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 22px; color: #e5edf8; background: #111822; font: 13px system-ui, sans-serif; }
+    h1 { margin: 0 0 8px; font-size: 19px; }
+    p { color: #94a5ba; line-height: 1.5; }
+    .card { margin-top: 16px; padding: 14px; border: 1px solid #35465b; border-radius: 10px; background: #1a2635; }
+    button { margin: 4px 6px 4px 0; padding: 8px 11px; border: 1px solid #426b96; border-radius: 7px; color: #eaf3ff; background: #24486e; cursor: pointer; }
+    pre { white-space: pre-wrap; color: #bbd0e8; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <h1>Hello Kinetix</h1>
+  <p>This sample panel uses only the permission-scoped Kinetix Extension API.</p>
+  <div class="card">
+    <button id="refresh">Read project / timeline</button>
+    <button id="add">Add text layer</button>
+    <button id="notify">Notify</button>
+    <pre id="output">Waiting for Kinetix…</pre>
+  </div>
+  <script>
+    const output = document.getElementById('output');
+    document.getElementById('refresh').addEventListener('click', async () => {
+      try {
+        const project = await window.kinetix.project.getInfo();
+        const timeline = await window.kinetix.timeline.getState();
+        output.textContent = JSON.stringify({ project, timeline }, null, 2);
+      } catch (error) { output.textContent = error.message; }
+    });
+    document.getElementById('add').addEventListener('click', async () => {
+      try {
+        const result = await window.kinetix.layers.add('text');
+        output.textContent = JSON.stringify(result, null, 2);
+      } catch (error) { output.textContent = error.message; }
+    });
+    document.getElementById('notify').addEventListener('click', async () => {
+      try {
+        const result = await window.kinetix.ui.notify('Hello from an extension panel');
+        output.textContent = JSON.stringify(result, null, 2);
+      } catch (error) { output.textContent = error.message; }
+    });
+  </script>
+</body>
+</html>
