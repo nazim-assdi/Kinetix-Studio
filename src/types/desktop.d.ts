@@ -12,9 +12,40 @@ type NativeOpenFxOverlayCommand = {
   stipple: number;
 };
 
+export type KinetixInstalledExtension = {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  host: 'kinetix' | 'adobe-uxp' | 'adobe-cep';
+  sourceFormat: string;
+  hostApps: string[];
+  entryPath: string;
+  requestedPermissions: string[];
+  grantedPermissions: string[];
+  enabled: boolean;
+  compatibility: 'native' | 'metadata-only';
+  compatibilityNote: string;
+  files: string[];
+};
+
+export type KinetixExtensionPanelPayload = {
+  id: string;
+  name: string;
+  html: string;
+  permissions: string[];
+};
+
 declare global {
   interface Window {
     kinetixDesktop?: {
+      listExtensions: () => Promise<KinetixInstalledExtension[]>;
+      installExtension: () => Promise<KinetixInstalledExtension | null>;
+      setExtensionState: (request: { id: string; enabled: boolean; grantedPermissions: string[] }) => Promise<KinetixInstalledExtension>;
+      removeExtension: (id: string) => Promise<boolean>;
+      loadExtensionPanel: (id: string) => Promise<KinetixExtensionPanelPayload>;
+
       hasGeminiApiKey: () => Promise<boolean>;
       saveGeminiApiKey: (key: string) => Promise<boolean>;
       removeGeminiApiKey: () => Promise<boolean>;
