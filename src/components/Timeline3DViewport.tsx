@@ -95,7 +95,7 @@ function makeImageTexture(
   onMediaLoaded: () => void,
 ): THREE.Texture | null {
   if (!clip.src) return null;
-  const imageKinds = clip.kind === 'image' || clip.kind === 'still' || clip.kind === 'graphic';
+  const imageKinds = clip.kind === 'image';
   if (imageKinds) {
     let image = mediaCache.images.get(clip.src);
     if (!image) {
@@ -348,7 +348,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       keyLight.shadow.bias = -0.00015;
       keyLight.shadow.normalBias = 0.025;
       scene.add(keyLight);
-      scene.add(new THREE.DirectionalLight(0xc7dcff, 0.65).position.set(-500, 300, -600));
+      const fillLight = new THREE.DirectionalLight(0xc7dcff, 0.65);
+      fillLight.position.set(-500, 300, -600);
+      scene.add(fillLight);
 
       const gizmos = new THREE.Group();
       gizmos.name = 'Kinetix 3D Selection Helpers';
