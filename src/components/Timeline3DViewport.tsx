@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { CompositionSettings, TimelineClip, TimelineTrack, ViewportOrbitState } from '../types/editor';
 import type { MediaCache } from '../renderer/canvasRenderer';
 import { resolveWorldTransform } from '../engine/math3d';
+import { getClipSourceElapsedTime } from '../engine/keyframes';
 import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
 
 interface Timeline3DViewportProps {
@@ -11,6 +12,7 @@ interface Timeline3DViewportProps {
   tracks: TimelineTrack[];
   clips: TimelineClip[];
   playheadTime: number;
+  isPlaying: boolean;
   selectedClipId: string | null;
   mediaCache: MediaCache;
   renderTick: number;
@@ -185,7 +187,7 @@ function makeClipRecord(
     } else {
       light = new THREE.PointLight(props?.color || '#FFFFFF', Math.max(0, props?.intensity ?? 1), Math.max(1, props?.falloff ?? 100));
     }
-    light.castShadow = Boolean(props?.castShadows) && (light as THREE.PointLight).isPointLight;
+    (light as THREE.PointLight | THREE.SpotLight | THREE.DirectionalLight).castShadow = Boolean(props?.castShadows);
     root.add(light);
     const marker = new THREE.Mesh(
       new THREE.SphereGeometry(9, 16, 12),
@@ -259,6 +261,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   tracks,
   clips,
   playheadTime,
+  isPlaying,
   selectedClipId,
   mediaCache,
   renderTick,
@@ -532,7 +535,23 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     }
   }, [clips, tracks, playheadTime, selectedClipId]);
 
-  const scaledOverflow = 0;
+  useEffect(() => {
+    clips.forEach((clip) => {
+      if (clip.kind !== 'video' || !clip.src || playheadTime < clip.start || playheadTime > clip.start + clip.duration) return;
+      const video = mediaCache.videos.get(clip.src);
+      if (!video || video.readyState < 2) return;
+      const targetTime = Math.max(0, getClipSourceElapsedTime(clip, playheadTime));
+      if (isPlaying && !clip.reversed) {
+        video.playbackRate = Math.max(0.1, Math.min(8, clip.speed ?? 1));
+        if (video.paused) video.play().catch(() => undefined);
+        if (Math.abs(video.currentTime - targetTime) > 0.22) video.currentTime = targetTime;
+      } else {
+        if (!video.paused) video.pause();
+        if (Math.abs(video.currentTime - targetTime) > 0.04) video.currentTime = targetTime;
+      }
+    });
+  }, [clips, playheadTime, isPlaying, mediaCache, renderTick]);
+
   const sizeStyle = {
     width: Math.max(100, zoomLevel) + '%',
     height: Math.max(100, zoomLevel) + '%',
