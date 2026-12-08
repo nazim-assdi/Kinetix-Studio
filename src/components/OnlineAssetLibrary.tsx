@@ -231,7 +231,7 @@ export const OnlineAssetLibrary: React.FC<OnlineAssetLibraryProps> = ({ onImport
       }
       const total = Number(response.headers.get('content-length') || 0);
       if (total > 80 * 1024 * 1024) throw new Error('This asset is larger than the 80 MB in-project download limit. Open the source page for the full package.');
-      const chunks: Uint8Array[] = [];
+      const chunks: ArrayBuffer[] = [];
       let loaded = 0;
       if (response.body) {
         const reader = response.body.getReader();
@@ -245,7 +245,9 @@ export const OnlineAssetLibrary: React.FC<OnlineAssetLibraryProps> = ({ onImport
               await reader.cancel();
               throw new Error('This asset is larger than the 80 MB in-project download limit. Open the source page for the full package.');
             }
-            chunks.push(result.value);
+            const safeChunk = new Uint8Array(result.value.byteLength);
+            safeChunk.set(result.value);
+            chunks.push(safeChunk.buffer);
             setTransferProgress({ title: asset.title, loaded, total, complete: false });
           }
         } finally {
@@ -255,7 +257,7 @@ export const OnlineAssetLibrary: React.FC<OnlineAssetLibraryProps> = ({ onImport
         const buffer = await response.arrayBuffer();
         loaded = buffer.byteLength;
         if (loaded > 80 * 1024 * 1024) throw new Error('This asset is larger than the 80 MB in-project download limit.');
-        chunks.push(new Uint8Array(buffer));
+        chunks.push(buffer);
       }
       if (!loaded) throw new Error('The provider returned an empty file.');
       const mime = response.headers.get('content-type') || 'application/octet-stream';
