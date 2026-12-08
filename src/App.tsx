@@ -43,6 +43,7 @@ import {
   generateWaveformPeaks,
 } from './data/demoProject';
 import { applyMotionPresetToClip } from './data/motionPresets';
+import { getTextAnimatorDefinition } from './data/textAnimators';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './engine/catalogVariants';
 import { DAVINCI_LUTS, DEFAULT_COLOR_GRADE } from './data/megaCatalog';
 import { renderProceduralTextureDataUrl } from './data/textureLibrary';
@@ -4653,6 +4654,19 @@ export default function App() {
             focusControlsPanel();
           }}
           onDropPreset={(clipId, item) => handleApplyCatalogPreset(item, clipId)}
+          onDropTextAnimator={(clipId, animatorId) => {
+            const definition = getTextAnimatorDefinition(animatorId as import('./types/editor').TextAnimatorPreset);
+            if (!definition) return;
+            updateClipById(clipId, (clip) => clip.textProps ? ({
+              ...clip,
+              textProps: {
+                ...clip.textProps,
+                animator: definition.id,
+                animatorIntensity: Math.round(definition.intensity * 100),
+                animatorDuration: definition.duration,
+              },
+            }) : clip, true);
+          }}
           onDropPresetToSelection={handleApplyCatalogPresetToClips}
           onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
           onSetTransitionAtEditPoint={handleSetTransitionAtEditPoint}
@@ -4660,6 +4674,12 @@ export default function App() {
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}
           onDeleteKeyframe={handleDeleteKeyframe}
+          onUpdateTextProps={(clipId, patch) =>
+            updateClipById(clipId, (clip) => ({
+              ...clip,
+              textProps: clip.textProps ? { ...clip.textProps, ...patch } : undefined,
+            }), true)
+          }
           onOpenGraphEditor={(clipId, property, keyframeId) => {
             if (!clips.some((clip) => clip.id === clipId)) return;
             setSelectedClipId(clipId);

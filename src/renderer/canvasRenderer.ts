@@ -34,6 +34,7 @@ import { evaluateColorNodeGraph } from '../engine/colorGraph';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
+import { evaluateTextAnimatorProperty, evaluateTextAnimatorColor, evaluateTextAnimatorWeights, evaluateTextContentAtTime, evaluateTextTrimPathValue, mixTextColor } from '../engine/textAnimator';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import {
   applyHslSecondaryToPixels,
@@ -3575,8 +3576,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     } else if (clip.kind === 'text' && clip.textProps) {
       const tp = clip.textProps;
       const localT = localPlayT;
+      const sourceText = evaluateTextContentAtTime(tp.text, tp.contentKeyframes, localT);
       const anim = tp.animator ?? 'none';
-      let renderText = tp.text;
+      let renderText = sourceText;
       let animOffsetX = 0, animOffsetY = 0;
       let animScale = 1, animScaleX = 1, animScaleY = 1, animRotation = 0;
       let animBlur = 0, animTracking = 0, animStrokeWidth = 0;
@@ -3598,6 +3600,36 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const usesTrue3DText = namedAnimator?.family === 'dimensional';
       const animatorDuration = Math.max(0.12, tp.animatorDuration ?? advancedAnimator?.duration ?? 0.65);
       const animatorStrength = Math.max(0, Math.min(2, (tp.animatorIntensity ?? 100) / 100));
+      const activeTextAnimators = (tp.animatorLayers ?? []).filter((layer) => layer.enabled);
+      const evaluatedTextAnimators = activeTextAnimators.map((layer) => {
+        const properties: Record<string, number | string> = { ...layer.properties };
+        Object.keys(layer.properties).forEach((rawProperty) => {
+          const property = rawProperty as keyof typeof layer.properties;
+          const current = layer.properties[property];
+          if (typeof current === 'number') {
+            const animated = evaluateTextAnimatorProperty(layer, property as import('../types/editor').TextAnimatorNumericProperty, localT);
+            if (animated !== undefined) properties[property] = animated;
+          } else if (property === 'fillColor' || property === 'strokeColor') {
+            const animated = evaluateTextAnimatorColor(layer, property, localT);
+            if (animated !== undefined) properties[property] = animated;
+          }
+        });
+        return {
+          layer,
+          properties,
+          weights: evaluateTextAnimatorWeights(renderText, layer.selector, localT),
+        };
+      });
+      const trimPathEnabled = Boolean(tp.trimPath?.enabled);
+      const trimStart = trimPathEnabled
+        ? evaluateTextTrimPathValue(tp.trimPath?.keyframes?.start, localT, tp.trimPath?.start ?? 0)
+        : 0;
+      const trimEnd = trimPathEnabled
+        ? evaluateTextTrimPathValue(tp.trimPath?.keyframes?.end, localT, tp.trimPath?.end ?? 100)
+        : 100;
+      const trimOffset = trimPathEnabled
+        ? evaluateTextTrimPathValue(tp.trimPath?.keyframes?.offset, localT, tp.trimPath?.offset ?? 0)
+        : 0;
       const progress = Math.max(0, Math.min(1, localT / animatorDuration));
       const eased = 1 - Math.pow(1 - progress, 3);
       const smoothProgress = (value: number) => {
@@ -3607,8 +3639,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       const glyphs = '01#@%&XZ<>[]{}$%';
       if (anim === 'typewriter') {
         const revealDur = Math.min(2.2, Math.max(0.4, clip.duration * 0.45));
-        const chars = Math.max(1, Math.floor(Math.min(1, localT / revealDur) * tp.text.length));
-        renderText = tp.text.slice(0, chars);
+        const chars = Math.max(1, Math.floor(Math.min(1, localT / revealDur) * sourceText.length));
+        renderText = sourceText.slice(0, chars);
       } else if (anim === 'slide-up') {
         const p = Math.min(1, localT / 0.55);
         animOffsetY = (1 - (1 - Math.pow(1 - p, 3))) * 34;
@@ -3617,8 +3649,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         const p = Math.min(1, localT / 0.45);
         animScale = 0.78 + 0.22 * (1 - Math.pow(1 - p, 3));
       } else if (anim === 'glitch-decode' && localT < 0.9) {
-        const settled = Math.floor((localT / 0.9) * tp.text.length);
-        renderText = tp.text.split('').map((ch, idx) =>
+        const settled = Math.floor((localT / 0.9) * sourceText.length);
+        renderText = sourceText.split('').map((ch, idx) =>
           idx <= settled || ch === ' ' ? ch : glyphs[Math.floor((localT * 40 + idx * 7) % glyphs.length)]
         ).join('');
       }
@@ -3637,11 +3669,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             const bounce = 1 + Math.sin(progress * Math.PI * 3) * (1 - progress) * 0.16 * amount;
             animScale = Math.max(0.1, eased * bounce); animOffsetY = (1 - eased) * 46 * amount; renderCtx.globalAlpha *= eased; break;
           }
-          case 'typewriter': renderText = tp.text.slice(0, Math.max(0, Math.floor(progress * tp.text.length))); break;
+          case 'typewriter': renderText = sourceText.slice(0, Math.max(0, Math.floor(progress * sourceText.length))); break;
           case 'glitch':
             if (progress < 1) {
-              const settled = Math.floor(progress * tp.text.length);
-              renderText = tp.text.split('').map((ch, idx) => idx < settled || ch === ' ' ? ch : glyphs[(idx * 7 + Math.floor(localT * 36) + advancedAnimator.variant) % glyphs.length]).join('');
+              const settled = Math.floor(progress * sourceText.length);
+              renderText = sourceText.split('').map((ch, idx) => idx < settled || ch === ' ' ? ch : glyphs[(idx * 7 + Math.floor(localT * 36) + advancedAnimator.variant) % glyphs.length]).join('');
             }
             break;
         }
@@ -3686,19 +3718,19 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           case 'character': {
             characterMode = v;
             if (v === 1 || v === 2) {
-              renderText = tp.text.slice(0, Math.floor(characterProgress * tp.text.length));
+              renderText = sourceText.slice(0, Math.floor(characterProgress * sourceText.length));
               cursorVisible = v === 2 && Math.floor(localT * 3) % 2 === 0;
               characterMode = 0;
             } else if (v === 3 || v === 4 || v === 14) {
-              const settled = Math.floor(characterProgress * tp.text.length);
-              renderText = tp.text.split('').map((ch, index) =>
+              const settled = Math.floor(characterProgress * sourceText.length);
+              renderText = sourceText.split('').map((ch, index) =>
                 index < settled || ch === ' ' ? ch : glyphs[(index * 7 + Math.floor(localT * (v === 3 ? 22 : 47))) % glyphs.length]
               ).join('');
               characterMode = 0;
             } else if (v === 19) {
               const cycle = (localT % Math.max(0.5, animatorDuration * 2)) / Math.max(0.5, animatorDuration * 2);
               const amount = cycle < 0.62 ? cycle / 0.62 : 1 - (cycle - 0.62) / 0.38;
-              renderText = tp.text.slice(0, Math.max(0, Math.floor(amount * tp.text.length)));
+              renderText = sourceText.slice(0, Math.max(0, Math.floor(amount * sourceText.length)));
               characterMode = 0;
             } else if (v === 21 || v === 22) {
               animRevealMode = 1;
@@ -3793,7 +3825,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             if (v === 7 || v === 17) animOffsetX = -((localT * 85) % (width * 0.6));
             if (v === 9) { animShadowColor = '#C4F1FF'; animShadowBlur = 16; }
             if (v === 10) { animShadowColor = '#64748B'; animShadowBlur = 5; }
-            if (v === 12) { const typed = Math.floor(characterProgress * tp.text.length); renderText = tp.text.slice(0, typed); cursorVisible = true; }
+            if (v === 12) { const typed = Math.floor(characterProgress * sourceText.length); renderText = sourceText.slice(0, typed); cursorVisible = true; }
             if (v === 14) animScale = 1 + Math.sin(localT * 6) * 0.035;
             if (v === 20) animGradientPreset = 500;
             if (v === 21) characterMode = 7;
@@ -3893,7 +3925,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
                     mediaCache.textPathCaches.set(clip.id, cachedPath);
                   }
                   const fraction = Math.max(0, Math.min(1, 0.5 + centerX / Math.max(1, lineWidth)));
-                  const distance = fraction * cachedPath.length;
+                  const firstMargin = Math.max(-cachedPath.length, Math.min(cachedPath.length, tp.textPathFirstMargin ?? 0));
+                  const lastMargin = Math.max(-cachedPath.length, Math.min(cachedPath.length, tp.textPathLastMargin ?? 0));
+                  const usablePathLength = Math.max(1, cachedPath.length - firstMargin - lastMargin);
+                  const distance = Math.max(0, Math.min(cachedPath.length, firstMargin + fraction * usablePathLength));
                   const point = cachedPath.path.getPointAtLength(distance);
                   const tangentStep = Math.max(0.5, Math.min(2, cachedPath.length * 0.001));
                   const before = cachedPath.path.getPointAtLength(Math.max(0, distance - tangentStep));
@@ -4058,7 +4093,26 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       }
 
       const outlineWidth = Math.max(0, Math.min(24, (tp.strokeWidth ?? 0) + animStrokeWidth));
-      if (tp.strokeEnabled !== false && (outlineWidth > 0 || digitalOverlay === 19)) {
+      if (trimPathEnabled && tp.trimPath) {
+        const start = ((trimStart + trimOffset) % 100 + 100) % 100;
+        const end = ((trimEnd + trimOffset) % 100 + 100) % 100;
+        renderCtx.save();
+        renderCtx.beginPath();
+        if (trimEnd - trimStart >= 99.999) {
+          renderCtx.rect(-baseW / 2 - 2, -baseH / 2 - 2, baseW + 4, baseH + 4);
+        } else if (end >= start) {
+          renderCtx.rect(-baseW / 2 + baseW * start / 100, -baseH / 2 - 2, Math.max(0.01, baseW * (end - start) / 100), baseH + 4);
+        } else {
+          renderCtx.rect(-baseW / 2 + baseW * start / 100, -baseH / 2 - 2, Math.max(0.01, baseW * (100 - start) / 100), baseH + 4);
+          renderCtx.rect(-baseW / 2, -baseH / 2 - 2, Math.max(0.01, baseW * end / 100), baseH + 4);
+        }
+        renderCtx.clip();
+        renderCtx.lineJoin = 'round';
+        renderCtx.lineWidth = Math.max(0.1, Math.min(48, tp.trimPath.strokeWidth));
+        renderCtx.strokeStyle = tp.trimPath.strokeColor;
+        drawTextLines('stroke');
+        renderCtx.restore();
+      } else if (tp.strokeEnabled !== false && (outlineWidth > 0 || digitalOverlay === 19)) {
         renderCtx.lineJoin = 'round';
         renderCtx.lineWidth = outlineWidth > 0 ? outlineWidth : 1.5;
         renderCtx.strokeStyle = digitalOverlay === 19 ? '#38BDF8' : tp.strokeGradient
@@ -4101,7 +4155,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       renderCtx.shadowOffsetX = userShadowActive ? Math.cos(shadowAngleRadians) * shadowDistance : 0;
       renderCtx.shadowOffsetY = userShadowActive ? Math.sin(shadowAngleRadians) * shadowDistance : 0;
       renderCtx.fillStyle = fillStyle;
-      const useCharacterDrawing = characterMode >= 5;
+      const useCharacterDrawing = characterMode >= 5 || evaluatedTextAnimators.length > 0;
       if (useCharacterDrawing) {
         const lines = renderText.split('\n');
         const lineHeight = leadingPx;
@@ -4116,7 +4170,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             ? -baseW / 2 + textPadding
             : tp.align === 'right' ? baseW / 2 - textPadding - lineWidth : -lineWidth / 2;
           for (let charIndex = 0; charIndex < chars.length; charIndex++) {
-            const character = chars[charIndex];
+            let character = chars[charIndex];
             const widthOfCharacter = Math.max(1, widths[charIndex] - tp.letterSpacing);
             const wordIndex = lines[lineIndex].slice(0, charIndex).trim().split(/\s+/).filter(Boolean).length;
             const stagger = characterMode === 5 ? wordIndex / Math.max(1, lines[lineIndex].split(/\s+/).length) * 0.5 : characterMode === 6 ? lineIndex * 0.2 : glyphIndex / allGlyphCount * 0.55;
@@ -4124,6 +4178,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             let gx = x + widthOfCharacter / 2;
             let gy = (lineIndex - (lines.length - 1) / 2) * lineHeight - baselineShiftPx;
             let rotation = 0, scaleX = 1, scaleY = 1, alpha = 1;
+            let skew = 0, anchorX = 0, anchorY = 0, tracking = 0, lineSpacing = 0, glyphBlur = 0;
+            let glyphFillColor: string | CanvasGradient = fillStyle;
+            let customFillColor = false;
+            let customStrokeColor = false;
+            let glyphStrokeColor = tp.strokeColor ?? '#0F172A';
+            let glyphStrokeWidth = outlineWidth;
             if (characterMode === 7) gy += Math.sin(localT * 6 + glyphIndex * 0.62) * tp.fontSize * 0.16 * animatorStrength;
             if (characterMode === 8) gy += Math.sin(localT * 8 + glyphIndex * 0.7) * (1 - local) * tp.fontSize * 0.18;
             if (characterMode === 9) gy -= (1 - local) * 44 * animatorStrength;
@@ -4131,22 +4191,72 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             if (characterMode === 11) gx += charIndex * (1 - local) * 14 * animatorStrength;
             if (characterMode === 12) gx -= charIndex * (1 - local) * 10 * animatorStrength;
             if (characterMode === 13) rotation = (1 - local) * (charIndex % 2 === 0 ? -1 : 1) * 1.3;
-            if (characterMode === 15) { gx; gy += (glyphIndex % 2 === 0 ? -1 : 1) * (1 - local) * 24; }
+            if (characterMode === 15) { gy += (glyphIndex % 2 === 0 ? -1 : 1) * (1 - local) * 24; }
             if (characterMode === 16) alpha = local;
             if (characterMode === 17) { scaleX = 0.2 + 0.8 * local; scaleY = 1 + Math.sin(local * Math.PI) * 0.65; }
             if (characterMode === 18) scaleX = Math.max(0.02, local);
             if (characterMode === 20) { /* deterministic per-character palette below */ }
             if (characterMode === 25) { const beat = 0.5 + 0.5 * Math.sin(localT * 9 - glyphIndex * 0.45); gy -= beat * tp.fontSize * 0.12; scaleY = 0.92 + beat * 0.2; }
+
+            for (const animator of evaluatedTextAnimators) {
+              const weight = animator.weights[glyphIndex] ?? 0;
+              if (weight <= 0) continue;
+              const props = animator.properties;
+              const read = (name: string): number | undefined => typeof props[name] === 'number' ? props[name] as number : undefined;
+              const xOffset = read('positionX'); if (xOffset !== undefined) gx += xOffset * weight;
+              const yOffset = read('positionY'); if (yOffset !== undefined) gy += yOffset * weight;
+              const targetScale = read('scale'); if (targetScale !== undefined) {
+                const factor = 1 + (targetScale / 100 - 1) * weight;
+                scaleX *= factor; scaleY *= factor;
+              }
+              const rotate = read('rotation'); if (rotate !== undefined) rotation += rotate * Math.PI / 180 * weight;
+              const skewValue = read('skew'); if (skewValue !== undefined) skew += skewValue * Math.PI / 180 * weight;
+              const opacityValue = read('opacity'); if (opacityValue !== undefined) alpha *= 1 + (opacityValue / 100 - 1) * weight;
+              const trackingValue = read('tracking'); if (trackingValue !== undefined) tracking += trackingValue * weight;
+              const spacingValue = read('lineSpacing'); if (spacingValue !== undefined) lineSpacing += spacingValue * lineIndex * weight;
+              const blurValue = read('blur'); if (blurValue !== undefined) glyphBlur = Math.max(glyphBlur, blurValue * weight);
+              const anchorXValue = read('anchorX'); if (anchorXValue !== undefined) anchorX += anchorXValue * weight;
+              const anchorYValue = read('anchorY'); if (anchorYValue !== undefined) anchorY += anchorYValue * weight;
+              const strokeWidthValue = read('strokeWidth'); if (strokeWidthValue !== undefined) glyphStrokeWidth = Math.max(0, glyphStrokeWidth + strokeWidthValue * weight);
+              if (typeof props.fillColor === 'string') {
+                const baseColor = typeof glyphFillColor === 'string' ? glyphFillColor : tp.color;
+                glyphFillColor = mixTextColor(baseColor, props.fillColor, weight);
+                customFillColor = true;
+              }
+              if (typeof props.strokeColor === 'string') {
+                glyphStrokeColor = mixTextColor(glyphStrokeColor, props.strokeColor, weight);
+                customStrokeColor = true;
+              }
+              const offsetValue = read('characterOffset'); if (offsetValue !== undefined) {
+                const code = character.codePointAt(0) ?? 32;
+                character = String.fromCodePoint(Math.max(32, Math.min(0x10FFFF, code + Math.round(offsetValue * weight))));
+              }
+              const characterValue = read('characterValue'); if (characterValue !== undefined && weight >= 0.5) {
+                character = String.fromCodePoint(Math.max(32, Math.min(0x10FFFF, Math.round(characterValue))));
+              }
+            }
+            gy += lineSpacing;
             renderCtx.save();
             renderCtx.globalAlpha *= alpha * (characterMode === 5 || characterMode === 6 ? local : Math.max(0, local));
             renderCtx.translate(gx, gy);
+            renderCtx.translate(anchorX, anchorY);
             renderCtx.rotate(rotation);
+            if (Math.abs(skew) > 0.0001) renderCtx.transform(1, 0, Math.tan(skew), 1, 0, 0);
             renderCtx.scale(scaleX, scaleY);
-            if (characterMode === 20) renderCtx.fillStyle = `hsl(${(glyphIndex * 47 + Math.floor(localT * 120)) % 360} 94% 64%)`;
+            renderCtx.translate(-anchorX, -anchorY);
+            const totalGlyphBlur = animBlur + glyphBlur;
+            renderCtx.filter = totalGlyphBlur > 0 ? 'blur(' + Math.min(80, totalGlyphBlur).toFixed(2) + 'px)' : 'none';
+            if (characterMode === 20) { glyphFillColor = `hsl(${(glyphIndex * 47 + Math.floor(localT * 120)) % 360} 94% 64%)`; customFillColor = true; }
+            if (customFillColor) renderCtx.fillStyle = glyphFillColor;
             renderCtx.fillText(character, 0, 0);
-            if (outlineWidth > 0) renderCtx.strokeText(character, 0, 0);
+            if (glyphStrokeWidth > 0 && (tp.strokeEnabled !== false || evaluatedTextAnimators.some((item) => typeof item.properties.strokeWidth === 'number' || typeof item.properties.strokeColor === 'string'))) {
+              renderCtx.lineJoin = 'round';
+              renderCtx.lineWidth = Math.min(48, glyphStrokeWidth);
+              if (customStrokeColor) renderCtx.strokeStyle = glyphStrokeColor;
+              renderCtx.strokeText(character, 0, 0);
+            }
             renderCtx.restore();
-            x += widths[charIndex];
+            x += widths[charIndex] + tracking;
             glyphIndex++;
           }
         }
@@ -4259,7 +4369,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (usesTrue3DText && namedAnimator) {
         const preview = mediaCache.text3DRenderer.render({
           clipId: clip.id,
-          text: tp.text,
+          text: sourceText,
           variant: namedAnimator.variant,
           localTime: localT,
           duration: animatorDuration,
@@ -4286,7 +4396,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (namedAnimator?.family === 'organic' && (namedAnimator.variant === 3 || namedAnimator.variant === 4)) {
         const fluidMode = namedAnimator.variant === 3 ? 'fire' : 'smoke';
         const fluidCanvas = getTextFluidPreview(
-          mediaCache, clip.id, tp.text, tp.fontFamily ?? 'Plus Jakarta Sans',
+          mediaCache, clip.id, sourceText, tp.fontFamily ?? 'Plus Jakarta Sans',
           tp.fontWeight, tp.fontSize, tp.letterSpacing, localT, fluidMode,
         );
         if (fluidCanvas) {
@@ -4301,7 +4411,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       if (clip.is3D && (tp.animator ?? 'none') === 'none') {
         const editableText = mediaCache.text3DRenderer.renderEditableText({
           clipId: clip.id,
-          text: tp.text,
+          text: sourceText,
           fontSize: tp.fontSize,
           lineHeight: tp.lineHeight,
           fontFamily: tp.fontFamily ?? 'Plus Jakarta Sans',

@@ -82,6 +82,7 @@ import {
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
 import { evaluateExpression, validateExpressionSyntax } from './expressions';
+import { evaluateTextAnimatorColor, evaluateTextAnimatorProperty, evaluateTextAnimatorWeights, evaluateTextContentAtTime, evaluateTextTrimPathValue, mixTextColor } from './textAnimator';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin, renderRegisteredPluginEffect } from './effectPlugins';
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
 import { parseSrtSubtitles } from './srt';
@@ -1562,6 +1563,71 @@ test('text animator catalogue has 200 named presets and preserves legacy IDs', (
   assert.equal(getTextAnimatorDefinition('animator-100')?.variant, 10);
   assert.equal(getTextAnimatorDefinition('textfx-200')?.variant, 25);
   assert.equal(getTextAnimatorDefinition('none'), undefined);
+});
+
+test('AE-style text animator selectors and property keyframes evaluate per character, word, line and color', () => {
+  const rangeSelector = {
+    mode: 'range' as const, basedOn: 'words' as const,
+    start: 0, end: 50, offset: 0, shape: 'square' as const,
+    amount: 100, frequency: 2, correlation: 75, randomSeed: 7,
+  };
+  const wordWeights = evaluateTextAnimatorWeights('ABC DEF', rangeSelector, 0);
+  assert.equal(wordWeights.length, 7);
+  assert.equal(wordWeights[0], 1, 'first word is inside the selected range');
+  assert.equal(wordWeights[4], 0, 'second word is outside the selected range');
+
+  const fullRange = evaluateTextAnimatorWeights('AB', { ...rangeSelector, basedOn: 'characters', end: 100 }, 0);
+  assert.deepEqual(fullRange, [1, 1]);
+  const emptyRange = evaluateTextAnimatorWeights('AB', { ...rangeSelector, basedOn: 'characters', start: 50, end: 50 }, 0);
+  assert.deepEqual(emptyRange, [0, 0]);
+
+  const wiggly = { ...rangeSelector, mode: 'wiggly' as const, basedOn: 'characters' as const };
+  assert.deepEqual(
+    evaluateTextAnimatorWeights('ABCD', wiggly, 0.5),
+    evaluateTextAnimatorWeights('ABCD', wiggly, 0.5),
+    'wiggly selector is deterministic for a fixed time and seed',
+  );
+  assert.notDeepEqual(
+    evaluateTextAnimatorWeights('ABCD', wiggly, 0.5),
+    evaluateTextAnimatorWeights('ABCD', wiggly, 0.75),
+  );
+
+  const animator = {
+    id: 'animator-test',
+    name: 'Position',
+    enabled: true,
+    properties: { positionY: 0, fillColor: '#000000' },
+    keyframes: {
+      positionY: [
+        { id: 'a', time: 0, value: 0, easing: 'linear' as const },
+        { id: 'b', time: 1, value: 100, easing: 'linear' as const },
+      ],
+    },
+    colorKeyframes: {
+      fillColor: [
+        { id: 'c', time: 0, value: '#000000', easing: 'linear' as const },
+        { id: 'd', time: 1, value: '#FFFFFF', easing: 'linear' as const },
+      ],
+    },
+    selector: rangeSelector,
+  };
+  assert.equal(evaluateTextAnimatorProperty(animator, 'positionY', 0.5), 50);
+  assert.equal(evaluateTextAnimatorColor(animator, 'fillColor', 0.5), '#808080');
+  assert.equal(mixTextColor('#000000', '#FFFFFF', 0.25), '#404040');
+
+  const contentKeyframes = [
+    { id: 'text-1', time: 1, value: 'HELLO', easing: 'linear' as const },
+    { id: 'text-2', time: 2, value: 'WORLD', easing: 'linear' as const },
+  ];
+  assert.equal(evaluateTextContentAtTime('Base', contentKeyframes, 0.5), 'Base');
+  assert.equal(evaluateTextContentAtTime('Base', contentKeyframes, 1.5), 'HELLO');
+  assert.equal(evaluateTextContentAtTime('Base', contentKeyframes, 2.5), 'WORLD');
+
+  const trimKeys = [
+    { id: 's', time: 0, value: 0, easing: 'linear' as const },
+    { id: 'e', time: 2, value: 100, easing: 'linear' as const },
+  ];
+  assert.equal(evaluateTextTrimPathValue(trimKeys, 1, 0), 50);
 });
 
 test('color palette data remains available to the preset catalog', () => {

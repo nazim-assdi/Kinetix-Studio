@@ -85,6 +85,7 @@ export type LeftDockTab =
   | 'assets'
   | 'source'
   | 'fonts'
+  | 'text-animators'
   | 'effects'
   | 'packs'
   | 'sfx'
@@ -475,6 +476,57 @@ export interface GradientFill {
   repeatCount?: number;
 }
 
+export type TextAnimatorProperty =
+  | 'positionX' | 'positionY' | 'scale' | 'rotation' | 'skew' | 'opacity'
+  | 'tracking' | 'lineSpacing' | 'characterOffset' | 'characterValue'
+  | 'blur' | 'fillColor' | 'strokeColor' | 'strokeWidth' | 'anchorX' | 'anchorY';
+export type TextAnimatorNumericProperty = Exclude<TextAnimatorProperty, 'fillColor' | 'strokeColor'>;
+export type TextAnimatorSelectorUnit = 'characters' | 'words' | 'lines';
+export type TextAnimatorSelectorShape = 'square' | 'ramp-up' | 'ramp-down' | 'triangle' | 'round' | 'smooth';
+export interface TextAnimatorSelector {
+  mode: 'range' | 'wiggly';
+  basedOn: TextAnimatorSelectorUnit;
+  start: number;
+  end: number;
+  offset: number;
+  shape: TextAnimatorSelectorShape;
+  amount: number;
+  frequency: number;
+  correlation: number;
+  randomSeed: number;
+}
+export interface TextAnimatorColorKeyframe {
+  id: string;
+  time: number;
+  value: string;
+  easing: EasingType;
+  bezier?: [number, number, number, number];
+}
+export interface TextAnimatorLayer {
+  id: string;
+  name: string;
+  enabled: boolean;
+  properties: Partial<Record<TextAnimatorProperty, number | string>>;
+  keyframes?: Partial<Record<TextAnimatorNumericProperty, Keyframe[]>>;
+  colorKeyframes?: Partial<Record<'fillColor' | 'strokeColor', TextAnimatorColorKeyframe[]>>;
+  selector: TextAnimatorSelector;
+}
+export interface TextContentKeyframe {
+  id: string;
+  time: number;
+  value: string;
+  easing: EasingType;
+}
+export interface TextTrimPathSettings {
+  enabled: boolean;
+  start: number;
+  end: number;
+  offset: number;
+  strokeColor: string;
+  strokeWidth: number;
+  keyframes?: Partial<Record<'start' | 'end' | 'offset', Keyframe[]>>;
+}
+
 export interface TextLayerProps {
   text: string;
   fontSize: number;
@@ -532,6 +584,15 @@ export interface TextLayerProps {
   animatorIntensity?: number;
   /** Entrance duration override in seconds. */
   animatorDuration?: number;
+  /** String changes held between editable text-content keyframes. */
+  contentKeyframes?: TextContentKeyframe[];
+  /** Independent per-character AE-style animator stack with range/wiggly selectors. */
+  animatorLayers?: TextAnimatorLayer[];
+  /** Live outline reveal; text remains editable and is never converted to a shape layer. */
+  trimPath?: TextTrimPathSettings;
+  /** Additional First/Last Margin controls for custom text-on-path layouts. */
+  textPathFirstMargin?: number;
+  textPathLastMargin?: number;
 }
 
 export interface ShapeLayerProps {

@@ -21,6 +21,11 @@ import {
 } from 'lucide-react';
 import {
   AnimatableProperty,
+  Keyframe,
+  TextAnimatorNumericProperty,
+  TextAnimatorProperty,
+  TextAnimatorColorKeyframe,
+  TextContentKeyframe,
   CompositionSettings,
   EasingType,
   EffectType,
@@ -119,6 +124,74 @@ function getClipKeyframeValue(clip: TimelineClip, property: AnimatableProperty):
   return typeof value === 'number' ? value : 0;
 }
 
+interface TextAnimationSubtrack {
+  id: string;
+  label: string;
+  kind: 'label' | 'animator' | 'trim' | 'content';
+  keyframes: Array<Keyframe | TextAnimatorColorKeyframe | TextContentKeyframe>;
+  animatorId?: string;
+  property?: TextAnimatorProperty;
+  trimField?: 'start' | 'end' | 'offset';
+}
+
+function getTextAnimationSubtracks(clip: TimelineClip | null): TextAnimationSubtrack[] {
+  if (!clip?.textProps) return [];
+  const rows: TextAnimationSubtrack[] = [
+    { id: 'text-content', label: 'Text Content', kind: 'content', keyframes: clip.textProps.contentKeyframes ?? [] },
+  ];
+  (clip.textProps.animatorLayers ?? []).forEach((layer, index) => {
+    rows.push({
+      id: 'animator-' + layer.id,
+      label: 'Animator ' + (index + 1) + ' · ' + layer.name,
+      kind: 'label',
+      keyframes: [],
+      animatorId: layer.id,
+    });
+    Object.entries(layer.properties).forEach(([rawProperty, value]) => {
+      const property = rawProperty as TextAnimatorProperty;
+      if (typeof value === 'number') {
+        rows.push({
+          id: 'animator-' + layer.id + '-' + property,
+          label: '↳ ' + property,
+          kind: 'animator',
+          keyframes: layer.keyframes?.[property as TextAnimatorNumericProperty] ?? [],
+          animatorId: layer.id,
+          property,
+        });
+      } else if (typeof value === 'string' && (property === 'fillColor' || property === 'strokeColor')) {
+        rows.push({
+          id: 'animator-' + layer.id + '-' + property,
+          label: '↳ ' + property,
+          kind: 'animator',
+          keyframes: layer.colorKeyframes?.[property] ?? [],
+          animatorId: layer.id,
+          property,
+        });
+      }
+    });
+  });
+  const trim = clip.textProps.trimPath;
+  if (trim?.enabled || Object.values(trim?.keyframes ?? {}).some((frames) => Boolean(frames?.length))) {
+    rows.push({ id: 'trim-path', label: 'Trim Path', kind: 'label', keyframes: [] });
+    (['start', 'end', 'offset'] as const).forEach((field) => {
+      rows.push({
+        id: 'trim-' + field,
+        label: '↳ ' + field[0].toUpperCase() + field.slice(1),
+        kind: 'trim',
+        keyframes: trim?.keyframes?.[field] ?? [],
+        trimField: field,
+      });
+    });
+  }
+  rows.push({
+    id: 'path-curve',
+    label: 'Path / Curve Motion',
+    kind: 'label',
+    keyframes: [],
+  });
+  return rows;
+}
+
 interface TimelinePanelProps {
   composition: CompositionSettings;
   tracks: TimelineTrack[];
@@ -171,11 +244,13 @@ interface TimelinePanelProps {
   onSetKeyframeAtTime?: (clipId: string, prop: AnimatableProperty, localTime: number, value: number) => void;
   onUpdateTrackAudio?: (trackId: string, patch: Partial<Pick<TimelineTrack, 'volumeDb'>>) => void;
   onDeleteKeyframe: (clipId: string, prop: AnimatableProperty, kfId: string) => void;
+  onUpdateTextProps?: (clipId: string, patch: Partial<NonNullable<TimelineClip['textProps']>>) => void;
   onPasteKeyframes?: (clipId: string, keyframes: { prop: AnimatableProperty; time: number; value: number; easing: EasingType }[], localStart: number) => void;
   onAddVoiceover?: (file: File) => void;
   onDropEffect?: (clipId: string, effectType: EffectType) => void;
   onDropEffectToSelection?: (clipIds: string[], effectType: EffectType) => void;
   onDropPreset?: (clipId: string, item: MotionPresetItem) => void;
+  onDropTextAnimator?: (clipId: string, animatorId: string) => void;
   onDropPresetToSelection?: (clipIds: string[], item: MotionPresetItem) => void;
   onDropTransitionAtEditPoint?: (incomingClipId: string, item: MotionPresetItem) => void;
   onSetTransitionAtEditPoint?: (incomingClipId: string, transition: TimelineTransition | null) => void;
@@ -228,11 +303,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSetKeyframeAtTime,
   onUpdateTrackAudio,
   onDeleteKeyframe,
+  onUpdateTextProps,
   onPasteKeyframes,
   onAddVoiceover,
   onDropEffect,
   onDropEffectToSelection,
   onDropPreset,
+  onDropTextAnimator,
   onDropPresetToSelection,
   onDropTransitionAtEditPoint,
   onSetTransitionAtEditPoint,
@@ -1446,7 +1523,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               const baseHeight = Math.max(6, Math.round(track.height * verticalZoom / 100));
               const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
               const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
-              const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + laneProperties.length * KEYFRAME_LANE_HEIGHT : 0);
+              const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
+              const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + (laneProperties.length + textAnimationLanes.length) * KEYFRAME_LANE_HEIGHT : 0);
               return (
               <div
                 key={track.id}
@@ -1746,7 +1824,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 const baseHeight = Math.max(6, Math.round(track.height * verticalZoom / 100));
                 const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
                 const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
-                const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + laneProperties.length * KEYFRAME_LANE_HEIGHT : 0);
+                const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
+                const expandedHeight = baseHeight + (expandedClip ? KEYFRAME_HEADER_HEIGHT + (laneProperties.length + textAnimationLanes.length) * KEYFRAME_LANE_HEIGHT : 0);
                 return (
                   <div
                     key={track.id}
@@ -1755,6 +1834,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     onDragOver={(e) => {
                       e.preventDefault();
                       const hasTransitionPreset = Array.from(e.dataTransfer.types).includes('application/x-kinetix-transition');
+                      const hasTextAnimator = Array.from(e.dataTransfer.types).includes('application/x-kinetix-text-animator');
+                      if (hasTextAnimator && !track.locked) {
+                        e.dataTransfer.dropEffect = 'copy';
+                        setTransitionDropPreview(null);
+                        return;
+                      }
                       if (!hasTransitionPreset || track.locked) {
                         setTransitionDropPreview(null);
                         return;
@@ -1778,6 +1863,23 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       e.preventDefault();
                       setTransitionDropPreview(null);
                       const dropTime = timeFromClientX(e.clientX);
+                      const textAnimatorRaw = e.dataTransfer.getData('application/x-kinetix-text-animator');
+                      if (textAnimatorRaw) {
+                        if (track.locked) return;
+                        try {
+                          const payload = JSON.parse(textAnimatorRaw) as { id?: string };
+                          const targetClip = trackClips.find((clip) =>
+                            dropTime >= clip.start && dropTime <= clip.start + clip.duration
+                          );
+                          if (payload.id && targetClip?.kind === 'text' && targetClip.textProps) {
+                            onDropTextAnimator?.(targetClip.id, payload.id);
+                            onSelectClip(targetClip.id);
+                          }
+                        } catch {
+                          // Ignore malformed or stale text animator drag payloads.
+                        }
+                        return;
+                      }
                       const presetRaw = e.dataTransfer.getData('application/x-kinetix-preset');
                       if (presetRaw) {
                         try {
@@ -2231,7 +2333,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       <ChevronDown className="h-3 w-3 shrink-0" />
                       <span className="truncate">{expandedClip.name} · Keyframe Sub-Pane</span>
                       <div className="ml-auto flex shrink-0 items-center gap-1 pointer-events-auto">
-                        <span className="font-normal text-[#72849C]">{laneProperties.length} properties</span>
+                        <span className="font-normal text-[#72849C]">{laneProperties.length + textAnimationLanes.length} subtracks</span>
                         <button type="button" disabled={track.locked || !KEYFRAME_PROPERTY_ORDER.some((property) => (expandedClip.keyframes[property] ?? []).length > 0)}
                           onClick={(event) => { event.stopPropagation(); selectAllKeyframes(expandedClip.id); }}
                           title="Select every keyframe on this layer" aria-label="Select all keyframes on this layer"
@@ -2323,6 +2425,94 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         })}
                       </div>
                     ))}
+                    {expandedClip && textAnimationLanes.map((lane, laneIndex) => {
+                      const rowTop = baseHeight + KEYFRAME_HEADER_HEIGHT + (laneProperties.length + laneIndex) * KEYFRAME_LANE_HEIGHT;
+                      const updateLaneFrames = (nextFrames: Array<Keyframe | TextAnimatorColorKeyframe | TextContentKeyframe>) => {
+                        if (!onUpdateTextProps || track.locked) return;
+                        if (lane.kind === 'content' && expandedClip.textProps) {
+                          onUpdateTextProps(expandedClip.id, { contentKeyframes: (nextFrames as TextContentKeyframe[]).sort((a, b) => a.time - b.time) });
+                        } else if (lane.kind === 'animator' && lane.animatorId && lane.property) {
+                          const layers = (expandedClip.textProps?.animatorLayers ?? []).map((item) => {
+                            if (item.id !== lane.animatorId) return item;
+                            if (lane.property === 'fillColor' || lane.property === 'strokeColor') {
+                              const colorKeyframes = { ...(item.colorKeyframes ?? {}) };
+                              if (nextFrames.length) colorKeyframes[lane.property] = (nextFrames as TextAnimatorColorKeyframe[]).sort((a, b) => a.time - b.time);
+                              else delete colorKeyframes[lane.property];
+                              return { ...item, colorKeyframes };
+                            }
+                            const keyframes = { ...(item.keyframes ?? {}) };
+                            if (nextFrames.length) keyframes[lane.property as TextAnimatorNumericProperty] = (nextFrames as Keyframe[]).sort((a, b) => a.time - b.time);
+                            else delete keyframes[lane.property as TextAnimatorNumericProperty];
+                            return { ...item, keyframes };
+                          });
+                          onUpdateTextProps(expandedClip.id, { animatorLayers: layers });
+                        } else if (lane.kind === 'trim' && lane.trimField && expandedClip.textProps?.trimPath) {
+                          const keyframes = { ...(expandedClip.textProps.trimPath.keyframes ?? {}) };
+                          if (nextFrames.length) keyframes[lane.trimField] = (nextFrames as Keyframe[]).sort((a, b) => a.time - b.time);
+                          else delete keyframes[lane.trimField];
+                          onUpdateTextProps(expandedClip.id, {
+                            trimPath: { ...expandedClip.textProps.trimPath, keyframes },
+                          });
+                        }
+                      };
+                      const addLaneKeyframe = (event: React.MouseEvent<HTMLDivElement>) => {
+                        if (!onUpdateTextProps || track.locked || lane.kind === 'label') return;
+                        const timelineTime = timeFromClientX(event.clientX);
+                        if (timelineTime < expandedClip.start - 0.0001 ||
+                            timelineTime > expandedClip.start + expandedClip.duration + 0.0001) return;
+                        const localTime = clamp(timelineTime - expandedClip.start, 0, expandedClip.duration);
+                        const existing = lane.keyframes.some((frame) => Math.abs(frame.time - localTime) <= 0.025);
+                        if (existing) return;
+                        let value: number | string | undefined;
+                        if (lane.kind === 'content') {
+                          value = expandedClip.textProps?.text;
+                        } else if (lane.kind === 'animator' && lane.animatorId && lane.property) {
+                          const layer = expandedClip.textProps?.animatorLayers?.find((item) => item.id === lane.animatorId);
+                          const candidate = layer?.properties[lane.property];
+                          if (typeof candidate === 'number' || typeof candidate === 'string') value = candidate;
+                        } else if (lane.kind === 'trim' && lane.trimField) {
+                          value = expandedClip.textProps?.trimPath?.[lane.trimField];
+                        }
+                        if (value === undefined) return;
+                        const keyframeId = 'text_lane_kf_' + lane.id + '_' + Date.now();
+                        const keyframe = lane.kind === 'content' ? {
+                          id: keyframeId, time: localTime, value: String(value), easing: 'linear',
+                        } as TextContentKeyframe : typeof value === 'string' ? {
+                          id: keyframeId, time: localTime, value, easing: 'linear',
+                        } as TextAnimatorColorKeyframe : {
+                          id: keyframeId, time: localTime, value, easing: 'linear',
+                        } as Keyframe;
+                        updateLaneFrames([...lane.keyframes, keyframe]);
+                        onSelectClip(expandedClip.id);
+                        onSeek(timelineTime);
+                      };
+                      return (
+                        <div key={lane.id}
+                          data-testid={'text-animation-lane-' + expandedClip.id + '-' + lane.id}
+                          data-text-animation-lane={lane.id}
+                          style={{ position: 'absolute', left: 0, right: 0, top: rowTop, height: KEYFRAME_LANE_HEIGHT }}
+                          onDoubleClick={addLaneKeyframe}
+                          className={'absolute border-t border-[#293342]/90 ' + (lane.kind === 'label' ? 'bg-[#101923]/90' : 'bg-[#131D29]/85 hover:bg-[#1A2939]/95')}
+                          title={lane.kind === 'label' ? lane.label : 'Double-click the row to add a keyframe · Double-click a diamond to remove it'}>
+                          <span className={'pointer-events-none absolute left-2 top-0.5 max-w-[220px] truncate text-[8px] ' + (lane.kind === 'label' ? 'font-semibold text-[#8EA4BE]' : 'text-[#738AA5]')}>{lane.label}</span>
+                          {lane.keyframes.map((keyframe) => (
+                            <button key={keyframe.id} type="button"
+                              data-testid={'text-animation-keyframe-' + keyframe.id}
+                              title={lane.label + ' · ' + keyframe.time.toFixed(3) + 's · double-click to remove'}
+                              aria-label={lane.label + ' keyframe at ' + keyframe.time.toFixed(3) + ' seconds'}
+                              onClick={(event) => { event.stopPropagation(); onSeek(expandedClip.start + keyframe.time); onSelectClip(expandedClip.id); }}
+                              onDoubleClick={(event) => {
+                                event.preventDefault(); event.stopPropagation();
+                                updateLaneFrames(lane.keyframes.filter((frame) => frame.id !== keyframe.id));
+                              }}
+                              style={{ position: 'absolute', left: (expandedClip.start + keyframe.time) * pxPerSecond - 6, top: 4, width: 12, height: 12 }}
+                              className="z-20 flex items-center justify-center rotate-45 rounded-[2px] border border-[#9D8AE1] bg-[#57428B] shadow-[0_0_5px_rgba(139,92,246,.35)] hover:bg-[#8B5CF6]">
+                              <span className="sr-only">Text animator keyframe</span>
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
