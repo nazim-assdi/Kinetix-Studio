@@ -331,7 +331,7 @@ function buildMegaCatalog(): MotionPresetItem[] {
     }
   }
 
-  // 3. Effects Presets (300 items across all 14 live canvas shaders)
+  // 3. Effects Presets (240 curated looks with distinct renderer parameters)
   const fxSpecs: {
     title: string;
     effectType: EffectType;
