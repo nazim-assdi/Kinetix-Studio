@@ -18,12 +18,14 @@ import {
   isSupported3DModelFileName,
 } from '../engine/scene3dViewportProfile';
 import { getClipSourceElapsedTime } from '../engine/keyframes';
+import { applySharedSceneKeyframes, parseShared3DScene } from '../engine/shared3dScene';
 import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
 
 interface Timeline3DViewportProps {
   composition: CompositionSettings;
   tracks: TimelineTrack[];
   clips: TimelineClip[];
+  sharedSceneDocument?: string;
   playheadTime: number;
   isPlaying: boolean;
   selectedClipId: string | null;
@@ -341,6 +343,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   composition,
   tracks,
   clips,
+  sharedSceneDocument = '',
   playheadTime,
   isPlaying,
   selectedClipId,
@@ -358,6 +361,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const clipsRootRef = useRef<THREE.Group | null>(null);
+  const sharedSceneRootRef = useRef<THREE.Group | null>(null);
   const clipRecordsRef = useRef<Map<string, ClipObjectRecord>>(new Map());
   const targetOrbitRef = useRef(orbit);
   const currentTargetRef = useRef(new THREE.Vector3());
@@ -582,6 +586,27 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       rotationRingsRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (sharedSceneRootRef.current) {
+      scene.remove(sharedSceneRootRef.current);
+      disposeTree(sharedSceneRootRef.current);
+      sharedSceneRootRef.current = null;
+    }
+    const sharedRoot = parseShared3DScene(sharedSceneDocument);
+    if (sharedRoot) {
+      sharedRoot.name = 'Kinetix Shared 3D Scene';
+      sharedSceneRootRef.current = sharedRoot;
+      scene.add(sharedRoot);
+      applySharedSceneKeyframes(sharedRoot, playheadTime);
+    }
+  }, [sharedSceneDocument]);
+
+  useEffect(() => {
+    if (sharedSceneRootRef.current) applySharedSceneKeyframes(sharedSceneRootRef.current, playheadTime);
+  }, [playheadTime]);
 
   useEffect(() => {
     const root = clipsRootRef.current;
