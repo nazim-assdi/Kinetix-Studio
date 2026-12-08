@@ -46,6 +46,7 @@ type ClipObjectRecord = {
   cameraHelper: THREE.CameraHelper | null;
   light: THREE.Light | null;
   modelUrl?: string;
+  modelRoot?: THREE.Object3D;
   mixer?: THREE.AnimationMixer;
 };
 
@@ -625,6 +626,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             if (!record.mesh) record.mesh = mesh;
           });
           record.root.add(modelRoot);
+          record.modelRoot = modelRoot;
           if (animations.length) {
             const mixer = new THREE.AnimationMixer(modelRoot);
             animations.forEach((animation) => mixer.clipAction(animation).play());
@@ -632,6 +634,10 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             record.mixer = mixer;
           }
           record.root.updateMatrixWorld(true);
+          if (selectedClipId === record.clipId && selectedHelperRef.current) {
+            selectedHelperRef.current.setFromObject(record.root);
+            selectedHelperRef.current.visible = true;
+          }
         } catch (cause) {
           console.warn('Timeline 3D model preview could not load:', sourceClip.name, cause);
         }
@@ -640,13 +646,14 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     void loadModels();
     return () => {
       cancelled = true;
-      clipRecordsRef.current.forEach((record) => {
+      recordsForCleanup.forEach((record) => {
         record.mixer?.stopAllAction();
-        record.mixer?.uncacheRoot(record.root);
+        if (record.modelRoot) record.mixer?.uncacheRoot(record.modelRoot);
         record.mixer = undefined;
+        record.modelRoot = undefined;
       });
     };
-  }, [clipRecordsVersion, clips]);
+  }, [clipRecordsVersion, clips, selectedClipId]);
 
   useEffect(() => {
     const selectedTrackIds = new Set(
