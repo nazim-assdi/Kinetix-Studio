@@ -3167,7 +3167,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
 
   return (
     <div className="fixed inset-0 z-[120] flex flex-col bg-[#080B10] text-[#E8EEF8]" role="dialog" aria-modal="true" aria-label="Kinetix 3D Studio">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#263242] bg-[#101720] px-3">
+      <header className={'flex h-12 shrink-0 items-center justify-between border-b border-[#263242] bg-[#101720] px-3' + (typeof window !== 'undefined' && window.kinetixDesktop ? ' pr-[156px]' : '')}>
         <div className="flex min-w-0 items-center gap-2">
           <div className="flex h-7 w-7 items-center justify-center rounded-md border border-[#405777] bg-[#17263A] text-[#9CC7FF]"><Cuboid className="h-4 w-4" /></div>
           <div className="min-w-0">
@@ -3175,7 +3175,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
             <div className="text-[9px] text-[#7E91AA]">Real-time mesh workspace · PBR · GLB</div>
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-x-auto [&>*]:shrink-0">
           <button type="button" onClick={() => setShowProceduralGraph(true)} className="flex items-center gap-1.5 rounded border border-[#3C5A79] bg-[#182A3D] px-2.5 py-1.5 text-[11px] text-[#D6E7FA] hover:bg-[#243F5B]"><GitBranch className="h-3.5 w-3.5" />Procedural Nodes</button>
           <button type="button" onClick={() => isPathTracing ? stopPathTracing() : void startPathTracing()} className={'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] ' + (isPathTracing ? 'border-[#A7794E] bg-[#3A2A1C] text-[#FFE1B6]' : 'border-[#5D4F83] bg-[#211C35] text-[#D8D0FF] hover:bg-[#30264D]')}><Sparkles className="h-3.5 w-3.5" />{isPathTracing ? 'Stop Path Trace' : 'Path Trace'}</button>
           <button type="button" onClick={() => textFontInputRef.current?.click()} className="flex items-center gap-1.5 rounded border border-[#34445A] px-2.5 py-1.5 text-[11px] text-[#C9D8EA] hover:bg-[#202D3D]" title={custom3DFontRef.current?.fileName ?? 'Import a TTF, OTF or WOFF font for editable 3D text'}><Type className="h-3.5 w-3.5" />{custom3DFontRef.current ? 'Replace Text Font' : 'Import Text Font'}</button>
