@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { applySharedSceneKeyframes, hasSharedSceneKeyframeAtTime, parseShared3DScene, removeSharedSceneKeyframeAtTime, serializeShared3DScene, upsertSharedSceneKeyframe } from './shared3dScene';
+import {
+  applySharedSceneKeyframes,
+  getSharedScenePropertyKeys,
+  hasSharedSceneKeyframeAtTime,
+  parseShared3DScene,
+  removeSharedSceneKeyframeAtTime,
+  removeSharedScenePropertyKeyframe,
+  serializeShared3DScene,
+  upsertSharedSceneKeyframe,
+  upsertSharedScenePropertyKeyframe,
+} from './shared3dScene';
 
 test('Shared 3D scene round-trips objects, stable IDs and editable materials', () => {
   const scene = new THREE.Scene();
@@ -73,4 +83,75 @@ test('Shared 3D transform sub-tracks evaluate independent easing curves', () => 
   assert.ok(Math.abs(object.scale.x - 2) < 0.0001, 'Scale remains linear');
   assert.ok(Math.abs(object.quaternion.z - Math.sin(Math.PI * 0.375)) < 0.0001,
     'Rotation uses its own ease-out curve');
+});
+
+
+test('Position, Rotation and Scale evaluate from independent keyframe clocks', () => {
+  const object = new THREE.Group();
+  object.userData.transformTracks = {
+    position: [
+      { time: 0, value: [0, 0, 0], easing: 'linear' },
+      { time: 2, value: [20, 0, 0], easing: 'linear' },
+    ],
+    rotation: [
+      { time: 0, value: [0, 0, 0, 1], easing: 'linear' },
+      { time: 1, value: [0, 0, 1, 0], easing: 'linear' },
+      { time: 3, value: [0, 0, 0, 1], easing: 'linear' },
+    ],
+    scale: [
+      { time: 0, value: [1, 1, 1], easing: 'linear' },
+      { time: 4, value: [5, 5, 5], easing: 'linear' },
+    ],
+  };
+
+  applySharedSceneKeyframes(object, 1);
+  assert.deepEqual(object.position.toArray(), [10, 0, 0]);
+  assert.ok(Math.abs(object.quaternion.z - 1) < 0.0001, 'Rotation lands on its own 1s key');
+  assert.deepEqual(object.scale.toArray(), [2, 2, 2]);
+});
+
+test('Adding, retiming and removing one property key does not change the other tracks', () => {
+  const object = new THREE.Group();
+  upsertSharedScenePropertyKeyframe(object, 0, 'position', [0, 0, 0]);
+  upsertSharedScenePropertyKeyframe(object, 2, 'position', [2, 0, 0]);
+  upsertSharedScenePropertyKeyframe(object, 1, 'rotation', [0, 0, 0, 1]);
+  upsertSharedScenePropertyKeyframe(object, 3, 'scale', [3, 3, 3]);
+
+  const moved = getSharedScenePropertyKeys(object, 'position').find((key) => key.time === 2);
+  assert.ok(moved);
+  removeSharedScenePropertyKeyframe(object, 2, 'position');
+  upsertSharedScenePropertyKeyframe(object, 2.5, 'position', moved.value as [number, number, number]);
+
+  assert.deepEqual(getSharedScenePropertyKeys(object, 'position').map((key) => key.time), [0, 2.5]);
+  assert.deepEqual(getSharedScenePropertyKeys(object, 'rotation').map((key) => key.time), [1]);
+  assert.deepEqual(getSharedScenePropertyKeys(object, 'scale').map((key) => key.time), [3]);
+});
+
+test('Legacy pose keys migrate lazily into independent property tracks without data loss', () => {
+  const object = new THREE.Group();
+  object.userData.transformKeys = [
+    {
+      time: 0,
+      position: [0, 0, 0],
+      quaternion: [0, 0, 0, 1],
+      scale: [1, 1, 1],
+      easing: 'linear',
+    },
+    {
+      time: 2,
+      position: [10, 0, 0],
+      quaternion: [0, 0, 1, 0],
+      scale: [3, 3, 3],
+      easing: 'linear',
+    },
+  ];
+
+  const legacyPosition = getSharedScenePropertyKeys(object, 'position');
+  assert.deepEqual(legacyPosition.map((key) => key.time), [0, 2]);
+  upsertSharedScenePropertyKeyframe(object, 1, 'position', [99, 0, 0]);
+  assert.deepEqual(getSharedScenePropertyKeys(object, 'position').map((key) => key.time), [0, 1, 2]);
+  assert.deepEqual(getSharedScenePropertyKeys(object, 'rotation').map((key) => key.time), [0, 2]);
+  assert.deepEqual(getSharedScenePropertyKeys(object, 'scale').map((key) => key.time), [0, 2]);
+  assert.equal((object.userData.transformKeys as Array<{ time: number }>).length, 2,
+    'legacy snapshots remain intact for older tools');
 });
