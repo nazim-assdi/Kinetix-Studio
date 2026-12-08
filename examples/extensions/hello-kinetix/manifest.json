@@ -1,0 +1,24 @@
+{
+  "id": "ntech-hello-panel",
+  "name": "Hello Kinetix",
+  "version": "1.0.0",
+  "author": "NTech",
+  "description": "A small sample panel that reads project and timeline state and can create a text layer.",
+  "host": "kinetix",
+  "kinetixExtension": true,
+  "entrypoints": [
+    {
+      "id": "main-panel",
+      "type": "panel",
+      "label": "Hello Kinetix",
+      "mainPath": "index.html"
+    }
+  ],
+  "permissions": [
+    "project:read",
+    "timeline:read",
+    "timeline:seek",
+    "layer:create",
+    "ui:notify"
+  ]
+}
