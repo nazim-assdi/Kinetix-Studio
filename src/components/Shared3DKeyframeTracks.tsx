@@ -3,19 +3,19 @@ import * as THREE from 'three';
 import { ChevronDown, Cuboid, Diamond } from 'lucide-react';
 import {
   applySharedSceneKeyframes,
-  getSharedScenePropertyKeys,
+  getSharedSceneChannelKeys,
   parseShared3DScene,
-  removeSharedScenePropertyKeyframe,
+  removeSharedSceneChannelKeyframe,
   serializeShared3DScene,
-  updateSharedScenePropertyKeyframe,
-  upsertSharedScenePropertyKeyframe,
+  updateSharedSceneChannelKeyframe,
+  upsertSharedSceneChannelKeyframe,
   type SharedScenePropertyKey,
-  type SharedSceneTransformProperty,
-  type SharedSceneTransformValueMap,
+  type SharedSceneTransformChannel,
+  type SharedSceneChannelValueMap,
 } from '../engine/shared3dScene';
 
 type Easing = 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
-type TransformProperty = SharedSceneTransformProperty;
+type TransformProperty = SharedSceneTransformChannel;
 type TrackKey = SharedScenePropertyKey;
 
 interface Props {
@@ -32,8 +32,12 @@ interface Props {
 }
 
 const PROPERTIES: Array<{ value: TransformProperty; label: string }> = [
-  { value: 'position', label: 'Position' },
-  { value: 'rotation', label: 'Rotation' },
+  { value: 'positionX', label: 'Position X' },
+  { value: 'positionY', label: 'Position Y' },
+  { value: 'positionZ', label: 'Position Z' },
+  { value: 'rotationX', label: 'Rotation X' },
+  { value: 'rotationY', label: 'Rotation Y' },
+  { value: 'rotationZ', label: 'Rotation Z' },
   { value: 'scale', label: 'Scale' },
 ];
 const EASINGS: Array<{ value: Easing; label: string }> = [
@@ -60,9 +64,13 @@ function readObjects(document: string) {
       id,
       name: object.name || '3D Object',
       tracks: {
-        position: getSharedScenePropertyKeys(object, 'position'),
-        rotation: getSharedScenePropertyKeys(object, 'rotation'),
-        scale: getSharedScenePropertyKeys(object, 'scale'),
+        positionX: getSharedSceneChannelKeys(object, 'positionX'),
+        positionY: getSharedSceneChannelKeys(object, 'positionY'),
+        positionZ: getSharedSceneChannelKeys(object, 'positionZ'),
+        rotationX: getSharedSceneChannelKeys(object, 'rotationX'),
+        rotationY: getSharedSceneChannelKeys(object, 'rotationY'),
+        rotationZ: getSharedSceneChannelKeys(object, 'rotationZ'),
+        scale: getSharedSceneChannelKeys(object, 'scale'),
       },
     });
   });
@@ -107,9 +115,9 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
     if (!root) return;
     const object = findObject(root, objectId);
     if (!object) return;
-    const existing = getSharedScenePropertyKeys(object, property).find((key) => Math.abs(key.time - time) <= 0.015);
+    const existing = getSharedSceneChannelKeys(object, property).find((key) => Math.abs(key.time - time) <= 0.015);
     if (!existing) return;
-    updateSharedScenePropertyKeyframe(object, time, property, {
+    updateSharedSceneChannelKeyframe(object, time, property, {
       easing,
       bezier: easing === 'bezier' ? existing.bezier ?? [0.42, 0, 0.58, 1] : existing.bezier,
     });
@@ -121,19 +129,19 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
     if (!root) return false;
     const object = findObject(root, objectId);
     if (!object) return false;
-    const keys = getSharedScenePropertyKeys(object, property);
+    const keys = getSharedSceneChannelKeys(object, property);
     const moving = keys.find((key) => Math.abs(key.time - oldTime) <= 0.015);
     if (!moving || keys.some((key) =>
       Math.abs(key.time - nextTime) <= 0.015 && Math.abs(key.time - oldTime) > 0.015
     )) return false;
-    removeSharedScenePropertyKeyframe(object, oldTime, property);
-    upsertSharedScenePropertyKeyframe(
+    removeSharedSceneChannelKeyframe(object, oldTime, property);
+    upsertSharedSceneChannelKeyframe(
       object,
       nextTime,
       property,
-      moving.value as SharedSceneTransformValueMap[typeof property]
+      moving.value as SharedSceneChannelValueMap[typeof property]
     );
-    updateSharedScenePropertyKeyframe(object, nextTime, property, {
+    updateSharedSceneChannelKeyframe(object, nextTime, property, {
       easing: moving.easing,
       bezier: moving.bezier,
     });
@@ -148,19 +156,21 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
     const sampleObject = findObject(sampleRoot, objectId);
     if (!sampleObject) return;
 
-    const value: SharedSceneTransformValueMap[typeof property] = (
-      property === 'position'
-        ? sampleObject.position.toArray()
-        : property === 'rotation'
-          ? sampleObject.quaternion.toArray()
-          : sampleObject.scale.toArray()
-    ) as SharedSceneTransformValueMap[typeof property];
+    const value: SharedSceneChannelValueMap[typeof property] = (
+      property === 'positionX' ? sampleObject.position.x
+        : property === 'positionY' ? sampleObject.position.y
+          : property === 'positionZ' ? sampleObject.position.z
+            : property === 'rotationX' ? THREE.MathUtils.radToDeg(sampleObject.rotation.x)
+              : property === 'rotationY' ? THREE.MathUtils.radToDeg(sampleObject.rotation.y)
+                : property === 'rotationZ' ? THREE.MathUtils.radToDeg(sampleObject.rotation.z)
+                  : sampleObject.scale.toArray()
+    ) as SharedSceneChannelValueMap[typeof property];
 
     const root = parseShared3DScene(document);
     if (!root) return;
     const object = findObject(root, objectId);
     if (!object) return;
-    upsertSharedScenePropertyKeyframe(object, time, property, value);
+    upsertSharedSceneChannelKeyframe(object, time, property, value);
     onDocumentChange(serializeShared3DScene(root));
     onSelectObject(objectId);
     setSelectedKey({ objectId, time, property });
@@ -171,7 +181,7 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
     const root = parseShared3DScene(document);
     if (!root) return;
     const object = findObject(root, objectId);
-    if (!object || !removeSharedScenePropertyKeyframe(object, time, property)) return;
+    if (!object || !removeSharedSceneChannelKeyframe(object, time, property)) return;
     onDocumentChange(serializeShared3DScene(root));
     setSelectedKey(null);
   };
