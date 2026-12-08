@@ -52,6 +52,7 @@ import { decodeRotoAlpha, processRotoAlpha } from '../engine/rotoBrush';
 import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engine/volumetricFluid3d';
 import { getText3DPreviewAspect, Text3DAnimatorRenderer } from '../engine/text3dAnimatorRenderer';
 import { applyContentAwareFill } from '../engine/contentAwareFill';
+import { normalizeTrimIntervals, traceAlphaContours, type TextOutlineContour } from '../engine/textOutline';
 
 interface TextFluidPreviewCache {
   signature: string;
@@ -86,6 +87,7 @@ export interface MediaCache {
   textFluidPreviews: Map<string, TextFluidPreviewCache>;
   rotoBrushMasks: Map<string, { signature: string; alpha: string; canvas: HTMLCanvasElement }>;
   textPathCaches: Map<string, { signature: string; path: SVGPathElement; length: number; midpoint: DOMPoint }>;
+  textOutlineCaches: Map<string, { signature: string; contours: TextOutlineContour[]; totalLength: number; scale: number }>;
   text3DRenderer: Text3DAnimatorRenderer;
   /** CPU-rendered OpenFX frames and API-independent OverlayInteractV2 preview commands. */
   nativeOpenFxFrames: Map<string, ImageData>;
@@ -108,6 +110,7 @@ export function createMediaCache(): MediaCache {
     textFluidPreviews: new Map(),
     rotoBrushMasks: new Map(),
     textPathCaches: new Map(),
+    textOutlineCaches: new Map(),
     text3DRenderer: new Text3DAnimatorRenderer(),
     nativeOpenFxFrames: new Map(),
     nativeOpenFxOverlays: new Map(),
@@ -3883,16 +3886,16 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       renderCtx.rotate(animRotation);
       renderCtx.scale(animScale * animScaleX, animScale * animScaleY);
       if (animBlur > 0) renderCtx.filter = 'blur(' + animBlur.toFixed(1) + 'px)';
-      const drawTextLines = (mode: 'fill' | 'stroke', offsetX = 0, offsetY = 0) => {
+      const drawTextLines = (targetCtx: CanvasRenderingContext2D, mode: 'fill' | 'stroke', offsetX = 0, offsetY = 0) => {
         const innerWidth = Math.max(1, baseW - textPadding * 2);
         textLines.forEach((line, index) => {
           const y = (index - (textLines.length - 1) / 2) * leadingPx - baselineShiftPx + offsetY;
           const justifyLine = tp.align === 'justify' && index < textLines.length - 1;
           if (tp.textPathMode && tp.textPathMode !== 'none' && !justifyLine) {
             const characters = Array.from(line);
-            const previousTextAlign = renderCtx.textAlign;
-            renderCtx.textAlign = 'center';
-            const advances = characters.map((character) => Math.max(0, renderCtx.measureText(character).width + tp.letterSpacing));
+            const previousTextAlign = targetCtx.textAlign;
+            targetCtx.textAlign = 'center';
+            const advances = characters.map((character) => Math.max(0, targetCtx.measureText(character).width + tp.letterSpacing));
             const lineWidth = Math.max(0, advances.reduce((sum, value) => sum + value, 0) - tp.letterSpacing);
             let cursor = -lineWidth / 2;
             const radius = Math.max(80, Math.min(1200, tp.textPathRadius ?? 360));
@@ -3902,7 +3905,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             characters.forEach((character, characterIndex) => {
               const advance = advances[characterIndex] ?? tp.fontSize * 0.5;
               const centerX = cursor + advance / 2;
-              let pathX = centerX;
+              const firstMargin = Math.max(-lineWidth, Math.min(lineWidth, tp.textPathFirstMargin ?? 0));
+              const lastMargin = Math.max(-lineWidth, Math.min(lineWidth, tp.textPathLastMargin ?? 0));
+              const usableLineWidth = Math.max(1, lineWidth - firstMargin - lastMargin);
+              const pathDistance = ((centerX + lineWidth / 2) / Math.max(1, lineWidth)) * usableLineWidth + firstMargin;
+              const pathCenterX = pathDistance - lineWidth / 2;
+              let pathX = tp.textPathMode === 'custom' ? centerX : pathCenterX;
               let pathY = y;
               let rotation = 0;
               if (tp.textPathMode === 'custom' && tp.textPathData?.trim()) {
@@ -3942,48 +3950,48 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
                   mediaCache.textPathCaches.delete(clip.id);
                 }
               } else if (tp.textPathMode === 'arc-up' || tp.textPathMode === 'arc-down') {
-                const angle = centerX / radius;
+                const angle = pathCenterX / radius;
                 const direction = tp.textPathMode === 'arc-up' ? 1 : -1;
                 pathY += direction * (radius * (1 - Math.cos(angle)) - sagitta / 2);
                 rotation = direction * angle;
               } else if (tp.textPathMode === 'wave') {
                 const wavelength = Math.max(80, Math.min(1600, tp.textPathRadius ?? 360));
-                const phase = (centerX / wavelength) * Math.PI * 2;
+                const phase = (pathCenterX / wavelength) * Math.PI * 2;
                 pathY += Math.sin(phase) * amplitude;
                 rotation = Math.atan2(amplitude * Math.PI * 2 * Math.cos(phase), wavelength);
               }
-              renderCtx.save();
-              renderCtx.translate(pathX + offsetX, pathY);
-              renderCtx.rotate(rotation);
-              if (mode === 'stroke') renderCtx.strokeText(character, 0, 0);
-              else renderCtx.fillText(character, 0, 0);
-              renderCtx.restore();
+              targetCtx.save();
+              targetCtx.translate(pathX + offsetX, pathY);
+              targetCtx.rotate(rotation);
+              if (mode === 'stroke') targetCtx.strokeText(character, 0, 0);
+              else targetCtx.fillText(character, 0, 0);
+              targetCtx.restore();
               cursor += advance;
             });
-            renderCtx.textAlign = previousTextAlign;
+            targetCtx.textAlign = previousTextAlign;
             return;
           }
           if (justifyLine) {
             const words = line.trim().split(/\s+/).filter(Boolean);
             if (words.length > 1) {
-              const widths = words.map((word) => renderCtx.measureText(word).width);
+              const widths = words.map((word) => targetCtx.measureText(word).width);
               const gap = Math.max(0, (innerWidth - widths.reduce((sum, width) => sum + width, 0)) / (words.length - 1));
               let cursorX = -baseW / 2 + textPadding + offsetX;
-              renderCtx.textAlign = 'left';
+              targetCtx.textAlign = 'left';
               words.forEach((word, wordIndex) => {
-                if (mode === 'stroke') renderCtx.strokeText(word, cursorX, y);
-                else renderCtx.fillText(word, cursorX, y);
+                if (mode === 'stroke') targetCtx.strokeText(word, cursorX, y);
+                else targetCtx.fillText(word, cursorX, y);
                 cursorX += widths[wordIndex] + gap;
               });
               return;
             }
           }
           const lineAlign = tp.align === 'justify' ? 'left' : tp.align;
-          renderCtx.textAlign = lineAlign;
+          targetCtx.textAlign = lineAlign;
           const x = lineAlign === 'left' ? -baseW / 2 + textPadding + offsetX
             : lineAlign === 'right' ? baseW / 2 - textPadding + offsetX : offsetX;
-          if (mode === 'stroke') renderCtx.strokeText(line, x, y);
-          else renderCtx.fillText(line, x, y);
+          if (mode === 'stroke') targetCtx.strokeText(line, x, y);
+          else targetCtx.fillText(line, x, y);
         });
       };
       if (animRevealMode === 1 || animRevealMode === 2 || animRevealMode === 3 || animRevealMode === 4) {
@@ -4063,7 +4071,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         renderCtx.shadowBlur = 0;
         for (let step = steps; step >= 1; step--) {
           const amount = extrusionDepth * (step / steps);
-          drawTextLines('fill', amount * Math.cos(extrusionAngle), amount * Math.sin(extrusionAngle));
+          drawTextLines(renderCtx, 'fill', amount * Math.cos(extrusionAngle), amount * Math.sin(extrusionAngle));
         }
       }
 
@@ -4094,23 +4102,101 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
       const outlineWidth = Math.max(0, Math.min(24, (tp.strokeWidth ?? 0) + animStrokeWidth));
       if (trimPathEnabled && tp.trimPath) {
-        const start = ((trimStart + trimOffset) % 100 + 100) % 100;
-        const end = ((trimEnd + trimOffset) % 100 + 100) % 100;
-        renderCtx.save();
-        renderCtx.beginPath();
-        if (trimEnd - trimStart >= 99.999) {
-          renderCtx.rect(-baseW / 2 - 2, -baseH / 2 - 2, baseW + 4, baseH + 4);
-        } else if (end >= start) {
-          renderCtx.rect(-baseW / 2 + baseW * start / 100, -baseH / 2 - 2, Math.max(0.01, baseW * (end - start) / 100), baseH + 4);
-        } else {
-          renderCtx.rect(-baseW / 2 + baseW * start / 100, -baseH / 2 - 2, Math.max(0.01, baseW * (100 - start) / 100), baseH + 4);
-          renderCtx.rect(-baseW / 2, -baseH / 2 - 2, Math.max(0.01, baseW * end / 100), baseH + 4);
+        const signature = [
+          renderText, tp.fontFamily ?? 'Plus Jakarta Sans', tp.fontWeight, tp.fontStyle ?? 'normal',
+          tp.fontSize, tp.letterSpacing + animTracking, tp.align, leadingPx, baselineShiftPx,
+          tp.textPathMode ?? 'none', tp.textPathData ?? '', tp.textPathRadius ?? 0, tp.textPathAmplitude ?? 0,
+          tp.textPathFirstMargin ?? 0, tp.textPathLastMargin ?? 0, baseW, baseH,
+        ].join('|');
+        let outline = mediaCache.textOutlineCaches.get(clip.id);
+        if (!outline || outline.signature !== signature) {
+          try {
+          const outlineScale = Math.max(0.5, Math.min(3, 2048 / Math.max(1, baseW, baseH)));
+          const outlineCanvas = document.createElement('canvas');
+          outlineCanvas.width = Math.max(1, Math.ceil(baseW * outlineScale));
+          outlineCanvas.height = Math.max(1, Math.ceil(baseH * outlineScale));
+          const outlineCtx = outlineCanvas.getContext('2d', { willReadFrequently: true });
+          if (outlineCtx) {
+            outlineCtx.clearRect(0, 0, outlineCanvas.width, outlineCanvas.height);
+            outlineCtx.font = renderCtx.font;
+            outlineCtx.textAlign = tp.align === 'justify' ? 'left' : tp.align;
+            outlineCtx.textBaseline = 'middle';
+            if ('letterSpacing' in outlineCtx) {
+              (outlineCtx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = String(tp.letterSpacing + animTracking) + 'px';
+            }
+            outlineCtx.save();
+            outlineCtx.translate(outlineCanvas.width / 2, outlineCanvas.height / 2);
+            outlineCtx.scale(outlineScale, outlineScale);
+            outlineCtx.fillStyle = '#FFFFFF';
+            outlineCtx.globalAlpha = 1;
+            outlineCtx.shadowColor = 'rgba(0,0,0,0)';
+            outlineCtx.shadowBlur = 0;
+            outlineCtx.filter = 'none';
+            drawTextLines(outlineCtx, 'fill');
+            outlineCtx.restore();
+            const pixels = outlineCtx.getImageData(0, 0, outlineCanvas.width, outlineCanvas.height).data;
+            const alpha = new Uint8Array(outlineCanvas.width * outlineCanvas.height);
+            for (let index = 0; index < alpha.length; index += 1) alpha[index] = pixels[index * 4 + 3];
+            const contours = traceAlphaContours(alpha, outlineCanvas.width, outlineCanvas.height, 112).map((contour) => ({
+              length: contour.length / outlineScale,
+              points: contour.points.map((point) => ({
+                x: (point.x - outlineCanvas.width / 2) / outlineScale,
+                y: (point.y - outlineCanvas.height / 2) / outlineScale,
+              })),
+            }));
+            outline = {
+              signature,
+              contours,
+              totalLength: contours.reduce((sum, contour) => sum + contour.length, 0),
+              scale: outlineScale,
+            };
+            mediaCache.textOutlineCaches.set(clip.id, outline);
+            while (mediaCache.textOutlineCaches.size > 12) {
+              const oldestClipId = mediaCache.textOutlineCaches.keys().next().value;
+              if (!oldestClipId || oldestClipId === clip.id) break;
+              mediaCache.textOutlineCaches.delete(oldestClipId);
+            }
+          }
+          } catch {
+            outline = undefined;
+            mediaCache.textOutlineCaches.delete(clip.id);
+          }
         }
-        renderCtx.clip();
+        renderCtx.save();
         renderCtx.lineJoin = 'round';
+        renderCtx.lineCap = 'round';
         renderCtx.lineWidth = Math.max(0.1, Math.min(48, tp.trimPath.strokeWidth));
         renderCtx.strokeStyle = tp.trimPath.strokeColor;
-        drawTextLines('stroke');
+        if (outline && outline.totalLength > 0) {
+          const intervals = normalizeTrimIntervals(trimStart, trimEnd, trimOffset)
+            .map(([start, end]) => [start / 100 * outline!.totalLength, end / 100 * outline!.totalLength] as [number, number]);
+          renderCtx.beginPath();
+          let contourOffset = 0;
+          for (const contour of outline.contours) {
+            const points = contour.points;
+            for (let pointIndex = 1; pointIndex < points.length; pointIndex += 1) {
+              const first = points[pointIndex - 1];
+              const second = points[pointIndex];
+              const segmentLength = Math.hypot(second.x - first.x, second.y - first.y);
+              if (segmentLength <= 0.0001) continue;
+              const segmentStart = contourOffset;
+              const segmentEnd = contourOffset + segmentLength;
+              for (const [rangeStart, rangeEnd] of intervals) {
+                const visibleStart = Math.max(segmentStart, rangeStart);
+                const visibleEnd = Math.min(segmentEnd, rangeEnd);
+                if (visibleEnd <= visibleStart) continue;
+                const t0 = (visibleStart - segmentStart) / segmentLength;
+                const t1 = (visibleEnd - segmentStart) / segmentLength;
+                renderCtx.moveTo(first.x + (second.x - first.x) * t0, first.y + (second.y - first.y) * t0);
+                renderCtx.lineTo(first.x + (second.x - first.x) * t1, first.y + (second.y - first.y) * t1);
+              }
+              contourOffset = segmentEnd;
+            }
+          }
+          renderCtx.stroke();
+        } else {
+          drawTextLines(renderCtx, 'stroke');
+        }
         renderCtx.restore();
       } else if (tp.strokeEnabled !== false && (outlineWidth > 0 || digitalOverlay === 19)) {
         renderCtx.lineJoin = 'round';
@@ -4118,7 +4204,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         renderCtx.strokeStyle = digitalOverlay === 19 ? '#38BDF8' : tp.strokeGradient
           ? createLayerGradient(renderCtx, tp.strokeGradient, baseW, baseH)
           : (tp.strokeColor ?? '#0F172A');
-        drawTextLines('stroke');
+        drawTextLines(renderCtx, 'stroke');
       }
 
       const textBevelSize = clip.is3D ? Math.max(0, Math.min(24, tp.bevelSize ?? 0)) : 0;
@@ -4130,7 +4216,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           renderCtx.lineJoin = 'round';
           renderCtx.lineWidth = Math.max(0.5, textBevelSize * 2 * (pass / bevelPasses));
           renderCtx.strokeStyle = tp.bevelColor ?? '#F8FAFC';
-          drawTextLines('stroke', -Math.cos(extrusionAngle) * textBevelSize * 0.25, -Math.sin(extrusionAngle) * textBevelSize * 0.25);
+          drawTextLines(renderCtx, 'stroke', -Math.cos(extrusionAngle) * textBevelSize * 0.25, -Math.sin(extrusionAngle) * textBevelSize * 0.25);
           renderCtx.restore();
         }
       }
@@ -4262,7 +4348,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         }
         renderCtx.textAlign = tp.align === 'justify' ? 'left' : tp.align;
       } else {
-        drawTextLines('fill');
+        drawTextLines(renderCtx, 'fill');
       }
 
       renderCtx.shadowColor = 'rgba(0,0,0,0)';

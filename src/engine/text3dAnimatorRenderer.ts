@@ -51,7 +51,7 @@ export function resolveText3DMode(variant: number): Text3DMode {
   }
 }
 interface GlyphState {
-  mesh: THREE.Mesh<TextGeometry, THREE.MeshPhysicalMaterial>;
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshPhysicalMaterial>;
   index: number;
   basePosition: THREE.Vector3;
   baseRotation: THREE.Euler;
@@ -265,115 +265,6 @@ function fontSupportsText(font: Font, text: string): boolean {
   return [...text.replace(/\r?\n/g, ' ')].every((character) => character === ' ' || character === '\t' || Boolean(glyphs[character]));
 }
 
-function createRasterTextMaterial(options: Text3DRenderOptions, base: THREE.MeshPhysicalMaterial): THREE.MeshPhysicalMaterial {
-  const canvas = document.createElement('canvas');
-  const aspect = getText3DPreviewAspect(options.variant, options.width, options.height);
-  const outputScale = Math.max(0.5, Math.min(2, options.outputScale ?? 1));
-  const visibleWidth = Math.max(1, Math.min(options.width, options.height * aspect));
-  canvas.width = Math.max(1536, Math.min(4096, Math.ceil((visibleWidth * outputScale * 2) / 64) * 64));
-  canvas.height = Math.max(512, Math.min(2048, Math.round(canvas.width / aspect)));
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Unable to create 3D text texture canvas.');
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  const family = (options.fontFamily ?? 'system-ui').replace(/["\\]/g, '');
-  let fontPx = Math.max(34, Math.min(190, options.fontSize * 2.6));
-  const maxWidth = canvas.width - 96;
-  const lines = options.text.split(/\r?\n/);
-  const setFont = () => { context.font = `800 ${fontPx}px "${family}", system-ui, sans-serif`; };
-  setFont();
-  for (let attempt = 0; attempt < 18; attempt++) {
-    const widest = Math.max(0, ...lines.map((line) => context.measureText(line).width));
-    const totalHeight = lines.length * fontPx * 1.18;
-    if (widest <= maxWidth && totalHeight <= canvas.height - 64) break;
-    fontPx *= 0.88;
-    setFont();
-  }
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.fillStyle = options.color;
-  context.shadowColor = 'rgba(0,0,0,.38)';
-  context.shadowBlur = 3;
-  context.lineJoin = 'round';
-  context.strokeStyle = 'rgba(3,10,20,.48)';
-  context.lineWidth = Math.max(2, fontPx * 0.025);
-  const lineHeight = fontPx * 1.18;
-  const firstY = canvas.height * 0.5 - (lines.length - 1) * lineHeight * 0.5;
-  lines.forEach((line, index) => {
-    const y = firstY + index * lineHeight;
-    context.strokeText(line, canvas.width * 0.5, y, maxWidth);
-    context.fillText(line, canvas.width * 0.5, y, maxWidth);
-  });
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  base.map = texture;
-  base.transparent = true;
-  base.side = THREE.DoubleSide;
-  base.needsUpdate = true;
-  return base;
-}
-
-
-function createCpuExtrudedTextFallback(options: Editable3DTextOptions): HTMLCanvasElement | null {
-  try {
-    const canvas = document.createElement('canvas');
-    const width = Math.max(480, Math.min(2048, Math.ceil(options.width * 1.5)));
-    const height = Math.max(270, Math.min(1280, Math.ceil(options.height * 1.5)));
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext('2d');
-    if (!context) return null;
-    const lines = options.text.split(/\r?\n/);
-    const family = (options.fontFamily ?? 'Arial').replace(/["\\]/g, '');
-    let fontSize = THREE.MathUtils.clamp(options.fontSize * 1.45, 26, 190);
-    const weight = Math.round(THREE.MathUtils.clamp(options.fontWeight ?? 700, 100, 900));
-    const style = options.fontStyle === 'italic' ? 'italic' : 'normal';
-    const maxWidth = width - 72;
-    const setFont = () => { context.font = `${style} ${weight} ${fontSize}px "${family}", Arial, sans-serif`; };
-    setFont();
-    for (let attempt = 0; attempt < 20; attempt++) {
-      const widest = Math.max(0, ...lines.map((line) => context.measureText(line).width));
-      if (widest <= maxWidth && lines.length * fontSize * 1.2 <= height - 48) break;
-      fontSize *= 0.88;
-      setFont();
-    }
-    const lineHeight = Math.max(fontSize, (options.lineHeight ?? options.fontSize * 1.18) * 1.5);
-    const firstY = height * 0.5 - (lines.length - 1) * lineHeight * 0.5;
-    const extrusion = THREE.MathUtils.clamp(options.extrusionDepth * 1.35, 1, 54);
-    const angle = (options.extrusionAngle ?? 60) * Math.PI / 180;
-    const stepCount = Math.round(THREE.MathUtils.clamp(extrusion / 2, 2, 28));
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.lineJoin = 'round';
-    context.shadowBlur = 0;
-    // CPU fallback keeps the selected system/imported font and visible depth when
-    // WebGL is unavailable; the normal path above remains real editable mesh geometry.
-    for (let step = stepCount; step >= 1; step--) {
-      const amount = step / stepCount;
-      context.fillStyle = options.sideColor || '#334155';
-      context.strokeStyle = options.sideColor || '#334155';
-      context.lineWidth = Math.max(1, fontSize * 0.015);
-      lines.forEach((line, index) => {
-        const x = width * 0.5 + Math.cos(angle) * extrusion * amount;
-        const y = firstY + index * lineHeight - Math.sin(angle) * extrusion * amount;
-        context.strokeText(line, x, y, maxWidth);
-        context.fillText(line, x, y, maxWidth);
-      });
-    }
-    context.fillStyle = options.color;
-    context.strokeStyle = options.color;
-    context.lineWidth = Math.max(1, fontSize * 0.012);
-    lines.forEach((line, index) => {
-      const y = firstY + index * lineHeight;
-      context.strokeText(line, width * 0.5, y, maxWidth);
-      context.fillText(line, width * 0.5, y, maxWidth);
-    });
-    return canvas;
-  } catch {
-    return null;
-  }
-}
-
 function textGeometry(text: string, font: Font, depth = 0.18): TextGeometry {
   const geometry = new TextGeometry(text || ' ', {
     font, size: 1, depth: Math.max(0.04, depth), curveSegments: 8,
@@ -389,8 +280,123 @@ function textGeometry(text: string, font: Font, depth = 0.18): TextGeometry {
   geometry.computeVertexNormals();
   return geometry;
 }
+function splitTextGlyphs(text: string): string[] {
+  const intl = Intl as unknown as {
+    Segmenter?: new (locale?: string, options?: { granularity: 'grapheme' }) => {
+      segment(value: string): Iterable<{ segment: string }>;
+    };
+  };
+  if (intl.Segmenter) {
+    return Array.from(new intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text), (item) => item.segment);
+  }
+  return Array.from(text);
+}
+
+function makeRasterGlyphs(
+  root: THREE.Group,
+  text: string,
+  options: Text3DRenderOptions,
+  material: THREE.MeshPhysicalMaterial,
+  mode: Text3DMode = 'extruded',
+): GlyphState[] {
+  const lines = text.split(/\r?\n/);
+  const family = (options.fontFamily ?? 'system-ui').replace(/["\\]/g, '');
+  const fontPx = 176;
+  const advanceContext = document.createElement('canvas').getContext('2d');
+  if (!advanceContext) return [];
+  advanceContext.font = '800 ' + fontPx + 'px "' + family + '", system-ui, sans-serif';
+  const measured = lines.map((line) => splitTextGlyphs(line).map((character) => ({
+    character,
+    width: Math.max(0, advanceContext.measureText(character).width),
+  })));
+  const widest = Math.max(1, ...measured.map((line) => line.reduce((sum, item) => sum + item.width, 0)));
+  const scale = Math.min(4.1 / widest, 1.08 / Math.max(fontPx, lines.length * fontPx * 1.18));
+  const lineHeight = fontPx * 1.18 * scale;
+  const glyphs: GlyphState[] = [];
+  let globalIndex = 0;
+  measured.forEach((line, lineIndex) => {
+    const totalWidth = line.reduce((sum, item) => sum + item.width * scale, 0);
+    let cursor = -totalWidth * 0.5;
+    for (const item of line) {
+      const advance = item.width * scale;
+      if (!/\s/.test(item.character)) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256;
+        canvas.height = 256;
+        const context = canvas.getContext('2d');
+        if (context) {
+          context.clearRect(0, 0, canvas.width, canvas.height);
+          context.font = '800 ' + fontPx + 'px "' + family + '", system-ui, sans-serif';
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          context.fillStyle = '#FFFFFF';
+          context.strokeStyle = '#FFFFFF';
+          context.lineJoin = 'round';
+          context.lineWidth = 1.25;
+          context.strokeText(item.character, canvas.width * 0.5, canvas.height * 0.5);
+          context.fillText(item.character, canvas.width * 0.5, canvas.height * 0.5);
+          const texture = new THREE.CanvasTexture(canvas);
+          texture.colorSpace = THREE.SRGBColorSpace;
+          texture.minFilter = THREE.LinearMipmapLinearFilter;
+          texture.magFilter = THREE.LinearFilter;
+          const glyphMaterial = material.clone();
+          glyphMaterial.map = texture;
+          glyphMaterial.transparent = true;
+          glyphMaterial.alphaTest = 0.01;
+          glyphMaterial.side = THREE.DoubleSide;
+          const width = Math.max(0.08, advance * 0.96);
+          const height = 0.86;
+          const geometry = new THREE.PlaneGeometry(width, height);
+          const mesh = new THREE.Mesh(geometry, glyphMaterial);
+          let position = new THREE.Vector3(
+            cursor + advance * 0.5,
+            ((lines.length - 1) * 0.5 - lineIndex) * lineHeight,
+            0,
+          );
+          let rotation = new THREE.Euler();
+          if (mode === 'cylinder') {
+            const angle = globalIndex / Math.max(1, measured.reduce((sum, row) => sum + row.length, 0)) * Math.PI * 2;
+            position = new THREE.Vector3(Math.sin(angle) * 1.34, position.y, Math.cos(angle) * 1.34);
+            rotation = new THREE.Euler(0, angle, 0);
+          } else if (mode === 'sphere-orbit' || mode === 'orbit') {
+            const angle = globalIndex / Math.max(1, measured.reduce((sum, row) => sum + row.length, 0) - 1) * Math.PI * 2 - Math.PI;
+            position = new THREE.Vector3(Math.cos(angle) * 1.72, Math.sin(angle * 2) * 0.18 + position.y * 0.25, Math.sin(angle) * 1.72);
+            rotation = new THREE.Euler(0, -angle, 0);
+          } else if (mode === 'helix') {
+            const angle = globalIndex * 0.64;
+            position = new THREE.Vector3(Math.cos(angle) * 0.82, position.y + (globalIndex - (measured.reduce((sum, row) => sum + row.length, 0) - 1) * 0.5) * 0.16, Math.sin(angle) * 0.82);
+            rotation = new THREE.Euler(0, -angle, 0);
+          } else if (mode === 'ribbon') {
+            const count = Math.max(1, measured.reduce((sum, row) => sum + row.length, 0));
+            const t = globalIndex / Math.max(1, count - 1);
+            position.y += Math.sin(t * Math.PI * 2) * 0.22;
+            position.z = Math.cos(t * Math.PI * 2) * 0.32;
+            rotation = new THREE.Euler(0, -Math.sin(t * Math.PI * 2) * 0.52, Math.sin(t * Math.PI * 2) * 0.08);
+          }
+          mesh.position.copy(position);
+          mesh.rotation.copy(rotation);
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          root.add(mesh);
+          glyphs.push({
+            mesh,
+            index: globalIndex,
+            basePosition: position.clone(),
+            baseRotation: rotation.clone(),
+            velocity: new THREE.Vector3(Math.sin(globalIndex * 91.7) * 1.8, Math.cos(globalIndex * 13.3) * 1.5 + 0.5, Math.cos(globalIndex * 31.9) * 1.7),
+            spin: new THREE.Vector3(Math.sin(globalIndex * 3.1), Math.cos(globalIndex * 1.9), Math.sin(globalIndex * 6.7)).multiplyScalar(1.8),
+          });
+        }
+      }
+      cursor += advance + 0.035;
+      globalIndex += 1;
+    }
+  });
+  return glyphs;
+}
+
 function makeGlyphs(root: THREE.Group, text: string, font: Font, material: THREE.MeshPhysicalMaterial, mode: Text3DMode): GlyphState[] {
-  const chars = [...text.replace(/\n/g, ' ')];
+  const chars = splitTextGlyphs(text.replace(/\n/g, ' '));
   const pieces = chars.map((char) => {
     const geometry = textGeometry(char, font, 0.08);
     return { geometry, width: Math.max(0.16, geometry.boundingBox ? geometry.boundingBox.max.x - geometry.boundingBox.min.x : 0.4) };
@@ -506,15 +512,6 @@ export class Text3DAnimatorRenderer {
     const material = createMaterial(options.variant, options.color);
     const mode = resolveText3DMode(options.variant);
     const rasterText = !fontSupportsText(font, options.text);
-    const rasterMaterial = rasterText ? createRasterTextMaterial(options, material.clone()) : null;
-    const makeRasterPanel = (width = 4.25, height = 1.25) => {
-      if (!rasterMaterial) throw new Error('Raster text panel requested for supported font glyphs.');
-      const geometry = new THREE.BoxGeometry(width, height, 0.14);
-      const side = material.clone();
-      const front = rasterMaterial.clone();
-      const back = rasterMaterial.clone();
-      return new THREE.Mesh(geometry, [side.clone(), side.clone(), side.clone(), side.clone(), front, back]);
-    };
     let mainMesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]> | null = null;
     let orbitGroup: THREE.Group | null = null;
     let cylinder: THREE.Mesh | null = null;
@@ -539,18 +536,34 @@ export class Text3DAnimatorRenderer {
         new THREE.Euler(0, Math.PI / 2, 0), new THREE.Euler(0, -Math.PI / 2, 0),
         new THREE.Euler(-Math.PI / 2, 0, 0), new THREE.Euler(Math.PI / 2, 0, 0),
       ];
+      const prototypeGroup = new THREE.Group();
+      const prototypeGlyphs = rasterText
+        ? makeRasterGlyphs(prototypeGroup, options.text, options, material.clone(), 'extruded')
+        : makeGlyphs(prototypeGroup, options.text, font, material.clone(), 'extruded');
+      const faceBounds = new THREE.Box3().setFromObject(prototypeGroup);
+      const faceSize = faceBounds.getSize(new THREE.Vector3());
+      const faceFit = Math.min(1.88 / Math.max(0.1, faceSize.x), 1.08 / Math.max(0.1, faceSize.y), 1);
       positions.forEach((position, index) => {
-        const face = rasterText
-          ? makeRasterPanel(1.95, 1.08)
-          : new THREE.Mesh(textGeometry(options.text, font, 0.075), material.clone());
-        if (!rasterText) {
-          const bounds = face.geometry.boundingBox ?? new THREE.Box3();
-          const fit = Math.min(1.9 / Math.max(0.1, bounds.max.x - bounds.min.x), 1.1 / Math.max(0.1, bounds.max.y - bounds.min.y));
-          face.scale.setScalar(fit);
-        }
-        face.position.copy(position);
-        face.rotation.copy(rotations[index]);
-        animatedGroup.add(face);
+        const faceGroup = index === 0 ? prototypeGroup : new THREE.Group();
+        const faceGlyphs = index === 0 ? prototypeGlyphs : prototypeGlyphs.map((prototype) => {
+          const mesh = prototype.mesh.clone();
+          mesh.position.copy(prototype.basePosition);
+          mesh.rotation.copy(prototype.baseRotation);
+          faceGroup.add(mesh);
+          return {
+            ...prototype,
+            mesh,
+            basePosition: prototype.basePosition.clone(),
+            baseRotation: prototype.baseRotation.clone(),
+            velocity: prototype.velocity.clone(),
+            spin: prototype.spin.clone(),
+          };
+        });
+        faceGroup.scale.setScalar(faceFit);
+        faceGroup.position.copy(position);
+        faceGroup.rotation.copy(rotations[index]);
+        animatedGroup.add(faceGroup);
+        glyphs.push(...faceGlyphs);
       });
     } else if (mode === 'cylinder') {
       cylinder = new THREE.Mesh(
@@ -558,22 +571,10 @@ export class Text3DAnimatorRenderer {
         new THREE.MeshPhysicalMaterial({ color: 0x102536, metalness: 0.74, roughness: 0.22, transparent: true, opacity: 0.2, wireframe: true }),
       );
       animatedGroup.add(cylinder);
-      if (rasterText && rasterMaterial) {
-        const curvedGeometry = new THREE.PlaneGeometry(2.75, 1.08, 64, 1);
-        const vertices = curvedGeometry.getAttribute('position') as THREE.BufferAttribute;
-        const radius = 1.34;
-        for (let vertex = 0; vertex < vertices.count; vertex++) {
-          const x = vertices.getX(vertex);
-          const theta = x / radius;
-          vertices.setXYZ(vertex, Math.sin(theta) * radius, vertices.getY(vertex), Math.cos(theta) * radius);
-        }
-        curvedGeometry.computeVertexNormals();
-        mainMesh = new THREE.Mesh(curvedGeometry, rasterMaterial.clone());
-        mainMesh.castShadow = true;
-        animatedGroup.add(mainMesh);
-      } else {
-        glyphs = makeGlyphs(animatedGroup, options.text, font, material, mode);
-      }
+      glyphs = rasterText
+        ? makeRasterGlyphs(animatedGroup, options.text, options, material.clone(), 'cylinder')
+        : makeGlyphs(animatedGroup, options.text, font, material.clone(), 'cylinder');
+
     } else if (mode === 'sphere-orbit' || mode === 'orbit') {
       const sphere = new THREE.Mesh(
         new THREE.SphereGeometry(0.76, 48, 32),
@@ -589,27 +590,15 @@ export class Text3DAnimatorRenderer {
           new THREE.TorusGeometry(1.55, 0.016, 8, 128),
           new THREE.MeshBasicMaterial({ color: 0x63D8FF, transparent: true, opacity: 0.62 }),
         ));
-        mainMesh = rasterText
-          ? makeRasterPanel(2.8, 0.9)
-          : new THREE.Mesh(textGeometry(options.text, font, 0.12), material.clone());
-        mainMesh.position.set(1.52, 0, 0);
-        mainMesh.rotation.y = Math.PI / 2;
-        orbitGroup.add(mainMesh);
-      } else if (rasterText) {
-        mainMesh = makeRasterPanel(2.8, 0.9);
-        mainMesh.position.set(1.72, 0, 0);
-        mainMesh.rotation.y = Math.PI / 2;
-        orbitGroup.add(mainMesh);
-      } else {
-        glyphs = makeGlyphs(orbitGroup, options.text, font, material, mode);
       }
+      glyphs = rasterText
+        ? makeRasterGlyphs(orbitGroup, options.text, options, material.clone(), 'sphere-orbit')
+        : makeGlyphs(orbitGroup, options.text, font, material.clone(), 'sphere-orbit');
+
     } else if (mode === 'helix' || mode === 'ribbon' || mode === 'shatter' || mode === 'fold' || mode === 'parallax') {
-      if (rasterText) {
-        mainMesh = makeRasterPanel();
-        animatedGroup.add(mainMesh);
-      } else {
-        glyphs = makeGlyphs(animatedGroup, options.text, font, material, mode);
-      }
+      glyphs = rasterText
+        ? makeRasterGlyphs(animatedGroup, options.text, options, material.clone(), mode)
+        : makeGlyphs(animatedGroup, options.text, font, material.clone(), mode);
     } else {
       const depth = mode === 'flip' ? 0.24 : mode === 'camera-flythrough' ? 0.42 : 0.2;
       if (options.variant === 11) {
@@ -623,12 +612,9 @@ export class Text3DAnimatorRenderer {
         frame.position.copy(sign.position);
         animatedGroup.add(frame);
       }
-      mainMesh = rasterText
-        ? makeRasterPanel()
-        : new THREE.Mesh(textGeometry(options.text, font, depth), material);
-      mainMesh.castShadow = true;
-      mainMesh.receiveShadow = true;
-      animatedGroup.add(mainMesh);
+      glyphs = rasterText
+        ? makeRasterGlyphs(animatedGroup, options.text, options, material.clone())
+        : makeGlyphs(animatedGroup, options.text, font, material.clone(), 'extruded');
       if (options.variant === 9) {
         const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 9), new THREE.ShadowMaterial({ color: 0x000000, opacity: 0.36 }));
         floor.rotation.x = -Math.PI / 2;
@@ -648,15 +634,26 @@ export class Text3DAnimatorRenderer {
   }
 
   private disposeState(state: SceneState): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    const textures = new Set<THREE.Texture>();
     state.scene.traverse((object) => {
       const mesh = object as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
-      const material = mesh.material;
+      if (mesh.geometry && !geometries.has(mesh.geometry)) {
+        geometries.add(mesh.geometry);
+        mesh.geometry.dispose();
+      }
       const disposeMaterial = (item: THREE.Material) => {
+        if (materials.has(item)) return;
+        materials.add(item);
         const mapped = item as THREE.Material & { map?: THREE.Texture | null };
-        mapped.map?.dispose();
+        if (mapped.map && !textures.has(mapped.map)) {
+          textures.add(mapped.map);
+          mapped.map.dispose();
+        }
         item.dispose();
       };
+      const material = mesh.material;
       if (Array.isArray(material)) material.forEach(disposeMaterial);
       else if (material) disposeMaterial(material);
     });
@@ -937,7 +934,7 @@ export class Text3DAnimatorRenderer {
       this.states.set(options.clipId, state);
     }
     state.lastUsed = ++this.useClock;
-    while (this.states.size > 48) {
+    while (this.states.size > 12) {
       const oldest = [...this.states.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
       if (!oldest) break;
       this.disposeState(oldest[1]);
@@ -1028,6 +1025,22 @@ export class Text3DAnimatorRenderer {
       } else if (state.mainMesh) {
         state.mainMesh.position.set(travel * 0.8 * intensity, travel * 0.5 * intensity, travel * -0.65 * intensity);
         state.mainMesh.rotation.set(travel * 0.6, travel * 0.9, travel * 0.4);
+      }
+    }
+
+    if (state.glyphs.length > 0 && !['fold', 'parallax', 'ribbon', 'shatter'].includes(mode)) {
+      const revealDuration = Math.max(0.18, options.duration * 0.62);
+      const glyphCount = Math.max(1, ...state.glyphs.map((glyph) => glyph.index + 1));
+      for (const glyph of state.glyphs) {
+        const stagger = glyph.index / glyphCount * revealDuration * 0.7;
+        const reveal = easeOutCubic((localTime - stagger) / revealDuration);
+        glyph.mesh.position.copy(glyph.basePosition);
+        glyph.mesh.position.y += (1 - reveal) * 0.34;
+        glyph.mesh.scale.setScalar(0.62 + reveal * 0.38);
+        glyph.mesh.rotation.copy(glyph.baseRotation);
+        glyph.mesh.rotation.x += (1 - reveal) * 0.13;
+        glyph.mesh.rotation.y += (1 - reveal) * (glyph.index % 2 ? -0.11 : 0.11);
+        glyph.mesh.rotation.z += (1 - reveal) * (glyph.index % 2 ? -0.04 : 0.04);
       }
     }
 

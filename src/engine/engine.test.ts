@@ -82,7 +82,7 @@ import {
 } from './layerImporter';
 import { analyzeMotionTrack, applyTrackPointsToTargetClip } from './motionTracker';
 import { evaluateExpression, validateExpressionSyntax } from './expressions';
-import { evaluateTextAnimatorColor, evaluateTextAnimatorProperty, evaluateTextAnimatorWeights, evaluateTextContentAtTime, evaluateTextTrimPathValue, mixTextColor } from './textAnimator';
+import { evaluateTextAnimatorColor, evaluateTextAnimatorProperty, evaluateTextAnimatorWeights, evaluateTextContentAtTime, interpolateTextContent, evaluateTextTrimPathValue, mixTextColor } from './textAnimator';
 import { KINETIX_EFFECT_SDK_VERSION, listRegisteredEffectPlugins, registerEffectPlugin, renderRegisteredPluginEffect } from './effectPlugins';
 import { computeVideoScopes, generateSrtSubtitles } from './scopes';
 import { parseSrtSubtitles } from './srt';
@@ -90,6 +90,7 @@ import { muxWebMVideo } from './webmMuxer';
 import { TimelineClip } from '../types/editor';
 import { TEXT_ANIMATORS, getTextAnimatorDefinition } from '../data/textAnimators';
 import { TEXT_DESIGNS } from '../data/textDesigns';
+import { normalizeTrimIntervals, traceAlphaContours } from './textOutline';
 import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, SPHFluidSimulation, type HairGroomController } from './sceneSimulations3d';
@@ -1615,19 +1616,48 @@ test('AE-style text animator selectors and property keyframes evaluate per chara
   assert.equal(evaluateTextAnimatorColor(animator, 'fillColor', 0.5), '#808080');
   assert.equal(mixTextColor('#000000', '#FFFFFF', 0.25), '#404040');
 
+  assert.equal(interpolateTextContent('ABCD', 'WXYZ', 0), 'ABCD');
+  assert.equal(interpolateTextContent('ABCD', 'WXYZ', 0.5), 'WXCD');
+  assert.equal(interpolateTextContent('ABCD', 'WXYZ', 1), 'WXYZ');
   const contentKeyframes = [
-    { id: 'text-1', time: 1, value: 'HELLO', easing: 'linear' as const },
-    { id: 'text-2', time: 2, value: 'WORLD', easing: 'linear' as const },
+    { id: 'text-1', time: 1, value: 'WXYZ', easing: 'linear' as const },
+    { id: 'text-2', time: 2, value: 'EFGH', easing: 'linear' as const },
   ];
-  assert.equal(evaluateTextContentAtTime('Base', contentKeyframes, 0.5), 'Base');
-  assert.equal(evaluateTextContentAtTime('Base', contentKeyframes, 1.5), 'HELLO');
-  assert.equal(evaluateTextContentAtTime('Base', contentKeyframes, 2.5), 'WORLD');
+  assert.equal(evaluateTextContentAtTime('ABCD', contentKeyframes, 0), 'ABCD');
+  assert.equal(evaluateTextContentAtTime('ABCD', contentKeyframes, 0.5), 'WXCD');
+  assert.equal(evaluateTextContentAtTime('ABCD', contentKeyframes, 1.5), 'EFYZ');
+  assert.equal(evaluateTextContentAtTime('ABCD', contentKeyframes, 2.5), 'EFGH');
 
   const trimKeys = [
     { id: 's', time: 0, value: 0, easing: 'linear' as const },
     { id: 'e', time: 2, value: 100, easing: 'linear' as const },
   ];
   assert.equal(evaluateTextTrimPathValue(trimKeys, 1, 0), 50);
+});
+
+test('live text trim traces full glyph-mask contours and supports wrapped path-length intervals', () => {
+  const solidMask = new Uint8Array([
+    255, 255,
+    255, 255,
+  ]);
+  const solidContours = traceAlphaContours(solidMask, 2, 2, 128);
+  assert.equal(solidContours.length, 1);
+  assert.equal(solidContours[0].points.length, 5);
+  assert.equal(solidContours[0].length, 8);
+
+  const ringMask = new Uint8Array([
+    255, 255, 255,
+    255, 0, 255,
+    255, 255, 255,
+  ]);
+  const ringContours = traceAlphaContours(ringMask, 3, 3, 128);
+  assert.equal(ringContours.length, 2, 'outside glyph boundary and enclosed counter are both preserved');
+  assert.ok(ringContours[0].length > ringContours[1].length);
+
+  assert.deepEqual(normalizeTrimIntervals(20, 80, 0), [[20, 80]]);
+  assert.deepEqual(normalizeTrimIntervals(80, 20, 0), [[80, 100], [0, 20]]);
+  assert.deepEqual(normalizeTrimIntervals(0, 100, 35), [[0, 100]]);
+  assert.deepEqual(normalizeTrimIntervals(25, 25, 0), []);
 });
 
 test('color palette data remains available to the preset catalog', () => {

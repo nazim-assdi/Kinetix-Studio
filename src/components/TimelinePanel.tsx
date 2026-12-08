@@ -250,7 +250,6 @@ interface TimelinePanelProps {
   onDropEffect?: (clipId: string, effectType: EffectType) => void;
   onDropEffectToSelection?: (clipIds: string[], effectType: EffectType) => void;
   onDropPreset?: (clipId: string, item: MotionPresetItem) => void;
-  onDropTextAnimator?: (clipId: string, animatorId: string) => void;
   onDropPresetToSelection?: (clipIds: string[], item: MotionPresetItem) => void;
   onDropTransitionAtEditPoint?: (incomingClipId: string, item: MotionPresetItem) => void;
   onSetTransitionAtEditPoint?: (incomingClipId: string, transition: TimelineTransition | null) => void;
@@ -309,7 +308,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onDropEffect,
   onDropEffectToSelection,
   onDropPreset,
-  onDropTextAnimator,
   onDropPresetToSelection,
   onDropTransitionAtEditPoint,
   onSetTransitionAtEditPoint,
@@ -1834,12 +1832,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     onDragOver={(e) => {
                       e.preventDefault();
                       const hasTransitionPreset = Array.from(e.dataTransfer.types).includes('application/x-kinetix-transition');
-                      const hasTextAnimator = Array.from(e.dataTransfer.types).includes('application/x-kinetix-text-animator');
-                      if (hasTextAnimator && !track.locked) {
-                        e.dataTransfer.dropEffect = 'copy';
-                        setTransitionDropPreview(null);
-                        return;
-                      }
                       if (!hasTransitionPreset || track.locked) {
                         setTransitionDropPreview(null);
                         return;
@@ -1863,23 +1855,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       e.preventDefault();
                       setTransitionDropPreview(null);
                       const dropTime = timeFromClientX(e.clientX);
-                      const textAnimatorRaw = e.dataTransfer.getData('application/x-kinetix-text-animator');
-                      if (textAnimatorRaw) {
-                        if (track.locked) return;
-                        try {
-                          const payload = JSON.parse(textAnimatorRaw) as { id?: string };
-                          const targetClip = trackClips.find((clip) =>
-                            dropTime >= clip.start && dropTime <= clip.start + clip.duration
-                          );
-                          if (payload.id && targetClip?.kind === 'text' && targetClip.textProps) {
-                            onDropTextAnimator?.(targetClip.id, payload.id);
-                            onSelectClip(targetClip.id);
-                          }
-                        } catch {
-                          // Ignore malformed or stale text animator drag payloads.
-                        }
-                        return;
-                      }
                       const presetRaw = e.dataTransfer.getData('application/x-kinetix-preset');
                       if (presetRaw) {
                         try {

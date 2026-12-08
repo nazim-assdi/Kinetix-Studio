@@ -138,20 +138,53 @@ export function evaluateTextTrimPathValue(
   return fallback;
 }
 
-/** Hold-style text content keyframes; the nearest preceding keyframe wins. */
+/**
+ * Smoothly transitions between editable text states by advancing each glyph
+ * from the previous string to the next in reading order. Text is discrete data,
+ * so this gives it a meaningful visual interpolation rather than a hard hold.
+ */
+export function interpolateTextContent(fromText: string, toText: string, progress: number): string {
+  const from = Array.from(fromText);
+  const to = Array.from(toText);
+  const count = Math.max(from.length, to.length);
+  if (count === 0) return '';
+  const t = clamp01(progress);
+  const result: string[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const previous = from[index];
+    const next = to[index];
+    const threshold = (index + 1) / (count + 1);
+    if (previous === undefined) {
+      if (t >= threshold && next !== undefined) result.push(next);
+    } else if (next === undefined) {
+      if (t < threshold) result.push(previous);
+    } else {
+      result.push(t >= threshold ? next : previous);
+    }
+  }
+  return result.join('');
+}
+
+/** Character-by-character interpolation between the prior and next text keyframes. */
 export function evaluateTextContentAtTime(
   baseText: string,
-  keyframes: Array<{ id: string; time: number; value: string }> | undefined,
+  keyframes: Array<{ id: string; time: number; value: string; easing?: import('../types/editor').EasingType }> | undefined,
   localTime: number,
 ): string {
   if (!keyframes?.length) return baseText;
   const sorted = [...keyframes].sort((a, b) => a.time - b.time);
-  let current = baseText;
+  let previous = { time: 0, value: baseText };
   for (const keyframe of sorted) {
-    if (keyframe.time > localTime) break;
-    current = keyframe.value;
+    if (localTime <= keyframe.time) {
+      const duration = keyframe.time - previous.time;
+      if (duration <= 0.000001) return keyframe.value;
+      const progress = clamp01((localTime - previous.time) / duration);
+      const eased = applyEasing(progress, keyframe.easing ?? 'linear');
+      return interpolateTextContent(previous.value, keyframe.value, eased);
+    }
+    previous = keyframe;
   }
-  return current;
+  return previous.value;
 }
 
 export function evaluateTextAnimatorColor(

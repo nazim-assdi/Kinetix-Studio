@@ -35,9 +35,6 @@ import {
   LayerMask,
   MotionPathData,
   TextAnimatorPreset,
-  TextAnimatorLayer,
-  TextAnimatorProperty,
-  TextAnimatorNumericProperty,
   TextLayerProps,
   TimelineClip,
   TrackMatteMode,
@@ -63,30 +60,6 @@ const FALLBACK_SYSTEM_FONTS = [
 ];
 const TEXT_DESIGN_CATEGORIES = Array.from(new Set(TEXT_DESIGNS.map((preset) => preset.category)));
 
-const TEXT_ANIMATOR_PROPERTY_OPTIONS: {
-  value: TextAnimatorProperty;
-  label: string;
-  unit: 'px' | '%' | '°' | 'color';
-  defaultValue: number | string;
-}[] = [
-  { value: 'positionX', label: 'Position X', unit: 'px', defaultValue: 40 },
-  { value: 'positionY', label: 'Position Y', unit: 'px', defaultValue: 28 },
-  { value: 'scale', label: 'Scale', unit: '%', defaultValue: 0 },
-  { value: 'rotation', label: 'Rotation', unit: '°', defaultValue: 45 },
-  { value: 'skew', label: 'Skew', unit: '°', defaultValue: 18 },
-  { value: 'opacity', label: 'Opacity', unit: '%', defaultValue: 0 },
-  { value: 'tracking', label: 'Tracking', unit: 'px', defaultValue: 14 },
-  { value: 'lineSpacing', label: 'Line Spacing', unit: 'px', defaultValue: 12 },
-  { value: 'characterOffset', label: 'Character Offset', unit: 'px', defaultValue: 4 },
-  { value: 'characterValue', label: 'Character Value (Unicode)', unit: 'px', defaultValue: 65 },
-  { value: 'blur', label: 'Blur', unit: 'px', defaultValue: 12 },
-  { value: 'fillColor', label: 'Fill Color', unit: 'color', defaultValue: '#FDE047' },
-  { value: 'strokeColor', label: 'Stroke Color', unit: 'color', defaultValue: '#38BDF8' },
-  { value: 'strokeWidth', label: 'Stroke Width', unit: 'px', defaultValue: 2 },
-  { value: 'anchorX', label: 'Anchor Point X', unit: 'px', defaultValue: 0 },
-  { value: 'anchorY', label: 'Anchor Point Y', unit: 'px', defaultValue: 0 },
-];
-
 
 interface EffectControlsPanelProps {
   selectedClip: TimelineClip | null;
@@ -94,6 +67,7 @@ interface EffectControlsPanelProps {
   playheadTime: number;
   onSeek: (time: number) => void;
   onRequestFocus?: () => void;
+  onSelectClip?: (clipId: string | null) => void;
   onPreviewTextAnimation?: (clipId: string) => void;
   onUpdateProperty: (
     clipId: string,
@@ -336,6 +310,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   playheadTime,
   onSeek,
   onRequestFocus,
+  onSelectClip,
   onPreviewTextAnimation,
   onUpdateProperty,
   onUpdateExpression,
@@ -457,6 +432,50 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       setTextFontError(cause instanceof Error ? `Font import failed: ${cause.message}` : 'The selected file is not a supported OpenType font.');
     }
   };
+  const textLayers = allClips
+    .filter((clip) => clip.kind === 'text' && Boolean(clip.textProps))
+    .sort((a, b) => a.start - b.start || a.name.localeCompare(b.name));
+  const renderTextLayerDropdown = () => (
+    <section aria-label="Editable text layers" className="space-y-1.5">
+      <div className="flex items-center justify-between px-1">
+        <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#90A9C6]">Editable Text Graphics</span>
+        <span className="rounded bg-[#25354A] px-1.5 py-0.5 text-[9px] font-mono text-[#BBD5F5]">{textLayers.length} layers</span>
+      </div>
+      {textLayers.length === 0 ? (
+        <div className="rounded border border-dashed border-[#34445A] bg-[#111720] px-2.5 py-3 text-center text-[9px] leading-4 text-[#7E91A8]">
+          Add a Text layer to edit its content, typography, graphics and animation here
+        </div>
+      ) : (
+        <div className="space-y-1">
+          {textLayers.map((clip, index) => {
+            const expanded = selectedClip?.id === clip.id;
+            const label = clip.name?.trim() || ('Text ' + (index + 1));
+            const preview = (clip.textProps?.text ?? '').replace(/\s+/g, ' ').trim();
+            return (
+              <div key={clip.id} className={'overflow-hidden rounded border ' + (expanded ? 'border-[#4F79A9] bg-[#162436]' : 'border-[#2D3746] bg-[#121922]')}>
+                <button type="button" onClick={() => onSelectClip?.(expanded ? null : clip.id)}
+                  aria-expanded={expanded}
+                  aria-label={(expanded ? 'Collapse ' : 'Edit ') + label}
+                  className="flex w-full items-center gap-2 px-2.5 py-2 text-left hover:bg-[#1D2B3D]">
+                  <ChevronDown className={'h-3.5 w-3.5 shrink-0 transition-transform ' + (expanded ? 'rotate-180 text-[#93C5FD]' : 'text-[#7789A0]')} />
+                  <span className="min-w-0 flex-1">
+                    <span className={'block truncate text-[10px] font-semibold ' + (expanded ? 'text-[#E2F0FF]' : 'text-[#CCD7E5]')}>{label}</span>
+                    <span className="block truncate text-[9px] text-[#75869B]">{preview || 'Empty text layer'}</span>
+                  </span>
+                  <span className="shrink-0 rounded bg-[#26374B] px-1.5 py-0.5 text-[8px] text-[#AFC8E8]">{clip.is3D ? '3D' : '2D'}</span>
+                </button>
+                {expanded && (
+                  <div className="border-t border-[#334B67] bg-[#0F1925] px-2.5 py-2 text-[9px] text-[#A9BED7]">
+                    This layer is open for editing. Choose another text layer above to switch the controls.
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
   React.useEffect(() => {
     if (selectedClip?.id) onRequestFocus?.();
   }, [selectedClip?.id, onRequestFocus]);
@@ -482,18 +501,18 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           <GripVertical className="w-3 h-3 text-[#6E7685]" />
           <Sliders className="w-3.5 h-3.5 text-[#8B5CF6]" />
           <span className="text-xs font-semibold text-[#E6E8EC]">
-            Effect Controls
+            {textLayers.length > 0 ? "Editable Text Graphics" : "Effect Controls"}
           </span>
         </div>
-        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-          <Sliders className="w-7 h-7 text-[#4B5261] mb-2.5" />
-          <p className="text-xs font-medium text-[#C8CDD6] mb-1">
-            No Layer Selected
-          </p>
-          <p className="text-[11px] text-[#7E8594] leading-relaxed">
-            Click any clip, Camera, Light, Null, or Pen Path to inspect 3D
-            Transform, Parenting, and Effects.
-          </p>
+        <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-3">
+          {renderTextLayerDropdown()}
+          <div className="flex flex-col items-center justify-center p-6 text-center">
+            <Sliders className="w-7 h-7 text-[#4B5261] mb-2.5" />
+            <p className="text-xs font-medium text-[#C8CDD6] mb-1">No Layer Selected</p>
+            <p className="text-[11px] text-[#7E8594] leading-relaxed">
+              Open a text layer above to edit its complete Text Graphics controls, or select another layer to inspect its effects.
+            </p>
+          </div>
         </div>
       </aside>
     );
@@ -593,7 +612,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           <GripVertical className="w-3 h-3 text-[#6E7685] shrink-0" />
           <Sliders className="w-3.5 h-3.5 text-[#8B5CF6] shrink-0" />
           <span className="text-xs font-semibold text-[#E6E8EC] truncate">
-            {selectedClip.name}
+            {selectedClip.kind === 'text' ? "Editable Text Graphics" : selectedClip.name}
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -653,6 +672,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
       {/* Scrollable Inspector */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#242831] min-h-0">
+        {textLayers.length > 0 && <div className="border-b border-[#242831] p-2.5">{renderTextLayerDropdown()}</div>}
         {selectedClip.locked && <div className="px-3 py-2 bg-[#38290F] border-b border-[#6B4A16] text-[10px] text-[#FDE68A]">Layer locked · unlock it to edit transforms, effects or layer content</div>}
         {showTransform && selectedClip.kind !== 'path' && (
           <div className="p-3 border-b border-[#242831] space-y-2">
@@ -1900,219 +1920,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               )}
             </div>
 
-            <section className="rounded-lg border border-[#3A4A61] bg-[#101820] p-2.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-[11px] font-bold text-[#D8E7FA]">Text Animation Studio</div>
-                  <div className="text-[9px] text-[#788CA5]">Character-level animators · Range & Wiggly Selector</div>
-                </div>
-                <button type="button"
-                  onClick={() => {
-                    const layers = selectedClip.textProps?.animatorLayers ?? [];
-                    const layer: TextAnimatorLayer = {
-                      id: 'textanim_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7),
-                      name: 'Animator ' + (layers.length + 1),
-                      enabled: true,
-                      properties: {},
-                      selector: {
-                        mode: 'range', basedOn: 'characters',
-                        start: 0, end: 100, offset: 0,
-                        shape: 'square', amount: 100, frequency: 2,
-                        correlation: 75, randomSeed: layers.length * 19 + 7,
-                      },
-                    };
-                    onUpdateTextProps(selectedClip.id, { animatorLayers: [...layers, layer] });
-                  }}
-                  className="rounded border border-[#42658A] bg-[#1A2B3F] px-2 py-1.5 text-[9px] font-bold text-[#C5E0FF] hover:bg-[#243E5A]">
-                  + Add Animator
-                </button>
-              </div>
-              {(selectedClip.textProps.animatorLayers ?? []).length === 0 && (
-                <div className="rounded border border-dashed border-[#34465D] px-3 py-3 text-center text-[9px] leading-4 text-[#8395AA]">
-                  Add an animator to animate individual characters, words or lines. Each animator has its own properties and selector.
-                </div>
-              )}
-              {(selectedClip.textProps.animatorLayers ?? []).map((layer, layerIndex) => {
-                const updateLayer = (patch: Partial<TextAnimatorLayer>) => {
-                  const next = (selectedClip.textProps?.animatorLayers ?? []).map((item) =>
-                    item.id === layer.id ? { ...item, ...patch } : item
-                  );
-                  onUpdateTextProps(selectedClip.id, { animatorLayers: next });
-                };
-                const updateSelector = (patch: Partial<TextAnimatorLayer['selector']>) =>
-                  updateLayer({ selector: { ...layer.selector, ...patch } });
-                const togglePropertyKey = (property: TextAnimatorNumericProperty) => {
-                  const currentValue = layer.properties[property];
-                  if (typeof currentValue !== 'number') return;
-                  const currentFrames = [...(layer.keyframes?.[property] ?? [])];
-                  const index = currentFrames.findIndex((frame) => Math.abs(frame.time - localTime) <= 0.025);
-                  if (index >= 0) currentFrames.splice(index, 1);
-                  else currentFrames.push({
-                    id: 'textanim_kf_' + layer.id + '_' + property + '_' + Date.now(),
-                    time: localTime,
-                    value: currentValue,
-                    easing: 'linear',
-                  });
-                  const keyframes = { ...(layer.keyframes ?? {}) };
-                  if (currentFrames.length) keyframes[property] = currentFrames.sort((a, b) => a.time - b.time);
-                  else delete keyframes[property];
-                  updateLayer({ keyframes });
-                };
-                const propertyEntries = Object.entries(layer.properties) as [TextAnimatorProperty, number | string][];
-                return (
-                  <div key={layer.id} className="rounded-md border border-[#34465B] bg-[#151F2B] p-2 space-y-2">
-                    <div className="flex items-center gap-1.5">
-                      <input type="checkbox" checked={layer.enabled}
-                        onChange={(event) => updateLayer({ enabled: event.target.checked })}
-                        aria-label={layer.name + ' enabled'} className="accent-[#60A5FA]" />
-                      <input type="text" value={layer.name}
-                        onChange={(event) => updateLayer({ name: event.target.value })}
-                        aria-label="Animator name" className="min-w-0 flex-1 bg-transparent text-[10px] font-semibold text-[#DDEBFA] focus:outline-none" />
-                      <button type="button" onClick={() => onUpdateTextProps(selectedClip.id, {
-                        animatorLayers: (selectedClip.textProps?.animatorLayers ?? []).filter((item) => item.id !== layer.id),
-                      })} title="Remove animator" aria-label="Remove animator"
-                        className="rounded p-1 text-[#A3AEBB] hover:bg-[#3A252A] hover:text-[#FCA5A5]"><Trash2 className="h-3 w-3" /></button>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-[9px] text-[#8195AC]">Add property</span>
-                      <select aria-label={'Add property to ' + layer.name} value=""
-                        onChange={(event) => {
-                          if (!event.target.value) return;
-                          const property = event.target.value as TextAnimatorProperty;
-                          const option = TEXT_ANIMATOR_PROPERTY_OPTIONS.find((item) => item.value === property);
-                          if (!option || property in layer.properties) return;
-                          updateLayer({ properties: { ...layer.properties, [property]: option.defaultValue } });
-                        }}
-                        className="min-w-0 flex-1 rounded border border-[#34465B] bg-[#0D141D] px-2 py-1 text-[9px] text-[#C6D5E8]">
-                        <option value="">Select animator property…</option>
-                        {TEXT_ANIMATOR_PROPERTY_OPTIONS.filter((option) => !(option.value in layer.properties)).map((option) =>
-                          <option key={option.value} value={option.value}>{option.label}</option>
-                        )}
-                      </select>
-                    </div>
-
-                    {propertyEntries.map(([property, value]) => {
-                      const option = TEXT_ANIMATOR_PROPERTY_OPTIONS.find((item) => item.value === property);
-                      if (!option) return null;
-                      const numeric = option.unit !== 'color';
-                      const frames = numeric ? layer.keyframes?.[property as TextAnimatorNumericProperty] ?? [] : [];
-                      const colorFrames = !numeric && (property === 'fillColor' || property === 'strokeColor')
-                        ? layer.colorKeyframes?.[property] ?? []
-                        : [];
-                      const hasKeyHere = [...frames, ...colorFrames].some((frame) => Math.abs(frame.time - localTime) <= 0.025);
-                      return (
-                        <div key={property} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1.5">
-                          <span className="truncate text-[9px] text-[#AEBED1]">{option.label}</span>
-                          {numeric ? (
-                            <input type="number" aria-label={option.label + ' animator value'}
-                              value={Number(value)} step={property === 'scale' || property === 'opacity' ? 1 : 0.5}
-                              onChange={(event) => {
-                                const nextValue = Number(event.target.value);
-                                if (!Number.isFinite(nextValue)) return;
-                                updateLayer({ properties: { ...layer.properties, [property]: nextValue } });
-                              }}
-                              className="w-[76px] rounded border border-[#35465A] bg-[#0B121A] px-1.5 py-1 text-right font-mono text-[10px] text-[#70B8FF] focus:outline-none" />
-                          ) : (
-                            <input type="color" aria-label={option.label + ' animator color'}
-                              value={String(value)} onChange={(event) =>
-                                updateLayer({ properties: { ...layer.properties, [property]: event.target.value } })
-                              } className="h-6 w-[76px] rounded border border-[#35465A] bg-[#0B121A] p-0.5" />
-                          )}
-                          {numeric ? (
-                            <button type="button" onClick={() => togglePropertyKey(property as TextAnimatorNumericProperty)}
-                              aria-pressed={frames.length > 0}
-                              title={hasKeyHere ? 'Remove keyframe at playhead' : 'Toggle animator keyframe at playhead'}
-                              className={'rounded p-1 ' + (hasKeyHere ? 'bg-[#6D4AB3] text-white' : frames.length ? 'text-[#B7A0E7]' : 'text-[#74869B] hover:text-white')}>
-                              <Diamond className={'h-3 w-3 ' + (hasKeyHere ? 'fill-current' : '')} />
-                            </button>
-                          ) : (
-                            <div className="flex items-center gap-0.5">
-                              <button type="button" onClick={() => {
-                                const nextFrames = [...colorFrames];
-                                const index = nextFrames.findIndex((frame) => Math.abs(frame.time - localTime) <= 0.025);
-                                if (index >= 0) nextFrames.splice(index, 1);
-                                else nextFrames.push({ id: 'text_color_kf_' + layer.id + '_' + property + '_' + Date.now(), time: localTime, value: String(layer.properties[property]), easing: 'linear' });
-                                const colorKeyframes = { ...(layer.colorKeyframes ?? {}) };
-                                if (nextFrames.length) colorKeyframes[property as 'fillColor' | 'strokeColor'] = nextFrames.sort((a, b) => a.time - b.time);
-                                else delete colorKeyframes[property as 'fillColor' | 'strokeColor'];
-                                updateLayer({ colorKeyframes });
-                              }} aria-pressed={colorFrames.length > 0}
-                                title={hasKeyHere ? 'Remove color keyframe at playhead' : 'Add color keyframe at playhead'}
-                                className={'rounded p-1 ' + (hasKeyHere ? 'bg-[#6D4AB3] text-white' : colorFrames.length ? 'text-[#B7A0E7]' : 'text-[#74869B] hover:text-white')}>
-                                <Diamond className={'h-3 w-3 ' + (hasKeyHere ? 'fill-current' : '')} />
-                              </button>
-                              <button type="button" onClick={() => {
-                                const next = { ...layer.properties };
-                                delete next[property];
-                                const colorKeyframes = { ...(layer.colorKeyframes ?? {}) };
-                                delete colorKeyframes[property as 'fillColor' | 'strokeColor'];
-                                updateLayer({ properties: next, colorKeyframes });
-                              }} title="Remove property" aria-label="Remove property"
-                                className="rounded p-1 text-[#72839A] hover:text-[#FCA5A5]"><X className="h-3 w-3" /></button>
-                            </div>
-                          )}                        </div>
-                      );
-                    })}
-
-                    <div className="border-t border-[#2B3B4E] pt-2 space-y-2">
-                      <div className="text-[9px] font-bold uppercase tracking-wider text-[#9CB6D3]">Range & Flow Control</div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="text-[9px] text-[#94A8BF]">Selector
-                          <select value={layer.selector.mode} onChange={(event) => updateSelector({ mode: event.target.value as TextAnimatorLayer['selector']['mode'] })}
-                            className="mt-1 w-full rounded border border-[#34465B] bg-[#0D141D] px-1.5 py-1 text-[9px] text-[#D4E2F3]">
-                            <option value="range">Range Selector</option><option value="wiggly">Wiggly Selector</option>
-                          </select>
-                        </label>
-                        <label className="text-[9px] text-[#94A8BF]">Based On
-                          <select value={layer.selector.basedOn} onChange={(event) => updateSelector({ basedOn: event.target.value as TextAnimatorLayer['selector']['basedOn'] })}
-                            className="mt-1 w-full rounded border border-[#34465B] bg-[#0D141D] px-1.5 py-1 text-[9px] text-[#D4E2F3]">
-                            <option value="characters">Characters</option><option value="words">Words</option><option value="lines">Lines</option>
-                          </select>
-                        </label>
-                      </div>
-                      {layer.selector.mode === 'range' ? (
-                        <>
-                          {(['start', 'end', 'offset'] as const).map((field) => (
-                            <label key={field} className="block text-[9px] text-[#94A8BF]">{field[0].toUpperCase() + field.slice(1)} · {Math.round(layer.selector[field])}%
-                              <input type="range" min={0} max={100} step={1} value={layer.selector[field]}
-                                onChange={(event) => updateSelector({ [field]: Number(event.target.value) })}
-                                className="mt-1 w-full accent-[#60A5FA]" />
-                            </label>
-                          ))}
-                          <label className="block text-[9px] text-[#94A8BF]">Selector Shape
-                            <select value={layer.selector.shape} onChange={(event) => updateSelector({ shape: event.target.value as TextAnimatorLayer['selector']['shape'] })}
-                              className="mt-1 w-full rounded border border-[#34465B] bg-[#0D141D] px-2 py-1 text-[9px] text-[#D4E2F3]">
-                              <option value="square">Square</option><option value="ramp-up">Ramp Up</option><option value="ramp-down">Ramp Down</option>
-                              <option value="triangle">Triangle</option><option value="round">Round</option><option value="smooth">Smooth</option>
-                            </select>
-                          </label>
-                        </>
-                      ) : (
-                        <div className="grid grid-cols-2 gap-2">
-                          <label className="text-[9px] text-[#94A8BF]">Wiggle Amount · {Math.round(layer.selector.amount)}%
-                            <input type="range" min={0} max={100} value={layer.selector.amount}
-                              onChange={(event) => updateSelector({ amount: Number(event.target.value) })}
-                              className="mt-1 w-full accent-[#60A5FA]" />
-                          </label>
-                          <label className="text-[9px] text-[#94A8BF]">Frequency · {layer.selector.frequency.toFixed(1)} Hz
-                            <input type="range" min={0.1} max={20} step={0.1} value={layer.selector.frequency}
-                              onChange={(event) => updateSelector({ frequency: Number(event.target.value) })}
-                              className="mt-1 w-full accent-[#60A5FA]" />
-                          </label>
-                          <label className="col-span-2 text-[9px] text-[#94A8BF]">Correlation · {Math.round(layer.selector.correlation)}%
-                            <input type="range" min={0} max={100} value={layer.selector.correlation}
-                              onChange={(event) => updateSelector({ correlation: Number(event.target.value) })}
-                              className="mt-1 w-full accent-[#60A5FA]" />
-                          </label>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </section>
-
             <section className="rounded-lg border border-[#4A3C32] bg-[#1E1915] p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -2191,14 +1998,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <option value="none">Straight Baseline</option><option value="arc-up">Arc Up</option><option value="arc-down">Arc Down</option><option value="wave">Wave</option><option value="custom">Custom SVG / Pen Path</option>
                 </select>
               </label>
-              {selectedClip.textProps.textPathMode === 'custom' && (
-                <label className="block text-[9px] text-[#9BAAC0]">SVG Path Data
-                  <textarea rows={3} value={selectedClip.textProps.textPathData ?? ''}
-                    onChange={(event) => onUpdateTextProps(selectedClip.id, { textPathData: event.target.value })}
-                    className="mt-1 w-full resize-y rounded border border-[#303744] bg-[#0C1015] p-2 font-mono text-[9px] text-[#C6D5E7]" />
-                </label>
-              )}
-              {selectedClip.textProps.textPathMode === 'custom' && (
+              {selectedClip.textProps.textPathMode !== 'none' && (
               <div className="grid grid-cols-2 gap-2">
                 <label className="text-[9px] text-[#9BAAC0]">First Margin · {selectedClip.textProps.textPathFirstMargin ?? 0}px
                   <input type="number" step={1} value={selectedClip.textProps.textPathFirstMargin ?? 0}

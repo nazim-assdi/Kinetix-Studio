@@ -85,7 +85,6 @@ export type LeftDockTab =
   | 'assets'
   | 'source'
   | 'fonts'
-  | 'text-animators'
   | 'effects'
   | 'packs'
   | 'sfx'

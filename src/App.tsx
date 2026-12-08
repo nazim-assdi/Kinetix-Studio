@@ -43,7 +43,6 @@ import {
   generateWaveformPeaks,
 } from './data/demoProject';
 import { applyMotionPresetToClip } from './data/motionPresets';
-import { getTextAnimatorDefinition } from './data/textAnimators';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './engine/catalogVariants';
 import { DAVINCI_LUTS, DEFAULT_COLOR_GRADE } from './data/megaCatalog';
 import { renderProceduralTextureDataUrl } from './data/textureLibrary';
@@ -929,6 +928,7 @@ export default function App() {
         }
         commitHistory(nextTracks, [...clips, placedAudioClip]);
         setSelectedClipId(placedAudioClip.id);
+        setSelectedClipIds([placedAudioClip.id]);
         setTool('select');
         return;
       }
@@ -1027,6 +1027,7 @@ export default function App() {
 
       commitHistory(nextTracks, [...clips, newClip, ...companionAudio]);
       setSelectedClipId(newClip.id);
+      setSelectedClipIds([newClip.id]);
       setTool('select');
     },
     [buildClipFromAsset, composition.duration, tracks, clips, workArea, commitHistory]
@@ -4304,14 +4305,25 @@ export default function App() {
             />
           );
 
+          const inspectorPanelId: StudioPanelId = selectedClip?.kind === 'text' || (!selectedClip && clips.some((clip) => clip.kind === 'text'))
+            ? 'text'
+            : selectedClip?.kind === 'shape' ? 'shape' : 'controls';
+          const inspectorPanelTitle = inspectorPanelId === 'text'
+            ? 'Editable Text Graphics'
+            : inspectorPanelId === 'shape' ? 'Shape Controls' : 'Effect Controls';
+
           const inspectorNode = (
             <EffectControlsPanel
               key="inspector-panel"
               selectedClip={selectedClip}
               allClips={clips}
+              onSelectClip={(clipId) => {
+                setSelectedClipIds(clipId ? [clipId] : []);
+                handleSelectClip(clipId);
+              }}
               playheadTime={playheadTime}
               onSeek={handleSeek}
-              onRequestFocus={() => focusPanel(selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls')}
+              onRequestFocus={() => focusPanel(inspectorPanelId)}
               onPreviewTextAnimation={(clipId) => {
                 const target = clips.find((clip) => clip.id === clipId && clip.kind === 'text');
                 if (!target) return;
@@ -4520,16 +4532,15 @@ export default function App() {
           return (
             <>
               <DockablePanelFrame
-                panelId={selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls'}
-                title={selectedClip?.kind === 'text' ? 'Text Controls' : selectedClip?.kind === 'shape' ? 'Shape Controls' : 'Effect Controls'}
-                rect={panelLayout[selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls']}
-                zIndex={20 + panelZOrder.indexOf(selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls')}
+                panelId={inspectorPanelId}
+                title={inspectorPanelTitle}
+                rect={panelLayout[inspectorPanelId]}
+                zIndex={20 + panelZOrder.indexOf(inspectorPanelId)}
                 onRectChange={(rect) => {
-                  const id: StudioPanelId = selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls';
-                  setPanelLayout((previous) => ({ ...previous, [id]: rect }));
+                  setPanelLayout((previous) => ({ ...previous, [inspectorPanelId]: rect }));
                 }}
-                onFocus={() => focusPanel(selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls')}
-                onReset={() => resetPanel(selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls')}
+                onFocus={() => focusPanel(inspectorPanelId)}
+                onReset={() => resetPanel(inspectorPanelId)}
               >
                 {inspectorNode}
               </DockablePanelFrame>
@@ -4654,19 +4665,6 @@ export default function App() {
             focusControlsPanel();
           }}
           onDropPreset={(clipId, item) => handleApplyCatalogPreset(item, clipId)}
-          onDropTextAnimator={(clipId, animatorId) => {
-            const definition = getTextAnimatorDefinition(animatorId as import('./types/editor').TextAnimatorPreset);
-            if (!definition) return;
-            updateClipById(clipId, (clip) => clip.textProps ? ({
-              ...clip,
-              textProps: {
-                ...clip.textProps,
-                animator: definition.id,
-                animatorIntensity: Math.round(definition.intensity * 100),
-                animatorDuration: definition.duration,
-              },
-            }) : clip, true);
-          }}
           onDropPresetToSelection={handleApplyCatalogPresetToClips}
           onDropTransitionAtEditPoint={(incomingClipId, item) => handleAttachTransitionsAtEditPoint([incomingClipId], item)}
           onSetTransitionAtEditPoint={handleSetTransitionAtEditPoint}
