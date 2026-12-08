@@ -2,6 +2,10 @@ import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createOpenTypeTextGeometry } from '../engine/opentypeTextGeometry';
 import type { CompositionSettings, TimelineClip, TimelineTrack, ViewportOrbitState } from '../types/editor';
@@ -40,6 +44,8 @@ type ClipObjectRecord = {
   dynamicVideoTexture: THREE.VideoTexture | null;
   cameraHelper: THREE.CameraHelper | null;
   light: THREE.Light | null;
+  modelUrl?: string;
+  mixer?: THREE.AnimationMixer;
 };
 
 function disposeTree(root: THREE.Object3D): void {
@@ -170,6 +176,18 @@ function makeClipRecord(
     root.add(camera);
     root.add(helper);
     return { clipId: clip.id, root, mesh: null, mediaTexture: null, dynamicVideoTexture: null, cameraHelper: helper, light: null };
+  }
+  if (clip.kind === 'file' && isSupported3DModelFileName(clip.name)) {
+    return {
+      clipId: clip.id,
+      root,
+      mesh: null,
+      mediaTexture: null,
+      dynamicVideoTexture: null,
+      cameraHelper: null,
+      light: null,
+      modelUrl: clip.src,
+    };
   }
   if (clip.kind === 'light') {
     const props = clip.lightProps;
@@ -337,6 +355,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const defaultFontRef = useRef<Font | null>(null);
   const [defaultFontVersion, setDefaultFontVersion] = React.useState(0);
+  const [clipRecordsVersion, setClipRecordsVersion] = React.useState(0);
 
   useEffect(() => { targetOrbitRef.current = orbit; }, [orbit]);
 
@@ -564,7 +583,69 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       clipRecordsRef.current.set(clip.id, record);
       root.add(record.root);
     });
+    setClipRecordsVersion((value) => value + 1);
   }, [clips, composition, mediaCache, renderTick, onMediaLoaded, defaultFontVersion]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadModels = async () => {
+      const records = [...clipRecordsRef.current.values()].filter((record) => record.modelUrl);
+      await Promise.all(records.map(async (record) => {
+        const sourceClip = clips.find((clip) => clip.id === record.clipId);
+        const url = record.modelUrl;
+        if (!sourceClip || !url) return;
+        const extension = sourceClip.name.split('.').pop()?.toLowerCase();
+        try {
+          let modelRoot: THREE.Object3D;
+          let animations: THREE.AnimationClip[] = [];
+          if (extension === 'glb' || extension === 'gltf') {
+            const gltf = await new GLTFLoader().loadAsync(url);
+            modelRoot = cloneSkeleton(gltf.scene);
+            animations = gltf.animations ?? [];
+          } else if (extension === 'fbx') {
+            const loaded = await new FBXLoader().loadAsync(url);
+            modelRoot = loaded;
+            animations = (loaded as THREE.Group & { animations?: THREE.AnimationClip[] }).animations ?? [];
+          } else if (extension === 'obj') {
+            modelRoot = await new OBJLoader().loadAsync(url);
+          } else {
+            return;
+          }
+          if (cancelled || clipRecordsRef.current.get(record.clipId) !== record) {
+            disposeTree(modelRoot);
+            return;
+          }
+          modelRoot.name = sourceClip.name;
+          modelRoot.traverse((node) => {
+            const mesh = node as THREE.Mesh;
+            if (!mesh.isMesh) return;
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            if (!record.mesh) record.mesh = mesh;
+          });
+          record.root.add(modelRoot);
+          if (animations.length) {
+            const mixer = new THREE.AnimationMixer(modelRoot);
+            animations.forEach((animation) => mixer.clipAction(animation).play());
+            mixer.setTime(Math.max(0, getClipSourceElapsedTime(sourceClip, playheadTime)));
+            record.mixer = mixer;
+          }
+          record.root.updateMatrixWorld(true);
+        } catch (cause) {
+          console.warn('Timeline 3D model preview could not load:', sourceClip.name, cause);
+        }
+      }));
+    };
+    void loadModels();
+    return () => {
+      cancelled = true;
+      clipRecordsRef.current.forEach((record) => {
+        record.mixer?.stopAllAction();
+        record.mixer?.uncacheRoot(record.root);
+        record.mixer = undefined;
+      });
+    };
+  }, [clipRecordsVersion, clips]);
 
   useEffect(() => {
     const selectedTrackIds = new Set(
@@ -596,6 +677,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         (world.scaleY ?? world.scale) / 100,
         (world.scaleZ ?? world.scale) / 100,
       );
+      record.mixer?.setTime(Math.max(0, getClipSourceElapsedTime(clip, playheadTime)));
       if (record.light && 'intensity' in record.light && clip.lightProps) {
         (record.light as THREE.PointLight).intensity = Math.max(0, clip.lightProps.intensity);
         record.light.color.set(clip.lightProps.color);
@@ -616,8 +698,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     });
     const helper = selectedHelperRef.current;
     const selected = selectedClipId ? clipRecordsRef.current.get(selectedClipId) : null;
-    if (helper && selected?.root.visible && selected.mesh) {
-      helper.setFromObject(selected.mesh);
+    if (helper && selected?.root.visible && (selected.mesh || selected.root.children.length > 0)) {
+      helper.setFromObject(selected.root);
       helper.visible = true;
       if (rotationRingsRef.current) {
         selected.root.getWorldPosition(rotationRingsRef.current.position);
