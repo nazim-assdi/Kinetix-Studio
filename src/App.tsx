@@ -79,6 +79,7 @@ import {
 } from './engine/layerImporter';
 import { applyTrackPointsToTargetClip } from './engine/motionTracker';
 import { reparentClipPreservingWorldTransform } from './engine/math3d';
+import { isSupported3DModelExtension } from './engine/scene3dViewportProfile';
 import type { LayerSwitch } from './engine/layerSwitches';
 import { clamp, snapToFrame } from './engine/timecode';
 import { parseSrtSubtitles } from './engine/srt';
@@ -854,6 +855,7 @@ export default function App() {
         (startTime !== undefined ? startTime : playheadRef.current).toFixed(3)
       );
       const isAudio = asset.kind === 'audio';
+      const is3DModelAsset = asset.kind === 'file' && isSupported3DModelExtension(asset.fileExtension);
       let track = targetTrackId
         ? tracks.find((t) => t.id === targetTrackId)
         : undefined;
@@ -912,12 +914,12 @@ export default function App() {
         name: asset.defaultText?.text || asset.name,
         kind: asset.kind,
         start,
-        duration: asset.duration,
+        duration: is3DModelAsset ? 5 : asset.duration,
         sourceIn: 0,
         src: asset.src,
         proxyId: asset.proxyId,
         proxySrc: asset.proxySrc,
-        is3D: asset.kind === 'camera' || asset.kind === 'light',
+        is3D: asset.kind === 'camera' || asset.kind === 'light' || is3DModelAsset,
         blendMode: 'normal',
         transform: {
           x: 0,
@@ -959,7 +961,7 @@ export default function App() {
 
   const insertAssetToTimeline = useCallback(
     (asset: ProjectAsset, targetTrackId?: string, startTime?: number, sourceIn = 0, sourceDuration?: number) => {
-      if (asset.kind === 'file') return;
+      if (asset.kind === 'file' && !isSupported3DModelExtension(asset.fileExtension)) return;
       const targetTrack = targetTrackId ? tracks.find((track) => track.id === targetTrackId) : undefined;
 
       // Dropping a video asset onto an audio lane extracts only its audio edit.
