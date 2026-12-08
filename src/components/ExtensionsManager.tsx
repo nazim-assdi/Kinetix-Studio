@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, FolderOpen, Info, PackagePlus, Play, Power, Puzzle, RefreshCw, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { KinetixExtensionPanelPayload, KinetixInstalledExtension } from '../types/desktop';
 
-type ExtensionApiAction = 'project.getInfo' | 'timeline.getState' | 'timeline.seek' | 'layer.add' | 'ui.notify';
+export type ExtensionApiAction = 'project.getInfo' | 'timeline.getState' | 'timeline.seek' | 'layer.add' | 'ui.notify';
 
 interface ExtensionsManagerProps {
   onClose: () => void;
@@ -39,7 +39,7 @@ function buildExtensionDocument(payload: KinetixExtensionPanelPayload): string {
     'layers:Object.freeze({add:kind=>call("layer.add",kind||"text")}),ui:Object.freeze({notify:message=>call("ui.notify",String(message||""))})});' +
     'window.dispatchEvent(new CustomEvent("kinetix-extension-ready"));})();</script>';
   const csp = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'unsafe-eval\' data: blob:; style-src \'unsafe-inline\' data:; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src \'none\'; object-src \'none\'; frame-src \'none\'; form-action \'none\'; base-uri \'none\'">';
-  const html = payload.html.replace(/<base\\b[^>]*>/gi, '').replace(/<meta\\b[^>]*http-equiv\\s*=\\s*["']?Content-Security-Policy["']?[^>]*>/gi, '');
+  const html = payload.html.replace(/<base\b[^>]*>/gi, '').replace(/<meta\b[^>]*http-equiv\s*=\\s*["']?Content-Security-Policy["']?[^>]*>/gi, '');
   const additions = csp + bootstrap;
   return /<head\\b[^>]*>/i.test(html)
     ? html.replace(/<head\\b[^>]*>/i, (head) => head + additions)
