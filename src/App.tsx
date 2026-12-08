@@ -64,6 +64,7 @@ import {
   createCompanionAudioClip,
   dedupeEffectStack,
   duplicateClip,
+  findAvailableTrackForInsertion,
   freezeFrameClip,
   rippleDeleteClip,
   rippleDeleteGap,
@@ -892,7 +893,29 @@ export default function App() {
           name: `${asset.name} · Audio`,
           waveform: asset.waveform ?? generateWaveformPeaks(seed, 120),
         };
-        const audioEnd = audioOnlyClip.start + audioOnlyClip.duration;
+        let nextTracks = tracks;
+        let audioTrackId = findAvailableTrackForInsertion(
+          nextTracks, clips, 'audio', audioOnlyClip.start, audioOnlyClip.duration, targetTrack.id
+        );
+        if (!audioTrackId) {
+          const count = nextTracks.filter((track) => track.kind === 'audio').length + 1;
+          const createdTrack: TimelineTrack = {
+            id: `track_a${count}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: `A${count} · Audio`,
+            kind: 'audio',
+            muted: false,
+            solo: false,
+            locked: false,
+            visible: true,
+            targeted: true,
+            syncLocked: true,
+            height: 54,
+          };
+          nextTracks = [...nextTracks, createdTrack];
+          audioTrackId = createdTrack.id;
+        }
+        const placedAudioClip = { ...audioOnlyClip, trackId: audioTrackId };
+        const audioEnd = placedAudioClip.start + placedAudioClip.duration;
         if (audioEnd > composition.duration) {
           const nextDuration = Math.ceil(audioEnd);
           setComposition((current) => ({ ...current, duration: Math.max(current.duration, nextDuration) }));
@@ -902,8 +925,8 @@ export default function App() {
               : current);
           }
         }
-        commitHistory(tracks, [...clips, audioOnlyClip]);
-        setSelectedClipId(audioOnlyClip.id);
+        commitHistory(nextTracks, [...clips, placedAudioClip]);
+        setSelectedClipId(placedAudioClip.id);
         setTool('select');
         return;
       }
@@ -914,63 +937,52 @@ export default function App() {
 
       let nextTracks = tracks;
       const companionAudio: TimelineClip[] = [];
-      if (!targetTrackId) {
-        const clipStart = newClip.start;
-        const clipEnd = newClip.start + newClip.duration;
-        const hasOverlap = (tid: string) =>
-          clips.some(
-            (c) =>
-              c.trackId === tid &&
-              c.start < clipEnd - 0.01 &&
-              c.start + c.duration > clipStart + 0.01
-          );
+      const destinationKind = asset.kind === 'audio' ? 'audio' : 'video';
+      const availableTrackId = findAvailableTrackForInsertion(
+        nextTracks,
+        clips,
+        destinationKind,
+        newClip.start,
+        newClip.duration,
+        targetTrackId ?? newClip.trackId
+      );
 
-        if (hasOverlap(newClip.trackId)) {
-          const isAudio = asset.kind === 'audio';
-          const candidate = tracks.find((t) => {
-            if (isAudio ? t.kind !== 'audio' : t.kind !== 'video') return false;
-            return !t.locked && !hasOverlap(t.id);
-          });
-
-          if (candidate) {
-            newClip.trackId = candidate.id;
-          } else {
-            const count =
-              tracks.filter((t) => t.kind === (isAudio ? 'audio' : 'video'))
-                .length + 1;
-            const createdTrack: TimelineTrack = {
-              id: `track_${isAudio ? 'a' : 'v'}${count}_${Date.now()}`,
-              name: isAudio
-                ? `A${count} · Audio`
-                : `V${count} · ${
-                    asset.kind === 'path'
-                      ? 'Vector Path'
-                      : asset.kind === 'text'
-                      ? 'Title'
-                      : asset.kind === 'shape'
-                      ? 'Shape'
-                      : 'Layer'
-                  }`,
-              kind: isAudio ? 'audio' : 'video',
-              muted: false,
-              solo: false,
-              locked: false,
-              visible: true,
-              targeted: true,
-              syncLocked: true,
-              height: 50,
-            };
-            if (isAudio) {
-              nextTracks = [...tracks, createdTrack];
-            } else {
-              const firstVideoIndex = tracks.findIndex((item) => item.kind === 'video');
-              nextTracks = firstVideoIndex < 0
-                ? [createdTrack, ...tracks]
-                : [...tracks.slice(0, firstVideoIndex), createdTrack, ...tracks.slice(firstVideoIndex)];
-            }
-            newClip.trackId = createdTrack.id;
-          }
+      if (availableTrackId) {
+        newClip.trackId = availableTrackId;
+      } else {
+        const count = nextTracks.filter((track) => track.kind === destinationKind).length + 1;
+        const isAudio = destinationKind === 'audio';
+        const createdTrack: TimelineTrack = {
+          id: `track_${isAudio ? 'a' : 'v'}${count}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: isAudio
+            ? `A${count} · Audio`
+            : `V${count} · ${
+                asset.kind === 'path'
+                  ? 'Vector Path'
+                  : asset.kind === 'text'
+                  ? 'Title'
+                  : asset.kind === 'shape'
+                  ? 'Shape'
+                  : 'Layer'
+              }`,
+          kind: destinationKind,
+          muted: false,
+          solo: false,
+          locked: false,
+          visible: true,
+          targeted: true,
+          syncLocked: true,
+          height: isAudio ? 54 : 50,
+        };
+        if (isAudio) {
+          nextTracks = [...nextTracks, createdTrack];
+        } else {
+          const firstVideoIndex = nextTracks.findIndex((item) => item.kind === 'video');
+          nextTracks = firstVideoIndex < 0
+            ? [createdTrack, ...nextTracks]
+            : [...nextTracks.slice(0, firstVideoIndex), createdTrack, ...nextTracks.slice(firstVideoIndex)];
         }
+        newClip.trackId = createdTrack.id;
       }
 
       if (asset.kind === 'video') {

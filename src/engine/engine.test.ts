@@ -42,6 +42,7 @@ import {
   trimClipEdge,
   createEffectInstance,
   dedupeEffectStack,
+  findAvailableTrackForInsertion,
   EFFECT_LIBRARY,
   EFFECT_CATEGORY_ORDER,
   rippleDeleteClip,
@@ -151,6 +152,46 @@ function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
 }
 
 
+
+test('new clips move off an occupied target lane and use only a time-available unlocked lane', () => {
+  const makeTrack = (id: string, locked = false) => ({
+    id,
+    name: id,
+    kind: 'video' as const,
+    muted: false,
+    solo: false,
+    locked,
+    visible: true,
+    targeted: true,
+    syncLocked: true,
+    height: 48,
+  });
+  const top = makeTrack('track_v2');
+  const lower = makeTrack('track_v1');
+  const occupyingTop = makeClip({ id: 'top-occupant', trackId: top.id, start: 1, duration: 5 });
+
+  assert.equal(
+    findAvailableTrackForInsertion([top, lower], [occupyingTop], 'video', 2, 3, top.id),
+    lower.id,
+    'an occupied explicit target must fall back to another empty video lane'
+  );
+  assert.equal(
+    findAvailableTrackForInsertion([top, lower], [occupyingTop], 'video', 8, 2, top.id),
+    top.id,
+    'a different non-overlapping time range may reuse the preferred lane'
+  );
+  const occupyingLower = makeClip({ id: 'lower-occupant', trackId: lower.id, start: 2, duration: 3 });
+  assert.equal(
+    findAvailableTrackForInsertion([top, lower], [occupyingTop, occupyingLower], 'video', 2, 3, top.id),
+    null,
+    'when every video lane is occupied, the caller must create a new track'
+  );
+  assert.equal(
+    findAvailableTrackForInsertion([makeTrack('locked', true), lower], [occupyingLower], 'video', 2, 3, 'locked'),
+    null,
+    'locked lanes are never selected for new clips'
+  );
+});
 
 test('all 200 named text animation presets have distinct identities and per-preset timing', () => {
   assert.equal(TEXT_ANIMATORS.length, 200);

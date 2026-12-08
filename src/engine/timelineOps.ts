@@ -5,6 +5,7 @@ import {
   EffectType,
   KeyframeMap,
   TimelineClip,
+  TimelineTrack,
 } from '../types/editor';
 import { clamp } from './timecode';
 import { getAnimatableBaseValue, interpolateKeyframes } from './keyframes';
@@ -12,6 +13,36 @@ import { getRegisteredPluginEffectDefinitions } from './effectPlugins';
 import './advancedEffectSuites';
 import './aeCategoryCoverageSuites';
 import './aeMissingCategorySuites';
+
+/**
+ * Find an unlocked lane of the requested type with no clip intersecting the
+ * requested time range. An explicit drop target is preferred only when it is
+ * genuinely free; otherwise insertion falls back to another available lane.
+ */
+export function findAvailableTrackForInsertion(
+  tracks: TimelineTrack[],
+  clips: TimelineClip[],
+  trackKind: 'video' | 'audio',
+  start: number,
+  duration: number,
+  preferredTrackId?: string
+): string | null {
+  const safeStart = Math.max(0, Number.isFinite(start) ? start : 0);
+  const safeDuration = Math.max(0.05, Number.isFinite(duration) ? duration : 0.05);
+  const safeEnd = safeStart + safeDuration;
+  const isAvailable = (track: TimelineTrack) =>
+    track.kind === trackKind && !track.locked && !clips.some((clip) =>
+      clip.trackId === track.id &&
+      clip.start < safeEnd - 0.000001 &&
+      clip.start + Math.max(0, clip.duration) > safeStart + 0.000001
+    );
+
+  const preferred = preferredTrackId
+    ? tracks.find((track) => track.id === preferredTrackId)
+    : undefined;
+  if (preferred && isAvailable(preferred)) return preferred.id;
+  return tracks.find(isAvailable)?.id ?? null;
+}
 
 /** Display order for the Kinetix After Effects-style effect categories. */
 export const EFFECT_CATEGORY_ORDER = [
