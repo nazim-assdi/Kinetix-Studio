@@ -1469,15 +1469,23 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
   }, [shadows]);
 
   useEffect(() => {
-    sceneRef.current?.traverse((object) => {
-      const material = (object as THREE.Mesh).material;
-      if (!material) return;
-      const materials = Array.isArray(material) ? material : [material];
-      materials.forEach((item) => {
-        if ('wireframe' in item) (item as THREE.MeshBasicMaterial).wireframe = wireframe;
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (wireframe && !isPathTracing) {
+      const wireframeMaterial = new THREE.MeshBasicMaterial({
+        color: '#A7C5E8',
+        wireframe: true,
+        side: THREE.DoubleSide,
+        toneMapped: false,
       });
-    });
-  }, [wireframe]);
+      scene.overrideMaterial = wireframeMaterial;
+      return () => {
+        if (scene.overrideMaterial === wireframeMaterial) scene.overrideMaterial = null;
+        wireframeMaterial.dispose();
+      };
+    }
+    scene.overrideMaterial = null;
+  }, [isOpen, isPathTracing, wireframe]);
 
   const setSelectedTransform = useCallback((axis: 0 | 1 | 2, field: 'position' | 'rotation' | 'scale', value: number) => {
     const object = selectedRef.current;
