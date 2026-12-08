@@ -1611,11 +1611,18 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
       const endTime = startTime + duration;
       const kept = existing.filter((key) => key.time < startTime - 0.0001 || key.time > endTime + 0.0001);
       camera.userData.transformKeys = [...kept, ...keys].sort((a, b) => a.time - b.time);
-      (['position', 'rotation', 'scale'] as const).forEach((property) => {
-        getSharedScenePropertyKeys(camera, property)
-          .filter((propertyKey) => propertyKey.time >= startTime - 0.0001 && propertyKey.time <= endTime + 0.0001)
-          .forEach((propertyKey) => removeSharedScenePropertyKeyframe(camera, propertyKey.time, property));
-      });
+      const retainedPositionKeys = getSharedScenePropertyKeys(camera, 'position')
+        .filter((propertyKey) => propertyKey.time < startTime - 0.0001 || propertyKey.time > endTime + 0.0001);
+      const retainedRotationKeys = getSharedScenePropertyKeys(camera, 'rotation')
+        .filter((propertyKey) => propertyKey.time < startTime - 0.0001 || propertyKey.time > endTime + 0.0001);
+      const retainedScaleKeys = getSharedScenePropertyKeys(camera, 'scale')
+        .filter((propertyKey) => propertyKey.time < startTime - 0.0001 || propertyKey.time > endTime + 0.0001);
+      camera.userData.transformTracks = {
+        ...((camera.userData.transformTracks as Record<string, unknown> | undefined) ?? {}),
+        position: retainedPositionKeys,
+        rotation: retainedRotationKeys,
+        scale: retainedScaleKeys,
+      };
       keys.forEach((key) => {
         upsertSharedScenePropertyKeyframe(camera, key.time, 'position', key.position);
         upsertSharedScenePropertyKeyframe(camera, key.time, 'rotation', key.quaternion);

@@ -155,3 +155,40 @@ test('Legacy pose keys migrate lazily into independent property tracks without d
   assert.equal((object.userData.transformKeys as Array<{ time: number }>).length, 2,
     'legacy snapshots remain intact for older tools');
 });
+
+
+
+test('Independent transform tracks survive shared-scene project serialization', () => {
+  const scene = new THREE.Scene();
+  const object = new THREE.Group();
+  object.name = 'Animated Independent Object';
+  object.userData = {
+    kinetixObject: true,
+    kinetixId: 'independent-track-object',
+    transformTracks: {
+      position: [
+        { time: 0.25, value: [1, 2, 3], easing: 'ease-in' },
+        { time: 1.5, value: [4, 5, 6], easing: 'linear' },
+      ],
+      rotation: [
+        { time: 0.75, value: [0, 0, 0, 1], easing: 'ease-out' },
+      ],
+      scale: [
+        { time: 2.25, value: [2, 2, 2], easing: 'bezier', bezier: [0.3, 0.1, 0.7, 0.9] },
+      ],
+    },
+  };
+  scene.add(object);
+
+  const document = serializeShared3DScene(scene);
+  const restored = parseShared3DScene(document);
+  assert.ok(restored);
+  let loaded: THREE.Object3D | null = null;
+  restored.traverse((entry) => {
+    if (entry.userData.kinetixId === 'independent-track-object') loaded = entry;
+  });
+  assert.ok(loaded);
+  assert.deepEqual(getSharedScenePropertyKeys(loaded, 'position').map((key) => key.time), [0.25, 1.5]);
+  assert.deepEqual(getSharedScenePropertyKeys(loaded, 'rotation').map((key) => key.time), [0.75]);
+  assert.deepEqual(getSharedScenePropertyKeys(loaded, 'scale').map((key) => key.time), [2.25]);
+});

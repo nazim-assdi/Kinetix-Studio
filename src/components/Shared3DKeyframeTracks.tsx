@@ -266,6 +266,7 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
                   </button>
                   <div className="relative min-w-0 flex-1 overflow-hidden"
                     onDoubleClick={(event) => {
+                      if ((event.target as HTMLElement).closest('button')) return;
                       const rect = event.currentTarget.getBoundingClientRect();
                       const time = Math.max(0, Math.round(
                         ((event.clientX - rect.left + scrollLeft) / pixelsPerSecond) * frameRate
