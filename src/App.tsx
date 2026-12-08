@@ -408,6 +408,7 @@ export default function App() {
   const [pendingSvgMesh, setPendingSvgMesh] = useState<{ name: string; markup: string; depth: number; bevel: number; requestId: number } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
+  const [extensionsStartInstall, setExtensionsStartInstall] = useState(false);
   const [shortcutBindings, setShortcutBindings] = useState<ShortcutBindings>(() => readShortcutBindings());
   const [graphEditorOpen, setGraphEditorOpen] = useState(false);
   const [graphEditorTarget, setGraphEditorTarget] = useState<{ property?: AnimatableProperty; keyframeId?: string } | null>(null);
@@ -4188,7 +4189,10 @@ export default function App() {
         onChangeViewLayout={setViewLayout}
         onOpen3DStudio={() => { setIsPlaying(false); setThreeDStudioOpen(true); }}
         onOpenWorkspaceManager={() => setWorkspaceManagerOpen(true)}
-        onOpenExtensions={() => setExtensionsOpen(true)}
+        onOpenExtensions={(startInstall) => {
+          setExtensionsStartInstall(Boolean(startInstall));
+          setExtensionsOpen(true);
+        }}
         isPrecompEditing={compositionStack.length > 0}
         onExitPrecomp={handleExitPrecomp}
         onExportProjectFile={handleExportProjectFile}
@@ -4855,6 +4859,7 @@ export default function App() {
 
       {extensionsOpen && (
         <ExtensionsManager
+          startWithInstall={extensionsStartInstall}
           onClose={() => setExtensionsOpen(false)}
           onApiCall={handleExtensionApiCall}
         />
