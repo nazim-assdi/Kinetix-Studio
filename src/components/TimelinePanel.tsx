@@ -1847,6 +1847,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         pixelsPerSecond={pxPerSecond}
         scrollLeft={timelineScrollLeft}
         labelWidth={trackHeaderWidth}
+        frameRate={composition.fps}
       />
 
       {/* Track Headers + Scrollable Lanes */}

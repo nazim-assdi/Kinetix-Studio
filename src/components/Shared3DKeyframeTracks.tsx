@@ -22,9 +22,9 @@ interface Props {
   pixelsPerSecond: number;
   scrollLeft: number;
   labelWidth: number;
+  frameRate: number;
 }
 
-const FPS = 30;
 const EASINGS: Array<{ value: NonNullable<TransformKey['easing']>; label: string }> = [
   { value: 'linear', label: 'Linear' },
   { value: 'ease-in', label: 'Ease In' },
@@ -50,7 +50,7 @@ function readObjects(document: string) {
 
 export const Shared3DKeyframeTracks: React.FC<Props> = ({
   document, selectedObjectId, playheadTime, onSelectObject, onSeek, onDocumentChange,
-  pixelsPerSecond, scrollLeft, labelWidth,
+  pixelsPerSecond, scrollLeft, labelWidth, frameRate,
 }) => {
   const [expanded, setExpanded] = useState(true);
   const [selectedKey, setSelectedKey] = useState<{ objectId: string; time: number } | null>(null);
@@ -100,7 +100,7 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
     let currentTime = time;
     const move = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== event.pointerId) return;
-      const next = Math.max(0, Math.min(duration, Math.round((time + (moveEvent.clientX - startX) / pixelsPerSecond) * FPS) / FPS));
+      const next = Math.max(0, Math.min(duration, Math.round((time + (moveEvent.clientX - startX) / pixelsPerSecond) * frameRate) / frameRate));
       if (Math.abs(next - currentTime) < 0.5 / FPS) return;
       currentTime = next;
       setSelectedKey({ objectId, time: next });
