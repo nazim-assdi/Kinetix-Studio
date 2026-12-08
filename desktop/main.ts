@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, screen, session, shell } from 'electron';
 import { access, mkdir, readFile, readdir, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { unzipSync } from 'fflate';
 import { execFile, spawn } from 'node:child_process';
@@ -1628,11 +1628,16 @@ async function createMainWindow(): Promise<void> {
   }
   const appUrl = `http://127.0.0.1:${address.port}`;
 
+  const workArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workAreaSize;
+  const initialWidth = Math.max(480, Math.min(1600, workArea.width - 24));
+  const initialHeight = Math.max(360, Math.min(980, workArea.height - 24));
+
   mainWindow = new BrowserWindow({
-    width: 1600,
-    height: 980,
-    minWidth: 1100,
-    minHeight: 700,
+    width: initialWidth,
+    height: initialHeight,
+    minWidth: Math.min(900, initialWidth),
+    minHeight: Math.min(560, initialHeight),
+    center: true,
     show: false,
     title: 'Kinetix Editor',
     backgroundColor: '#111215',
