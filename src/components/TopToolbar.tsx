@@ -72,7 +72,7 @@ interface TopToolbarProps {
   onChangeViewLayout: (layout: ViewLayoutMode) => void;
   onOpen3DStudio: () => void;
   onOpenWorkspaceManager: () => void;
-  onOpenExtensions: () => void;
+  onOpenExtensions: (startInstall?: boolean) => void;
   isPrecompEditing?: boolean;
   onExitPrecomp?: () => void;
 }
@@ -340,11 +340,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             {activeDropdown === 'extensions' && (
               <div role="menu" data-kinetix-toolbar-dropdown="menu" aria-label="Extensions Menu"
                 className="absolute left-0 top-full z-[120] mt-1 w-56 rounded-md border border-[#303744] bg-[#181A1F] p-1.5 shadow-2xl">
-                <button type="button" role="menuitem" onClick={() => { onOpenExtensions(); setActiveDropdown(null); }}
+                <button type="button" role="menuitem" onClick={() => { onOpenExtensions(false); setActiveDropdown(null); }}
                   className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35]">
                   <Puzzle className="h-3.5 w-3.5 text-[#93C5FD]" />Manage / Launch Extensions…
                 </button>
-                <button type="button" role="menuitem" onClick={() => { onOpenExtensions(); setActiveDropdown(null); }}
+                <button type="button" role="menuitem" onClick={() => { onOpenExtensions(true); setActiveDropdown(null); }}
                   className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35]">
                   <PackagePlus className="h-3.5 w-3.5 text-[#7DD3C7]" />Install Extension Package…
                 </button>
