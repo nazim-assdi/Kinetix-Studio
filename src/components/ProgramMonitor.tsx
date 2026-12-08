@@ -382,7 +382,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         flex: 'none',
         objectFit: 'contain',
       }}
-      className={`object-contain block max-w-none max-h-none ${angle === 'orbit' || tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' || tool === 'roto' || tool === 'brush' || tool === 'clone' || tool === 'eraser' ? 'cursor-crosshair' : 'cursor-default'}`}
+      className={`object-contain block max-w-none max-h-none ${tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' || tool === 'roto' || tool === 'brush' || tool === 'clone' || tool === 'eraser' ? 'cursor-crosshair' : 'cursor-default'}`}
     />
   );
 };
