@@ -587,7 +587,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   };
 
   const beginTimelineVerticalDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || timelineVerticalDragRef.current) return;
     const viewport = lanesScrollRef.current;
     const metrics = getTimelineVerticalMetrics();
     if (!viewport || metrics.maxScroll <= 0 || metrics.thumbTravel <= 0) return;
@@ -958,6 +958,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
   const totalWidth = Math.max(timelineViewportWidth || 1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
   const timelineZoomMetrics = getTimelineZoomMetrics();
+  const timelineVerticalMetrics = getTimelineVerticalMetrics();
   const timelineThumbLeft = timelineZoomMetrics.left;
   const timelineThumbWidth = timelineZoomMetrics.thumbWidth;
 
