@@ -213,8 +213,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     try {
       // The monitor and offline renderer must never seek the same video elements.
-      renderMediaCache = createMediaCache();
-      renderMediaCache.text3DRenderer = mediaCache.text3DRenderer;
+      const exportMediaCache = createMediaCache();
+      exportMediaCache.text3DRenderer = mediaCache.text3DRenderer;
+      renderMediaCache = exportMediaCache;
       const canvas = document.createElement('canvas');
       canvas.width = outW;
       canvas.height = outH;
@@ -297,8 +298,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (abortRef.current) throw new Error('Render cancelled.');
         const ptsSeconds = frameIndex * renderSession.timeBaseNumerator / renderSession.timeBaseDenominator;
         const time = Math.min(endSec, startSec + ptsSeconds);
-        await awaitMediaReadyForFrame(renderMediaCache, clips, time, exportFps);
-        await settleNativeOpenFxFrame(renderMediaCache, () => renderCompositionFrame({
+        await awaitMediaReadyForFrame(exportMediaCache, clips, time, exportFps);
+        await settleNativeOpenFxFrame(exportMediaCache, () => renderCompositionFrame({
           canvas,
           composition: frameComposition,
           tracks,
@@ -309,7 +310,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           showTransparencyGrid: false,
           cameraAngle: 'active',
           isPlaying: false,
-          mediaCache: renderMediaCache,
+          mediaCache: exportMediaCache,
           drawGizmo: false,
           motionBlurEnabled: true,
           quality: 'final',
