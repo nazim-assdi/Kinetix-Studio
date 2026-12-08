@@ -331,10 +331,13 @@ export function upsertSharedSceneKeyframe(object: THREE.Object3D, time: number):
 }
 export function removeSharedSceneKeyframeAtTime(object: THREE.Object3D, time: number): boolean {
   const previous = (object.userData.transformKeys as SharedTransformKey[] | undefined) ?? [];
-  const next = previous.filter((key) => Math.abs(key.time - time) > 0.015);
-  if (next.length === previous.length) return false;
-  object.userData.transformKeys = next;
-  return true;
+  const nextKeys = previous.filter((key) => Math.abs(key.time - time) > 0.015);
+  let changed = nextKeys.length !== previous.length;
+  if (changed) object.userData.transformKeys = nextKeys;
+  (['position', 'rotation', 'scale'] as SharedSceneTransformProperty[]).forEach((property) => {
+    changed = removeSharedScenePropertyKeyframe(object, time, property) || changed;
+  });
+  return changed;
 }
 
 /** Evaluate each independent transform sub-track; fall back to legacy pose keys. */
