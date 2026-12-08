@@ -392,6 +392,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(profile.background);
     scene.environmentIntensity = profile.environment.intensity;
+    scene.backgroundIntensity = profile.environment.intensity;
+    scene.backgroundBlurriness = 0;
     const camera = new THREE.PerspectiveCamera(profile.camera.fov, 16 / 9, profile.camera.near, profile.camera.far);
     camera.position.set(...profile.camera.position);
     camera.lookAt(...profile.camera.target);
