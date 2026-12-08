@@ -823,6 +823,7 @@ export default function App() {
         visualizer: '#14B8A6',
         caption: '#60A5FA',
         precomp: '#A78BFA',
+        file: '#FBBF24',
       };
 
       return {
@@ -1215,6 +1216,7 @@ export default function App() {
         video: { id: 'vid', name: 'Video', kind: 'video', duration: 5 },
         audio: { id: 'aud', name: 'Audio', kind: 'audio', duration: 5 },
         precomp: { id: `asset_precomp_${Date.now()}`, name: 'Nested Composition', kind: 'precomp', duration: 4 },
+        file: { id: 'generic-file', name: 'File', kind: 'file', duration: 0 },
       };
 
       insertAssetToTimeline(defaults[kind]);
