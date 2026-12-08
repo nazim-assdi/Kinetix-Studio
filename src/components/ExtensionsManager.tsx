@@ -7,6 +7,7 @@ export type ExtensionApiAction = 'project.getInfo' | 'timeline.getState' | 'time
 interface ExtensionsManagerProps {
   onClose: () => void;
   onApiCall: (action: ExtensionApiAction, args: unknown[]) => Promise<unknown>;
+  startWithInstall?: boolean;
 }
 
 const PERMISSIONS: Record<string, { label: string; detail: string }> = {
@@ -46,7 +47,7 @@ function buildExtensionDocument(payload: KinetixExtensionPanelPayload): string {
     : '<!doctype html><html><head>' + additions + '</head><body>' + html + '</body></html>';
 }
 
-export const ExtensionsManager: React.FC<ExtensionsManagerProps> = ({ onClose, onApiCall }) => {
+export const ExtensionsManager: React.FC<ExtensionsManagerProps> = ({ onClose, onApiCall, startWithInstall = false }) => {
   const [extensions, setExtensions] = useState<KinetixInstalledExtension[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -90,6 +91,10 @@ export const ExtensionsManager: React.FC<ExtensionsManagerProps> = ({ onClose, o
       setInstalling(false);
     }
   };
+
+  useEffect(() => {
+    if (startWithInstall) void install();
+  }, [startWithInstall]);
 
   const updateRecord = (record: KinetixInstalledExtension) =>
     setExtensions((previous) => previous.map((item) => item.id === record.id ? record : item));
