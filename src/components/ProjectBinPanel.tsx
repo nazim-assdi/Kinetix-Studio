@@ -36,6 +36,7 @@ import {
   Trash2,
   Check,
   X,
+  Globe2,
 } from 'lucide-react';
 import {
   ColorWheelGrade,
@@ -70,6 +71,7 @@ import type { ContentAwareFillSettings } from '../types/editor';
 import { SFX_LIBRARY } from '../data/sfxLibrary';
 import { THREE_D_EFFECT_GROUPS } from './EffectControlsPanel';
 import { EffectTemplateShelf } from './EffectTemplateShelf';
+import { OnlineAssetLibrary } from './OnlineAssetLibrary';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
 import { PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
 import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG, renderGraphicPngDataUrl, renderGraphicSvgDataUrl, renderIconPngDataUrl, renderTransparentPngDataUrl } from '../data/graphicAssetLibrary';
@@ -585,6 +587,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     { id: 'backup', label: 'Backup', icon: <HardDrive className="w-3 h-3" /> },
     { id: 'captions', label: 'Captions', icon: <Captions className="w-3 h-3" /> },
     { id: 'studio', label: 'Studio', icon: <Video className="w-3 h-3" /> },
+    { id: 'online', label: 'Online', icon: <Globe2 className="w-3 h-3" /> },
     { id: 'ai', label: 'AI', icon: <Wand2 className="w-3 h-3" /> },
   ];
 
@@ -792,7 +795,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       )}
 
       {/* Content Area */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0">
+      <div className={activeTab === 'online' ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-2' : 'flex-1 overflow-y-auto p-2 space-y-1.5 min-h-0'}>
+        {activeTab === 'online' && <OnlineAssetLibrary onImportFiles={onImportFiles} />}
         {activeTab === 'source' && <SourceMonitorPanel assets={assets} fps={fps} onInsertAssetRange={onInsertAssetRange} />}
         {activeTab === 'remove' && <ContentAwareFillPanel selectedClip={selectedClip} onUpdate={onUpdateContentAwareFill} />}
         {activeTab === 'backup' && <MediaBackupPanel projectName={projectName} createProjectBackup={onCreateProjectBackup} />}
