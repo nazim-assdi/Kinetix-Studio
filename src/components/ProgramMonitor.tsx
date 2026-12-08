@@ -56,7 +56,7 @@ import {
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
 import type { HdrPrimaries, HdrTimelineCompositor } from '../renderer/hdrTimelineCompositor';
-import { KINETIX_KINETIX_DEFAULT_ORBIT_VIEW } from '../engine/scene3dViewportProfile';
+import { KINETIX_DEFAULT_ORBIT_VIEW } from '../engine/scene3dViewportProfile';
 import {
   createHdrTimelineCompositor,
   linearFloat32ToSrgb8Display,
