@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Film, MonitorPlay } from 'lucide-react';
-import { CompositionSettings } from '../types/editor';
+import { CompositionSettings, GradientFill } from '../types/editor';
+import { GradientEditor, gradientToCss } from './GradientEditor';
 
 interface SequenceSetupModalProps {
   isOpen: boolean;
@@ -37,6 +38,7 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
   const [fps, setFps] = useState(30);
   const [duration, setDuration] = useState(30);
   const [backgroundColor, setBackgroundColor] = useState('#111215');
+  const [backgroundGradient, setBackgroundGradient] = useState<GradientFill | undefined>(undefined);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -47,6 +49,7 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
       setFps(initialValue.fps);
       setDuration(initialValue.duration);
       setBackgroundColor(initialValue.backgroundColor || '#111215');
+      setBackgroundGradient(initialValue.backgroundGradient);
       const matching = SEQUENCE_PRESETS.find((item) => item.width === initialValue.width && item.height === initialValue.height && item.fps === initialValue.fps);
       setPresetId(matching?.id ?? 'custom');
     } else {
@@ -56,6 +59,7 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
       setFps(30);
       setDuration(30);
       setBackgroundColor('#111215');
+      setBackgroundGradient(undefined);
       setPresetId('1080p');
     }
   }, [isOpen, initialValue, mode]);
@@ -86,6 +90,7 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
       fps: safeFps,
       duration: safeDuration,
       backgroundColor: /^#[0-9a-f]{6}$/i.test(backgroundColor) ? backgroundColor.toUpperCase() : '#111215',
+      backgroundGradient,
     });
   };
 
@@ -96,7 +101,7 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
       aria-labelledby="sequence-setup-title"
       className="fixed inset-0 z-[300] flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-xl overflow-hidden rounded-xl border border-[#343B49] bg-[#171A20] shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#343B49] bg-[#171A20] shadow-2xl">
         <div className="border-b border-[#2B303A] bg-[#13161B] px-5 py-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#253A58] text-[#93C5FD]">
@@ -109,7 +114,7 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
           </div>
         </div>
 
-        <div className="space-y-4 p-5">
+        <div className="min-h-0 space-y-4 overflow-y-auto p-5">
           <label className="block space-y-1">
             <span className="text-[11px] font-semibold text-[#C8CDD6]">Sequence Name</span>
             <input
@@ -174,26 +179,29 @@ export const SequenceSetupModal: React.FC<SequenceSetupModalProps> = ({
                 <div className="text-[9px] text-[#77869A]">Used behind transparent layers in the Program Monitor and final render</div>
               </div>
               <input type="color" aria-label="Sequence background color" value={backgroundColor}
-                onChange={(event) => setBackgroundColor(event.target.value.toUpperCase())}
+                onChange={(event) => { setBackgroundColor(event.target.value.toUpperCase()); setBackgroundGradient(undefined); }}
                 className="h-9 w-12 cursor-pointer rounded border border-[#3B4657] bg-transparent" />
             </div>
             <div className="flex items-center gap-2">
               <input aria-label="Sequence background HEX value" value={backgroundColor}
                 onChange={(event) => {
                   const value = event.target.value.trim().toUpperCase();
-                  if (/^#[0-9A-F]{0,6}$/.test(value)) setBackgroundColor(value);
+                  if (/^#[0-9A-F]{0,6}$/.test(value)) { setBackgroundColor(value); setBackgroundGradient(undefined); }
                 }}
                 onBlur={() => { if (!/^#[0-9A-F]{6}$/.test(backgroundColor)) setBackgroundColor('#111215'); }}
                 maxLength={7} spellCheck={false}
                 className="min-w-0 flex-1 rounded border border-[#343B49] bg-[#0E1013] px-2 py-1.5 font-mono text-[10px] text-white outline-none focus:border-[#60A5FA]" />
               {['#111215', '#000000', '#FFFFFF', '#172033', '#202020', '#F1F5F9'].map((color) => (
                 <button key={color} type="button" title={color} aria-label={`Set background ${color}`}
-                  onClick={() => setBackgroundColor(color)}
+                  onClick={() => { setBackgroundColor(color); setBackgroundGradient(undefined); }}
                   className="h-6 w-6 shrink-0 rounded border border-[#667085]"
                   style={{ backgroundColor: color }} />
               ))}
             </div>
-            <div className="h-10 rounded border border-[#344255]" style={{ backgroundColor }} />
+            <div className="h-10 rounded border border-[#344255]" style={{ background: backgroundGradient ? gradientToCss(backgroundGradient) : backgroundColor }} />
+            <GradientEditor label="Sequence Background Gradient" value={backgroundGradient}
+              fallbackStart={backgroundColor} fallbackEnd="#3B82F6"
+              onChange={setBackgroundGradient} />
           </div>
 
           <div className="flex items-center justify-between rounded-lg border border-[#2B303A] bg-[#11151B] px-3 py-2.5">
