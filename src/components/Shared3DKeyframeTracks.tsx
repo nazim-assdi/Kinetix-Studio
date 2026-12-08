@@ -19,11 +19,12 @@ interface Props {
   onSelectObject: (id: string) => void;
   onSeek: (time: number) => void;
   onDocumentChange: (document: string) => void;
+  pixelsPerSecond: number;
+  scrollLeft: number;
+  labelWidth: number;
 }
 
 const FPS = 30;
-const PX_PER_SECOND = 72;
-const LABEL_WIDTH = 164;
 const EASINGS: Array<{ value: NonNullable<TransformKey['easing']>; label: string }> = [
   { value: 'linear', label: 'Linear' },
   { value: 'ease-in', label: 'Ease In' },
@@ -49,6 +50,7 @@ function readObjects(document: string) {
 
 export const Shared3DKeyframeTracks: React.FC<Props> = ({
   document, selectedObjectId, playheadTime, onSelectObject, onSeek, onDocumentChange,
+  pixelsPerSecond, scrollLeft, labelWidth,
 }) => {
   const [expanded, setExpanded] = useState(true);
   const [selectedKey, setSelectedKey] = useState<{ objectId: string; time: number } | null>(null);
@@ -98,7 +100,7 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
     let currentTime = time;
     const move = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== event.pointerId) return;
-      const next = Math.max(0, Math.min(duration, Math.round((time + (moveEvent.clientX - startX) / PX_PER_SECOND) * FPS) / FPS));
+      const next = Math.max(0, Math.min(duration, Math.round((time + (moveEvent.clientX - startX) / pixelsPerSecond) * FPS) / FPS));
       if (Math.abs(next - currentTime) < 0.5 / FPS) return;
       currentTime = next;
       setSelectedKey({ objectId, time: next });
@@ -144,29 +146,29 @@ export const Shared3DKeyframeTracks: React.FC<Props> = ({
             <div key={row.id} className={`flex h-7 border-b border-[#1E2A38] last:border-b-0 ${selectedObjectId === row.id ? 'bg-[#17283A]' : 'bg-transparent'}`}>
               <button type="button" onClick={() => onSelectObject(row.id)} title={row.name}
                 className="flex shrink-0 items-center gap-1.5 truncate border-r border-[#263548] px-2 text-left text-[9px] text-[#C6D6E8] hover:bg-[#21364D]"
-                style={{ width: LABEL_WIDTH }}>
+                style={{ width: labelWidth }}>
                 <span className="truncate">{row.name}</span>
                 <span className="ml-auto text-[8px] text-[#68819C]">{row.keys.length}</span>
               </button>
-              <div className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden" onDoubleClick={(event) => {
+              <div className="relative min-w-0 flex-1 overflow-hidden" onDoubleClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 onSelectObject(row.id);
-                onSeek(Math.max(0, Math.round(((event.clientX - rect.left) / PX_PER_SECOND) * FPS) / FPS));
+                onSeek(Math.max(0, Math.round(((event.clientX - rect.left + scrollLeft) / pixelsPerSecond) * FPS) / FPS));
               }}>
-                <div className="absolute inset-y-0 left-0" style={{ width: Math.max(duration * PX_PER_SECOND, 100) }}>
+                <div className="absolute inset-0" style={{ backgroundImage: 'linear-gradient(to right, #263548 1px, transparent 1px)', backgroundSize: `${pixelsPerSecond}px 100%`, backgroundPositionX: -scrollLeft }}> 
                   {Array.from({ length: duration + 1 }, (_, second) => (
-                    <div key={second} className="absolute inset-y-0 border-l border-[#263548]" style={{ left: second * PX_PER_SECOND }} />
+                    <div key={second} className="absolute inset-y-0 border-l border-[#263548]" style={{ left: second * pixelsPerSecond - scrollLeft }} />
                   ))}
                   {row.keys.map((key) => (
                     <button key={key.time} type="button" aria-label={`${row.name} keyframe at ${key.time.toFixed(2)} seconds`}
                       onPointerDown={(event) => beginKeyDrag(event, row.id, key.time)}
                       title={`${key.time.toFixed(3)}s · ${key.easing ?? 'bezier'} · Drag to retime`}
-                      style={{ left: key.time * PX_PER_SECOND - 5 }}
+                      style={{ left: key.time * pixelsPerSecond - scrollLeft - 5 }}
                       className={`absolute top-[7px] z-10 h-3 w-3 rotate-45 border ${selectedKey?.objectId === row.id && Math.abs(selectedKey.time - key.time) < 0.015 ? 'border-white bg-[#A78BFA] shadow-[0_0_8px_rgba(167,139,250,.75)]' : 'border-[#91B9E8] bg-[#477FB8]'} cursor-ew-resize`}>
                       <Diamond className="sr-only" />
                     </button>
                   ))}
-                  <div className="pointer-events-none absolute inset-y-0 w-px bg-[#E5A94B]" style={{ left: playheadTime * PX_PER_SECOND }} />
+                  <div className="pointer-events-none absolute inset-y-0 w-px bg-[#E5A94B]" style={{ left: playheadTime * pixelsPerSecond - scrollLeft }} />
                 </div>
               </div>
             </div>

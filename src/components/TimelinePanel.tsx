@@ -1844,6 +1844,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         onSelectObject={(id) => onSharedSceneSelect?.(id)}
         onSeek={onSeek}
         onDocumentChange={(document) => onSharedSceneDocumentChange?.(document)}
+        pixelsPerSecond={pxPerSecond}
+        scrollLeft={timelineScrollLeft}
+        labelWidth={trackHeaderWidth}
       />
 
       {/* Track Headers + Scrollable Lanes */}
