@@ -13,6 +13,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { startServer } from '../server';
 import { ProxyMediaManager, type ProxyMediaRequest } from './proxyMedia';
+import { decodeAudioFileToFloat32Pcm } from './ffmpegAudioDecoder';
 import { isAllowedOfflineCoreRequest } from './offlineNetworkPolicy';
 
 let localServer: Server | null = null;
@@ -1001,6 +1002,23 @@ ipcMain.handle('kinetix:proxy-generate', async (_event, request: ProxyMediaReque
     ...result,
     src: `http://127.0.0.1:${DESKTOP_SERVER_PORT}/api/proxies/${result.id}`,
   };
+});
+
+ipcMain.handle('kinetix:audio-decode', async (event, sourcePathInput: unknown) => {
+  if (event.sender !== mainWindow?.webContents) {
+    throw new Error('Audio decoding is only available from the Kinetix Editor window.');
+  }
+  if (typeof sourcePathInput !== 'string' || !sourcePathInput.trim() || sourcePathInput.length > 4096) {
+    throw new Error('A valid local media source path is required for audio decoding.');
+  }
+  const sourcePath = path.resolve(sourcePathInput);
+  const file = await stat(sourcePath).catch(() => null);
+  if (!file?.isFile()) throw new Error('The original media file is no longer available. Re-import it before rendering.');
+  const ffmpegPath = ffmpegExecutablePath();
+  try { await access(ffmpegPath); } catch {
+    throw new Error('The bundled FFmpeg audio decoder is missing. Reinstall Kinetix Editor.');
+  }
+  return decodeAudioFileToFloat32Pcm(ffmpegPath, sourcePath);
 });
 
 ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) => {
