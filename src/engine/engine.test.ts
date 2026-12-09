@@ -95,7 +95,7 @@ import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, SPHFluidSimulation, VerletSpringSystem, type HairGroomController } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
-import { sweepPointAgainstAabb } from './femTetrahedral3d';
+import { createFEMSoftBodyRig, sweepPointAgainstAabb } from './femTetrahedral3d';
 import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
 import { inpaintRgba } from './contentAwareFill';
@@ -2219,6 +2219,25 @@ test('swept AABB collision prevents fast particles tunnelling through thin scene
   const miss = new THREE.Vector3(1, 2, 0);
   assert.equal(sweepPointAgainstAabb(start, miss, obstacle, resolved), false,
     'a segment outside the obstacle bounds must not create a false contact');
+});
+
+test('FEM soft body preserves simulation time across 30 and 60 FPS updates', () => {
+  const thirtyFps = createFEMSoftBodyRig(0.65, 1);
+  const sixtyFps = createFEMSoftBodyRig(0.65, 1);
+  for (let frame = 0; frame < 30; frame++) thirtyFps.rig.step(1 / 30);
+  for (let frame = 0; frame < 60; frame++) sixtyFps.rig.step(1 / 60);
+  const a = (thirtyFps.root.children[0] as THREE.Mesh).geometry.getAttribute('position').array;
+  const b = (sixtyFps.root.children[0] as THREE.Mesh).geometry.getAttribute('position').array;
+  assert.equal(a.length, b.length);
+  let maxDifference = 0;
+  for (let index = 0; index < a.length; index++) {
+    assert.ok(Number.isFinite(a[index]) && Number.isFinite(b[index]), 'FEM vertices must remain finite');
+    maxDifference = Math.max(maxDifference, Math.abs(a[index] - b[index]));
+  }
+  assert.ok(maxDifference < 1e-5,
+    'equal elapsed simulation time should produce the same FEM state at 30 and 60 FPS');
+  thirtyFps.rig.dispose();
+  sixtyFps.rig.dispose();
 });
 
 test('soft-body spring mesh stays finite, deforms and preserves its enclosed volume', () => {
