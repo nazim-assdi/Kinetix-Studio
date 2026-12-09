@@ -82,6 +82,11 @@ export class VerletSpringSystem {
   setSelfCollisionSurface(triangleIndices: ArrayLike<number>, radius = 0.025): void {
     this.triangleSelfCollision = new TriangleSelfCollisionSolver(triangleIndices, this.inverseMass.length, radius);
   }
+  solvePeerTriangleContacts(root: THREE.Object3D, colliders: TriangleColliderSource | undefined): number {
+    return this.triangleSelfCollision?.solveAgainstMeshes(
+      root, this.positions, this.inverseMass, this.previous, colliders,
+    ) ?? 0;
+  }
   setVolumeConstraint(triangleIndices: number[]): void {
     if (triangleIndices.length < 3 || triangleIndices.length % 3 !== 0) {
       this.volumeIndices = [];
@@ -384,6 +389,9 @@ export function createClothRig(width = 3, height = 2.6, columns = 26, rows = 24)
   const root = new THREE.Group();
   root.add(mesh);
   const system = new VerletSpringSystem(positions, inverseMass, buildConstraints(positions, pairs));
+  mesh.userData.kinetixDeformableSurface = {
+    positions: system.positions, previous: system.previous, inverseMass: system.inverseMass, root,
+  };
   system.groundY = -0.9;
   system.selfCollisionRadius = 0.035;
   system.setSelfCollisionSurface(indices, 0.028);
@@ -394,6 +402,7 @@ export function createClothRig(width = 3, height = 2.6, columns = 26, rows = 24)
       system.step(dt, settings, 2, undefined, () => {
         resolveAabbCollisions(root, system, colliders, 0.018);
         resolveTriangleMeshCollisions(root, system.positions, system.previous, system.inverseMass, triangleColliders, 0.018);
+        system.solvePeerTriangleContacts(root, triangleColliders);
       });
       copySimulationVertices(system, geometry);
     },
@@ -460,6 +469,9 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
     pairs.push([a, c, 0.22]);
   }
   const system = new VerletSpringSystem(positions, inverseMass, buildConstraints(positions, pairs));
+  mesh.userData.kinetixDeformableSurface = {
+    positions: system.positions, previous: system.previous, inverseMass: system.inverseMass, root,
+  };
   if (index) {
     system.setVolumeConstraint(Array.from(index as ArrayLike<number>));
     system.setSelfCollisionSurface(index as ArrayLike<number>, 0.018);
@@ -481,6 +493,7 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
       system.step(dt, settings, 0, undefined, () => {
         resolveAabbCollisions(root, system, colliders, 0.025);
         resolveTriangleMeshCollisions(root, system.positions, system.previous, system.inverseMass, triangleColliders, 0.025);
+        system.solvePeerTriangleContacts(root, triangleColliders);
       });
       copySimulationVertices(system, geometry);
     },
