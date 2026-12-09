@@ -3379,7 +3379,7 @@ export default function App() {
       true
     );
     const saved = await desktop.saveProjectFile({
-      projectName: currentProjectName || composition.name,
+      projectName: composition.name,
       projectJson: JSON.stringify(payload),
     });
     if (mode === 'manual') setSaveBadgeText('Project File Saved');
