@@ -596,6 +596,163 @@ export function resolveTriangleMeshCollisions(
   return contacts;
 }
 
+type TrianglePairScratch = {
+  pointA: THREE.Vector3;
+  pointB: THREE.Vector3;
+  trialA: THREE.Vector3;
+  trialB: THREE.Vector3;
+  bestA: THREE.Vector3;
+  bestB: THREE.Vector3;
+  centroidA: THREE.Vector3;
+  centroidB: THREE.Vector3;
+  normal: THREE.Vector3;
+  d1: THREE.Vector3;
+  d2: THREE.Vector3;
+  offset: THREE.Vector3;
+  baryA: Float64Array;
+  baryB: Float64Array;
+  bestBaryA: Float64Array;
+  bestBaryB: Float64Array;
+  params: Float64Array;
+  distanceSq: number;
+};
+
+function writeBarycentric(point: THREE.Vector3, triangle: THREE.Triangle, out: Float64Array): void {
+  const v0x = triangle.b.x - triangle.a.x;
+  const v0y = triangle.b.y - triangle.a.y;
+  const v0z = triangle.b.z - triangle.a.z;
+  const v1x = triangle.c.x - triangle.a.x;
+  const v1y = triangle.c.y - triangle.a.y;
+  const v1z = triangle.c.z - triangle.a.z;
+  const v2x = point.x - triangle.a.x;
+  const v2y = point.y - triangle.a.y;
+  const v2z = point.z - triangle.a.z;
+  const d00 = v0x * v0x + v0y * v0y + v0z * v0z;
+  const d01 = v0x * v1x + v0y * v1y + v0z * v1z;
+  const d11 = v1x * v1x + v1y * v1y + v1z * v1z;
+  const d20 = v2x * v0x + v2y * v0y + v2z * v0z;
+  const d21 = v2x * v1x + v2y * v1y + v2z * v1z;
+  const denominator = d00 * d11 - d01 * d01;
+  if (Math.abs(denominator) < 1e-20) {
+    out[0] = 1; out[1] = 0; out[2] = 0;
+    return;
+  }
+  const v = (d11 * d20 - d01 * d21) / denominator;
+  const w = (d00 * d21 - d01 * d20) / denominator;
+  out[0] = 1 - v - w;
+  out[1] = v;
+  out[2] = w;
+}
+
+function closestSegmentPair(
+  p1: THREE.Vector3,
+  q1: THREE.Vector3,
+  p2: THREE.Vector3,
+  q2: THREE.Vector3,
+  out1: THREE.Vector3,
+  out2: THREE.Vector3,
+  scratch: TrianglePairScratch,
+): void {
+  scratch.d1.subVectors(q1, p1);
+  scratch.d2.subVectors(q2, p2);
+  scratch.offset.subVectors(p1, p2);
+  const a = scratch.d1.lengthSq();
+  const e = scratch.d2.lengthSq();
+  const f = scratch.d2.dot(scratch.offset);
+  let first = 0, second = 0;
+  if (a <= 1e-20 && e <= 1e-20) {
+    first = 0; second = 0;
+  } else if (a <= 1e-20) {
+    second = THREE.MathUtils.clamp(f / e, 0, 1);
+  } else {
+    const c = scratch.d1.dot(scratch.offset);
+    if (e <= 1e-20) {
+      first = THREE.MathUtils.clamp(-c / a, 0, 1);
+    } else {
+      const b = scratch.d1.dot(scratch.d2);
+      const denominator = a * e - b * b;
+      first = denominator > 1e-20
+        ? THREE.MathUtils.clamp((b * f - c * e) / denominator, 0, 1)
+        : 0;
+      second = (b * first + f) / e;
+      if (second < 0) {
+        second = 0;
+        first = THREE.MathUtils.clamp(-c / a, 0, 1);
+      } else if (second > 1) {
+        second = 1;
+        first = THREE.MathUtils.clamp((b - c) / a, 0, 1);
+      }
+    }
+  }
+  scratch.params[0] = first;
+  scratch.params[1] = second;
+  out1.copy(p1).addScaledVector(scratch.d1, first);
+  out2.copy(p2).addScaledVector(scratch.d2, second);
+}
+
+/**
+ * Finds closest triangle features: vertex-face, face-vertex and all nine
+ * edge-edge combinations. The returned barycentrics distribute PBD impulses
+ * to the participating mesh vertices without pinning a whole triangle.
+ */
+function closestTrianglePair(
+  a: THREE.Triangle,
+  b: THREE.Triangle,
+  scratch: TrianglePairScratch,
+): number {
+  scratch.distanceSq = Infinity;
+  const verticesA = [a.a, a.b, a.c];
+  const verticesB = [b.a, b.b, b.c];
+  for (let index = 0; index < 3; index++) {
+    const vertex = verticesA[index];
+    b.closestPointToPoint(vertex, scratch.trialB);
+    const distanceSq = vertex.distanceToSquared(scratch.trialB);
+    if (distanceSq < scratch.distanceSq) {
+      scratch.distanceSq = distanceSq;
+      scratch.bestA.copy(vertex);
+      scratch.bestB.copy(scratch.trialB);
+      scratch.bestBaryA.fill(0);
+      scratch.bestBaryA[index] = 1;
+      writeBarycentric(scratch.trialB, b, scratch.bestBaryB);
+    }
+    const opposite = verticesB[index];
+    a.closestPointToPoint(opposite, scratch.trialA);
+    const reverseDistanceSq = opposite.distanceToSquared(scratch.trialA);
+    if (reverseDistanceSq < scratch.distanceSq) {
+      scratch.distanceSq = reverseDistanceSq;
+      scratch.bestA.copy(scratch.trialA);
+      scratch.bestB.copy(opposite);
+      writeBarycentric(scratch.trialA, a, scratch.bestBaryA);
+      scratch.bestBaryB.fill(0);
+      scratch.bestBaryB[index] = 1;
+    }
+  }
+
+  const edges: Array<[number, number]> = [[0, 1], [1, 2], [2, 0]];
+  for (let edgeA = 0; edgeA < 3; edgeA++) {
+    const [a0, a1] = edges[edgeA];
+    for (let edgeB = 0; edgeB < 3; edgeB++) {
+      const [b0, b1] = edges[edgeB];
+      closestSegmentPair(
+        verticesA[a0], verticesA[a1], verticesB[b0], verticesB[b1],
+        scratch.trialA, scratch.trialB, scratch,
+      );
+      const distanceSq = scratch.trialA.distanceToSquared(scratch.trialB);
+      if (distanceSq >= scratch.distanceSq) continue;
+      scratch.distanceSq = distanceSq;
+      scratch.bestA.copy(scratch.trialA);
+      scratch.bestB.copy(scratch.trialB);
+      scratch.bestBaryA.fill(0);
+      scratch.bestBaryB.fill(0);
+      scratch.bestBaryA[a0] = 1 - scratch.params[0];
+      scratch.bestBaryA[a1] = scratch.params[0];
+      scratch.bestBaryB[b0] = 1 - scratch.params[1];
+      scratch.bestBaryB[b1] = scratch.params[1];
+    }
+  }
+  return scratch.distanceSq;
+}
+
 type SelfTriangle = { a: number; b: number; c: number; id: number };
 
 /**
