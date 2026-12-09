@@ -48,9 +48,15 @@ type ColliderWorldEntry = {
  * Stable scene membership keeps the hierarchy topology and only refits bounds.
  */
 export class TriangleColliderBroadPhase {
+  /** Extra world-space margin accommodates peer deformable motion within a render frame. */
+  readonly motionPadding: number;
   private entries: ColliderWorldEntry[] = [];
   private root: ColliderWorldNode | null = null;
   private readonly queryStack: ColliderWorldNode[] = [];
+
+  constructor(motionPadding = 0.15) {
+    this.motionPadding = Math.max(0, motionPadding);
+  }
 
   update(meshes: readonly THREE.Mesh[]): void {
     let changed = meshes.length !== this.entries.length;
@@ -89,6 +95,7 @@ export class TriangleColliderBroadPhase {
       entry.mesh.updateWorldMatrix(true, false);
       if (entry.mesh.geometry.boundingBox) {
         entry.bounds.copy(entry.mesh.geometry.boundingBox).applyMatrix4(entry.mesh.matrixWorld);
+        if (this.motionPadding > 0) entry.bounds.expandByScalar(this.motionPadding);
       } else {
         entry.bounds.makeEmpty();
       }
@@ -380,6 +387,8 @@ function getTriangleSurfaceBvh(geometry: THREE.BufferGeometry): TriangleSurfaceB
   return bvh;
 }
 
+export type TriangleColliderSource = readonly THREE.Mesh[] | TriangleColliderBroadPhase;
+
 type ColliderScratch = {
   inverseWorld: THREE.Matrix4;
   normalMatrix: THREE.Matrix3;
@@ -436,6 +445,8 @@ type RootTransformScratch = {
   startWorld: THREE.Vector3;
   endWorld: THREE.Vector3;
   rootLocal: THREE.Vector3;
+  worldBounds: THREE.Box3;
+  broadPhaseMeshes: THREE.Mesh[];
 };
 const rootTransformScratchCache = new WeakMap<THREE.Object3D, RootTransformScratch>();
 
@@ -449,6 +460,8 @@ function getRootTransformScratch(root: THREE.Object3D): RootTransformScratch {
       startWorld: new THREE.Vector3(),
       endWorld: new THREE.Vector3(),
       rootLocal: new THREE.Vector3(),
+      worldBounds: new THREE.Box3(),
+      broadPhaseMeshes: [],
     };
     rootTransformScratchCache.set(root, scratch);
   }
@@ -469,7 +482,7 @@ export function resolveTriangleMeshCollisions(
   positions: Float32Array,
   previous: Float32Array,
   inverseMass: ArrayLike<number>,
-  colliders: readonly THREE.Mesh[] | undefined,
+  colliders: TriangleColliderSource | undefined,
   radius = 0.02,
   velocities?: Float64Array | Float32Array,
 ): number {
@@ -478,9 +491,22 @@ export function resolveTriangleMeshCollisions(
   const rootScratch = getRootTransformScratch(root);
   const { inverseWorld: rootInverse, linear: rootLinear, linearInverse: rootLinearInverse,
     startWorld, endWorld, rootLocal } = rootScratch;
+  let collisionMeshes: readonly THREE.Mesh[];
+  if (colliders instanceof TriangleColliderBroadPhase) {
+    rootScratch.worldBounds.makeEmpty();
+    for (let vertex = 0; vertex < inverseMass.length; vertex++) {
+      const offset = vertex * 3;
+      rootLocal.set(positions[offset], positions[offset + 1], positions[offset + 2]);
+      rootScratch.worldBounds.expandByPoint(rootLocal.applyMatrix4(root.matrixWorld));
+    }
+    rootScratch.worldBounds.expandByScalar(radius);
+    collisionMeshes = colliders.query(rootScratch.worldBounds, rootScratch.broadPhaseMeshes);
+  } else {
+    collisionMeshes = colliders;
+  }
   let contacts = 0;
 
-  for (const mesh of colliders) {
+  for (const mesh of collisionMeshes) {
     let ancestor: THREE.Object3D | null = mesh;
     let belongsToSelf = false;
     while (ancestor) {
