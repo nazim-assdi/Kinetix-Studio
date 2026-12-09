@@ -2171,9 +2171,11 @@ test('Verlet physics is timestep-stable and supports moving pinned anchors', () 
   assert.equal(thirtyFps.setPinnedTarget(0, target), true);
   assert.equal(sixtyFps.setPinnedTarget(0, target), true);
   assert.equal(thirtyFps.setPinnedTarget(1, target), false, 'dynamic particles cannot be marked as fixed anchors');
-  thirtyFps.step(1 / 30, settings);
+  let collisionPasses = 0;
+  thirtyFps.step(1 / 30, settings, 2, undefined, () => { collisionPasses += 1; });
   sixtyFps.step(1 / 60, settings);
   sixtyFps.step(1 / 60, settings);
+  assert.equal(collisionPasses, 2, 'collision resolution must run after every 1/60 second solver tick');
   assert.deepEqual(Array.from(thirtyFps.positions), Array.from(sixtyFps.positions),
     'one 30 FPS update should match two 60 FPS fixed solver ticks');
   assert.ok(new THREE.Vector3().fromArray(Array.from(thirtyFps.positions.slice(0, 3))).distanceTo(target) < 1e-6,
