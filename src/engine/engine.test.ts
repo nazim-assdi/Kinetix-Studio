@@ -2274,6 +2274,16 @@ test('triangle mesh collision stops a fast particle at a transformed scene surfa
     'the particle centre should stop one collision radius before the transformed face');
   assert.ok(Math.abs(previous[0] - 0.95) < 0.002,
     'the inward normal velocity should be removed after impact');
+
+  const selfRoot = new THREE.Group();
+  selfRoot.add(mesh);
+  selfRoot.updateMatrixWorld(true);
+  const ownPositions = new Float32Array([2, 0, 0]);
+  const ownPrevious = new Float32Array([0, 0, 0]);
+  const selfContacts = resolveTriangleMeshCollisions(
+    selfRoot, ownPositions, ownPrevious, new Float32Array([1]), [mesh], 0.05,
+  );
+  assert.equal(selfContacts, 0, 'a rig must not collide against its own descendant surface mesh');
   geometry.dispose();
   (mesh.material as THREE.Material).dispose();
 });
