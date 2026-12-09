@@ -1324,10 +1324,16 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           timeRef.current = nextTime;
           applyKeyframes(scene, nextTime);
           animationMixersRef.current.forEach(({ mixer }) => mixer.setTime(nextTime));
-          triangleColliderBroadPhase.update(collectTriangleColliderMeshes(scene));
+          const triangleColliderMeshes = collectTriangleColliderMeshes(scene);
+          triangleColliderBroadPhase.update(triangleColliderMeshes);
           scene.traverse((object) => {
             const rig = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
-            if (rig) rig.step(frameDelta, undefined, triangleColliderBroadPhase);
+            if (rig) {
+              rig.step(frameDelta, undefined, triangleColliderBroadPhase);
+              // Earlier rigs may have displaced peer surfaces. Refresh their
+              // world-space bounds before the next rig performs broad-phase queries.
+              triangleColliderBroadPhase.update(triangleColliderMeshes);
+            }
             const volumeRig = object.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
             if (volumeRig) volumeRig.step(frameDelta);
           });
