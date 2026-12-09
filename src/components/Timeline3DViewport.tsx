@@ -48,6 +48,12 @@ interface Timeline3DViewportProps {
   onPointerDown?: (event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: 'orbit') => void;
   onPointerMove?: (event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: 'orbit') => void;
   onPointerUp?: (event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: 'orbit') => void;
+  exportMode?: boolean;
+  exportSize?: { width: number; height: number };
+  exportFrameRequest?: number;
+  exportFrameDelta?: number;
+  onExportReady?: () => void;
+  onExportFrameRendered?: (requestId: number, canvas: HTMLCanvasElement) => void;
 }
 
 type ClipObjectRecord = {
@@ -371,6 +377,12 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   onPointerDown,
   onPointerMove,
   onPointerUp,
+  exportMode = false,
+  exportSize,
+  exportFrameRequest = 0,
+  exportFrameDelta = 0,
+  onExportReady,
+  onExportFrameRendered,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewportRootRef = useRef<HTMLDivElement>(null);
@@ -398,9 +410,23 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const rotationRingsRef = useRef<THREE.Group | null>(null);
   const triangleColliderBroadPhaseRef = useRef(new TriangleColliderBroadPhase());
   const frameRequestRef = useRef(0);
+  const exportRenderTickRef = useRef<((now: number) => void) | null>(null);
+  const lastExportFrameRequestRef = useRef(0);
+  const exportSimulationAccumulatorRef = useRef(0);
+  const exportModeRef = useRef(exportMode);
+  const exportFrameRequestRef = useRef(exportFrameRequest);
+  const exportFrameDeltaRef = useRef(exportFrameDelta);
+  const exportReadyCallbackRef = useRef(onExportReady);
+  const exportFrameCallbackRef = useRef(onExportFrameRendered);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const defaultFontRef = useRef<Font | null>(null);
   const [defaultFontVersion, setDefaultFontVersion] = React.useState(0);
+  const [defaultFontReady, setDefaultFontReady] = useState(false);
+  exportModeRef.current = exportMode;
+  exportFrameRequestRef.current = exportFrameRequest;
+  exportFrameDeltaRef.current = exportFrameDelta;
+  exportReadyCallbackRef.current = onExportReady;
+  exportFrameCallbackRef.current = onExportFrameRendered;
   const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate' | 'scale'>('translate');
   const [autoKey, setAutoKey] = useState(true);
   const [selectedSharedObjectName, setSelectedSharedObjectName] = useState('');
@@ -585,9 +611,11 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         if (cancelled) return;
         defaultFontRef.current = new FontLoader().parse(fontData);
         setDefaultFontVersion((value) => value + 1);
+        setDefaultFontReady(true);
       })
       .catch(() => {
         // Keep the text plane fallback if the bundled font is unavailable.
+        if (!cancelled) setDefaultFontReady(true);
       });
     return () => { cancelled = true; };
   }, []);
@@ -620,12 +648,13 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         antialias: true,
         alpha: false,
         powerPreference: 'high-performance',
-        preserveDrawingBuffer: false,
+        // Export captures the WebGL canvas immediately after each explicit frame.
+        // Normal preview keeps the drawing buffer disposable for lower GPU memory use.
+        preserveDrawingBuffer: exportMode,
       });
-      // The Orbit viewport is often enlarged inside the monitor. A little
-      // supersampling keeps 3D text and thin selection edges from shimmering
-      // on standard-DPI displays without forcing full 2x rendering on iGPUs.
-      renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, 1.25), profile.pixelRatioMax));
+      // Preview uses modest supersampling; export runs at the exact requested
+      // output dimensions rather than enlarging a 4K frame to the device pixel ratio.
+      renderer.setPixelRatio(exportMode ? 1 : Math.min(Math.max(window.devicePixelRatio || 1, 1.25), profile.pixelRatioMax));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = profile.toneMappingExposure;
@@ -773,39 +802,72 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         );
         desiredPosition.copy(target).addScaledVector(direction, radius);
         const damping = 1 - Math.exp(-delta / KINETIX_ORBIT_DAMPING_SECONDS);
-        currentTargetRef.current.lerp(target, damping);
-        camera.position.lerp(desiredPosition, damping);
+        if (exportModeRef.current) {
+          // Export settles the same Orbit camera target immediately. Preview
+          // eases toward it over display frames, so the settled pose is identical.
+          currentTargetRef.current.copy(target);
+          camera.position.copy(desiredPosition);
+        } else {
+          currentTargetRef.current.lerp(target, damping);
+          camera.position.lerp(desiredPosition, damping);
+        }
         camera.lookAt(currentTargetRef.current);
         camera.updateMatrixWorld();
         if (selectedHelperRef.current?.visible) selectedHelperRef.current.update();
         sharedSelectionHelperRef.current?.update();
-        if (isPlayingRef.current) {
+        const markVideoTexturesDirty = () => {
           scene.traverse((object) => {
             const record = object.userData as { kinetixVideoTexture?: THREE.VideoTexture };
             if (record.kinetixVideoTexture) record.kinetixVideoTexture.needsUpdate = true;
           });
+        };
+        const stepSimulations = (stepDelta: number) => {
           const simulationRoot = sharedSceneRootRef.current;
-          if (simulationRoot) {
-            const colliders = collectTriangleColliderMeshes(scene);
-            const broadPhase = triangleColliderBroadPhaseRef.current;
-            broadPhase.update(colliders);
-            const simulations: THREE.Object3D[] = [];
-            simulationRoot.traverse((object) => {
-              if (object.userData.kinetixSimulation) simulations.push(object);
-            });
-            for (const object of simulations) {
-              const rig = object.userData.kinetixSimulation as SceneSimulationRig;
-              rig.step(delta, undefined, broadPhase);
-              if (rig.type !== 'fluid' && rig.type !== 'hair') {
-                broadPhase.update(collectTriangleColliderMeshes(scene));
-              }
+          if (!simulationRoot) return;
+          const broadPhase = triangleColliderBroadPhaseRef.current;
+          broadPhase.update(collectTriangleColliderMeshes(scene));
+          const simulations: THREE.Object3D[] = [];
+          simulationRoot.traverse((object) => {
+            if (object.userData.kinetixSimulation) simulations.push(object);
+          });
+          for (const object of simulations) {
+            const rig = object.userData.kinetixSimulation as SceneSimulationRig;
+            rig.step(stepDelta, undefined, broadPhase);
+            if (rig.type !== 'fluid' && rig.type !== 'hair') {
+              broadPhase.update(collectTriangleColliderMeshes(scene));
             }
           }
+        };
+
+        if (exportModeRef.current) {
+          const requestId = exportFrameRequestRef.current;
+          if (requestId <= lastExportFrameRequestRef.current) return;
+          // Reproduce the preview's 60 Hz simulation cadence independently of
+          // monitor refresh and chosen output FPS.
+          exportSimulationAccumulatorRef.current += Math.max(0, Math.min(0.25, exportFrameDeltaRef.current));
+          const fixedStep = 1 / 60;
+          let simulationSteps = 0;
+          while (exportSimulationAccumulatorRef.current + 1e-8 >= fixedStep && simulationSteps < 16) {
+            stepSimulations(fixedStep);
+            exportSimulationAccumulatorRef.current -= fixedStep;
+            simulationSteps += 1;
+          }
+          markVideoTexturesDirty();
+          rendererRef.current.render(scene, camera);
+          lastExportFrameRequestRef.current = requestId;
+          exportFrameCallbackRef.current?.(requestId, canvas);
+          return;
+        }
+
+        if (isPlayingRef.current) {
+          markVideoTexturesDirty();
+          stepSimulations(delta);
         }
         rendererRef.current.render(scene, camera);
         frameRequestRef.current = requestAnimationFrame(tick);
       };
-      frameRequestRef.current = requestAnimationFrame(tick);
+      exportRenderTickRef.current = tick;
+      if (!exportMode) frameRequestRef.current = requestAnimationFrame(tick);
     } catch (cause) {
       console.error('Kinetix Timeline WebGL 3D viewport failed:', cause);
       if (renderer) renderer.dispose();
@@ -845,6 +907,12 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       rotationRingsRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!exportMode || exportFrameRequest <= 0 || exportFrameRequest <= lastExportFrameRequestRef.current) return;
+    cancelAnimationFrame(frameRequestRef.current);
+    frameRequestRef.current = requestAnimationFrame((now) => exportRenderTickRef.current?.(now));
+  }, [exportMode, exportFrameRequest]);
 
   useEffect(() => {
     const scene = sceneRef.current;
@@ -1022,6 +1090,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
           console.warn('Timeline 3D model preview could not load:', sourceClip.name, cause);
         }
       }));
+      if (!cancelled && exportModeRef.current && defaultFontReady) exportReadyCallbackRef.current?.();
     };
     void loadModels();
     return () => {
@@ -1033,7 +1102,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         record.modelRoot = undefined;
       });
     };
-  }, [clips, composition, mediaCache, renderTick, onMediaLoaded, defaultFontVersion]);
+  }, [clips, composition, mediaCache, renderTick, onMediaLoaded, defaultFontVersion, defaultFontReady]);
 
   useEffect(() => {
     const selectedTrackIds = new Set(
@@ -1118,11 +1187,13 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     });
   }, [clips, playheadTime, isPlaying, mediaCache, renderTick]);
 
-  const sizeStyle = {
-    width: Math.max(100, zoomLevel) + '%',
-    height: Math.max(100, zoomLevel) + '%',
-    flex: 'none' as const,
-  };
+  const sizeStyle = exportMode && exportSize
+    ? { width: exportSize.width + 'px', height: exportSize.height + 'px', flex: 'none' as const }
+    : {
+        width: Math.max(100, zoomLevel) + '%',
+        height: Math.max(100, zoomLevel) + '%',
+        flex: 'none' as const,
+      };
   const pickSharedObject = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     const camera = cameraRef.current;
@@ -1190,7 +1261,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
         className="block max-w-none max-h-none cursor-grab"
       />
-      {!show3DTools ? (
+      {!exportMode && (!show3DTools ? (
         <button type="button" onClick={() => setShow3DTools(true)}
           onPointerDown={(event) => event.stopPropagation()}
           title="Open 3D tools · drag the panel after opening"
@@ -1339,7 +1410,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             </p>
           </div>}
         </div>
-      )}
+      ))}
     </div>
   );
 };
