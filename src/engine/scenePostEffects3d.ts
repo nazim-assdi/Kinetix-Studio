@@ -180,7 +180,9 @@ export class SceneViewportPostFX3D {
       );
       this.godRays.enabled = visible;
     }
-    if (!useAo && !this.godRays.enabled) {
+    const hasEnabledPostEffect = this.ssao.enabled || this.godRays.enabled || this.bloom.enabled ||
+      this.vignette.enabled || this.chromatic.enabled || this.colorGrade.enabled;
+    if (!hasEnabledPostEffect) {
       this.renderer.render(this.renderPass.scene, this.renderPass.camera);
       return;
     }
