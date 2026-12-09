@@ -445,14 +445,22 @@ export class TriangleSelfCollisionSolver {
   private readonly buckets = new Map<string, number[]>();
   private readonly bucketPool: number[][] = [];
   private readonly largeTriangles: number[] = [];
+  private readonly candidateVertices: Uint32Array | null;
+  private readonly candidateSet = new Set<number>();
   private readonly triangle = new THREE.Triangle();
   private readonly point = new THREE.Vector3();
   private readonly closest = new THREE.Vector3();
   private readonly normal = new THREE.Vector3();
   private readonly direction = new THREE.Vector3();
 
-  constructor(indices: ArrayLike<number>, vertexCount: number, radius = 0.025) {
+  constructor(
+    indices: ArrayLike<number>,
+    vertexCount: number,
+    radius = 0.025,
+    candidateVertices?: ArrayLike<number>,
+  ) {
     this.radius = Math.max(1e-5, radius);
+    this.candidateVertices = candidateVertices ? Uint32Array.from(candidateVertices) : null;
     this.cellSize = this.radius * 2;
     this.adjacency = Array.from({ length: vertexCount }, () => new Set<number>());
     for (let cursor = 0; cursor + 2 < indices.length; cursor += 3) {
@@ -510,17 +518,18 @@ export class TriangleSelfCollisionSolver {
     }
 
     let contacts = 0;
-    const candidateSet = new Set<number>();
-    for (let vertex = 0; vertex < inverseMass.length; vertex++) {
-      if (inverseMass[vertex] <= 0) continue;
+    const candidateCount = this.candidateVertices?.length ?? inverseMass.length;
+    for (let cursor = 0; cursor < candidateCount; cursor++) {
+      const vertex = this.candidateVertices ? this.candidateVertices[cursor] : cursor;
+      if (vertex >= inverseMass.length || inverseMass[vertex] <= 0) continue;
       const offset = vertex * 3;
       this.point.set(positions[offset], positions[offset + 1], positions[offset + 2]);
-      candidateSet.clear();
-      for (const triId of this.largeTriangles) candidateSet.add(triId);
+      this.candidateSet.clear();
+      for (const triId of this.largeTriangles) this.candidateSet.add(triId);
       const bucket = this.buckets.get(key(cell(this.point.x), cell(this.point.y), cell(this.point.z)));
-      if (bucket) for (const triId of bucket) candidateSet.add(triId);
+      if (bucket) for (const triId of bucket) this.candidateSet.add(triId);
 
-      for (const triId of candidateSet) {
+      for (const triId of this.candidateSet) {
         const tri = this.triangles[triId];
         if (tri.a === vertex || tri.b === vertex || tri.c === vertex ||
           this.adjacency[vertex].has(tri.a) || this.adjacency[vertex].has(tri.b) || this.adjacency[vertex].has(tri.c)) continue;
