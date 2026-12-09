@@ -176,6 +176,9 @@ interface ProgramMonitorProps {
   sharedSceneSelectedObjectId?: string | null;
   onSharedSceneSelect?: (id: string | null) => void;
   onSharedSceneDocumentChange?: (document: string) => void;
+  pendingSvgAsset?: { name: string; markup: string; depth: number; bevel: number; requestId: number } | null;
+  onSvgAssetConsumed?: (requestId: number) => void;
+  threeDPreviewRequest?: number;
   playheadTime: number;
   isPlaying: boolean;
   loopEnabled: boolean;
@@ -216,6 +219,8 @@ interface ViewportSlotProps {
   sharedSceneSelectedObjectId?: string | null;
   onSharedSceneSelect?: (id: string | null) => void;
   onSharedSceneDocumentChange?: (document: string) => void;
+  pendingSvgAsset?: { name: string; markup: string; depth: number; bevel: number; requestId: number } | null;
+  onSvgAssetConsumed?: (requestId: number) => void;
   playheadTime: number;
   selectedClipId: string | null;
   showSafeMargins: boolean;
@@ -248,6 +253,8 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   sharedSceneSelectedObjectId = null,
   onSharedSceneSelect,
   onSharedSceneDocumentChange,
+  pendingSvgAsset,
+  onSvgAssetConsumed,
   playheadTime,
   selectedClipId,
   showSafeMargins,
@@ -369,6 +376,8 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         sharedSceneSelectedObjectId={sharedSceneSelectedObjectId}
         onSharedSceneSelect={onSharedSceneSelect}
         onSharedSceneDocumentChange={onSharedSceneDocumentChange}
+        pendingSvgAsset={pendingSvgAsset}
+        onSvgAssetConsumed={onSvgAssetConsumed}
         playheadTime={playheadTime}
         isPlaying={isPlaying}
         selectedClipId={selectedClipId}
@@ -411,6 +420,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   sharedSceneSelectedObjectId = null,
   onSharedSceneSelect,
   onSharedSceneDocumentChange,
+  pendingSvgAsset,
+  onSvgAssetConsumed,
+  threeDPreviewRequest = 0,
   playheadTime,
   isPlaying,
   loopEnabled,
@@ -560,6 +572,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   };
 
   const [singleAngle, setSingleAngle] = useState<ViewportCameraAngle>('active');
+  useEffect(() => {
+    if (threeDPreviewRequest <= 0) return;
+    setSingleAngle('orbit');
+    setActiveZoomAngle('orbit');
+  }, [threeDPreviewRequest]);
   const [showSafeMargins, setShowSafeMargins] = useState(false);
   const [showTransparencyGrid, setShowTransparencyGrid] = useState(false);
   const [showWireframes, setShowWireframes] = useState(false);
@@ -1971,6 +1988,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 sharedSceneSelectedObjectId={sharedSceneSelectedObjectId}
                 onSharedSceneSelect={onSharedSceneSelect}
                 onSharedSceneDocumentChange={onSharedSceneDocumentChange}
+                pendingSvgAsset={pendingSvgAsset}
+                onSvgAssetConsumed={onSvgAssetConsumed}
                 playheadTime={previewPlayheadTime}
                 selectedClipId={selectedClipId}
                 showSafeMargins={showSafeMargins}
