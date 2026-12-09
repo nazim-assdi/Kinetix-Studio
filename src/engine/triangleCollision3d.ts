@@ -569,8 +569,10 @@ export function resolveTriangleMeshCollisions(
           (scratch.endLocal.x - scratch.triangle.a.x) * scratch.normal.x +
           (scratch.endLocal.y - scratch.triangle.a.y) * scratch.normal.y +
           (scratch.endLocal.z - scratch.triangle.a.z) * scratch.normal.z;
-        let side = startSide >= 0 ? 1 : -1;
-        if (Math.abs(startSide) < 1e-8) side = rawEndSide <= 0 ? -1 : 1;
+        // When starting exactly on a face, use its winding normal as the
+        // deterministic side. Choosing the side from motion direction would
+        // let a point starting on the plane tunnel through in that direction.
+        const side = startSide >= -1e-8 ? 1 : -1;
         const endSide = rawEndSide * side;
         const startDistance = Math.abs(startSide);
         if (startDistance > localRadius && endSide <= localRadius && startDistance - endSide > 1e-10) {
@@ -584,6 +586,19 @@ export function resolveTriangleMeshCollisions(
               scratch.orientedNormal.copy(scratch.normal).multiplyScalar(side);
               hit = true;
             }
+          }
+        } else if (startDistance <= localRadius && endSide < -1e-8) {
+          // A particle already touching/overlapping the face can still cross
+          // the complete radius band in one step. Stop it at the face-entry
+          // position instead of relying only on endpoint proximity.
+          const time = startDistance / Math.max(1e-10, startDistance - endSide);
+          scratch.candidate.lerpVectors(scratch.startLocal, scratch.endLocal, time);
+          if (scratch.triangle.containsPoint(scratch.candidate)) {
+            earliestTime = time;
+            scratch.resolvedLocal.copy(scratch.candidate)
+              .addScaledVector(scratch.normal, side * localRadius);
+            scratch.orientedNormal.copy(scratch.normal).multiplyScalar(side);
+            hit = true;
           }
         }
 
