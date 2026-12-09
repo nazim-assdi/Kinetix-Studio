@@ -34,6 +34,7 @@ import {
   WorkAreaRange,
   WorkspacePreset,
   TextLayerProps,
+  ViewportOrbitState,
 } from './types/editor';
 import {
   INITIAL_ASSETS,
@@ -79,7 +80,7 @@ import {
 } from './engine/layerImporter';
 import { applyTrackPointsToTargetClip } from './engine/motionTracker';
 import { reparentClipPreservingWorldTransform } from './engine/math3d';
-import { isSupported3DModelExtension } from './engine/scene3dViewportProfile';
+import { isSupported3DModelExtension, KINETIX_DEFAULT_ORBIT_VIEW } from './engine/scene3dViewportProfile';
 import type { LayerSwitch } from './engine/layerSwitches';
 import { clamp, snapToFrame } from './engine/timecode';
 import { parseSrtSubtitles } from './engine/srt';
@@ -405,6 +406,8 @@ export default function App() {
   );
   const [sharedSceneDocument, setSharedSceneDocument] = useState<string>(initialSave?.sharedSceneDocument ?? '');
   const [sharedSceneSelectedObjectId, setSharedSceneSelectedObjectId] = useState<string | null>(null);
+  const [exportOrbitView, setExportOrbitView] = useState<ViewportOrbitState>(KINETIX_DEFAULT_ORBIT_VIEW);
+  const [isOrbitPreviewActive, setIsOrbitPreviewActive] = useState(false);
   const timelineEndTime = useMemo(
     () => clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration),
     [clips, composition.duration]
@@ -4992,6 +4995,8 @@ export default function App() {
                 pendingSvgAsset={pendingSvgMesh}
                 onSvgAssetConsumed={handleSvgAssetConsumed}
                 threeDPreviewRequest={threeDPreviewRequest}
+                onOrbitViewChange={setExportOrbitView}
+                onOrbitPreviewActiveChange={setIsOrbitPreviewActive}
                 playheadTime={playheadTime}
                 isPlaying={isPlaying} loopEnabled={loopEnabled} selectedClipId={selectedClipId}
                 tool={tool} mediaCache={mediaCache} previewPreset={previewPreset}
@@ -5164,6 +5169,9 @@ export default function App() {
         tracks={tracks}
         clips={clips}
         assets={assets}
+        sharedSceneDocument={sharedSceneDocument}
+        orbitView={exportOrbitView}
+        orbitViewActive={isOrbitPreviewActive}
         mediaCache={mediaCache}
         playheadTime={playheadTime}
         selectedClipId={selectedClipId}
