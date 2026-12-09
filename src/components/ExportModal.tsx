@@ -358,7 +358,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           drawGizmo: false,
           motionBlurEnabled: true,
           quality: 'final',
-          renderOnlyClipId: selectedLayerClip.id,
+          renderOnlyClipId: selectedLayerClip?.id ?? null,
         }));
         if (abortRef.current) throw new Error('Render cancelled.');
 
