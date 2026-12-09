@@ -469,9 +469,6 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
     pairs.push([a, c, 0.22]);
   }
   const system = new VerletSpringSystem(positions, inverseMass, buildConstraints(positions, pairs));
-  mesh.userData.kinetixDeformableSurface = {
-    positions: system.positions, previous: system.previous, inverseMass: system.inverseMass, root,
-  };
   if (index) {
     system.setVolumeConstraint(Array.from(index as ArrayLike<number>));
     system.setSelfCollisionSurface(index as ArrayLike<number>, 0.018);
@@ -486,6 +483,9 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
   mesh.receiveShadow = true;
   const root = new THREE.Group();
   root.add(mesh);
+  mesh.userData.kinetixDeformableSurface = {
+    positions: system.positions, previous: system.previous, inverseMass: system.inverseMass, root,
+  };
   const settings: SimulationControls = { gravity: 9.81, wind: 0, stiffness: 0.84, damping: 0.986 };
   const rig: SceneSimulationRig = {
     type: 'soft-body', settings,
