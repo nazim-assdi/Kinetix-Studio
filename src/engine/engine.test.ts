@@ -1169,6 +1169,9 @@ test('graphic asset library exports real scalable SVG vectors for icon and PNG p
   assert.ok(!laptop?.includes("<image"), 'SVG output must contain vector paths, not an embedded raster');
   assert.ok(!person?.includes("<image"), 'PNG asset family must also have a true vector SVG export');
   assert.ok(!person?.includes("width='512' height='512'"), 'SVG viewBox must remain resolution independent');
+  const recoloured = renderGraphicSvgMarkup('pngasset_faceless-men_40', 'png', '#FF00AA');
+  assert.ok(recoloured?.includes('#FF00AA'), 'Legacy graphic IDs should resolve and custom SVG colour should be applied');
+  assert.notEqual(recoloured, person, 'Changing the colour should change the SVG output');
   assert.equal(renderGraphicSvgMarkup('missing-preset', 'icon'), null);
 });
 
