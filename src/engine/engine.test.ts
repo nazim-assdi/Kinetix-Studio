@@ -96,7 +96,7 @@ import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip
 import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, SPHFluidSimulation, VerletSpringSystem, type HairGroomController } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
 import { createFEMSoftBodyRig, sweepPointAgainstAabb } from './femTetrahedral3d';
-import { TriangleSurfaceBvh, resolveTriangleMeshCollisions, TriangleSelfCollisionSolver, collectTriangleColliderMeshes } from './triangleCollision3d';
+import { TriangleSurfaceBvh, TriangleColliderBroadPhase, resolveTriangleMeshCollisions, TriangleSelfCollisionSolver, collectTriangleColliderMeshes } from './triangleCollision3d';
 import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
 import { inpaintRgba } from './contentAwareFill';
@@ -2452,6 +2452,80 @@ test('cloth remains finite and bounded through ten seconds of fixed-step self-co
   assert.ok(Math.min(...ys) > -1.2 && Math.max(...ys) < 3.2, 'cloth remains within a stable vertical range');
   assert.ok(Math.max(...zs.map(Math.abs)) < 2, 'cloth depth remains bounded');
   rig.dispose();
+});
+
+test('triangle self contact resolves crossing edges even when no triangle vertex is near the opposing face', () => {
+  const positions = new Float32Array([
+    -1, 0, 0, 1, 0, 0, 0, -1, 0,
+    0, -0.5, -1, 0, 0.5, 1, 0, -0.5, 1,
+  ]);
+  const previous = positions.slice();
+  const inverseMass = new Float32Array(6).fill(1);
+  const solver = new TriangleSelfCollisionSolver([0, 1, 2, 3, 4, 5], 6, 0.08);
+  const contacts = solver.solve(positions, inverseMass, previous);
+  assert.ok(contacts > 0, 'crossing edge pair should create a triangle-triangle contact');
+  assert.ok(Math.abs(positions[2]) > 1e-4 || Math.abs(positions[14]) > 1e-4,
+    'edge-edge contact should distribute correction to both participating triangles');
+  assert.ok(Array.from(positions).every(Number.isFinite), 'edge-edge correction must remain finite');
+});
+
+test('scene collider broad phase filters distant meshes and refits moving scene bounds', () => {
+  const makeMesh = (x: number) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+      -0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0,
+    ], 3));
+    geometry.setIndex([0, 1, 2]);
+    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+    mesh.position.x = x;
+    return mesh;
+  };
+  const scene = new THREE.Scene();
+  const nearby = makeMesh(0);
+  const distant = makeMesh(100);
+  scene.add(nearby, distant);
+  scene.updateMatrixWorld(true);
+  const broadPhase = new TriangleColliderBroadPhase(0);
+  broadPhase.update([nearby, distant]);
+  const output: THREE.Mesh[] = [];
+  broadPhase.query(new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)), output);
+  assert.deepEqual(output, [nearby], 'only meshes overlapping the query bounds should be returned');
+
+  distant.position.x = 0.25;
+  scene.updateMatrixWorld(true);
+  broadPhase.update([nearby, distant]);
+  broadPhase.query(new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)), output);
+  assert.equal(output.length, 2, 'hierarchical bounds should refit after mesh transforms change');
+  scene.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+  });
+});
+
+test('hierarchical broad phase is consumed by deformable triangle collision queries', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, -1, -1, 0, 1, -1, 0, 0, 1,
+  ], 3));
+  geometry.setIndex([0, 1, 2]);
+  const wall = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  wall.position.x = 1;
+  const scene = new THREE.Scene();
+  scene.add(wall);
+  scene.updateMatrixWorld(true);
+  const broadPhase = new TriangleColliderBroadPhase(0);
+  broadPhase.update([wall]);
+  const root = new THREE.Group();
+  const positions = new Float32Array([2, 0, 0]);
+  const previous = new Float32Array([0, 0, 0]);
+  const contacts = resolveTriangleMeshCollisions(root, positions, previous, new Float32Array([1]), broadPhase, 0.05);
+  assert.equal(contacts, 1, 'particle collision should resolve through the scene broad phase and per-mesh BVH');
+  assert.ok(Math.abs(positions[0] - 0.95) < 0.002);
+  geometry.dispose();
+  (wall.material as THREE.Material).dispose();
 });
 
 test('triangle self collision separates non-neighbour folded surface layers without moving pinned vertices', () => {
