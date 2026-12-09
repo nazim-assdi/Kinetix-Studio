@@ -101,6 +101,9 @@ declare global {
         }>;
         warnings: string[];
       } | null>;
+      saveProjectFile: (request: { projectName: string; projectJson: string }) => Promise<{
+        name: string; size: number; folder: string;
+      }>;
       startNativeRender: (options: {
         width: number; height: number; fps: number; duration: number; projectName: string;
         quality: 'compact' | 'balanced' | 'master' | 'max' | 'fast';
