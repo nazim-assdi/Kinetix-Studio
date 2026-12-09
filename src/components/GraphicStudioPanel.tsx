@@ -9,7 +9,7 @@ type ExportFormat = 'svg' | 'png' | 'webp';
 type GraphicStyle = 'Original' | 'Monochrome' | 'Neon' | 'Isometric';
 interface GraphicCollection { id: string; name: string; presetIds: string[]; }
 export interface SvgMeshRequest { name: string; markup: string; depth: number; bevel: number; requestId: number; }
-interface GraphicStudioPanelProps { onAddAssetToTimeline: (asset: ProjectAsset) => void; onOpenSvgIn3D?: (request: SvgMeshRequest) => void; }
+interface GraphicStudioPanelProps { onAddAssetToTimeline: (asset: ProjectAsset) => void; onCreateSvgMesh?: (request: SvgMeshRequest) => void; }
 
 const STORAGE_KEY = 'kinetix_graphic_studio_collections_v1';
 
@@ -119,7 +119,7 @@ function makeProjectAsset(name: string, src: string, width: number, height: numb
   return { id: 'graphic_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8), name, kind: 'image', src, thumbnail: src, duration: 8, width, height };
 }
 
-export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAssetToTimeline, onOpenSvgIn3D }) => {
+export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAssetToTimeline, onCreateSvgMesh }) => {
   const [kind, setKind] = useState<GraphicKind>('icon');
   const [search, setSearch] = useState('');
   const [family, setFamily] = useState('All families');
@@ -231,9 +231,9 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
     setStatus('AI-generated graphic added to the Project Bin and timeline.');
   };
 
-  const openSvgIn3D = () => {
-    if (!workingSvg.startsWith('<svg') || !onOpenSvgIn3D) return;
-    onOpenSvgIn3D({ name: active?.name ?? 'Graphic Mesh', markup: workingSvg, depth: meshDepth, bevel: meshBevel, requestId: Date.now() });
+  const createSvgMesh = () => {
+    if (!workingSvg.startsWith('<svg') || !onCreateSvgMesh) return;
+    onCreateSvgMesh({ name: active?.name ?? 'Graphic Mesh', markup: workingSvg, depth: meshDepth, bevel: meshBevel, requestId: Date.now() });
   };
 
   const exportOne = async (preset: GraphicAssetPreset, exportFormat: ExportFormat, svg: string) => {
@@ -459,14 +459,14 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
               <details className="rounded border border-[#354457] bg-[#121C27]">
                 <summary className="cursor-pointer px-2 py-1.5 text-[9px] font-semibold text-[#B7CBE0]">3D Mesh Integration · Extrude to Scene</summary>
                 <div className="space-y-2 p-2">
-                  <p className="text-[8px] leading-3 text-[#8195AA]">Convert the current SVG fill shapes into editable Three.js extruded meshes and open them directly in 3D Studio. Open paths remain flat strokes; complex gradients and filters are not converted to 3D materials.</p>
+                  <p className="text-[8px] leading-3 text-[#8195AA]">Convert the current SVG fill shapes into editable Three.js extruded meshes directly in Kinetix's Orbit 3D preview. Open paths remain flat strokes; complex gradients and filters are not converted to 3D materials.</p>
                   <label className="block text-[8px] text-[#8DA1B7]">Extrusion depth · {meshDepth.toFixed(1)}
                     <input type="range" min="0.5" max="24" step="0.5" value={meshDepth} onChange={(event) => setMeshDepth(Number(event.target.value))} className="mt-1 w-full accent-[#6EA6DF]" />
                   </label>
                   <label className="block text-[8px] text-[#8DA1B7]">Bevel amount · {meshBevel.toFixed(2)}
                     <input type="range" min="0" max="2.5" step="0.05" value={meshBevel} onChange={(event) => setMeshBevel(Number(event.target.value))} className="mt-1 w-full accent-[#6EA6DF]" />
                   </label>
-                  <button type="button" disabled={!onOpenSvgIn3D || !workingSvg.startsWith('<svg')} onClick={openSvgIn3D} className="w-full rounded-md bg-[#59442F] px-2 py-2 text-[9px] font-semibold text-[#FFE7C5] hover:bg-[#72583B] disabled:opacity-40">Build 3D Mesh & Open 3D Studio</button>
+                  <button type="button" disabled={!onCreateSvgMesh || !workingSvg.startsWith('<svg')} onClick={createSvgMesh} className="w-full rounded-md bg-[#59442F] px-2 py-2 text-[9px] font-semibold text-[#FFE7C5] hover:bg-[#72583B] disabled:opacity-40">Build 3D Mesh in Kinetix Preview</button>
                 </div>
               </details>
 
