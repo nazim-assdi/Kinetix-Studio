@@ -2355,6 +2355,16 @@ test('3D ember and explosion particles integrate gravity, buoyancy and ballistic
   assert.ok(embers.isFinite(), 'fire ember state remains finite');
   assert.ok(embers.particleCount > 0, 'fire continuously emits embers');
   assert.ok(embers.positions.some((value) => value > 0.12), 'rising embers travel away from the emitter');
+
+  const thirtyFps = new PhysicsParticleEmitter('fire');
+  const sixtyFps = new PhysicsParticleEmitter('fire');
+  thirtyFps.step(1 / 30, fireSettings);
+  sixtyFps.step(1 / 60, fireSettings);
+  sixtyFps.step(1 / 60, fireSettings);
+  assert.deepEqual(Array.from(thirtyFps.positions), Array.from(sixtyFps.positions),
+    'particle paths should match at 30 and 60 FPS');
+  assert.deepEqual(Array.from(thirtyFps.velocityY), Array.from(sixtyFps.velocityY));
+  assert.deepEqual(Array.from(thirtyFps.age), Array.from(sixtyFps.age));
 });
 
 
