@@ -76,9 +76,10 @@ export class TriangleColliderBroadPhase {
           geometry: mesh.geometry,
         };
       });
-      this.root = this.entries.length ? this.buildNode(this.entries.slice()) : null;
     }
 
+    // Populate leaf bounds before building or refitting so the initial median
+    // split is spatially meaningful rather than partitioning an empty tree.
     for (const entry of this.entries) {
       const position = entry.mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
       if (!position) {
@@ -100,7 +101,9 @@ export class TriangleColliderBroadPhase {
         entry.bounds.makeEmpty();
       }
     }
-    if (this.root) this.refitNode(this.root);
+
+    if (changed) this.root = this.entries.length ? this.buildNode(this.entries.slice()) : null;
+    else if (this.root) this.refitNode(this.root);
   }
 
   query(bounds: THREE.Box3, output: THREE.Mesh[]): THREE.Mesh[] {
