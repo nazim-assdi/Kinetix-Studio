@@ -5061,9 +5061,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     // One master switch controls the complete Lumetri stack. A disabled grade
     // must bypass imported LUTs and pixel-level passes as well as Basic Correction.
     const activeColorGrade = resolveActiveColorGrade(clip.colorGraph ? evaluateColorNodeGraph(clip.colorGraph, clip.colorGrade) : clip.colorGrade);
+    const lutMaxPixels = effectQuality === 'realtime' ? 230_400 : Number.POSITIVE_INFINITY;
     if (activeColorGrade?.inputLutData) {
       // Camera/input transform is applied before the creative grade controls.
-      applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.inputLutData);
+      applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.inputLutData, 100, lutMaxPixels);
     }
     if (activeColorGrade) {
       applyDaVinciToneOverlay(renderCtx, activeColorGrade, baseW, baseH);
@@ -5071,11 +5072,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     if (activeColorGrade?.lutData) {
       // Apply the imported LUT to the layer's own pixels before alpha masking
       // and compositing, so it remains isolated to the selected clip.
-      applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.lutData);
+      applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.lutData, 100, lutMaxPixels);
     }
 
     if (activeColorGrade?.lookLutData) {
-      applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.lookLutData, activeColorGrade.lookIntensity ?? 100);
+      applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.lookLutData, activeColorGrade.lookIntensity ?? 100, lutMaxPixels);
     }
 
     const hslSecondary = activeColorGrade?.hslSecondary;
