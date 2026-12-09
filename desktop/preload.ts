@@ -49,6 +49,8 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
   getFilePath: (file: File): string => webUtils.getPathForFile(file),
+  decodeAudioFile: (sourcePath: string): Promise<{ sampleRate: 48000; channelCount: 2; samples: Float32Array } | null> =>
+    ipcRenderer.invoke('kinetix:audio-decode', sourcePath),
   generateProxy: (request: {
     assetId: string; sourcePath: string; duration: number; fps: number;
     width?: number; height?: number; maxHeight?: number;
