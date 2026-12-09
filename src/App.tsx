@@ -1632,7 +1632,7 @@ export default function App() {
       const url = URL.createObjectURL(file);
       const mime = file.type;
       let desktopSourcePath: string | undefined;
-      if (mime.startsWith('video/')) {
+      if (mime.startsWith('video/') || mime.startsWith('audio/')) {
         try {
           desktopSourcePath = window.kinetixDesktop?.getFilePath(file) || undefined;
         } catch {
@@ -1685,6 +1685,7 @@ export default function App() {
               name: file.name,
               kind: 'audio',
               src: url,
+              sourcePath: desktopSourcePath,
               duration: Number(dur.toFixed(2)),
               waveform: generateWaveformPeaks(Math.random() * 10, 100),
               ...importedFileMetadata,
@@ -5159,6 +5160,7 @@ export default function App() {
         composition={composition}
         tracks={tracks}
         clips={clips}
+        assets={assets}
         mediaCache={mediaCache}
         playheadTime={playheadTime}
         selectedClipId={selectedClipId}
