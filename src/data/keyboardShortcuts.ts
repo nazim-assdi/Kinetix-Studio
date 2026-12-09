@@ -33,7 +33,7 @@ export const SHORTCUT_DESCRIPTIONS: Record<ShortcutAction, string> = {
   previousFrame: 'Step one frame backward', nextFrame: 'Step one frame forward',
   duplicate: 'Duplicate selected clip', rippleDelete: 'Ripple-delete selected clip',
   delete: 'Delete selected clip', undo: 'Undo last edit', redo: 'Redo last edit',
-  openGraphEditor: 'Open Graph Editor for selected layer', open3DStudio: 'Open Kinetix 3D Studio',
+  openGraphEditor: 'Open Graph Editor for selected layer', open3DStudio: 'Open Kinetix 3D Orbit Preview',
   openEffectsLibrary: 'Open Effects library', openTransitionsLibrary: 'Open Transitions library',
   openPresetsLibrary: 'Open Presets library', openSfxLibrary: 'Open SFX library',
   openColorLibrary: 'Open Color tools', openAudioLibrary: 'Open Audio tools',
