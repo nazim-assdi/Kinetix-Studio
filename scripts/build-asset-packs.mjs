@@ -66,8 +66,12 @@ function generatedLicense() {
 }
 
 async function exportGraphics() {
-  assert(GRAPHIC_ICON_PRESETS.length === 1000, 'Expected 1,000 SVG icon presets, found ' + GRAPHIC_ICON_PRESETS.length + '.');
-  assert(TRANSPARENT_PNG_PRESETS.length === 1000, 'Expected 1,000 transparent graphic presets, found ' + TRANSPARENT_PNG_PRESETS.length + '.');
+  const iconFamilyCount = new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.familyId)).size;
+  const transparentFamilyCount = new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId)).size;
+  assert(GRAPHIC_ICON_PRESETS.length === iconFamilyCount, 'Icon pack must contain one editable master per family.');
+  assert(TRANSPARENT_PNG_PRESETS.length === transparentFamilyCount, 'Transparent graphics pack must contain one editable master per family.');
+  assert(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.id)).size === GRAPHIC_ICON_PRESETS.length, 'Icon IDs must be unique.');
+  assert(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size === TRANSPARENT_PNG_PRESETS.length, 'Transparent graphic IDs must be unique.');
   const root = join(outputRoot, 'graphics');
   await ensureDir(root);
   const manifest = {
@@ -106,7 +110,7 @@ async function exportGraphics() {
         description: preset.description,
       });
       completed += 1;
-      if (completed % 100 === 0) process.stdout.write('Exported ' + completed + '/2000 graphics presets\n');
+      if (completed % 10 === 0) process.stdout.write('Exported ' + completed + '/' + (GRAPHIC_ICON_PRESETS.length + TRANSPARENT_PNG_PRESETS.length) + ' unique graphic masters\n');
     }
   }
   await writeText(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -114,8 +118,8 @@ async function exportGraphics() {
   await writeText(join(root, 'README.md'), [
     '# Kinetix Graphics Asset Pack',
     '',
-    '- 1,000 editable SVG icons.',
-    '- 1,000 transparent graphic illustrations.',
+    '- ' + GRAPHIC_ICON_PRESETS.length + ' editable SVG icon masters, one per family.',
+    '- ' + TRANSPARENT_PNG_PRESETS.length + ' transparent graphic masters, one per family.',
     '- Every item includes an SVG source and a transparent PNG export at ' + resolution + ' × ' + resolution + ' pixels.',
     '- Original vector markup is kept alongside the PNG output.',
     '- Browse manifest.json for names, categories, IDs and file paths.',
