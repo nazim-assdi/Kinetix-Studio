@@ -27,6 +27,136 @@ export function collectTriangleColliderMeshes(scene: THREE.Scene): THREE.Mesh[] 
   return colliders;
 }
 
+type ColliderWorldNode = {
+  bounds: THREE.Box3;
+  left: ColliderWorldNode | null;
+  right: ColliderWorldNode | null;
+  mesh: THREE.Mesh | null;
+};
+type ColliderWorldEntry = {
+  mesh: THREE.Mesh;
+  bounds: THREE.Box3;
+  position: THREE.BufferAttribute;
+  positionVersion: number;
+  geometry: THREE.BufferGeometry;
+};
+
+/**
+ * Two-level broad phase for large scenes:
+ * scene mesh world-AABBs are indexed in a median-split hierarchy; each mesh
+ * then uses its cached local triangle BVH for narrow-phase triangle queries.
+ * Stable scene membership keeps the hierarchy topology and only refits bounds.
+ */
+export class TriangleColliderBroadPhase {
+  private entries: ColliderWorldEntry[] = [];
+  private root: ColliderWorldNode | null = null;
+  private readonly queryStack: ColliderWorldNode[] = [];
+
+  update(meshes: readonly THREE.Mesh[]): void {
+    let changed = meshes.length !== this.entries.length;
+    if (!changed) {
+      for (let index = 0; index < meshes.length; index++) {
+        if (this.entries[index].mesh !== meshes[index]) { changed = true; break; }
+      }
+    }
+    if (changed) {
+      this.entries = meshes.map((mesh) => {
+        const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+        return {
+          mesh,
+          bounds: new THREE.Box3(),
+          position,
+          positionVersion: -1,
+          geometry: mesh.geometry,
+        };
+      });
+      this.root = this.entries.length ? this.buildNode(this.entries.slice()) : null;
+    }
+
+    for (const entry of this.entries) {
+      const position = entry.mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!position) {
+        entry.bounds.makeEmpty();
+        continue;
+      }
+      if (entry.geometry !== entry.mesh.geometry || entry.position !== position ||
+        entry.positionVersion !== position.version || !entry.mesh.geometry.boundingBox) {
+        entry.mesh.geometry.computeBoundingBox();
+        entry.geometry = entry.mesh.geometry;
+        entry.position = position;
+        entry.positionVersion = position.version;
+      }
+      entry.mesh.updateWorldMatrix(true, false);
+      if (entry.mesh.geometry.boundingBox) {
+        entry.bounds.copy(entry.mesh.geometry.boundingBox).applyMatrix4(entry.mesh.matrixWorld);
+      } else {
+        entry.bounds.makeEmpty();
+      }
+    }
+    if (this.root) this.refitNode(this.root);
+  }
+
+  query(bounds: THREE.Box3, output: THREE.Mesh[]): THREE.Mesh[] {
+    output.length = 0;
+    if (!this.root || bounds.isEmpty()) return output;
+    this.queryStack.length = 0;
+    this.queryStack.push(this.root);
+    while (this.queryStack.length) {
+      const node = this.queryStack.pop()!;
+      if (!node.bounds.intersectsBox(bounds)) continue;
+      if (node.mesh) {
+        output.push(node.mesh);
+        continue;
+      }
+      if (node.left) this.queryStack.push(node.left);
+      if (node.right) this.queryStack.push(node.right);
+    }
+    return output;
+  }
+
+  private buildNode(entries: ColliderWorldEntry[]): ColliderWorldNode {
+    const bounds = new THREE.Box3();
+    for (const entry of entries) bounds.union(entry.bounds);
+    if (entries.length === 1) return { bounds, left: null, right: null, mesh: entries[0].mesh };
+    const centroidBounds = new THREE.Box3();
+    const center = new THREE.Vector3();
+    for (const entry of entries) {
+      entry.bounds.getCenter(center);
+      centroidBounds.expandByPoint(center);
+    }
+    const extent = centroidBounds.getSize(new THREE.Vector3());
+    const axis = extent.x >= extent.y && extent.x >= extent.z ? 'x'
+      : extent.y >= extent.z ? 'y' : 'z';
+    entries.sort((a, b) =>
+      a.bounds.getCenter(center).getComponent(axis === 'x' ? 0 : axis === 'y' ? 1 : 2) -
+      b.bounds.getCenter(new THREE.Vector3()).getComponent(axis === 'x' ? 0 : axis === 'y' ? 1 : 2));
+    const middle = Math.floor(entries.length / 2);
+    return {
+      bounds,
+      left: this.buildNode(entries.slice(0, middle)),
+      right: this.buildNode(entries.slice(middle)),
+      mesh: null,
+    };
+  }
+
+  private refitNode(node: ColliderWorldNode): void {
+    if (node.mesh) {
+      const entry = this.entries.find((candidate) => candidate.mesh === node.mesh);
+      if (entry) node.bounds.copy(entry.bounds);
+      return;
+    }
+    node.bounds.makeEmpty();
+    if (node.left) {
+      this.refitNode(node.left);
+      node.bounds.union(node.left.bounds);
+    }
+    if (node.right) {
+      this.refitNode(node.right);
+      node.bounds.union(node.right.bounds);
+    }
+  }
+}
+
 type TriangleBvhNode = {
   bounds: THREE.Box3;
   start: number;
