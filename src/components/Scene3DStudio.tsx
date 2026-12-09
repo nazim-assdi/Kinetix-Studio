@@ -52,6 +52,7 @@ import {
 import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { CAMERA_STUDIO_PRESETS, getCameraStudioPresets, type CameraStudioPreset } from '../data/cameraStudioLibrary';
 import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, type SceneSimulationRig, type HairGroomController, type HairGroomBrushMode } from '../engine/sceneSimulations3d';
+import { collectTriangleColliderMeshes } from '../engine/triangleCollision3d';
 import { createVolumetricFluidRig, type VolumeEmitterMode, type VolumeEmitterSettings, type VolumeFluidRig } from '../engine/volumetricFluid3d';
 import { SceneViewportPostFX3D, applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from '../engine/scenePostEffects3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
@@ -313,34 +314,6 @@ function readSnapshot(object: THREE.Object3D): InspectorSnapshot {
     cameraNear: (object as THREE.PerspectiveCamera).near ?? 0.01,
     cameraFar: (object as THREE.PerspectiveCamera).far ?? 2000,
   };
-}
-
-/**
- * Collect visible triangle meshes for deformable-surface collision.
- * Solid Cloth/Soft Body/FEM rigs can collide with one another; each rig skips
- * its own descendant meshes. Fluid and hair meshes are excluded from this CPU
- * triangle-contact path because their surface counts and motion patterns differ.
- * The triangle BVH is geometry-cached by triangleCollision3d.
- */
-function collectTriangleColliderMeshes(scene: THREE.Scene): THREE.Mesh[] {
-  const colliders: THREE.Mesh[] = [];
-  scene.traverse((object) => {
-    const mesh = object as THREE.Mesh;
-    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh ||
-      (mesh as THREE.SkinnedMesh).isSkinnedMesh || !mesh.visible || !mesh.geometry?.getAttribute('position')) return;
-    let ancestor: THREE.Object3D | null = mesh;
-    while (ancestor && ancestor !== scene) {
-      const simulation = ancestor.userData.kinetixSimulation as SceneSimulationRig | undefined;
-      if (!ancestor.visible || ancestor.userData.kinetixStudioHelper ||
-        ancestor.userData.kinetixVolumeRig || ancestor.userData.kinetixParticleEmitter ||
-        simulation?.type === 'fluid' || simulation?.type === 'hair') return;
-      ancestor = ancestor.parent;
-    }
-    const position = mesh.geometry.getAttribute('position');
-    const triangleCount = Math.floor((mesh.geometry.index?.count ?? position.count) / 3);
-    if (triangleCount > 0) colliders.push(mesh);
-  });
-  return colliders;
 }
 
 function collectSceneEntries(scene: THREE.Scene): SceneEntry[] {
