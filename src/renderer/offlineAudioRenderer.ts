@@ -67,6 +67,8 @@ export async function renderTimelineAudioPcm(options: {
   endSec: number;
   fps: number;
   onProgress?: (completed: number, total: number) => void;
+  /** Desktop file paths keyed by ProjectAsset id; used when Chromium cannot decode the container codec. */
+  sourcePathsByAssetId?: Record<string, string>;
 }): Promise<Float32Array> {
   const duration = Math.max(0.05, options.endSec - options.startSec);
   const frameCount = Math.ceil(duration * SAMPLE_RATE);
@@ -88,7 +90,7 @@ export async function renderTimelineAudioPcm(options: {
     clip.start < options.endSec &&
     clip.start + clip.duration > options.startSec
   );
-  const decoded = new Map<string, Promise<AudioBuffer>>();
+  const decoded = new Map<string, Promise<AudioBuffer | null>>();
   const sampleStep = 1 / Math.max(24, Math.min(60, options.fps || 30));
 
   for (let clipIndex = 0; clipIndex < audible.length; clipIndex++) {
@@ -99,14 +101,41 @@ export async function renderTimelineAudioPcm(options: {
       let decodeTask = decoded.get(clip.src!);
       if (!decodeTask) {
         decodeTask = (async () => {
-          const response = await fetch(clip.src!);
-          if (!response.ok) throw new Error(`Media request failed (${response.status}).`);
-          const bytes = await response.arrayBuffer();
-          return await context.decodeAudioData(bytes.slice(0));
+          try {
+            const response = await fetch(clip.src!);
+            if (!response.ok) throw new Error(`Media request failed (${response.status}).`);
+            const bytes = await response.arrayBuffer();
+            return await context.decodeAudioData(bytes.slice(0));
+          } catch (browserDecodeError) {
+            const sourcePath = options.sourcePathsByAssetId?.[clip.assetId];
+            const nativeDecode = window.kinetixDesktop?.decodeAudioFile;
+            if (!sourcePath || !nativeDecode) throw browserDecodeError;
+
+            // Chromium may play a video while decodeAudioData rejects the same
+            // container (for example, an MP4 with an unsupported audio codec).
+            // Use the desktop's bundled FFmpeg to decode the original file.
+            const nativePcm = await nativeDecode(sourcePath);
+            if (!nativePcm) return null; // A valid video with no audio stream.
+            if (nativePcm.sampleRate !== SAMPLE_RATE || nativePcm.channelCount !== 2 ||
+                nativePcm.samples.length < 2 || nativePcm.samples.length % 2 !== 0) {
+              throw new Error('FFmpeg returned an incompatible audio buffer; expected 48 kHz stereo Float32 PCM.');
+            }
+            const frameLength = nativePcm.samples.length / 2;
+            const decodedBuffer = context.createBuffer(2, frameLength, SAMPLE_RATE);
+            const left = new Float32Array(frameLength);
+            const right = new Float32Array(frameLength);
+            for (let frame = 0, sample = 0; frame < frameLength; frame++, sample += 2) {
+              left[frame] = nativePcm.samples[sample];
+              right[frame] = nativePcm.samples[sample + 1];
+            }
+            decodedBuffer.copyToChannel(left, 0);
+            decodedBuffer.copyToChannel(right, 1);
+            return decodedBuffer;
+          }
         })();
         decoded.set(clip.src!, decodeTask);
       }
-      let buffer: AudioBuffer;
+      let buffer: AudioBuffer | null;
       try {
         buffer = await decodeTask;
       } catch (decodeError) {
@@ -115,6 +144,7 @@ export async function renderTimelineAudioPcm(options: {
         if (clip.kind === 'video') continue;
         throw decodeError;
       }
+      if (!buffer) continue;
       if (clip.reversed) buffer = makeReversedBuffer(context, buffer);
 
       const timelineStart = Math.max(options.startSec, clip.start);
