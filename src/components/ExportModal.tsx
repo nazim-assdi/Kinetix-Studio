@@ -202,7 +202,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
   const selectedLayerClip = selectedClipId ? clips.find((clip) => clip.id === selectedClipId) ?? null : null;
-  const canRenderSelectedLayer = Boolean(selectedLayerClip &&
+  const canRenderSelectedLayer = orbitViewActive || Boolean(selectedLayerClip &&
     !['audio', 'camera', 'light', 'null', 'adjustment'].includes(selectedLayerClip.kind));
   // Match Premiere Pro's Entire Sequence range: start at sequence zero
   // and continue to the last clip's end, while renderOnlyClipId below limits
@@ -215,7 +215,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   // audio-only clips). Mix every audible audio/video source through that end,
   // while the video frame renderer remains restricted to selectedLayerClip.
   const renderAudioClips = renderClips.filter((clip) => clip.kind === 'audio' || clip.kind === 'video');
-  const framePreparationClips = selectedLayerClip ? [selectedLayerClip] : [];
+  const framePreparationClips = orbitViewActive ? renderClips : selectedLayerClip ? [selectedLayerClip] : [];
+  const requestOrbitExportFrame = useCallback((time: number, frameDelta: number) => new Promise<void>((resolve, reject) => {
+    const requestId = ++orbitFrameSequenceRef.current;
+    const timer = window.setTimeout(() => {
+      orbitFrameWaitersRef.current.delete(requestId);
+      reject(new Error(`Orbit 3D preview did not return export frame ${requestId} in time.`));
+    }, 30000);
+    orbitFrameWaitersRef.current.set(requestId, { resolve, reject, timer });
+    setOrbitExportSurface((current) => current
+      ? { ...current, frameRequest: requestId, playheadTime: time, frameDelta }
+      : current);
+  }), []);
 
   const handleSnapshotPng = async () => {
     try {
