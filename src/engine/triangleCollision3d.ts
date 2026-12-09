@@ -9,6 +9,8 @@ type TriangleBvhNode = {
 };
 
 const triangleBvhCache = new WeakMap<THREE.BufferGeometry, {
+  positionAttribute: THREE.BufferAttribute;
+  indexAttribute: THREE.BufferAttribute | null;
   positionVersion: number;
   indexVersion: number;
   bvh: TriangleSurfaceBvh;
@@ -27,6 +29,7 @@ export class TriangleSurfaceBvh {
   private readonly triangleBounds: Float32Array;
   private readonly root: TriangleBvhNode | null;
   private readonly centroidScratch = new THREE.Vector3();
+  private readonly refitTriangle = new THREE.Triangle();
   private readonly queryStack: TriangleBvhNode[] = [];
 
   constructor(geometry: THREE.BufferGeometry, leafSize = 8) {
@@ -55,6 +58,63 @@ export class TriangleSurfaceBvh {
       this.triangleBounds[offset + 5] = bounds.max.z;
     }
     this.root = this.buildNode(0, this.triangleCount, Math.max(2, leafSize));
+  }
+
+  /** Refit bounds after vertex deformation while preserving the existing partition. */
+  refit(): void {
+    for (let id = 0; id < this.triangleCount; id++) {
+      this.readTriangle(id, this.refitTriangle);
+      const offset = id * 6;
+      this.triangleBounds[offset] = Math.min(
+        this.refitTriangle.a.x, this.refitTriangle.b.x, this.refitTriangle.c.x,
+      );
+      this.triangleBounds[offset + 1] = Math.min(
+        this.refitTriangle.a.y, this.refitTriangle.b.y, this.refitTriangle.c.y,
+      );
+      this.triangleBounds[offset + 2] = Math.min(
+        this.refitTriangle.a.z, this.refitTriangle.b.z, this.refitTriangle.c.z,
+      );
+      this.triangleBounds[offset + 3] = Math.max(
+        this.refitTriangle.a.x, this.refitTriangle.b.x, this.refitTriangle.c.x,
+      );
+      this.triangleBounds[offset + 4] = Math.max(
+        this.refitTriangle.a.y, this.refitTriangle.b.y, this.refitTriangle.c.y,
+      );
+      this.triangleBounds[offset + 5] = Math.max(
+        this.refitTriangle.a.z, this.refitTriangle.b.z, this.refitTriangle.c.z,
+      );
+    }
+    if (this.root) this.refitNode(this.root);
+  }
+
+  private refitNode(node: TriangleBvhNode): void {
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    if (node.left || node.right) {
+      if (node.left) this.refitNode(node.left);
+      if (node.right) this.refitNode(node.right);
+      for (const child of [node.left, node.right]) {
+        if (!child) continue;
+        minX = Math.min(minX, child.bounds.min.x);
+        minY = Math.min(minY, child.bounds.min.y);
+        minZ = Math.min(minZ, child.bounds.min.z);
+        maxX = Math.max(maxX, child.bounds.max.x);
+        maxY = Math.max(maxY, child.bounds.max.y);
+        maxZ = Math.max(maxZ, child.bounds.max.z);
+      }
+    } else {
+      for (let cursor = node.start; cursor < node.end; cursor++) {
+        const offset = this.orderedTriangles[cursor] * 6;
+        minX = Math.min(minX, this.triangleBounds[offset]);
+        minY = Math.min(minY, this.triangleBounds[offset + 1]);
+        minZ = Math.min(minZ, this.triangleBounds[offset + 2]);
+        maxX = Math.max(maxX, this.triangleBounds[offset + 3]);
+        maxY = Math.max(maxY, this.triangleBounds[offset + 4]);
+        maxZ = Math.max(maxZ, this.triangleBounds[offset + 5]);
+      }
+    }
+    node.bounds.min.set(minX, minY, minZ);
+    node.bounds.max.set(maxX, maxY, maxZ);
   }
 
   readTriangle(id: number, target: THREE.Triangle): THREE.Triangle {
@@ -133,14 +193,22 @@ function getTriangleSurfaceBvh(geometry: THREE.BufferGeometry): TriangleSurfaceB
   const position = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   if (!position) throw new Error('Triangle collider has no position attribute.');
   const index = geometry.index;
+  const indexVersion = index?.version ?? -1;
   const cached = triangleBvhCache.get(geometry);
-  if (cached && cached.positionVersion === position.version && cached.indexVersion === (index?.version ?? -1)) {
+  if (cached && cached.positionAttribute === position && cached.indexAttribute === index &&
+    cached.indexVersion === indexVersion) {
+    if (cached.positionVersion !== position.version) {
+      cached.bvh.refit();
+      cached.positionVersion = position.version;
+    }
     return cached.bvh;
   }
   const bvh = new TriangleSurfaceBvh(geometry);
   triangleBvhCache.set(geometry, {
+    positionAttribute: position,
+    indexAttribute: index,
     positionVersion: position.version,
-    indexVersion: index?.version ?? -1,
+    indexVersion,
     bvh,
   });
   return bvh;
