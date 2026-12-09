@@ -179,6 +179,8 @@ interface ProgramMonitorProps {
   pendingSvgAsset?: { name: string; markup: string; depth: number; bevel: number; requestId: number } | null;
   onSvgAssetConsumed?: (requestId: number) => void;
   threeDPreviewRequest?: number;
+  onOrbitViewChange?: (orbit: ViewportOrbitState) => void;
+  onOrbitPreviewActiveChange?: (active: boolean) => void;
   playheadTime: number;
   isPlaying: boolean;
   loopEnabled: boolean;
@@ -451,6 +453,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onUpdateComposition,
   onQuickAddText,
   onRecordSelectedPose,
+  onOrbitViewChange,
+  onOrbitPreviewActiveChange,
 }) => {
   const [viewportZooms, setViewportZooms] = useState<Record<ViewportCameraAngle, number>>({
     active: 100, top: 100, front: 100, right: 100, orbit: 100,
@@ -572,6 +576,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   };
 
   const [singleAngle, setSingleAngle] = useState<ViewportCameraAngle>('active');
+  useEffect(() => {
+    onOrbitViewChange?.(orbitView);
+  }, [orbitView, onOrbitViewChange]);
+  useEffect(() => {
+    onOrbitPreviewActiveChange?.(viewLayout === '1-view' && singleAngle === 'orbit');
+  }, [viewLayout, singleAngle, onOrbitPreviewActiveChange]);
   useEffect(() => {
     if (threeDPreviewRequest <= 0) return;
     setSingleAngle('orbit');
