@@ -2321,6 +2321,64 @@ test('scene collider collection includes peer solid rigs and excludes helper and
   });
 });
 
+test('triangle collision cache automatically refits a deforming collider mesh', () => {
+  const geometry = new THREE.BufferGeometry();
+  const position = new THREE.Float32BufferAttribute([
+    0, -1, -1, 0, 1, -1, 0, 0, 1,
+  ], 3);
+  geometry.setAttribute('position', position);
+  geometry.setIndex([0, 1, 2]);
+  const wall = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const root = new THREE.Group();
+  const inverseMass = new Float32Array([1]);
+
+  const firstPosition = new Float32Array([1, 0, 0]);
+  const firstPrevious = new Float32Array([-1, 0, 0]);
+  assert.equal(resolveTriangleMeshCollisions(root, firstPosition, firstPrevious, inverseMass, [wall], 0.05), 1);
+  assert.ok(Math.abs(firstPosition[0] + 0.05) < 0.002, 'initial collider surface should be detected');
+
+  for (let vertex = 0; vertex < position.count; vertex++) position.setX(vertex, 2);
+  position.needsUpdate = true;
+  const movedPosition = new Float32Array([3, 0, 0]);
+  const movedPrevious = new Float32Array([1, 0, 0]);
+  assert.equal(resolveTriangleMeshCollisions(root, movedPosition, movedPrevious, inverseMass, [wall], 0.05), 1,
+    'the cached BVH must refit when a collider position attribute version changes');
+  assert.ok(Math.abs(movedPosition[0] - 1.95) < 0.002,
+    'collision query must follow the deformed mesh rather than stale triangle bounds');
+  geometry.dispose();
+  (wall.material as THREE.Material).dispose();
+});
+
+test('PBD soft body remains finite and bounded over ten seconds of simulation', () => {
+  const { root, rig } = createSoftBodyRig(0.38, 1);
+  const mesh = root.children[0] as THREE.Mesh;
+  const initial = Array.from(mesh.geometry.getAttribute('position').array);
+  for (let frame = 0; frame < 600; frame++) rig.step(1 / 60);
+  const values = Array.from(mesh.geometry.getAttribute('position').array);
+  assert.ok(values.every(Number.isFinite), '10-second spring soft-body simulation must remain finite');
+  assert.notDeepEqual(values, initial, 'soft body must have advanced rather than freezing');
+  for (let axis = 0; axis < 3; axis++) {
+    const extent = values.filter((_, index) => index % 3 === axis);
+    assert.ok(Math.max(...extent.map(Math.abs)) < 3.5, 'soft body remains spatially bounded after prolonged simulation');
+  }
+  rig.dispose();
+});
+
+test('tetrahedral FEM remains finite and spatially bounded over ten seconds of simulation', () => {
+  const { root, rig } = createFEMSoftBodyRig(0.4, 1);
+  const mesh = root.children[0] as THREE.Mesh;
+  const initial = Array.from(mesh.geometry.getAttribute('position').array);
+  for (let frame = 0; frame < 600; frame++) rig.step(1 / 60);
+  const values = Array.from(mesh.geometry.getAttribute('position').array);
+  assert.ok(values.every(Number.isFinite), '10-second FEM simulation must remain finite');
+  assert.notDeepEqual(values, initial, 'FEM must have advanced rather than freezing');
+  for (let axis = 0; axis < 3; axis++) {
+    const extent = values.filter((_, index) => index % 3 === axis);
+    assert.ok(Math.max(...extent.map(Math.abs)) < 3.5, 'FEM remains spatially bounded after prolonged simulation');
+  }
+  rig.dispose();
+});
+
 test('triangle mesh collision stops a fast particle at a transformed scene surface', () => {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute([
