@@ -10,6 +10,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
 import { createKinetixPrimitive, type KinetixPrimitiveKind } from '../engine/threeDObjects';
+import { createSharedSceneSimulation, disposeSharedSceneSimulations, hydrateSharedSceneSimulations, syncSharedSceneSimulationSettings, type SharedSceneSimulationKind } from '../engine/sharedSceneSimulations';
+import type { SceneSimulationRig } from '../engine/sceneSimulations3d';
+import { collectTriangleColliderMeshes, TriangleColliderBroadPhase } from '../engine/triangleCollision3d';
 import { createOpenTypeTextGeometry } from '../engine/opentypeTextGeometry';
 import type { CompositionSettings, TimelineClip, TimelineTrack, ViewportOrbitState } from '../types/editor';
 import type { MediaCache } from '../renderer/canvasRenderer';
@@ -390,6 +393,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const currentTargetRef = useRef(new THREE.Vector3());
   const selectedHelperRef = useRef<THREE.BoxHelper | null>(null);
   const rotationRingsRef = useRef<THREE.Group | null>(null);
+  const triangleColliderBroadPhaseRef = useRef(new TriangleColliderBroadPhase());
   const frameRequestRef = useRef(0);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const defaultFontRef = useRef<Font | null>(null);
@@ -398,6 +402,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const [autoKey, setAutoKey] = useState(true);
   const [selectedSharedObjectName, setSelectedSharedObjectName] = useState('');
   const [showAddMenu, setShowAddMenu] = useState(false);
+  const [showSimulationMenu, setShowSimulationMenu] = useState(false);
+  const [showSimulationControls, setShowSimulationControls] = useState(false);
+  const [simulationControlRevision, setSimulationControlRevision] = useState(0);
   const selectedClipIdRef = useRef(selectedClipId);
 
   useEffect(() => { targetOrbitRef.current = orbit; }, [orbit]);
@@ -410,6 +417,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     selectedSharedObjectRef.current = object;
     const id = object ? String(object.userData.kinetixId ?? '') || null : null;
     setSelectedSharedObjectName(object?.name ?? '');
+    setShowSimulationControls(Boolean(object?.userData.kinetixSimulation));
+    setSimulationControlRevision((revision) => revision + 1);
     const controls = transformControlsRef.current;
     controls?.detach();
     if (object && !isPlayingRef.current) controls?.attach(object);
@@ -491,11 +500,32 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     setShowAddMenu(false);
   }, [addSharedSceneObject]);
 
+  const addSceneSimulation = useCallback((type: SharedSceneSimulationKind) => {
+    if (isPlayingRef.current) return;
+    const id = 'kinetix_sim_' + (typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : Date.now().toString(36) + Math.random().toString(36).slice(2, 9));
+    const object = createSharedSceneSimulation(type, id);
+    addSharedSceneObject(object, 'simulation', object.name);
+    setShowSimulationMenu(false);
+    setShowSimulationControls(true);
+  }, [addSharedSceneObject]);
+
+  const updateSimulationSetting = useCallback((field: string, value: number) => {
+    const object = selectedSharedObjectRef.current;
+    const rig = object?.userData.kinetixSimulation as SceneSimulationRig | undefined;
+    if (!object || !rig || isPlayingRef.current || !Number.isFinite(value)) return;
+    rig.settings[field] = value;
+    syncSharedSceneSimulationSettings(object);
+    setSimulationControlRevision((revision) => revision + 1);
+  }, []);
+
   const deleteSelectedSharedObject = useCallback(() => {
     const object = selectedSharedObjectRef.current;
     if (!object || isPlayingRef.current || !sharedSceneRootRef.current) return;
     object.parent?.remove(object);
     attachSharedSelection(null);
+    disposeSharedSceneSimulations(object);
     disposeTree(object);
     commitSharedSceneEdit();
   }, [attachSharedSelection, commitSharedSceneEdit]);
@@ -707,6 +737,23 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             const record = object.userData as { kinetixVideoTexture?: THREE.VideoTexture };
             if (record.kinetixVideoTexture) record.kinetixVideoTexture.needsUpdate = true;
           });
+          const simulationRoot = sharedSceneRootRef.current;
+          if (simulationRoot) {
+            const colliders = collectTriangleColliderMeshes(scene);
+            const broadPhase = triangleColliderBroadPhaseRef.current;
+            broadPhase.update(colliders);
+            const simulations: THREE.Object3D[] = [];
+            simulationRoot.traverse((object) => {
+              if (object.userData.kinetixSimulation) simulations.push(object);
+            });
+            for (const object of simulations) {
+              const rig = object.userData.kinetixSimulation as SceneSimulationRig;
+              rig.step(delta, undefined, broadPhase);
+              if (rig.type !== 'fluid' && rig.type !== 'hair') {
+                broadPhase.update(collectTriangleColliderMeshes(scene));
+              }
+            }
+          }
         }
         rendererRef.current.render(scene, camera);
         frameRequestRef.current = requestAnimationFrame(tick);
@@ -736,8 +783,11 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       selectedSharedObjectRef.current = null;
       clipRecordsRef.current.forEach((record) => disposeTree(record.root));
       clipRecordsRef.current.clear();
-      if (sceneRef.current) disposeTree(sceneRef.current);
-      try { environment?.dispose(); } catch { /* Ignore GPU disposal errors. */ }
+      if (sceneRef.current) {
+        disposeSharedSceneSimulations(sceneRef.current);
+        disposeTree(sceneRef.current);
+      }
+      try { environment?.dispose(); } catch { /* Ignore GPU disposal errors. */}
       try { pmrem?.dispose(); } catch { /* Ignore GPU disposal errors. */ }
       renderer?.dispose();
       rendererRef.current = null;
@@ -765,11 +815,13 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     }
     if (sharedSceneRootRef.current) {
       scene.remove(sharedSceneRootRef.current);
+      disposeSharedSceneSimulations(sharedSceneRootRef.current);
       disposeTree(sharedSceneRootRef.current);
       sharedSceneRootRef.current = null;
     }
     const sharedRoot = parseShared3DScene(sharedSceneDocument);
     if (sharedRoot) {
+      hydrateSharedSceneSimulations(sharedRoot);
       sharedRoot.name = 'Kinetix Shared 3D Scene';
       sharedSceneRootRef.current = sharedRoot;
       scene.add(sharedRoot);
@@ -1055,6 +1107,15 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const selectedKeyExists = selectedSharedObjectRef.current
     ? hasSharedSceneKeyframeAtTime(selectedSharedObjectRef.current, Math.max(0, Math.round(playheadTime * 30) / 30))
     : false;
+  const selectedSimulation = selectedSharedObjectRef.current?.userData.kinetixSimulation as SceneSimulationRig | undefined;
+  const simulationTitle = selectedSimulation ? ({
+    cloth: 'Cloth / Fabric',
+    'soft-body': 'PBD Soft Body',
+    'fem-soft-body': 'Tetrahedral FEM',
+    fluid: 'SPH Liquid',
+    hair: 'Physical Hair / Fur',
+  } as const)[selectedSimulation.type] : '';
+  void simulationControlRevision;
   return (
     <div className="relative shrink-0" style={sizeStyle}>
       <canvas
@@ -1101,8 +1162,31 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             </div>
           )}
         </div>
+        <div className="relative">
+          <button type="button" disabled={isPlaying} onClick={() => setShowSimulationMenu((open) => !open)}
+            aria-expanded={showSimulationMenu} title="Add a physics simulation to the shared Kinetix 3D scene"
+            className="rounded border border-[#42628A] px-2 py-1 text-[9px] font-semibold text-[#CDE3FB] hover:bg-[#203D58] disabled:opacity-40">+ Add Sim</button>
+          {showSimulationMenu && (
+            <div role="menu" aria-label="Add 3D simulation" className="absolute left-0 top-full z-50 mt-1 grid w-44 gap-1 rounded-md border border-[#35475E] bg-[#101B28] p-1.5 shadow-xl">
+              {([
+                ['cloth', 'Cloth / Fabric'],
+                ['soft-body', 'PBD Soft Body'],
+                ['fem-soft-body', 'FEM Soft Body'],
+                ['fluid', 'SPH Liquid'],
+                ['hair', 'Hair / Fur'],
+              ] as [SharedSceneSimulationKind, string][]).map(([kind, label]) => (
+                <button key={kind} type="button" role="menuitem" onClick={() => addSceneSimulation(kind)}
+                  className="rounded px-2 py-1.5 text-left text-[9px] text-[#D6E5F7] hover:bg-[#244260]">{label}</button>
+              ))}
+            </div>
+          )}
+        </div>
         <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
         <span className="max-w-[120px] truncate px-1.5 text-[9px] font-semibold text-[#C8DAF0]">{selectedSharedObjectName || '3D Scene'}</span>
+        {selectedSimulation && <button type="button" onClick={() => setShowSimulationControls((open) => !open)}
+          aria-expanded={showSimulationControls} className={'rounded px-2 py-1 text-[9px] ' + (showSimulationControls ? 'bg-[#214C3D] text-[#B5F4D1]' : 'text-[#9FB4CB] hover:bg-[#203144]')}>
+          Sim Controls
+        </button>}
         <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
         {(['translate', 'rotate', 'scale'] as const).map((mode) => (
           <button key={mode} type="button" disabled={!sharedSceneSelectedObjectId || isPlaying}
@@ -1126,6 +1210,63 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
           Delete
         </button>
       </div>
+      {selectedSimulation && showSimulationControls && <div className="absolute left-2 top-[52px] z-30 max-h-[min(62vh,420px)] w-64 overflow-y-auto rounded-md border border-[#35475E] bg-[#0D1722]/95 p-3 text-[#C8DAF0] shadow-xl backdrop-blur-sm" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#B7D5F2]">{simulationTitle} Solver</div>
+            <div className="mt-0.5 text-[8px] text-[#7F94AB]">Runs with Timeline playback · settings save with project</div>
+          </div>
+          <button type="button" onClick={() => setShowSimulationControls(false)} className="rounded px-1.5 py-1 text-[10px] text-[#95A9BF] hover:bg-[#203144]" aria-label="Close simulation controls">×</button>
+        </div>
+        {([
+          ['gravity', 'Gravity', 0, 25, 0.1],
+          ['wind', 'Wind', -12, 12, 0.1],
+          ['stiffness', selectedSimulation.type === 'fluid' ? 'Pressure stiffness' : 'Stiffness', 0.05, 1.5, 0.01],
+          ['damping', 'Damping', 0.9, 0.999, 0.001],
+        ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
+          <label key={field} className="mb-2 block text-[9px] text-[#A3B4C9]">{label} · {Number(selectedSimulation.settings[field] ?? 0).toFixed(field === 'damping' ? 3 : 2)}
+            <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
+              onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
+              onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
+              className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
+          </label>
+        ))}
+        {selectedSimulation.type === 'fem-soft-body' && <>
+          {([
+            ['youngsModulus', "Young's modulus", 100, 12000, 100],
+            ['poissonRatio', 'Poisson ratio', 0.05, 0.45, 0.01],
+            ['density', 'Material density', 0.2, 5, 0.1],
+          ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
+            <label key={field} className="mb-2 block text-[9px] text-[#A3B4C9]">{label} · {Number(selectedSimulation.settings[field] ?? min).toFixed(field === 'youngsModulus' ? 0 : 2)}
+              <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
+                onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
+                onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
+                className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
+            </label>
+          ))}
+        </>}
+        {selectedSimulation.type === 'hair' && <>
+          {([
+            ['clump', 'Guide clumping', 0, 1, 0.01],
+            ['curl', 'Curl', 0, 1.5, 0.01],
+          ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
+            <label key={field} className="mb-2 block text-[9px] text-[#A3B4C9]">{label} · {Number(selectedSimulation.settings[field] ?? min).toFixed(2)}
+              <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
+                onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
+                onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
+                className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
+            </label>
+          ))}
+          <div className="text-[8px] text-[#8EA6BF]">{Number(selectedSharedObjectRef.current?.userData.kinetixHairGuideCount ?? 0)} editable guide strands</div>
+        </>}
+        <p className="mt-2 border-t border-[#26384B] pt-2 text-[8px] leading-4 text-[#8399B2]">
+          {selectedSimulation.type === 'cloth' ? 'Pinned cloth grid with structural, shear and bend constraints, self-collision and scene mesh contacts.' :
+           selectedSimulation.type === 'soft-body' ? 'Deformable spring surface with volume preservation, self-contact and peer surface collision.' :
+           selectedSimulation.type === 'fem-soft-body' ? 'Corotational tetrahedral FEM with adaptive explicit substeps. Fracture and implicit offline solving are not included.' :
+           selectedSimulation.type === 'fluid' ? '3D SPH liquid with pressure, viscosity, surface reconstruction and foam; WebGPU compute falls back to CPU when unavailable.' :
+           'Physical guide strands with spring and bend constraints, wind, gravity, clumping and curl.'}
+        </p>
+      </div>}
     </div>
   );
 };
