@@ -7,10 +7,12 @@ import { spawn } from 'node:child_process';
 import ffmpegPath from 'ffmpeg-static';
 import { decodeAudioFileToFloat32Pcm } from './ffmpegAudioDecoder';
 
+const ffmpegExecutable = String(ffmpegPath ?? '');
+
 function runFfmpeg(args: string[]): Promise<void> {
-  if (!ffmpegPath) throw new Error('ffmpeg-static did not provide a binary path.');
+  if (!ffmpegExecutable) throw new Error('ffmpeg-static did not provide a binary path.');
   return new Promise((resolve, reject) => {
-    const child = spawn(ffmpegPath, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(ffmpegExecutable, args, { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     child.stderr?.on('data', (chunk) => { stderr = (stderr + String(chunk)).slice(-8000); });
     child.once('error', reject);
@@ -19,7 +21,7 @@ function runFfmpeg(args: string[]): Promise<void> {
 }
 
 test('FFmpeg fallback decodes a supported audio file to interleaved 48 kHz stereo PCM', async () => {
-  if (!ffmpegPath) return;
+  if (!ffmpegExecutable) return;
   const directory = await mkdtemp(path.join(tmpdir(), 'kinetix-audio-decode-'));
   try {
     const sourcePath = path.join(directory, 'tone.wav');
@@ -28,7 +30,7 @@ test('FFmpeg fallback decodes a supported audio file to interleaved 48 kHz stere
       '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.25:sample_rate=48000',
       '-ac', '1', '-c:a', 'pcm_s16le', sourcePath,
     ]);
-    const decoded = await decodeAudioFileToFloat32Pcm(ffmpegPath, sourcePath);
+    const decoded = await decodeAudioFileToFloat32Pcm(ffmpegExecutable, sourcePath);
     assert.ok(decoded);
     assert.equal(decoded.sampleRate, 48_000);
     assert.equal(decoded.channelCount, 2);
