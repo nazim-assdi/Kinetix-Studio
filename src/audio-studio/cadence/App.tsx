@@ -117,7 +117,8 @@ export default function App({
   const [activeTool, setActiveTool] = useState<EditTool>('select');
   const [selectedTrackId, setSelectedTrackId] = useState<string>('trk-vocal');
   const [selectedClipId, setSelectedClipId] = useState<string | null>('clip-vocal-1');
-  const [isExportOpen, setIsExportOpen] = useState(false);\n  const [isSendingToKinetix, setIsSendingToKinetix] = useState(false);
+  const [isExportOpen, setIsExportOpen] = useState(false);\
+  const [isSendingToKinetix, setIsSendingToKinetix] = useState(false);
   const [meters, setMeters] = useState<MeterSnapshot>(EMPTY_METERS);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const [historyPast, setHistoryPast] = useState<DawProject[]>([]);
@@ -139,7 +140,8 @@ export default function App({
   const [countInLabel, setCountInLabel] = useState<string | null>(null);
   const [isInputMonitoring, setIsInputMonitoring] = useState(false);
 
-  const initialSourcesAppliedRef = useRef(false);\n  const projectRef = useRef(project);
+  const initialSourcesAppliedRef = useRef(false);\
+  const projectRef = useRef(project);
   projectRef.current = project;
   const recordingConfigRef = useRef(recordingConfig);
   recordingConfigRef.current = recordingConfig;
