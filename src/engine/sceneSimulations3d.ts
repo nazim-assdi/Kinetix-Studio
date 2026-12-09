@@ -284,6 +284,15 @@ function copySimulationVertices(rig: VerletSpringSystem, geometry: THREE.BufferG
 
 /** Resolve deformable particles against scene-mesh world AABBs.
  * This is a robust broad-phase contact approximation, not exact triangle CCD. */
+type AabbCollisionScratch = {
+  inverseWorld: THREE.Matrix4;
+  local: THREE.Vector3;
+  previousWorld: THREE.Vector3;
+  world: THREE.Vector3;
+  resolvedWorld: THREE.Vector3;
+};
+const aabbCollisionScratchByRoot = new WeakMap<THREE.Object3D, AabbCollisionScratch>();
+
 function resolveAabbCollisions(
   root: THREE.Object3D,
   system: VerletSpringSystem,
@@ -292,12 +301,19 @@ function resolveAabbCollisions(
 ): void {
   if (!colliders?.length) return;
   root.updateWorldMatrix(true, false);
-  const inverseWorld = new THREE.Matrix4().copy(root.matrixWorld).invert();
-  const expanded = colliders.map((box) => box.clone().expandByScalar(radius));
-  const local = new THREE.Vector3();
-  const previousWorld = new THREE.Vector3();
-  const world = new THREE.Vector3();
-  const resolvedWorld = new THREE.Vector3();
+  let scratch = aabbCollisionScratchByRoot.get(root);
+  if (!scratch) {
+    scratch = {
+      inverseWorld: new THREE.Matrix4(),
+      local: new THREE.Vector3(),
+      previousWorld: new THREE.Vector3(),
+      world: new THREE.Vector3(),
+      resolvedWorld: new THREE.Vector3(),
+    };
+    aabbCollisionScratchByRoot.set(root, scratch);
+  }
+  scratch.inverseWorld.copy(root.matrixWorld).invert();
+  const { inverseWorld, local, previousWorld, world, resolvedWorld } = scratch;
   for (let i = 0; i < system.inverseMass.length; i++) {
     if (system.inverseMass[i] <= 0) continue;
     const p = i * 3;
@@ -306,8 +322,8 @@ function resolveAabbCollisions(
     local.set(system.positions[p], system.positions[p + 1], system.positions[p + 2]);
     world.copy(local).applyMatrix4(root.matrixWorld);
     let collided = false;
-    for (const box of expanded) {
-      if (!sweepPointAgainstAabb(previousWorld, world, box, resolvedWorld)) continue;
+    for (const box of colliders) {
+      if (!sweepPointAgainstAabb(previousWorld, world, box, resolvedWorld, 0.0005, radius)) continue;
       world.copy(resolvedWorld);
       collided = true;
     }
