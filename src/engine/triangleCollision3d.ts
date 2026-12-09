@@ -497,7 +497,7 @@ export function resolveTriangleMeshCollisions(
   radius = 0.02,
   velocities?: Float64Array | Float32Array,
 ): number {
-  if (!colliders?.length) return 0;
+  if (!colliders || (Array.isArray(colliders) && colliders.length === 0)) return 0;
   root.updateWorldMatrix(true, false);
   const rootScratch = getRootTransformScratch(root);
   const { inverseWorld: rootInverse, linear: rootLinear, linearInverse: rootLinearInverse,
