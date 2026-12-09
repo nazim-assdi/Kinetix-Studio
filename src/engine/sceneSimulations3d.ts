@@ -181,13 +181,20 @@ export class VerletSpringSystem {
       }
     }
   }
-  step(deltaSeconds: number, settings: SimulationControls, windAxis: 0 | 1 | 2 = 2, perVertexAcceleration?: Float32Array): void {
+  step(
+    deltaSeconds: number,
+    settings: SimulationControls,
+    windAxis: 0 | 1 | 2 = 2,
+    perVertexAcceleration?: Float32Array,
+    afterSubstep?: () => void,
+  ): void {
     const incoming = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
     if (incoming <= 0) return;
     this.stepAccumulator = Math.min(0.12, this.stepAccumulator + incoming);
     let substeps = 0;
     while (this.stepAccumulator + 1e-8 >= this.fixedStepSeconds && substeps < 4) {
       this.stepSubstep(this.fixedStepSeconds, settings, windAxis, perVertexAcceleration);
+      afterSubstep?.();
       this.stepAccumulator -= this.fixedStepSeconds;
       substeps += 1;
     }
@@ -359,8 +366,7 @@ export function createClothRig(width = 3, height = 2.6, columns = 26, rows = 24)
   const rig: SceneSimulationRig = {
     type: 'cloth', settings,
     step(dt, colliders) {
-      system.step(dt, settings, 2);
-      resolveAabbCollisions(root, system, colliders, 0.018);
+      system.step(dt, settings, 2, undefined, () => resolveAabbCollisions(root, system, colliders, 0.018));
       copySimulationVertices(system, geometry);
     },
     dispose() { geometry.dispose(); material.dispose(); },
@@ -441,8 +447,7 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
   const rig: SceneSimulationRig = {
     type: 'soft-body', settings,
     step(dt, colliders) {
-      system.step(dt, settings, 0);
-      resolveAabbCollisions(root, system, colliders, 0.025);
+      system.step(dt, settings, 0, undefined, () => resolveAabbCollisions(root, system, colliders, 0.025));
       copySimulationVertices(system, geometry);
     },
     dispose() { geometry.dispose(); material.dispose(); },
