@@ -53,6 +53,7 @@ import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engi
 import { getText3DPreviewAspect, Text3DAnimatorRenderer } from '../engine/text3dAnimatorRenderer';
 import { applyContentAwareFill } from '../engine/contentAwareFill';
 import { normalizeTrimIntervals, traceAlphaContours, type TextOutlineContour } from '../engine/textOutline';
+import { getRealtimeEffectPreviewSize, getRealtimePlaybackScale } from './realtimePreview';
 
 interface TextFluidPreviewCache {
   signature: string;
@@ -1571,7 +1572,10 @@ function applyPixelPostEffect(
   bctx.drawImage(ctx.canvas, 0, 0, sw, sh);
   const image = bctx.getImageData(0, 0, sw, sh);
   const data = image.data;
-  const source = new Uint8ClampedArray(data);
+  // Invert, threshold and solarize only read the current pixel. Avoid copying
+  // the entire frame for these point operations; neighborhood filters retain
+  // an immutable source snapshot so edges do not smear across adjacent pixels.
+  const source = type === 'emboss' || type === 'edges' ? new Uint8ClampedArray(data) : data;
   const strength = Math.max(0, Math.min(100, params.strength ?? 65)) / 100;
   const threshold = Math.max(0, Math.min(255, params.level ?? params.threshold ?? 128));
   const angle = ((params.angle ?? 135) * Math.PI) / 180;
@@ -1653,7 +1657,10 @@ function renderAdvancedPixelEffect(
   if (!work) return true;
   work.drawImage(ctx.canvas, 0, 0, sw, sh);
   const image = work.getImageData(0, 0, sw, sh);
-  const source = new Uint8ClampedArray(image.data);
+  // Only spatial effects need an immutable neighbor/sample buffer. Point
+  // effects can safely mutate ImageData in place and avoid a full-frame copy.
+  const needsSourceSnapshot = ['spill_suppress', 'halftone', 'channelshift', 'mattechoker', 'bevelalpha'].includes(fx.type);
+  const source = needsSourceSnapshot ? new Uint8ClampedArray(image.data) : image.data;
   const data = image.data;
   const p = fx.params;
   const luma = (i: number) => source[i] * 0.2126 + source[i + 1] * 0.7152 + source[i + 2] * 0.0722;
@@ -1930,7 +1937,8 @@ function applyAdvancedPostEffect(
   time: number,
   mediaCache: MediaCache,
   quality: 'preview' | 'final',
-  auxiliaryInputs: Array<{ clipName: string; bytes: Uint8Array }> = []
+  auxiliaryInputs: Array<{ clipName: string; bytes: Uint8Array }> = [],
+  realtimePreview = false
 ): boolean {
   const type = fx.type as AdvancedEffectType;
   if (fx.nativeOpenFx?.identifier) {
@@ -2071,12 +2079,12 @@ function applyAdvancedPostEffect(
     ctx.save();
     if (type === 'fastboxblur') {
       ctx.clearRect(0, 0, width, height);
-      const passes = Math.max(1, Math.min(8, Math.round(p.iterations ?? 2)));
+      const passes = Math.max(1, Math.min(realtimePreview ? 4 : 8, Math.round(p.iterations ?? 2)));
       ctx.filter = 'blur(' + (Math.max(0, p.radius ?? 12) / Math.sqrt(passes)) + 'px)';
       for (let index = 0; index < passes; index++) ctx.drawImage(source, 0, 0);
     } else if (type === 'directionalblur' || type === 'crossblur') {
       ctx.clearRect(0, 0, width, height);
-      const passes = type === 'crossblur' ? 14 : 18;
+      const passes = type === 'crossblur' ? (realtimePreview ? 6 : 14) : (realtimePreview ? 8 : 18);
       const angle = (p.angle ?? 0) * Math.PI / 180;
       ctx.globalAlpha = 1 / passes;
       for (let index = 0; index < passes; index++) {
@@ -2208,14 +2216,70 @@ function applyPostOverlays(
   effects: EffectItem[],
   time: number,
   mediaCache: MediaCache,
-  quality: 'preview' | 'final' = 'preview',
+  quality: 'preview' | 'realtime' | 'final' = 'preview',
   resolveNativeInputs?: (effect: EffectItem) => Array<{ clipName: string; bytes: Uint8Array }>,
-  skipNativeOpenFx = false
+  skipNativeOpenFx = false,
+  realtimePass = false
 ) {
+  if (quality === 'realtime') {
+    const activeEffectCount = effects.filter((effect) =>
+      effect.enabled && !(skipNativeOpenFx && effect.nativeOpenFx?.identifier)
+    ).length;
+    if (activeEffectCount === 0) return;
+    const targetCanvas = ctx.canvas;
+    const targetWidth = targetCanvas.width;
+    const targetHeight = targetCanvas.height;
+    const previewSize = getRealtimeEffectPreviewSize(targetWidth, targetHeight, activeEffectCount);
+    if (previewSize.width !== targetWidth || previewSize.height !== targetHeight) {
+      const previewCanvas = getScratchCanvas(
+        mediaCache,
+        `realtime-effect-stack-${targetWidth}x${targetHeight}`,
+        previewSize.width,
+        previewSize.height
+      );
+      const previewContext = previewCanvas.getContext('2d');
+      if (!previewContext) return;
+      previewContext.save();
+      previewContext.setTransform(1, 0, 0, 1, 0, 0);
+      previewContext.globalAlpha = 1;
+      previewContext.globalCompositeOperation = 'copy';
+      previewContext.imageSmoothingEnabled = true;
+      previewContext.imageSmoothingQuality = 'medium';
+      previewContext.drawImage(targetCanvas, 0, 0, previewSize.width, previewSize.height);
+      previewContext.restore();
+      applyPostOverlays(
+        previewContext,
+        previewSize.width,
+        previewSize.height,
+        effects,
+        time,
+        mediaCache,
+        'preview',
+        undefined,
+        true,
+        true
+      );
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'copy';
+      ctx.filter = 'none';
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'medium';
+      ctx.clearRect(0, 0, targetWidth, targetHeight);
+      ctx.drawImage(previewCanvas, 0, 0, targetWidth, targetHeight);
+      ctx.restore();
+      return;
+    }
+    // Small compositions can run the same realtime policy without allocating
+    // an additional downscaled surface.
+    applyPostOverlays(ctx, width, height, effects, time, mediaCache, 'preview', undefined, true, true);
+    return;
+  }
   for (const fx of effects) {
     if (!fx.enabled || (skipNativeOpenFx && fx.nativeOpenFx?.identifier)) continue;
     const auxiliaryInputs = fx.nativeOpenFx?.identifier ? (resolveNativeInputs?.(fx) ?? []) : [];
-    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache, quality, auxiliaryInputs)) continue;
+    if (applyAdvancedPostEffect(ctx, width, height, fx, time, mediaCache, quality, auxiliaryInputs, realtimePass)) continue;
 
     if (fx.type === 'invert') {
       applyPixelPostEffect(ctx, mediaCache, width, height, 'invert', fx.params);
@@ -2246,7 +2310,7 @@ function applyPostOverlays(
         ctx.globalAlpha = 0.72;
         ctx.drawImage(snap, 0, 0);
         ctx.translate(cx, cy);
-        for (let pass = 1; pass <= 8; pass++) {
+        for (let pass = 1; pass <= (realtimePass ? 5 : 8); pass++) {
           ctx.globalAlpha = 0.075;
           const scale = 1 + amount * pass * 0.012;
           ctx.save();
@@ -2275,7 +2339,9 @@ function applyPostOverlays(
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1;
         ctx.drawImage(snap, 0, 0);
-        const passes = Math.max(5, Math.min(17, Math.round(5 + amount / 8)));
+        const passes = realtimePass
+          ? Math.max(3, Math.min(9, Math.round(3 + amount / 16)))
+          : Math.max(5, Math.min(17, Math.round(5 + amount / 8)));
         for (let index = 0; index < passes; index++) {
           const offset = index / Math.max(1, passes - 1) - 0.5;
           ctx.globalAlpha = 0.075 + 0.075 * (1 - Math.abs(offset) * 2);
@@ -3234,7 +3300,10 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
   ctx.imageSmoothingQuality = 'high';
 
   const { width, height } = composition;
-  const requestedScale = Math.max(0.35, Math.min(1.5, renderScale));
+  const requestedScale = isPlaying && renderQuality === 'preview'
+    ? getRealtimePlaybackScale(width, height, renderScale)
+    : Math.max(0.35, Math.min(1.5, renderScale));
+  const effectQuality = isPlaying && renderQuality === 'preview' ? 'realtime' : renderQuality;
   const overflow = Math.max(0, Math.min(640, Math.round(previewOverflow)));
   const stageWidth = width + overflow * 2;
   const stageHeight = height + overflow * 2;
@@ -5068,7 +5137,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     if (evaluatedEffects.some((effect) => effect.enabled)) {
       // The renderer owns both legacy post effects and the extensible native plug-in stack.
       applyPostOverlays(
-        renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache, renderQuality,
+        renderCtx, width, height, evaluatedEffects, playheadTime, mediaCache, effectQuality,
         (effect) => {
           const metadata = effect.nativeOpenFx;
           if (!metadata) return [];
@@ -5114,7 +5183,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
           }
           return frames;
         },
-        skipNativeOpenFx
+        skipNativeOpenFx || Boolean(isPlaying)
       );
     }
 
@@ -5952,7 +6021,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             ctx.drawImage(temp, 0, 0);
           }
         }
-        applyPostOverlays(ctx, width, height, adjustmentEffects, playheadTime, mediaCache, renderQuality);
+        applyPostOverlays(ctx, width, height, adjustmentEffects, playheadTime, mediaCache, effectQuality, undefined, Boolean(isPlaying));
         continue;
       }
 
