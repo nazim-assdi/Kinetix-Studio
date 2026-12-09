@@ -1,4 +1,4 @@
-import { ArrowLeft, Send } from 'lucide-react';
+import { ArrowLeft, Layers, Send } from 'lucide-react';
 import type { WorkspaceView } from '../types/daw';
 
 interface TopBarProps {
@@ -8,6 +8,8 @@ interface TopBarProps {
   onClose?: () => void;
   onSendToKinetix?: () => void;
   isSendingToKinetix?: boolean;
+  onSendStemsToKinetix?: () => void;
+  isSendingStems?: boolean;
 }
 
 const NAV_ITEMS: { id: WorkspaceView; label: string }[] = [
@@ -28,6 +30,8 @@ export function TopBar({
   onClose,
   onSendToKinetix,
   isSendingToKinetix = false,
+  onSendStemsToKinetix,
+  isSendingStems = false,
 }: TopBarProps) {
   return (
     <header className="h-13 shrink-0 bg-[#12151B] border-b border-white/[0.08] px-6 flex items-center justify-between gap-8">
@@ -80,12 +84,24 @@ export function TopBar({
         {onSendToKinetix && (
           <button
             type="button"
-            disabled={isSendingToKinetix}
+            disabled={isSendingToKinetix || isSendingStems}
             onClick={onSendToKinetix}
             className="inline-flex items-center gap-1.5 rounded border border-[#D09A64]/45 bg-[#D09A64] px-3 py-2 text-xs font-semibold text-[#241D16] hover:bg-[#E2B27F] disabled:cursor-wait disabled:opacity-60"
           >
             <Send className="h-3.5 w-3.5" />
             {isSendingToKinetix ? 'Rendering…' : 'Send mix to Kinetix'}
+          </button>
+        )}
+        {onSendStemsToKinetix && (
+          <button
+            type="button"
+            disabled={isSendingToKinetix || isSendingStems}
+            onClick={onSendStemsToKinetix}
+            className="inline-flex items-center gap-1.5 rounded border border-[#D09A64]/40 bg-[#3A332A] px-3 py-2 text-xs font-semibold text-[#E7BD91] hover:bg-[#514333] disabled:cursor-wait disabled:opacity-60"
+            title="Render each Cadence track as an individual WAV and return all stems to Kinetix"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            {isSendingStems ? 'Rendering stems…' : 'Send stems'}
           </button>
         )}
         <button

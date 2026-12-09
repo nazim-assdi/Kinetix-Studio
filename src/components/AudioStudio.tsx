@@ -1,16 +1,19 @@
 import React from 'react';
 import CadenceAudioApp, {
   type CadenceAudioStudioInputSource,
+  type CadenceAudioStudioStem,
 } from '../audio-studio/cadence/App';
 import './cadence-studio.css';
 
 export type AudioStudioInputSource = CadenceAudioStudioInputSource;
+export type AudioStudioStem = CadenceAudioStudioStem;
 
 interface AudioStudioProps {
   isOpen: boolean;
   initialAudioSources: AudioStudioInputSource[];
   onClose: () => void;
   onSendToKinetix: (file: File) => void;
+  onSendStemsToKinetix: (stems: AudioStudioStem[]) => void | Promise<void>;
 }
 
 export function AudioStudio({
@@ -18,6 +21,7 @@ export function AudioStudio({
   initialAudioSources,
   onClose,
   onSendToKinetix,
+  onSendStemsToKinetix,
 }: AudioStudioProps) {
   if (!isOpen) return null;
 
@@ -31,6 +35,7 @@ export function AudioStudio({
           initialAudioSources={initialAudioSources}
           onClose={onClose}
           onSendToKinetix={onSendToKinetix}
+          onSendStemsToKinetix={onSendStemsToKinetix}
         />
       </div>
     </div>

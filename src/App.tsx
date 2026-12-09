@@ -94,7 +94,7 @@ import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { audioEngine } from './audio/audioEngine';
 import { TopToolbar } from './components/TopToolbar';
 import { Scene3DStudio } from './components/Scene3DStudio';
-import { AudioStudio, type AudioStudioInputSource } from './components/AudioStudio';
+import { AudioStudio, type AudioStudioInputSource, type AudioStudioStem } from './components/AudioStudio';
 import { LeftDockTab, ProjectBinPanel } from './components/ProjectBinPanel';
 import { ProgramMonitor } from './components/ProgramMonitor';
 import { EffectControlsPanel } from './components/EffectControlsPanel';
@@ -3822,6 +3822,98 @@ export default function App() {
     media.load();
   }, [insertAssetToTimeline]);
 
+  const handleAudioStudioStemsReturn = useCallback((stems: AudioStudioStem[]) => {
+    const templateTrackId = tracks.find((track) => track.kind === 'audio')?.id ?? tracks[0]?.id;
+    if (!templateTrackId || stems.length === 0) {
+      throw new Error('No Kinetix audio track is available for the returned stems.');
+    }
+
+    const stamp = Date.now();
+    const nextTracks = [...tracks];
+    const nextClips = [...clips];
+    const newAssets: ProjectAsset[] = [];
+    const newClipIds: string[] = [];
+    let latestEnd = composition.duration;
+
+    stems.forEach((stem, index) => {
+      const url = URL.createObjectURL(stem.file);
+      const duration = Math.max(0.05, Number.isFinite(stem.durationSec) ? stem.durationSec : 0.05);
+      const asset: ProjectAsset = {
+        id: `asset_audio_studio_stem_${stamp}_${index}`,
+        name: stem.file.name,
+        kind: 'audio',
+        src: url,
+        duration,
+        fileSizeBytes: stem.file.size,
+        waveform: generateWaveformPeaks(stem.file.size + index, 120),
+        provider: 'Cadence Audio Studio',
+        attribution: `Rendered from Cadence track: ${stem.trackName}`,
+      };
+      const clipBase = buildClipFromAsset(asset, templateTrackId, 0);
+      if (!clipBase) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+
+      const trackId = `track_audio_studio_stem_${stamp}_${index}`;
+      const newTrack: TimelineTrack = {
+        id: trackId,
+        name: `Audio Studio · ${stem.trackName}`.slice(0, 80),
+        kind: 'audio',
+        muted: false,
+        solo: false,
+        locked: false,
+        visible: true,
+        targeted: true,
+        syncLocked: true,
+        height: 54,
+        // Cadence's offline per-track render includes its source fader and pan.
+        volumeDb: 0,
+        pan: 0,
+      };
+      const newClip: TimelineClip = {
+        ...clipBase,
+        id: `clip_audio_studio_stem_${stamp}_${index}`,
+        assetId: asset.id,
+        trackId,
+        name: stem.file.name,
+        kind: 'audio',
+        start: 0,
+        duration,
+        sourceIn: 0,
+        src: url,
+        volume: 100,
+        fadeIn: 0,
+        fadeOut: 0,
+        effects: [],
+        waveform: asset.waveform,
+      };
+
+      newAssets.push(asset);
+      nextTracks.push(newTrack);
+      nextClips.push(newClip);
+      newClipIds.push(newClip.id);
+      latestEnd = Math.max(latestEnd, newClip.start + newClip.duration);
+    });
+
+    if (newClipIds.length === 0) {
+      throw new Error('Kinetix could not create timeline clips for the returned stems.');
+    }
+
+    commitHistory(nextTracks, nextClips);
+    setAssets((previous) => [...newAssets, ...previous]);
+    setSelectedClipIds(newClipIds);
+    setSelectedClipId(newClipIds[0]);
+    if (latestEnd > composition.duration) {
+      setComposition((previous) => ({ ...previous, duration: Math.ceil(latestEnd) }));
+    }
+    setAudioStudioOpen(false);
+    setSaveBadgeText(`Added ${newClipIds.length} separate Cadence audio stems to Kinetix Timeline`);
+    window.setTimeout(() => setSaveBadgeText(null), 3000);
+  }, [buildClipFromAsset, clips, commitHistory, composition.duration, tracks]);
+
+
+
   const handleAddTrack = (kind: 'video' | 'audio') => {
     const count = tracks.filter((t) => t.kind === kind).length + 1;
     const newTrack: TimelineTrack = {
@@ -5037,6 +5129,7 @@ export default function App() {
         initialAudioSources={audioStudioSources}
         onClose={() => setAudioStudioOpen(false)}
         onSendToKinetix={handleAudioStudioMixReturn}
+        onSendStemsToKinetix={handleAudioStudioStemsReturn}
       />
 
       <WorkspaceManagerModal

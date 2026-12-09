@@ -505,6 +505,8 @@ export interface MidiInstrumentState {
 }
 export interface Track {
   id: string;
+  /** Original Kinetix audio track ID for reversible stem handoff. */
+  kinetixSourceTrackId?: string;
   name: string;
   role: 'drums' | 'bass' | 'keys' | 'vocal' | 'stem' | 'audio';
   color: string;

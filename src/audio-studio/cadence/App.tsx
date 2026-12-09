@@ -88,16 +88,26 @@ export interface CadenceAudioStudioInputSource {
   trackColor?: string;
 }
 
+export interface CadenceAudioStudioStem {
+  file: File;
+  trackId: string;
+  trackName: string;
+  trackColor: string;
+  durationSec: number;
+}
+
 export interface CadenceAudioStudioProps {
   initialAudioSources?: CadenceAudioStudioInputSource[];
   onClose?: () => void;
   onSendToKinetix?: (file: File) => void | Promise<void>;
+  onSendStemsToKinetix?: (stems: CadenceAudioStudioStem[]) => void | Promise<void>;
 }
 
 export default function App({
   initialAudioSources = [],
   onClose,
   onSendToKinetix,
+  onSendStemsToKinetix,
 }: CadenceAudioStudioProps = {}) {
   const [project, setProject] = useState<DawProject>(() => {
     const initial = createInitialProject();
@@ -119,6 +129,7 @@ export default function App({
   const [selectedClipId, setSelectedClipId] = useState<string | null>('clip-vocal-1');
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isSendingToKinetix, setIsSendingToKinetix] = useState(false);
+  const [isSendingStems, setIsSendingStems] = useState(false);
   const [meters, setMeters] = useState<MeterSnapshot>(EMPTY_METERS);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const [historyPast, setHistoryPast] = useState<DawProject[]>([]);
@@ -252,6 +263,7 @@ export default function App({
             track = {
               ...structuredClone(template),
               id: `kinetix-${trackKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+              kinetixSourceTrackId: input.trackId,
               name: (input.trackName || `Kinetix Audio ${importedTracks.size + 1}`).slice(0, 64),
               role: 'audio',
               color: input.trackColor || template.color,
@@ -1191,7 +1203,7 @@ export default function App({
   };
 
   const handleSendToKinetix = async () => {
-    if (!onSendToKinetix || isSendingToKinetix) return;
+    if (!onSendToKinetix || isSendingToKinetix || isSendingStems) return;
     setIsSendingToKinetix(true);
     try {
       const result = await audioEngine.renderOfflineMasterAnalysis(projectRef.current);
@@ -1207,6 +1219,55 @@ export default function App({
       showNotice(error instanceof Error ? error.message : 'Could not render the Kinetix handoff mix.');
     } finally {
       setIsSendingToKinetix(false);
+    }
+  };
+
+  const handleSendStemsToKinetix = async () => {
+    if (!onSendStemsToKinetix || isSendingStems || isSendingToKinetix) return;
+    const snapshot = projectRef.current;
+    const renderableTracks = snapshot.tracks.filter(
+      (track) => track.clips.length > 0 || (track.midiClips?.length ?? 0) > 0
+    );
+    if (renderableTracks.length === 0) {
+      showNotice('There are no audio or MIDI tracks to send to Kinetix.');
+      return;
+    }
+
+    setIsSendingStems(true);
+    const stems: CadenceAudioStudioStem[] = [];
+    let failedTracks = 0;
+    try {
+      // Render one track at a time to avoid allocating several large WAV buffers concurrently.
+      for (let index = 0; index < renderableTracks.length; index += 1) {
+        const track = renderableTracks[index];
+        setNoticeMessage(`Rendering stem ${index + 1} of ${renderableTracks.length} · ${track.name}`);
+        try {
+          const rendered = await audioEngine.renderOfflineMasterAnalysis(snapshot, [track.id]);
+          const safeName = track.name.replace(/[^a-z0-9_-]+/gi, '_') || `Track_${index + 1}`;
+          const file = new File([rendered.wavBuffer], `${safeName}_STEM.wav`, { type: 'audio/wav' });
+          stems.push({
+            file,
+            trackId: track.kinetixSourceTrackId || track.id,
+            trackName: track.name,
+            trackColor: track.color,
+            durationSec: rendered.durationSec,
+          });
+        } catch {
+          failedTracks += 1;
+        }
+      }
+
+      if (stems.length === 0) {
+        throw new Error('No tracks could be rendered. Check the source audio and try again.');
+      }
+      await onSendStemsToKinetix(stems);
+      showNotice(
+        `Sent ${stems.length} editable audio stem(s) to Kinetix${failedTracks ? ` · ${failedTracks} track(s) failed` : ''}.`
+      );
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'Could not render the Kinetix audio stems.');
+    } finally {
+      setIsSendingStems(false);
     }
   };
 
@@ -1460,6 +1521,8 @@ export default function App({
         onClose={onClose}
         onSendToKinetix={onSendToKinetix ? () => void handleSendToKinetix() : undefined}
         isSendingToKinetix={isSendingToKinetix}
+        onSendStemsToKinetix={onSendStemsToKinetix ? () => void handleSendStemsToKinetix() : undefined}
+        isSendingStems={isSendingStems}
       />
 
       <TransportBar
