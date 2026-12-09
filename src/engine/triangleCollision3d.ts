@@ -1,5 +1,32 @@
 import * as THREE from 'three';
 
+/**
+ * Collect visible collision meshes for deformable 3D surface solvers.
+ * Solid cloth, PBD soft-body and FEM surfaces are eligible as peer colliders.
+ * Fluid, hair, skinned/instanced geometry and editor helpers are excluded.
+ */
+export function collectTriangleColliderMeshes(scene: THREE.Scene): THREE.Mesh[] {
+  const colliders: THREE.Mesh[] = [];
+  scene.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh ||
+      (mesh as THREE.SkinnedMesh).isSkinnedMesh || !mesh.visible ||
+      !mesh.geometry?.getAttribute('position')) return;
+    let ancestor: THREE.Object3D | null = mesh;
+    while (ancestor && ancestor !== scene) {
+      const simulation = ancestor.userData.kinetixSimulation as { type?: string } | undefined;
+      if (!ancestor.visible || ancestor.userData.kinetixStudioHelper ||
+        ancestor.userData.kinetixVolumeRig || ancestor.userData.kinetixParticleEmitter ||
+        simulation?.type === 'fluid' || simulation?.type === 'hair') return;
+      ancestor = ancestor.parent;
+    }
+    const position = mesh.geometry.getAttribute('position');
+    const triangleCount = Math.floor((mesh.geometry.index?.count ?? position.count) / 3);
+    if (triangleCount > 0) colliders.push(mesh);
+  });
+  return colliders;
+}
+
 type TriangleBvhNode = {
   bounds: THREE.Box3;
   start: number;
@@ -93,14 +120,23 @@ export class TriangleSurfaceBvh {
     if (node.left || node.right) {
       if (node.left) this.refitNode(node.left);
       if (node.right) this.refitNode(node.right);
-      for (const child of [node.left, node.right]) {
-        if (!child) continue;
-        minX = Math.min(minX, child.bounds.min.x);
-        minY = Math.min(minY, child.bounds.min.y);
-        minZ = Math.min(minZ, child.bounds.min.z);
-        maxX = Math.max(maxX, child.bounds.max.x);
-        maxY = Math.max(maxY, child.bounds.max.y);
-        maxZ = Math.max(maxZ, child.bounds.max.z);
+      const left = node.left;
+      if (left) {
+        minX = Math.min(minX, left.bounds.min.x);
+        minY = Math.min(minY, left.bounds.min.y);
+        minZ = Math.min(minZ, left.bounds.min.z);
+        maxX = Math.max(maxX, left.bounds.max.x);
+        maxY = Math.max(maxY, left.bounds.max.y);
+        maxZ = Math.max(maxZ, left.bounds.max.z);
+      }
+      const right = node.right;
+      if (right) {
+        minX = Math.min(minX, right.bounds.min.x);
+        minY = Math.min(minY, right.bounds.min.y);
+        minZ = Math.min(minZ, right.bounds.min.z);
+        maxX = Math.max(maxX, right.bounds.max.x);
+        maxY = Math.max(maxY, right.bounds.max.y);
+        maxZ = Math.max(maxZ, right.bounds.max.z);
       }
     } else {
       for (let cursor = node.start; cursor < node.end; cursor++) {
