@@ -642,10 +642,12 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         camera.updateMatrixWorld();
         if (selectedHelperRef.current?.visible) selectedHelperRef.current.update();
         sharedSelectionHelperRef.current?.update();
-        scene.traverse((object) => {
-          const record = object.userData as { kinetixVideoTexture?: THREE.VideoTexture };
-          if (record.kinetixVideoTexture) record.kinetixVideoTexture.needsUpdate = true;
-        });
+        if (isPlayingRef.current) {
+          scene.traverse((object) => {
+            const record = object.userData as { kinetixVideoTexture?: THREE.VideoTexture };
+            if (record.kinetixVideoTexture) record.kinetixVideoTexture.needsUpdate = true;
+          });
+        }
         rendererRef.current.render(scene, camera);
         frameRequestRef.current = requestAnimationFrame(tick);
       };
