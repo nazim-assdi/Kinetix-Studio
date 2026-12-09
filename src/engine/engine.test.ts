@@ -95,6 +95,7 @@ import { COLOR_PALETTES } from '../data/colorPalettes';
 import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip, orderFusionEffectIds, wouldCreateFusionCycle } from './fusionGraph';
 import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, SPHFluidSimulation, VerletSpringSystem, type HairGroomController } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
+import { sweepPointAgainstAabb } from './femTetrahedral3d';
 import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
 import { inpaintRgba } from './contentAwareFill';
@@ -2190,6 +2191,34 @@ test('SPH fluid advances the same amount of simulation time at 30 and 60 FPS', (
   assert.deepEqual(Array.from(thirtyFps.velocities), Array.from(sixtyFps.velocities));
   assert.deepEqual(Array.from(thirtyFps.densities), Array.from(sixtyFps.densities));
   assert.ok(thirtyFps.finite(), 'fixed-step SPH remains finite');
+});
+
+test('swept AABB collision prevents fast particles tunnelling through thin scene obstacles', () => {
+  const obstacle = new THREE.Box3(
+    new THREE.Vector3(-0.05, -0.5, -0.5),
+    new THREE.Vector3(0.05, 0.5, 0.5),
+  );
+  const start = new THREE.Vector3(-1, 0, 0);
+  const end = new THREE.Vector3(1, 0, 0);
+  const resolved = new THREE.Vector3();
+  assert.equal(sweepPointAgainstAabb(start, end, obstacle, resolved), true,
+    'a segment crossing the complete obstacle must register contact');
+  assert.ok(resolved.x < obstacle.min.x && resolved.x > obstacle.min.x - 0.01,
+    'the particle should stop just before the first contacted face');
+  assert.ok(Math.abs(resolved.y) < 1e-8 && Math.abs(resolved.z) < 1e-8,
+    'the non-contact coordinates should remain on the swept segment');
+
+  const penetrating = new THREE.Vector3(0, 0, 0);
+  assert.equal(sweepPointAgainstAabb(penetrating, penetrating, obstacle, resolved), true,
+    'a particle already inside an obstacle should be projected out');
+  assert.ok(resolved.x < obstacle.min.x || resolved.x > obstacle.max.x ||
+    resolved.y < obstacle.min.y || resolved.y > obstacle.max.y ||
+    resolved.z < obstacle.min.z || resolved.z > obstacle.max.z,
+  'the corrected endpoint must be outside the obstacle');
+
+  const miss = new THREE.Vector3(1, 2, 0);
+  assert.equal(sweepPointAgainstAabb(start, miss, obstacle, resolved), false,
+    'a segment outside the obstacle bounds must not create a false contact');
 });
 
 test('soft-body spring mesh stays finite, deforms and preserves its enclosed volume', () => {
