@@ -534,6 +534,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'Native FFmpeg render failed.');
       setStatus('error');
     } finally {
+      if (orbitSurfaceReadyTimerRef.current !== null) window.clearTimeout(orbitSurfaceReadyTimerRef.current);
+      orbitSurfaceReadyTimerRef.current = null;
+      orbitSurfaceReadyResolverRef.current = null;
+      orbitSurfaceReadyRejectRef.current = null;
+      orbitFrameWaitersRef.current.forEach((waiter) => {
+        window.clearTimeout(waiter.timer);
+        waiter.reject(new Error('Orbit 3D export was stopped.'));
+      });
+      orbitFrameWaitersRef.current.clear();
+      orbitOutputContextRef.current = null;
+      setOrbitExportSurface(null);
       hdrCompositor?.destroy();
       if (renderMediaCache) {
         for (const video of renderMediaCache.videos.values()) {
@@ -548,6 +559,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleClose = () => {
     abortRef.current = true;
+    orbitSurfaceReadyRejectRef.current?.(new Error('Render cancelled.'));
+    orbitFrameWaitersRef.current.forEach((waiter) => {
+      window.clearTimeout(waiter.timer);
+      waiter.reject(new Error('Render cancelled.'));
+    });
+    orbitFrameWaitersRef.current.clear();
     const renderId = activeRenderIdRef.current;
     activeRenderIdRef.current = null;
     if (renderId) void window.kinetixDesktop?.cancelNativeRender(renderId);
@@ -556,6 +573,36 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   return (
+    <>
+    {orbitExportSurface && (
+      <div aria-hidden="true" style={{
+        position: 'fixed', left: '-10000px', top: 0,
+        width: orbitExportSurface.width + 'px', height: orbitExportSurface.height + 'px',
+        overflow: 'hidden', pointerEvents: 'none', zIndex: -1,
+      }}>
+        <Timeline3DViewport
+          composition={orbitExportSurface.composition}
+          tracks={orbitExportSurface.tracks}
+          clips={orbitExportSurface.clips}
+          sharedSceneDocument={orbitExportSurface.sharedSceneDocument}
+          sharedSceneSelectedObjectId={null}
+          playheadTime={orbitExportSurface.playheadTime}
+          isPlaying={false}
+          selectedClipId={null}
+          mediaCache={orbitExportSurface.mediaCache}
+          renderTick={orbitRenderTick}
+          zoomLevel={100}
+          orbit={orbitExportSurface.orbit}
+          onMediaLoaded={handleOrbitMediaLoaded}
+          exportMode
+          exportSize={{ width: orbitExportSurface.width, height: orbitExportSurface.height }}
+          exportFrameRequest={orbitExportSurface.frameRequest}
+          exportFrameDelta={orbitExportSurface.frameDelta}
+          onExportReady={handleOrbitExportReady}
+          onExportFrameRendered={handleOrbitFrameRendered}
+        />
+      </div>
+    )}
     <div
       role="dialog"
       aria-modal="true"
@@ -585,9 +632,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
         <div className="p-4 space-y-3.5">
           <div className="rounded border border-[#2B303A] bg-[#111215] px-3 py-2 min-w-0">
-            <div className="text-[10px] text-[#9BA1AD] mb-1">Render mode · Selected layer only</div>
-            <div className="text-xs text-white truncate" title={selectedLayerClip?.name ?? ''}>
-              {selectedLayerClip?.name ?? 'No layer selected'}
+            <div className="text-[10px] text-[#9BA1AD] mb-1">{orbitViewActive ? 'Render mode · Orbit 3D Preview' : 'Render mode · Selected layer only'}</div>
+            <div className="text-xs text-white truncate" title={orbitViewActive ? 'The full active Orbit camera and visible 3D timeline scene' : selectedLayerClip?.name ?? ''}>
+              {orbitViewActive ? 'Active Orbit camera · Shared 3D scene · Timeline 3D layers' : selectedLayerClip?.name ?? 'No layer selected'}
             </div>
             {!canRenderSelectedLayer ? (
               <div className="text-[10px] text-amber-300 mt-1">Select a visual layer on the timeline</div>
@@ -775,5 +822,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </div>
       </div>
     </div>
+    </>
   );
 };
