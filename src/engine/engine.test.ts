@@ -2537,6 +2537,7 @@ test('peer deformable meshes resolve triangle-triangle edge contact bilaterally'
   ]);
   const previousA = positionsA.slice();
   const previousB = positionsB.slice();
+  const initialB = positionsB.slice();
   const inverseMassA = new Float32Array([1, 1, 1]);
   const inverseMassB = new Float32Array([1, 1, 1]);
   const makeSurface = (positions: Float32Array) => {
@@ -2563,9 +2564,12 @@ test('peer deformable meshes resolve triangle-triangle edge contact bilaterally'
   assert.ok(contacts > 0, 'intersecting edge features between separate deformables should register contact');
   assert.ok(positionsA.some((value, index) => index % 3 === 2 && Math.abs(value) > 1e-4),
     'the source deformable should receive a position correction');
-  assert.ok(positionsB.some((value, index) => index % 3 === 2 && Math.abs(value - previousB[index]) < 1e-8) === false ||
-    positionsB.some((value, index) => index % 3 === 2 && Math.abs(value) > 1e-4),
+  assert.notDeepEqual(Array.from(positionsB), Array.from(initialB),
     'the peer deformable surface should participate in the bilateral correction');
+  assert.deepEqual(Array.from(previousA), Array.from(positionsA),
+    'source contact correction should not introduce artificial Verlet velocity');
+  assert.deepEqual(Array.from(previousB), Array.from(positionsB),
+    'peer contact correction should not introduce artificial Verlet velocity');
   assert.ok(Array.from(positionsA).every(Number.isFinite) && Array.from(positionsB).every(Number.isFinite));
   assert.equal((meshB.geometry.getAttribute('position') as THREE.BufferAttribute).version > 0, true,
     'peer geometry must be marked dirty after contact corrections');
