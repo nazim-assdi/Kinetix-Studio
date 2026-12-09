@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
-import { createFEMSoftBodyRig } from './femTetrahedral3d';
+import { createFEMSoftBodyRig, sweepPointAgainstAabb } from './femTetrahedral3d';
 import { WebGpuSPHComputeBackend, type WebGpuSPHResult } from './webgpuSphCompute';
 
 export type SceneSimulationType = 'cloth' | 'soft-body' | 'fem-soft-body' | 'fluid' | 'hair';
@@ -285,30 +285,23 @@ function resolveAabbCollisions(
 ): void {
   if (!colliders?.length) return;
   root.updateWorldMatrix(true, false);
-  const inverseWorld = root.matrixWorld.clone().invert();
+  const inverseWorld = new THREE.Matrix4().copy(root.matrixWorld).invert();
   const expanded = colliders.map((box) => box.clone().expandByScalar(radius));
   const local = new THREE.Vector3();
+  const previousWorld = new THREE.Vector3();
   const world = new THREE.Vector3();
+  const resolvedWorld = new THREE.Vector3();
   for (let i = 0; i < system.inverseMass.length; i++) {
     if (system.inverseMass[i] <= 0) continue;
     const p = i * 3;
+    local.set(system.previous[p], system.previous[p + 1], system.previous[p + 2]);
+    previousWorld.copy(local).applyMatrix4(root.matrixWorld);
     local.set(system.positions[p], system.positions[p + 1], system.positions[p + 2]);
     world.copy(local).applyMatrix4(root.matrixWorld);
     let collided = false;
     for (const box of expanded) {
-      if (!box.containsPoint(world)) continue;
-      const distances = [
-        { axis: 0, distance: world.x - box.min.x, value: box.min.x - 0.0005 },
-        { axis: 0, distance: box.max.x - world.x, value: box.max.x + 0.0005 },
-        { axis: 1, distance: world.y - box.min.y, value: box.min.y - 0.0005 },
-        { axis: 1, distance: box.max.y - world.y, value: box.max.y + 0.0005 },
-        { axis: 2, distance: world.z - box.min.z, value: box.min.z - 0.0005 },
-        { axis: 2, distance: box.max.z - world.z, value: box.max.z + 0.0005 },
-      ].sort((a, b) => a.distance - b.distance);
-      const nearest = distances[0];
-      if (nearest.axis === 0) world.x = nearest.value;
-      else if (nearest.axis === 1) world.y = nearest.value;
-      else world.z = nearest.value;
+      if (!sweepPointAgainstAabb(previousWorld, world, box, resolvedWorld)) continue;
+      world.copy(resolvedWorld);
       collided = true;
     }
     if (!collided) continue;
@@ -316,6 +309,8 @@ function resolveAabbCollisions(
     system.positions[p] = local.x;
     system.positions[p + 1] = local.y;
     system.positions[p + 2] = local.z;
+    // Reset Verlet history at a hard contact so the corrected point does not
+    // immediately integrate its pre-impact trajectory back through the wall.
     system.previous[p] = local.x;
     system.previous[p + 1] = local.y;
     system.previous[p + 2] = local.z;
