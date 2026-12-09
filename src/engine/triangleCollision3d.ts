@@ -247,7 +247,13 @@ export function resolveTriangleMeshCollisions(
   let contacts = 0;
 
   for (const mesh of colliders) {
-    if (!mesh.visible || mesh === root || mesh.userData.kinetixStudioHelper) continue;
+    let ancestor: THREE.Object3D | null = mesh;
+    let belongsToSelf = false;
+    while (ancestor) {
+      if (ancestor === root) { belongsToSelf = true; break; }
+      ancestor = ancestor.parent;
+    }
+    if (!mesh.visible || belongsToSelf || mesh.userData.kinetixStudioHelper) continue;
     mesh.updateWorldMatrix(true, false);
     const geometry = mesh.geometry;
     if (!geometry?.getAttribute('position')) continue;
