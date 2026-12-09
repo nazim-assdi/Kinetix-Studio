@@ -3368,6 +3368,24 @@ export default function App() {
     try { window.localStorage.removeItem('kinetix_current_project_id_v1'); } catch { /* optional */ }
   };
 
+  const handleSaveProjectFileForRender = async (mode: 'automatic' | 'manual') => {
+    const desktop = window.kinetixDesktop;
+    if (!desktop?.saveProjectFile) {
+      throw new Error('Portable project file saving is available in the Kinetix desktop app.');
+    }
+    const payload = await createPortableProjectPayload(
+      { composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument },
+      portableMediaCacheRef.current,
+      true
+    );
+    const saved = await desktop.saveProjectFile({
+      projectName: currentProjectName || composition.name,
+      projectJson: JSON.stringify(payload),
+    });
+    if (mode === 'manual') setSaveBadgeText('Project File Saved');
+    return saved;
+  };
+
   const handleExportProjectFile = async () => {
     try {
       const payload = await createPortableProjectPayload({ composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument }, portableMediaCacheRef.current);
@@ -5133,6 +5151,8 @@ export default function App() {
         clips={clips}
         mediaCache={mediaCache}
         playheadTime={playheadTime}
+        selectedClipId={selectedClipId}
+        onSaveProjectFile={handleSaveProjectFileForRender}
         onRenderAdded={(asset) => {
           setAssets((previous) => [asset, ...previous.filter((item) => item.id !== asset.id)]);
           setLeftTab('bin');
