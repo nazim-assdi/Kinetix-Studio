@@ -14,7 +14,7 @@ import {
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import type { ProjectAsset } from '../types/editor';
-import { resolveExportRange, resolveLayerExportRange } from '../engine/exportRange';
+import { resolveExportRange } from '../engine/exportRange';
 import {
   createHdrTimelineCompositor,
   encodeHdr10Rec2020Rgba64,
@@ -159,11 +159,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const selectedLayerClip = selectedClipId ? clips.find((clip) => clip.id === selectedClipId) ?? null : null;
   const canRenderSelectedLayer = Boolean(selectedLayerClip &&
     !['audio', 'camera', 'light', 'null', 'adjustment'].includes(selectedLayerClip.kind));
-  // Export only the currently selected visual layer. The renderer retains
-  // that layer's own matte, transition and parent dependencies internally.
-  const exportRange = selectedLayerClip
-    ? resolveLayerExportRange(selectedLayerClip, clips, exportFps)
-    : resolveExportRange([]);
+  // Match Premiere Pro's Entire Sequence range: start at sequence zero
+  // and continue to the last clip's end, while renderOnlyClipId below limits
+  // the actual video pixels to the selected visual layer.
+  const exportRange = resolveExportRange(clips);
   const { startSec, endSec, exportDuration } = exportRange;
   const renderTracks = tracks.map((track) => ({ ...track, solo: false }));
   const renderClips = clips.map((clip) => ['camera', 'light'].includes(clip.kind) ? clip : { ...clip, solo: false });
@@ -494,8 +493,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <div className="text-xs text-white truncate" title={selectedLayerClip?.name ?? ''}>
               {selectedLayerClip?.name ?? 'No layer selected'}
             </div>
-            {!canRenderSelectedLayer && (
+            {!canRenderSelectedLayer ? (
               <div className="text-[10px] text-amber-300 mt-1">Select a visual layer on the timeline</div>
+            ) : (
+              <div className="text-[10px] text-[#9BA1AD] mt-1">
+                Sequence render range · 00:00 → {exportDuration.toFixed(2)}s (last layer end)
+              </div>
             )}
           </div>
           <div className="flex items-center justify-between gap-2 rounded border border-[#2B303A] bg-[#14161A] px-3 py-2">
