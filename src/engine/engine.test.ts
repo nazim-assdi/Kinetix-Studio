@@ -2414,6 +2414,29 @@ test('triangle mesh collision stops a fast particle at a transformed scene surfa
   (mesh.material as THREE.Material).dispose();
 });
 
+test('triangle sweep prevents full face tunneling when a particle starts inside contact radius', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, -1, -1, 0, 1, -1, 0, 0, 1,
+  ], 3));
+  geometry.setIndex([0, 1, 2]);
+  const wall = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  const root = new THREE.Group();
+  const inverseMass = new Float32Array([1]);
+  for (const startX of [0, 0.02]) {
+    const positions = new Float32Array([startX - 1, 0, 0]);
+    const previous = new Float32Array([startX, 0, 0]);
+    const contacts = resolveTriangleMeshCollisions(
+      root, positions, previous, inverseMass, [wall], 0.05,
+    );
+    assert.equal(contacts, 1, 'face crossing from an initially touching/overlapping point must be caught');
+    assert.ok(Math.abs(positions[0] - 0.05) < 0.002,
+      'the particle must be returned to the deterministic contact side of the triangle');
+  }
+  geometry.dispose();
+  (wall.material as THREE.Material).dispose();
+});
+
 test('cloth rig consumes scene triangles during each fixed physics substep', () => {
   const { root, rig } = createClothRig(1.2, 1.2, 5, 4);
   const wallGeometry = new THREE.BufferGeometry();
