@@ -2221,6 +2221,20 @@ test('swept AABB collision prevents fast particles tunnelling through thin scene
   const miss = new THREE.Vector3(1, 2, 0);
   assert.equal(sweepPointAgainstAabb(start, miss, obstacle, resolved), false,
     'a segment outside the obstacle bounds must not create a false contact');
+
+  const radiusObstacle = new THREE.Box3(
+    new THREE.Vector3(0.2, -0.5, -0.5),
+    new THREE.Vector3(0.3, 0.5, 0.5),
+  );
+  assert.equal(sweepPointAgainstAabb(
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0.15, 0, 0),
+    radiusObstacle,
+    resolved,
+    0.001,
+    0.1,
+  ), true, 'particle radius must expand the collision bounds');
+  assert.ok(resolved.x < 0.1, 'the radius-expanded contact should stop before the expanded face');
 });
 
 test('FEM soft body preserves simulation time across 30 and 60 FPS updates', () => {
