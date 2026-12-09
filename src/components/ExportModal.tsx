@@ -122,8 +122,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [frameLabel, setFrameLabel] = useState<string>('');
   const [completedRender, setCompletedRender] = useState<{ id: string; name: string; size: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [orbitRenderTick, setOrbitRenderTick] = useState(0);
-  const handleOrbitMediaLoaded = useCallback(() => setOrbitRenderTick((value) => value + 1), []);
+  const handleOrbitMediaLoaded = useCallback(() => undefined, []);
   const [orbitExportSurface, setOrbitExportSurface] = useState<{
     width: number; height: number; composition: CompositionSettings;
     tracks: TimelineTrack[]; clips: TimelineClip[]; sharedSceneDocument: string;
@@ -217,7 +216,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   // audio-only clips). Mix every audible audio/video source through that end,
   // while the video frame renderer remains restricted to selectedLayerClip.
   const renderAudioClips = renderClips.filter((clip) => clip.kind === 'audio' || clip.kind === 'video');
-  const framePreparationClips = orbitViewActive ? renderClips : selectedLayerClip ? [selectedLayerClip] : [];
+  const framePreparationClips = orbitViewActive ? clips : selectedLayerClip ? [selectedLayerClip] : [];
   const requestOrbitExportFrame = useCallback((time: number, frameDelta: number) => new Promise<void>((resolve, reject) => {
     const requestId = ++orbitFrameSequenceRef.current;
     const timer = window.setTimeout(() => {
@@ -404,7 +403,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       if (orbitViewActive) {
         setFrameLabel('Preparing the same Three.js Orbit scene used by Preview...');
         orbitOutputContextRef.current = context;
-        setOrbitRenderTick(0);
         const readyPromise = new Promise<void>((resolve, reject) => {
           orbitSurfaceReadyResolverRef.current = resolve;
           orbitSurfaceReadyRejectRef.current = reject;
@@ -418,8 +416,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           width: outW,
           height: outH,
           composition,
-          tracks: renderTracks,
-          clips: renderClips,
+          tracks,
+          clips,
           sharedSceneDocument,
           orbit: orbitView,
           mediaCache: exportMediaCache,
@@ -590,7 +588,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           isPlaying={false}
           selectedClipId={null}
           mediaCache={orbitExportSurface.mediaCache}
-          renderTick={orbitRenderTick}
+          renderTick={0}
           zoomLevel={100}
           orbit={orbitExportSurface.orbit}
           onMediaLoaded={handleOrbitMediaLoaded}
