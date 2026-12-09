@@ -610,6 +610,9 @@ export function splitClipAtTime(
   const leftClip: TimelineClip = {
     ...clip,
     duration: leftDuration,
+    sourceIn: clip.reversed
+      ? Number((clip.sourceIn + rightDuration).toFixed(3))
+      : clip.sourceIn,
     keyframes: leftKeyframes,
     effects: sliceEffects(0, leftDuration, 'l'),
     fadeOut: Math.min(clip.fadeOut, leftDuration),
@@ -620,7 +623,9 @@ export function splitClipAtTime(
     id: `${clip.id}_cut_${Math.random().toString(36).slice(2, 6)}`,
     start: Number((clip.start + leftDuration).toFixed(3)),
     duration: rightDuration,
-    sourceIn: Number((clip.sourceIn + leftDuration).toFixed(3)),
+    sourceIn: clip.reversed
+      ? clip.sourceIn
+      : Number((clip.sourceIn + leftDuration).toFixed(3)),
     keyframes: rightKeyframes,
     effects: sliceEffects(leftDuration, rightDuration, 'r'),
     // An edit-point transition belongs only to the original incoming cut.
@@ -672,6 +677,9 @@ export function trimClipEdge(
     return {
       ...clip,
       duration: nextDuration,
+      sourceIn: clip.reversed
+        ? Math.max(0, Number((clip.sourceIn + clip.duration - nextDuration).toFixed(3)))
+        : clip.sourceIn,
       keyframes: nextKeyframes,
     };
   }
@@ -679,8 +687,12 @@ export function trimClipEdge(
   const maxStart = clip.start + clip.duration - minDuration;
   const clampedStart = clamp(Number(newEdgeTime.toFixed(3)), 0, maxStart);
   const delta = clampedStart - clip.start;
-  const nextSourceIn = Math.max(0, Number((clip.sourceIn + delta).toFixed(3)));
-  const actualDelta = nextSourceIn - clip.sourceIn;
+  // Reverse clips play from sourceIn + duration down toward sourceIn. Removing
+  // their left edge shortens the upper source bound, so sourceIn must stay put.
+  const nextSourceIn = clip.reversed
+    ? clip.sourceIn
+    : Math.max(0, Number((clip.sourceIn + delta).toFixed(3)));
+  const actualDelta = clip.reversed ? delta : nextSourceIn - clip.sourceIn;
   const finalStart = Number((clip.start + actualDelta).toFixed(3));
   const nextDuration = Math.max(minDuration, Number((clip.duration - actualDelta).toFixed(3)));
 
