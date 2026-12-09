@@ -401,28 +401,60 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         height: outH,
         fitMode: aspectId === 'sequence' ? composition.fitMode ?? 'contain' : 'cover',
       };
+      if (orbitViewActive) {
+        setFrameLabel('Preparing the same Three.js Orbit scene used by Preview...');
+        orbitOutputContextRef.current = context;
+        setOrbitRenderTick(0);
+        const readyPromise = new Promise<void>((resolve, reject) => {
+          orbitSurfaceReadyResolverRef.current = resolve;
+          orbitSurfaceReadyRejectRef.current = reject;
+          orbitSurfaceReadyTimerRef.current = window.setTimeout(() => {
+            orbitSurfaceReadyResolverRef.current = null;
+            orbitSurfaceReadyRejectRef.current = null;
+            reject(new Error('The Orbit 3D export surface could not finish loading its scene and models.'));
+          }, 30000);
+        });
+        setOrbitExportSurface({
+          width: outW,
+          height: outH,
+          composition,
+          tracks: renderTracks,
+          clips: renderClips,
+          sharedSceneDocument,
+          orbit: orbitView,
+          mediaCache: exportMediaCache,
+          frameRequest: 0,
+          playheadTime: startSec,
+          frameDelta: 0,
+        });
+        await readyPromise;
+      }
       for (let frameIndex = 0; frameIndex < totalFrames; frameIndex++) {
         if (abortRef.current) throw new Error('Render cancelled.');
         const ptsSeconds = frameIndex * renderSession.timeBaseNumerator / renderSession.timeBaseDenominator;
         const time = Math.min(endSec, startSec + ptsSeconds);
         await awaitMediaReadyForFrame(exportMediaCache, framePreparationClips, time, exportFps);
-        await settleNativeOpenFxFrame(exportMediaCache, () => renderCompositionFrame({
-          canvas,
-          composition: frameComposition,
-          tracks: renderTracks,
-          clips: renderClips,
-          playheadTime: time,
-          selectedClipId: null,
-          showSafeMargins: false,
-          showTransparencyGrid: false,
-          cameraAngle: 'active',
-          isPlaying: false,
-          mediaCache: exportMediaCache,
-          drawGizmo: false,
-          motionBlurEnabled: true,
-          quality: 'final',
-          renderOnlyClipId: selectedLayerClip?.id ?? null,
-        }));
+        if (orbitViewActive) {
+          await requestOrbitExportFrame(time, frameIndex === 0 ? 0 : 1 / exportFps);
+        } else {
+          await settleNativeOpenFxFrame(exportMediaCache, () => renderCompositionFrame({
+            canvas,
+            composition: frameComposition,
+            tracks: renderTracks,
+            clips: renderClips,
+            playheadTime: time,
+            selectedClipId: null,
+            showSafeMargins: false,
+            showTransparencyGrid: false,
+            cameraAngle: 'active',
+            isPlaying: false,
+            mediaCache: exportMediaCache,
+            drawGizmo: false,
+            motionBlurEnabled: true,
+            quality: 'final',
+            renderOnlyClipId: selectedLayerClip?.id ?? null,
+          }));
+        }
         if (abortRef.current) throw new Error('Render cancelled.');
 
         const pixels = context.getImageData(0, 0, outW, outH);
