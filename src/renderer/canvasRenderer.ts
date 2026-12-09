@@ -2865,6 +2865,8 @@ export interface RenderOptions {
   previewOverflow?: number;
   /** Internal recursion guard for nested compositions. */
   recursionDepth?: number;
+  /** Render only one timeline layer while retaining its camera, matte and parent dependencies. */
+  renderOnlyClipId?: string | null;
 }
 
 export interface BoundingBox {
@@ -3286,6 +3288,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     viewportOrbit = { yaw: 34, pitch: 24, zoom: 1, panX: 0, panY: 0 },
     previewOverflow = 0,
     recursionDepth = 0,
+    renderOnlyClipId = null,
   } = options;
 
   const ctx = canvas.getContext('2d');
@@ -3422,6 +3425,9 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     transitionClipIds.add(pair.outgoing.id);
     transitionClipIds.add(pair.incoming.id);
   });
+  const renderOnlyTransitionId = renderOnlyClipId
+    ? transitionByClipId.get(renderOnlyClipId)?.id ?? null
+    : null;
 
   const activeCameraView = resolveCameraViewState(activeCamera, clips, playheadTime, width, height);
 
@@ -5651,6 +5657,8 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         c.kind !== 'audio' &&
         shouldRenderVisualLayer(c, clips) &&
         !consumedMatteIds.has(c.id) &&
+        (!renderOnlyClipId || c.id === renderOnlyClipId ||
+          (renderOnlyTransitionId !== null && transitionByClipId.get(c.id)?.id === renderOnlyTransitionId)) &&
         ((playheadTime >= c.start && playheadTime <= c.start + c.duration) || transitionClipIds.has(c.id))
     );
 
