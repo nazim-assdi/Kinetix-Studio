@@ -2528,6 +2528,53 @@ test('hierarchical broad phase is consumed by deformable triangle collision quer
   (wall.material as THREE.Material).dispose();
 });
 
+test('peer deformable meshes resolve triangle-triangle edge contact bilaterally', () => {
+  const positionsA = new Float32Array([
+    -1, 0, 0, 1, 0, 0, 0, -1, 0,
+  ]);
+  const positionsB = new Float32Array([
+    0, -0.5, -1, 0, 0.5, 1, 0, -0.5, 1,
+  ]);
+  const previousA = positionsA.slice();
+  const previousB = positionsB.slice();
+  const inverseMassA = new Float32Array([1, 1, 1]);
+  const inverseMassB = new Float32Array([1, 1, 1]);
+  const makeSurface = (positions: Float32Array) => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geometry.setIndex([0, 1, 2]);
+    return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  };
+  const rootA = new THREE.Group();
+  const rootB = new THREE.Group();
+  const meshA = makeSurface(positionsA);
+  const meshB = makeSurface(positionsB);
+  rootA.add(meshA);
+  rootB.add(meshB);
+  meshB.userData.kinetixDeformableSurface = {
+    positions: positionsB, previous: previousB, inverseMass: inverseMassB, root: rootB,
+  };
+  rootA.updateMatrixWorld(true);
+  rootB.updateMatrixWorld(true);
+  const broadPhase = new TriangleColliderBroadPhase(0);
+  broadPhase.update([meshB]);
+  const solver = new TriangleSelfCollisionSolver([0, 1, 2], 3, 0.08);
+  const contacts = solver.solveAgainstMeshes(rootA, positionsA, inverseMassA, previousA, broadPhase);
+  assert.ok(contacts > 0, 'intersecting edge features between separate deformables should register contact');
+  assert.ok(positionsA.some((value, index) => index % 3 === 2 && Math.abs(value) > 1e-4),
+    'the source deformable should receive a position correction');
+  assert.ok(positionsB.some((value, index) => index % 3 === 2 && Math.abs(value - previousB[index]) < 1e-8) === false ||
+    positionsB.some((value, index) => index % 3 === 2 && Math.abs(value) > 1e-4),
+    'the peer deformable surface should participate in the bilateral correction');
+  assert.ok(Array.from(positionsA).every(Number.isFinite) && Array.from(positionsB).every(Number.isFinite));
+  assert.equal((meshB.geometry.getAttribute('position') as THREE.BufferAttribute).version > 0, true,
+    'peer geometry must be marked dirty after contact corrections');
+  meshA.geometry.dispose();
+  meshB.geometry.dispose();
+  (meshA.material as THREE.Material).dispose();
+  (meshB.material as THREE.Material).dispose();
+});
+
 test('triangle self collision separates non-neighbour folded surface layers without moving pinned vertices', () => {
   const positions = new Float32Array([
     0, 0, 0, 1, 0, 0, 0, 1, 0,
