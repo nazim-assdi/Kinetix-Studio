@@ -211,6 +211,8 @@ export function resolveTriangleMeshCollisions(
   if (!colliders?.length) return 0;
   root.updateWorldMatrix(true, false);
   const rootInverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const rootLinear = new THREE.Matrix3().setFromMatrix4(root.matrixWorld);
+  const rootLinearInverse = rootLinear.clone().invert();
   const startWorld = new THREE.Vector3();
   const endWorld = new THREE.Vector3();
   const rootLocal = new THREE.Vector3();
@@ -252,13 +254,17 @@ export function resolveTriangleMeshCollisions(
         bvh.readTriangle(triangleId, scratch.triangle);
         scratch.triangle.getNormal(scratch.normal);
         if (scratch.normal.lengthSq() < 1e-12) return;
-        const startSide = scratch.startLocal.clone().sub(scratch.triangle.a).dot(scratch.normal);
+        const startSide =
+          (scratch.startLocal.x - scratch.triangle.a.x) * scratch.normal.x +
+          (scratch.startLocal.y - scratch.triangle.a.y) * scratch.normal.y +
+          (scratch.startLocal.z - scratch.triangle.a.z) * scratch.normal.z;
+        const rawEndSide =
+          (scratch.endLocal.x - scratch.triangle.a.x) * scratch.normal.x +
+          (scratch.endLocal.y - scratch.triangle.a.y) * scratch.normal.y +
+          (scratch.endLocal.z - scratch.triangle.a.z) * scratch.normal.z;
         let side = startSide >= 0 ? 1 : -1;
-        if (Math.abs(startSide) < 1e-8) {
-          const endSide = scratch.endLocal.clone().sub(scratch.triangle.a).dot(scratch.normal);
-          side = endSide <= 0 ? -1 : 1;
-        }
-        const endSide = scratch.endLocal.clone().sub(scratch.triangle.a).dot(scratch.normal) * side;
+        if (Math.abs(startSide) < 1e-8) side = rawEndSide <= 0 ? -1 : 1;
+        const endSide = rawEndSide * side;
         const startDistance = Math.abs(startSide);
         if (startDistance > localRadius && endSide <= localRadius && startDistance - endSide > 1e-10) {
           const time = (startDistance - localRadius) / (startDistance - endSide);
@@ -302,10 +308,10 @@ export function resolveTriangleMeshCollisions(
       if (normalVelocity < 0) scratch.velocity.addScaledVector(scratch.orientedNormal, -normalVelocity);
       if (velocities) {
         const vx = velocities[offset], vy = velocities[offset + 1], vz = velocities[offset + 2];
-        const worldVelocity = scratch.velocity.set(vx, vy, vz).applyMatrix3(new THREE.Matrix3().extractRotation(root.matrixWorld));
+        const worldVelocity = scratch.velocity.set(vx, vy, vz).applyMatrix3(rootLinear);
         const normalSpeed = worldVelocity.dot(scratch.orientedNormal);
         if (normalSpeed < 0) worldVelocity.addScaledVector(scratch.orientedNormal, -normalSpeed);
-        const localVelocity = worldVelocity.applyMatrix3(new THREE.Matrix3().getNormalMatrix(root.matrixWorld));
+        const localVelocity = worldVelocity.applyMatrix3(rootLinearInverse);
         velocities[offset] = localVelocity.x;
         velocities[offset + 1] = localVelocity.y;
         velocities[offset + 2] = localVelocity.z;
@@ -421,10 +427,11 @@ export class TriangleSelfCollisionSolver {
         if (distance > 1e-8) this.direction.set(dx / distance, dy / distance, dz / distance);
         else {
           this.triangle.getNormal(this.normal);
-          const sidePoint = previous
-            ? new THREE.Vector3(previous[offset], previous[offset + 1], previous[offset + 2])
-            : this.point;
-          const signed = sidePoint.sub(this.triangle.a).dot(this.normal);
+          const signed = previous
+            ? (previous[offset] - this.triangle.a.x) * this.normal.x +
+              (previous[offset + 1] - this.triangle.a.y) * this.normal.y +
+              (previous[offset + 2] - this.triangle.a.z) * this.normal.z
+            : 0;
           if (signed < 0 || (Math.abs(signed) < 1e-8 && vertex % 2 === 0)) this.normal.negate();
           this.direction.copy(this.normal);
         }
