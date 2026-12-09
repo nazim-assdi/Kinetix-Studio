@@ -673,8 +673,13 @@ export class PhysicsParticleEmitter {
   }
 
   isFinite(): boolean {
-    return [this.positions, this.velocityX, this.velocityY, this.velocityZ, this.age, this.lifetime, this.lifeRatio]
-      .every((field) => Array.from(field).every(Number.isFinite));
+    const fields = [this.positions, this.velocityX, this.velocityY, this.velocityZ, this.age, this.lifetime, this.lifeRatio];
+    for (const field of fields) {
+      for (let index = 0; index < field.length; index++) {
+        if (!Number.isFinite(field[index])) return false;
+      }
+    }
+    return true;
   }
 
   get particleCount(): number {
@@ -877,6 +882,7 @@ export function createVolumetricFluidRig(
   particlePoints.renderOrder = 3;
 
   const halfSize = new THREE.Vector3(0.65, 1.2, 0.65);
+  const cameraLocalScratch = new THREE.Vector3();
   const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: {
@@ -902,9 +908,9 @@ export function createVolumetricFluidRig(
   volume.frustumCulled = false;
   volume.renderOrder = 2;
   volume.onBeforeRender = (_renderer, _scene, camera) => {
-    const cameraLocal = (camera as THREE.Camera).position.clone();
-    volume.worldToLocal(cameraLocal);
-    material.uniforms.uCameraLocal.value.copy(cameraLocal);
+    cameraLocalScratch.copy((camera as THREE.Camera).position);
+    volume.worldToLocal(cameraLocalScratch);
+    material.uniforms.uCameraLocal.value.copy(cameraLocalScratch);
     material.uniforms.uMode.value = settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2;
     material.uniforms.uDensity.value = THREE.MathUtils.clamp(settings.density, 0.05, 1.8);
     particleMaterial.uniforms.uMode.value = settings.mode === 'fire' ? 0 : settings.mode === 'smoke' ? 1 : 2;
