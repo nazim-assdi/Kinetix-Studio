@@ -757,7 +757,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         selectedSharedObjectRef.current?.updateMatrixWorld(true);
         sharedSelectionHelperRef.current?.update();
       });
-      scene.add(transformControls.getHelper());
+      const transformHelper = transformControls.getHelper();
+      transformHelper.visible = !exportMode;
+      scene.add(transformHelper);
       transformControlsRef.current = transformControls;
 
       sceneRef.current = scene;
