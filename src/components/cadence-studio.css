@@ -1,0 +1,136 @@
+/* Cadence Audio's native eye-comfort styling, scoped to its embedded workspace. */
+.cadence-studio-root {
+  height:100%; width:100%; min-width:0; min-height:0; overflow:hidden;
+  color-scheme:dark;
+  --font-display:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif;
+  --font-sans:'Manrope',system-ui,-apple-system,sans-serif;
+  --font-mono:'JetBrains Mono',ui-monospace,SFMono-Regular,monospace;
+  --studio-canvas:#282C25; --studio-surface:#30342D; --studio-panel:#383D34;
+  --studio-panel-raised:#41463D; --studio-control:#2D312A;
+  --studio-border:rgba(232,228,215,.14); --studio-text:#E8E5D9;
+  --studio-muted:#B8B7AA; --studio-subtle:#96988C;
+  --studio-accent:#D09A64; --studio-accent-strong:#B8794B;
+  --studio-accent-soft:rgba(208,154,100,.16);
+  background:var(--studio-canvas); color:var(--studio-text); font-family:var(--font-sans);
+}
+.cadence-studio-root h1,.cadence-studio-root h2,.cadence-studio-root h3,
+.cadence-studio-root .font-display {font-family:var(--font-display)}
+.cadence-studio-root code,.cadence-studio-root pre,.cadence-studio-root .font-mono {
+  font-family:var(--font-mono); font-variant-numeric:tabular-nums;
+}
+.cadence-studio-root button,.cadence-studio-root input,.cadence-studio-root select,
+.cadence-studio-root textarea {font:inherit}
+.cadence-studio-root input,.cadence-studio-root select,.cadence-studio-root textarea {color-scheme:dark}
+.cadence-studio-root input:not([type="range"]),.cadence-studio-root select,
+.cadence-studio-root textarea {background:#353A32;color:#E8E5D9;border-color:rgba(232,228,215,.2)}
+.cadence-studio-root input::placeholder,.cadence-studio-root textarea::placeholder {color:#AAA99C;opacity:1}
+.cadence-studio-root option {color:#E8E5D9;background:#353A32}
+.cadence-studio-root * {scrollbar-color:#5D6256 #2D312A}
+.cadence-studio-root ::-webkit-scrollbar {width:9px;height:9px}
+.cadence-studio-root ::-webkit-scrollbar-track {background:#2D312A}
+.cadence-studio-root ::-webkit-scrollbar-thumb {background:#5D6256;border:2px solid #2D312A;border-radius:8px}
+.cadence-studio-root ::-webkit-scrollbar-thumb:hover {background:#74796D}
+.cadence-studio-root input[type="range"].studio-slider {
+  -webkit-appearance:none;appearance:none;background:transparent;cursor:pointer
+}
+.cadence-studio-root input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  height:5px;background:#5D6256;border-radius:4px
+}
+.cadence-studio-root input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance:none;appearance:none;width:13px;height:13px;border-radius:50%;
+  background:#D09A64;border:2px solid #353A32;margin-top:-4px
+}
+.cadence-studio-root input[type="range"].studio-fader {
+  writing-mode:vertical-lr;direction:rtl;-webkit-appearance:none;appearance:none;
+  background:transparent;cursor:ns-resize
+}
+.cadence-studio-root input[type="range"].studio-fader::-webkit-slider-runnable-track {
+  width:7px;background:#5D6256;border:1px solid rgba(232,228,215,.2);border-radius:5px
+}
+.cadence-studio-root input[type="range"].studio-fader::-webkit-slider-thumb {
+  -webkit-appearance:none;appearance:none;width:23px;height:14px;border-radius:4px;
+  background:linear-gradient(180deg,#7B8073 0%,#5F6458 100%);
+  border:1px solid #3C4037;margin-left:-9px
+}
+.cadence-studio-root [data-testid="studio-menubar"] {-webkit-app-region:drag;user-select:none}
+.cadence-studio-root [data-testid="studio-menubar"] button,
+.cadence-studio-root [data-testid="studio-menubar"] input,
+.cadence-studio-root [data-testid="studio-menubar"] [role="menu"],
+.cadence-studio-root [data-testid="studio-menubar"] [data-no-drag] {-webkit-app-region:no-drag}
+.cadence-studio-root .studio-panel {
+  min-width:0;border:1px solid var(--studio-border);border-radius:12px;
+  background:linear-gradient(180deg,rgba(255,255,255,.025),transparent 42%),var(--studio-panel);
+  box-shadow:0 8px 22px rgba(0,0,0,.12)
+}
+.cadence-studio-root .studio-panel.is-active {
+  border-color:rgba(208,154,100,.48);
+  box-shadow:inset 0 1px 0 rgba(208,154,100,.08),0 8px 22px rgba(0,0,0,.16)
+}
+.cadence-studio-root .studio-modulebar {
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:12px 20px;padding:10px 14px;background:var(--studio-surface);
+  border-bottom:1px solid var(--studio-border)
+}
+.cadence-studio-root .studio-module-heading {
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px 24px
+}
+.cadence-studio-root .studio-eyebrow {
+  display:block;color:var(--studio-subtle);font-size:9px;font-weight:700;
+  letter-spacing:.14em;line-height:1.2
+}
+.cadence-studio-root .studio-metric-chip,.cadence-studio-root .studio-state-chip {
+  display:inline-flex;align-items:center;gap:7px;min-height:28px;padding:0 10px;
+  border:1px solid var(--studio-border);border-radius:7px;background:rgba(20,23,18,.32);
+  color:var(--studio-muted);font-size:9px;font-weight:700;letter-spacing:.08em;white-space:nowrap
+}
+.cadence-studio-root .studio-state-chip.is-live {
+  color:#D8B78F;border-color:rgba(208,154,100,.42);background:var(--studio-accent-soft)
+}
+.cadence-studio-root .studio-state-dot {width:6px;height:6px;border-radius:50%;background:#8C9281}
+.cadence-studio-root .studio-state-chip.is-live .studio-state-dot {
+  background:#D09A64;box-shadow:0 0 0 3px rgba(208,154,100,.12)
+}
+.cadence-studio-root .studio-section-heading {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:0 2px 9px;border-bottom:1px solid var(--studio-border)
+}
+.cadence-studio-root .studio-section-index {
+  display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;
+  border:1px solid rgba(208,154,100,.32);border-radius:7px;color:#D8B78F;
+  background:rgba(208,154,100,.08);font-family:var(--font-mono);font-size:9px;font-weight:700
+}
+.cadence-studio-root .studio-toggle {
+  min-width:42px;height:25px;padding:0 8px;border:1px solid var(--studio-border);
+  border-radius:6px;background:rgba(20,23,18,.44);color:var(--studio-muted);
+  font-size:9px;font-weight:800;letter-spacing:.06em
+}
+.cadence-studio-root .studio-toggle:hover {border-color:rgba(208,154,100,.4);color:var(--studio-text)}
+.cadence-studio-root .studio-toggle.is-on {
+  border-color:rgba(208,154,100,.55);background:rgba(208,154,100,.16);color:#E7BD91
+}
+.cadence-studio-root .studio-tablist {
+  display:flex;min-width:0;align-items:center;gap:3px;overflow-x:auto;padding:4px;
+  border:1px solid var(--studio-border);border-radius:10px;background:rgba(27,30,25,.56);
+  scrollbar-width:none
+}
+.cadence-studio-root .studio-tablist::-webkit-scrollbar {display:none}
+.cadence-studio-root .studio-tab {
+  flex:0 0 auto;min-height:30px;padding:0 9px;border:1px solid transparent;
+  border-radius:7px;color:var(--studio-muted);font-size:11px;font-weight:600;
+  white-space:nowrap;transition:color 140ms ease,background 140ms ease,border-color 140ms ease
+}
+.cadence-studio-root .studio-tab:hover {color:var(--studio-text);background:rgba(255,255,255,.04)}
+.cadence-studio-root .studio-tab[aria-pressed="true"] {
+  border-color:rgba(208,154,100,.34);background:rgba(208,154,100,.14);color:#E7BD91
+}
+.cadence-studio-root .studio-panel select,
+.cadence-studio-root .studio-panel input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+.cadence-studio-root .studio-panel textarea {
+  border-radius:8px;border-color:var(--studio-border);background-color:var(--studio-control)
+}
+.cadence-studio-root .studio-panel select:focus,
+.cadence-studio-root .studio-panel input:focus-visible,
+.cadence-studio-root .studio-panel textarea:focus-visible {
+  outline:none;border-color:rgba(208,154,100,.64);box-shadow:0 0 0 2px rgba(208,154,100,.12)
+}
+.cadence-studio-root .studio-slider {accent-color:var(--studio-accent)}

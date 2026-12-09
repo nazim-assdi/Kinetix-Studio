@@ -1,0 +1,555 @@
+@import "tailwindcss";
+
+/*
+ * Cadence Audio — single Eye-Comfort appearance.
+ * Warm charcoal surfaces, soft ivory text and muted copper controls.
+ * There is intentionally no dark/light theme switch.
+ */
+@layer base {
+  :root {
+    color-scheme: dark;
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --studio-canvas: #282C25;
+    --studio-surface: #30342D;
+    --studio-panel: #383D34;
+    --studio-panel-raised: #41463D;
+    --studio-control: #2D312A;
+    --studio-border: rgba(232, 228, 215, 0.14);
+    --studio-text: #E8E5D9;
+    --studio-muted: #B8B7AA;
+    --studio-subtle: #96988C;
+    --studio-accent: #D09A64;
+    --studio-accent-strong: #B8794B;
+    --studio-accent-soft: rgba(208, 154, 100, 0.16);
+  }
+
+  * {
+    scrollbar-color: #5D6256 #2D312A;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    background: var(--studio-canvas);
+  }
+
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    background-color: var(--studio-canvas);
+    color: var(--studio-text);
+    color-scheme: dark;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  button, input, select, textarea {
+    font: inherit;
+  }
+
+  input, select, textarea {
+    color-scheme: dark;
+  }
+
+  ::selection {
+    color: #FFF1DE;
+    background: rgba(208, 154, 100, 0.24);
+  }
+}
+
+/* Main workspace and deepest canvas surfaces */
+[class*="bg-[#0E1014]"],
+[class*="bg-[#0D0F13]"] {
+  background-color: var(--studio-canvas) !important;
+}
+
+/* Top bars, view headers and primary panels */
+[class*="bg-[#12151B]"],
+[class*="bg-[#15181F]"],
+[class*="bg-[#14171F]"],
+[class*="bg-[#14171E]"],
+[class*="bg-[#13161D]"],
+[class*="bg-[#13161E]"],
+[class*="bg-[#101218]"],
+[class*="bg-[#101319]"] {
+  background-color: var(--studio-surface) !important;
+}
+
+/* Secondary panels, track rows, button wells and cards */
+[class*="bg-[#1F242F]"],
+[class*="bg-[#1B202A]"],
+[class*="bg-[#1B212C]"],
+[class*="bg-[#171B23]"],
+[class*="bg-[#171B24]"],
+[class*="bg-[#181C24]"],
+[class*="bg-[#151922]"],
+[class*="bg-[#121722]"],
+[class*="bg-[#222834]"],
+[class*="bg-[#222733]"],
+[class*="bg-[#242A37]"],
+[class*="bg-[#252A36]"],
+[class*="bg-[#272D3A]"],
+[class*="bg-[#2A303E]"],
+[class*="bg-[#2A3140]"],
+[class*="bg-[#2C3242]"],
+[class*="bg-[#161A23]"],
+[class*="bg-[#181D27]"] {
+  background-color: var(--studio-panel-raised) !important;
+}
+
+/* Recessed controls, meters and small editor wells */
+[class*="bg-[#090B0E]"],
+[class*="bg-[#090B0F]"],
+[class*="bg-[#0A0C10]"],
+[class*="bg-[#080A0D]"],
+[class*="bg-[#0B0D11]"],
+[class*="bg-[#0B0D12]"] {
+  background-color: var(--studio-control) !important;
+}
+
+/* Warm, restrained copper primary action */
+[class*="bg-[#F59E0B]"] {
+  background-color: var(--studio-accent-strong) !important;
+}
+[class*="hover:bg-[#FBBF24]"]:hover,
+[class*="bg-[#FBBF24]"] {
+  background-color: #C58C5A !important;
+}
+
+/* Fixed legacy text values remapped for the warm dark surfaces */
+[class*="text-[#F3F4F6]"],
+[class*="text-[#E6E8EC]"],
+[class*="text-[#E5E7EB]"],
+[class*="text-white"] {
+  color: var(--studio-text) !important;
+}
+[class*="text-[#D1D5DB]"] {
+  color: #CBC8BB !important;
+}
+[class*="text-[#9CA3AF]"] {
+  color: var(--studio-muted) !important;
+}
+[class*="text-[#6B7280]"] {
+  color: var(--studio-subtle) !important;
+}
+[class*="text-[#F59E0B]"] {
+  color: var(--studio-accent) !important;
+}
+[class*="text-[#0E1014]"] {
+  color: #2B251F !important;
+}
+[class*="text-amber-100"],
+[class*="text-amber-200"],
+[class*="text-amber-300"] {
+  color: #E2B27F !important;
+}
+
+/* Replace pale-on-dark hairlines with visible, gentle dividers */
+[class*="border-white/"],
+[class*="border-[#090B0E]"] {
+  border-color: var(--studio-border) !important;
+}
+[class*="border-[#F59E0B]"],
+[class*="border-amber-500/"] {
+  border-color: rgba(208, 154, 100, 0.42) !important;
+}
+
+/* Selected states and hover feedback */
+[class*="bg-amber-500/10"],
+[class*="bg-amber-500/15"],
+[class*="bg-amber-500/20"] {
+  background-color: var(--studio-accent-soft) !important;
+}
+[class*="hover:bg-[#2A303E]"]:hover,
+[class*="hover:bg-[#2C3242]"]:hover,
+[class*="hover:bg-[#252A36]"]:hover,
+[class*="hover:bg-[#242A37]"]:hover {
+  background-color: #484D43 !important;
+}
+[class*="hover:text-[#E6E8EC]"]:hover,
+[class*="hover:text-white"]:hover {
+  color: #F0EBDD !important;
+}
+[class*="hover:text-[#F59E0B]"]:hover {
+  color: #E2B27F !important;
+}
+
+/* Consistent dark-warm input fields and native dropdowns */
+input:not([type="range"]),
+select,
+textarea {
+  background-color: #353A32;
+  color: #E8E5D9;
+  border-color: rgba(232, 228, 215, 0.2);
+}
+input::placeholder,
+textarea::placeholder {
+  color: #AAA99C;
+  opacity: 1;
+}
+option {
+  color: #E8E5D9;
+  background: #353A32;
+}
+
+/* Studio Precision Scrollbars */
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: #2D312A;
+}
+::-webkit-scrollbar-thumb {
+  background: #5D6256;
+  border: 2px solid #2D312A;
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #74796D;
+}
+
+/* Eye-comfort range sliders on a warm dark palette */
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+input[type="range"].studio-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  background: #5D6256;
+  border-radius: 4px;
+}
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #D09A64;
+  border: 2px solid #353A32;
+  margin-top: -4px;
+  box-shadow: 0 1px 3px rgba(8, 10, 7, 0.34);
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+  background: #E2B27F;
+  transform: scale(1.08);
+}
+
+/* Mixer faders keep their familiar vertical feel without a black trough */
+input[type="range"].studio-fader {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: ns-resize;
+}
+input[type="range"].studio-fader::-webkit-slider-runnable-track {
+  width: 7px;
+  background: #5D6256;
+  border: 1px solid rgba(232, 228, 215, 0.2);
+  border-radius: 5px;
+}
+input[type="range"].studio-fader::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 23px;
+  height: 14px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #7B8073 0%, #5F6458 100%);
+  border: 1px solid #3C4037;
+  margin-left: -9px;
+  box-shadow: 0 1px 3px rgba(8, 10, 7, 0.38);
+}
+
+/* Clear keyboard focus on the warm dark studio palette */
+:focus-visible {
+  outline-color: #D09A64;
+}
+
+
+/* Remaining nested FX, selected bands and automation panels */
+[class*="bg-[#111B27]"],
+[class*="bg-[#191D26]"],
+[class*="bg-[#1A1F29]"],
+[class*="bg-[#222A38]"],
+[class*="bg-[#2A3140]"],
+[class*="bg-[#374151]"],
+[class*="bg-[#4B5563]"] {
+  background-color: var(--studio-panel-raised) !important;
+}
+[class*="bg-[#0B0D12]"] {
+  background-color: var(--studio-control) !important;
+}
+[class*="text-[#E5F0FF]"] {
+  color: var(--studio-text) !important;
+}
+[class*="text-[#8FA7C2]"],
+[class*="text-[#7D8795]"],
+[class*="text-[#72849A]"],
+[class*="text-[#768293]"] {
+  color: var(--studio-muted) !important;
+}
+[class*="text-[#111318]"],
+[class*="text-[#07111C]"] {
+  color: #2B251F !important;
+}
+[class*="bg-sky-400"] {
+  background-color: var(--studio-accent-strong) !important;
+}
+[class*="border-sky-500/"] {
+  border-color: rgba(208, 154, 100, 0.36) !important;
+}
+
+
+/* Notification banner and active control buttons */
+[class*="bg-[#181E29]"] {
+  background-color: #3B352D !important;
+}
+[class~="bg-amber-500"] {
+  background-color: var(--studio-accent-strong) !important;
+}
+[class*="hover:bg-amber-400"]:hover {
+  background-color: #C58C5A !important;
+}
+
+/* Gentle elevation for cards without adding heavy borders */
+section.rounded-lg,
+section.rounded {
+  border-color: var(--studio-border);
+  box-shadow: 0 1px 3px rgba(7, 9, 6, 0.22);
+}
+
+
+/* Frameless desktop title area: drag the empty strip, never the controls. */
+[data-testid="studio-menubar"] {
+  -webkit-app-region: drag;
+  user-select: none;
+}
+[data-testid="studio-menubar"] button,
+[data-testid="studio-menubar"] input,
+[data-testid="studio-menubar"] [role="menu"],
+[data-testid="studio-menubar"] [data-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+/* Consistent professional panel system */
+.studio-panel {
+  min-width: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 42%), var(--studio-panel);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.12);
+}
+
+.studio-panel.is-active {
+  border-color: rgba(208, 154, 100, 0.48);
+  box-shadow: inset 0 1px 0 rgba(208, 154, 100, 0.08), 0 8px 22px rgba(0, 0, 0, 0.16);
+}
+
+[class*="bg-[#13161D]"][class*="border"][class*="rounded"],
+[class*="bg-[#13161E]"][class*="border"][class*="rounded"],
+[class*="bg-[#181C24]"][class*="border"][class*="rounded"] {
+  background-color: var(--studio-panel) !important;
+  border-color: var(--studio-border) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.12);
+}
+
+.studio-modulebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 12px 20px;
+  background: var(--studio-surface);
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.studio-module-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 24px;
+}
+
+.studio-eyebrow {
+  display: block;
+  color: var(--studio-subtle);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1.2;
+}
+
+.studio-metric-chip,
+.studio-state-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--studio-border);
+  border-radius: 7px;
+  background: rgba(20, 23, 18, 0.32);
+  color: var(--studio-muted);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.studio-state-chip.is-live {
+  color: #D8B78F;
+  border-color: rgba(208, 154, 100, 0.42);
+  background: var(--studio-accent-soft);
+}
+
+.studio-state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #8C9281;
+}
+
+.studio-state-chip.is-live .studio-state-dot {
+  background: #D09A64;
+  box-shadow: 0 0 0 3px rgba(208, 154, 100, 0.12);
+}
+
+.studio-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px 9px;
+  border-bottom: 1px solid var(--studio-border);
+}
+
+.studio-section-index {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(208, 154, 100, 0.32);
+  border-radius: 7px;
+  color: #D8B78F;
+  background: rgba(208, 154, 100, 0.08);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.studio-toggle {
+  min-width: 42px;
+  height: 25px;
+  padding: 0 8px;
+  border: 1px solid var(--studio-border);
+  border-radius: 6px;
+  background: rgba(20, 23, 18, 0.44);
+  color: var(--studio-muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.studio-toggle:hover {
+  border-color: rgba(208, 154, 100, 0.4);
+  color: var(--studio-text);
+}
+
+.studio-toggle.is-on {
+  border-color: rgba(208, 154, 100, 0.55);
+  background: rgba(208, 154, 100, 0.16);
+  color: #E7BD91;
+}
+
+.studio-tablist {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+  overflow-x: auto;
+  padding: 4px;
+  border: 1px solid var(--studio-border);
+  border-radius: 10px;
+  background: rgba(27, 30, 25, 0.56);
+  scrollbar-width: none;
+}
+
+.studio-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.studio-tab {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--studio-muted);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.studio-tab:hover {
+  color: var(--studio-text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.studio-tab[aria-pressed="true"] {
+  border-color: rgba(208, 154, 100, 0.34);
+  background: rgba(208, 154, 100, 0.14);
+  color: #E7BD91;
+}
+
+.studio-panel select,
+.studio-panel input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+.studio-panel textarea {
+  border-radius: 8px;
+  border-color: var(--studio-border);
+  background-color: var(--studio-control);
+}
+
+.studio-panel select:focus,
+.studio-panel input:focus-visible,
+.studio-panel textarea:focus-visible {
+  outline: none;
+  border-color: rgba(208, 154, 100, 0.64);
+  box-shadow: 0 0 0 2px rgba(208, 154, 100, 0.12);
+}
+
+.studio-slider {
+  accent-color: var(--studio-accent);
+}
+
+@media (max-width: 720px) {
+  .studio-modulebar {
+    padding: 10px 14px;
+  }
+  .studio-tab {
+    padding-inline: 9px;
+  }
+}
+

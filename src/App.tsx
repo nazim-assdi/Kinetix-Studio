@@ -94,6 +94,7 @@ import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { audioEngine } from './audio/audioEngine';
 import { TopToolbar } from './components/TopToolbar';
 import { Scene3DStudio } from './components/Scene3DStudio';
+import { AudioStudio, type AudioStudioInputSource } from './components/AudioStudio';
 import { LeftDockTab, ProjectBinPanel } from './components/ProjectBinPanel';
 import { ProgramMonitor } from './components/ProgramMonitor';
 import { EffectControlsPanel } from './components/EffectControlsPanel';
@@ -446,6 +447,37 @@ export default function App() {
 
   const [exportOpen, setExportOpen] = useState(false);
   const [threeDStudioOpen, setThreeDStudioOpen] = useState(false);
+  const [audioStudioOpen, setAudioStudioOpen] = useState(false);
+  const audioStudioSources = useMemo<AudioStudioInputSource[]>(() => {
+    const selectedAudio = clips.filter(
+      (clip) => clip.kind === 'audio' && selectedClipIds.includes(clip.id)
+    );
+    const sourceClips = (selectedAudio.length
+      ? selectedAudio
+      : clips.filter((clip) => clip.kind === 'audio')
+    ).slice(0, 16);
+
+    return sourceClips.flatMap((clip) => {
+      const asset = assets.find((item) => item.id === clip.assetId);
+      const url = asset?.src || clip.src;
+      if (!url) return [];
+      const track = tracks.find((item) => item.id === clip.trackId);
+      return [{
+        id: clip.id,
+        url,
+        name: clip.name || asset?.name || 'Kinetix Audio',
+        trackId: clip.trackId,
+        trackName: track?.name || 'Kinetix Audio',
+        startTimeSec: clip.start,
+        sourceOffsetSec: clip.sourceIn,
+        durationSec: clip.duration,
+        gainDb: 20 * Math.log10(Math.max(0.0001, (clip.volume ?? 100) / 100)),
+        trackVolumeDb: track?.volumeDb ?? 0,
+        pan: track?.pan ?? 0,
+        playbackRate: clip.speed ?? 1,
+      }];
+    });
+  }, [assets, clips, selectedClipIds, tracks]);
   const [pendingSvgMesh, setPendingSvgMesh] = useState<{ name: string; markup: string; depth: number; bevel: number; requestId: number } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
@@ -3761,6 +3793,35 @@ export default function App() {
     commitHistory(nextTracks, clips);
   };
 
+  const handleAudioStudioMixReturn = useCallback((file: File) => {
+    const url = URL.createObjectURL(file);
+    const media = new Audio();
+    media.preload = 'metadata';
+    let inserted = false;
+    const insertRenderedMix = (duration: number) => {
+      if (inserted) return;
+      inserted = true;
+      const asset: ProjectAsset = {
+        id: `asset_audio_studio_${Date.now()}`,
+        name: file.name,
+        kind: 'audio',
+        src: url,
+        duration: Math.max(0.05, Number.isFinite(duration) && duration > 0 ? duration : 1),
+        fileSizeBytes: file.size,
+        waveform: generateWaveformPeaks(file.size, 120),
+      };
+      setAssets((previous) => [asset, ...previous]);
+      insertAssetToTimeline(asset, undefined, playheadRef.current);
+      setSaveBadgeText(`Audio Studio mix added to timeline · ${file.name}`);
+      setAudioStudioOpen(false);
+      window.setTimeout(() => setSaveBadgeText(null), 2600);
+    };
+    media.onloadedmetadata = () => insertRenderedMix(media.duration);
+    media.onerror = () => insertRenderedMix(1);
+    media.src = url;
+    media.load();
+  }, [insertAssetToTimeline]);
+
   const handleAddTrack = (kind: 'video' | 'audio') => {
     const count = tracks.filter((t) => t.kind === kind).length + 1;
     const newTrack: TimelineTrack = {
@@ -4299,6 +4360,11 @@ export default function App() {
         viewLayout={viewLayout}
         onChangeViewLayout={setViewLayout}
         onOpen3DStudio={() => { setIsPlaying(false); setThreeDStudioOpen(true); }}
+        onOpenAudioStudio={() => {
+          setIsPlaying(false);
+          setThreeDStudioOpen(false);
+          setAudioStudioOpen(true);
+        }}
         onOpenWorkspaceManager={() => setWorkspaceManagerOpen(true)}
         onOpenExtensions={(startInstall) => {
           setExtensionsStartInstall(Boolean(startInstall));
@@ -4964,6 +5030,13 @@ export default function App() {
         onSharedSceneSelect={setSharedSceneSelectedObjectId}
         onSceneDocumentChange={handleSharedSceneDocumentChange}
         onClose={() => setThreeDStudioOpen(false)}
+      />
+
+      <AudioStudio
+        isOpen={audioStudioOpen}
+        initialAudioSources={audioStudioSources}
+        onClose={() => setAudioStudioOpen(false)}
+        onSendToKinetix={handleAudioStudioMixReturn}
       />
 
       <WorkspaceManagerModal
