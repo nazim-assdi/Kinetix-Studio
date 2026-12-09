@@ -237,7 +237,10 @@ export function createFEMSoftBodyRig(
   }
   const indices = surfaceIndices;
   const selfCollisionIndices = Uint32Array.from(surfaceIndices, (index) => index + 1);
-  const selfCollisionSolver = new TriangleSelfCollisionSolver(selfCollisionIndices, surfaceCount + 1, 0.025);
+  const surfaceVertexIndices = Uint32Array.from({ length: surfaceCount }, (_, index) => index + 1);
+  const selfCollisionSolver = new TriangleSelfCollisionSolver(
+    selfCollisionIndices, surfaceCount + 1, 0.025, surfaceVertexIndices,
+  );
   const initialCentre = new THREE.Vector3(0, 0, 0.2);
   const tetrahedra: Tetrahedron[] = [];
   const mass = new Float64Array(surfaceCount + 1);
