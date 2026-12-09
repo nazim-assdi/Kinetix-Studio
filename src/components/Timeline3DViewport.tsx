@@ -1340,4 +1340,6 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
           </div>}
         </div>
       )}
-
+    </div>
+  );
+};
