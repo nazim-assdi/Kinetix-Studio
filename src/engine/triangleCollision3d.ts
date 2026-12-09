@@ -770,7 +770,29 @@ export class TriangleSelfCollisionSolver {
   private readonly largeTriangles: number[] = [];
   private readonly candidateVertices: Uint32Array | null;
   private readonly candidateSet = new Set<number>();
+  private readonly trianglePairKeys = new Set<number>();
+  private readonly trianglePairScratch: TrianglePairScratch = {
+    pointA: new THREE.Vector3(),
+    pointB: new THREE.Vector3(),
+    trialA: new THREE.Vector3(),
+    trialB: new THREE.Vector3(),
+    bestA: new THREE.Vector3(),
+    bestB: new THREE.Vector3(),
+    centroidA: new THREE.Vector3(),
+    centroidB: new THREE.Vector3(),
+    normal: new THREE.Vector3(),
+    d1: new THREE.Vector3(),
+    d2: new THREE.Vector3(),
+    offset: new THREE.Vector3(),
+    baryA: new Float64Array(3),
+    baryB: new Float64Array(3),
+    bestBaryA: new Float64Array(3),
+    bestBaryB: new Float64Array(3),
+    params: new Float64Array(2),
+    distanceSq: Infinity,
+  };
   private readonly triangle = new THREE.Triangle();
+  private readonly triangleB = new THREE.Triangle();
   private readonly point = new THREE.Vector3();
   private readonly closest = new THREE.Vector3();
   private readonly normal = new THREE.Vector3();
@@ -841,6 +863,7 @@ export class TriangleSelfCollisionSolver {
     }
 
     let contacts = 0;
+    this.trianglePairKeys.clear();
     const candidateCount = this.candidateVertices?.length ?? inverseMass.length;
     for (let cursor = 0; cursor < candidateCount; cursor++) {
       const vertex = this.candidateVertices ? this.candidateVertices[cursor] : cursor;
@@ -899,6 +922,126 @@ export class TriangleSelfCollisionSolver {
         contacts += 1;
       }
     }
+
+    // Triangle/triangle contact includes edge/edge closest features. This
+    // catches folded layers whose edges cross while all six vertices remain
+    // outside the opposing triangle faces.
+    const rememberPair = (first: number, second: number) => {
+      if (first === second) return;
+      const low = Math.min(first, second), high = Math.max(first, second);
+      const key = low * this.triangles.length + high;
+      if (this.trianglePairKeys.has(key)) return;
+      this.trianglePairKeys.add(key);
+      contacts += this.solveTrianglePair(
+        this.triangles[low], this.triangles[high], positions, inverseMass, previous, velocities,
+      );
+    };
+    for (const bucket of this.buckets.values()) {
+      for (let first = 0; first < bucket.length; first++) {
+        for (let second = first + 1; second < bucket.length; second++) {
+          rememberPair(bucket[first], bucket[second]);
+        }
+      }
+    }
+    for (const large of this.largeTriangles) {
+      for (let other = 0; other < this.triangles.length; other++) rememberPair(large, other);
+    }
     return contacts;
+  }
+
+  private solveTrianglePair(
+    first: SelfTriangle,
+    second: SelfTriangle,
+    positions: Float32Array,
+    inverseMass: ArrayLike<number>,
+    previous?: Float32Array,
+    velocities?: Float32Array | Float64Array,
+  ): number {
+    const firstVertices = [first.a, first.b, first.c];
+    const secondVertices = [second.a, second.b, second.c];
+    for (const a of firstVertices) for (const b of secondVertices) {
+      if (a === b || this.adjacency[a].has(b)) return 0;
+    }
+    const offset = (vertex: number) => vertex * 3;
+    this.triangle.a.set(positions[offset(first.a)], positions[offset(first.a) + 1], positions[offset(first.a) + 2]);
+    this.triangle.b.set(positions[offset(first.b)], positions[offset(first.b) + 1], positions[offset(first.b) + 2]);
+    this.triangle.c.set(positions[offset(first.c)], positions[offset(first.c) + 1], positions[offset(first.c) + 2]);
+    this.triangleB.a.set(positions[offset(second.a)], positions[offset(second.a) + 1], positions[offset(second.a) + 2]);
+    this.triangleB.b.set(positions[offset(second.b)], positions[offset(second.b) + 1], positions[offset(second.b) + 2]);
+    this.triangleB.c.set(positions[offset(second.c)], positions[offset(second.c) + 1], positions[offset(second.c) + 2]);
+    const scratch = this.trianglePairScratch;
+    const distanceSq = closestTrianglePair(this.triangle, this.triangleB, scratch);
+    const radiusSq = this.radius * this.radius;
+    if (distanceSq >= radiusSq) return 0;
+    const distance = Math.sqrt(Math.max(0, distanceSq));
+    if (distance > 1e-8) {
+      scratch.normal.subVectors(scratch.bestA, scratch.bestB).multiplyScalar(1 / distance);
+    } else {
+      this.triangle.getNormal(scratch.normal);
+      scratch.centroidA.copy(this.triangle.a).add(this.triangle.b).add(this.triangle.c).multiplyScalar(1 / 3);
+      scratch.centroidB.copy(this.triangleB.a).add(this.triangleB.b).add(this.triangleB.c).multiplyScalar(1 / 3);
+      const side = scratch.centroidA.sub(scratch.centroidB).dot(scratch.normal);
+      if (side < 0 || (Math.abs(side) < 1e-8 && first.id > second.id)) scratch.normal.negate();
+    }
+
+    const firstIndices = firstVertices;
+    const secondIndices = secondVertices;
+    let denominator = 0;
+    for (let corner = 0; corner < 3; corner++) {
+      denominator += inverseMass[firstIndices[corner]] * scratch.bestBaryA[corner] ** 2;
+      denominator += inverseMass[secondIndices[corner]] * scratch.bestBaryB[corner] ** 2;
+    }
+    if (denominator < 1e-12) return 0;
+    const correction = Math.min(this.radius - distance, this.radius * 0.5);
+    for (let corner = 0; corner < 3; corner++) {
+      const firstVertex = firstIndices[corner];
+      const firstOffset = offset(firstVertex);
+      const firstScale = correction * inverseMass[firstVertex] * scratch.bestBaryA[corner] / denominator;
+      const firstX = scratch.normal.x * firstScale;
+      const firstY = scratch.normal.y * firstScale;
+      const firstZ = scratch.normal.z * firstScale;
+      positions[firstOffset] += firstX;
+      positions[firstOffset + 1] += firstY;
+      positions[firstOffset + 2] += firstZ;
+      if (previous) {
+        previous[firstOffset] += firstX;
+        previous[firstOffset + 1] += firstY;
+        previous[firstOffset + 2] += firstZ;
+      }
+      if (velocities) {
+        const inward = velocities[firstOffset] * scratch.normal.x +
+          velocities[firstOffset + 1] * scratch.normal.y + velocities[firstOffset + 2] * scratch.normal.z;
+        if (inward < 0) {
+          velocities[firstOffset] -= scratch.normal.x * inward * scratch.bestBaryA[corner];
+          velocities[firstOffset + 1] -= scratch.normal.y * inward * scratch.bestBaryA[corner];
+          velocities[firstOffset + 2] -= scratch.normal.z * inward * scratch.bestBaryA[corner];
+        }
+      }
+
+      const secondVertex = secondIndices[corner];
+      const secondOffset = offset(secondVertex);
+      const secondScale = correction * inverseMass[secondVertex] * scratch.bestBaryB[corner] / denominator;
+      const secondX = -scratch.normal.x * secondScale;
+      const secondY = -scratch.normal.y * secondScale;
+      const secondZ = -scratch.normal.z * secondScale;
+      positions[secondOffset] += secondX;
+      positions[secondOffset + 1] += secondY;
+      positions[secondOffset + 2] += secondZ;
+      if (previous) {
+        previous[secondOffset] += secondX;
+        previous[secondOffset + 1] += secondY;
+        previous[secondOffset + 2] += secondZ;
+      }
+      if (velocities) {
+        const inward = -(velocities[secondOffset] * scratch.normal.x +
+          velocities[secondOffset + 1] * scratch.normal.y + velocities[secondOffset + 2] * scratch.normal.z);
+        if (inward < 0) {
+          velocities[secondOffset] += scratch.normal.x * inward * scratch.bestBaryB[corner];
+          velocities[secondOffset + 1] += scratch.normal.y * inward * scratch.bestBaryB[corner];
+          velocities[secondOffset + 2] += scratch.normal.z * inward * scratch.bestBaryB[corner];
+        }
+      }
+    }
+    return 1;
   }
 }
