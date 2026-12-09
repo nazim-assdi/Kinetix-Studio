@@ -7,8 +7,15 @@ This document describes the current interactive implementations in Kinetix Edito
 - Cloth uses a Verlet position-based distance-constraint solver for structural, shear and bend links.
 - Cloth uses a spatial-hash point self-collision pass to reduce vertex interpenetration.
 - Deformable soft-body meshes add a closed-surface signed-volume projection to resist collapse while retaining spring constraints.
-- Both solvers resolve contacts against the floor and visible scene mesh world-space axis-aligned bounds. These are broad-phase obstacle approximations, not exact triangle collision or continuous collision detection.
-- Neither implementation is a tetrahedral FEM solver.
+- Floor contacts remain unilateral point constraints. Scene-mesh contacts expand each world-space axis-aligned bound by the particle radius and sweep the vertex from its previous to current substep position. This prevents fast points crossing a thin AABB in one substep, but remains a broad-phase approximation rather than exact triangle-surface contact.
+- The spring-based cloth and soft-body solvers are separate from the tetrahedral FEM option described below.
+
+## Tetrahedral FEM soft body
+
+- The FEM option builds a centre-to-surface tetrahedral volume from a closed icosphere, stores each element's rest inverse and volume, and evaluates a corotational linear-elastic response with lumped vertex mass.
+- Its explicit solver selects a conservative substep from the smallest rest edge and material wave-speed estimate. Simulation time is accumulated when the per-viewport-update budget of 128 substeps is reached; it does not enlarge a stable step just to catch up with a slow render frame.
+- Vertex contacts use swept point tests against expanded world-space AABBs, so a fast vertex cannot pass completely through a thin box between FEM substeps. This is still box-level collision, not tetrahedron-to-triangle contact or full continuous collision detection against arbitrary meshes.
+- This is an interactive FEM foundation, not a complete offline soft-body package: implicit Newton/Krylov solving, self-contact, fracture, plasticity, adaptive remeshing and physically calibrated material validation remain unimplemented.
 
 ## Liquid, smoke and fire volumes
 
