@@ -7,12 +7,13 @@ function makeClip(
   id: string,
   start: number,
   duration: number,
-  transitionIn?: { id: string; duration: number }
+  transitionIn?: { id: string; duration: number },
+  kind: TimelineClip['kind'] = 'video'
 ): TimelineClip {
   return {
     id,
     name: id,
-    kind: 'video',
+    kind,
     trackId: 'v1',
     start,
     duration,
@@ -51,5 +52,18 @@ test('full sequence export range remains unchanged', () => {
     startSec: 0,
     endSec: 16,
     exportDuration: 16,
+  });
+});
+
+test('sequence export range uses the longest audio, video or image layer', () => {
+  const video = makeClip('video', 0, 18, undefined, 'video');
+  const image = makeClip('image', 24, 7, undefined, 'image');
+  const audio = makeClip('audio', 4, 32, undefined, 'audio');
+
+  assert.deepEqual(resolveExportRange([video, image, audio]), {
+    lastLayerEndTime: 36,
+    startSec: 0,
+    endSec: 36,
+    exportDuration: 36,
   });
 });
