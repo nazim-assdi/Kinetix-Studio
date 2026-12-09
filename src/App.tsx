@@ -46,7 +46,7 @@ import { applyMotionPresetToClip } from './data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from './engine/catalogVariants';
 import { DAVINCI_LUTS, DEFAULT_COLOR_GRADE } from './data/megaCatalog';
 import { renderProceduralTextureDataUrl } from './data/textureLibrary';
-import { renderGraphicPngDataUrl } from './data/graphicAssetLibrary';
+import { renderGraphicSvgDataUrl } from './data/graphicAssetLibrary';
 import {
   evaluateAnimatableValue,
   evaluateClipTransform,
@@ -978,6 +978,9 @@ export default function App() {
         src: asset.src,
         proxyId: asset.proxyId,
         proxySrc: asset.proxySrc,
+        graphicAssetPresetId: asset.graphicAssetPresetId,
+        graphicAssetKind: asset.graphicAssetKind,
+        graphicAssetColor: asset.graphicAssetColor,
         is3D: asset.kind === 'camera' || asset.kind === 'light' || is3DModelAsset,
         blendMode: 'normal',
         transform: {
@@ -3039,7 +3042,22 @@ export default function App() {
     setSelectedClipId(incomingClipId);
   };
 
-  // Apply any item from 1000+ Mega Catalog (Presets, Transitions w/ SFX, Live Shaders, DaVinci LUTs)
+  const handleUpdateGraphicAssetColor = (clipId: string, color: string) => {
+    const target = clips.find((clip) => clip.id === clipId);
+    if (!target?.graphicAssetPresetId || !target.graphicAssetKind || !target.assetId || target.locked) return;
+    const normalized = /^#[0-9a-f]{6}$/i.test(color) ? color.toUpperCase() : target.graphicAssetColor ?? '#5B8DEF';
+    const vector = renderGraphicSvgDataUrl(target.graphicAssetPresetId, target.graphicAssetKind, normalized);
+    if (!vector) return;
+    const nextClips = clips.map((clip) => clip.assetId === target.assetId
+      ? { ...clip, src: vector, graphicAssetColor: normalized }
+      : clip);
+    commitHistory(tracks, nextClips);
+    setAssets((previous) => previous.map((asset) => asset.id === target.assetId
+      ? { ...asset, src: vector, thumbnail: vector, graphicAssetColor: normalized }
+      : asset));
+  };
+
+  // Apply catalog presets, transitions, live shaders and LUTs.
   const handleApplyCatalogPreset = (
     item: MotionPresetItem,
     targetClipId: string | null = selectedClipId,
@@ -3048,12 +3066,15 @@ export default function App() {
     const targetClip = clips.find((clip) => clip.id === targetClipId) ?? null;
 
     if (item.iconPresetId || item.pngAssetPresetId) {
+      void graphicSize; // Timeline artwork is SVG; the PNG export resolution does not affect it.
       const kind = item.iconPresetId ? 'icon' : 'png';
       const presetId = item.iconPresetId ?? item.pngAssetPresetId!;
-      const outputSize = graphicSize === 4096 ? 4096 : 2048;
-      const imageData = renderGraphicPngDataUrl(presetId, outputSize, kind);
-      if (!imageData || !imageData.startsWith('data:image/png;base64,')) {
-        setSaveBadgeText('Transparent PNG generation failed');
+      const initialColor = item.accentColor && /^#[0-9a-f]{6}$/i.test(item.accentColor)
+        ? item.accentColor.toUpperCase()
+        : '#5B8DEF';
+      const imageData = renderGraphicSvgDataUrl(presetId, kind, initialColor);
+      if (!imageData) {
+        setSaveBadgeText('Editable vector artwork could not be generated');
         window.setTimeout(() => setSaveBadgeText(null), 1800);
         return;
       }
@@ -3064,13 +3085,16 @@ export default function App() {
         kind: 'image',
         src: imageData,
         duration: Math.max(3, targetClip?.duration ?? 8),
-        width: outputSize,
-        height: outputSize,
+        width: 2048,
+        height: 2048,
         thumbnail: imageData,
+        graphicAssetPresetId: presetId,
+        graphicAssetKind: kind,
+        graphicAssetColor: initialColor,
       };
       setAssets((previous) => [asset, ...previous]);
       insertAssetToTimeline(asset, undefined, targetClip?.start ?? playheadRef.current);
-      setSaveBadgeText(familyName + ' added · Transparent PNG');
+      setSaveBadgeText(familyName + ' added · Editable SVG vector');
       window.setTimeout(() => setSaveBadgeText(null), 1800);
       return;
     }
@@ -4797,6 +4821,7 @@ export default function App() {
                   textProps: c.textProps ? { ...c.textProps, ...patch } : undefined,
                 }))
               }
+              onUpdateGraphicAssetColor={handleUpdateGraphicAssetColor}
               onUpdateShapeProps={(clipId, patch) =>
                 updateClipById(clipId, (c) => ({
                   ...c,
