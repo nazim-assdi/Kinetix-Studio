@@ -1193,6 +1193,8 @@ export default function App() {
   const handleAddVoiceoverFile = useCallback(
     (file: File) => {
       const url = URL.createObjectURL(file);
+      let sourcePath: string | undefined;
+      try { sourcePath = window.kinetixDesktop?.getFilePath(file) || undefined; } catch { sourcePath = undefined; }
       const audio = new Audio();
       audio.preload = 'metadata';
       audio.src = url;
@@ -1205,6 +1207,7 @@ export default function App() {
           name: file.name,
           kind: 'audio',
           src: url,
+          sourcePath,
           duration,
           waveform: generateWaveformPeaks(Math.random() * 8, 120),
         };
