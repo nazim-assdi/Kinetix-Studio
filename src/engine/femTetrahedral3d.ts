@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { resolveTriangleMeshCollisions, TriangleSelfCollisionSolver } from './triangleCollision3d';
+import { resolveTriangleMeshCollisions, TriangleSelfCollisionSolver, type TriangleColliderSource } from './triangleCollision3d';
 
 export interface FEMSoftBodySettings {
   gravity: number;
@@ -196,7 +196,7 @@ export function createFEMSoftBodyRig(
   type: 'fem-soft-body';
   settings: FEMSoftBodySettings;
   backend: string;
-  step(dt: number, colliders?: readonly THREE.Box3[], triangleColliders?: readonly THREE.Mesh[]): void;
+  step(dt: number, colliders?: readonly THREE.Box3[], triangleColliders?: TriangleColliderSource): void;
   dispose(): void;
 } } {
   const source = new THREE.IcosahedronGeometry(radius, THREE.MathUtils.clamp(Math.round(detail), 1, 3));
@@ -409,7 +409,7 @@ export function createFEMSoftBodyRig(
   const stepSubstep = (
     dt: number,
     colliders?: readonly THREE.Box3[],
-    triangleColliders?: readonly THREE.Mesh[],
+    triangleColliders?: TriangleColliderSource,
   ) => {
     collisionPreviousPositions.set(positions);
     force.fill(0);
@@ -453,7 +453,7 @@ export function createFEMSoftBodyRig(
     type: 'fem-soft-body' as const,
     settings,
     backend: 'CPU corotational tetrahedral FEM',
-    step(deltaSeconds: number, colliders?: readonly THREE.Box3[], triangleColliders?: readonly THREE.Mesh[]) {
+    step(deltaSeconds: number, colliders?: readonly THREE.Box3[], triangleColliders?: TriangleColliderSource) {
       if (disposed) return;
       const dt = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
       if (dt <= 0) return;
