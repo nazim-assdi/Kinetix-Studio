@@ -613,6 +613,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       resizeObserverRef.current = observer;
 
       let lastTime = 0;
+      const target = new THREE.Vector3();
+      const direction = new THREE.Vector3();
+      const desiredPosition = new THREE.Vector3();
       const tick = (now: number) => {
         if (!alive || !rendererRef.current || !sceneRef.current || !cameraRef.current) return;
         const delta = lastTime ? Math.min(0.06, (now - lastTime) / 1000) : 1 / 60;
