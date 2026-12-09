@@ -53,6 +53,7 @@ import { StableFluidVolumeSimulation, type VolumeEmitterSettings } from '../engi
 import { getText3DPreviewAspect, Text3DAnimatorRenderer } from '../engine/text3dAnimatorRenderer';
 import { applyContentAwareFill } from '../engine/contentAwareFill';
 import { normalizeTrimIntervals, traceAlphaContours, type TextOutlineContour } from '../engine/textOutline';
+import { shouldIncludeLayerRenderClip } from '../engine/layerRender';
 import { getRealtimeEffectPreviewSize, getRealtimePlaybackScale } from './realtimePreview';
 
 interface TextFluidPreviewCache {
@@ -5657,8 +5658,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         c.kind !== 'audio' &&
         shouldRenderVisualLayer(c, clips) &&
         !consumedMatteIds.has(c.id) &&
-        (!renderOnlyClipId || c.id === renderOnlyClipId ||
-          (renderOnlyTransitionId !== null && transitionByClipId.get(c.id)?.id === renderOnlyTransitionId)) &&
+        shouldIncludeLayerRenderClip(
+          c.id,
+          renderOnlyClipId,
+          transitionByClipId.get(c.id)?.id ?? null,
+          renderOnlyTransitionId
+        ) &&
         ((playheadTime >= c.start && playheadTime <= c.start + c.duration) || transitionClipIds.has(c.id))
     );
 
