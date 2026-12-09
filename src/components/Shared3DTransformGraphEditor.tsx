@@ -1,13 +1,23 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Activity, Trash2, X } from 'lucide-react';
-import type { SharedScenePropertyKey, SharedSceneTransformChannel } from '../engine/shared3dScene';
+import type {
+  SharedScenePropertyKey,
+  SharedSceneTangentMode,
+  SharedSceneTransformChannel,
+} from '../engine/shared3dScene';
 
 export type AxisGraphChannel = Exclude<SharedSceneTransformChannel, 'scale'>;
 type AxisGraphKey = SharedScenePropertyKey<number>;
 type KeyMove = { fromTime: number; toTime: number; value: number };
 type BezierPoints = [number, number, number, number];
+type CurveUpdate = { segmentStartTime: number; bezier: BezierPoints };
 
 const DEFAULT_BEZIER: BezierPoints = [0.42, 0, 0.58, 1];
+const TANGENT_MODES: Array<{ value: SharedSceneTangentMode; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'continuous', label: 'Continuous' },
+  { value: 'broken', label: 'Broken' },
+];
 const CHANNELS: Array<{ value: AxisGraphChannel; label: string }> = [
   { value: 'positionX', label: 'Position X' },
   { value: 'positionY', label: 'Position Y' },
@@ -25,7 +35,8 @@ interface Props {
   onChannelChange: (channel: AxisGraphChannel) => void;
   onMoveKeys: (moves: KeyMove[]) => boolean;
   onDeleteKeys: (times: number[]) => void;
-  onUpdateCurve: (segmentStartTime: number, bezier: BezierPoints) => boolean;
+  onUpdateCurves: (updates: CurveUpdate[], modeChange?: { keyTime: number; mode: SharedSceneTangentMode }) => boolean;
+  onSetTangentMode: (keyTime: number, mode: SharedSceneTangentMode) => boolean;
   onSeek: (time: number) => void;
   onClose: () => void;
 }
@@ -39,6 +50,10 @@ const PLOT_BOTTOM = 322;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
 
+function draftKey(time: number): string {
+  return time.toFixed(6);
+}
+
 function normalizedBezier(key: AxisGraphKey): BezierPoints {
   if (key.easing === 'linear') return [0, 0, 1, 1];
   if (key.easing === 'ease-in') return [0.42, 0, 1, 1];
@@ -50,16 +65,19 @@ function normalizedBezier(key: AxisGraphKey): BezierPoints {
     : [...DEFAULT_BEZIER];
 }
 
+function clampTangent(value: number): number {
+  return Math.max(-2, Math.min(2, value));
+}
+
 export const Shared3DTransformGraphEditor: React.FC<Props> = ({
   isOpen, objectName, channel, keys, onChannelChange, onMoveKeys, onDeleteKeys,
-  onUpdateCurve, onSeek, onClose,
+  onUpdateCurves, onSetTangentMode, onSeek, onClose,
 }) => {
   const [selectedTimes, setSelectedTimes] = useState<number[]>([]);
   const [selectedSegmentTime, setSelectedSegmentTime] = useState<number | null>(null);
   const [dragDelta, setDragDelta] = useState({ time: 0, value: 0 });
-  const [curveDraft, setCurveDraft] = useState<BezierPoints | null>(null);
-  const curveDraftRef = useRef<BezierPoints | null>(null);
-  const curveDraftRef = useRef<BezierPoints | null>(null);
+  const [draftCurves, setDraftCurves] = useState<Record<string, BezierPoints>>({});
+  const draftCurvesRef = useRef<Record<string, BezierPoints>>({});
   const svgRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -71,6 +89,8 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
     pointerId: number;
     segmentStartTime: number;
     handle: 'p1' | 'p2';
+    nodeTime: number;
+    nodeMode: SharedSceneTangentMode;
     startValue: number;
     endValue: number;
     duration: number;
@@ -108,6 +128,8 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
       : key;
   }).sort((a, b) => a.time - b.time);
 
+  const curveFor = (key: AxisGraphKey): BezierPoints =>
+    draftCurves[draftKey(key.time)] ?? normalizedBezier(key);
   const validSegmentTimes = scalarKeys.slice(0, -1).map((key) => key.time);
   const activeSegmentTime = selectedSegmentTime !== null
     && validSegmentTimes.some((time) => Math.abs(time - selectedSegmentTime) <= 0.015)
@@ -118,7 +140,15 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
     : scalarKeys.findIndex((key) => Math.abs(key.time - activeSegmentTime) <= 0.015);
   const activeStart = activeIndex >= 0 ? scalarKeys[activeIndex] : null;
   const activeEnd = activeIndex >= 0 ? scalarKeys[activeIndex + 1] : null;
-  const activeBezier = activeStart ? curveDraft ?? normalizedBezier(activeStart) : [...DEFAULT_BEZIER] as BezierPoints;
+  const activeBezier = activeStart ? curveFor(activeStart) : [...DEFAULT_BEZIER] as BezierPoints;
+  const selectedNodeTime = selectedTimes.length > 0
+    ? selectedTimes[0]
+    : activeStart?.time ?? null;
+  const selectedNode = selectedNodeTime === null
+    ? null
+    : scalarKeys.find((key) => Math.abs(key.time - selectedNodeTime) <= 0.015) ?? null;
+  const selectedTangentMode = selectedNode?.tangentMode ?? 'broken';
+
   const effectiveDeltaFor = (start: AxisGraphKey, end: AxisGraphKey) => {
     const delta = (end.value as number) - (start.value as number);
     return Math.abs(delta) > 1e-6 ? delta : Math.max(valueSpan * 0.3, 0.001);
@@ -126,9 +156,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
 
   const curveSegments = displayedKeys.slice(0, -1).map((start, index) => {
     const end = displayedKeys[index + 1];
-    const bezier = Math.abs(start.time - (activeStart?.time ?? -1000)) <= 0.015 && curveDraft
-      ? curveDraft
-      : normalizedBezier(start);
+    const bezier = curveFor(start);
     const delta = effectiveDeltaFor(start, end);
     const duration = end.time - start.time;
     const p1 = { x: timeToX(start.time + duration * bezier[0]), y: valueToY((start.value as number) + delta * bezier[1]) };
@@ -157,7 +185,9 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
     if (handleDrag && event.pointerId === handleDrag.pointerId) {
       const point = svgPoint(event.clientX, event.clientY);
       if (!point) return;
-      const relativeTime = Math.max(0, Math.min(1, (xToTime(point.x) - handleDrag.segmentStartTime) / handleDrag.duration));
+      const relativeTime = Math.max(0, Math.min(1,
+        (xToTime(point.x) - handleDrag.segmentStartTime) / handleDrag.duration
+      ));
       const valueDelta = Math.abs(handleDrag.endValue - handleDrag.startValue) > 1e-6
         ? handleDrag.endValue - handleDrag.startValue
         : Math.max(valueSpan * 0.3, 0.001);
@@ -165,14 +195,66 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
       const next = [...handleDrag.base] as BezierPoints;
       if (handleDrag.handle === 'p1') {
         next[0] = Math.min(relativeTime, handleDrag.base[2]);
-        next[1] = Math.max(-2, Math.min(2, relativeValue));
+        next[1] = clampTangent(relativeValue);
       } else {
         next[2] = Math.max(relativeTime, handleDrag.base[0]);
-        next[3] = Math.max(-2, Math.min(2, relativeValue));
+        next[3] = clampTangent(relativeValue);
       }
-      curveDraftRef.current = next;
-      curveDraftRef.current = next;
-      setCurveDraft(next);
+
+      const nextDrafts: Record<string, BezierPoints> = {
+        ...draftCurvesRef.current,
+        [draftKey(handleDrag.segmentStartTime)]: next,
+      };
+
+      if (handleDrag.nodeMode !== 'broken') {
+        const nodeIndex = scalarKeys.findIndex((key) =>
+          Math.abs(key.time - handleDrag.nodeTime) <= 0.015
+        );
+        if (handleDrag.handle === 'p1' && nodeIndex > 0) {
+          const previous = scalarKeys[nodeIndex - 1];
+          const node = scalarKeys[nodeIndex];
+          const previousBezier = [
+            ...(draftCurvesRef.current[draftKey(previous.time)] ?? normalizedBezier(previous)),
+          ] as BezierPoints;
+          const segmentDelta = handleDrag.endValue - handleDrag.startValue;
+          const slope = Math.abs(handleDrag.duration * next[0]) > 1e-8
+            ? (segmentDelta * next[1]) / (handleDrag.duration * next[0])
+            : segmentDelta / handleDrag.duration;
+          const previousDuration = node.time - previous.time;
+          const previousDelta = (node.value as number) - (previous.value as number);
+          if (Math.abs(previousDelta) > 1e-8) {
+            previousBezier[3] = clampTangent(
+              1 - (slope * previousDuration * (1 - previousBezier[2])) / previousDelta
+            );
+          } else {
+            previousBezier[3] = 1;
+          }
+          nextDrafts[draftKey(previous.time)] = previousBezier;
+        } else if (handleDrag.handle === 'p2' && nodeIndex >= 0 && nodeIndex < scalarKeys.length - 1) {
+          const node = scalarKeys[nodeIndex];
+          const nextKey = scalarKeys[nodeIndex + 1];
+          const nextBezier = [
+            ...(draftCurvesRef.current[draftKey(node.time)] ?? normalizedBezier(node)),
+          ] as BezierPoints;
+          const segmentDelta = handleDrag.endValue - handleDrag.startValue;
+          const slope = Math.abs(handleDrag.duration * (1 - next[2])) > 1e-8
+            ? (segmentDelta * (1 - next[3])) / (handleDrag.duration * (1 - next[2]))
+            : segmentDelta / handleDrag.duration;
+          const nextDuration = nextKey.time - node.time;
+          const nextDelta = (nextKey.value as number) - (node.value as number);
+          if (Math.abs(nextDelta) > 1e-8) {
+            nextBezier[1] = clampTangent(
+              (slope * nextDuration * nextBezier[0]) / nextDelta
+            );
+          } else {
+            nextBezier[1] = 0;
+          }
+          nextDrafts[draftKey(node.time)] = nextBezier;
+        }
+      }
+
+      draftCurvesRef.current = nextDrafts;
+      setDraftCurves(nextDrafts);
       return;
     }
 
@@ -192,15 +274,22 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
     const handleDrag = handleDragRef.current;
     if (handleDrag && event.pointerId === handleDrag.pointerId) {
       handleDragRef.current = null;
-      const finalCurve = curveDraftRef.current ?? curveDraft ?? handleDrag.base;
+      const finalDrafts = draftCurvesRef.current;
       if (commit) {
-        onUpdateCurve(handleDrag.segmentStartTime, finalCurve);
+        const updates: CurveUpdate[] = Object.entries(finalDrafts).map(([time, bezier]) => ({
+          segmentStartTime: Number(time),
+          bezier,
+        }));
+        const modeChange = handleDrag.nodeMode === 'auto'
+          ? { keyTime: handleDrag.nodeTime, mode: 'continuous' as const }
+          : undefined;
+        onUpdateCurves(updates, modeChange);
       }
-      setCurveDraft(null);
-      curveDraftRef.current = null;
+      draftCurvesRef.current = {};
+      setDraftCurves({});
       try {
         if (svgRef.current?.hasPointerCapture(event.pointerId)) svgRef.current.releasePointerCapture(event.pointerId);
-      } catch { /* pointer capture can be released by the browser */ }
+      } catch { /* pointer capture may be released by the browser */ }
       return;
     }
 
@@ -228,7 +317,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
     }
     try {
       if (svgRef.current?.hasPointerCapture(event.pointerId)) svgRef.current.releasePointerCapture(event.pointerId);
-    } catch { /* pointer capture can be released by the browser */ }
+    } catch { /* pointer capture may be released by the browser */ }
   };
 
   const beginHandleDrag = (
@@ -240,25 +329,32 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
     event.stopPropagation();
     const start = segment.start;
     const end = segment.end;
-    const bezier = normalizedBezier(start);
+    const node = handle === 'p1' ? start : end;
     const point = svgPoint(event.clientX, event.clientY);
     if (!point) return;
     handleDragRef.current = {
       pointerId: event.pointerId,
       segmentStartTime: start.time,
       handle,
+      nodeTime: node.time,
+      nodeMode: node.tangentMode ?? 'broken',
       startValue: start.value as number,
       endValue: end.value as number,
       duration: Math.max(1 / 30, end.time - start.time),
-      base: bezier,
+      base: curveFor(start),
     };
     setSelectedSegmentTime(start.time);
-    setSelectedTimes([start.time]);
-    curveDraftRef.current = bezier;
-    curveDraftRef.current = bezier;
-    setCurveDraft(bezier);
+    setSelectedTimes([node.time]);
     svgRef.current?.focus();
     try { svgRef.current?.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+  };
+
+  const handleModeChange = (mode: SharedSceneTangentMode) => {
+    if (!selectedNode) return;
+    if (onSetTangentMode(selectedNode.time, mode)) {
+      draftCurvesRef.current = {};
+      setDraftCurves({});
+    }
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -301,7 +397,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
       role="dialog" aria-modal="true" aria-label="3D transform animation Graph Editor"
       onKeyDown={handleKeyDown}>
       <div className="w-[min(1040px,96vw)] overflow-hidden rounded-xl border border-[#34465B] bg-[#0E1722] shadow-2xl">
-        <header className="flex items-center justify-between gap-3 border-b border-[#2B3B4E] px-4 py-3">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#2B3B4E] px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
             <Activity className="h-4 w-4 shrink-0 text-[#8FC4FF]" />
             <div className="min-w-0">
@@ -311,11 +407,28 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <select aria-label="Graph axis channel" value={channel}
-              onChange={(event) => { setSelectedTimes([]); setSelectedSegmentTime(null); setCurveDraft(null); curveDraftRef.current = null; onChannelChange(event.target.value as AxisGraphChannel); }}
+              onChange={(event) => {
+                setSelectedTimes([]);
+                setSelectedSegmentTime(null);
+                draftCurvesRef.current = {};
+                setDraftCurves({});
+                onChannelChange(event.target.value as AxisGraphChannel);
+              }}
               className="rounded border border-[#3B506A] bg-[#182638] px-2 py-1.5 text-[10px] text-[#D4E5F8] outline-none">
               {CHANNELS.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
             </select>
-            <button type="button" onClick={() => { if (selectedTimes.length) { onDeleteKeys(selectedTimes); setSelectedTimes([]); } }}
+            <select aria-label="Selected keyframe tangent mode" value={selectedTangentMode}
+              disabled={!selectedNode}
+              onChange={(event) => handleModeChange(event.target.value as SharedSceneTangentMode)}
+              className="rounded border border-[#3B506A] bg-[#182638] px-2 py-1.5 text-[10px] text-[#D4E5F8] outline-none disabled:opacity-40">
+              {TANGENT_MODES.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
+            </select>
+            <button type="button" onClick={() => {
+              if (selectedTimes.length) {
+                onDeleteKeys(selectedTimes);
+                setSelectedTimes([]);
+              }
+            }}
               disabled={selectedTimes.length === 0}
               className="flex items-center gap-1 rounded border border-[#633640] px-2 py-1.5 text-[10px] text-[#FCA5A5] hover:bg-[#321F29] disabled:opacity-35"
               title="Delete selected keyframes">
@@ -329,7 +442,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
         <div className="p-3">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#8EA3BB]">
             <span>Time → · Value ↑ · Rotation in degrees · Position in scene units</span>
-            <span>Select a curve segment, then drag its two tangent handles. Shift/Ctrl-click keys to multi-select.</span>
+            <span>Auto smooths from neighbors · Continuous links handle directions · Broken edits each handle independently.</span>
           </div>
           <div className="overflow-hidden rounded-lg border border-[#2A3B50] bg-[#09121C] p-2">
             <svg ref={svgRef} viewBox="0 0 860 370" tabIndex={0} className="h-auto w-full touch-none select-none outline-none"
@@ -357,11 +470,13 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
                   strokeWidth={segment.active ? 3.5 : 2}
                   strokeLinecap="round" strokeLinejoin="round"
                   className="cursor-pointer"
-                  onClick={() => { setSelectedSegmentTime(segment.start.time); setCurveDraft(null); curveDraftRef.current = null; setSelectedTimes([segment.start.time]); }}
+                  onClick={() => {
+                    setSelectedSegmentTime(segment.start.time);
+                    setSelectedTimes([segment.start.time]);
+                  }}
                   data-testid={'axis-curve-segment-' + segment.start.time}
                 />
               ))}
-
               {displayedKeys.map((key, index) => {
                 const active = selected(key.time - dragDelta.time);
                 const isLast = index === displayedKeys.length - 1;
@@ -435,9 +550,9 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#71869F]">
             <span>{selectedTimes.length} selected · {scalarKeys.length} total on {channelLabel}</span>
-            {activeStart && activeEnd
-              ? <span>Editing segment {activeStart.time.toFixed(2)}s → {activeEnd.time.toFixed(2)}s · P1 / P2 handles are independent.</span>
-              : <span>Add at least two keys to edit a Bezier segment.</span>}
+            {selectedNode
+              ? <span>{selectedTangentMode[0].toUpperCase() + selectedTangentMode.slice(1)} tangent at {selectedNode.time.toFixed(2)}s</span>
+              : <span>Select a keyframe node to change its tangent mode.</span>}
           </div>
         </div>
       </div>

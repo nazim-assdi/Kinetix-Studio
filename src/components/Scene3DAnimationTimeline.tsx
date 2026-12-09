@@ -9,7 +9,9 @@ import {
   updateSharedSceneChannelKeyframe,
   upsertSharedSceneKeyframe,
   upsertSharedSceneChannelKeyframe,
+  setSharedSceneChannelTangentMode,
   type SharedScenePropertyKey,
+  type SharedSceneTangentMode,
   type SharedSceneTransformChannel,
   type SharedSceneChannelValueMap,
 } from '../engine/shared3dScene';
@@ -201,22 +203,41 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
       updateSharedSceneChannelKeyframe(object, move.toTime, graphChannel, {
         easing: source.easing,
         bezier: source.bezier,
+        tangentMode: source.tangentMode,
       });
     });
     onRefresh();
     return true;
   };
 
-  const updateGraphCurve = (segmentStartTime: number, bezier: [number, number, number, number]) => {
+  const updateGraphCurves = (
+    updates: Array<{ segmentStartTime: number; bezier: [number, number, number, number] }>,
+    modeChange?: { keyTime: number; mode: SharedSceneTangentMode },
+  ) => {
+    const object = selectedId ? getObject(selectedId) : null;
+    if (!object || updates.length === 0) return false;
+    let changed = false;
+    updates.forEach((update) => {
+      changed = updateSharedSceneChannelKeyframe(object, update.segmentStartTime, graphChannel, {
+        easing: 'bezier',
+        bezier: update.bezier,
+      }) || changed;
+    });
+    if (modeChange) {
+      changed = updateSharedSceneChannelKeyframe(object, modeChange.keyTime, graphChannel, {
+        tangentMode: modeChange.mode,
+      }) || changed;
+    }
+    if (changed) onRefresh();
+    return changed;
+  };
+
+  const setGraphTangentMode = (keyTime: number, mode: SharedSceneTangentMode) => {
     const object = selectedId ? getObject(selectedId) : null;
     if (!object) return false;
-    const updated = updateSharedSceneChannelKeyframe(object, segmentStartTime, graphChannel, {
-      easing: 'bezier',
-      bezier,
-    });
-    if (!updated) return false;
-    onRefresh();
-    return true;
+    const changed = setSharedSceneChannelTangentMode(object, keyTime, graphChannel, mode);
+    if (changed) onRefresh();
+    return changed;
   };
 
   const deleteGraphKeys = (times: number[]) => {
@@ -622,7 +643,8 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
         onChannelChange={setGraphChannel}
         onMoveKeys={moveGraphKeys}
         onDeleteKeys={deleteGraphKeys}
-        onUpdateCurve={updateGraphCurve}
+        onUpdateCurves={updateGraphCurves}
+        onSetTangentMode={setGraphTangentMode}
         onSeek={onSeek}
         onClose={() => setGraphEditorOpen(false)}
       />

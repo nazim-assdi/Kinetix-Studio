@@ -12,6 +12,7 @@ import {
   removeSharedSceneChannelKeyframe,
   removeSharedScenePropertyKeyframe,
   serializeShared3DScene,
+  setSharedSceneChannelTangentMode,
   upsertSharedSceneChannelKeyframe,
   upsertSharedSceneKeyframe,
   upsertSharedScenePropertyKeyframe,
@@ -312,4 +313,83 @@ test('Bezier tangent edits are stored per axis segment without changing adjacent
   assert.equal(xKeys[0].easing, 'bezier');
   assert.notDeepEqual(xKeys[1].bezier, customCurve, 'the adjacent Position X segment keeps its own curve');
   assert.notDeepEqual(yKeys[0].bezier, customCurve, 'the Position Y channel is untouched');
+});
+
+
+test('Auto tangent mode derives smooth handles from neighboring keyframes', () => {
+  const object = new THREE.Group();
+  upsertSharedSceneChannelKeyframe(object, 0, 'positionX', 0);
+  upsertSharedSceneChannelKeyframe(object, 1, 'positionX', 10);
+  upsertSharedSceneChannelKeyframe(object, 3, 'positionX', 14);
+
+  assert.equal(setSharedSceneChannelTangentMode(object, 1, 'positionX', 'auto'), true);
+  const keys = getSharedSceneChannelKeys(object, 'positionX');
+  const incoming = keys[0];
+  const node = keys[1];
+  assert.equal(node.tangentMode, 'auto');
+  assert.equal(node.easing, 'bezier');
+  assert.equal(incoming.easing, 'bezier');
+  assert.ok(incoming.bezier);
+  assert.ok(node.bezier);
+
+  const incomingSlope = ((keys[1].value as number) - (keys[0].value as number))
+    * (1 - (incoming.bezier as [number, number, number, number])[3])
+    / ((keys[1].time - keys[0].time) * (1 - (incoming.bezier as [number, number, number, number])[2]));
+  const outgoingSlope = ((keys[2].value as number) - (keys[1].value as number))
+    * (node.bezier as [number, number, number, number])[1]
+    / ((keys[2].time - keys[1].time) * (node.bezier as [number, number, number, number])[0]);
+  assert.ok(Math.abs(incomingSlope - outgoingSlope) < 1e-6, 'incoming and outgoing tangents have the same slope');
+});
+
+test('Continuous tangent mode aligns the opposite handle; Broken mode preserves independent handles', () => {
+  const object = new THREE.Group();
+  upsertSharedSceneChannelKeyframe(object, 0, 'positionY', 0);
+  upsertSharedSceneChannelKeyframe(object, 1, 'positionY', 10);
+  upsertSharedSceneChannelKeyframe(object, 2, 'positionY', 20);
+  updateSharedSceneChannelKeyframe(object, 0, 'positionY', {
+    easing: 'bezier',
+    bezier: [0.4, 0.15, 0.75, 0.35],
+  });
+  updateSharedSceneChannelKeyframe(object, 1, 'positionY', {
+    easing: 'bezier',
+    bezier: [0.2, 0.7, 0.6, 0.9],
+  });
+
+  assert.equal(setSharedSceneChannelTangentMode(object, 1, 'positionY', 'continuous'), true);
+  let keys = getSharedSceneChannelKeys(object, 'positionY');
+  const incoming = keys[0].bezier as [number, number, number, number];
+  const outgoing = keys[1].bezier as [number, number, number, number];
+  const incomingSlope = (10 * (1 - incoming[3])) / (1 * (1 - incoming[2]));
+  const outgoingSlope = (10 * outgoing[1]) / (1 * outgoing[0]);
+  assert.ok(Math.abs(incomingSlope - outgoingSlope) < 1e-6);
+  assert.equal(keys[1].tangentMode, 'continuous');
+
+  const beforeBroken = keys.map((key) => key.bezier && [...key.bezier]);
+  assert.equal(setSharedSceneChannelTangentMode(object, 1, 'positionY', 'broken'), true);
+  keys = getSharedSceneChannelKeys(object, 'positionY');
+  assert.equal(keys[1].tangentMode, 'broken');
+  assert.deepEqual(keys.map((key) => key.bezier), beforeBroken);
+});
+
+test('Tangent modes and per-segment handles survive shared-scene serialization', () => {
+  const scene = new THREE.Scene();
+  const object = new THREE.Group();
+  object.userData = { kinetixObject: true, kinetixId: 'tangent-mode-object' };
+  upsertSharedSceneChannelKeyframe(object, 0, 'rotationZ', 0);
+  upsertSharedSceneChannelKeyframe(object, 1, 'rotationZ', 45);
+  upsertSharedSceneChannelKeyframe(object, 2, 'rotationZ', 90);
+  setSharedSceneChannelTangentMode(object, 1, 'rotationZ', 'auto');
+  scene.add(object);
+
+  const restored = parseShared3DScene(serializeShared3DScene(scene));
+  assert.ok(restored);
+  let loaded: THREE.Object3D | null = null;
+  restored.traverse((entry) => {
+    if (entry.userData.kinetixId === 'tangent-mode-object') loaded = entry;
+  });
+  assert.ok(loaded);
+  const keys = getSharedSceneChannelKeys(loaded, 'rotationZ');
+  assert.equal(keys[1].tangentMode, 'auto');
+  assert.deepEqual(keys[0].bezier, getSharedSceneChannelKeys(object, 'rotationZ')[0].bezier);
+  assert.deepEqual(keys[1].bezier, getSharedSceneChannelKeys(object, 'rotationZ')[1].bezier);
 });

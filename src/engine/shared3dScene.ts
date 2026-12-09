@@ -154,11 +154,14 @@ export type SharedSceneChannelValueMap = {
   rotationZ: number;
   scale: [number, number, number];
 };
+export type SharedSceneTangentMode = 'auto' | 'continuous' | 'broken';
+
 export type SharedScenePropertyKey<TValue extends number | number[] = number[]> = {
   time: number;
   value: TValue;
   easing?: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'bezier';
   bezier?: [number, number, number, number];
+  tangentMode?: SharedSceneTangentMode;
 };
 
 type SharedSceneTransformTracks = Partial<{
@@ -353,6 +356,93 @@ export function updateSharedSceneChannelKeyframe<P extends SharedSceneTransformC
   const tracks = { ...((object.userData.transformAxisTracks as SharedSceneAxisTracks | undefined) ?? {}) };
   tracks[channel as SharedSceneAxisChannel] = next as SharedScenePropertyKey<number>[];
   object.userData.transformAxisTracks = tracks;
+  return true;
+}
+
+function channelBezier(key: SharedScenePropertyKey<number>): [number, number, number, number] {
+  if (key.easing === 'linear') return [0, 0, 1, 1];
+  if (key.easing === 'ease-in') return [0.42, 0, 1, 1];
+  if (key.easing === 'ease-out') return [0, 0, 0.58, 1];
+  if (key.easing === 'ease-in-out') return [0.42, 0, 0.58, 1];
+  return key.bezier ? [...key.bezier] : [0.42, 0, 0.58, 1];
+}
+
+function clampTangent(value: number): number {
+  return THREE.MathUtils.clamp(value, -2, 2);
+}
+
+/**
+ * Store tangent behavior on an axis key. Auto calculates a smooth slope from
+ * neighboring key values. Continuous aligns the in-handle to the out-handle
+ * while preserving the in-handle length. Broken leaves both handles independent.
+ */
+export function setSharedSceneChannelTangentMode(
+  object: THREE.Object3D,
+  time: number,
+  channel: Exclude<SharedSceneTransformChannel, 'scale'>,
+  mode: SharedSceneTangentMode,
+): boolean {
+  const keys = getSharedSceneChannelKeys(object, channel) as SharedScenePropertyKey<number>[];
+  const index = keys.findIndex((key) => Math.abs(key.time - time) <= 0.015);
+  if (index < 0) return false;
+  const node = keys[index];
+  const changed = updateSharedSceneChannelKeyframe(object, node.time, channel, { tangentMode: mode });
+  if (!changed) return false;
+  if (mode === 'broken') return true;
+
+  const previous = keys[index - 1];
+  const next = keys[index + 1];
+
+  if (mode === 'auto') {
+    const slope = previous && next
+      ? ((next.value as number) - (previous.value as number)) / Math.max(1e-6, next.time - previous.time)
+      : next
+        ? ((next.value as number) - (node.value as number)) / Math.max(1e-6, next.time - node.time)
+        : previous
+          ? ((node.value as number) - (previous.value as number)) / Math.max(1e-6, node.time - previous.time)
+          : 0;
+
+    if (next) {
+      const duration = next.time - node.time;
+      const delta = (next.value as number) - (node.value as number);
+      const bezier = channelBezier(node);
+      bezier[0] = 1 / 3;
+      bezier[1] = Math.abs(delta) > 1e-8 ? clampTangent((slope * duration * bezier[0]) / delta) : 1 / 3;
+      updateSharedSceneChannelKeyframe(object, node.time, channel, { easing: 'bezier', bezier });
+    }
+    if (previous) {
+      const duration = node.time - previous.time;
+      const delta = (node.value as number) - (previous.value as number);
+      const bezier = channelBezier(previous);
+      bezier[2] = 2 / 3;
+      bezier[3] = Math.abs(delta) > 1e-8
+        ? clampTangent(1 - (slope * duration * (1 - bezier[2])) / delta)
+        : 2 / 3;
+      updateSharedSceneChannelKeyframe(object, previous.time, channel, { easing: 'bezier', bezier });
+    }
+    return true;
+  }
+
+  // Continuous mode uses the outgoing handle as the master tangent when
+  // both neighboring segments exist. Endpoints keep their available handle.
+  if (!previous || !next) return true;
+  const outgoing = channelBezier(node);
+  const outgoingDuration = next.time - node.time;
+  const outgoingDelta = (next.value as number) - (node.value as number);
+  const outgoingSlope = Math.abs(outgoingDuration * outgoing[0]) > 1e-8
+    ? (outgoingDelta * outgoing[1]) / (outgoingDuration * outgoing[0])
+    : outgoingDelta / Math.max(1e-6, outgoingDuration);
+  const incoming = channelBezier(previous);
+  const incomingDuration = node.time - previous.time;
+  const incomingDelta = (node.value as number) - (previous.value as number);
+  if (Math.abs(incomingDelta) > 1e-8) {
+    incoming[3] = clampTangent(
+      1 - (outgoingSlope * incomingDuration * (1 - incoming[2])) / incomingDelta
+    );
+  } else {
+    incoming[3] = 1;
+  }
+  updateSharedSceneChannelKeyframe(object, previous.time, channel, { easing: 'bezier', bezier: incoming });
   return true;
 }
 
