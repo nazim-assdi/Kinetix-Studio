@@ -28,6 +28,7 @@ interface ExportModalProps {
   composition: CompositionSettings;
   tracks: TimelineTrack[];
   clips: TimelineClip[];
+  assets: ProjectAsset[];
   mediaCache: MediaCache;
   playheadTime?: number;
   selectedClipId?: string | null;
@@ -91,6 +92,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   composition,
   tracks,
   clips,
+  assets,
   mediaCache,
   playheadTime = 0,
   selectedClipId = null,
@@ -277,6 +279,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         startSec,
         endSec,
         fps: exportFps,
+        sourcePathsByAssetId: Object.fromEntries(
+          assets.filter((asset) => Boolean(asset.sourcePath)).map((asset) => [asset.id, asset.sourcePath!]),
+        ),
         onProgress: (done, total) => {
           setProgress(total > 0 ? Math.min(8, Math.round((done / total) * 8)) : 8);
           setFrameLabel(`Mixing audio ${done}/${total}`);
