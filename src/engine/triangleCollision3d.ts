@@ -31,7 +31,7 @@ type ColliderWorldNode = {
   bounds: THREE.Box3;
   left: ColliderWorldNode | null;
   right: ColliderWorldNode | null;
-  mesh: THREE.Mesh | null;
+  entry: ColliderWorldEntry | null;
 };
 type ColliderWorldEntry = {
   mesh: THREE.Mesh;
@@ -104,8 +104,8 @@ export class TriangleColliderBroadPhase {
     while (this.queryStack.length) {
       const node = this.queryStack.pop()!;
       if (!node.bounds.intersectsBox(bounds)) continue;
-      if (node.mesh) {
-        output.push(node.mesh);
+      if (node.entry) {
+        output.push(node.entry.mesh);
         continue;
       }
       if (node.left) this.queryStack.push(node.left);
@@ -117,7 +117,7 @@ export class TriangleColliderBroadPhase {
   private buildNode(entries: ColliderWorldEntry[]): ColliderWorldNode {
     const bounds = new THREE.Box3();
     for (const entry of entries) bounds.union(entry.bounds);
-    if (entries.length === 1) return { bounds, left: null, right: null, mesh: entries[0].mesh };
+    if (entries.length === 1) return { bounds, left: null, right: null, entry: entries[0] };
     const centroidBounds = new THREE.Box3();
     const center = new THREE.Vector3();
     for (const entry of entries) {
@@ -127,22 +127,22 @@ export class TriangleColliderBroadPhase {
     const extent = centroidBounds.getSize(new THREE.Vector3());
     const axis = extent.x >= extent.y && extent.x >= extent.z ? 'x'
       : extent.y >= extent.z ? 'y' : 'z';
+    const axisIndex = axis === 'x' ? 0 : axis === 'y' ? 1 : 2;
     entries.sort((a, b) =>
-      a.bounds.getCenter(center).getComponent(axis === 'x' ? 0 : axis === 'y' ? 1 : 2) -
-      b.bounds.getCenter(new THREE.Vector3()).getComponent(axis === 'x' ? 0 : axis === 'y' ? 1 : 2));
+      (a.bounds.min.getComponent(axisIndex) + a.bounds.max.getComponent(axisIndex)) -
+      (b.bounds.min.getComponent(axisIndex) + b.bounds.max.getComponent(axisIndex)));
     const middle = Math.floor(entries.length / 2);
     return {
       bounds,
       left: this.buildNode(entries.slice(0, middle)),
       right: this.buildNode(entries.slice(middle)),
-      mesh: null,
+      entry: null,
     };
   }
 
   private refitNode(node: ColliderWorldNode): void {
-    if (node.mesh) {
-      const entry = this.entries.find((candidate) => candidate.mesh === node.mesh);
-      if (entry) node.bounds.copy(entry.bounds);
+    if (node.entry) {
+      node.bounds.copy(node.entry.bounds);
       return;
     }
     node.bounds.makeEmpty();
