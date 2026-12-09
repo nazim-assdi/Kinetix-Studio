@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TimelineClip } from '../types/editor';
 import { splitClipAtTime, trimClipEdge } from './timelineOps';
-import { getClipLocalTime } from './keyframes';
+import { getClipLocalTime, getClipSourceElapsedTime, getClipSpeedAtLocalTime } from './keyframes';
 import { getClipAudioSourceWindow } from '../renderer/offlineAudioRenderer';
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {
@@ -87,4 +87,43 @@ test('offline audio source windows clamp against media bounds for forward and re
     getClipAudioSourceWindow(reversed, 10, 0, 3),
     { sourceOffset: 0, sourceDuration: 2 },
   );
+});
+
+test('reversed speed-ramped playback starts from the integrated source-range end', () => {
+  const ramped = makeClip({
+    duration: 4,
+    sourceIn: 1,
+    reversed: true,
+    speed: 1,
+    speedRamp: [
+      { id: 'ramp-start', time: 0, speed: 1 },
+      { id: 'ramp-mid', time: 2, speed: 2 },
+      { id: 'ramp-end', time: 4, speed: 1 },
+    ],
+  });
+  assert.equal(getClipLocalTime(ramped, 0), 6);
+  assert.equal(getClipLocalTime(ramped, 2), 3);
+  assert.equal(getClipLocalTime(ramped, 4), 0);
+});
+
+test('split clips carry speed-ramp boundary speed and integrated source offset', () => {
+  const original = makeClip({
+    duration: 4,
+    sourceIn: 1,
+    speed: 1,
+    speedRamp: [
+      { id: 'ramp-start', time: 0, speed: 1 },
+      { id: 'ramp-mid', time: 2, speed: 2 },
+      { id: 'ramp-end', time: 4, speed: 1 },
+    ],
+  });
+  const split = splitClipAtTime(original, 2);
+  assert.ok(split);
+  const [left, right] = split;
+  assert.equal(left.sourceIn, 1);
+  assert.equal(right.sourceIn, 4);
+  assert.equal(getClipSpeedAtLocalTime(left, 2), 2);
+  assert.equal(getClipSpeedAtLocalTime(right, 0), 2);
+  assert.ok(Math.abs(getClipSourceElapsedTime(left, left.duration) - 3) < 0.0001);
+  assert.ok(Math.abs(getClipSourceElapsedTime(right, right.duration) - 3) < 0.0001);
 });
