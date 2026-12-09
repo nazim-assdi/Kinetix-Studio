@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { resolveTriangleMeshCollisions, TriangleSelfCollisionSolver } from './triangleCollision3d';
 
 export interface FEMSoftBodySettings {
   gravity: number;
@@ -229,6 +230,8 @@ export function createFEMSoftBodyRig(
     surfaceIndices[index] = remap[Number(sourceIndices[index])];
   }
   const indices = surfaceIndices;
+  const selfCollisionIndices = Uint32Array.from(surfaceIndices, (index) => index + 1);
+  const selfCollisionSolver = new TriangleSelfCollisionSolver(selfCollisionIndices, surfaceCount + 1, 0.025);
   const initialCentre = new THREE.Vector3(0, 0, 0.2);
   const tetrahedra: Tetrahedron[] = [];
   const mass = new Float64Array(surfaceCount + 1);
@@ -394,7 +397,11 @@ export function createFEMSoftBodyRig(
     }
   };
 
-  const stepSubstep = (dt: number, colliders?: readonly THREE.Box3[]) => {
+  const stepSubstep = (
+    dt: number,
+    colliders?: readonly THREE.Box3[],
+    triangleColliders?: readonly THREE.Mesh[],
+  ) => {
     collisionPreviousPositions.set(positions);
     force.fill(0);
     const young = THREE.MathUtils.clamp(settings.youngsModulus, 100, 20000) *
@@ -427,6 +434,8 @@ export function createFEMSoftBodyRig(
       }
     }
     collide(colliders);
+    resolveTriangleMeshCollisions(root, positions, collisionPreviousPositions, mass, triangleColliders, 0.025, velocity);
+    selfCollisionSolver.solve(positions, mass, undefined, velocity);
   };
 
   let disposed = false;
@@ -435,7 +444,7 @@ export function createFEMSoftBodyRig(
     type: 'fem-soft-body' as const,
     settings,
     backend: 'CPU corotational tetrahedral FEM',
-    step(deltaSeconds: number, colliders?: readonly THREE.Box3[]) {
+    step(deltaSeconds: number, colliders?: readonly THREE.Box3[], triangleColliders?: readonly THREE.Mesh[]) {
       if (disposed) return;
       const dt = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
       if (dt <= 0) return;
@@ -449,7 +458,7 @@ export function createFEMSoftBodyRig(
       let substeps = 0;
       const maxSubstepsPerUpdate = 128;
       while (stepAccumulator + 1e-8 >= stableStep && substeps < maxSubstepsPerUpdate) {
-        stepSubstep(stableStep, colliders);
+        stepSubstep(stableStep, colliders, triangleColliders);
         stepAccumulator -= stableStep;
         substeps += 1;
       }
