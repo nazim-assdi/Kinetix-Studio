@@ -316,9 +316,11 @@ function readSnapshot(object: THREE.Object3D): InspectorSnapshot {
 }
 
 /**
- * Collect visible static triangle meshes for deformable-surface collision.
- * Simulation-owned meshes and editor helpers are excluded to avoid feedback
- * loops; the triangle BVH itself is cached by geometry in triangleCollision3d.
+ * Collect visible triangle meshes for deformable-surface collision.
+ * Solid Cloth/Soft Body/FEM rigs can collide with one another; each rig skips
+ * its own descendant meshes. Fluid and hair meshes are excluded from this CPU
+ * triangle-contact path because their surface counts and motion patterns differ.
+ * The triangle BVH is geometry-cached by triangleCollision3d.
  */
 function collectTriangleColliderMeshes(scene: THREE.Scene): THREE.Mesh[] {
   const colliders: THREE.Mesh[] = [];
@@ -328,9 +330,10 @@ function collectTriangleColliderMeshes(scene: THREE.Scene): THREE.Mesh[] {
       (mesh as THREE.SkinnedMesh).isSkinnedMesh || !mesh.visible || !mesh.geometry?.getAttribute('position')) return;
     let ancestor: THREE.Object3D | null = mesh;
     while (ancestor && ancestor !== scene) {
+      const simulation = ancestor.userData.kinetixSimulation as SceneSimulationRig | undefined;
       if (!ancestor.visible || ancestor.userData.kinetixStudioHelper ||
-        ancestor.userData.kinetixSimulation || ancestor.userData.kinetixVolumeRig ||
-        ancestor.userData.kinetixParticleEmitter) return;
+        ancestor.userData.kinetixVolumeRig || ancestor.userData.kinetixParticleEmitter ||
+        simulation?.type === 'fluid' || simulation?.type === 'hair') return;
       ancestor = ancestor.parent;
     }
     const position = mesh.geometry.getAttribute('position');
