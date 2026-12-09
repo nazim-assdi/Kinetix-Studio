@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { X, Film, CheckCircle2, AlertCircle, Camera, FolderOpen } from 'lucide-react';
 import {
   CompositionSettings,
   TimelineClip,
   TimelineTrack,
+  ViewportOrbitState,
 } from '../types/editor';
 import {
   awaitMediaReadyForFrame,
@@ -13,6 +14,7 @@ import {
   settleNativeOpenFxFrame,
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
+import { Timeline3DViewport } from './Timeline3DViewport';
 import type { ProjectAsset } from '../types/editor';
 import { resolveExportRange } from '../engine/exportRange';
 import {
@@ -29,6 +31,9 @@ interface ExportModalProps {
   tracks: TimelineTrack[];
   clips: TimelineClip[];
   assets: ProjectAsset[];
+  sharedSceneDocument: string;
+  orbitView: ViewportOrbitState;
+  orbitViewActive: boolean;
   mediaCache: MediaCache;
   playheadTime?: number;
   selectedClipId?: string | null;
@@ -93,6 +98,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   tracks,
   clips,
   assets,
+  sharedSceneDocument,
+  orbitView,
+  orbitViewActive,
   mediaCache,
   playheadTime = 0,
   selectedClipId = null,
@@ -114,8 +122,43 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [frameLabel, setFrameLabel] = useState<string>('');
   const [completedRender, setCompletedRender] = useState<{ id: string; name: string; size: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [orbitExportSurface, setOrbitExportSurface] = useState<{
+    width: number; height: number; composition: CompositionSettings;
+    tracks: TimelineTrack[]; clips: TimelineClip[]; sharedSceneDocument: string;
+    orbit: ViewportOrbitState; mediaCache: MediaCache; frameRequest: number;
+    playheadTime: number; frameDelta: number;
+  } | null>(null);
   const abortRef = useRef(false);
   const activeRenderIdRef = useRef<string | null>(null);
+  const orbitSurfaceReadyResolverRef = useRef<(() => void) | null>(null);
+  const orbitSurfaceReadyRejectRef = useRef<((error: Error) => void) | null>(null);
+  const orbitSurfaceReadyTimerRef = useRef<number | null>(null);
+  const orbitFrameSequenceRef = useRef(0);
+  const orbitOutputContextRef = useRef<CanvasRenderingContext2D | null>(null);
+  const orbitFrameWaitersRef = useRef(new Map<number, { resolve: () => void; reject: (error: Error) => void; timer: number }>());
+  const handleOrbitExportReady = useCallback(() => {
+    if (orbitSurfaceReadyTimerRef.current !== null) window.clearTimeout(orbitSurfaceReadyTimerRef.current);
+    orbitSurfaceReadyTimerRef.current = null;
+    orbitSurfaceReadyRejectRef.current = null;
+    const resolve = orbitSurfaceReadyResolverRef.current;
+    orbitSurfaceReadyResolverRef.current = null;
+    resolve?.();
+  }, []);
+  const handleOrbitFrameRendered = useCallback((requestId: number, sourceCanvas: HTMLCanvasElement) => {
+    const waiter = orbitFrameWaitersRef.current.get(requestId);
+    if (!waiter) return;
+    orbitFrameWaitersRef.current.delete(requestId);
+    window.clearTimeout(waiter.timer);
+    try {
+      const output = orbitOutputContextRef.current;
+      if (!output) throw new Error('Orbit export output canvas is not available.');
+      output.clearRect(0, 0, output.canvas.width, output.canvas.height);
+      output.drawImage(sourceCanvas, 0, 0, output.canvas.width, output.canvas.height);
+      waiter.resolve();
+    } catch (error) {
+      waiter.reject(error instanceof Error ? error : new Error('Could not capture the Orbit 3D frame.'));
+    }
+  }, []);
 
   useEffect(() => {
     setExportFps(composition.fps);
