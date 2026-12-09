@@ -42,17 +42,18 @@ test('simulation configuration survives project scene serialization and rehydrat
   const restored = parseShared3DScene(document);
   assert.ok(restored);
   assert.equal(hydrateSharedSceneSimulations(restored), 1);
-  let restoredRig: SceneSimulationRig | null = null;
+  const restoredRigs: SceneSimulationRig[] = [];
   let restoredId = '';
   restored.traverse((object) => {
     if (object.userData.kinetixId === 'persistent-fem') {
-      restoredRig = object.userData.kinetixSimulation as SceneSimulationRig;
+      restoredRigs.push(object.userData.kinetixSimulation as SceneSimulationRig);
       restoredId = String(object.userData.kinetixId);
     }
   });
+  const restoredRig = restoredRigs[0];
   assert.equal(restoredId, 'persistent-fem');
   assert.ok(restoredRig);
-  assert.equal(restoredRig!.type, 'fem-soft-body');
-  assert.equal(restoredRig!.settings.youngsModulus, 4200);
+  assert.equal(restoredRig.type, 'fem-soft-body');
+  assert.equal(restoredRig.settings.youngsModulus, 4200);
   disposeSharedSceneSimulations(restored);
 });
