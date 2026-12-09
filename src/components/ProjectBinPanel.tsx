@@ -75,7 +75,7 @@ import { EffectTemplateShelf } from './EffectTemplateShelf';
 import { OnlineAssetLibrary } from './OnlineAssetLibrary';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
 import { PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
-import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG, renderGraphicPngDataUrl, renderGraphicSvgDataUrl, renderIconPngDataUrl, renderTransparentPngDataUrl } from '../data/graphicAssetLibrary';
+import { GRAPHIC_ICON_CATALOG, TRANSPARENT_PNG_CATALOG, renderGraphicPngDataUrl, renderGraphicSvgDataUrl } from '../data/graphicAssetLibrary';
 
 export type { LeftDockTab } from '../types/editor';
 
@@ -1222,11 +1222,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <div className="grid grid-cols-4 gap-1">
                   {GRAPHIC_ICON_CATALOG.slice(0, 4).map((preset) => (
                     <div key={preset.id} className="overflow-hidden rounded border border-[#34445A] bg-[#F2F5FA]">
-                      <img src={renderIconPngDataUrl(preset.iconPresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
+                      <img src={renderGraphicSvgDataUrl(preset.iconPresetId ?? '', 'icon') ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
                     </div>
                   ))}
                 </div>
-                <p className="text-[9px] leading-4 text-[#9CB0CA]">1,000 icon artworks across computer hardware, devices, networking, cloud, cybersecurity, AI, office, business and faceless professionals. Export as real editable SVG vectors or transparent 2048/4096 PNG.</p>
+                <p className="text-[9px] leading-4 text-[#9CB0CA]">One editable SVG master per icon family. Add it to the Timeline, then change its artwork colour without creating another preset. Export SVG or transparent PNG.</p>
                 <button type="button" onClick={() => { setCategoryFilter('Icon Sets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
                   className="w-full rounded bg-[#294C78] px-2 py-1.5 text-[9px] font-semibold text-[#DCEBFF] hover:bg-[#365F91]">
                   Browse all {GRAPHIC_ICON_CATALOG.length.toLocaleString()} icons
@@ -1235,18 +1235,18 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             </details>
             <details className="group overflow-hidden rounded border border-[#684A37] bg-[#201811]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#493524] bg-[#302216] px-2.5 py-2 text-[10px] font-semibold text-[#F2D8B5] hover:bg-[#3B2A1C]">
-                <span>Transparent PNG Assets<span className="ml-1.5 text-[9px] font-normal text-[#C2A17B]">1,000 cutouts</span></span>
+                <span>Transparent Graphic Masters<span className="ml-1.5 text-[9px] font-normal text-[#C2A17B]">{TRANSPARENT_PNG_CATALOG.length} designs</span></span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#D0AD82] transition-transform group-open:rotate-180" />
               </summary>
               <div className="space-y-2 p-2">
                 <div className="grid grid-cols-4 gap-1">
                   {TRANSPARENT_PNG_CATALOG.slice(0, 4).map((preset) => (
                     <div key={preset.id} className="overflow-hidden rounded border border-[#57422D] bg-[linear-gradient(45deg,#26313A_25%,transparent_25%,transparent_75%,#26313A_75%),linear-gradient(45deg,#26313A_25%,#101820_25%,#101820_75%,#26313A_75%)] bg-[length:14px_14px] bg-[position:0_0,7px_7px]">
-                      <img src={renderTransparentPngDataUrl(preset.pngAssetPresetId ?? '', 96) ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
+                      <img src={renderGraphicSvgDataUrl(preset.pngAssetPresetId ?? '', 'png') ?? ''} alt={preset.name} className="aspect-square w-full object-contain" />
                     </div>
                   ))}
                 </div>
-                <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 alpha-transparent vector-style cutouts: laptops, PCs, servers, phones, company buildings, faceless professionals, teams, meetings, developers and commerce. Export SVG or 2048/4096 transparent PNG with no background.</p>
+                <p className="text-[9px] leading-4 text-[#C3AC92]">One transparent vector master per family: laptops, PCs, servers, phones, buildings, teams, developers and commerce. Recolour the SVG after adding it to the Timeline; export PNG when you need a flattened copy.</p>
                 <button type="button" onClick={() => { setCategoryFilter('PNG Assets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
                   className="w-full rounded bg-[#67462B] px-2 py-1.5 text-[9px] font-semibold text-[#FFF0D8] hover:bg-[#805A38]">
                   Browse all {TRANSPARENT_PNG_CATALOG.length.toLocaleString()} PNG assets
@@ -1593,9 +1593,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           {preset.texturePresetId ? (
                             <img src={renderProceduralTextureDataUrl(preset.texturePresetId, 128) ?? ''} alt={preset.name + ' texture preview'} className="absolute inset-0 h-full w-full object-cover" />
                           ) : preset.iconPresetId ? (
-                            <img src={renderIconPngDataUrl(preset.iconPresetId, 160) ?? ''} alt={preset.name + ' transparent icon preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
+                            <img src={renderGraphicSvgDataUrl(preset.iconPresetId, 'icon') ?? ''} alt={preset.name + ' transparent icon preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
                           ) : preset.pngAssetPresetId ? (
-                            <img src={renderTransparentPngDataUrl(preset.pngAssetPresetId, 160) ?? ''} alt={preset.name + ' transparent PNG preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
+                            <img src={renderGraphicSvgDataUrl(preset.pngAssetPresetId, 'png') ?? ''} alt={preset.name + ' transparent PNG preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
                           ) : (
                             <>
                               <div className="absolute inset-y-0 left-1/2 w-px bg-white/30" />
