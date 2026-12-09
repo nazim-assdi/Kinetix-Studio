@@ -1,0 +1,455 @@
+import * as THREE from 'three';
+
+type TriangleBvhNode = {
+  bounds: THREE.Box3;
+  start: number;
+  end: number;
+  left: TriangleBvhNode | null;
+  right: TriangleBvhNode | null;
+};
+
+const triangleBvhCache = new WeakMap<THREE.BufferGeometry, {
+  positionVersion: number;
+  indexVersion: number;
+  bvh: TriangleSurfaceBvh;
+}>();
+
+/**
+ * Median-split triangle BVH for static-topology Three.js geometries.
+ * The tree is cached by geometry; object transforms are evaluated per query.
+ */
+export class TriangleSurfaceBvh {
+  readonly geometry: THREE.BufferGeometry;
+  readonly position: THREE.BufferAttribute;
+  readonly index: THREE.BufferAttribute | null;
+  readonly triangleCount: number;
+  private readonly orderedTriangles: number[];
+  private readonly triangleBounds: Float32Array;
+  private readonly root: TriangleBvhNode | null;
+  private readonly centroidScratch = new THREE.Vector3();
+
+  constructor(geometry: THREE.BufferGeometry, leafSize = 8) {
+    const position = geometry.getAttribute('position');
+    if (!position || position.itemSize < 3) throw new Error('Triangle collider geometry needs a 3D position attribute.');
+    this.geometry = geometry;
+    this.position = position as THREE.BufferAttribute;
+    this.index = geometry.index;
+    const elementCount = this.index ? this.index.count : this.position.count;
+    this.triangleCount = Math.floor(elementCount / 3);
+    if (this.triangleCount < 1) throw new Error('Triangle collider geometry has no triangles.');
+    this.orderedTriangles = Array.from({ length: this.triangleCount }, (_, index) => index);
+    this.triangleBounds = new Float32Array(this.triangleCount * 6);
+    const triangle = new THREE.Triangle();
+    const bounds = new THREE.Box3();
+    const centroid = new THREE.Vector3();
+    for (let id = 0; id < this.triangleCount; id++) {
+      this.readTriangle(id, triangle);
+      bounds.makeEmpty().setFromPoints([triangle.a, triangle.b, triangle.c]);
+      const offset = id * 6;
+      this.triangleBounds[offset] = bounds.min.x;
+      this.triangleBounds[offset + 1] = bounds.min.y;
+      this.triangleBounds[offset + 2] = bounds.min.z;
+      this.triangleBounds[offset + 3] = bounds.max.x;
+      this.triangleBounds[offset + 4] = bounds.max.y;
+      this.triangleBounds[offset + 5] = bounds.max.z;
+    }
+    this.root = this.buildNode(0, this.triangleCount, Math.max(2, leafSize));
+  }
+
+  readTriangle(id: number, target: THREE.Triangle): THREE.Triangle {
+    const first = id * 3;
+    const ia = this.index ? this.index.getX(first) : first;
+    const ib = this.index ? this.index.getX(first + 1) : first + 1;
+    const ic = this.index ? this.index.getX(first + 2) : first + 2;
+    target.a.fromBufferAttribute(this.position, ia);
+    target.b.fromBufferAttribute(this.position, ib);
+    target.c.fromBufferAttribute(this.position, ic);
+    return target;
+  }
+
+  query(bounds: THREE.Box3, visit: (triangleId: number) => void): void {
+    if (!this.root) return;
+    const stack: TriangleBvhNode[] = [this.root];
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (!node.bounds.intersectsBox(bounds)) continue;
+      if (node.left || node.right) {
+        if (node.left) stack.push(node.left);
+        if (node.right) stack.push(node.right);
+        continue;
+      }
+      for (let cursor = node.start; cursor < node.end; cursor++) {
+        const id = this.orderedTriangles[cursor];
+        const offset = id * 6;
+        if (
+          this.triangleBounds[offset] <= bounds.max.x && this.triangleBounds[offset + 3] >= bounds.min.x &&
+          this.triangleBounds[offset + 1] <= bounds.max.y && this.triangleBounds[offset + 4] >= bounds.min.y &&
+          this.triangleBounds[offset + 2] <= bounds.max.z && this.triangleBounds[offset + 5] >= bounds.min.z
+        ) visit(id);
+      }
+    }
+  }
+
+  private buildNode(start: number, end: number, leafSize: number): TriangleBvhNode {
+    const bounds = new THREE.Box3();
+    const centroidBounds = new THREE.Box3();
+    const offsetFor = (id: number) => id * 6;
+    for (let cursor = start; cursor < end; cursor++) {
+      const offset = offsetFor(this.orderedTriangles[cursor]);
+      bounds.expandByPoint(new THREE.Vector3(
+        this.triangleBounds[offset], this.triangleBounds[offset + 1], this.triangleBounds[offset + 2],
+      ));
+      bounds.expandByPoint(new THREE.Vector3(
+        this.triangleBounds[offset + 3], this.triangleBounds[offset + 4], this.triangleBounds[offset + 5],
+      ));
+      this.centroidScratch.set(
+        (this.triangleBounds[offset] + this.triangleBounds[offset + 3]) * 0.5,
+        (this.triangleBounds[offset + 1] + this.triangleBounds[offset + 4]) * 0.5,
+        (this.triangleBounds[offset + 2] + this.triangleBounds[offset + 5]) * 0.5,
+      );
+      centroidBounds.expandByPoint(this.centroidScratch);
+    }
+    const node: TriangleBvhNode = { bounds, start, end, left: null, right: null };
+    if (end - start <= leafSize) return node;
+    const size = centroidBounds.getSize(new THREE.Vector3());
+    const axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+    const sorted = this.orderedTriangles.slice(start, end).sort((a, b) => {
+      const ao = offsetFor(a), bo = offsetFor(b);
+      const ac = (this.triangleBounds[ao + axis] + this.triangleBounds[ao + axis + 3]) * 0.5;
+      const bc = (this.triangleBounds[bo + axis] + this.triangleBounds[bo + axis + 3]) * 0.5;
+      return ac - bc;
+    });
+    for (let index = 0; index < sorted.length; index++) this.orderedTriangles[start + index] = sorted[index];
+    const middle = start + Math.floor((end - start) / 2);
+    node.left = this.buildNode(start, middle, leafSize);
+    node.right = this.buildNode(middle, end, leafSize);
+    return node;
+  }
+}
+
+function getTriangleSurfaceBvh(geometry: THREE.BufferGeometry): TriangleSurfaceBvh {
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!position) throw new Error('Triangle collider has no position attribute.');
+  const index = geometry.index;
+  const cached = triangleBvhCache.get(geometry);
+  if (cached && cached.positionVersion === position.version && cached.indexVersion === (index?.version ?? -1)) {
+    return cached.bvh;
+  }
+  const bvh = new TriangleSurfaceBvh(geometry);
+  triangleBvhCache.set(geometry, {
+    positionVersion: position.version,
+    indexVersion: index?.version ?? -1,
+    bvh,
+  });
+  return bvh;
+}
+
+type ColliderScratch = {
+  inverseWorld: THREE.Matrix4;
+  normalMatrix: THREE.Matrix3;
+  worldScale: THREE.Vector3;
+  startLocal: THREE.Vector3;
+  endLocal: THREE.Vector3;
+  resolvedLocal: THREE.Vector3;
+  startWorld: THREE.Vector3;
+  endWorld: THREE.Vector3;
+  resolvedWorld: THREE.Vector3;
+  queryBounds: THREE.Box3;
+  triangle: THREE.Triangle;
+  normal: THREE.Vector3;
+  orientedNormal: THREE.Vector3;
+  closestPoint: THREE.Vector3;
+  candidate: THREE.Vector3;
+  surfacePoint: THREE.Vector3;
+  velocity: THREE.Vector3;
+};
+
+const colliderScratchCache = new WeakMap<THREE.Mesh, ColliderScratch>();
+
+function getColliderScratch(mesh: THREE.Mesh): ColliderScratch {
+  let scratch = colliderScratchCache.get(mesh);
+  if (!scratch) {
+    scratch = {
+      inverseWorld: new THREE.Matrix4(),
+      normalMatrix: new THREE.Matrix3(),
+      worldScale: new THREE.Vector3(),
+      startLocal: new THREE.Vector3(),
+      endLocal: new THREE.Vector3(),
+      resolvedLocal: new THREE.Vector3(),
+      startWorld: new THREE.Vector3(),
+      endWorld: new THREE.Vector3(),
+      resolvedWorld: new THREE.Vector3(),
+      queryBounds: new THREE.Box3(),
+      triangle: new THREE.Triangle(),
+      normal: new THREE.Vector3(),
+      orientedNormal: new THREE.Vector3(),
+      closestPoint: new THREE.Vector3(),
+      candidate: new THREE.Vector3(),
+      surfacePoint: new THREE.Vector3(),
+      velocity: new THREE.Vector3(),
+    };
+    colliderScratchCache.set(mesh, scratch);
+  }
+  return scratch;
+}
+
+/**
+ * Resolve swept simulation vertices against actual scene-mesh triangles.
+ * It handles face crossings and endpoint sphere-to-triangle proximity; edge
+ * contacts are covered by endpoint proximity, but this is not a full swept
+ * sphere/triangle CCD solver.
+ */
+export function resolveTriangleMeshCollisions(
+  root: THREE.Object3D,
+  positions: Float32Array,
+  previous: Float32Array,
+  inverseMass: ArrayLike<number>,
+  colliders: readonly THREE.Mesh[] | undefined,
+  radius = 0.02,
+  velocities?: Float64Array | Float32Array,
+): number {
+  if (!colliders?.length) return 0;
+  root.updateWorldMatrix(true, false);
+  const rootInverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const startWorld = new THREE.Vector3();
+  const endWorld = new THREE.Vector3();
+  const rootLocal = new THREE.Vector3();
+  let contacts = 0;
+
+  for (const mesh of colliders) {
+    if (!mesh.visible || mesh === root || mesh.userData.kinetixStudioHelper) continue;
+    mesh.updateWorldMatrix(true, false);
+    const geometry = mesh.geometry;
+    if (!geometry?.getAttribute('position')) continue;
+    const bvh = getTriangleSurfaceBvh(geometry);
+    const scratch = getColliderScratch(mesh);
+    scratch.inverseWorld.copy(mesh.matrixWorld).invert();
+    scratch.normalMatrix.getNormalMatrix(mesh.matrixWorld);
+    mesh.getWorldScale(scratch.worldScale);
+    const minScale = Math.max(1e-5, Math.min(
+      Math.abs(scratch.worldScale.x), Math.abs(scratch.worldScale.y), Math.abs(scratch.worldScale.z),
+    ));
+    const localRadius = radius / minScale;
+
+    for (let vertex = 0; vertex < inverseMass.length; vertex++) {
+      if (inverseMass[vertex] <= 0) continue;
+      const offset = vertex * 3;
+      rootLocal.set(previous[offset], previous[offset + 1], previous[offset + 2]);
+      startWorld.copy(rootLocal).applyMatrix4(root.matrixWorld);
+      rootLocal.set(positions[offset], positions[offset + 1], positions[offset + 2]);
+      endWorld.copy(rootLocal).applyMatrix4(root.matrixWorld);
+      scratch.startLocal.copy(startWorld).applyMatrix4(scratch.inverseWorld);
+      scratch.endLocal.copy(endWorld).applyMatrix4(scratch.inverseWorld);
+      scratch.queryBounds.min.copy(scratch.startLocal).min(scratch.endLocal);
+      scratch.queryBounds.max.copy(scratch.startLocal).max(scratch.endLocal);
+      scratch.queryBounds.expandByScalar(localRadius);
+      let earliestTime = Infinity;
+      let nearestDistanceSq = localRadius * localRadius;
+      let hit = false;
+      scratch.resolvedLocal.copy(scratch.endLocal);
+
+      bvh.query(scratch.queryBounds, (triangleId) => {
+        bvh.readTriangle(triangleId, scratch.triangle);
+        scratch.triangle.getNormal(scratch.normal);
+        if (scratch.normal.lengthSq() < 1e-12) return;
+        const startSide = scratch.startLocal.clone().sub(scratch.triangle.a).dot(scratch.normal);
+        let side = startSide >= 0 ? 1 : -1;
+        if (Math.abs(startSide) < 1e-8) {
+          const endSide = scratch.endLocal.clone().sub(scratch.triangle.a).dot(scratch.normal);
+          side = endSide <= 0 ? -1 : 1;
+        }
+        const endSide = scratch.endLocal.clone().sub(scratch.triangle.a).dot(scratch.normal) * side;
+        const startDistance = Math.abs(startSide);
+        if (startDistance > localRadius && endSide <= localRadius && startDistance - endSide > 1e-10) {
+          const time = (startDistance - localRadius) / (startDistance - endSide);
+          if (time >= 0 && time <= 1 && time < earliestTime) {
+            scratch.candidate.lerpVectors(scratch.startLocal, scratch.endLocal, time);
+            scratch.surfacePoint.copy(scratch.candidate).addScaledVector(scratch.normal, -side * localRadius);
+            if (scratch.triangle.containsPoint(scratch.surfacePoint)) {
+              earliestTime = time;
+              scratch.resolvedLocal.copy(scratch.candidate);
+              scratch.orientedNormal.copy(scratch.normal).multiplyScalar(side);
+              hit = true;
+            }
+          }
+        }
+
+        scratch.triangle.closestPointToPoint(scratch.endLocal, scratch.closestPoint);
+        const distanceSq = scratch.closestPoint.distanceToSquared(scratch.endLocal);
+        if (distanceSq < nearestDistanceSq && !hit) {
+          nearestDistanceSq = distanceSq;
+          scratch.orientedNormal.copy(scratch.endLocal).sub(scratch.closestPoint);
+          if (scratch.orientedNormal.lengthSq() < 1e-12) {
+            scratch.orientedNormal.copy(scratch.normal).multiplyScalar(side);
+          } else {
+            scratch.orientedNormal.normalize();
+          }
+          scratch.resolvedLocal.copy(scratch.closestPoint).addScaledVector(scratch.orientedNormal, localRadius);
+        }
+      });
+
+      if (!hit && nearestDistanceSq >= localRadius * localRadius) continue;
+      scratch.resolvedWorld.copy(scratch.resolvedLocal).applyMatrix4(mesh.matrixWorld);
+      endWorld.copy(scratch.resolvedWorld);
+      rootLocal.copy(endWorld).applyMatrix4(rootInverse);
+      positions[offset] = rootLocal.x;
+      positions[offset + 1] = rootLocal.y;
+      positions[offset + 2] = rootLocal.z;
+
+      scratch.orientedNormal.applyMatrix3(scratch.normalMatrix).normalize();
+      scratch.velocity.copy(endWorld).sub(startWorld);
+      const normalVelocity = scratch.velocity.dot(scratch.orientedNormal);
+      if (normalVelocity < 0) scratch.velocity.addScaledVector(scratch.orientedNormal, -normalVelocity);
+      if (velocities) {
+        const vx = velocities[offset], vy = velocities[offset + 1], vz = velocities[offset + 2];
+        const worldVelocity = scratch.velocity.set(vx, vy, vz).applyMatrix3(new THREE.Matrix3().extractRotation(root.matrixWorld));
+        const normalSpeed = worldVelocity.dot(scratch.orientedNormal);
+        if (normalSpeed < 0) worldVelocity.addScaledVector(scratch.orientedNormal, -normalSpeed);
+        const localVelocity = worldVelocity.applyMatrix3(new THREE.Matrix3().getNormalMatrix(root.matrixWorld));
+        velocities[offset] = localVelocity.x;
+        velocities[offset + 1] = localVelocity.y;
+        velocities[offset + 2] = localVelocity.z;
+      } else {
+        const tangentPrevious = endWorld.sub(scratch.velocity);
+        rootLocal.copy(tangentPrevious).applyMatrix4(rootInverse);
+        previous[offset] = rootLocal.x;
+        previous[offset + 1] = rootLocal.y;
+        previous[offset + 2] = rootLocal.z;
+      }
+      contacts += 1;
+    }
+  }
+  return contacts;
+}
+
+type SelfTriangle = { a: number; b: number; c: number; id: number };
+
+/**
+ * Vertex-versus-face self contact for folded cloth and deforming closed shells.
+ * Triangles are broad-phased in a per-step spatial hash; topological one-ring
+ * neighbours are excluded so the solver only resolves non-local surface folds.
+ */
+export class TriangleSelfCollisionSolver {
+  private readonly triangles: SelfTriangle[] = [];
+  private readonly adjacency: Set<number>[];
+  private readonly radius: number;
+  private readonly cellSize: number;
+  private readonly buckets = new Map<string, number[]>();
+  private readonly largeTriangles: number[] = [];
+  private readonly triangle = new THREE.Triangle();
+  private readonly point = new THREE.Vector3();
+  private readonly closest = new THREE.Vector3();
+  private readonly normal = new THREE.Vector3();
+  private readonly direction = new THREE.Vector3();
+
+  constructor(indices: ArrayLike<number>, vertexCount: number, radius = 0.025) {
+    this.radius = Math.max(1e-5, radius);
+    this.cellSize = this.radius * 2;
+    this.adjacency = Array.from({ length: vertexCount }, () => new Set<number>());
+    for (let cursor = 0; cursor + 2 < indices.length; cursor += 3) {
+      const a = Number(indices[cursor]), b = Number(indices[cursor + 1]), c = Number(indices[cursor + 2]);
+      if ([a, b, c].some((value) => !Number.isInteger(value) || value < 0 || value >= vertexCount)) continue;
+      this.triangles.push({ a, b, c, id: this.triangles.length });
+      this.adjacency[a].add(b); this.adjacency[a].add(c);
+      this.adjacency[b].add(a); this.adjacency[b].add(c);
+      this.adjacency[c].add(a); this.adjacency[c].add(b);
+    }
+  }
+
+  solve(
+    positions: Float32Array,
+    inverseMass: ArrayLike<number>,
+    previous?: Float32Array,
+    velocities?: Float32Array | Float64Array,
+  ): number {
+    if (!this.triangles.length || !(this.radius > 0)) return 0;
+    this.buckets.clear();
+    this.largeTriangles.length = 0;
+    const radius = this.radius;
+    const cellSize = this.cellSize;
+    const cell = (value: number) => Math.floor(value / cellSize);
+    const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
+    const add = (bucketKey: string, triangleId: number) => {
+      let bucket = this.buckets.get(bucketKey);
+      if (!bucket) { bucket = []; this.buckets.set(bucketKey, bucket); }
+      bucket.push(triangleId);
+    };
+
+    for (const tri of this.triangles) {
+      const ai = tri.a * 3, bi = tri.b * 3, ci = tri.c * 3;
+      const minX = cell(Math.min(positions[ai], positions[bi], positions[ci]) - radius);
+      const minY = cell(Math.min(positions[ai + 1], positions[bi + 1], positions[ci + 1]) - radius);
+      const minZ = cell(Math.min(positions[ai + 2], positions[bi + 2], positions[ci + 2]) - radius);
+      const maxX = cell(Math.max(positions[ai], positions[bi], positions[ci]) + radius);
+      const maxY = cell(Math.max(positions[ai + 1], positions[bi + 1], positions[ci + 1]) + radius);
+      const maxZ = cell(Math.max(positions[ai + 2], positions[bi + 2], positions[ci + 2]) + radius);
+      const cellCount = (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
+      if (cellCount > 256) {
+        this.largeTriangles.push(tri.id);
+        continue;
+      }
+      for (let x = minX; x <= maxX; x++) for (let y = minY; y <= maxY; y++) for (let z = minZ; z <= maxZ; z++) {
+        add(key(x, y, z), tri.id);
+      }
+    }
+
+    let contacts = 0;
+    const candidateSet = new Set<number>();
+    for (let vertex = 0; vertex < inverseMass.length; vertex++) {
+      if (inverseMass[vertex] <= 0) continue;
+      const offset = vertex * 3;
+      this.point.set(positions[offset], positions[offset + 1], positions[offset + 2]);
+      candidateSet.clear();
+      for (const triId of this.largeTriangles) candidateSet.add(triId);
+      const bucket = this.buckets.get(key(cell(this.point.x), cell(this.point.y), cell(this.point.z)));
+      if (bucket) for (const triId of bucket) candidateSet.add(triId);
+
+      for (const triId of candidateSet) {
+        const tri = this.triangles[triId];
+        if (tri.a === vertex || tri.b === vertex || tri.c === vertex ||
+          this.adjacency[vertex].has(tri.a) || this.adjacency[vertex].has(tri.b) || this.adjacency[vertex].has(tri.c)) continue;
+        this.triangle.a.set(positions[tri.a * 3], positions[tri.a * 3 + 1], positions[tri.a * 3 + 2]);
+        this.triangle.b.set(positions[tri.b * 3], positions[tri.b * 3 + 1], positions[tri.b * 3 + 2]);
+        this.triangle.c.set(positions[tri.c * 3], positions[tri.c * 3 + 1], positions[tri.c * 3 + 2]);
+        this.triangle.closestPointToPoint(this.point, this.closest);
+        const dx = this.point.x - this.closest.x;
+        const dy = this.point.y - this.closest.y;
+        const dz = this.point.z - this.closest.z;
+        const distanceSq = dx * dx + dy * dy + dz * dz;
+        if (distanceSq >= radius * radius) continue;
+        const distance = Math.sqrt(Math.max(0, distanceSq));
+        if (distance > 1e-8) this.direction.set(dx / distance, dy / distance, dz / distance);
+        else {
+          this.triangle.getNormal(this.normal);
+          const sidePoint = previous
+            ? new THREE.Vector3(previous[offset], previous[offset + 1], previous[offset + 2])
+            : this.point;
+          const signed = sidePoint.sub(this.triangle.a).dot(this.normal);
+          if (signed < 0 || (Math.abs(signed) < 1e-8 && vertex % 2 === 0)) this.normal.negate();
+          this.direction.copy(this.normal);
+        }
+        const correction = radius - distance;
+        positions[offset] += this.direction.x * correction;
+        positions[offset + 1] += this.direction.y * correction;
+        positions[offset + 2] += this.direction.z * correction;
+        if (previous) {
+          previous[offset] += this.direction.x * correction;
+          previous[offset + 1] += this.direction.y * correction;
+          previous[offset + 2] += this.direction.z * correction;
+        }
+        if (velocities) {
+          const normalSpeed = velocities[offset] * this.direction.x +
+            velocities[offset + 1] * this.direction.y + velocities[offset + 2] * this.direction.z;
+          if (normalSpeed < 0) {
+            velocities[offset] -= this.direction.x * normalSpeed;
+            velocities[offset + 1] -= this.direction.y * normalSpeed;
+            velocities[offset + 2] -= this.direction.z * normalSpeed;
+          }
+        }
+        this.point.set(positions[offset], positions[offset + 1], positions[offset + 2]);
+        contacts += 1;
+      }
+    }
+    return contacts;
+  }
+}
