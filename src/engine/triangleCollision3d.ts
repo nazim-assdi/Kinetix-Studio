@@ -392,6 +392,14 @@ function getTriangleSurfaceBvh(geometry: THREE.BufferGeometry): TriangleSurfaceB
 
 export type TriangleColliderSource = readonly THREE.Mesh[] | TriangleColliderBroadPhase;
 
+export interface DeformableSurfaceState {
+  positions: Float32Array;
+  previous?: Float32Array;
+  inverseMass: ArrayLike<number>;
+  velocities?: Float32Array | Float64Array;
+  root: THREE.Object3D;
+}
+
 type ColliderScratch = {
   inverseWorld: THREE.Matrix4;
   normalMatrix: THREE.Matrix3;
@@ -822,6 +830,20 @@ export class TriangleSelfCollisionSolver {
   };
   private readonly triangle = new THREE.Triangle();
   private readonly triangleB = new THREE.Triangle();
+  private readonly peerLocalTriangle = new THREE.Triangle();
+  private readonly peerWorldTriangleA = new THREE.Triangle();
+  private readonly peerWorldTriangleB = new THREE.Triangle();
+  private readonly peerCandidates: THREE.Mesh[] = [];
+  private readonly peerWorldBounds = new THREE.Box3();
+  private readonly peerLocalBounds = new THREE.Box3();
+  private readonly peerInverseWorld = new THREE.Matrix4();
+  private readonly peerRootLinear = new THREE.Matrix3();
+  private readonly peerRootLinearInverse = new THREE.Matrix3();
+  private readonly peerMeshLinear = new THREE.Matrix3();
+  private readonly peerMeshLinearInverse = new THREE.Matrix3();
+  private readonly peerDelta = new THREE.Vector3();
+  private readonly peerTargetDelta = new THREE.Vector3();
+  private readonly peerVelocity = new THREE.Vector3();
   private readonly point = new THREE.Vector3();
   private readonly closest = new THREE.Vector3();
   private readonly normal = new THREE.Vector3();
@@ -974,6 +996,191 @@ export class TriangleSelfCollisionSolver {
     }
     for (const large of this.largeTriangles) {
       for (let other = 0; other < this.triangles.length; other++) rememberPair(large, other);
+    }
+    return contacts;
+  }
+
+  /**
+   * Resolve full triangle/triangle contacts against nearby scene surfaces.
+   * Static meshes act as infinite-mass obstacles; other deformable rigs expose
+   * their inverse masses so contact corrections are shared bilaterally.
+   */
+  solveAgainstMeshes(
+    root: THREE.Object3D,
+    positions: Float32Array,
+    inverseMass: ArrayLike<number>,
+    previous: Float32Array | undefined,
+    colliders: TriangleColliderSource | undefined,
+    velocities?: Float32Array | Float64Array,
+  ): number {
+    if (!colliders || !this.triangles.length) return 0;
+    root.updateWorldMatrix(true, false);
+    this.peerRootLinear.setFromMatrix4(root.matrixWorld);
+    this.peerRootLinearInverse.copy(this.peerRootLinear).invert();
+    let contacts = 0;
+    const sourceOffset = (vertex: number) => vertex * 3;
+    const meshes: readonly THREE.Mesh[] = colliders instanceof TriangleColliderBroadPhase
+      ? this.peerCandidates
+      : colliders;
+
+    for (const source of this.triangles) {
+      const sourceA = sourceOffset(source.a), sourceB = sourceOffset(source.b), sourceC = sourceOffset(source.c);
+      this.peerLocalTriangle.a.set(positions[sourceA], positions[sourceA + 1], positions[sourceA + 2]);
+      this.peerLocalTriangle.b.set(positions[sourceB], positions[sourceB + 1], positions[sourceB + 2]);
+      this.peerLocalTriangle.c.set(positions[sourceC], positions[sourceC + 1], positions[sourceC + 2]);
+      this.peerWorldTriangleA.copy(this.peerLocalTriangle).applyMatrix4(root.matrixWorld);
+      this.peerWorldBounds.makeEmpty()
+        .expandByPoint(this.peerWorldTriangleA.a)
+        .expandByPoint(this.peerWorldTriangleA.b)
+        .expandByPoint(this.peerWorldTriangleA.c)
+        .expandByScalar(this.radius);
+
+      const candidates = colliders instanceof TriangleColliderBroadPhase
+        ? colliders.query(this.peerWorldBounds, this.peerCandidates)
+        : meshes;
+      for (const mesh of candidates) {
+        let ancestor: THREE.Object3D | null = mesh;
+        let belongsToSelf = false;
+        while (ancestor) {
+          if (ancestor === root) { belongsToSelf = true; break; }
+          ancestor = ancestor.parent;
+        }
+        if (!mesh.visible || belongsToSelf || mesh.userData.kinetixStudioHelper) continue;
+        mesh.updateWorldMatrix(true, false);
+        const geometry = mesh.geometry;
+        if (!geometry?.getAttribute('position')) continue;
+        const bvh = getTriangleSurfaceBvh(geometry);
+        this.peerInverseWorld.copy(mesh.matrixWorld).invert();
+        this.peerMeshLinear.setFromMatrix4(mesh.matrixWorld);
+        this.peerMeshLinearInverse.copy(this.peerMeshLinear).invert();
+        mesh.getWorldScale(this.normal);
+        const minScale = Math.max(1e-5, Math.min(
+          Math.abs(this.normal.x), Math.abs(this.normal.y), Math.abs(this.normal.z),
+        ));
+        const localRadius = this.radius / minScale;
+        this.peerLocalBounds.copy(this.peerWorldBounds)
+          .applyMatrix4(this.peerInverseWorld)
+          .expandByScalar(localRadius);
+        const targetState = mesh.userData.kinetixDeformableSurface as DeformableSurfaceState | undefined;
+        if (targetState?.root === root) continue;
+        let meshChanged = false;
+
+        bvh.query(this.peerLocalBounds, (targetTriangleId) => {
+          bvh.readTriangle(targetTriangleId, this.peerLocalTriangle);
+          this.peerWorldTriangleB.copy(this.peerLocalTriangle).applyMatrix4(mesh.matrixWorld);
+          const scratch = this.trianglePairScratch;
+          const distanceSq = closestTrianglePair(this.peerWorldTriangleA, this.peerWorldTriangleB, scratch);
+          if (distanceSq >= this.radius * this.radius) return;
+          const distance = Math.sqrt(Math.max(0, distanceSq));
+          if (distance > 1e-8) {
+            scratch.normal.subVectors(scratch.bestA, scratch.bestB).multiplyScalar(1 / distance);
+          } else {
+            this.peerWorldTriangleA.getNormal(scratch.normal);
+            scratch.centroidA.copy(this.peerWorldTriangleA.a)
+              .add(this.peerWorldTriangleA.b).add(this.peerWorldTriangleA.c).multiplyScalar(1 / 3);
+            scratch.centroidB.copy(this.peerWorldTriangleB.a)
+              .add(this.peerWorldTriangleB.b).add(this.peerWorldTriangleB.c).multiplyScalar(1 / 3);
+            const side = scratch.centroidA.sub(scratch.centroidB).dot(scratch.normal);
+            if (side < 0 || (Math.abs(side) < 1e-8 && source.id > targetTriangleId)) scratch.normal.negate();
+          }
+
+          const targetIndex = geometry.index;
+          const targetFirst = targetTriangleId * 3;
+          const targetVertices = [
+            targetIndex ? targetIndex.getX(targetFirst) : targetFirst,
+            targetIndex ? targetIndex.getX(targetFirst + 1) : targetFirst + 1,
+            targetIndex ? targetIndex.getX(targetFirst + 2) : targetFirst + 2,
+          ];
+          const targetMass = targetState?.inverseMass;
+          const targetPositions = targetState?.positions;
+          const targetPrevious = targetState?.previous;
+          const targetVelocities = targetState?.velocities;
+          let denominator = 0;
+          const sourceVertices = [source.a, source.b, source.c];
+          for (let corner = 0; corner < 3; corner++) {
+            denominator += inverseMass[sourceVertices[corner]] * scratch.bestBaryA[corner] ** 2;
+            denominator += (targetMass?.[targetVertices[corner]] ?? 0) * scratch.bestBaryB[corner] ** 2;
+          }
+          if (denominator < 1e-12) return;
+          const correction = Math.min(this.radius - distance, this.radius * 0.5);
+
+          for (let corner = 0; corner < 3; corner++) {
+            const sourceVertex = sourceVertices[corner];
+            const sourceIndex = sourceOffset(sourceVertex);
+            const sourceScale = correction * inverseMass[sourceVertex] *
+              scratch.bestBaryA[corner] / denominator;
+            this.peerDelta.copy(scratch.normal).multiplyScalar(sourceScale)
+              .applyMatrix3(this.peerRootLinearInverse);
+            positions[sourceIndex] += this.peerDelta.x;
+            positions[sourceIndex + 1] += this.peerDelta.y;
+            positions[sourceIndex + 2] += this.peerDelta.z;
+            if (previous) {
+              previous[sourceIndex] += this.peerDelta.x;
+              previous[sourceIndex + 1] += this.peerDelta.y;
+              previous[sourceIndex + 2] += this.peerDelta.z;
+            }
+            if (velocities) {
+              this.peerVelocity.set(velocities[sourceIndex], velocities[sourceIndex + 1], velocities[sourceIndex + 2])
+                .applyMatrix3(this.peerRootLinear);
+              const normalSpeed = this.peerVelocity.dot(scratch.normal);
+              if (normalSpeed < 0) {
+                this.peerVelocity.addScaledVector(scratch.normal, -normalSpeed)
+                  .applyMatrix3(this.peerRootLinearInverse);
+                velocities[sourceIndex] = this.peerVelocity.x;
+                velocities[sourceIndex + 1] = this.peerVelocity.y;
+                velocities[sourceIndex + 2] = this.peerVelocity.z;
+              }
+            }
+
+            const targetVertex = targetVertices[corner];
+            const targetInverseMass = targetMass?.[targetVertex] ?? 0;
+            if (!targetPositions || targetInverseMass <= 0) continue;
+            const targetIndexOffset = targetVertex * 3;
+            const targetScale = correction * targetInverseMass *
+              scratch.bestBaryB[corner] / denominator;
+            this.peerTargetDelta.copy(scratch.normal).multiplyScalar(-targetScale)
+              .applyMatrix3(this.peerMeshLinearInverse);
+            targetPositions[targetIndexOffset] += this.peerTargetDelta.x;
+            targetPositions[targetIndexOffset + 1] += this.peerTargetDelta.y;
+            targetPositions[targetIndexOffset + 2] += this.peerTargetDelta.z;
+            if (targetPrevious) {
+              targetPrevious[targetIndexOffset] += this.peerTargetDelta.x;
+              targetPrevious[targetIndexOffset + 1] += this.peerTargetDelta.y;
+              targetPrevious[targetIndexOffset + 2] += this.peerTargetDelta.z;
+            }
+            if (targetVelocities) {
+              this.peerVelocity.set(
+                targetVelocities[targetIndexOffset],
+                targetVelocities[targetIndexOffset + 1],
+                targetVelocities[targetIndexOffset + 2],
+              ).applyMatrix3(this.peerMeshLinear);
+              const normalSpeed = this.peerVelocity.dot(scratch.normal);
+              if (normalSpeed > 0) {
+                this.peerVelocity.addScaledVector(scratch.normal, -normalSpeed)
+                  .applyMatrix3(this.peerMeshLinearInverse);
+                targetVelocities[targetIndexOffset] = this.peerVelocity.x;
+                targetVelocities[targetIndexOffset + 1] = this.peerVelocity.y;
+                targetVelocities[targetIndexOffset + 2] = this.peerVelocity.z;
+              }
+            }
+            const targetAttribute = geometry.getAttribute('position') as THREE.BufferAttribute;
+            if (targetAttribute.array !== targetPositions) {
+              targetAttribute.setXYZ(
+                targetVertex,
+                targetPositions[targetIndexOffset],
+                targetPositions[targetIndexOffset + 1],
+                targetPositions[targetIndexOffset + 2],
+              );
+            }
+            meshChanged = true;
+          }
+          contacts += 1;
+        });
+        if (meshChanged) {
+          const targetAttribute = geometry.getAttribute('position') as THREE.BufferAttribute;
+          targetAttribute.needsUpdate = true;
+        }
+      }
     }
     return contacts;
   }
