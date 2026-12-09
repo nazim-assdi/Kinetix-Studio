@@ -198,7 +198,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
             <span>Shift/Ctrl-click to select multiple · Drag selected keys together · Delete to remove</span>
           </div>
           <div className="overflow-hidden rounded-lg border border-[#2A3B50] bg-[#09121C] p-2">
-            <svg ref={svgRef} viewBox="0 0 860 370" className="h-auto w-full touch-none select-none"
+            <svg ref={svgRef} viewBox="0 0 860 370" tabIndex={0} className="h-auto w-full touch-none select-none outline-none"
               role="img" aria-label={channelLabel + ' value over time curve'}
               onPointerMove={handlePointerMove}
               onPointerUp={(event) => finishPointer(event, true)}
@@ -253,6 +253,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
                       };
                       setDragDelta({ time: 0, value: 0 });
                       onSeek(key.time);
+                      svgRef.current?.focus();
                       try { svgRef.current?.setPointerCapture(event.pointerId); } catch { /* ignore */ }
                     }} />
                   <text x={timeToX(key.time)} y={valueToY(key.value) - 12} textAnchor="middle" fill={active ? '#E7F3FF' : '#90A6BE'} fontSize="9">
