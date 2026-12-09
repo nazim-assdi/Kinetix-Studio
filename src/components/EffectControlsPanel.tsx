@@ -95,6 +95,7 @@ interface EffectControlsPanelProps {
     clipId: string,
     patch: Partial<NonNullable<TimelineClip['textProps']>>
   ) => void;
+  onUpdateGraphicAssetColor?: (clipId: string, color: string) => void;
   onUpdateShapeProps: (
     clipId: string,
     patch: Partial<NonNullable<TimelineClip['shapeProps']>>
@@ -327,6 +328,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onFreezeFrame,
   onRippleDeleteClip,
   onUpdateTextProps,
+  onUpdateGraphicAssetColor,
   onUpdateShapeProps,
   onUpdatePathProps,
   onUpdateSolidProps,
@@ -672,6 +674,16 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
       {/* Scrollable Inspector */}
       <div className="flex-1 overflow-y-auto divide-y divide-[#242831] min-h-0">
+        {selectedClip.graphicAssetPresetId && selectedClip.graphicAssetKind && (
+          <section className="border-b border-[#242831] p-3 space-y-2">
+            <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#9FC7F1]">Editable Vector Artwork</div>
+            <RgbColorControl compact label="Artwork Color"
+              value={selectedClip.graphicAssetColor ?? '#5B8DEF'}
+              disabled={Boolean(selectedClip.locked)}
+              onChange={(color) => onUpdateGraphicAssetColor?.(selectedClip.id, color)} />
+            <p className="text-[9px] leading-4 text-[#7F8EA2]">This is a real SVG vector, not a flattened PNG. Change its colour at any time; the artwork remains sharp at any size.</p>
+          </section>
+        )}
         {textLayers.length > 0 && <div className="border-b border-[#242831] p-2.5">{renderTextLayerDropdown()}</div>}
         {selectedClip.locked && <div className="px-3 py-2 bg-[#38290F] border-b border-[#6B4A16] text-[10px] text-[#FDE68A]">Layer locked · unlock it to edit transforms, effects or layer content</div>}
         {showTransform && selectedClip.kind !== 'path' && (
