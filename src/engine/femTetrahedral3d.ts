@@ -307,11 +307,12 @@ export function createFEMSoftBodyRig(
   const previousWorldPoint = new THREE.Vector3();
   const localPoint = new THREE.Vector3();
   const collisionPreviousPositions = new Float32Array(positions.length);
-  const surfaceInverseMass = new Float64Array(surfaceCount);
-  for (let vertex = 0; vertex < surfaceCount; vertex++) {
-    const nodalMass = mass[vertex + 1];
-    surfaceInverseMass[vertex] = nodalMass > 0 ? 1 / (nodalMass * settings.density) : 0;
+  const femInverseMass = new Float64Array(mass.length);
+  for (let vertex = 0; vertex < mass.length; vertex++) {
+    const nodalMass = mass[vertex];
+    femInverseMass[vertex] = nodalMass > 0 ? 1 / (nodalMass * settings.density) : 0;
   }
+  const surfaceInverseMass = femInverseMass.subarray(1);
   mesh.userData.kinetixDeformableSurface = {
     positions: surfaceView,
     previous: collisionPreviousPositions.subarray(3),
@@ -455,10 +456,10 @@ export function createFEMSoftBodyRig(
       }
     }
     collide(colliders);
-    resolveTriangleMeshCollisions(root, positions, collisionPreviousPositions, mass, triangleColliders, 0.025, velocity);
-    selfCollisionSolver.solve(positions, mass, undefined, velocity);
+    resolveTriangleMeshCollisions(root, positions, collisionPreviousPositions, femInverseMass, triangleColliders, 0.025, velocity);
+    selfCollisionSolver.solve(positions, femInverseMass, collisionPreviousPositions, velocity);
     selfCollisionSolver.solveAgainstMeshes(
-      root, positions, mass, collisionPreviousPositions, triangleColliders, velocity,
+      root, positions, femInverseMass, collisionPreviousPositions, triangleColliders, velocity,
     );
   };
 
