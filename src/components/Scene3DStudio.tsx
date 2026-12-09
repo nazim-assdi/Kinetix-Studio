@@ -52,7 +52,7 @@ import {
 import { subdivideBufferGeometry } from '../engine/procedural3d';
 import { CAMERA_STUDIO_PRESETS, getCameraStudioPresets, type CameraStudioPreset } from '../data/cameraStudioLibrary';
 import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, type SceneSimulationRig, type HairGroomController, type HairGroomBrushMode } from '../engine/sceneSimulations3d';
-import { collectTriangleColliderMeshes } from '../engine/triangleCollision3d';
+import { collectTriangleColliderMeshes, TriangleColliderBroadPhase } from '../engine/triangleCollision3d';
 import { createVolumetricFluidRig, type VolumeEmitterMode, type VolumeEmitterSettings, type VolumeFluidRig } from '../engine/volumetricFluid3d';
 import { SceneViewportPostFX3D, applyCelShading, applyLowPolyShading, applyMorphShape, applyProceduralSurfaceRelief, voxelizeMesh } from '../engine/scenePostEffects3d';
 import { ProceduralGraphEditor } from './ProceduralGraphEditor';
@@ -1313,6 +1313,7 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
         activeRenderer.autoClear = true;
         activeRenderer.setRenderTarget(null);
       };
+      const triangleColliderBroadPhase = new TriangleColliderBroadPhase();
       const tick = (now: number) => {
         if (!alive || !rendererRef.current || !sceneRef.current || !cameraRef.current) return;
         let frameDelta = 0;
@@ -1323,10 +1324,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           timeRef.current = nextTime;
           applyKeyframes(scene, nextTime);
           animationMixersRef.current.forEach(({ mixer }) => mixer.setTime(nextTime));
-          const triangleColliders = collectTriangleColliderMeshes(scene);
+          triangleColliderBroadPhase.update(collectTriangleColliderMeshes(scene));
           scene.traverse((object) => {
             const rig = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
-            if (rig) rig.step(frameDelta, undefined, triangleColliders);
+            if (rig) rig.step(frameDelta, undefined, triangleColliderBroadPhase);
             const volumeRig = object.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
             if (volumeRig) volumeRig.step(frameDelta);
           });
