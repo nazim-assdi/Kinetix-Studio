@@ -362,7 +362,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const trackHeightResizeRef = useRef<{ pointerId: number; trackId: string; startY: number; height: number } | null>(null);
   const timelineZoomRailRef = useRef<HTMLDivElement>(null);
   const timelineVerticalRailRef = useRef<HTMLDivElement>(null);
-  const timelineVerticalZoomRailRef = useRef<HTMLDivElement>(null);
   const timelineZoomDragRef = useRef<{ pointerId: number; mode: 'pan' | 'left' | 'right'; startX: number; startScroll: number; startThumbWidth: number; railWidth: number; totalWidth: number; viewportWidth: number; startZoom: number } | null>(null);
   const timelineVerticalDragRef = useRef<{ pointerId: number; startY: number; startScroll: number; maxScroll: number; thumbTravel: number } | null>(null);
   const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
@@ -722,7 +721,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const beginTimelineVerticalZoomDrag = (event: React.PointerEvent<HTMLElement>, edge: 'top' | 'bottom') => {
     if (event.button !== 0) return;
     const viewport = lanesScrollRef.current;
-    const rail = timelineVerticalZoomRailRef.current;
+    const rail = timelineVerticalRailRef.current;
     const metrics = getTimelineVerticalMetrics();
     if (!viewport || !rail || metrics.railHeight <= 0) return;
     event.preventDefault();
@@ -764,17 +763,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', finish);
     window.addEventListener('pointercancel', finish);
-  };
-
-  const handleTimelineVerticalZoomRailPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    const viewport = lanesScrollRef.current;
-    const metrics = getTimelineVerticalMetrics();
-    if (!viewport || metrics.maxScroll <= 0 || metrics.thumbTravel <= 0) return;
-    event.preventDefault();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const thumbTop = clamp(event.clientY - rect.top - metrics.thumbHeight * 0.5, 0, metrics.thumbTravel);
-    viewport.scrollTop = thumbTop / metrics.thumbTravel * metrics.maxScroll;
   };
 
   const handleTimelineVerticalRailPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -2928,38 +2916,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               ref={timelineVerticalRailRef}
               role="scrollbar"
               tabIndex={0}
-              aria-label="Timeline vertical navigation"
+              aria-label="Timeline vertical scroll and zoom"
               aria-orientation="vertical"
               aria-valuemin={0}
               aria-valuemax={Math.round(timelineVerticalMetrics.maxScroll)}
               aria-valuenow={Math.round(timelineScrollTop)}
               onPointerDown={handleTimelineVerticalRailPointerDown}
               onKeyDown={handleTimelineVerticalRailKeyDown}
-              className={`relative my-1 mr-1 w-3 shrink-0 rounded-full border border-[#252D39] bg-[#151922] shadow-inner outline-none focus-visible:ring-1 focus-visible:ring-[#60A5FA] ${timelineVerticalMetrics.maxScroll > 0 ? 'cursor-pointer' : 'opacity-35'}`}
-            >
-              <div
-                onPointerDown={beginTimelineVerticalDrag}
-                title="Drag to scroll vertically"
-                style={{
-                  top: timelineVerticalMetrics.top,
-                  height: timelineVerticalMetrics.thumbHeight,
-                  minHeight: 18,
-                  left: 1,
-                  right: 1,
-                }}
-                className="absolute rounded-full border-2 border-[#151922] bg-[#536174] hover:bg-[#7890AD] cursor-grab active:cursor-grabbing"
-              />
-            </div>
-            <div
-              ref={timelineVerticalZoomRailRef}
-              role="scrollbar"
-              tabIndex={0}
-              aria-label="Timeline vertical zoom"
-              aria-orientation="vertical"
-              aria-valuemin={50}
-              aria-valuemax={250}
-              aria-valuenow={Math.round(timelineTrackZoom)}
-              onPointerDown={handleTimelineVerticalZoomRailPointerDown}
               onWheel={(event) => {
                 event.preventDefault();
                 const viewport = lanesScrollRef.current;
@@ -2968,11 +2931,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 const viewportY = (event.clientY - rect.top) / Math.max(1, rect.height) * viewport.clientHeight;
                 zoomTimelineTracksAt(event.deltaY, viewportY);
               }}
-              className="relative my-1 mr-1 w-3 shrink-0 rounded-full border border-[#252D39] bg-[#151922] shadow-inner outline-none focus-visible:ring-1 focus-visible:ring-[#60A5FA]"
+              className={`relative my-1 mr-1 w-3 shrink-0 rounded-full border border-[#252D39] bg-[#151922] shadow-inner outline-none focus-visible:ring-1 focus-visible:ring-[#60A5FA] ${timelineVerticalMetrics.maxScroll > 0 ? 'cursor-pointer' : 'opacity-35'}`}
+              title={`Vertical scroll · Track zoom ${Math.round(timelineTrackZoom)}%`}
             >
               <div
-                onPointerDown={(event) => beginTimelineVerticalDrag(event as React.PointerEvent<HTMLDivElement>)}
-                title={`Drag to scroll · Vertical zoom ${Math.round(timelineTrackZoom)}%`}
+                onPointerDown={beginTimelineVerticalDrag}
+                title="Drag thumb to scroll · Drag top/bottom edges to zoom"
                 style={{
                   top: timelineVerticalMetrics.top,
                   height: timelineVerticalMetrics.thumbHeight,
@@ -2985,14 +2949,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 <button
                   type="button"
                   aria-label="Zoom timeline tracks from the top edge"
-                  title="Drag to zoom track heights"
+                  title="Drag top edge to zoom track heights"
                   onPointerDown={(event) => beginTimelineVerticalZoomDrag(event, 'top')}
                   className="absolute -left-1 -top-1 h-2.5 w-4 cursor-ns-resize rounded-sm border border-[#718096] bg-[#536174] hover:bg-[#A8C3E7]"
                 />
                 <button
                   type="button"
                   aria-label="Zoom timeline tracks from the bottom edge"
-                  title="Drag to zoom track heights"
+                  title="Drag bottom edge to zoom track heights"
                   onPointerDown={(event) => beginTimelineVerticalZoomDrag(event, 'bottom')}
                   className="absolute -bottom-1 -left-1 h-2.5 w-4 cursor-ns-resize rounded-sm border border-[#718096] bg-[#536174] hover:bg-[#A8C3E7]"
                 />
