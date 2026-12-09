@@ -96,7 +96,7 @@ import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip
 import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, SPHFluidSimulation, VerletSpringSystem, type HairGroomController } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
 import { createFEMSoftBodyRig, sweepPointAgainstAabb } from './femTetrahedral3d';
-import { TriangleSurfaceBvh, resolveTriangleMeshCollisions, TriangleSelfCollisionSolver } from './triangleCollision3d';
+import { TriangleSurfaceBvh, resolveTriangleMeshCollisions, TriangleSelfCollisionSolver, collectTriangleColliderMeshes } from './triangleCollision3d';
 import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
 import { inpaintRgba } from './contentAwareFill';
@@ -2251,6 +2251,74 @@ test('triangle BVH only visits mesh faces near the swept particle path', () => {
     (triangleId) => hits.push(triangleId));
   assert.deepEqual(hits, [0], 'BVH should filter triangles outside the query bounds');
   geometry.dispose();
+});
+
+test('triangle BVH refits changed vertex positions without rebuilding its topology', () => {
+  const geometry = new THREE.BufferGeometry();
+  const position = new THREE.Float32BufferAttribute([
+    0, -1, -1, 0, 1, -1, 0, 0, 1,
+    5, -1, -1, 5, 1, -1, 5, 0, 1,
+  ], 3);
+  geometry.setAttribute('position', position);
+  geometry.setIndex([0, 1, 2, 3, 4, 5]);
+  const bvh = new TriangleSurfaceBvh(geometry);
+  const movedHits: number[] = [];
+  for (let vertex = 0; vertex < 3; vertex++) position.setX(vertex, 4);
+  position.needsUpdate = true;
+  bvh.refit();
+  bvh.query(new THREE.Box3(new THREE.Vector3(3.9, -0.2, -0.2), new THREE.Vector3(4.1, 0.2, 0.2)),
+    (triangleId) => movedHits.push(triangleId));
+  assert.deepEqual(movedHits, [0], 'refit bounds must follow deformed triangle vertices');
+  geometry.dispose();
+});
+
+test('scene collider collection includes peer solid rigs and excludes helper and unsupported surfaces', () => {
+  const scene = new THREE.Scene();
+  const makeTriangleMesh = () => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+      0, 0, 0, 1, 0, 0, 0, 1, 0,
+    ], 3));
+    geometry.setIndex([0, 1, 2]);
+    return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  };
+  const staticMesh = makeTriangleMesh();
+  scene.add(staticMesh);
+  const clothRoot = new THREE.Group();
+  clothRoot.userData.kinetixSimulation = { type: 'cloth' };
+  const clothSurface = makeTriangleMesh();
+  clothRoot.add(clothSurface);
+  scene.add(clothRoot);
+  const fluidRoot = new THREE.Group();
+  fluidRoot.userData.kinetixSimulation = { type: 'fluid' };
+  const fluidSurface = makeTriangleMesh();
+  fluidRoot.add(fluidSurface);
+  scene.add(fluidRoot);
+  const hairRoot = new THREE.Group();
+  hairRoot.userData.kinetixSimulation = { type: 'hair' };
+  hairRoot.add(makeTriangleMesh());
+  scene.add(hairRoot);
+  const helper = makeTriangleMesh();
+  helper.userData.kinetixStudioHelper = true;
+  scene.add(helper);
+  const hidden = makeTriangleMesh();
+  hidden.visible = false;
+  scene.add(hidden);
+
+  const colliders = collectTriangleColliderMeshes(scene);
+  assert.ok(colliders.includes(staticMesh), 'visible static triangle mesh should collide');
+  assert.ok(colliders.includes(clothSurface), 'peer solid simulation surface should collide');
+  assert.ok(!colliders.includes(fluidSurface), 'fluid surfaces should stay off this CPU triangle path');
+  assert.ok(!colliders.includes(helper), 'editor helpers must not act as collision geometry');
+  assert.ok(!colliders.includes(hidden), 'invisible surfaces must not collide');
+  assert.equal(colliders.length, 2);
+  scene.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh) {
+      mesh.geometry.dispose();
+      (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((material) => material.dispose());
+    }
+  });
 });
 
 test('triangle mesh collision stops a fast particle at a transformed scene surface', () => {
