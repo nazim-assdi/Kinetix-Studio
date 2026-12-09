@@ -2296,7 +2296,10 @@ test('cloth rig consumes scene triangles during each fixed physics substep', () 
   ], 3));
   wallGeometry.setIndex([0, 1, 2, 0, 2, 3]);
   const wall = new THREE.Mesh(wallGeometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
-  wall.updateMatrixWorld(true);
+  const peerRigRoot = new THREE.Group();
+  peerRigRoot.userData.kinetixSimulation = { type: 'fem-soft-body' };
+  peerRigRoot.add(wall);
+  peerRigRoot.updateMatrixWorld(true);
   const clothMesh = root.children[0] as THREE.Mesh;
   const vertices = clothMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
   const centreLowerRow = 7;
