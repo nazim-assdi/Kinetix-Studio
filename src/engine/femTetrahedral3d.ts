@@ -39,18 +39,24 @@ function inverse3(m: ArrayLike<number>): Float64Array | null {
   ]);
 }
 
-function inverseTranspose3(m: ArrayLike<number>): Float64Array | null {
-  const inverse = inverse3(m);
-  if (!inverse) return null;
-  return new Float64Array([
-    inverse[0], inverse[3], inverse[6],
-    inverse[1], inverse[4], inverse[7],
-    inverse[2], inverse[5], inverse[8],
-  ]);
+function inverseTranspose3Into(m: ArrayLike<number>, out: Float64Array): boolean {
+  const det = determinant3(m);
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-11) return false;
+  const inv = 1 / det;
+  // Cofactors are written transposed directly, without creating an intermediate matrix.
+  out[0] = (m[4] * m[8] - m[5] * m[7]) * inv;
+  out[1] = (m[5] * m[6] - m[3] * m[8]) * inv;
+  out[2] = (m[3] * m[7] - m[4] * m[6]) * inv;
+  out[3] = (m[2] * m[7] - m[1] * m[8]) * inv;
+  out[4] = (m[0] * m[8] - m[2] * m[6]) * inv;
+  out[5] = (m[1] * m[6] - m[0] * m[7]) * inv;
+  out[6] = (m[1] * m[5] - m[2] * m[4]) * inv;
+  out[7] = (m[2] * m[3] - m[0] * m[5]) * inv;
+  out[8] = (m[0] * m[4] - m[1] * m[3]) * inv;
+  return true;
 }
 
-function multiply3(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array {
-  const out = new Float64Array(9);
+function multiply3Into(a: ArrayLike<number>, b: ArrayLike<number>, out: Float64Array): void {
   for (let row = 0; row < 3; row++) {
     for (let column = 0; column < 3; column++) {
       out[row * 3 + column] =
@@ -59,27 +65,24 @@ function multiply3(a: ArrayLike<number>, b: ArrayLike<number>): Float64Array {
         a[row * 3 + 2] * b[6 + column];
     }
   }
-  return out;
 }
 
-function transpose3(m: ArrayLike<number>): Float64Array {
-  return new Float64Array([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]);
-}
-
-function polarRotation(f: ArrayLike<number>): Float64Array {
-  let rotation = Float64Array.from(f);
+function polarRotationInto(f: ArrayLike<number>, rotation: Float64Array, inverseTranspose: Float64Array): void {
+  rotation.set(f);
   for (let iteration = 0; iteration < 7; iteration++) {
-    const inverseTranspose = inverseTranspose3(rotation);
-    if (!inverseTranspose) return new Float64Array([1,0,0,0,1,0,0,0,1]);
+    if (!inverseTranspose3Into(rotation, inverseTranspose)) {
+      rotation.fill(0);
+      rotation[0] = 1; rotation[4] = 1; rotation[8] = 1;
+      return;
+    }
     let difference = 0;
-    for (let i = 0; i < 9; i++) {
-      const next = 0.5 * (rotation[i] + inverseTranspose[i]);
-      difference = Math.max(difference, Math.abs(next - rotation[i]));
-      rotation[i] = next;
+    for (let index = 0; index < 9; index++) {
+      const next = 0.5 * (rotation[index] + inverseTranspose[index]);
+      difference = Math.max(difference, Math.abs(next - rotation[index]));
+      rotation[index] = next;
     }
     if (difference < 1e-5) break;
   }
-  return rotation;
 }
 
 function tetVolume(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3): number {
@@ -215,46 +218,69 @@ export function createFEMSoftBodyRig(
   const rootInverse = new THREE.Matrix4();
   const worldPoint = new THREE.Vector3();
   const localPoint = new THREE.Vector3();
+  // Scratch matrices are reused for every tetrahedron; the element loop runs
+  // many times per viewport frame and must not allocate typed arrays per tet.
+  const deformation = new Float64Array(9);
+  const deformationGradient = new Float64Array(9);
+  const rotation = new Float64Array(9);
+  const inverseTranspose = new Float64Array(9);
+  const strain = new Float64Array(9);
+  const stress = new Float64Array(9);
+  const elementForces = new Float64Array(12);
 
   const evaluateElement = (tet: Tetrahedron, lambda: number, mu: number) => {
     const [a, b, c, d] = tet.nodes;
     const ia = a * 3, ib = b * 3, ic = c * 3, id = d * 3;
-    const ds = new Float64Array([
-      positions[ib] - positions[ia], positions[ic] - positions[ia], positions[id] - positions[ia],
-      positions[ib + 1] - positions[ia + 1], positions[ic + 1] - positions[ia + 1], positions[id + 1] - positions[ia + 1],
-      positions[ib + 2] - positions[ia + 2], positions[ic + 2] - positions[ia + 2], positions[id + 2] - positions[ia + 2],
-    ]);
-    const f = multiply3(ds, tet.inverseRest);
-    const rotation = polarRotation(f);
-    const strain = multiply3(transpose3(rotation), f);
+    deformation[0] = positions[ib] - positions[ia];
+    deformation[1] = positions[ic] - positions[ia];
+    deformation[2] = positions[id] - positions[ia];
+    deformation[3] = positions[ib + 1] - positions[ia + 1];
+    deformation[4] = positions[ic + 1] - positions[ia + 1];
+    deformation[5] = positions[id + 1] - positions[ia + 1];
+    deformation[6] = positions[ib + 2] - positions[ia + 2];
+    deformation[7] = positions[ic + 2] - positions[ia + 2];
+    deformation[8] = positions[id + 2] - positions[ia + 2];
+    multiply3Into(deformation, tet.inverseRest, deformationGradient);
+    polarRotationInto(deformationGradient, rotation, inverseTranspose);
+    // strain = transpose(rotation) * deformationGradient, evaluated in-place scratch.
+    for (let row = 0; row < 3; row++) for (let column = 0; column < 3; column++) {
+      strain[row * 3 + column] =
+        rotation[row] * deformationGradient[column] +
+        rotation[3 + row] * deformationGradient[3 + column] +
+        rotation[6 + row] * deformationGradient[6 + column];
+    }
     const trace = strain[0] + strain[4] + strain[8] - 3;
-    const p = new Float64Array(9);
-    for (let i = 0; i < 9; i++) {
-      p[i] = 2 * mu * (f[i] - rotation[i]) + lambda * trace * rotation[i];
+    for (let index = 0; index < 9; index++) {
+      stress[index] = 2 * mu * (deformationGradient[index] - rotation[index]) + lambda * trace * rotation[index];
     }
-    // Nodal gradients are the rows of inverse(Dm); each element contributes
-    // equal-and-opposite forces, preserving linear momentum.
-    const gradients = [
-      [0, 0, 0],
-      [tet.inverseRest[0], tet.inverseRest[1], tet.inverseRest[2]],
-      [tet.inverseRest[3], tet.inverseRest[4], tet.inverseRest[5]],
-      [tet.inverseRest[6], tet.inverseRest[7], tet.inverseRest[8]],
-    ];
-    const nodes = [b, c, d];
-    const elementForces = new Float64Array(12);
-    for (let localNode = 1; localNode <= 3; localNode++) {
-      const g = gradients[localNode];
-      const fx = p[0] * g[0] + p[1] * g[1] + p[2] * g[2];
-      const fy = p[3] * g[0] + p[4] * g[1] + p[5] * g[2];
-      const fz = p[6] * g[0] + p[7] * g[1] + p[8] * g[2];
-      elementForces[localNode * 3] = -tet.restVolume * fx;
-      elementForces[localNode * 3 + 1] = -tet.restVolume * fy;
-      elementForces[localNode * 3 + 2] = -tet.restVolume * fz;
-      const node = nodes[localNode - 1] * 3;
-      force[node] += elementForces[localNode * 3];
-      force[node + 1] += elementForces[localNode * 3 + 1];
-      force[node + 2] += elementForces[localNode * 3 + 2];
-    }
+    // Nodal gradients are rows of inverse(Dm); accumulate equal-and-opposite
+    // forces without creating temporary gradient/node arrays for each element.
+    const inverse = tet.inverseRest;
+    const g0x = inverse[0], g0y = inverse[1], g0z = inverse[2];
+    const g1x = inverse[3], g1y = inverse[4], g1z = inverse[5];
+    const g2x = inverse[6], g2y = inverse[7], g2z = inverse[8];
+    const fx1 = stress[0] * g0x + stress[1] * g0y + stress[2] * g0z;
+    const fy1 = stress[3] * g0x + stress[4] * g0y + stress[5] * g0z;
+    const fz1 = stress[6] * g0x + stress[7] * g0y + stress[8] * g0z;
+    const fx2 = stress[0] * g1x + stress[1] * g1y + stress[2] * g1z;
+    const fy2 = stress[3] * g1x + stress[4] * g1y + stress[5] * g1z;
+    const fz2 = stress[6] * g1x + stress[7] * g1y + stress[8] * g1z;
+    const fx3 = stress[0] * g2x + stress[1] * g2y + stress[2] * g2z;
+    const fy3 = stress[3] * g2x + stress[4] * g2y + stress[5] * g2z;
+    const fz3 = stress[6] * g2x + stress[7] * g2y + stress[8] * g2z;
+    elementForces[3] = -tet.restVolume * fx1;
+    elementForces[4] = -tet.restVolume * fy1;
+    elementForces[5] = -tet.restVolume * fz1;
+    elementForces[6] = -tet.restVolume * fx2;
+    elementForces[7] = -tet.restVolume * fy2;
+    elementForces[8] = -tet.restVolume * fz2;
+    elementForces[9] = -tet.restVolume * fx3;
+    elementForces[10] = -tet.restVolume * fy3;
+    elementForces[11] = -tet.restVolume * fz3;
+    const nodeB = b * 3, nodeC = c * 3, nodeD = d * 3;
+    force[nodeB] += elementForces[3]; force[nodeB + 1] += elementForces[4]; force[nodeB + 2] += elementForces[5];
+    force[nodeC] += elementForces[6]; force[nodeC + 1] += elementForces[7]; force[nodeC + 2] += elementForces[8];
+    force[nodeD] += elementForces[9]; force[nodeD + 1] += elementForces[10]; force[nodeD + 2] += elementForces[11];
     force[ia] -= elementForces[3] + elementForces[6] + elementForces[9];
     force[ia + 1] -= elementForces[4] + elementForces[7] + elementForces[10];
     force[ia + 2] -= elementForces[5] + elementForces[8] + elementForces[11];
@@ -271,18 +297,27 @@ export function createFEMSoftBodyRig(
       worldPoint.copy(localPoint).applyMatrix4(root.matrixWorld);
       for (const box of expanded) {
         if (!box.containsPoint(worldPoint)) continue;
-        const faces = [
-          { axis: 0, distance: worldPoint.x - box.min.x, value: box.min.x - 0.001 },
-          { axis: 0, distance: box.max.x - worldPoint.x, value: box.max.x + 0.001 },
-          { axis: 1, distance: worldPoint.y - box.min.y, value: box.min.y - 0.001 },
-          { axis: 1, distance: box.max.y - worldPoint.y, value: box.max.y + 0.001 },
-          { axis: 2, distance: worldPoint.z - box.min.z, value: box.min.z - 0.001 },
-          { axis: 2, distance: box.max.z - worldPoint.z, value: box.max.z + 0.001 },
-        ].sort((left, right) => left.distance - right.distance);
-        const face = faces[0];
-        if (face.axis === 0) worldPoint.x = face.value;
-        else if (face.axis === 1) worldPoint.y = face.value;
-        else worldPoint.z = face.value;
+        let nearestAxis = 0;
+        let nearestValue = worldPoint.x;
+        let nearestDistance = Infinity;
+        for (let axis = 0; axis < 3; axis++) {
+          const coordinate = worldPoint.getComponent(axis);
+          const min = box.min.getComponent(axis);
+          const max = box.max.getComponent(axis);
+          const distanceToMin = coordinate - min;
+          if (distanceToMin < nearestDistance) {
+            nearestDistance = distanceToMin;
+            nearestAxis = axis;
+            nearestValue = min - 0.001;
+          }
+          const distanceToMax = max - coordinate;
+          if (distanceToMax < nearestDistance) {
+            nearestDistance = distanceToMax;
+            nearestAxis = axis;
+            nearestValue = max + 0.001;
+          }
+        }
+        worldPoint.setComponent(nearestAxis, nearestValue);
         localPoint.copy(worldPoint).applyMatrix4(rootInverse);
         positions[p] = localPoint.x;
         positions[p + 1] = localPoint.y;
