@@ -490,6 +490,9 @@ export default function App() {
   }, [assets, clips, selectedClipIds, tracks]);
   const [pendingSvgMesh, setPendingSvgMesh] = useState<{ name: string; markup: string; depth: number; bevel: number; requestId: number } | null>(null);
   const [threeDPreviewRequest, setThreeDPreviewRequest] = useState(0);
+  const handleSvgAssetConsumed = useCallback((requestId: number) => {
+    setPendingSvgMesh((current) => current?.requestId === requestId ? null : current);
+  }, []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [extensionsStartInstall, setExtensionsStartInstall] = useState(false);
@@ -4983,7 +4986,7 @@ export default function App() {
                 onSharedSceneSelect={setSharedSceneSelectedObjectId}
                 onSharedSceneDocumentChange={handleSharedSceneDocumentChange}
                 pendingSvgAsset={pendingSvgMesh}
-                onSvgAssetConsumed={(requestId) => setPendingSvgMesh((current) => current?.requestId === requestId ? null : current)}
+                onSvgAssetConsumed={handleSvgAssetConsumed}
                 threeDPreviewRequest={threeDPreviewRequest}
                 playheadTime={playheadTime}
                 isPlaying={isPlaying} loopEnabled={loopEnabled} selectedClipId={selectedClipId}
