@@ -39,6 +39,76 @@ function inverse3(m: ArrayLike<number>): Float64Array | null {
   ]);
 }
 
+/**
+ * Sweep a point from start to end against an axis-aligned box.
+ * On contact, write a minimally separated point to out. This prevents fast
+ * particles from crossing a thin AABB between solver substeps; it is not
+ * triangle-level continuous collision detection.
+ */
+export function sweepPointAgainstAabb(
+  start: THREE.Vector3,
+  end: THREE.Vector3,
+  box: THREE.Box3,
+  out: THREE.Vector3,
+  epsilon = 0.001,
+): boolean {
+  out.copy(end);
+  if (box.containsPoint(end)) {
+    let nearestAxis = 0;
+    let nearestDistance = Infinity;
+    let nearestValue = box.min.x - epsilon;
+    for (let axis = 0; axis < 3; axis++) {
+      const coordinate = end.getComponent(axis);
+      const min = box.min.getComponent(axis);
+      const max = box.max.getComponent(axis);
+      const toMin = coordinate - min;
+      if (toMin < nearestDistance) {
+        nearestDistance = toMin;
+        nearestAxis = axis;
+        nearestValue = min - epsilon;
+      }
+      const toMax = max - coordinate;
+      if (toMax < nearestDistance) {
+        nearestDistance = toMax;
+        nearestAxis = axis;
+        nearestValue = max + epsilon;
+      }
+    }
+    out.setComponent(nearestAxis, nearestValue);
+    return true;
+  }
+
+  let enter = 0;
+  let exit = 1;
+  let enterAxis = -1;
+  let enterValue = 0;
+  for (let axis = 0; axis < 3; axis++) {
+    const origin = start.getComponent(axis);
+    const delta = end.getComponent(axis) - origin;
+    const min = box.min.getComponent(axis);
+    const max = box.max.getComponent(axis);
+    if (Math.abs(delta) < 1e-12) {
+      if (origin < min || origin > max) return false;
+      continue;
+    }
+    const first = (min - origin) / delta;
+    const second = (max - origin) / delta;
+    const near = Math.min(first, second);
+    const far = Math.max(first, second);
+    if (near > enter || (enterAxis < 0 && near >= enter)) {
+      enter = near;
+      enterAxis = axis;
+      enterValue = delta > 0 ? min - epsilon : max + epsilon;
+    }
+    exit = Math.min(exit, far);
+    if (enter > exit) return false;
+  }
+  if (enterAxis < 0 || enter < 0 || enter > 1) return false;
+  out.lerpVectors(start, end, enter);
+  out.setComponent(enterAxis, enterValue);
+  return true;
+}
+
 function inverseTranspose3Into(m: ArrayLike<number>, out: Float64Array): boolean {
   const det = determinant3(m);
   if (!Number.isFinite(det) || Math.abs(det) < 1e-11) return false;
@@ -217,7 +287,9 @@ export function createFEMSoftBodyRig(
   root.add(mesh);
   const rootInverse = new THREE.Matrix4();
   const worldPoint = new THREE.Vector3();
+  const previousWorldPoint = new THREE.Vector3();
   const localPoint = new THREE.Vector3();
+  const collisionPreviousPositions = new Float32Array(positions.length);
   // Scratch matrices are reused for every tetrahedron; the element loop runs
   // many times per viewport frame and must not allocate typed arrays per tet.
   const deformation = new Float64Array(9);
@@ -293,43 +365,33 @@ export function createFEMSoftBodyRig(
     const expanded = colliders.map((box) => box.clone().expandByScalar(0.025));
     for (let vertex = 1; vertex < mass.length; vertex++) {
       const p = vertex * 3;
+      localPoint.set(
+        collisionPreviousPositions[p],
+        collisionPreviousPositions[p + 1],
+        collisionPreviousPositions[p + 2],
+      );
+      previousWorldPoint.copy(localPoint).applyMatrix4(root.matrixWorld);
       localPoint.set(positions[p], positions[p + 1], positions[p + 2]);
       worldPoint.copy(localPoint).applyMatrix4(root.matrixWorld);
+      let collided = false;
       for (const box of expanded) {
-        if (!box.containsPoint(worldPoint)) continue;
-        let nearestAxis = 0;
-        let nearestValue = worldPoint.x;
-        let nearestDistance = Infinity;
-        for (let axis = 0; axis < 3; axis++) {
-          const coordinate = worldPoint.getComponent(axis);
-          const min = box.min.getComponent(axis);
-          const max = box.max.getComponent(axis);
-          const distanceToMin = coordinate - min;
-          if (distanceToMin < nearestDistance) {
-            nearestDistance = distanceToMin;
-            nearestAxis = axis;
-            nearestValue = min - 0.001;
-          }
-          const distanceToMax = max - coordinate;
-          if (distanceToMax < nearestDistance) {
-            nearestDistance = distanceToMax;
-            nearestAxis = axis;
-            nearestValue = max + 0.001;
-          }
-        }
-        worldPoint.setComponent(nearestAxis, nearestValue);
-        localPoint.copy(worldPoint).applyMatrix4(rootInverse);
-        positions[p] = localPoint.x;
-        positions[p + 1] = localPoint.y;
-        positions[p + 2] = localPoint.z;
-        velocity[p] *= 0.3;
-        velocity[p + 1] *= 0.3;
-        velocity[p + 2] *= 0.3;
+        if (!sweepPointAgainstAabb(previousWorldPoint, worldPoint, box, localPoint)) continue;
+        worldPoint.copy(localPoint);
+        collided = true;
       }
+      if (!collided) continue;
+      localPoint.copy(worldPoint).applyMatrix4(rootInverse);
+      positions[p] = localPoint.x;
+      positions[p + 1] = localPoint.y;
+      positions[p + 2] = localPoint.z;
+      velocity[p] *= 0.3;
+      velocity[p + 1] *= 0.3;
+      velocity[p + 2] *= 0.3;
     }
   };
 
   const stepSubstep = (dt: number, colliders?: readonly THREE.Box3[]) => {
+    collisionPreviousPositions.set(positions);
     force.fill(0);
     const young = THREE.MathUtils.clamp(settings.youngsModulus, 100, 20000) *
       THREE.MathUtils.clamp(settings.stiffness, 0.05, 1.5);
@@ -364,6 +426,7 @@ export function createFEMSoftBodyRig(
   };
 
   let disposed = false;
+  let stepAccumulator = 0;
   const rig = {
     type: 'fem-soft-body' as const,
     settings,
@@ -374,13 +437,23 @@ export function createFEMSoftBodyRig(
       if (dt <= 0) return;
       const young = THREE.MathUtils.clamp(settings.youngsModulus * settings.stiffness, 100, 30000);
       const waveSpeed = Math.sqrt(young / Math.max(0.1, settings.density));
-      const stableStep = THREE.MathUtils.clamp(0.24 * Math.max(0.02, minRestEdge) / Math.max(1, waveSpeed), 1 / 960, 1 / 120);
-      const substeps = Math.min(16, Math.max(1, Math.ceil(dt / stableStep)));
-      const step = dt / substeps;
-      for (let iteration = 0; iteration < substeps; iteration++) stepSubstep(step, colliders);
-      geometry.computeVertexNormals();
-      geometry.computeBoundingSphere();
-      (geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      const stableStep = Math.max(1 / 20000,
+        Math.min(1 / 120, 0.24 * Math.max(0.02, minRestEdge) / Math.max(1, waveSpeed)));
+      // Never enlarge a stable FEM substep to fit a render frame. Carry any
+      // unprocessed simulation time forward when the per-frame work budget is hit.
+      stepAccumulator += dt;
+      let substeps = 0;
+      const maxSubstepsPerUpdate = 128;
+      while (stepAccumulator + 1e-8 >= stableStep && substeps < maxSubstepsPerUpdate) {
+        stepSubstep(stableStep, colliders);
+        stepAccumulator -= stableStep;
+        substeps += 1;
+      }
+      if (substeps > 0) {
+        geometry.computeVertexNormals();
+        geometry.computeBoundingSphere();
+        (geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      }
     },
     dispose() {
       disposed = true;
