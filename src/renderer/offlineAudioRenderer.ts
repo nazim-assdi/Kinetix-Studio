@@ -1,5 +1,5 @@
 import type { TimelineClip, TimelineTrack } from '../types/editor';
-import { evaluateClipTransform, getClipLocalTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
+import { evaluateClipTransform, getClipSourceElapsedTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
 import { shouldPlayAudioLayer } from '../engine/layerSwitches';
 
 const SAMPLE_RATE = 48_000;
@@ -13,6 +13,37 @@ function getOfflineContext(channels: number, length: number, sampleRate: number)
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+/**
+ * Maps a clip-local render interval to the corresponding range in the decoded
+ * source buffer. Reversed buffers are physically reversed before scheduling,
+ * so their offset is measured from the original interval's upper source bound.
+ */
+export function getClipAudioSourceWindow(
+  clip: TimelineClip,
+  bufferDuration: number,
+  clipLocalStart: number,
+  clipLocalEnd: number,
+): { sourceOffset: number; sourceDuration: number } {
+  const safeBufferDuration = Number.isFinite(bufferDuration) ? Math.max(0, bufferDuration) : 0;
+  const clipDuration = Number.isFinite(clip.duration) ? Math.max(0, clip.duration) : 0;
+  if (safeBufferDuration <= 0 || clipDuration <= 0) return { sourceOffset: 0, sourceDuration: 0 };
+
+  const localStart = clamp(clipLocalStart, 0, clipDuration);
+  const localEnd = clamp(clipLocalEnd, localStart, clipDuration);
+  const elapsedStart = getClipSourceElapsedTime(clip, localStart);
+  const elapsedEnd = getClipSourceElapsedTime(clip, localEnd);
+  const sourceIn = Number.isFinite(clip.sourceIn) ? Math.max(0, clip.sourceIn) : 0;
+
+  const sourceStart = clamp(sourceIn + elapsedStart, 0, safeBufferDuration);
+  const sourceEnd = clamp(sourceIn + elapsedEnd, sourceStart, safeBufferDuration);
+  const sourceDuration = Math.max(0, sourceEnd - sourceStart);
+  const sourceOffset = clip.reversed
+    ? Math.max(0, safeBufferDuration - sourceEnd)
+    : sourceStart;
+
+  return { sourceOffset, sourceDuration };
 }
 
 function makeReversedBuffer(context: OfflineAudioContext, input: AudioBuffer): AudioBuffer {
@@ -91,15 +122,8 @@ export async function renderTimelineAudioPcm(options: {
       const clipLocalStart = Math.max(0, timelineStart - clip.start);
       const clipLocalEnd = Math.max(clipLocalStart, timelineEnd - clip.start);
       const renderAt = timelineStart - options.startSec;
-      const sourceElapsedStart = getClipLocalTime(clip, timelineStart);
-      const sourceElapsedEnd = getClipLocalTime(clip, timelineEnd);
-      const sourceDuration = Math.max(0.001, sourceElapsedEnd - sourceElapsedStart);
-      let sourceOffset = Math.max(0, clip.sourceIn + sourceElapsedStart);
-      if (clip.reversed) {
-        sourceOffset = Math.max(0, buffer.duration - sourceOffset - sourceDuration);
-      }
-      if (sourceOffset >= buffer.duration) continue;
-      const safeSourceDuration = Math.min(sourceDuration, buffer.duration - sourceOffset);
+      const sourceWindow = getClipAudioSourceWindow(clip, buffer.duration, clipLocalStart, clipLocalEnd);
+      if (sourceWindow.sourceDuration <= 0) continue;
 
       const source = context.createBufferSource();
       source.buffer = buffer;
@@ -175,7 +199,7 @@ export async function renderTimelineAudioPcm(options: {
         gain.gain.setValueAtTime(clamp(level, 0, 1.8), at);
       }
 
-      source.start(renderAt, sourceOffset, safeSourceDuration);
+      source.start(renderAt, sourceWindow.sourceOffset, sourceWindow.sourceDuration);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       throw new Error(`Could not render audio from "${clip.name}": ${detail}`);
