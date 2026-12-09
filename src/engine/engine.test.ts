@@ -1127,8 +1127,8 @@ test('MEGA_CATALOG contains 1000+ presets, transitions with SFX, and DaVinci LUT
   assert.ok(MEGA_CATALOG.every((item) => item.vendor === 'FX'));
 });
 
-test('creative library exposes thousands of unique catalog entries with expanded asset categories', () => {
-  assert.ok(MEGA_CATALOG.length > 11000 && MEGA_CATALOG.length <= 11800, `Expected expanded duplicate-free catalog, got ${MEGA_CATALOG.length}`);
+test('creative library exposes a large unique catalog with single editable asset masters', () => {
+  assert.ok(MEGA_CATALOG.length > 9500 && MEGA_CATALOG.length <= 10500, `Expected expanded duplicate-free catalog with colour variants consolidated, got ${MEGA_CATALOG.length}`);
   const effectSignatures = MEGA_CATALOG
     .filter((item) => item.category === 'Effects' && item.effectType)
     .map((item) => `${item.effectType}:${JSON.stringify(Object.entries(item.effectParams ?? {}).sort(([a], [b]) => a.localeCompare(b)))}`);
@@ -2352,9 +2352,10 @@ test('text fire and smoke presets seed and project a real 3D fluid field', () =>
 });
 
 
-test('ready-made text design shelf contains 200 unique editable presets', () => {
-  assert.equal(TEXT_DESIGNS.length, 200);
-  assert.equal(new Set(TEXT_DESIGNS.map((item) => item.id)).size, 200);
+test('ready-made text design shelf contains one editable preset per layout', () => {
+  assert.equal(TEXT_DESIGNS.length, 25);
+  assert.equal(new Set(TEXT_DESIGNS.map((item) => item.id)).size, 25);
+  assert.equal(new Set(TEXT_DESIGNS.map((item) => item.name)).size, TEXT_DESIGNS.length);
   assert.ok(TEXT_DESIGNS.some((item) => item.category === 'Carousel & Slides'));
   assert.ok(TEXT_DESIGNS.some((item) => item.category === 'Chat & Messages'));
   assert.ok(TEXT_DESIGNS.some((item) => item.enable3D));
@@ -2702,23 +2703,23 @@ test('texture presets cover common architectural, natural, industrial and digita
   }
 });
 
-test('icon library exposes 1,000 unique, categorized transparent icon presets', () => {
-  assert.equal(GRAPHIC_ICON_PRESETS.length, 1000);
-  assert.equal(GRAPHIC_ICON_CATALOG.length, 1000);
-  assert.equal(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.id)).size, 1000);
+test('icon library exposes one editable, categorized SVG master per icon family', () => {
+  assert.equal(GRAPHIC_ICON_PRESETS.length, 25);
+  assert.equal(GRAPHIC_ICON_CATALOG.length, 25);
+  assert.equal(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.id)).size, 25);
   assert.equal(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.familyId)).size, 25);
   assert.ok(GRAPHIC_ICON_PRESETS.every((preset) => preset.kind === 'icon' && preset.description.length > 40));
   const catalog = MEGA_CATALOG.filter((item) => item.category === 'Icon Sets');
-  assert.equal(catalog.length, 1000);
+  assert.equal(catalog.length, 25);
   assert.ok(GRAPHIC_ICON_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.iconPresetId === item.iconPresetId)));
 });
 
-test('transparent PNG asset library exposes 1,000 distinct computer, faceless people and company cutouts', () => {
-  assert.equal(TRANSPARENT_PNG_PRESETS.length, 1000);
-  assert.equal(TRANSPARENT_PNG_CATALOG.length, 1000);
-  assert.equal(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size, 1000);
+test('transparent asset library exposes one editable SVG master per cutout family', () => {
+  assert.equal(TRANSPARENT_PNG_PRESETS.length, 25);
+  assert.equal(TRANSPARENT_PNG_CATALOG.length, 25);
+  assert.equal(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size, 25);
   assert.equal(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId)).size, 25);
-  assert.ok(TRANSPARENT_PNG_PRESETS.every((preset) => preset.kind === 'png' && preset.description.includes('PNG cutout artwork')));
+  assert.ok(TRANSPARENT_PNG_PRESETS.every((preset) => preset.kind === 'png' && preset.description.includes('transparent cutout')));
   const families = new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId));
   for (const family of [
     'laptops', 'desktop-pcs', 'monitors', 'all-in-one', 'tablets', 'smartphones',
@@ -2728,7 +2729,7 @@ test('transparent PNG asset library exposes 1,000 distinct computer, faceless pe
     'faceless-teams', 'meetings', 'presentations', 'developers-designers', 'finance-commerce',
   ]) assert.ok(families.has(family), family + ' PNG family should be included');
   const catalog = MEGA_CATALOG.filter((item) => item.category === 'PNG Assets');
-  assert.equal(catalog.length, 1000);
+  assert.equal(catalog.length, 25);
   assert.ok(TRANSPARENT_PNG_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.pngAssetPresetId === item.pngAssetPresetId)));
 });
 
