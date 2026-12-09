@@ -192,7 +192,13 @@ function makeRestMatrix(
 export function createFEMSoftBodyRig(
   radius = 0.86,
   detail = 2,
-): { root: THREE.Group; rig: { type: 'fem-soft-body'; settings: FEMSoftBodySettings; backend: string; step(dt: number, colliders?: readonly THREE.Box3[]): void; dispose(): void } } {
+): { root: THREE.Group; rig: {
+  type: 'fem-soft-body';
+  settings: FEMSoftBodySettings;
+  backend: string;
+  step(dt: number, colliders?: readonly THREE.Box3[], triangleColliders?: readonly THREE.Mesh[]): void;
+  dispose(): void;
+} } {
   const source = new THREE.IcosahedronGeometry(radius, THREE.MathUtils.clamp(Math.round(detail), 1, 3));
   const sourcePositions = source.getAttribute('position');
   // PolyhedronGeometry may be indexed or expanded (non-indexed) depending on
