@@ -30,8 +30,8 @@ export const BezierCurveEditor3D: React.FC<BezierCurveEditor3DProps> = ({
       <div className="w-[min(620px,94vw)] overflow-hidden rounded-xl border border-[#3C4B60] bg-[#101925] shadow-2xl">
         <header className="flex items-center justify-between border-b border-[#2A394C] px-3 py-2.5">
           <div>
-            <div className="text-xs font-semibold text-[#E5EDF8]">3D Animation Graph Editor</div>
-            <div className="text-[9px] text-[#8295AC]">Cubic Bezier interpolation for transform keyframes</div>
+            <div className="text-xs font-semibold text-[#E5EDF8]">3D Bezier Easing Editor</div>
+            <div className="text-[9px] text-[#8295AC]">Interpolation easing for transform keyframe segments</div>
           </div>
           <button type="button" onClick={onClose} className="rounded p-1.5 text-[#A5B5C9] hover:bg-[#2B3746]"><X className="h-4 w-4" /></button>
         </header>

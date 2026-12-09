@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Diamond, GitBranch, KeyRound, Pause, Play, SkipBack, SkipForward, Trash2 } from 'lucide-react';
+import { Activity, Diamond, GitBranch, KeyRound, Pause, Play, SkipBack, SkipForward, Trash2 } from 'lucide-react';
+import { Shared3DTransformGraphEditor, type AxisGraphChannel } from './Shared3DTransformGraphEditor';
 import {
   applySharedSceneKeyframes,
   getSharedSceneChannelKeys,
@@ -88,6 +89,8 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   const [selectedKeyTime, setSelectedKeyTime] = useState<number | null>(null);
   const [selectedKeyProperty, setSelectedKeyProperty] = useState<TransformProperty>('positionX');
   const [autoKey, setAutoKey] = useState(false);
+  const [graphEditorOpen, setGraphEditorOpen] = useState(false);
+  const [graphChannel, setGraphChannel] = useState<AxisGraphChannel>('positionX');
 
   const rows = useMemo(() => entries.map((entry) => {
     const object = getObject(entry.id);
@@ -113,6 +116,7 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
   }, [rows]);
 
   const selectedRow = rows.find((row) => row.entry.id === selectedId) ?? null;
+  const graphKeys = (selectedRow?.tracks[graphChannel] ?? []) as SharedScenePropertyKey<number>[];
   const selectedKeys = selectedRow
     ? TRANSFORM_CHANNELS.flatMap((channel) => selectedRow.tracks[channel.value].map((key) => ({
         time: key.time,
@@ -170,6 +174,46 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
     setSelectedKeyTime(null);
     onRefresh();
   }, [getObject, onRefresh, selectedId, selectedKeyProperty, selectedKeyTime]);
+
+
+  const moveGraphKeys = (moves: Array<{ fromTime: number; toTime: number; value: number }>) => {
+    const object = selectedId ? getObject(selectedId) : null;
+    if (!object || moves.length === 0) return false;
+    const keys = getSharedSceneChannelKeys(object, graphChannel);
+    const sourceKeys = moves.map((move) =>
+      keys.find((key) => Math.abs(key.time - move.fromTime) <= 0.015)
+    );
+    if (sourceKeys.some((key) => !key)) return false;
+    const movingTimes = moves.map((move) => move.fromTime);
+    const targetTimes = moves.map((move) => move.toTime);
+    if (targetTimes.some((time, index) => targetTimes.some((other, otherIndex) =>
+      index !== otherIndex && Math.abs(time - other) <= 0.015
+    ))) return false;
+    if (targetTimes.some((time) => keys.some((key) =>
+      Math.abs(key.time - time) <= 0.015 && !movingTimes.some((moving) => Math.abs(moving - key.time) <= 0.015)
+    ))) return false;
+
+    moves.forEach((move) => removeSharedSceneChannelKeyframe(object, move.fromTime, graphChannel));
+    moves.forEach((move, index) => {
+      const source = sourceKeys[index];
+      if (!source) return;
+      upsertSharedSceneChannelKeyframe(object, move.toTime, graphChannel, move.value);
+      updateSharedSceneChannelKeyframe(object, move.toTime, graphChannel, {
+        easing: source.easing,
+        bezier: source.bezier,
+      });
+    });
+    onRefresh();
+    return true;
+  };
+
+  const deleteGraphKeys = (times: number[]) => {
+    const object = selectedId ? getObject(selectedId) : null;
+    if (!object || times.length === 0) return;
+    times.forEach((time) => removeSharedSceneChannelKeyframe(object, time, graphChannel));
+    setSelectedKeyTime(null);
+    onRefresh();
+  };
 
   const setSelectedEasing = (easing: NonNullable<SceneTransformKey['easing']>) => {
     const object = selectedId ? getObject(selectedId) : null;
@@ -450,8 +494,17 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
           <select aria-label="Keyframe interpolation" value={selectedKey?.easing ?? 'bezier'} disabled={!selectedKey} onChange={(event) => setSelectedEasing(event.target.value as NonNullable<SceneTransformKey['easing']>)} className="max-w-[100px] rounded border border-[#34445A] bg-[#111821] px-1 py-1 text-[9px] text-[#C9D8EA] disabled:opacity-40">
             <option value="linear">Linear</option><option value="ease-in">Ease In</option><option value="ease-out">Ease Out</option><option value="ease-in-out">Ease In/Out</option><option value="bezier">Bezier</option>
           </select>
+          <button type="button"
+            onClick={() => {
+              if (selectedKeyProperty !== 'scale') setGraphChannel(selectedKeyProperty);
+              setGraphEditorOpen(true);
+            }}
+            disabled={!selectedId} title="Open value-versus-time animation curves for each transform axis"
+            className="flex items-center gap-1 rounded border border-[#4776A9] bg-[#172A40] px-2 py-1 text-[#B7D8FA] hover:bg-[#233F5D] disabled:opacity-35">
+            <Activity className="h-3 w-3" /><span className="text-[9px]">Graph</span>
+          </button>
           <button type="button" onClick={() => selectedKeyTime !== null && onOpenCurveEditor(selectedKeyProperty, selectedKeyTime)}
-            disabled={!selectedId || !selectedKey} title="Edit selected transform sub-track Bezier curve"
+            disabled={!selectedId || !selectedKey} title="Edit selected transform sub-track Bezier easing"
             className="rounded border border-[#34445A] px-1.5 py-1 text-[#B7C8E3] hover:bg-[#233247] disabled:opacity-35"><GitBranch className="h-3 w-3" /></button>
         </div>
       </div>
@@ -549,6 +602,17 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
         </div>
         <span className="w-12 shrink-0 text-right font-mono text-[8px] text-[#8EA5C0]">{Math.round(timelineZoom)} px/s</span>
       </div>
+      <Shared3DTransformGraphEditor
+        isOpen={graphEditorOpen}
+        objectName={selectedRow?.entry.name ?? '3D Object'}
+        channel={graphChannel}
+        keys={graphKeys}
+        onChannelChange={setGraphChannel}
+        onMoveKeys={moveGraphKeys}
+        onDeleteKeys={deleteGraphKeys}
+        onSeek={onSeek}
+        onClose={() => setGraphEditorOpen(false)}
+      />
     </div>
   );
 };
