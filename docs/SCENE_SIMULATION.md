@@ -1,6 +1,6 @@
 # 3D Simulation and Rendering Notes
 
-This document describes the current interactive implementations in Kinetix Editor's 3D Studio. They are practical viewport systems with explicit limits, not claims of parity with dedicated offline simulation packages.
+This document describes the current interactive implementations in Kinetix Editor's shared Three.js Orbit Preview. Use **+ Add Sim** in the Orbit viewport to add Cloth, PBD Soft Body, tetrahedral FEM Soft Body, SPH Liquid, or physical Hair/Fur to the same shared scene as regular 3D objects. Select a simulation to edit its parameters in **Sim Controls**. Simulations advance while Timeline playback is running and freeze while paused. The project stores the simulation type and settings, then rebuilds the runtime solver when the project scene is loaded; it does not yet store a baked simulation cache. These are practical real-time viewport systems with explicit limits, not claims of parity with dedicated offline simulation packages. The current simulation output is not yet baked into the final video export path.
 
 ## Cloth and soft body
 
