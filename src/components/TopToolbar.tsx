@@ -72,7 +72,7 @@ interface TopToolbarProps {
   onChangeLeftTab: (tab: LeftDockTab) => void;
   viewLayout: ViewLayoutMode;
   onChangeViewLayout: (layout: ViewLayoutMode) => void;
-  onOpen3DStudio: () => void;
+  onOpen3DPreview: () => void;
   onOpenAudioStudio: () => void;
   onOpenWorkspaceManager: () => void;
   onOpenExtensions: (startInstall?: boolean) => void;
@@ -109,7 +109,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onChangeLeftTab,
   viewLayout,
   onChangeViewLayout,
-  onOpen3DStudio,
+  onOpen3DPreview,
   onOpenAudioStudio,
   onOpenWorkspaceManager,
   onOpenExtensions,
@@ -322,7 +322,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <button type="button" data-kinetix-toolbar-dropdown="trigger" onClick={() => setActiveDropdown((m) => m === 'view' ? null : 'view')} aria-expanded={activeDropdown === 'view'} className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors ${activeDropdown === 'view' ? 'bg-[#303642] text-white' : 'text-[#C8CDD6] hover:bg-[#252932] hover:text-white'}`}>View</button>
             {activeDropdown === 'view' && (
               <div role="menu" data-kinetix-toolbar-dropdown="menu" aria-label="View Menu" className="absolute left-0 top-full mt-1 w-52 rounded-md border border-[#303744] bg-[#181A1F] p-1 shadow-2xl z-[80]">
-                <button type="button" role="menuitem" onClick={() => { onOpen3DStudio(); setActiveDropdown(null); }} className="mb-1 flex w-full items-center gap-2 rounded border border-[#344A63] bg-[#1B2D42] px-2.5 py-2 text-left text-xs font-semibold text-[#DCEBFF] hover:bg-[#29425F]"><Cuboid className="h-3.5 w-3.5" />Open Kinetix 3D Studio</button>
+                <button type="button" role="menuitem" onClick={() => { onOpen3DPreview(); setActiveDropdown(null); }} className="mb-1 flex w-full items-center gap-2 rounded border border-[#344A63] bg-[#1B2D42] px-2.5 py-2 text-left text-xs font-semibold text-[#DCEBFF] hover:bg-[#29425F]"><Cuboid className="h-3.5 w-3.5" />Open 3D Orbit Preview</button>
                 <button type="button" role="menuitem" onClick={() => { onOpenAudioStudio(); setActiveDropdown(null); }} className="mb-1 flex w-full items-center gap-2 rounded border border-[#68503B] bg-[#30271F] px-2.5 py-2 text-left text-xs font-semibold text-[#F2D4B5] hover:bg-[#493827]"><AudioWaveform className="h-3.5 w-3.5" />Open Kinetix Audio Studio</button>
                 <button type="button" role="menuitem" onClick={() => { onOpenWorkspaceManager(); setActiveDropdown(null); }} className="mb-1 flex w-full items-center gap-2 rounded border border-[#344255] bg-[#17202B] px-2.5 py-2 text-left text-xs font-semibold text-[#C9D8EA] hover:bg-[#25364B]"><LayoutGrid className="h-3.5 w-3.5" />Manage Custom Workspaces</button>
                 <button type="button" role="menuitem" onClick={() => { onFitWorkspace(); setActiveDropdown(null); }} className="mb-1 flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35]"><Monitor className="h-3.5 w-3.5 text-[#93C5FD]" />Fit Workspace to Screen</button>
