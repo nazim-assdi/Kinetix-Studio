@@ -507,6 +507,8 @@ export function resolveTriangleMeshCollisions(
     rootScratch.worldBounds.makeEmpty();
     for (let vertex = 0; vertex < inverseMass.length; vertex++) {
       const offset = vertex * 3;
+      rootLocal.set(previous[offset], previous[offset + 1], previous[offset + 2]);
+      rootScratch.worldBounds.expandByPoint(rootLocal.applyMatrix4(root.matrixWorld));
       rootLocal.set(positions[offset], positions[offset + 1], positions[offset + 2]);
       rootScratch.worldBounds.expandByPoint(rootLocal.applyMatrix4(root.matrixWorld));
     }
@@ -1028,7 +1030,9 @@ export class TriangleSelfCollisionSolver {
       this.peerLocalTriangle.a.set(positions[sourceA], positions[sourceA + 1], positions[sourceA + 2]);
       this.peerLocalTriangle.b.set(positions[sourceB], positions[sourceB + 1], positions[sourceB + 2]);
       this.peerLocalTriangle.c.set(positions[sourceC], positions[sourceC + 1], positions[sourceC + 2]);
-      this.peerWorldTriangleA.copy(this.peerLocalTriangle).applyMatrix4(root.matrixWorld);
+      this.peerWorldTriangleA.a.copy(this.peerLocalTriangle.a).applyMatrix4(root.matrixWorld);
+      this.peerWorldTriangleA.b.copy(this.peerLocalTriangle.b).applyMatrix4(root.matrixWorld);
+      this.peerWorldTriangleA.c.copy(this.peerLocalTriangle.c).applyMatrix4(root.matrixWorld);
       this.peerWorldBounds.makeEmpty()
         .expandByPoint(this.peerWorldTriangleA.a)
         .expandByPoint(this.peerWorldTriangleA.b)
@@ -1067,7 +1071,9 @@ export class TriangleSelfCollisionSolver {
 
         bvh.query(this.peerLocalBounds, (targetTriangleId) => {
           bvh.readTriangle(targetTriangleId, this.peerLocalTriangle);
-          this.peerWorldTriangleB.copy(this.peerLocalTriangle).applyMatrix4(mesh.matrixWorld);
+          this.peerWorldTriangleB.a.copy(this.peerLocalTriangle.a).applyMatrix4(mesh.matrixWorld);
+          this.peerWorldTriangleB.b.copy(this.peerLocalTriangle.b).applyMatrix4(mesh.matrixWorld);
+          this.peerWorldTriangleB.c.copy(this.peerLocalTriangle.c).applyMatrix4(mesh.matrixWorld);
           const scratch = this.trianglePairScratch;
           const distanceSq = closestTrianglePair(this.peerWorldTriangleA, this.peerWorldTriangleB, scratch);
           if (distanceSq >= this.radius * this.radius) return;
