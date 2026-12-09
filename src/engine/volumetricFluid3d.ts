@@ -508,8 +508,13 @@ export class StableFluidVolumeSimulation {
   }
 
   isFinite(): boolean {
-    return [this.density, this.temperature, this.fuel, this.oxygen, this.soot, this.u, this.v, this.w]
-      .every((field) => Array.from(field).every(Number.isFinite));
+    const fields = [this.density, this.temperature, this.fuel, this.oxygen, this.soot, this.u, this.v, this.w];
+    for (const field of fields) {
+      for (let index = 0; index < field.length; index++) {
+        if (!Number.isFinite(field[index])) return false;
+      }
+    }
+    return true;
   }
 }
 
