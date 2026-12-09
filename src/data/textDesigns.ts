@@ -2,16 +2,7 @@ import type { TextAnimatorPreset, TextLayerProps } from '../types/editor';
 export interface TextDesignPreset { id:string; name:string; category:string; description:string; sample:string; enable3D?:boolean; props:Partial<TextLayerProps>; }
 type Recipe={name:string;category:string;description:string;sample:string;size:number;weight:number;tracking:number;align:'left'|'center'|'right';surface:'none'|'card'|'pill'|'banner';padding:number;radius:number;shadow:boolean;italic?:boolean;outline?:number;gradient?:boolean;animator?:TextAnimatorPreset;enable3D?:boolean;depth?:number};
 type Theme={name:string;text:string;accent:string;panel:string;shadow:string;muted:string;font:string};
-const themes:Theme[]=[
-{name:'Midnight Ocean',text:'#F1F7FF',accent:'#38BDF8',panel:'#102B43',shadow:'#020817',muted:'#A5C8DE',font:'Plus Jakarta Sans'},
-{name:'Sunset Coral',text:'#FFF7F3',accent:'#FB7185',panel:'#421F31',shadow:'#240D1B',muted:'#F6B3A8',font:'Montserrat'},
-{name:'Electric Violet',text:'#F8F5FF',accent:'#C084FC',panel:'#2B1D49',shadow:'#160B2B',muted:'#D1B8F5',font:'Inter'},
-{name:'Mint Studio',text:'#F1FFF9',accent:'#34D399',panel:'#12392F',shadow:'#06231D',muted:'#A9E9D0',font:'Aptos'},
-{name:'Golden Hour',text:'#FFF8E7',accent:'#FBBF24',panel:'#443117',shadow:'#241606',muted:'#E8D09A',font:'Georgia'},
-{name:'Rose Quartz',text:'#FFF5FA',accent:'#F472B6',panel:'#48253C',shadow:'#260F21',muted:'#F3B5D5',font:'Roboto'},
-{name:'Arctic Silver',text:'#F8FAFC',accent:'#CBD5E1',panel:'#273445',shadow:'#101923',muted:'#B7C5D4',font:'Segoe UI'},
-{name:'Neon Lime',text:'#F7FFE9',accent:'#A3E635',panel:'#273516',shadow:'#101806',muted:'#D0E99C',font:'Arial Black'}
-];
+const baseTheme:Theme={name:'Midnight Ocean',text:'#F1F7FF',accent:'#38BDF8',panel:'#102B43',shadow:'#020817',muted:'#A5C8DE',font:'Plus Jakarta Sans'};
 const recipes:Recipe[]=[
 {name:'Carousel Cover Hero',category:'Carousel & Slides',description:'Oversized first-slide carousel headline.',sample:'THE BIG IDEA',size:76,weight:900,tracking:-1.8,align:'center',surface:'card',padding:26,radius:22,shadow:true,gradient:true,animator:'textfx-176'},
 {name:'Carousel Chapter Header',category:'Carousel & Slides',description:'Editorial section heading for slide chapters.',sample:'01 / INTRO',size:48,weight:850,tracking:-.8,align:'left',surface:'banner',padding:18,radius:12,shadow:false,animator:'textfx-6'},
@@ -40,23 +31,23 @@ const recipes:Recipe[]=[
 {name:'3D Extruded Block Title',category:'Cinematic & 3D Titles',description:'Extruded title with editable depth and side material.',sample:'KINETIX 3D',size:68,weight:950,tracking:-1.2,align:'center',surface:'none',padding:0,radius:0,shadow:true,gradient:true,enable3D:true,depth:36}
 ];
 export const TEXT_DESIGN_CATEGORIES=[...new Set(recipes.map((r)=>r.category))];
-export const TEXT_DESIGNS:TextDesignPreset[]=recipes.flatMap((r,ri)=>themes.map((t,ti)=>{
+export const TEXT_DESIGNS:TextDesignPreset[]=recipes.map((r,ri)=>{
+ const t=baseTheme;
  const hasSurface=r.surface!=='none';
- const fillGradient=r.gradient?{type:'linear' as const,angle:18+ti*7,stops:[{offset:0,color:t.accent},{offset:.52,color:t.text},{offset:1,color:t.muted}]}:undefined;
- const n=ri*themes.length+ti+1;
+ const fillGradient=r.gradient?{type:'linear' as const,angle:18,stops:[{offset:0,color:t.accent},{offset:.52,color:t.text},{offset:1,color:t.muted}]}:undefined;
  return {
-  id:'text-design-'+String(n).padStart(3,'0'),name:r.name+' · '+t.name,category:r.category,description:r.description,sample:r.sample,enable3D:r.enable3D,
+  id:'text-design-'+String(ri+1).padStart(3,'0'),name:r.name,category:r.category,description:r.description,sample:r.sample,enable3D:r.enable3D,
   props:{
    color:r.gradient?t.text:t.accent,fillGradient,fontSize:r.size,fontFamily:t.font,fontStyle:r.italic?'italic':'normal',
    fontWeight:r.weight,letterSpacing:r.tracking,lineHeight:Math.round(r.size*1.14),align:r.align,
    backgroundEnabled:hasSurface,backgroundColor:hasSurface?t.panel:undefined,backgroundPadding:r.padding,backgroundRadius:r.radius,
-   shadowEnabled:r.shadow,shadowColor:t.shadow,shadowDistance:r.shadow?5+ti%4:0,shadowBlur:r.shadow?12+ti*1.5:0,
-   shadowOpacity:r.shadow?55+ti%4*8:0,shadowAngle:45,strokeEnabled:Boolean(r.outline),
-   strokeWidth:r.outline?r.outline+ti%2*.4:0,strokeColor:t.shadow,strokeGradient:undefined,
-   animator:r.animator??'none',animatorIntensity:100,animatorDuration:.65+ti%3*.08,
-   extrusionDepth:r.depth??0,extrusionAngle:60,extrusionColor:t.shadow,bevelSize:r.enable3D?1.4+ti%3*.4:0,
+   shadowEnabled:r.shadow,shadowColor:t.shadow,shadowDistance:r.shadow?5:0,shadowBlur:r.shadow?12:0,
+   shadowOpacity:r.shadow?60:0,shadowAngle:45,strokeEnabled:Boolean(r.outline),
+   strokeWidth:r.outline??0,strokeColor:t.shadow,strokeGradient:undefined,
+   animator:r.animator??'none',animatorIntensity:100,animatorDuration:.65,
+   extrusionDepth:r.depth??0,extrusionAngle:60,extrusionColor:t.shadow,bevelSize:r.enable3D?1.4:0,
    bevelSegments:3,bevelColor:t.text
   }
  };
-}));
+});
 export function getTextDesignById(id:string):TextDesignPreset|undefined{return TEXT_DESIGNS.find((item)=>item.id===id);}

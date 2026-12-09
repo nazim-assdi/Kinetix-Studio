@@ -50,39 +50,24 @@ const palettes = [
   ['#E46B50', '#FFE3D9', '#7D3829'], ['#51A66A', '#DFF5E2', '#245A37'],
 ] as const;
 
-const variantNames = [
-  'Minimal Outline', 'Bold Outline', 'Rounded Solid', 'Soft Gradient', 'Monochrome',
-  'Duotone', 'Corporate Blue', 'Studio Teal', 'Violet Accent', 'Warm Neutral',
-  'Compact', 'Wide Format', 'Tall Format', 'Isometric Style', 'Front View',
-  'Three Quarter View', 'Dark Accent', 'Light Accent', 'Glass Detail', 'Metal Detail',
-  'Soft Shadow', 'Hard Shadow', 'Filled Silhouette', 'Line Art', 'Geometric',
-  'Premium Finish', 'Classic Finish', 'Modern Finish', 'Creative Finish', 'Professional',
-  'Compact Pro', 'Large Format', 'Rounded Pro', 'Technical', 'Clean UI',
-  'High Contrast', 'Subtle Detail', 'Layered Detail', 'Signature', 'Studio Edition',
-] as const;
-
 function makePresets(kind: 'icon' | 'png'): GraphicAssetPreset[] {
-  const result: GraphicAssetPreset[] = [];
-  families.forEach((family, familyIndex) => {
-    for (let index = 0; index < 40; index++) {
-      const palette = palettes[(familyIndex * 3 + index * 7) % palettes.length];
-      const id = (kind === 'icon' ? 'iconset_' : 'pngasset_') + family.id + '_' + String(index + 1).padStart(2, '0');
-      result.push({
-        id,
-        familyId: family.id,
-        familyName: family.name,
-        name: family.name + ' · ' + variantNames[index],
-        description: family.desc + '. ' + variantNames[index] + ' transparent ' + (kind === 'icon' ? 'icon artwork' : 'PNG cutout artwork') + ' with a unique palette and geometry variation.',
-        index: index + 1,
-        seed: 3571 * (familyIndex + 1) + 104729 * (index + 1),
-        accent: palette[0],
-        base: palette[1],
-        detail: palette[2],
-        kind,
-      });
-    }
+  return families.map((family, familyIndex) => {
+    const palette = palettes[familyIndex % palettes.length];
+    const id = (kind === 'icon' ? 'iconset_' : 'pngasset_') + family.id + '_01';
+    return {
+      id,
+      familyId: family.id,
+      familyName: family.name,
+      name: family.name,
+      description: family.desc + '. One editable ' + (kind === 'icon' ? 'vector icon' : 'transparent cutout') + ' master; recolour it after adding it to the Timeline.',
+      index: 1,
+      seed: 3571 * (familyIndex + 1) + 104729,
+      accent: palette[0],
+      base: palette[1],
+      detail: palette[2],
+      kind,
+    };
   });
-  return result;
 }
 
 export const GRAPHIC_ICON_PRESETS: readonly GraphicAssetPreset[] = makePresets('icon');
@@ -384,16 +369,26 @@ function drawGlyph(ctx: CanvasRenderingContext2D, preset: GraphicAssetPreset, ri
 }
 
 function resolvePreset(id: string, kind: 'icon' | 'png'): GraphicAssetPreset | undefined {
-  return (kind === 'icon' ? GRAPHIC_ICON_PRESETS : TRANSPARENT_PNG_PRESETS).find((preset) => preset.id === id);
+  const presets = kind === 'icon' ? GRAPHIC_ICON_PRESETS : TRANSPARENT_PNG_PRESETS;
+  const exact = presets.find((preset) => preset.id === id);
+  if (exact) return exact;
+  const legacy = /^(?:iconset_|pngasset_)(.+)_\\d{2}$/.exec(id);
+  return legacy ? presets.find((preset) => preset.familyId === legacy[1]) : undefined;
+}
+
+function mixGraphicHex(hex: string, target: number, amount: number): string {
+  const channels = [1, 3, 5].map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16));
+  return '#' + channels.map((channel) => Math.round(channel + (target - channel) * amount).toString(16).padStart(2, '0')).join('').toUpperCase();
 }
 
 /** Renders a genuine transparent PNG using an unpainted canvas; the canvas background remains alpha=0. */
 
-function buildGraphicSvgMarkup(preset: GraphicAssetPreset): string {
+function buildGraphicSvgMarkup(preset: GraphicAssetPreset, colourOverride?: string): string {
   const rich = preset.kind === 'png';
-  const color = preset.accent;
-  const pale = preset.base;
-  const dark = preset.detail;
+  const customColour = colourOverride && /^#[0-9a-f]{6}$/i.test(colourOverride) ? colourOverride.toUpperCase() : undefined;
+  const color = customColour ?? preset.accent;
+  const pale = customColour ? mixGraphicHex(customColour, 255, 0.76) : preset.base;
+  const dark = customColour ? mixGraphicHex(customColour, 0, 0.58) : preset.detail;
   const line = 10 + (preset.index % 5);
   const outline = rich ? dark : color;
   const mainFill = rich ? 'url(#graphic-accent)' : 'none';
@@ -601,13 +596,13 @@ function buildGraphicSvgMarkup(preset: GraphicAssetPreset): string {
 }
 
 /** Returns genuine editable SVG vector markup with no embedded raster image and no background rectangle. */
-export function renderGraphicSvgMarkup(presetId: string, kind: 'icon' | 'png' = 'png'): string | null {
+export function renderGraphicSvgMarkup(presetId: string, kind: 'icon' | 'png' = 'png', colourOverride?: string): string | null {
   const preset = resolvePreset(presetId, kind);
-  return preset ? buildGraphicSvgMarkup(preset) : null;
+  return preset ? buildGraphicSvgMarkup(preset, colourOverride) : null;
 }
 
-export function renderGraphicSvgDataUrl(presetId: string, kind: 'icon' | 'png' = 'png'): string | null {
-  const markup = renderGraphicSvgMarkup(presetId, kind);
+export function renderGraphicSvgDataUrl(presetId: string, kind: 'icon' | 'png' = 'png', colourOverride?: string): string | null {
+  const markup = renderGraphicSvgMarkup(presetId, kind, colourOverride);
   return markup ? 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(markup) : null;
 }
 
