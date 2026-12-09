@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { createFEMSoftBodyRig, sweepPointAgainstAabb } from './femTetrahedral3d';
 import { WebGpuSPHComputeBackend, type WebGpuSPHResult } from './webgpuSphCompute';
-import { resolveTriangleMeshCollisions, TriangleSelfCollisionSolver } from './triangleCollision3d';
+import { resolveTriangleMeshCollisions, TriangleSelfCollisionSolver, type TriangleColliderSource } from './triangleCollision3d';
 
 export type SceneSimulationType = 'cloth' | 'soft-body' | 'fem-soft-body' | 'fluid' | 'hair';
 export type HairGroomBrushMode = 'comb' | 'length' | 'curl' | 'cut';
@@ -23,7 +23,7 @@ export interface SceneSimulationRig {
   type: SceneSimulationType;
   settings: SimulationControls;
   readonly backend?: string;
-  step(deltaSeconds: number, colliders?: readonly THREE.Box3[], triangleColliders?: readonly THREE.Mesh[]): void;
+  step(deltaSeconds: number, colliders?: readonly THREE.Box3[], triangleColliders?: TriangleColliderSource): void;
   dispose(): void;
 }
 type DistanceConstraint = { a: number; b: number; rest: number; stiffness: number };
