@@ -373,6 +373,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   onPointerUp,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const viewportRootRef = useRef<HTMLDivElement>(null);
+  const toolsPanelRef = useRef<HTMLDivElement>(null);
+  const toolsPanelDragRef = useRef<{ pointerId: number; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
@@ -403,6 +406,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const [selectedSharedObjectName, setSelectedSharedObjectName] = useState('');
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showSimulationMenu, setShowSimulationMenu] = useState(false);
+  const [show3DTools, setShow3DTools] = useState(false);
+  const [toolsPanelPosition, setToolsPanelPosition] = useState({ x: 8, y: 8 });
   const [showSimulationControls, setShowSimulationControls] = useState(false);
   const [simulationControlRevision, setSimulationControlRevision] = useState(0);
   const selectedClipIdRef = useRef(selectedClipId);
@@ -434,6 +439,11 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     if (object && scene) {
       const helper = new THREE.BoxHelper(object, 0x72a9ff);
       helper.renderOrder = 900;
+      helper.material.transparent = true;
+      helper.material.opacity = 0.96;
+      helper.material.depthTest = false;
+      helper.material.depthWrite = false;
+      helper.material.toneMapped = false;
       sharedSelectionHelperRef.current = helper;
       scene.add(helper);
     }
@@ -520,6 +530,40 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     setSimulationControlRevision((revision) => revision + 1);
   }, []);
 
+  const beginToolsPanelDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || (event.target as HTMLElement).closest('button')) return;
+    const panel = toolsPanelRef.current;
+    if (!panel) return;
+    event.preventDefault();
+    toolsPanelDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: toolsPanelPosition.x,
+      originY: toolsPanelPosition.y,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const moveToolsPanelDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = toolsPanelDragRef.current;
+    const viewport = viewportRootRef.current;
+    const panel = toolsPanelRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || !viewport || !panel) return;
+    const maxX = Math.max(4, viewport.clientWidth - panel.offsetWidth - 4);
+    const maxY = Math.max(4, viewport.clientHeight - Math.min(panel.offsetHeight, viewport.clientHeight - 8) - 4);
+    setToolsPanelPosition({
+      x: THREE.MathUtils.clamp(drag.originX + event.clientX - drag.startX, 4, maxX),
+      y: THREE.MathUtils.clamp(drag.originY + event.clientY - drag.startY, 4, maxY),
+    });
+  };
+
+  const endToolsPanelDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (toolsPanelDragRef.current?.pointerId !== event.pointerId) return;
+    toolsPanelDragRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
   const deleteSelectedSharedObject = useCallback(() => {
     const object = selectedSharedObjectRef.current;
     if (!object || isPlayingRef.current || !sharedSceneRootRef.current) return;
@@ -578,7 +622,10 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         powerPreference: 'high-performance',
         preserveDrawingBuffer: false,
       });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
+      // The Orbit viewport is often enlarged inside the monitor. A little
+      // supersampling keeps 3D text and thin selection edges from shimmering
+      // on standard-DPI displays without forcing full 2x rendering on iGPUs.
+      renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, 1.25), profile.pixelRatioMax));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = profile.toneMappingExposure;
@@ -1117,7 +1164,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   } as const)[selectedSimulation.type] : '';
   void simulationControlRevision;
   return (
-    <div className="relative shrink-0" style={sizeStyle}>
+    <div ref={viewportRootRef} className="relative shrink-0" style={sizeStyle}>
       <canvas
         ref={canvasRef}
         data-testid="viewport-orbit-webgl"
@@ -1143,130 +1190,154 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
         className="block max-w-none max-h-none cursor-grab"
       />
-      <div className="absolute left-2 top-2 z-30 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-1 rounded-md border border-[#35475E] bg-[#0D1722]/95 p-1.5 shadow-lg backdrop-blur-sm" onPointerDown={(event) => event.stopPropagation()}>
-        <div className="relative">
-          <button type="button" disabled={isPlaying} onClick={() => setShowAddMenu((open) => !open)}
-            aria-expanded={showAddMenu} title="Add a Three.js object to the Kinetix 3D scene"
-            className="rounded bg-[#24517B] px-2 py-1 text-[9px] font-semibold text-white hover:bg-[#326A9F] disabled:opacity-40">
-            + Add 3D
-          </button>
-          {showAddMenu && (
-            <div role="menu" aria-label="Add Three.js primitive" className="absolute left-0 top-full z-50 mt-1 grid w-36 grid-cols-2 gap-1 rounded-md border border-[#35475E] bg-[#101B28] p-1.5 shadow-xl">
-              {([
-                ['cube', 'Cube'], ['sphere', 'Sphere'], ['cylinder', 'Cylinder'],
-                ['cone', 'Cone'], ['torus', 'Torus'], ['plane', 'Plane'],
-              ] as [KinetixPrimitiveKind, string][]).map(([kind, label]) => (
-                <button key={kind} type="button" role="menuitem" onClick={() => addPrimitive(kind)}
-                  className="rounded px-2 py-1.5 text-left text-[9px] text-[#D6E5F7] hover:bg-[#244260]">{label}</button>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="relative">
-          <button type="button" disabled={isPlaying} onClick={() => setShowSimulationMenu((open) => !open)}
-            aria-expanded={showSimulationMenu} title="Add a physics simulation to the shared Kinetix 3D scene"
-            className="rounded border border-[#42628A] px-2 py-1 text-[9px] font-semibold text-[#CDE3FB] hover:bg-[#203D58] disabled:opacity-40">+ Add Sim</button>
-          {showSimulationMenu && (
-            <div role="menu" aria-label="Add 3D simulation" className="absolute left-0 top-full z-50 mt-1 grid w-44 gap-1 rounded-md border border-[#35475E] bg-[#101B28] p-1.5 shadow-xl">
-              {([
-                ['cloth', 'Cloth / Fabric'],
-                ['soft-body', 'PBD Soft Body'],
-                ['fem-soft-body', 'FEM Soft Body'],
-                ['fluid', 'SPH Liquid'],
-                ['hair', 'Hair / Fur'],
-              ] as [SharedSceneSimulationKind, string][]).map(([kind, label]) => (
-                <button key={kind} type="button" role="menuitem" onClick={() => addSceneSimulation(kind)}
-                  className="rounded px-2 py-1.5 text-left text-[9px] text-[#D6E5F7] hover:bg-[#244260]">{label}</button>
-              ))}
-            </div>
-          )}
-        </div>
-        <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
-        <span className="max-w-[120px] truncate px-1.5 text-[9px] font-semibold text-[#C8DAF0]">{selectedSharedObjectName || '3D Scene'}</span>
-        {selectedSimulation && <button type="button" onClick={() => setShowSimulationControls((open) => !open)}
-          aria-expanded={showSimulationControls} className={'rounded px-2 py-1 text-[9px] ' + (showSimulationControls ? 'bg-[#214C3D] text-[#B5F4D1]' : 'text-[#9FB4CB] hover:bg-[#203144]')}>
-          Sim Controls
-        </button>}
-        <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
-        {(['translate', 'rotate', 'scale'] as const).map((mode) => (
-          <button key={mode} type="button" disabled={!sharedSceneSelectedObjectId || isPlaying}
-            aria-pressed={gizmoMode === mode} onClick={() => setGizmoMode(mode)}
-            title={mode === 'translate' ? 'Move selected 3D object' : mode === 'rotate' ? 'Rotate selected 3D object' : 'Scale selected 3D object'}
-            className={'rounded px-2 py-1 text-[9px] ' + (gizmoMode === mode ? 'bg-[#24517B] text-white' : 'text-[#9FB4CB] hover:bg-[#203144] disabled:opacity-40')}>
-            {mode === 'translate' ? 'Move' : mode === 'rotate' ? 'Rotate' : 'Scale'}
-          </button>
-        ))}
-        <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
-        <button type="button" disabled={!sharedSceneSelectedObjectId || isPlaying} aria-pressed={autoKey}
-          onClick={() => setAutoKey((current) => !current)} title="Record a keyframe when the transform drag ends"
-          className={'rounded px-2 py-1 text-[9px] ' + (autoKey ? 'bg-[#214C3D] text-[#B5F4D1]' : 'text-[#9FB4CB] hover:bg-[#203144] disabled:opacity-40')}>Auto Key</button>
-        <button type="button" disabled={!sharedSceneSelectedObjectId || isPlaying} onClick={toggleSharedSceneKeyframe}
-          title={selectedKeyExists ? 'Remove keyframe at the playhead' : 'Add keyframe at the playhead'}
-          className={'rounded border px-2 py-1 text-[9px] disabled:opacity-40 ' + (selectedKeyExists ? 'border-[#B58B43] bg-[#3B2E19] text-[#FFE3A1]' : 'border-[#42628A] text-[#C5D9F3] hover:bg-[#203144]')}>
-          {selectedKeyExists ? 'Remove Key' : 'Add Key'}
+      {!show3DTools ? (
+        <button type="button" onClick={() => setShow3DTools(true)}
+          onPointerDown={(event) => event.stopPropagation()}
+          title="Open 3D tools · drag the panel after opening"
+          className="absolute left-2 top-2 z-30 rounded-md border border-[#45617D] bg-[#0D1722]/95 px-2.5 py-1.5 text-[10px] font-semibold text-[#D8E8FA] shadow-lg backdrop-blur-sm hover:bg-[#19314A]">
+          3D Tools
         </button>
-        <button type="button" disabled={!sharedSceneSelectedObjectId || isPlaying} onClick={deleteSelectedSharedObject}
-          title="Delete selected 3D object" className="rounded border border-[#74404B] px-2 py-1 text-[9px] text-[#F2A6B2] hover:bg-[#3A2029] disabled:opacity-40">
-          Delete
-        </button>
-      </div>
-      {selectedSimulation && showSimulationControls && <div className="absolute left-2 top-[52px] z-30 max-h-[min(62vh,420px)] w-64 overflow-y-auto rounded-md border border-[#35475E] bg-[#0D1722]/95 p-3 text-[#C8DAF0] shadow-xl backdrop-blur-sm" onPointerDown={(event) => event.stopPropagation()}>
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#B7D5F2]">{simulationTitle} Solver</div>
-            <div className="mt-0.5 text-[8px] text-[#7F94AB]">Runs with Timeline playback · settings save with project</div>
+      ) : (
+        <div ref={toolsPanelRef}
+          style={{ left: toolsPanelPosition.x, top: toolsPanelPosition.y }}
+          className="absolute z-30 w-[min(360px,calc(100%-16px))] max-w-[calc(100%-8px)]">
+          <div className="rounded-md border border-[#35475E] bg-[#0D1722]/95 p-1.5 shadow-xl backdrop-blur-md"
+            onPointerDown={(event) => event.stopPropagation()}>
+            <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[#26384B] px-1 pb-1.5">
+              <div className="flex min-w-0 cursor-move select-none items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-[#AEC4DC]"
+                onPointerDown={beginToolsPanelDrag}
+                onPointerMove={moveToolsPanelDrag}
+                onPointerUp={endToolsPanelDrag}
+                onPointerCancel={endToolsPanelDrag}
+                title="Drag this bar to move the tools away from your 3D object">
+                <span className="text-[12px] leading-none text-[#718BA7]">⠿</span>
+                <span>3D Tools · Drag to Move</span>
+              </div>
+              <button type="button" onClick={() => { setShow3DTools(false); setShowAddMenu(false); setShowSimulationMenu(false); }}
+                className="rounded px-1.5 py-0.5 text-[12px] leading-none text-[#9FB4CB] hover:bg-[#26384B]"
+                aria-label="Collapse 3D tools" title="Collapse tools">×</button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              <div className="relative">
+                <button type="button" disabled={isPlaying} onClick={() => setShowAddMenu((open) => !open)}
+                  aria-expanded={showAddMenu} title="Add a Three.js object to the Kinetix 3D scene"
+                  className="rounded bg-[#24517B] px-2 py-1 text-[9px] font-semibold text-white hover:bg-[#326A9F] disabled:opacity-40">+ Add 3D</button>
+                {showAddMenu && (
+                  <div role="menu" aria-label="Add Three.js primitive" className="absolute left-0 top-full z-50 mt-1 grid w-36 grid-cols-2 gap-1 rounded-md border border-[#35475E] bg-[#101B28] p-1.5 shadow-xl">
+                    {([
+                      ['cube', 'Cube'], ['sphere', 'Sphere'], ['cylinder', 'Cylinder'],
+                      ['cone', 'Cone'], ['torus', 'Torus'], ['plane', 'Plane'],
+                    ] as [KinetixPrimitiveKind, string][]).map(([kind, label]) => (
+                      <button key={kind} type="button" role="menuitem" onClick={() => addPrimitive(kind)}
+                        className="rounded px-2 py-1.5 text-left text-[9px] text-[#D6E5F7] hover:bg-[#244260]">{label}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="relative">
+                <button type="button" disabled={isPlaying} onClick={() => setShowSimulationMenu((open) => !open)}
+                  aria-expanded={showSimulationMenu} title="Add a physics simulation to the shared Kinetix 3D scene"
+                  className="rounded border border-[#42628A] px-2 py-1 text-[9px] font-semibold text-[#CDE3FB] hover:bg-[#203D58] disabled:opacity-40">+ Add Sim</button>
+                {showSimulationMenu && (
+                  <div role="menu" aria-label="Add 3D simulation" className="absolute left-0 top-full z-50 mt-1 grid w-44 gap-1 rounded-md border border-[#35475E] bg-[#101B28] p-1.5 shadow-xl">
+                    {([
+                      ['cloth', 'Cloth / Fabric'],
+                      ['soft-body', 'PBD Soft Body'],
+                      ['fem-soft-body', 'FEM Soft Body'],
+                      ['fluid', 'SPH Liquid'],
+                      ['hair', 'Hair / Fur'],
+                    ] as [SharedSceneSimulationKind, string][]).map(([kind, label]) => (
+                      <button key={kind} type="button" role="menuitem" onClick={() => addSceneSimulation(kind)}
+                        className="rounded px-2 py-1.5 text-left text-[9px] text-[#D6E5F7] hover:bg-[#244260]">{label}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
+              <span className="max-w-[120px] truncate px-1.5 text-[9px] font-semibold text-[#C8DAF0]">{selectedSharedObjectName || '3D Scene'}</span>
+              {selectedSimulation && <button type="button" onClick={() => setShowSimulationControls((open) => !open)}
+                aria-expanded={showSimulationControls} className={'rounded px-2 py-1 text-[9px] ' + (showSimulationControls ? 'bg-[#214C3D] text-[#B5F4D1]' : 'text-[#9FB4CB] hover:bg-[#203144]')}>
+                Sim Controls
+              </button>}
+              <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
+              {(['translate', 'rotate', 'scale'] as const).map((mode) => (
+                <button key={mode} type="button" disabled={!sharedSceneSelectedObjectId || isPlaying}
+                  aria-pressed={gizmoMode === mode} onClick={() => setGizmoMode(mode)}
+                  title={mode === 'translate' ? 'Move selected 3D object' : mode === 'rotate' ? 'Rotate selected 3D object' : 'Scale selected 3D object'}
+                  className={'rounded px-2 py-1 text-[9px] ' + (gizmoMode === mode ? 'bg-[#24517B] text-white' : 'text-[#9FB4CB] hover:bg-[#203144] disabled:opacity-40')}>
+                  {mode === 'translate' ? 'Move' : mode === 'rotate' ? 'Rotate' : 'Scale'}
+                </button>
+              ))}
+              <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
+              <button type="button" disabled={!sharedSceneSelectedObjectId || isPlaying} aria-pressed={autoKey}
+                onClick={() => setAutoKey((current) => !current)} title="Record a keyframe when the transform drag ends"
+                className={'rounded px-2 py-1 text-[9px] ' + (autoKey ? 'bg-[#214C3D] text-[#B5F4D1]' : 'text-[#9FB4CB] hover:bg-[#203144] disabled:opacity-40')}>Auto Key</button>
+              <button type="button" disabled={!sharedSceneSelectedObjectId || isPlaying} onClick={toggleSharedSceneKeyframe}
+                title={selectedKeyExists ? 'Remove keyframe at the playhead' : 'Add keyframe at the playhead'}
+                className={'rounded border px-2 py-1 text-[9px] disabled:opacity-40 ' + (selectedKeyExists ? 'border-[#B58B43] bg-[#3B2E19] text-[#FFE3A1]' : 'border-[#42628A] text-[#C5D9F3] hover:bg-[#203144]')}>
+                {selectedKeyExists ? 'Remove Key' : 'Add Key'}
+              </button>
+              <button type="button" disabled={!sharedSceneSelectedObjectId || isPlaying} onClick={deleteSelectedSharedObject}
+                title="Delete selected 3D object" className="rounded border border-[#74404B] px-2 py-1 text-[9px] text-[#F2A6B2] hover:bg-[#3A2029] disabled:opacity-40">Delete</button>
+            </div>
           </div>
-          <button type="button" onClick={() => setShowSimulationControls(false)} className="rounded px-1.5 py-1 text-[10px] text-[#95A9BF] hover:bg-[#203144]" aria-label="Close simulation controls">×</button>
+          {selectedSimulation && showSimulationControls && <div className="mt-2 max-h-[min(62vh,420px)] overflow-y-auto rounded-md border border-[#35475E] bg-[#0D1722]/96 p-3 text-[#C8DAF0] shadow-xl backdrop-blur-md" onPointerDown={(event) => event.stopPropagation()}>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[9px] font-semibold uppercase tracking-[0.14em] text-[#B7D5F2]">{simulationTitle} Solver</div>
+                <div className="mt-0.5 text-[8px] text-[#A2B5CA]">Runs with Timeline playback · settings save with project</div>
+              </div>
+              <button type="button" onClick={() => setShowSimulationControls(false)} className="rounded px-1.5 py-1 text-[10px] text-[#B0C2D5] hover:bg-[#203144]" aria-label="Close simulation controls">×</button>
+            </div>
+            {([
+              ['gravity', 'Gravity', 0, 25, 0.1],
+              ['wind', 'Wind', -12, 12, 0.1],
+              ['stiffness', selectedSimulation.type === 'fluid' ? 'Pressure stiffness' : 'Stiffness', 0.05, 1.5, 0.01],
+              ['damping', 'Damping', 0.9, 0.999, 0.001],
+            ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
+              <label key={field} className="mb-2 block text-[9px] text-[#C4D2E0]">{label} · {Number(selectedSimulation.settings[field] ?? 0).toFixed(field === 'damping' ? 3 : 2)}
+                <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
+                  onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
+                  onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
+                  className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
+              </label>
+            ))}
+            {selectedSimulation.type === 'fem-soft-body' && <>
+              {([
+                ['youngsModulus', "Young's modulus", 100, 12000, 100],
+                ['poissonRatio', 'Poisson ratio', 0.05, 0.45, 0.01],
+                ['density', 'Material density', 0.2, 5, 0.1],
+              ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
+                <label key={field} className="mb-2 block text-[9px] text-[#C4D2E0]">{label} · {Number(selectedSimulation.settings[field] ?? min).toFixed(field === 'youngsModulus' ? 0 : 2)}
+                  <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
+                    onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
+                    onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
+                    className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
+                </label>
+              ))}
+            </>}
+            {selectedSimulation.type === 'hair' && <>
+              {([
+                ['clump', 'Guide clumping', 0, 1, 0.01],
+                ['curl', 'Curl', 0, 1.5, 0.01],
+              ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
+                <label key={field} className="mb-2 block text-[9px] text-[#C4D2E0]">{label} · {Number(selectedSimulation.settings[field] ?? min).toFixed(2)}
+                  <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
+                    onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
+                    onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
+                    className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
+                </label>
+              ))}
+              <div className="text-[8px] text-[#A8BBD0]">{Number(selectedSharedObjectRef.current?.userData.kinetixHairGuideCount ?? 0)} editable guide strands</div>
+            </>}
+            <p className="mt-2 border-t border-[#26384B] pt-2 text-[8px] leading-4 text-[#A2B5CA]">
+              {selectedSimulation.type === 'cloth' ? 'Pinned cloth grid with structural, shear and bend constraints, self-collision and scene mesh contacts.' :
+               selectedSimulation.type === 'soft-body' ? 'Deformable spring surface with volume preservation, self-contact and peer surface collision.' :
+               selectedSimulation.type === 'fem-soft-body' ? 'Corotational tetrahedral FEM with adaptive explicit substeps. Fracture and implicit offline solving are not included.' :
+               selectedSimulation.type === 'fluid' ? '3D SPH liquid with pressure, viscosity, surface reconstruction and foam; WebGPU compute falls back to CPU when unavailable.' :
+               'Physical guide strands with spring and bend constraints, wind, gravity, clumping and curl.'}
+            </p>
+          </div>}
         </div>
-        {([
-          ['gravity', 'Gravity', 0, 25, 0.1],
-          ['wind', 'Wind', -12, 12, 0.1],
-          ['stiffness', selectedSimulation.type === 'fluid' ? 'Pressure stiffness' : 'Stiffness', 0.05, 1.5, 0.01],
-          ['damping', 'Damping', 0.9, 0.999, 0.001],
-        ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
-          <label key={field} className="mb-2 block text-[9px] text-[#A3B4C9]">{label} · {Number(selectedSimulation.settings[field] ?? 0).toFixed(field === 'damping' ? 3 : 2)}
-            <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
-              onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
-              onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
-              className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
-          </label>
-        ))}
-        {selectedSimulation.type === 'fem-soft-body' && <>
-          {([
-            ['youngsModulus', "Young's modulus", 100, 12000, 100],
-            ['poissonRatio', 'Poisson ratio', 0.05, 0.45, 0.01],
-            ['density', 'Material density', 0.2, 5, 0.1],
-          ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
-            <label key={field} className="mb-2 block text-[9px] text-[#A3B4C9]">{label} · {Number(selectedSimulation.settings[field] ?? min).toFixed(field === 'youngsModulus' ? 0 : 2)}
-              <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
-                onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
-                onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
-                className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
-            </label>
-          ))}
-        </>}
-        {selectedSimulation.type === 'hair' && <>
-          {([
-            ['clump', 'Guide clumping', 0, 1, 0.01],
-            ['curl', 'Curl', 0, 1.5, 0.01],
-          ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
-            <label key={field} className="mb-2 block text-[9px] text-[#A3B4C9]">{label} · {Number(selectedSimulation.settings[field] ?? min).toFixed(2)}
-              <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
-                onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
-                onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
-                className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
-            </label>
-          ))}
-          <div className="text-[8px] text-[#8EA6BF]">{Number(selectedSharedObjectRef.current?.userData.kinetixHairGuideCount ?? 0)} editable guide strands</div>
-        </>}
-        <p className="mt-2 border-t border-[#26384B] pt-2 text-[8px] leading-4 text-[#8399B2]">
-          {selectedSimulation.type === 'cloth' ? 'Pinned cloth grid with structural, shear and bend constraints, self-collision and scene mesh contacts.' :
-           selectedSimulation.type === 'soft-body' ? 'Deformable spring surface with volume preservation, self-contact and peer surface collision.' :
-           selectedSimulation.type === 'fem-soft-body' ? 'Corotational tetrahedral FEM with adaptive explicit substeps. Fracture and implicit offline solving are not included.' :
-           selectedSimulation.type === 'fluid' ? '3D SPH liquid with pressure, viscosity, surface reconstruction and foam; WebGPU compute falls back to CPU when unavailable.' :
-           'Physical guide strands with spring and bend constraints, wind, gravity, clumping and curl.'}
-        </p>
-      </div>}
-    </div>
-  );
-};
+      )}
+
