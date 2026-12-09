@@ -2593,9 +2593,9 @@ function applyKeyingToSource(
   w: number,
   h: number,
   effect: EffectItem,
-  quality: 'preview' | 'final'
+  quality: 'preview' | 'realtime' | 'final'
 ): HTMLCanvasElement {
-  const maxPixels = quality === 'final' ? 8_388_608 : 1_048_576;
+  const maxPixels = quality === 'final' ? 8_388_608 : quality === 'realtime' ? 230_400 : 1_048_576;
   const scale = Math.min(1, Math.sqrt(maxPixels / Math.max(1, w * h)));
   const bw = Math.max(1, Math.round(w * scale));
   const bh = Math.max(1, Math.round(h * scale));
@@ -3711,7 +3711,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             mediaSize.width,
             mediaSize.height,
             keyingFx,
-            renderQuality
+            effectQuality
           );
           const fitted = drawFittedMedia(
             renderCtx,
@@ -3771,7 +3771,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
             mediaSize.width,
             mediaSize.height,
             keyingFx,
-            renderQuality
+            effectQuality
           );
           const fitted = drawFittedMedia(
             renderCtx,
@@ -5100,17 +5100,42 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     ) > 0.001;
     const hasCreativeLook = Boolean(activeColorGrade?.look && activeColorGrade.look !== 'None' && !activeColorGrade.lookLutData && (activeColorGrade.lookIntensity ?? 100) > 0);
     if (hslSecondary?.enabled || hasRgbCurves || hasSecondaryCurves || sharpenAmount > 0.1 || fadedFilm > 0.1 || hasCreativeTint || hasCreativeLook) {
-      // Read pixels once for six curve families, HSL secondary, creative look and detail passes.
-      const image = renderCtx.getImageData(0, 0, renderCtx.canvas.width, renderCtx.canvas.height);
-      if (rgbCurves && hasRgbCurves) applyLumetriRgbCurvesToPixels(image.data, rgbCurves);
-      if (secondaryCurves && hasSecondaryCurves) applyLumetriSecondaryCurvesToPixels(image.data, secondaryCurves);
-      if (hslSecondary?.enabled) applyHslSecondaryToPixels(image.data, hslSecondary, image.width, image.height);
-      if (sharpenAmount > 0.1) applyLumetriSharpenToPixels(image.data, image.width, image.height, sharpenAmount);
-      if (fadedFilm > 0.1 || hasCreativeTint) {
-        applyLumetriCreativeToPixels(image.data, fadedFilm, activeColorGrade?.shadowTint, activeColorGrade?.highlightTint);
+      // Read pixels once for the active Lumetri operations. During playback,
+      // process a bounded 640x360 surface, then scale it back into the layer.
+      // Paused preview and final export retain their full-resolution grade.
+      const targetWidth = renderCtx.canvas.width;
+      const targetHeight = renderCtx.canvas.height;
+      const gradeSize = effectQuality === 'realtime'
+        ? getRealtimeEffectPreviewSize(targetWidth, targetHeight, 2)
+        : { width: targetWidth, height: targetHeight };
+      const gradeIsScaled = gradeSize.width !== targetWidth || gradeSize.height !== targetHeight;
+      const gradeCanvas = gradeIsScaled
+        ? getScratchCanvas(mediaCache, 'realtime-lumetri-' + clip.id, gradeSize.width, gradeSize.height)
+        : renderCtx.canvas;
+      const gradeContext = gradeIsScaled ? gradeCanvas.getContext('2d', { willReadFrequently: true }) : renderCtx;
+      if (gradeContext) {
+        if (gradeIsScaled) gradeContext.drawImage(renderCtx.canvas, 0, 0, gradeSize.width, gradeSize.height);
+        const image = gradeContext.getImageData(0, 0, gradeSize.width, gradeSize.height);
+        if (rgbCurves && hasRgbCurves) applyLumetriRgbCurvesToPixels(image.data, rgbCurves);
+        if (secondaryCurves && hasSecondaryCurves) applyLumetriSecondaryCurvesToPixels(image.data, secondaryCurves);
+        if (hslSecondary?.enabled) applyHslSecondaryToPixels(image.data, hslSecondary, image.width, image.height);
+        if (sharpenAmount > 0.1) applyLumetriSharpenToPixels(image.data, image.width, image.height, sharpenAmount);
+        if (fadedFilm > 0.1 || hasCreativeTint) {
+          applyLumetriCreativeToPixels(image.data, fadedFilm, activeColorGrade?.shadowTint, activeColorGrade?.highlightTint);
+        }
+        if (hasCreativeLook) applyLumetriBuiltInLookToPixels(image.data, activeColorGrade?.look ?? 'None', activeColorGrade?.lookIntensity ?? 100);
+        gradeContext.putImageData(image, 0, 0);
+        if (gradeIsScaled) {
+          renderCtx.save();
+          renderCtx.setTransform(1, 0, 0, 1, 0, 0);
+          renderCtx.globalAlpha = 1;
+          renderCtx.globalCompositeOperation = 'copy';
+          renderCtx.filter = 'none';
+          renderCtx.clearRect(0, 0, targetWidth, targetHeight);
+          renderCtx.drawImage(gradeCanvas, 0, 0, targetWidth, targetHeight);
+          renderCtx.restore();
+        }
       }
-      if (hasCreativeLook) applyLumetriBuiltInLookToPixels(image.data, activeColorGrade?.look ?? 'None', activeColorGrade?.lookIntensity ?? 100);
-      renderCtx.putImageData(image, 0, 0);
     }
 
     if (shading.tintAlpha > 0.01) {
