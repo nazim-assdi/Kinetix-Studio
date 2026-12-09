@@ -1081,13 +1081,23 @@ export class TriangleSelfCollisionSolver {
           if (distance > 1e-8) {
             scratch.normal.subVectors(scratch.bestA, scratch.bestB).multiplyScalar(1 / distance);
           } else {
-            this.peerWorldTriangleA.getNormal(scratch.normal);
-            scratch.centroidA.copy(this.peerWorldTriangleA.a)
-              .add(this.peerWorldTriangleA.b).add(this.peerWorldTriangleA.c).multiplyScalar(1 / 3);
-            scratch.centroidB.copy(this.peerWorldTriangleB.a)
-              .add(this.peerWorldTriangleB.b).add(this.peerWorldTriangleB.c).multiplyScalar(1 / 3);
-            const side = scratch.centroidA.sub(scratch.centroidB).dot(scratch.normal);
-            if (side < 0 || (Math.abs(side) < 1e-8 && source.id > targetTriangleId)) scratch.normal.negate();
+            const peerRoot = targetState?.root;
+            if (peerRoot && root.id > peerRoot.id) {
+              // Use the lower-id object's face normal as the shared canonical
+              // contact direction. Reversing which rig is solving therefore
+              // reverses the correction instead of undoing its peer's impulse.
+              this.peerWorldTriangleB.getNormal(scratch.normal).negate();
+            } else {
+              this.peerWorldTriangleA.getNormal(scratch.normal);
+              if (!peerRoot) {
+                scratch.centroidA.copy(this.peerWorldTriangleA.a)
+                  .add(this.peerWorldTriangleA.b).add(this.peerWorldTriangleA.c).multiplyScalar(1 / 3);
+                scratch.centroidB.copy(this.peerWorldTriangleB.a)
+                  .add(this.peerWorldTriangleB.b).add(this.peerWorldTriangleB.c).multiplyScalar(1 / 3);
+                const side = scratch.centroidA.sub(scratch.centroidB).dot(scratch.normal);
+                if (side < 0 || (Math.abs(side) < 1e-8 && root.id > mesh.id)) scratch.normal.negate();
+              }
+            }
           }
 
           const targetIndex = geometry.index;
@@ -1185,6 +1195,10 @@ export class TriangleSelfCollisionSolver {
         if (meshChanged) {
           const targetAttribute = geometry.getAttribute('position') as THREE.BufferAttribute;
           targetAttribute.needsUpdate = true;
+          // Corrections can move a peer triangle into the next source
+          // triangle's query region. Keep the local BVH bounds coherent
+          // within this contact pass, not only on the next render frame.
+          bvh.refit();
         }
       }
     }
