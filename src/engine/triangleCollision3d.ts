@@ -27,6 +27,7 @@ export class TriangleSurfaceBvh {
   private readonly triangleBounds: Float32Array;
   private readonly root: TriangleBvhNode | null;
   private readonly centroidScratch = new THREE.Vector3();
+  private readonly queryStack: TriangleBvhNode[] = [];
 
   constructor(geometry: THREE.BufferGeometry, leafSize = 8) {
     const position = geometry.getAttribute('position');
@@ -69,13 +70,14 @@ export class TriangleSurfaceBvh {
 
   query(bounds: THREE.Box3, visit: (triangleId: number) => void): void {
     if (!this.root) return;
-    const stack: TriangleBvhNode[] = [this.root];
-    while (stack.length) {
-      const node = stack.pop()!;
+    this.queryStack.length = 0;
+    this.queryStack.push(this.root);
+    while (this.queryStack.length) {
+      const node = this.queryStack.pop()!;
       if (!node.bounds.intersectsBox(bounds)) continue;
       if (node.left || node.right) {
-        if (node.left) stack.push(node.left);
-        if (node.right) stack.push(node.right);
+        if (node.left) this.queryStack.push(node.left);
+        if (node.right) this.queryStack.push(node.right);
         continue;
       }
       for (let cursor = node.start; cursor < node.end; cursor++) {
@@ -193,6 +195,35 @@ function getColliderScratch(mesh: THREE.Mesh): ColliderScratch {
   return scratch;
 }
 
+type RootTransformScratch = {
+  inverseWorld: THREE.Matrix4;
+  linear: THREE.Matrix3;
+  linearInverse: THREE.Matrix3;
+  startWorld: THREE.Vector3;
+  endWorld: THREE.Vector3;
+  rootLocal: THREE.Vector3;
+};
+const rootTransformScratchCache = new WeakMap<THREE.Object3D, RootTransformScratch>();
+
+function getRootTransformScratch(root: THREE.Object3D): RootTransformScratch {
+  let scratch = rootTransformScratchCache.get(root);
+  if (!scratch) {
+    scratch = {
+      inverseWorld: new THREE.Matrix4(),
+      linear: new THREE.Matrix3(),
+      linearInverse: new THREE.Matrix3(),
+      startWorld: new THREE.Vector3(),
+      endWorld: new THREE.Vector3(),
+      rootLocal: new THREE.Vector3(),
+    };
+    rootTransformScratchCache.set(root, scratch);
+  }
+  scratch.inverseWorld.copy(root.matrixWorld).invert();
+  scratch.linear.setFromMatrix4(root.matrixWorld);
+  scratch.linearInverse.copy(scratch.linear).invert();
+  return scratch;
+}
+
 /**
  * Resolve swept simulation vertices against actual scene-mesh triangles.
  * It handles face crossings and endpoint sphere-to-triangle proximity; edge
@@ -210,12 +241,9 @@ export function resolveTriangleMeshCollisions(
 ): number {
   if (!colliders?.length) return 0;
   root.updateWorldMatrix(true, false);
-  const rootInverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
-  const rootLinear = new THREE.Matrix3().setFromMatrix4(root.matrixWorld);
-  const rootLinearInverse = rootLinear.clone().invert();
-  const startWorld = new THREE.Vector3();
-  const endWorld = new THREE.Vector3();
-  const rootLocal = new THREE.Vector3();
+  const rootScratch = getRootTransformScratch(root);
+  const { inverseWorld: rootInverse, linear: rootLinear, linearInverse: rootLinearInverse,
+    startWorld, endWorld, rootLocal } = rootScratch;
   let contacts = 0;
 
   for (const mesh of colliders) {
@@ -341,6 +369,7 @@ export class TriangleSelfCollisionSolver {
   private readonly radius: number;
   private readonly cellSize: number;
   private readonly buckets = new Map<string, number[]>();
+  private readonly bucketPool: number[][] = [];
   private readonly largeTriangles: number[] = [];
   private readonly triangle = new THREE.Triangle();
   private readonly point = new THREE.Vector3();
@@ -369,6 +398,10 @@ export class TriangleSelfCollisionSolver {
     velocities?: Float32Array | Float64Array,
   ): number {
     if (!this.triangles.length || !(this.radius > 0)) return 0;
+    for (const bucket of this.buckets.values()) {
+      bucket.length = 0;
+      this.bucketPool.push(bucket);
+    }
     this.buckets.clear();
     this.largeTriangles.length = 0;
     const radius = this.radius;
@@ -377,7 +410,10 @@ export class TriangleSelfCollisionSolver {
     const key = (x: number, y: number, z: number) => x + ',' + y + ',' + z;
     const add = (bucketKey: string, triangleId: number) => {
       let bucket = this.buckets.get(bucketKey);
-      if (!bucket) { bucket = []; this.buckets.set(bucketKey, bucket); }
+      if (!bucket) {
+        bucket = this.bucketPool.pop() ?? [];
+        this.buckets.set(bucketKey, bucket);
+      }
       bucket.push(triangleId);
     };
 
