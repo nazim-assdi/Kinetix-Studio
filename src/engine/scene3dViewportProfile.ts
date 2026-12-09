@@ -67,6 +67,36 @@ export const KINETIX_DEFAULT_ORBIT_VIEW: ViewportOrbitState = Object.freeze({
 });
 
 export const KINETIX_DEFAULT_CAMERA_RADIUS = defaultRadius;
+
+export interface KinetixOrbitCameraPose {
+  target: [number, number, number];
+  position: [number, number, number];
+}
+
+/** Resolve the settled camera pose shared by live Orbit preview and final export. */
+export function resolveKinetixOrbitCameraPose(orbit: ViewportOrbitState): KinetixOrbitCameraPose {
+  const radius = KINETIX_DEFAULT_CAMERA_RADIUS / Math.max(0.2, Math.min(15, orbit.zoom));
+  const yaw = (orbit.yaw * Math.PI) / 180;
+  const pitch = (Math.max(-82, Math.min(82, orbit.pitch)) * Math.PI) / 180;
+  const target: [number, number, number] = [
+    orbit.panX * KINETIX_3D_VIEWPORT_PROFILE.timelineUnitsPerPixel,
+    KINETIX_3D_VIEWPORT_PROFILE.camera.target[1] - orbit.panY * KINETIX_3D_VIEWPORT_PROFILE.timelineUnitsPerPixel,
+    KINETIX_3D_VIEWPORT_PROFILE.camera.target[2],
+  ];
+  const direction: [number, number, number] = [
+    Math.sin(yaw) * Math.cos(pitch),
+    Math.sin(pitch),
+    Math.cos(yaw) * Math.cos(pitch),
+  ];
+  return {
+    target,
+    position: [
+      target[0] + direction[0] * radius,
+      target[1] + direction[1] * radius,
+      target[2] + direction[2] * radius,
+    ],
+  };
+}
 // OrbitControls applies dampingFactor to the residual rotation delta once per
 // frame. Convert that discrete 60 Hz decay to an exponential time constant so
 // the custom Timeline orbit interpolator has the same perceived damping.
