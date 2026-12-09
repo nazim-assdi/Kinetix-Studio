@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { createFEMSoftBodyRig, sweepPointAgainstAabb } from './femTetrahedral3d';
 import { WebGpuSPHComputeBackend, type WebGpuSPHResult } from './webgpuSphCompute';
+import { resolveTriangleMeshCollisions, TriangleSelfCollisionSolver } from './triangleCollision3d';
 
 export type SceneSimulationType = 'cloth' | 'soft-body' | 'fem-soft-body' | 'fluid' | 'hair';
 export type HairGroomBrushMode = 'comb' | 'length' | 'curl' | 'cut';
@@ -22,7 +23,7 @@ export interface SceneSimulationRig {
   type: SceneSimulationType;
   settings: SimulationControls;
   readonly backend?: string;
-  step(deltaSeconds: number, colliders?: readonly THREE.Box3[]): void;
+  step(deltaSeconds: number, colliders?: readonly THREE.Box3[], triangleColliders?: readonly THREE.Mesh[]): void;
   dispose(): void;
 }
 type DistanceConstraint = { a: number; b: number; rest: number; stiffness: number };
@@ -60,6 +61,7 @@ export class VerletSpringSystem {
   selfCollisionRadius = 0;
   private volumeIndices: number[] = [];
   private restVolume = 0;
+  private triangleSelfCollision: TriangleSelfCollisionSolver | null = null;
   constructor(positions: Float32Array, inverseMass: Float32Array, constraints: DistanceConstraint[]) {
     this.positions = positions;
     this.previous = positions.slice();
@@ -76,6 +78,9 @@ export class VerletSpringSystem {
     this.pinnedTargets[offset + 1] = position.y;
     this.pinnedTargets[offset + 2] = position.z;
     return true;
+  }
+  setSelfCollisionSurface(triangleIndices: ArrayLike<number>, radius = 0.025): void {
+    this.triangleSelfCollision = new TriangleSelfCollisionSolver(triangleIndices, this.inverseMass.length, radius);
   }
   setVolumeConstraint(triangleIndices: number[]): void {
     if (triangleIndices.length < 3 || triangleIndices.length % 3 !== 0) {
@@ -250,6 +255,7 @@ export class VerletSpringSystem {
         this.positions[bi + 2] -= dz * scaleB;
       }
       this.solveSelfCollision();
+      this.triangleSelfCollision?.solve(this.positions, this.inverseMass, this.previous);
       this.solveVolumeConstraint(globalStiffness);
       // Simple floor contact with damped tangential slip.
       for (let i = 0; i < this.inverseMass.length; i++) {
@@ -378,11 +384,15 @@ export function createClothRig(width = 3, height = 2.6, columns = 26, rows = 24)
   const system = new VerletSpringSystem(positions, inverseMass, buildConstraints(positions, pairs));
   system.groundY = -0.9;
   system.selfCollisionRadius = 0.035;
+  system.setSelfCollisionSurface(indices, 0.028);
   const settings: SimulationControls = { gravity: 9.81, wind: 2.5, stiffness: 0.92, damping: 0.987 };
   const rig: SceneSimulationRig = {
     type: 'cloth', settings,
-    step(dt, colliders) {
-      system.step(dt, settings, 2, undefined, () => resolveAabbCollisions(root, system, colliders, 0.018));
+    step(dt, colliders, triangleColliders) {
+      system.step(dt, settings, 2, undefined, () => {
+        resolveAabbCollisions(root, system, colliders, 0.018);
+        resolveTriangleMeshCollisions(root, system.positions, system.previous, system.inverseMass, triangleColliders, 0.018);
+      });
       copySimulationVertices(system, geometry);
     },
     dispose() { geometry.dispose(); material.dispose(); },
@@ -448,7 +458,10 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
     pairs.push([a, c, 0.22]);
   }
   const system = new VerletSpringSystem(positions, inverseMass, buildConstraints(positions, pairs));
-  if (index) system.setVolumeConstraint(Array.from(index as ArrayLike<number>));
+  if (index) {
+    system.setVolumeConstraint(Array.from(index as ArrayLike<number>));
+    system.setSelfCollisionSurface(index as ArrayLike<number>, 0.018);
+  }
   system.iterations = 9;
   system.groundY = -0.94;
   const material = new THREE.MeshPhysicalMaterial({
@@ -462,8 +475,11 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
   const settings: SimulationControls = { gravity: 9.81, wind: 0, stiffness: 0.84, damping: 0.986 };
   const rig: SceneSimulationRig = {
     type: 'soft-body', settings,
-    step(dt, colliders) {
-      system.step(dt, settings, 0, undefined, () => resolveAabbCollisions(root, system, colliders, 0.025));
+    step(dt, colliders, triangleColliders) {
+      system.step(dt, settings, 0, undefined, () => {
+        resolveAabbCollisions(root, system, colliders, 0.025);
+        resolveTriangleMeshCollisions(root, system.positions, system.previous, system.inverseMass, triangleColliders, 0.025);
+      });
       copySimulationVertices(system, geometry);
     },
     dispose() { geometry.dispose(); material.dispose(); },
