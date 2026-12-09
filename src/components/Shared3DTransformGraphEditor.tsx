@@ -59,6 +59,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
   const [dragDelta, setDragDelta] = useState({ time: 0, value: 0 });
   const [curveDraft, setCurveDraft] = useState<BezierPoints | null>(null);
   const curveDraftRef = useRef<BezierPoints | null>(null);
+  const curveDraftRef = useRef<BezierPoints | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -170,6 +171,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
         next[3] = Math.max(-2, Math.min(2, relativeValue));
       }
       curveDraftRef.current = next;
+      curveDraftRef.current = next;
       setCurveDraft(next);
       return;
     }
@@ -252,6 +254,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
     };
     setSelectedSegmentTime(start.time);
     setSelectedTimes([start.time]);
+    curveDraftRef.current = bezier;
     curveDraftRef.current = bezier;
     setCurveDraft(bezier);
     svgRef.current?.focus();
@@ -358,24 +361,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
                   data-testid={'axis-curve-segment-' + segment.start.time}
                 />
               ))}
-              {activeStart && activeEnd && activeHandlePositions && (
-                <g data-testid="axis-bezier-handles">
-                  <line x1={timeToX(activeStart.time)} y1={valueToY(activeStart.value as number)}
-                    x2={activeHandlePositions.p1.x} y2={activeHandlePositions.p1.y}
-                    stroke="#D69E53" strokeWidth="1.5" strokeDasharray="4 3" />
-                  <line x1={timeToX(activeEnd.time)} y1={valueToY(activeEnd.value as number)}
-                    x2={activeHandlePositions.p2.x} y2={activeHandlePositions.p2.y}
-                    stroke="#B38BEA" strokeWidth="1.5" strokeDasharray="4 3" />
-                  <circle cx={activeHandlePositions.p1.x} cy={activeHandlePositions.p1.y} r="9"
-                    fill="#D69E53" stroke="#FFF0D2" strokeWidth="1.5" className="cursor-grab active:cursor-grabbing"
-                    data-testid="axis-bezier-handle-p1"
-                    onPointerDown={(event) => beginHandleDrag(event, { start: activeStart, end: activeEnd }, 'p1')} />
-                  <circle cx={activeHandlePositions.p2.x} cy={activeHandlePositions.p2.y} r="9"
-                    fill="#9A72D0" stroke="#EBDFFF" strokeWidth="1.5" className="cursor-grab active:cursor-grabbing"
-                    data-testid="axis-bezier-handle-p2"
-                    onPointerDown={(event) => beginHandleDrag(event, { start: activeStart, end: activeEnd }, 'p2')} />
-                </g>
-              )}
+
               {displayedKeys.map((key, index) => {
                 const active = selected(key.time - dragDelta.time);
                 const isLast = index === displayedKeys.length - 1;
@@ -424,6 +410,24 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
                   </text>
                 </g>;
               })}
+              {activeStart && activeEnd && activeHandlePositions && (
+                <g data-testid="axis-bezier-handles">
+                  <line x1={timeToX(activeStart.time)} y1={valueToY(activeStart.value as number)}
+                    x2={activeHandlePositions.p1.x} y2={activeHandlePositions.p1.y}
+                    stroke="#D69E53" strokeWidth="1.5" strokeDasharray="4 3" />
+                  <line x1={timeToX(activeEnd.time)} y1={valueToY(activeEnd.value as number)}
+                    x2={activeHandlePositions.p2.x} y2={activeHandlePositions.p2.y}
+                    stroke="#B38BEA" strokeWidth="1.5" strokeDasharray="4 3" />
+                  <circle cx={activeHandlePositions.p1.x} cy={activeHandlePositions.p1.y} r="9"
+                    fill="#D69E53" stroke="#FFF0D2" strokeWidth="1.5" className="cursor-grab active:cursor-grabbing"
+                    data-testid="axis-bezier-handle-p1"
+                    onPointerDown={(event) => beginHandleDrag(event, { start: activeStart, end: activeEnd }, 'p1')} />
+                  <circle cx={activeHandlePositions.p2.x} cy={activeHandlePositions.p2.y} r="9"
+                    fill="#9A72D0" stroke="#EBDFFF" strokeWidth="1.5" className="cursor-grab active:cursor-grabbing"
+                    data-testid="axis-bezier-handle-p2"
+                    onPointerDown={(event) => beginHandleDrag(event, { start: activeStart, end: activeEnd }, 'p2')} />
+                </g>
+              )}
               <line x1={PLOT_LEFT} y1={PLOT_BOTTOM} x2={PLOT_RIGHT} y2={PLOT_BOTTOM} stroke="#62758B" strokeWidth="1.2" />
               <line x1={PLOT_LEFT} y1={PLOT_TOP} x2={PLOT_LEFT} y2={PLOT_BOTTOM} stroke="#62758B" strokeWidth="1.2" />
               {scalarKeys.length === 0 && <text x="443" y="184" textAnchor="middle" fill="#748AA3" fontSize="12">No keys on this axis yet. Add keys in the 3D timeline.</text>}
