@@ -35,18 +35,26 @@ function effect(
 function copy(input: HTMLCanvasElement, output: CanvasRenderingContext2D): void {
   output.drawImage(input, 0, 0, output.canvas.width, output.canvas.height);
 }
-function sampleCanvas(input: HTMLCanvasElement, maxEdge = 720): HTMLCanvasElement {
+const pixelSampleCanvases = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+function sampleCanvas(input: HTMLCanvasElement, quality: EffectPluginFrame['quality'] = 'preview', maxPreviewEdge = 720): HTMLCanvasElement {
+  const maxEdge = quality === 'final' ? Math.max(input.width, input.height, 1) : maxPreviewEdge;
   const scale = Math.min(1, maxEdge / Math.max(input.width, input.height, 1));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(input.width * scale));
-  canvas.height = Math.max(1, Math.round(input.height * scale));
+  let canvas = pixelSampleCanvases.get(input);
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    pixelSampleCanvases.set(input, canvas);
+  }
+  const sampleWidth = Math.max(1, Math.round(input.width * scale));
+  const sampleHeight = Math.max(1, Math.round(input.height * scale));
+  if (canvas.width !== sampleWidth) canvas.width = sampleWidth;
+  if (canvas.height !== sampleHeight) canvas.height = sampleHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (ctx) ctx.drawImage(input, 0, 0, canvas.width, canvas.height);
+  if (ctx) ctx.drawImage(input, 0, 0, sampleWidth, sampleHeight);
   return canvas;
 }
-function processPixels(input: HTMLCanvasElement, output: CanvasRenderingContext2D, adjust: PixelAdjuster): void {
+function processPixels(input: HTMLCanvasElement, output: CanvasRenderingContext2D, adjust: PixelAdjuster, frame?: EffectPluginFrame): void {
   try {
-    const sample = sampleCanvas(input);
+    const sample = sampleCanvas(input, frame?.quality ?? 'preview');
     const ctx = sample.getContext('2d', { willReadFrequently: true });
     if (!ctx) { copy(input, output); return; }
     const image = ctx.getImageData(0, 0, sample.width, sample.height);
@@ -54,7 +62,7 @@ function processPixels(input: HTMLCanvasElement, output: CanvasRenderingContext2
     for (let y = 0; y < sample.height; y++) {
       for (let x = 0; x < sample.width; x++) {
         const i = (y * sample.width + x) * 4;
-        const next = adjust(d[i], d[i + 1], d[i + 2], d[i + 3], x, y, 0);
+        const next = adjust(d[i], d[i + 1], d[i + 2], d[i + 3], x, y, frame?.time ?? 0);
         d[i] = clamp(next[0], 0, 255);
         d[i + 1] = clamp(next[1], 0, 255);
         d[i + 2] = clamp(next[2], 0, 255);
@@ -74,7 +82,7 @@ function warpPixels(
   mapper: PixelMapper
 ): void {
   try {
-    const sample = sampleCanvas(input);
+    const sample = sampleCanvas(input, frame.quality);
     const ctx = sample.getContext('2d', { willReadFrequently: true });
     if (!ctx) { copy(input, output); return; }
     const source = ctx.getImageData(0, 0, sample.width, sample.height);
@@ -122,7 +130,8 @@ function pixelEffect(
   input: HTMLCanvasElement,
   output: CanvasRenderingContext2D,
   levels: number,
-  mode: 'posterize' | 'mono' | 'edge' = 'posterize'
+  mode: 'posterize' | 'mono' | 'edge' = 'posterize',
+  frame?: EffectPluginFrame,
 ): void {
   processPixels(input, output, (r, g, b, a, x, y) => {
     const luma = r * 0.2126 + g * 0.7152 + b * 0.0722;
@@ -134,7 +143,7 @@ function pixelEffect(
     }
     const step = 255 / Math.max(2, levels - 1);
     return [Math.round(r / step) * step, Math.round(g / step) * step, Math.round(b / step) * step, a];
-  });
+  }, frame);
 }
 
 const opticsEffects: EffectPluginEffect[] = [
@@ -335,7 +344,7 @@ const filmEffects: EffectPluginEffect[] = [
       const n = (hash(Math.floor(x / value(p, 'size', 1)), Math.floor(y / value(p, 'size', 1)), Math.floor(frame.time * 24)) - 0.5) * amount * 1.8;
       const c = (hash(x + 91, y + 17, Math.floor(frame.time * 24)) - 0.5) * chroma * 0.5;
       return [r + n + c, g + n, b + n - c, a];
-    });
+    }, frame);
   }),
   effect('exposure-flicker', 'Exposure Flicker', 'Noise & Grain', 'Animated exposure instability for projector and film-camera looks.', [
     parameter('amount', 'Amount', 18, 0, 100), parameter('frequency', 'Frequency', 8, 0, 30),
@@ -485,8 +494,8 @@ const glitchEffects: EffectPluginEffect[] = [
   effect('edge-drawing', 'Edge Drawing', 'Stylize', 'Monochrome line-art conversion with adjustable edge emphasis.', [
     parameter('levels', 'Edge Levels', 6, 2, 16, 1), parameter('contrast', 'Contrast', 145, 50, 250),
     parameter('invert', 'Invert', 0, 0, 1, 1),
-  ], (input, out, _frame, p) => {
-    pixelEffect(input, out, Math.round(value(p, 'levels', 6)), 'edge');
+  ], (input, out, frame, p) => {
+    pixelEffect(input, out, Math.round(value(p, 'levels', 6)), 'edge', frame);
     out.save(); out.globalAlpha = value(p, 'contrast', 145) / 400;
     out.filter = 'contrast(' + value(p, 'contrast', 145) + '%)';
     out.drawImage(out.canvas, 0, 0); out.filter = 'none';
@@ -503,8 +512,8 @@ const glitchEffects: EffectPluginEffect[] = [
   }),
   effect('posterize-color', 'Color Posterize', 'Stylize', 'Color-channel quantisation for graphic, print and animation looks.', [
     parameter('levels', 'Levels', 6, 2, 32, 1), parameter('saturation', 'Saturation', 110, 0, 200),
-  ], (input, out, _frame, p) => {
-    pixelEffect(input, out, Math.round(value(p, 'levels', 6)), 'posterize');
+  ], (input, out, frame, p) => {
+    pixelEffect(input, out, Math.round(value(p, 'levels', 6)), 'posterize', frame);
     out.save(); out.filter = 'saturate(' + value(p, 'saturation', 110) + '%)';
     const c = document.createElement('canvas'); c.width = out.canvas.width; c.height = out.canvas.height;
     c.getContext('2d')?.drawImage(out.canvas, 0, 0); out.clearRect(0, 0, out.canvas.width, out.canvas.height);
@@ -631,23 +640,23 @@ const matteColorEffects: EffectPluginEffect[] = [
   effect('green-spill-suppressor', 'Green Spill Suppressor', 'Keying', 'Reduces green-screen spill in semi-transparent and edge pixels.', [
     parameter('amount', 'Amount', 55, 0, 100), parameter('threshold', 'Threshold', 18, 0, 100),
     parameter('despill', 'Despill Hue', 0, -100, 100),
-  ], (input, out, _frame, p) => {
+  ], (input, out, frame, p) => {
     const amount = value(p, 'amount', 55) / 100, threshold = value(p, 'threshold', 18);
     processPixels(input, out, (r, g, b, a) => {
       const excess = Math.max(0, g - Math.max(r, b) - threshold);
       const reduction = excess * amount;
       return [r + reduction * 0.12, g - reduction, b + reduction * value(p, 'despill', 0) / 300, a];
-    });
+    }, frame);
   }),
   effect('luma-alpha', 'Luma to Alpha', 'Matte', 'Converts image luminance into layer transparency for matte workflows.', [
     parameter('contrast', 'Contrast', 100, 0, 300), parameter('bias', 'Bias', 0, -100, 100),
     parameter('invert', 'Invert', 0, 0, 1, 1),
-  ], (input, out, _frame, p) => {
+  ], (input, out, frame, p) => {
     processPixels(input, out, (r, g, b, a) => {
       let l = (r * 0.2126 + g * 0.7152 + b * 0.0722 - 127.5) * value(p, 'contrast', 100) / 100 + 127.5 + value(p, 'bias', 0) * 2.55;
       if (value(p, 'invert', 0) > 0.5) l = 255 - l;
       return [r, g, b, a * unit(l / 255)];
-    });
+    }, frame);
   }),
   effect('edge-preserve', 'Edge Preserve', 'Matte', 'Detail-preserving edge contrast for alpha, key and compositing workflows.', [
     parameter('strength', 'Strength', 55, 0, 150), parameter('radius', 'Radius', 2, 1, 12),
@@ -663,22 +672,22 @@ const matteColorEffects: EffectPluginEffect[] = [
     processPixels(input, out, (r, g, b, a, x, y) => {
       const noise = (hash(Math.floor(x / value(p, 'size', 1)), Math.floor(y / value(p, 'size', 1)), Math.floor(frame.time * 12)) - 0.5) * value(p, 'amount', 14);
       return [r + noise, g + noise, b + noise, a];
-    });
+    }, frame);
   }),
   effect('chroma-neutralizer', 'Chroma Neutralizer', 'Color Correction', 'Controls chroma energy and neutralizes unwanted colour casts.', [
     parameter('saturation', 'Saturation', 75, 0, 150), parameter('warmth', 'Warmth', 0, -100, 100),
     parameter('tint', 'Tint', 0, -100, 100),
-  ], (input, out, _frame, p) => {
+  ], (input, out, frame, p) => {
     const sat = value(p, 'saturation', 75) / 100, warm = value(p, 'warmth', 0), tint = value(p, 'tint', 0);
     processPixels(input, out, (r, g, b, a) => {
       const l = r * 0.2126 + g * 0.7152 + b * 0.0722;
       return [l + (r - l) * sat + warm * 0.45, l + (g - l) * sat + tint * 0.45, l + (b - l) * sat - warm * 0.45, a];
-    });
+    }, frame);
   }),
   effect('shadow-highlight-recover', 'Shadow / Highlight Recovery', 'Color Correction', 'Lifts shadow detail and gently compresses highlights with separate controls.', [
     parameter('shadows', 'Shadows', 22, -100, 100), parameter('highlights', 'Highlights', -18, -100, 100),
     parameter('midtone', 'Midtone Contrast', 0, -100, 100),
-  ], (input, out, _frame, p) => {
+  ], (input, out, frame, p) => {
     processPixels(input, out, (r, g, b, a) => {
       const l = (r * 0.2126 + g * 0.7152 + b * 0.0722) / 255;
       const shadow = value(p, 'shadows', 22) * (1 - l) * (1 - l) * 1.25;
@@ -686,7 +695,7 @@ const matteColorEffects: EffectPluginEffect[] = [
       const contrast = (l - 0.5) * value(p, 'midtone', 0) * 0.01;
       const delta = shadow + highlight - contrast * 100;
       return [r + delta, g + delta, b + delta, a];
-    });
+    }, frame);
   }),
 ];
 
