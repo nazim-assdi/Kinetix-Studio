@@ -475,6 +475,51 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </div>
 
         <div className="p-4 space-y-3.5">
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="export-scope-select" className="block text-[11px] text-[#9BA1AD] mb-1">Render Scope</label>
+              <select
+                id="export-scope-select"
+                disabled={status === 'rendering'}
+                value={renderScope}
+                onChange={(event) => { setRenderScope(event.target.value as 'selected-layer' | 'full-sequence'); setErrorMsg(null); }}
+                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
+              >
+                <option value="selected-layer">Selected Layer</option>
+                <option value="full-sequence">Full Sequence</option>
+              </select>
+            </div>
+            <div className="rounded border border-[#2B303A] bg-[#111215] px-2.5 py-2 min-w-0">
+              <div className="text-[10px] text-[#9BA1AD] mb-1">Layer to render</div>
+              <div className="text-xs text-white truncate" title={selectedLayerClip?.name ?? ''}>
+                {selectedLayerClip?.name ?? 'No layer selected'}
+              </div>
+              {renderScope === 'selected-layer' && !canRenderSelectedLayer && (
+                <div className="text-[10px] text-amber-300 mt-1">Select a visual layer</div>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded border border-[#2B303A] bg-[#14161A] px-3 py-2">
+            <label className="flex items-center gap-2 text-[11px] text-[#C8CDD6] min-w-0">
+              <input
+                type="checkbox"
+                checked={autoSaveProjectFile}
+                disabled={status === 'rendering'}
+                onChange={(event) => setAutoSaveProjectFile(event.target.checked)}
+                className="accent-blue-500"
+              />
+              <span>Auto-save project beside render</span>
+            </label>
+            <button
+              type="button"
+              disabled={status === 'rendering' || !onSaveProjectFile}
+              onClick={() => void handleManualProjectSave()}
+              className="shrink-0 rounded border border-[#3B82F6]/50 bg-[#1C2C45] px-2.5 py-1.5 text-[11px] font-semibold text-[#BFDBFE] hover:bg-[#223B5F] disabled:opacity-50"
+            >
+              Save Project Now
+            </button>
+          </div>
+          {projectSaveStatus && <div className="text-[10px] text-[#93C5FD] break-words">{projectSaveStatus}</div>}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label
@@ -622,7 +667,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={status === 'rendering'}
+              disabled={status === 'rendering' || (renderScope === 'selected-layer' && !canRenderSelectedLayer)}
               onClick={handleStartRender}
               className="px-4 py-1.5 rounded bg-[#3B82F6] hover:bg-[#2563EB] disabled:opacity-50 text-xs font-semibold text-white"
             >
