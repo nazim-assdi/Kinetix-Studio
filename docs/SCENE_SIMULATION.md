@@ -5,19 +5,19 @@ This document describes the current interactive implementations in Kinetix Edito
 ## Cloth and soft body
 
 - Cloth uses a Verlet position-based distance-constraint solver for structural, shear and bend links.
-- Cloth retains its spatial-hash point self-collision pass and adds vertex-versus-triangle self-contact. A per-substep triangle grid broad-phase finds nearby faces; topological one-ring neighbours are excluded so adjacent parts of the same sheet do not repel one another.
-- Spring soft bodies use the same vertex-versus-face self-contact with their closed-surface topology, alongside the signed-volume projection that resists collapse.
-- Scene collision meshes are collected from the visible 3D scene and passed into each deformable rig. A geometry-cached, median-split triangle BVH filters candidate faces; the mesh's current world transform is applied for each substep, allowing animated object transforms without rebuilding an unchanged local-space BVH.
-- Cloth, spring soft body and FEM use swept particle paths against actual triangle faces plus endpoint sphere-to-triangle proximity using the configured particle radius. The old world-space AABB collision argument remains supported for callers that still supply boxes.
-- Solid Cloth, spring Soft Body and FEM rigs are included as peer triangle colliders, while each rig excludes its own descendant geometry. Hair and SPH Liquid are not yet in this CPU triangle-contact set; fluid/hair collision needs a separate scalable strategy.
-- The triangle solver is a surface-contact upgrade, but not a complete swept-sphere CCD system: fast edge/corner crossings, triangle-triangle continuous contact, topology-aware edge-edge cloth contact and volumetric signed-distance handling for deeply embedded points remain future work.
+- Cloth retains its spatial-hash point self-collision pass and adds vertex-versus-triangle plus triangle-pair self-contact. Triangle pairs use closest-feature tests across all nine edge-edge combinations, as well as vertex-face features; topological one-ring neighbours are excluded so adjacent parts of the same sheet do not repel one another.
+- Spring soft bodies use the same vertex-face and triangle-pair self-contact on their closed surface, alongside the signed-volume projection that resists collapse.
+- The scene broad phase is a persistent median-split hierarchy over collider world AABBs. Stable scene membership refits bounds rather than rebuilding the tree; each candidate deformable triangle then queries the mesh-local cached triangle BVH. This prunes distant scene meshes before the narrow phase and supports animated transforms and changed geometry bounds.
+- Cloth, spring soft body and FEM use swept particle paths against actual triangle faces plus endpoint sphere-to-triangle proximity using the configured particle radius. Triangle-pair contacts also resolve discrete edge-edge and triangle-triangle overlap using barycentric, inverse-mass-weighted corrections.
+- Solid Cloth, spring Soft Body and FEM rigs are included as bilateral peer triangle colliders. Dynamic peer surfaces share contact correction according to inverse mass; each rig excludes its own descendant geometry. Hair and SPH Liquid are not yet in this CPU triangle-contact set; fluid/hair collision needs a separate scalable strategy.
+- This is not a complete continuous collision or volumetric contact solver: fast edge-edge sweeps between simulation substeps, triangle-triangle CCD under rapid rotation, robust edge-edge feature friction, topology repair and signed-distance-based recovery for deeply embedded volumes remain future work. Large penetrations are corrected iteratively rather than guaranteed to be resolved in one pass.
 
 ## Tetrahedral FEM soft body
 
 - The FEM option builds a centre-to-surface tetrahedral volume from a closed icosphere, stores each element's rest inverse and volume, and evaluates a corotational linear-elastic response with lumped vertex mass.
 - Its explicit solver selects a conservative substep from the smallest rest edge and material wave-speed estimate. Simulation time is accumulated when the per-viewport-update budget of 128 substeps is reached; it does not enlarge a stable step just to catch up with a slow render frame.
-- External obstacle contacts use the shared triangle BVH and swept vertex path/endpoint-radius tests against visible scene meshes, with the previous expanded AABB path retained for legacy box colliders.
-- The surface boundary also has vertex-versus-triangle self-contact, using the surface triangle index set while excluding adjacent topology. It is not tetrahedron-vs-tetrahedron contact or edge-edge self-contact.
+- External obstacle contacts use the scene-level broad phase, per-mesh triangle BVH, swept vertex path/endpoint-radius tests and discrete triangle-pair contact against visible scene meshes. The previous expanded AABB path remains available for legacy box colliders.
+- The surface boundary has vertex-versus-triangle and triangle-pair self-contact, including edge-edge closest features. Peer FEM/Cloth/Soft Body surfaces can receive bilateral inverse-mass-weighted contact corrections; this is surface contact, not tetrahedron-vs-tetrahedron volume contact.
 - This is an interactive FEM foundation, not a complete offline soft-body package: implicit Newton/Krylov solving, fracture, plasticity, adaptive remeshing, triangle-edge CCD and physically calibrated material validation remain unimplemented.
 
 ## Liquid, smoke and fire volumes
