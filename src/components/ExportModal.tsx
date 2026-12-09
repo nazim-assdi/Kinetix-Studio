@@ -166,7 +166,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const { startSec, endSec, exportDuration } = exportRange;
   const renderTracks = tracks.map((track) => ({ ...track, solo: false }));
   const renderClips = clips.map((clip) => ['camera', 'light'].includes(clip.kind) ? clip : { ...clip, solo: false });
-  const renderAudioClips = selectedLayerClip ? [selectedLayerClip] : [];
+  // Sequence duration is resolved from every timeline layer (including
+  // audio-only clips). Mix every audible audio/video source through that end,
+  // while the video frame renderer remains restricted to selectedLayerClip.
+  const renderAudioClips = renderClips.filter((clip) => clip.kind === 'audio' || clip.kind === 'video');
   const framePreparationClips = selectedLayerClip ? [selectedLayerClip] : [];
 
   const handleSnapshotPng = async () => {
@@ -497,7 +500,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="text-[10px] text-amber-300 mt-1">Select a visual layer on the timeline</div>
             ) : (
               <div className="text-[10px] text-[#9BA1AD] mt-1">
-                Sequence render range · 00:00 → {exportDuration.toFixed(2)}s (last layer end)
+                Sequence range · 00:00 → {exportDuration.toFixed(2)}s (longest audio / video / image layer)
               </div>
             )}
           </div>
