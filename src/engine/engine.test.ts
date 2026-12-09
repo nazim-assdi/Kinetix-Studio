@@ -2469,40 +2469,40 @@ test('triangle self contact resolves crossing edges even when no triangle vertex
   assert.ok(Array.from(positions).every(Number.isFinite), 'edge-edge correction must remain finite');
 });
 
-test('scene collider broad phase filters distant meshes and refits moving scene bounds', () => {
+test('scene collider broad phase filters a large scene and refits moving world bounds', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    -0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0,
+  ], 3));
+  geometry.setIndex([0, 1, 2]);
+  const material = new THREE.MeshBasicMaterial();
   const makeMesh = (x: number) => {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute([
-      -0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.5, 0,
-    ], 3));
-    geometry.setIndex([0, 1, 2]);
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.position.x = x;
     return mesh;
   };
   const scene = new THREE.Scene();
   const nearby = makeMesh(0);
   const distant = makeMesh(100);
-  scene.add(nearby, distant);
+  const remote = Array.from({ length: 256 }, (_, index) => makeMesh(200 + index * 5));
+  const colliders = [nearby, distant, ...remote];
+  scene.add(...colliders);
   scene.updateMatrixWorld(true);
   const broadPhase = new TriangleColliderBroadPhase(0);
-  broadPhase.update([nearby, distant]);
+  broadPhase.update(colliders);
   const output: THREE.Mesh[] = [];
   broadPhase.query(new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)), output);
-  assert.deepEqual(output, [nearby], 'only meshes overlapping the query bounds should be returned');
+  assert.equal(output.length, 1, 'large scene query should prune all 257 distant collider meshes');
+  assert.ok(output.includes(nearby), 'nearest collision surface should remain in the candidate set');
 
   distant.position.x = 0.25;
   scene.updateMatrixWorld(true);
-  broadPhase.update([nearby, distant]);
+  broadPhase.update(colliders);
   broadPhase.query(new THREE.Box3(new THREE.Vector3(-1, -1, -1), new THREE.Vector3(1, 1, 1)), output);
   assert.equal(output.length, 2, 'hierarchical bounds should refit after mesh transforms change');
-  scene.traverse((object) => {
-    const mesh = object as THREE.Mesh;
-    if (mesh.isMesh) {
-      mesh.geometry.dispose();
-      (mesh.material as THREE.Material).dispose();
-    }
-  });
+  assert.ok(output.includes(nearby) && output.includes(distant));
+  geometry.dispose();
+  material.dispose();
 });
 
 test('hierarchical broad phase is consumed by deformable triangle collision queries', () => {
