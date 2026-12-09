@@ -101,7 +101,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [formatId, setFormatId] = useState<ExportFormatId>('h264');
-  const [renderScope, setRenderScope] = useState<'selected-layer' | 'full-sequence'>('selected-layer');
   const [autoSaveProjectFile, setAutoSaveProjectFile] = useState(() => {
     try { return window.localStorage.getItem(EXPORT_PROJECT_AUTOSAVE_KEY) !== 'false'; } catch { return true; }
   });
@@ -160,17 +159,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const selectedLayerClip = selectedClipId ? clips.find((clip) => clip.id === selectedClipId) ?? null : null;
   const canRenderSelectedLayer = Boolean(selectedLayerClip &&
     !['audio', 'camera', 'light', 'null', 'adjustment'].includes(selectedLayerClip.kind));
-  const exportingSelectedLayer = renderScope === 'selected-layer';
-  const exportRange = exportingSelectedLayer && selectedLayerClip
+  // Export only the currently selected visual layer. The renderer retains
+  // that layer's own matte, transition and parent dependencies internally.
+  const exportRange = selectedLayerClip
     ? resolveLayerExportRange(selectedLayerClip, clips, exportFps)
-    : resolveExportRange(clips);
+    : resolveExportRange([]);
   const { startSec, endSec, exportDuration } = exportRange;
-  const renderTracks = exportingSelectedLayer ? tracks.map((track) => ({ ...track, solo: false })) : tracks;
-  const renderClips = exportingSelectedLayer
-    ? clips.map((clip) => ['camera', 'light'].includes(clip.kind) ? clip : { ...clip, solo: false })
-    : clips;
-  const renderAudioClips = exportingSelectedLayer && selectedLayerClip ? [selectedLayerClip] : clips;
-  const framePreparationClips = exportingSelectedLayer && selectedLayerClip ? [selectedLayerClip] : clips;
+  const renderTracks = tracks.map((track) => ({ ...track, solo: false }));
+  const renderClips = clips.map((clip) => ['camera', 'light'].includes(clip.kind) ? clip : { ...clip, solo: false });
+  const renderAudioClips = selectedLayerClip ? [selectedLayerClip] : [];
+  const framePreparationClips = selectedLayerClip ? [selectedLayerClip] : [];
 
   const handleSnapshotPng = async () => {
     try {
@@ -221,10 +219,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleStartRender = async () => {
-    if (renderScope === 'selected-layer' && !canRenderSelectedLayer) {
+    if (!canRenderSelectedLayer) {
       setErrorMsg(selectedClipId
-        ? 'The selected item is not a renderable visual layer. Select a video, image, text, shape or 3D layer, or switch to Full Sequence.'
-        : 'Select a visual layer on the timeline, or switch Render Scope to Full Sequence.');
+        ? 'The selected item is not a renderable visual layer. Select a video, image, text, shape or 3D layer.'
+        : 'Select a visual layer on the timeline before rendering.');
       setStatus('error');
       return;
     }
@@ -360,7 +358,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           drawGizmo: false,
           motionBlurEnabled: true,
           quality: 'final',
-          renderOnlyClipId: exportingSelectedLayer ? selectedLayerClip?.id ?? null : null,
+          renderOnlyClipId: selectedLayerClip.id,
         }));
         if (abortRef.current) throw new Error('Render cancelled.');
 
@@ -491,29 +489,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </div>
 
         <div className="p-4 space-y-3.5">
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label htmlFor="export-scope-select" className="block text-[11px] text-[#9BA1AD] mb-1">Render Scope</label>
-              <select
-                id="export-scope-select"
-                disabled={status === 'rendering'}
-                value={renderScope}
-                onChange={(event) => { setRenderScope(event.target.value as 'selected-layer' | 'full-sequence'); setErrorMsg(null); }}
-                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white"
-              >
-                <option value="selected-layer">Selected Layer</option>
-                <option value="full-sequence">Full Sequence</option>
-              </select>
+          <div className="rounded border border-[#2B303A] bg-[#111215] px-3 py-2 min-w-0">
+            <div className="text-[10px] text-[#9BA1AD] mb-1">Render mode · Selected layer only</div>
+            <div className="text-xs text-white truncate" title={selectedLayerClip?.name ?? ''}>
+              {selectedLayerClip?.name ?? 'No layer selected'}
             </div>
-            <div className="rounded border border-[#2B303A] bg-[#111215] px-2.5 py-2 min-w-0">
-              <div className="text-[10px] text-[#9BA1AD] mb-1">Layer to render</div>
-              <div className="text-xs text-white truncate" title={selectedLayerClip?.name ?? ''}>
-                {selectedLayerClip?.name ?? 'No layer selected'}
-              </div>
-              {renderScope === 'selected-layer' && !canRenderSelectedLayer && (
-                <div className="text-[10px] text-amber-300 mt-1">Select a visual layer</div>
-              )}
-            </div>
+            {!canRenderSelectedLayer && (
+              <div className="text-[10px] text-amber-300 mt-1">Select a visual layer on the timeline</div>
+            )}
           </div>
           <div className="flex items-center justify-between gap-2 rounded border border-[#2B303A] bg-[#14161A] px-3 py-2">
             <label className="flex items-center gap-2 text-[11px] text-[#C8CDD6] min-w-0">
@@ -683,7 +666,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={status === 'rendering' || (renderScope === 'selected-layer' && !canRenderSelectedLayer)}
+              disabled={status === 'rendering' || !canRenderSelectedLayer}
               onClick={handleStartRender}
               className="px-4 py-1.5 rounded bg-[#3B82F6] hover:bg-[#2563EB] disabled:opacity-50 text-xs font-semibold text-white"
             >
