@@ -51,6 +51,7 @@ declare global {
       removeGeminiApiKey: () => Promise<boolean>;
       listSystemFonts: () => Promise<string[]>;
       getFilePath: (file: File) => string;
+      decodeAudioFile: (sourcePath: string) => Promise<{ sampleRate: 48000; channelCount: 2; samples: Float32Array } | null>;
       generateProxy: (request: {
         assetId: string; sourcePath: string; duration: number; fps: number;
         width?: number; height?: number; maxHeight?: number;
