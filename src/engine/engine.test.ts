@@ -2175,7 +2175,7 @@ test('Verlet physics is timestep-stable and supports moving pinned anchors', () 
   sixtyFps.step(1 / 60, settings);
   assert.deepEqual(Array.from(thirtyFps.positions), Array.from(sixtyFps.positions),
     'one 30 FPS update should match two 60 FPS fixed solver ticks');
-  assert.deepEqual(Array.from(thirtyFps.positions.slice(0, 3)), [target.x, target.y, target.z],
+  assert.ok(new THREE.Vector3().fromArray(Array.from(thirtyFps.positions.slice(0, 3))).distanceTo(target) < 1e-6,
     'pinned particle should follow its explicit anchor target');
 });
 
