@@ -215,8 +215,9 @@ export function getClipSourceElapsedTime(clip: TimelineClip, timelineTime: numbe
 export function getClipLocalTime(clip: TimelineClip, globalTime: number): number {
   const timelineTime = getClipTimelineTime(clip, globalTime);
   const sourceElapsed = getClipSourceElapsedTime(clip, timelineTime);
+  const totalSourceElapsed = getClipSourceElapsedTime(clip, clip.duration);
   return clip.reversed
-    ? Math.max(0, clip.duration - sourceElapsed)
+    ? Math.max(0, totalSourceElapsed - sourceElapsed)
     : sourceElapsed;
 }
 
