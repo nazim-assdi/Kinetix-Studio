@@ -488,7 +488,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         powerPreference: 'high-performance',
         preserveDrawingBuffer: false,
       });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.pixelRatioMax));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = profile.toneMappingExposure;
