@@ -19,9 +19,9 @@ import type { MediaCache } from '../renderer/canvasRenderer';
 import { resolveWorldTransform } from '../engine/math3d';
 import {
   KINETIX_3D_VIEWPORT_PROFILE,
-  KINETIX_DEFAULT_CAMERA_RADIUS,
   KINETIX_ORBIT_DAMPING_SECONDS,
   isSupported3DModelFileName,
+  resolveKinetixOrbitCameraPose,
 } from '../engine/scene3dViewportProfile';
 import { getClipSourceElapsedTime } from '../engine/keyframes';
 import { applySharedSceneKeyframes, getSharedSceneKeyframeAtTime, hasSharedSceneKeyframeAtTime, parseShared3DScene, removeSharedSceneKeyframeAtTime, serializeShared3DScene, upsertSharedSceneKeyframe } from '../engine/shared3dScene';
@@ -780,27 +780,14 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
 
       let lastTime = 0;
       const target = new THREE.Vector3();
-      const direction = new THREE.Vector3();
       const desiredPosition = new THREE.Vector3();
       const tick = (now: number) => {
         if (!alive || !rendererRef.current || !sceneRef.current || !cameraRef.current) return;
         const delta = lastTime ? Math.min(0.06, (now - lastTime) / 1000) : 1 / 60;
         lastTime = now;
-        const targetOrbit = targetOrbitRef.current;
-        const radius = KINETIX_DEFAULT_CAMERA_RADIUS / Math.max(0.2, Math.min(15, targetOrbit.zoom));
-        const yaw = THREE.MathUtils.degToRad(targetOrbit.yaw);
-        const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(targetOrbit.pitch, -82, 82));
-        target.set(
-          targetOrbit.panX * profile.timelineUnitsPerPixel,
-          profile.camera.target[1] - targetOrbit.panY * profile.timelineUnitsPerPixel,
-          profile.camera.target[2],
-        );
-        direction.set(
-          Math.sin(yaw) * Math.cos(pitch),
-          Math.sin(pitch),
-          Math.cos(yaw) * Math.cos(pitch),
-        );
-        desiredPosition.copy(target).addScaledVector(direction, radius);
+        const cameraPose = resolveKinetixOrbitCameraPose(targetOrbitRef.current);
+        target.fromArray(cameraPose.target);
+        desiredPosition.fromArray(cameraPose.position);
         const damping = 1 - Math.exp(-delta / KINETIX_ORBIT_DAMPING_SECONDS);
         if (exportModeRef.current) {
           // Export settles the same Orbit camera target immediately. Preview
