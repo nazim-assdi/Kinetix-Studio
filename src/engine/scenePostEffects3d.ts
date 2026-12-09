@@ -162,6 +162,9 @@ export class SceneViewportPostFX3D {
 
   render(camera: THREE.Camera, options: ViewportFxOptions): void {
     if (this.disposed) return;
+    // The active editor camera can change independently of the composer instance.
+    this.renderPass.camera = camera;
+    this.ssao.camera = camera;
     const useAo = options.ambientOcclusion;
     const useRays = options.godRays;
     this.ssao.enabled = useAo;
