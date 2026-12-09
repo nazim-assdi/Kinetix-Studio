@@ -315,6 +315,31 @@ function readSnapshot(object: THREE.Object3D): InspectorSnapshot {
   };
 }
 
+/**
+ * Collect visible static triangle meshes for deformable-surface collision.
+ * Simulation-owned meshes and editor helpers are excluded to avoid feedback
+ * loops; the triangle BVH itself is cached by geometry in triangleCollision3d.
+ */
+function collectTriangleColliderMeshes(scene: THREE.Scene): THREE.Mesh[] {
+  const colliders: THREE.Mesh[] = [];
+  scene.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh ||
+      (mesh as THREE.SkinnedMesh).isSkinnedMesh || !mesh.visible || !mesh.geometry?.getAttribute('position')) return;
+    let ancestor: THREE.Object3D | null = mesh;
+    while (ancestor && ancestor !== scene) {
+      if (!ancestor.visible || ancestor.userData.kinetixStudioHelper ||
+        ancestor.userData.kinetixSimulation || ancestor.userData.kinetixVolumeRig ||
+        ancestor.userData.kinetixParticleEmitter) return;
+      ancestor = ancestor.parent;
+    }
+    const position = mesh.geometry.getAttribute('position');
+    const triangleCount = Math.floor((mesh.geometry.index?.count ?? position.count) / 3);
+    if (triangleCount > 0) colliders.push(mesh);
+  });
+  return colliders;
+}
+
 function collectSceneEntries(scene: THREE.Scene): SceneEntry[] {
   const entries: SceneEntry[] = [];
   scene.traverse((object) => {
@@ -1322,9 +1347,10 @@ export const Scene3DStudio: React.FC<Scene3DStudioProps> = ({ isOpen, onClose, p
           timeRef.current = nextTime;
           applyKeyframes(scene, nextTime);
           animationMixersRef.current.forEach(({ mixer }) => mixer.setTime(nextTime));
+          const triangleColliders = collectTriangleColliderMeshes(scene);
           scene.traverse((object) => {
             const rig = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
-            if (rig) rig.step(frameDelta);
+            if (rig) rig.step(frameDelta, undefined, triangleColliders);
             const volumeRig = object.userData.kinetixVolumeRig as VolumeFluidRig | undefined;
             if (volumeRig) volumeRig.step(frameDelta);
           });
