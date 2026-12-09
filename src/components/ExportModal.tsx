@@ -319,6 +319,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       const exportMediaCache = createMediaCache();
       exportMediaCache.text3DRenderer = mediaCache.text3DRenderer;
       renderMediaCache = exportMediaCache;
+      if (orbitViewActive) {
+        // Build each timeline image/video texture in the export cache before
+        // mounting the shared Three.js viewport. This avoids its first scene
+        // construction capturing null textures and then rebuilding mid-render.
+        setFrameLabel('Preparing Orbit scene media textures...');
+        const orbitMediaClips = clips.filter((clip) =>
+          (clip.kind === 'image' || clip.kind === 'video') &&
+          Boolean(clip.src) && clip.duration > 0 &&
+          clip.start < endSec && clip.start + clip.duration > startSec
+        );
+        for (let index = 0; index < orbitMediaClips.length; index++) {
+          if (abortRef.current) throw new Error('Render cancelled.');
+          const clip = orbitMediaClips[index];
+          const sampleTime = Math.max(startSec, clip.start);
+          await awaitMediaReadyForFrame(exportMediaCache, [clip], sampleTime, exportFps);
+          setProgress(2 + Math.round(((index + 1) / Math.max(1, orbitMediaClips.length)) * 4));
+          setFrameLabel(`Preparing Orbit media ${index + 1}/${orbitMediaClips.length}`);
+        }
+      }
       const canvas = document.createElement('canvas');
       canvas.width = outW;
       canvas.height = outH;
