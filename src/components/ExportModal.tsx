@@ -14,7 +14,7 @@ import {
 } from '../renderer/canvasRenderer';
 import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import type { ProjectAsset } from '../types/editor';
-import { resolveExportRange } from '../engine/exportRange';
+import { resolveExportRange, resolveLayerExportRange } from '../engine/exportRange';
 import {
   createHdrTimelineCompositor,
   encodeHdr10Rec2020Rgba64,
@@ -30,6 +30,8 @@ interface ExportModalProps {
   clips: TimelineClip[];
   mediaCache: MediaCache;
   playheadTime?: number;
+  selectedClipId?: string | null;
+  onSaveProjectFile?: (mode: 'automatic' | 'manual') => Promise<{ name: string; size: number; folder: string }>;
   onRenderAdded?: (asset: ProjectAsset) => void;
 }
 
@@ -90,12 +92,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   clips,
   mediaCache,
   playheadTime = 0,
+  selectedClipId = null,
+  onSaveProjectFile,
   onRenderAdded,
 }) => {
   const [resId, setResId] = useState<string>(() => getDefaultResolutionId(composition.width, composition.height));
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [formatId, setFormatId] = useState<ExportFormatId>('h264');
+  const [renderScope, setRenderScope] = useState<'selected-layer' | 'full-sequence'>('selected-layer');
+  const [autoSaveProjectFile, setAutoSaveProjectFile] = useState(true);
+  const [projectSaveStatus, setProjectSaveStatus] = useState('');
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>(
     'idle'
   );
@@ -143,8 +150,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outW = portrait ? preset.height : preset.width;
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
-  const exportRange = resolveExportRange(clips);
+  const selectedLayerClip = selectedClipId ? clips.find((clip) => clip.id === selectedClipId) ?? null : null;
+  const canRenderSelectedLayer = Boolean(selectedLayerClip &&
+    !['audio', 'camera', 'light', 'null', 'adjustment'].includes(selectedLayerClip.kind));
+  const exportingSelectedLayer = renderScope === 'selected-layer';
+  const exportRange = exportingSelectedLayer && selectedLayerClip
+    ? resolveLayerExportRange(selectedLayerClip, clips, exportFps)
+    : resolveExportRange(clips);
   const { startSec, endSec, exportDuration } = exportRange;
+  const renderTracks = exportingSelectedLayer ? tracks.map((track) => ({ ...track, solo: false })) : tracks;
+  const renderAudioClips = exportingSelectedLayer && selectedLayerClip ? [selectedLayerClip] : clips;
+  const framePreparationClips = exportingSelectedLayer && selectedLayerClip ? [selectedLayerClip] : clips;
 
   const handleSnapshotPng = async () => {
     try {
@@ -183,7 +199,25 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     }
   };
 
+  const handleManualProjectSave = async () => {
+    if (!onSaveProjectFile) return;
+    setProjectSaveStatus('Saving project file...');
+    try {
+      const saved = await onSaveProjectFile('manual');
+      setProjectSaveStatus(`Saved ${saved.name} · Videos / Kinetix Editor Renders / ${saved.folder}`);
+    } catch (error) {
+      setProjectSaveStatus(error instanceof Error ? error.message : 'Manual project save failed.');
+    }
+  };
+
   const handleStartRender = async () => {
+    if (renderScope === 'selected-layer' && !canRenderSelectedLayer) {
+      setErrorMsg(selectedClipId
+        ? 'The selected item is not a renderable visual layer. Select a video, image, text, shape or 3D layer, or switch to Full Sequence.'
+        : 'Select a visual layer on the timeline, or switch Render Scope to Full Sequence.');
+      setStatus('error');
+      return;
+    }
     const desktop = window.kinetixDesktop;
     if (!desktop?.startNativeRender || !desktop.writeRenderChunk || !desktop.endRenderStream || !desktop.finishNativeRender) {
       setErrorMsg('The native FFmpeg codec engine is available in the Windows desktop build. Open Kinetix Editor from its installer to render.');
@@ -193,7 +227,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     setStatus('rendering');
     setProgress(0);
-    setFrameLabel('Preparing audio mix...');
+    setFrameLabel(autoSaveProjectFile ? 'Saving project file beside render...' : 'Preparing audio mix...');
     setErrorMsg(null);
     setCompletedRender(null);
     abortRef.current = false;
@@ -202,6 +236,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     let renderMediaCache: MediaCache | null = null;
 
     try {
+      if (autoSaveProjectFile) {
+        if (!onSaveProjectFile) throw new Error('Project file auto-save is unavailable in this build.');
+        const savedProject = await onSaveProjectFile('automatic');
+        setProjectSaveStatus(`Auto-saved ${savedProject.name} · Videos / Kinetix Editor Renders / ${savedProject.folder}`);
+        if (abortRef.current) { setStatus('idle'); return; }
+      }
       // The monitor and offline renderer must never seek the same video elements.
       const exportMediaCache = createMediaCache();
       exportMediaCache.text3DRenderer = mediaCache.text3DRenderer;
@@ -216,8 +256,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       // PCM stream with H.264 video, so the final MP4 has one consistent timeline.
       setFrameLabel('Mixing timeline audio...');
       let pcm = await renderTimelineAudioPcm({
-        clips,
-        tracks,
+        clips: renderAudioClips,
+        tracks: renderTracks,
         startSec,
         endSec,
         fps: exportFps,
@@ -288,11 +328,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         if (abortRef.current) throw new Error('Render cancelled.');
         const ptsSeconds = frameIndex * renderSession.timeBaseNumerator / renderSession.timeBaseDenominator;
         const time = Math.min(endSec, startSec + ptsSeconds);
-        await awaitMediaReadyForFrame(exportMediaCache, clips, time, exportFps);
+        await awaitMediaReadyForFrame(exportMediaCache, framePreparationClips, time, exportFps);
         await settleNativeOpenFxFrame(exportMediaCache, () => renderCompositionFrame({
           canvas,
           composition: frameComposition,
-          tracks,
+          tracks: renderTracks,
           clips,
           playheadTime: time,
           selectedClipId: null,
@@ -304,6 +344,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           drawGizmo: false,
           motionBlurEnabled: true,
           quality: 'final',
+          renderOnlyClipId: exportingSelectedLayer ? selectedLayerClip?.id ?? null : null,
         }));
         if (abortRef.current) throw new Error('Render cancelled.');
 
