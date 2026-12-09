@@ -2552,6 +2552,9 @@ test('peer deformable meshes resolve triangle-triangle edge contact bilaterally'
   const meshB = makeSurface(positionsB);
   rootA.add(meshA);
   rootB.add(meshB);
+  meshA.userData.kinetixDeformableSurface = {
+    positions: positionsA, previous: previousA, inverseMass: inverseMassA, root: rootA,
+  };
   meshB.userData.kinetixDeformableSurface = {
     positions: positionsB, previous: previousB, inverseMass: inverseMassB, root: rootB,
   };
@@ -2562,6 +2565,19 @@ test('peer deformable meshes resolve triangle-triangle edge contact bilaterally'
   const solver = new TriangleSelfCollisionSolver([0, 1, 2], 3, 0.08);
   const contacts = solver.solveAgainstMeshes(rootA, positionsA, inverseMassA, previousA, broadPhase);
   assert.ok(contacts > 0, 'intersecting edge features between separate deformables should register contact');
+  const firstPassA = positionsA.slice();
+  const firstPassB = positionsB.slice();
+  const reverseBroadPhase = new TriangleColliderBroadPhase(0);
+  reverseBroadPhase.update([meshA]);
+  const reverseSolver = new TriangleSelfCollisionSolver([0, 1, 2], 3, 0.08);
+  const reverseContacts = reverseSolver.solveAgainstMeshes(
+    rootB, positionsB, inverseMassB, previousB, reverseBroadPhase,
+  );
+  assert.ok(reverseContacts > 0, 'the peer rig must also observe the same contact');
+  assert.notDeepEqual(Array.from(positionsA), Array.from(firstPassA),
+    'reverse-order solve should continue separating the first surface, not pull it back');
+  assert.notDeepEqual(Array.from(positionsB), Array.from(firstPassB),
+    'reverse-order solve should continue separating the second surface, not pull it back');
   assert.ok(positionsA.some((value, index) => index % 3 === 2 && Math.abs(value) > 1e-4),
     'the source deformable should receive a position correction');
   assert.notDeepEqual(Array.from(positionsB), Array.from(initialB),
