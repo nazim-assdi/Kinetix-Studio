@@ -572,7 +572,7 @@ export function resolveTriangleMeshCollisions(
         // When starting exactly on a face, use its winding normal as the
         // deterministic side. Choosing the side from motion direction would
         // let a point starting on the plane tunnel through in that direction.
-        const side = startSide >= -1e-8 ? 1 : -1;
+        const side = startSide >= 0 ? 1 : -1;
         const endSide = rawEndSide * side;
         const startDistance = Math.abs(startSide);
         if (startDistance > localRadius && endSide <= localRadius && startDistance - endSide > 1e-10) {
