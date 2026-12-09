@@ -1,5 +1,5 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage, screen, session, shell } from 'electron';
-import { access, mkdir, readFile, readdir, realpath, rm, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { unzipSync } from 'fflate';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -1088,6 +1088,50 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
     audioSampleFrames:nativePlan.audioSampleFrames,rgbaFrameBytes:nativePlan.rgbaFrameBytes,
     videoFrameBytes,
     recommendedQueueFrames:nativePlan.recommendedQueueFrames };
+});
+
+ipcMain.handle('kinetix:project-save-file', async (event, request: unknown) => {
+  if (event.sender !== mainWindow?.webContents) {
+    throw new Error('Project file save is only available from the Kinetix Editor window.');
+  }
+  if (!request || typeof request !== 'object') throw new Error('Invalid project file save request.');
+  const data = request as { projectName?: unknown; projectJson?: unknown };
+  if (typeof data.projectName !== 'string' || !data.projectName.trim() || data.projectName.length > 120) {
+    throw new Error('Enter a valid project name before saving the project file.');
+  }
+  if (typeof data.projectJson !== 'string' || data.projectJson.length === 0) {
+    throw new Error('Project data is empty; nothing was saved.');
+  }
+  const byteSize = Buffer.byteLength(data.projectJson, 'utf8');
+  if (byteSize > 512 * 1024 * 1024) {
+    throw new Error('The portable project file exceeds the 512 MB desktop save limit.');
+  }
+
+  let payload: unknown;
+  try { payload = JSON.parse(data.projectJson); } catch {
+    throw new Error('The project data is not valid JSON.');
+  }
+  if (!payload || typeof payload !== 'object' ||
+      !('composition' in payload) || !('tracks' in payload) || !('clips' in payload) ||
+      !Array.isArray((payload as { tracks?: unknown }).tracks) ||
+      !Array.isArray((payload as { clips?: unknown }).clips)) {
+    throw new Error('The project data is missing its composition, tracks or clips.');
+  }
+
+  const projectFolder = safeProjectFolder(data.projectName);
+  const outputDirectory = path.join(renderOutputRoot(), projectFolder);
+  await mkdir(outputDirectory, { recursive: true });
+  const fileName = `${projectFolder}.kinetix.json`;
+  const outputPath = path.join(outputDirectory, fileName);
+  const temporaryPath = path.join(outputDirectory, `.${projectFolder}.${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporaryPath, data.projectJson, { encoding: 'utf8', flag: 'wx' });
+    await rename(temporaryPath, outputPath);
+  } catch (error) {
+    try { await unlink(temporaryPath); } catch { /* Ignore a missing temporary file. */ }
+    throw error;
+  }
+  return { name: fileName, size: byteSize, folder: projectFolder };
 });
 
 ipcMain.handle('kinetix:render-write-chunk', async (_event, renderId: string, streamKind: 'video' | 'audio', bytes: ArrayBuffer) => {
