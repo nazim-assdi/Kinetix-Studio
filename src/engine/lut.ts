@@ -102,6 +102,7 @@ export function sampleCubeLut(
 }
 
 const cubeLookupCache = new WeakMap<CubeLut, Uint8Array>();
+const lutPreviewSurfaceCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 const LOOKUP_SIZE = 64;
 
 function getCubeLookupTable(lut: CubeLut): Uint8Array {
@@ -128,14 +129,40 @@ function getCubeLookupTable(lut: CubeLut): Uint8Array {
   return table;
 }
 
-export function applyCubeLutToCanvas(canvas: HTMLCanvasElement, lut: CubeLut, intensity = 100): void {
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+export function applyCubeLutToCanvas(
+  canvas: HTMLCanvasElement,
+  lut: CubeLut,
+  intensity = 100,
+  maxPixels = Number.POSITIVE_INFINITY
+): void {
+  const amount = clamp(intensity, 0, 100) / 100;
+  if (amount <= 0.001 || canvas.width < 1 || canvas.height < 1) return;
+  const scale = Number.isFinite(maxPixels) && maxPixels > 0
+    ? Math.min(1, Math.sqrt(maxPixels / (canvas.width * canvas.height)))
+    : 1;
+  let processingCanvas = canvas;
+  if (scale < 0.9999) {
+    processingCanvas = lutPreviewSurfaceCache.get(canvas) ?? document.createElement('canvas');
+    lutPreviewSurfaceCache.set(canvas, processingCanvas);
+    const width = Math.max(1, Math.round(canvas.width * scale));
+    const height = Math.max(1, Math.round(canvas.height * scale));
+    if (processingCanvas.width !== width || processingCanvas.height !== height) {
+      processingCanvas.width = width;
+      processingCanvas.height = height;
+    }
+    const previewContext = processingCanvas.getContext('2d');
+    if (!previewContext) return;
+    previewContext.setTransform(1, 0, 0, 1, 0, 0);
+    previewContext.clearRect(0, 0, width, height);
+    previewContext.imageSmoothingEnabled = true;
+    previewContext.imageSmoothingQuality = 'medium';
+    previewContext.drawImage(canvas, 0, 0, width, height);
+  }
+  const ctx = processingCanvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
   const table = getCubeLookupTable(lut);
-  const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const image = ctx.getImageData(0, 0, processingCanvas.width, processingCanvas.height);
   const pixels = image.data;
-  const amount = clamp(intensity, 0, 100) / 100;
-  if (amount <= 0.001) return;
   const maxIndex = LOOKUP_SIZE - 1;
   for (let index = 0; index < pixels.length; index += 4) {
     const red = Math.round((pixels[index] / 255) * maxIndex);
@@ -147,4 +174,17 @@ export function applyCubeLutToCanvas(canvas: HTMLCanvasElement, lut: CubeLut, in
     pixels[index + 2] = Math.round(pixels[index + 2] + (table[tableOffset + 2] - pixels[index + 2]) * amount);
   }
   ctx.putImageData(image, 0, 0);
+  if (processingCanvas !== canvas) {
+    const outputContext = canvas.getContext('2d');
+    if (!outputContext) return;
+    outputContext.save();
+    outputContext.setTransform(1, 0, 0, 1, 0, 0);
+    outputContext.globalAlpha = 1;
+    outputContext.globalCompositeOperation = 'copy';
+    outputContext.imageSmoothingEnabled = true;
+    outputContext.imageSmoothingQuality = 'medium';
+    outputContext.clearRect(0, 0, canvas.width, canvas.height);
+    outputContext.drawImage(processingCanvas, 0, 0, canvas.width, canvas.height);
+    outputContext.restore();
+  }
 }
