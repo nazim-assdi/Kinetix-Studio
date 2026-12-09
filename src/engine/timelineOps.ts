@@ -6,9 +6,10 @@ import {
   KeyframeMap,
   TimelineClip,
   TimelineTrack,
+  SpeedRampPoint,
 } from '../types/editor';
 import { clamp } from './timecode';
-import { getAnimatableBaseValue, interpolateKeyframes } from './keyframes';
+import { getAnimatableBaseValue, getClipSourceElapsedTime, getClipSpeedAtLocalTime, interpolateKeyframes } from './keyframes';
 import { getRegisteredPluginEffectDefinitions } from './effectPlugins';
 import './advancedEffectSuites';
 import './aeCategoryCoverageSuites';
@@ -443,6 +444,40 @@ export function createEffectInstance(type: EffectType): EffectItem {
 }
 
 /** Creates an independent audio companion for a video timeline clip. */
+function sliceSpeedRamp(
+  clip: TimelineClip,
+  startTime: number,
+  endTime: number,
+  suffix: string,
+): SpeedRampPoint[] | undefined {
+  if (!clip.speedRamp) return undefined;
+  if (clip.speedRamp.length === 0) return [];
+
+  const start = Math.max(0, Math.min(clip.duration, startTime));
+  const end = Math.max(start, Math.min(clip.duration, endTime));
+  const findPoint = (time: number) => clip.speedRamp!
+    .filter((point) => Math.abs(point.time - time) <= 0.001)
+    .slice(-1)[0];
+  const startPoint = findPoint(start);
+  const endPoint = findPoint(end);
+  const result: SpeedRampPoint[] = [
+    startPoint
+      ? { ...startPoint, time: 0 }
+      : { id: `${clip.id}_speed_${suffix}_start`, time: 0, speed: getClipSpeedAtLocalTime(clip, start) },
+    ...clip.speedRamp
+      .filter((point) => point.time > start + 0.001 && point.time < end - 0.001)
+      .map((point) => ({
+        ...point,
+        id: `${point.id}_${suffix}`,
+        time: Number((point.time - start).toFixed(3)),
+      })),
+    endPoint
+      ? { ...endPoint, time: Number((end - start).toFixed(3)) }
+      : { id: `${clip.id}_speed_${suffix}_end`, time: Number((end - start).toFixed(3)), speed: getClipSpeedAtLocalTime(clip, end) },
+  ];
+  return result.sort((a, b) => a.time - b.time);
+}
+
 export function createCompanionAudioClip(
   videoClip: TimelineClip,
   audioTrackId: string,
@@ -498,6 +533,10 @@ export function splitClipAtTime(
 
   const leftDuration = Number(offset.toFixed(3));
   const rightDuration = Number((clip.duration - leftDuration).toFixed(3));
+  const sourceElapsedAtSplit = getClipSourceElapsedTime(clip, leftDuration);
+  const totalSourceElapsed = getClipSourceElapsedTime(clip, clip.duration);
+  const leftSpeedRamp = sliceSpeedRamp(clip, 0, leftDuration, 'split-left');
+  const rightSpeedRamp = sliceSpeedRamp(clip, leftDuration, clip.duration, 'split-right');
 
   const sliceEffects = (segmentStart: number, segmentDuration: number, suffix: 'l' | 'r') => {
     const segmentEnd = segmentStart + segmentDuration;
@@ -611,8 +650,9 @@ export function splitClipAtTime(
     ...clip,
     duration: leftDuration,
     sourceIn: clip.reversed
-      ? Number((clip.sourceIn + rightDuration).toFixed(3))
+      ? Number((clip.sourceIn + Math.max(0, totalSourceElapsed - sourceElapsedAtSplit)).toFixed(3))
       : clip.sourceIn,
+    speedRamp: leftSpeedRamp,
     keyframes: leftKeyframes,
     effects: sliceEffects(0, leftDuration, 'l'),
     fadeOut: Math.min(clip.fadeOut, leftDuration),
@@ -625,7 +665,8 @@ export function splitClipAtTime(
     duration: rightDuration,
     sourceIn: clip.reversed
       ? clip.sourceIn
-      : Number((clip.sourceIn + leftDuration).toFixed(3)),
+      : Number((clip.sourceIn + sourceElapsedAtSplit).toFixed(3)),
+    speedRamp: rightSpeedRamp,
     keyframes: rightKeyframes,
     effects: sliceEffects(leftDuration, rightDuration, 'r'),
     // An edit-point transition belongs only to the original incoming cut.
@@ -665,6 +706,12 @@ export function trimClipEdge(
 ): TimelineClip {
   if (edge === 'right') {
     const nextDuration = Math.max(minDuration, Number((newEdgeTime - clip.start).toFixed(3)));
+    const totalSourceElapsed = getClipSourceElapsedTime(clip, clip.duration);
+    const retainedSourceElapsed = getClipSourceElapsedTime(clip, Math.min(clip.duration, nextDuration));
+    const removedSourceElapsed = Math.max(0, totalSourceElapsed - retainedSourceElapsed);
+    const nextSpeedRamp = nextDuration <= clip.duration
+      ? sliceSpeedRamp(clip, 0, nextDuration, 'trim-right')
+      : clip.speedRamp;
     const nextKeyframes: KeyframeMap = {};
     (Object.keys(clip.keyframes) as AnimatableProperty[]).forEach((prop) => {
       const list = clip.keyframes[prop];
@@ -678,8 +725,9 @@ export function trimClipEdge(
       ...clip,
       duration: nextDuration,
       sourceIn: clip.reversed
-        ? Math.max(0, Number((clip.sourceIn + clip.duration - nextDuration).toFixed(3)))
+        ? Math.max(0, Number((clip.sourceIn + removedSourceElapsed).toFixed(3)))
         : clip.sourceIn,
+      speedRamp: nextSpeedRamp,
       keyframes: nextKeyframes,
     };
   }
@@ -687,14 +735,19 @@ export function trimClipEdge(
   const maxStart = clip.start + clip.duration - minDuration;
   const clampedStart = clamp(Number(newEdgeTime.toFixed(3)), 0, maxStart);
   const delta = clampedStart - clip.start;
-  // Reverse clips play from sourceIn + duration down toward sourceIn. Removing
-  // their left edge shortens the upper source bound, so sourceIn must stay put.
+  const sourceDelta = delta > 0 ? getClipSourceElapsedTime(clip, delta) : delta;
+  // Reverse clips play from their upper source bound down toward sourceIn.
+  // A left trim keeps the lower bound fixed; forward clips advance sourceIn by
+  // the integrated (not merely timeline) source elapsed time.
   const nextSourceIn = clip.reversed
     ? clip.sourceIn
-    : Math.max(0, Number((clip.sourceIn + delta).toFixed(3)));
-  const actualDelta = clip.reversed ? delta : nextSourceIn - clip.sourceIn;
+    : Math.max(0, Number((clip.sourceIn + sourceDelta).toFixed(3)));
+  const actualDelta = clip.reversed ? delta : (delta >= 0 ? delta : nextSourceIn - clip.sourceIn);
   const finalStart = Number((clip.start + actualDelta).toFixed(3));
   const nextDuration = Math.max(minDuration, Number((clip.duration - actualDelta).toFixed(3)));
+  const nextSpeedRamp = actualDelta >= 0
+    ? sliceSpeedRamp(clip, actualDelta, clip.duration, 'trim-left')
+    : clip.speedRamp;
 
   const nextKeyframes: KeyframeMap = {};
   (Object.keys(clip.keyframes) as AnimatableProperty[]).forEach((prop) => {
