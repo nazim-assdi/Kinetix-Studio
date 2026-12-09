@@ -122,6 +122,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [frameLabel, setFrameLabel] = useState<string>('');
   const [completedRender, setCompletedRender] = useState<{ id: string; name: string; size: number } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [orbitRenderTick, setOrbitRenderTick] = useState(0);
+  const handleOrbitMediaLoaded = useCallback(() => setOrbitRenderTick((value) => value + 1), []);
   const [orbitExportSurface, setOrbitExportSurface] = useState<{
     width: number; height: number; composition: CompositionSettings;
     tracks: TimelineTrack[]; clips: TimelineClip[]; sharedSceneDocument: string;
