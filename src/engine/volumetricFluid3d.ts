@@ -538,6 +538,8 @@ export class PhysicsParticleEmitter {
   private activeCount = 220;
   private spawnCursor = 0;
   private spawnAccumulator = 0;
+  private stepAccumulator = 0;
+  private readonly fixedStepSeconds = 1 / 60;
   private randomState = 0x6D2B79F5;
 
   constructor(mode: VolumeEmitterMode) {
@@ -594,6 +596,7 @@ export class PhysicsParticleEmitter {
     this.activeCount = mode === 'explosion' ? this.capacity : mode === 'fire' ? 220 : 120;
     this.spawnCursor = 0;
     this.spawnAccumulator = 0;
+    this.stepAccumulator = 0;
     this.age.fill(-1);
     this.lifeRatio.fill(-1);
     if (mode === 'explosion') {
@@ -608,6 +611,18 @@ export class PhysicsParticleEmitter {
 
   step(deltaSeconds: number, settings: VolumeEmitterSettings): void {
     if (settings.mode !== this.mode) this.setMode(settings.mode);
+    const incoming = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
+    if (incoming <= 0) return;
+    this.stepAccumulator = Math.min(0.12, this.stepAccumulator + incoming);
+    let substeps = 0;
+    while (this.stepAccumulator + 1e-8 >= this.fixedStepSeconds && substeps < 4) {
+      this.stepSubstep(this.fixedStepSeconds, settings);
+      this.stepAccumulator -= this.fixedStepSeconds;
+      substeps += 1;
+    }
+  }
+
+  private stepSubstep(dt: number, settings: VolumeEmitterSettings): void {
     const requestedCount = THREE.MathUtils.clamp(Math.round(settings.particleCount), 0, this.capacity);
     if (requestedCount !== this.activeCount) {
       this.activeCount = requestedCount;
@@ -624,8 +639,6 @@ export class PhysicsParticleEmitter {
         this.spawnCursor = initialCount;
       }
     }
-    const dt = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
-    if (dt <= 0) return;
     const gravityScale = settings.mode === 'explosion' ? 1 : settings.mode === 'fire' ? 0.04 : 0.12;
     const thermalLift = settings.mode === 'fire' ? settings.buoyancy * 1.3 : settings.mode === 'smoke' ? settings.buoyancy * 0.28 : 0;
     const drag = Math.exp(-dt * THREE.MathUtils.clamp(settings.drag, 0, 5));
