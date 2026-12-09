@@ -58,6 +58,8 @@ declare global {
         id: string; fileName: string; size: number; width: number; height: number; fps: number; duration: number; src: string;
       }>;
       onProxyProgress: (callback: (update: { assetId: string; progress: number }) => void) => () => void;
+      setAudioStudioActive: (active: boolean) => void;
+      onAudioStudioCloseRequested: (callback: () => void) => () => void;
       scanOpenFxPlugins: () => Promise<{
         scanOnly: true;
         folder: string;

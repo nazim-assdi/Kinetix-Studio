@@ -20,6 +20,12 @@ let mainWindow: BrowserWindow | null = null;
 let quitting = false;
 let envGeminiApiKey = '';
 let proxyMediaManager: ProxyMediaManager | null = null;
+let audioStudioActive = false;
+
+ipcMain.on('kinetix:audio-studio:set-active', (event, active: unknown) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  audioStudioActive = active === true;
+});
 
 const RENDER_QUALITY = {
   compact: { preset: 'slow', crf: 22, audioBitrate: '160k' },
@@ -1670,8 +1676,18 @@ async function createMainWindow(): Promise<void> {
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     if (!targetUrl.startsWith(appUrl)) event.preventDefault();
   });
+  mainWindow.on('close', (event) => {
+    if (!quitting && audioStudioActive) {
+      event.preventDefault();
+      audioStudioActive = false;
+      if (!mainWindow?.isDestroyed()) {
+        mainWindow?.webContents.send('kinetix:audio-studio:close-requested');
+      }
+    }
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
+    audioStudioActive = false;
   });
 
   await mainWindow.loadURL(appUrl);

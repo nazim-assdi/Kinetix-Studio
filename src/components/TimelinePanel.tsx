@@ -538,7 +538,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const updateSize = () => {
       setTimelineViewportWidth(viewport.clientWidth);
       setTimelineViewportHeight(viewport.clientHeight);
-      setTimelineContentHeight(Math.max(viewport.scrollHeight, content?.scrollHeight ?? 0));
+      setTimelineContentHeight(Math.max(
+        viewport.scrollHeight,
+        content?.scrollHeight ?? 0,
+        content?.getBoundingClientRect().height ?? 0,
+      ));
       setTimelineScrollLeft(viewport.scrollLeft);
       setTimelineScrollTop(viewport.scrollTop);
     };
@@ -594,6 +598,36 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const getTrackBaseHeight = (track: TimelineTrack) =>
     Math.max(24, Math.min(600, Math.round((trackHeightOverrides[track.id] ?? track.height) * timelineTrackZoom / 100)));
 
+  const timelineCanvasContentHeight = useMemo(() => {
+    const tracksHeight = tracks.reduce((total, track) => {
+      const trackClips = clipsByTrack.get(track.id) ?? [];
+      const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
+      const baseHeight = getTrackBaseHeight(track);
+      const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
+      const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
+      const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
+      return total + baseHeight + (expandedClip
+        ? keyframeHeaderHeight + (laneProperties.length + textAnimationLanes.length) * keyframeLaneHeight
+        : 0);
+    }, 0);
+    return 28 + tracksHeight;
+  }, [
+    tracks, clipsByTrack, selectedClipId, expandedKeyframeTrackId,
+    trackHeightOverrides, timelineTrackZoom, keyframeHeaderHeight, keyframeLaneHeight,
+  ]);
+
+  const zoomTimelineTracksAt = (deltaY: number, viewportY: number) => {
+    const viewport = lanesScrollRef.current;
+    if (!viewport) return;
+    const anchorY = clamp(viewportY, 0, viewport.clientHeight);
+    const logicalY = (viewport.scrollTop + anchorY) * 100 / timelineTrackZoom;
+    pendingVerticalZoomAnchorRef.current = { logicalY, viewportY: anchorY };
+    setTimelineTrackZoom((value) => clamp(
+      Math.round(value * (deltaY < 0 ? 1.15 : 1 / 1.15)),
+      50, 250,
+    ));
+  };
+
   const handleTrackHeightResizeStart = (event: React.PointerEvent<HTMLElement>, track: TimelineTrack, height: number) => {
     if (event.button !== 0) return;
     event.preventDefault();
@@ -634,7 +668,14 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const viewport = lanesScrollRef.current;
     const rail = timelineVerticalRailRef.current;
     const viewHeight = Math.max(1, timelineViewportHeight || viewport?.clientHeight || 1);
-    const fullHeight = Math.max(viewHeight, timelineContentHeight || viewport?.scrollHeight || viewHeight);
+    const content = viewport?.firstElementChild as HTMLElement | null;
+    const fullHeight = Math.max(
+      viewHeight,
+      timelineContentHeight,
+      viewport?.scrollHeight ?? 0,
+      content?.scrollHeight ?? 0,
+      content?.getBoundingClientRect().height ?? 0,
+    );
     const railHeight = Math.max(1, rail?.clientHeight || viewHeight);
     const thumbHeight = Math.min(railHeight, Math.max(22, viewHeight / fullHeight * railHeight));
     const maxScroll = Math.max(0, fullHeight - viewHeight);
@@ -2095,7 +2136,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           ref={lanesScrollRef}
           onPointerDown={(event) => { beginTimelinePan(event); }}
           onWheel={(event) => {
-            if (event.altKey || event.ctrlKey) {
+            if (event.shiftKey && !event.altKey && !event.ctrlKey) {
+              event.preventDefault();
+              const rect = event.currentTarget.getBoundingClientRect();
+              zoomTimelineTracksAt(event.deltaY, event.clientY - rect.top);
+            } else if (event.altKey || event.ctrlKey) {
               event.preventDefault();
               const viewport = event.currentTarget;
               const rect = viewport.getBoundingClientRect();
@@ -2103,17 +2148,16 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               const anchorTime = (viewport.scrollLeft + viewportX) / pxPerSecond;
               pendingZoomAnchorRef.current = { time: anchorTime, viewportX };
               setPxPerSecond((value) => clamp(Math.round(value * (event.deltaY < 0 ? 1.15 : 1 / 1.15)), 4, maxTimelineZoom));
-            } else if (event.shiftKey) {
-              event.preventDefault();
-              const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-              event.currentTarget.scrollLeft += delta;
             }
           }}
           onScroll={syncLaneScroll}
           className="timeline-native-scroll-hidden absolute inset-0 overflow-scroll relative bg-[#111215]"
           onClick={() => setSelectedKf(null)}
         >
-          <div style={{ width: totalWidth }} className="relative min-h-full">
+          <div
+            style={{ width: totalWidth, height: timelineCanvasContentHeight, minHeight: '100%' }}
+            className="relative"
+          >
             {/* Time Ruler */}
             <div
               data-testid="timeline-ruler"
@@ -2921,14 +2965,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 const viewport = lanesScrollRef.current;
                 if (!viewport) return;
                 const rect = event.currentTarget.getBoundingClientRect();
-                const viewportY = Math.max(0, Math.min(viewport.clientHeight,
-                  (event.clientY - rect.top) / Math.max(1, rect.height) * viewport.clientHeight));
-                const logicalY = (viewport.scrollTop + viewportY) * 100 / timelineTrackZoom;
-                pendingVerticalZoomAnchorRef.current = { logicalY, viewportY };
-                setTimelineTrackZoom((value) => clamp(
-                  Math.round(value * (event.deltaY < 0 ? 1.15 : 1 / 1.15)),
-                  50, 250,
-                ));
+                const viewportY = (event.clientY - rect.top) / Math.max(1, rect.height) * viewport.clientHeight;
+                zoomTimelineTracksAt(event.deltaY, viewportY);
               }}
               className="relative my-1 mr-1 w-3 shrink-0 rounded-full border border-[#252D39] bg-[#151922] shadow-inner outline-none focus-visible:ring-1 focus-visible:ring-[#60A5FA]"
             >

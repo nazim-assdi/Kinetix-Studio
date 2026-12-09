@@ -448,6 +448,18 @@ export default function App() {
   const [exportOpen, setExportOpen] = useState(false);
   const [threeDStudioOpen, setThreeDStudioOpen] = useState(false);
   const [audioStudioOpen, setAudioStudioOpen] = useState(false);
+
+  useEffect(() => {
+    window.kinetixDesktop?.setAudioStudioActive(audioStudioOpen);
+  }, [audioStudioOpen]);
+
+  useEffect(() => {
+    const unsubscribe = window.kinetixDesktop?.onAudioStudioCloseRequested(() => {
+      setAudioStudioOpen(false);
+    });
+    return () => unsubscribe?.();
+  }, []);
+
   const audioStudioSources = useMemo<AudioStudioInputSource[]>(() => {
     const selectedAudio = clips.filter(
       (clip) => clip.kind === 'audio' && selectedClipIds.includes(clip.id)

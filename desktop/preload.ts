@@ -59,6 +59,14 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     ipcRenderer.on('kinetix:proxy-progress', listener);
     return () => ipcRenderer.removeListener('kinetix:proxy-progress', listener);
   },
+  setAudioStudioActive: (active: boolean): void => {
+    ipcRenderer.send('kinetix:audio-studio:set-active', active);
+  },
+  onAudioStudioCloseRequested: (callback: () => void): (() => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('kinetix:audio-studio:close-requested', listener);
+    return () => ipcRenderer.removeListener('kinetix:audio-studio:close-requested', listener);
+  },
   scanOpenFxPlugins: (): Promise<{
     scanOnly: true;
     folder: string;

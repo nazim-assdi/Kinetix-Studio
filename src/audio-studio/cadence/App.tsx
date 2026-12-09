@@ -1513,6 +1513,7 @@ export default function App({
         onImportAudio={(file) => void handleImportAudioFile(file)}
         onOpenExport={() => setIsExportOpen(true)}
         onSelectView={setActiveView}
+        onClose={onClose}
       />
       <TopBar
         activeView={activeView}

@@ -1,15 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Copy, Minus, Square, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { WorkspaceView } from '../types/daw';
 
 type MenuName = 'File' | 'Edit' | 'View';
-
-interface CadenceDesktopBridge {
-  minimizeWindow: () => Promise<boolean>;
-  toggleMaximize: () => Promise<boolean>;
-  isMaximized: () => Promise<boolean>;
-  closeWindow: () => Promise<boolean>;
-}
 
 interface StudioMenuBarProps {
   canUndo: boolean;
@@ -22,6 +15,7 @@ interface StudioMenuBarProps {
   onImportAudio: (file: File) => void;
   onOpenExport: () => void;
   onSelectView: (view: WorkspaceView) => void;
+  onClose?: () => void;
 }
 
 const VIEW_ITEMS: { id: WorkspaceView; label: string }[] = [
@@ -44,17 +38,14 @@ export function StudioMenuBar({
   onImportAudio,
   onOpenExport,
   onSelectView,
+  onClose,
 }: StudioMenuBarProps) {
   const [openMenu, setOpenMenu] = useState<MenuName | null>(null);
-  const [isMaximized, setIsMaximized] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const projectInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const desktop = (window as Window & { cadenceDesktop?: CadenceDesktopBridge }).cadenceDesktop;
-    void desktop?.isMaximized().then(setIsMaximized).catch(() => undefined);
-
     const handlePointerDown = (event: PointerEvent) => {
       if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
         setOpenMenu(null);
@@ -113,8 +104,6 @@ export function StudioMenuBar({
 
   const openProjectPicker = () => projectInputRef.current?.click();
   const openAudioPicker = () => audioInputRef.current?.click();
-  const desktop = (window as Window & { cadenceDesktop?: CadenceDesktopBridge }).cadenceDesktop;
-  const windowControlClass = 'w-9 h-8 inline-flex items-center justify-center rounded-md text-[#BFC1B4] hover:bg-[#41463D] hover:text-[#F0EBDD] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D09A64] [-webkit-app-region:no-drag]';
 
   return (
     <div
@@ -214,33 +203,14 @@ export function StudioMenuBar({
         DARK · EYE COMFORT
       </div>
 
-      <div className="h-full flex items-center gap-0.5 border-l border-white/[0.08] pl-2 [-webkit-app-region:no-drag]">
+      <div className="h-full flex items-center border-l border-white/[0.08] pl-2 [-webkit-app-region:no-drag]">
         <button
           type="button"
-          className={windowControlClass}
-          title="Minimize"
-          aria-label="Minimize window"
-          onClick={() => void desktop?.minimizeWindow()}
-        >
-          <Minus className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          className={windowControlClass}
-          title={isMaximized ? 'Restore' : 'Maximize'}
-          aria-label={isMaximized ? 'Restore window' : 'Maximize window'}
-          onClick={() => {
-            void desktop?.toggleMaximize().then(setIsMaximized).catch(() => undefined);
-          }}
-        >
-          {isMaximized ? <Copy className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
-        </button>
-        <button
-          type="button"
-          className="w-9 h-8 inline-flex items-center justify-center rounded-md text-[#BFC1B4] hover:bg-[#A6453C] hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D09A64] [-webkit-app-region:no-drag]"
-          title="Close"
-          aria-label="Close window"
-          onClick={() => void desktop?.closeWindow()}
+          disabled={!onClose}
+          className="w-9 h-8 inline-flex items-center justify-center rounded-md text-[#BFC1B4] hover:bg-[#A6453C] hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D09A64] disabled:cursor-not-allowed disabled:opacity-40"
+          title="Close Audio Studio and return to Kinetix"
+          aria-label="Close Audio Studio and return to Kinetix"
+          onClick={onClose}
         >
           <X className="w-4 h-4" />
         </button>
