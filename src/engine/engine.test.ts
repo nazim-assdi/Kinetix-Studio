@@ -2278,6 +2278,43 @@ test('triangle mesh collision stops a fast particle at a transformed scene surfa
   (mesh.material as THREE.Material).dispose();
 });
 
+test('cloth rig consumes scene triangles during each fixed physics substep', () => {
+  const { root, rig } = createClothRig(1.2, 1.2, 5, 4);
+  const wallGeometry = new THREE.BufferGeometry();
+  wallGeometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, -1, -1, 0, 4, -1, 0, 4, 1, 0, -1, 1,
+  ], 3));
+  wallGeometry.setIndex([0, 1, 2, 0, 2, 3]);
+  const wall = new THREE.Mesh(wallGeometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  wall.updateMatrixWorld(true);
+  const clothMesh = root.children[0] as THREE.Mesh;
+  const vertices = clothMesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const centreLowerRow = 7;
+  const before = vertices.getX(centreLowerRow);
+  for (let frame = 0; frame < 12; frame++) rig.step(1 / 60, undefined, [wall]);
+  const after = vertices.getX(centreLowerRow);
+  assert.ok(Math.abs(after) >= 0.017,
+    'cloth vertex should be displaced from the real triangle wall by at least its collision radius');
+  assert.ok(Math.abs(after - before) >= 0.017, 'triangle contact should change the cloth simulation state');
+  rig.dispose();
+  wallGeometry.dispose();
+  (wall.material as THREE.Material).dispose();
+});
+
+test('cloth remains finite and bounded through ten seconds of fixed-step self-contact simulation', () => {
+  const { root, rig } = createClothRig(1.2, 1.2, 8, 8);
+  for (let frame = 0; frame < 600; frame++) rig.step(1 / 60);
+  const positions = (root.children[0] as THREE.Mesh).geometry.getAttribute('position').array;
+  assert.ok(Array.from(positions).every(Number.isFinite), 'long cloth simulation must remain finite');
+  const xs = Array.from(positions).filter((_, index) => index % 3 === 0);
+  const ys = Array.from(positions).filter((_, index) => index % 3 === 1);
+  const zs = Array.from(positions).filter((_, index) => index % 3 === 2);
+  assert.ok(Math.max(...xs.map(Math.abs)) < 2, 'cloth horizontal extent remains bounded');
+  assert.ok(Math.min(...ys) > -1.2 && Math.max(...ys) < 3.2, 'cloth remains within a stable vertical range');
+  assert.ok(Math.max(...zs.map(Math.abs)) < 2, 'cloth depth remains bounded');
+  rig.dispose();
+});
+
 test('triangle self collision separates non-neighbour folded surface layers without moving pinned vertices', () => {
   const positions = new Float32Array([
     0, 0, 0, 1, 0, 0, 0, 1, 0,
