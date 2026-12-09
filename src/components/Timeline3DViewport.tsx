@@ -8,6 +8,8 @@ import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
+import { createKinetixPrimitive, type KinetixPrimitiveKind } from '../engine/threeDObjects';
 import { createOpenTypeTextGeometry } from '../engine/opentypeTextGeometry';
 import type { CompositionSettings, TimelineClip, TimelineTrack, ViewportOrbitState } from '../types/editor';
 import type { MediaCache } from '../renderer/canvasRenderer';
@@ -30,6 +32,8 @@ interface Timeline3DViewportProps {
   sharedSceneSelectedObjectId?: string | null;
   onSharedSceneSelect?: (id: string | null) => void;
   onSharedSceneDocumentChange?: (document: string) => void;
+  pendingSvgAsset?: { name: string; markup: string; depth: number; bevel: number; requestId: number } | null;
+  onSvgAssetConsumed?: (requestId: number) => void;
   playheadTime: number;
   isPlaying: boolean;
   selectedClipId: string | null;
@@ -351,6 +355,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   sharedSceneSelectedObjectId = null,
   onSharedSceneSelect,
   onSharedSceneDocumentChange,
+  pendingSvgAsset = null,
+  onSvgAssetConsumed,
   playheadTime,
   isPlaying,
   selectedClipId,
@@ -391,6 +397,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const [gizmoMode, setGizmoMode] = useState<'translate' | 'rotate' | 'scale'>('translate');
   const [autoKey, setAutoKey] = useState(true);
   const [selectedSharedObjectName, setSelectedSharedObjectName] = useState('');
+  const [showAddMenu, setShowAddMenu] = useState(false);
   const selectedClipIdRef = useRef(selectedClipId);
 
   useEffect(() => { targetOrbitRef.current = orbit; }, [orbit]);
@@ -439,6 +446,59 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     else upsertSharedSceneKeyframe(object, time);
     commitSharedSceneEdit();
   }, [commitSharedSceneEdit]);
+
+  const ensureSharedSceneRoot = useCallback(() => {
+    const scene = sceneRef.current;
+    if (!scene) return null;
+    let root = sharedSceneRootRef.current;
+    if (!root) {
+      root = new THREE.Group();
+      root.name = 'Kinetix Shared 3D Scene';
+      sharedSceneRootRef.current = root;
+      scene.add(root);
+    }
+    return root;
+  }, []);
+
+  const addSharedSceneObject = useCallback((object: THREE.Object3D, kind: string, name?: string) => {
+    if (isPlayingRef.current) return;
+    const root = ensureSharedSceneRoot();
+    if (!root) return;
+    object.name = name?.trim() || object.name || '3D Object';
+    object.userData = {
+      ...object.userData,
+      kinetixObject: true,
+      kinetixId: 'kinetix_' + (typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : Date.now().toString(36) + Math.random().toString(36).slice(2, 9)),
+      kinetixKind: kind,
+    };
+    root.add(object);
+    const time = Math.max(0, Math.round(playheadTimeRef.current * 30) / 30);
+    if (autoKeyRef.current) upsertSharedSceneKeyframe(object, time);
+    attachSharedSelection(object);
+    commitSharedSceneEdit();
+  }, [ensureSharedSceneRoot, attachSharedSelection, commitSharedSceneEdit]);
+
+  const addPrimitive = useCallback((kind: KinetixPrimitiveKind) => {
+    const object = createKinetixPrimitive(
+      kind,
+      'kinetix_' + (typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : Date.now().toString(36) + Math.random().toString(36).slice(2, 9)),
+    );
+    addSharedSceneObject(object, kind);
+    setShowAddMenu(false);
+  }, [addSharedSceneObject]);
+
+  const deleteSelectedSharedObject = useCallback(() => {
+    const object = selectedSharedObjectRef.current;
+    if (!object || isPlayingRef.current || !sharedSceneRootRef.current) return;
+    object.parent?.remove(object);
+    attachSharedSelection(null);
+    disposeTree(object);
+    commitSharedSceneEdit();
+  }, [attachSharedSelection, commitSharedSceneEdit]);
 
   useEffect(() => {
     let cancelled = false;
@@ -735,6 +795,53 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     sharedSelectionHelperRef.current?.update();
   }, [playheadTime]);
 
+
+  useEffect(() => {
+    if (!pendingSvgAsset || isPlaying) return;
+    try {
+      const parsed = new SVGLoader().parse(pendingSvgAsset.markup);
+      const shapes = parsed.paths.flatMap((path) => SVGLoader.createShapes(path));
+      if (!shapes.length) throw new Error('The selected SVG has no closed filled paths to extrude.');
+      const depth = Math.max(0.05, pendingSvgAsset.depth / 30);
+      const bevel = Math.max(0, Math.min(0.06, pendingSvgAsset.bevel / 100));
+      const geometry = new THREE.ExtrudeGeometry(shapes, {
+        depth,
+        bevelEnabled: bevel > 0,
+        bevelSegments: 2,
+        bevelSize: bevel,
+        bevelThickness: bevel,
+        curveSegments: 12,
+      });
+      geometry.computeBoundingBox();
+      const bounds = geometry.boundingBox;
+      if (!bounds) throw new Error('The SVG mesh geometry is empty.');
+      const size = bounds.getSize(new THREE.Vector3());
+      const largestDimension = Math.max(size.x, size.y, size.z, 0.001);
+      const unitScale = 1.5 / largestDimension;
+      geometry.translate(-(bounds.min.x + bounds.max.x) / 2, -(bounds.min.y + bounds.max.y) / 2, -(bounds.min.z + bounds.max.z) / 2);
+      geometry.scale(unitScale, -unitScale, unitScale);
+      geometry.computeVertexNormals();
+      const mesh = new THREE.Mesh(
+        geometry,
+        new THREE.MeshPhysicalMaterial({
+          color: '#A8C5E8',
+          roughness: 0.36,
+          metalness: 0.12,
+          clearcoat: 0.2,
+          side: THREE.DoubleSide,
+        }),
+      );
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.position.y = 0.5;
+      addSharedSceneObject(mesh, 'svg-mesh', pendingSvgAsset.name || 'SVG Mesh');
+    } catch (cause) {
+      console.warn('Kinetix could not build the SVG extrusion:', cause);
+    } finally {
+      onSvgAssetConsumed?.(pendingSvgAsset.requestId);
+    }
+  }, [pendingSvgAsset, isPlaying, addSharedSceneObject, onSvgAssetConsumed]);
+
   useEffect(() => { transformControlsRef.current?.setMode(gizmoMode); }, [gizmoMode]);
   useEffect(() => {
     const controls = transformControlsRef.current;
@@ -976,6 +1083,25 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         className="block max-w-none max-h-none cursor-grab"
       />
       <div className="absolute left-2 top-2 z-30 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-1 rounded-md border border-[#35475E] bg-[#0D1722]/95 p-1.5 shadow-lg backdrop-blur-sm" onPointerDown={(event) => event.stopPropagation()}>
+        <div className="relative">
+          <button type="button" disabled={isPlaying} onClick={() => setShowAddMenu((open) => !open)}
+            aria-expanded={showAddMenu} title="Add a Three.js object to the Kinetix 3D scene"
+            className="rounded bg-[#24517B] px-2 py-1 text-[9px] font-semibold text-white hover:bg-[#326A9F] disabled:opacity-40">
+            + Add 3D
+          </button>
+          {showAddMenu && (
+            <div role="menu" aria-label="Add Three.js primitive" className="absolute left-0 top-full z-50 mt-1 grid w-36 grid-cols-2 gap-1 rounded-md border border-[#35475E] bg-[#101B28] p-1.5 shadow-xl">
+              {([
+                ['cube', 'Cube'], ['sphere', 'Sphere'], ['cylinder', 'Cylinder'],
+                ['cone', 'Cone'], ['torus', 'Torus'], ['plane', 'Plane'],
+              ] as [KinetixPrimitiveKind, string][]).map(([kind, label]) => (
+                <button key={kind} type="button" role="menuitem" onClick={() => addPrimitive(kind)}
+                  className="rounded px-2 py-1.5 text-left text-[9px] text-[#D6E5F7] hover:bg-[#244260]">{label}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
         <span className="max-w-[120px] truncate px-1.5 text-[9px] font-semibold text-[#C8DAF0]">{selectedSharedObjectName || '3D Scene'}</span>
         <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
         {(['translate', 'rotate', 'scale'] as const).map((mode) => (
@@ -994,6 +1120,10 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
           title={selectedKeyExists ? 'Remove keyframe at the playhead' : 'Add keyframe at the playhead'}
           className={'rounded border px-2 py-1 text-[9px] disabled:opacity-40 ' + (selectedKeyExists ? 'border-[#B58B43] bg-[#3B2E19] text-[#FFE3A1]' : 'border-[#42628A] text-[#C5D9F3] hover:bg-[#203144]')}>
           {selectedKeyExists ? 'Remove Key' : 'Add Key'}
+        </button>
+        <button type="button" disabled={!sharedSceneSelectedObjectId || isPlaying} onClick={deleteSelectedSharedObject}
+          title="Delete selected 3D object" className="rounded border border-[#74404B] px-2 py-1 text-[9px] text-[#F2A6B2] hover:bg-[#3A2029] disabled:opacity-40">
+          Delete
         </button>
       </div>
     </div>
