@@ -624,17 +624,17 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         const radius = KINETIX_DEFAULT_CAMERA_RADIUS / Math.max(0.2, Math.min(15, targetOrbit.zoom));
         const yaw = THREE.MathUtils.degToRad(targetOrbit.yaw);
         const pitch = THREE.MathUtils.degToRad(THREE.MathUtils.clamp(targetOrbit.pitch, -82, 82));
-        const target = new THREE.Vector3(
+        target.set(
           targetOrbit.panX * profile.timelineUnitsPerPixel,
           profile.camera.target[1] - targetOrbit.panY * profile.timelineUnitsPerPixel,
           profile.camera.target[2],
         );
-        const direction = new THREE.Vector3(
+        direction.set(
           Math.sin(yaw) * Math.cos(pitch),
           Math.sin(pitch),
           Math.cos(yaw) * Math.cos(pitch),
         );
-        const desiredPosition = target.clone().add(direction.multiplyScalar(radius));
+        desiredPosition.copy(target).addScaledVector(direction, radius);
         const damping = 1 - Math.exp(-delta / KINETIX_ORBIT_DAMPING_SECONDS);
         currentTargetRef.current.lerp(target, damping);
         camera.position.lerp(desiredPosition, damping);
