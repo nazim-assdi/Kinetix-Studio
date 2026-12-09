@@ -372,7 +372,7 @@ function resolvePreset(id: string, kind: 'icon' | 'png'): GraphicAssetPreset | u
   const presets = kind === 'icon' ? GRAPHIC_ICON_PRESETS : TRANSPARENT_PNG_PRESETS;
   const exact = presets.find((preset) => preset.id === id);
   if (exact) return exact;
-  const legacy = /^(?:iconset_|pngasset_)(.+)_\\d{2}$/.exec(id);
+  const legacy = /^(?:iconset_|pngasset_)(.+)_\d{2}$/.exec(id);
   return legacy ? presets.find((preset) => preset.familyId === legacy[1]) : undefined;
 }
 
