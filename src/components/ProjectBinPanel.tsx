@@ -211,8 +211,7 @@ interface ProjectBinPanelProps {
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
-  onOpen3DStudio?: () => void;
-  onOpenSvgIn3D?: (request: SvgMeshRequest) => void;
+  onCreateSvgMesh?: (request: SvgMeshRequest) => void;
   panelWidth?: number;
   onSwapDockPanels?: () => void;
 }
@@ -270,8 +269,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onApplyMotionCreatorCurve,
   onUpdateFusionGraph,
   onAdd3DLayer,
-  onOpen3DStudio,
-  onOpenSvgIn3D,
+  onCreateSvgMesh,
   panelWidth = 320,
   onSwapDockPanels,
 }) => {
@@ -1200,12 +1198,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <span className="rounded border border-[#395A7B] bg-[#1B3148] px-1.5 py-0.5 text-[9px] text-[#C0DDFB]">{ASSET_LIBRARY_ITEMS.length.toLocaleString()} library items</span>
               </div>
               <p className="mt-1.5 text-[9px] leading-4 text-[#98ABC2]">Graphics, vector icons, transparent PNGs, textures and reusable visual assets live here—separate from the Effects library.</p>
-              <button type="button" onClick={() => onOpen3DStudio?.()} disabled={!onOpen3DStudio}
-                className="mt-2 flex w-full items-center justify-center gap-1.5 rounded border border-[#416C99] bg-[#1A3857] px-2.5 py-2 text-[10px] font-semibold text-[#DCEBFA] hover:bg-[#244A70] disabled:opacity-40">
-                <Box className="h-3.5 w-3.5" />Open 3D Studio · Poly Haven Model Library
-              </button>
+              <p className="mt-2 rounded border border-[#344A63] bg-[#142236] px-2.5 py-2 text-[9px] leading-4 text-[#BBD7F5]">
+                Import GLB, GLTF, OBJ or FBX models into the Project Bin, add them to the Timeline, then choose View → Orbit 3D in the Preview Monitor.
+              </p>
             </section>
-            <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} onOpenSvgIn3D={onOpenSvgIn3D} />
+            <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} onCreateSvgMesh={onCreateSvgMesh} />
             <section className="space-y-1.5 rounded-lg border border-[#2C394A] bg-[#111923] p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-[#BBD7F5]">Browse Asset Categories</span>
@@ -1425,20 +1422,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </button>
               </div>
             </details>
-            <details className="group overflow-hidden rounded border border-[#3A354A] bg-[#171421]">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#30283F] bg-[#211B30] px-2.5 py-2 text-[10px] font-semibold text-[#DDD3F8] hover:bg-[#2A2140]">
-                <span>CINEMA 4D<span className="ml-1.5 text-[9px] font-normal text-[#A69ABF]">Scene Bridge</span></span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#B5A5D9] transition-transform group-open:rotate-180" />
-              </summary>
-              <div className="space-y-2 p-2">
-                <p className="text-[9px] leading-4 text-[#A99DBD]">Import Cinema 4D scenes exported with the bundled c4dpy helper as <code>.k4dscene.json</code>. Kinetix converts evaluated polygon meshes, UVs, basic materials and world transforms into editable 3D objects. Sampled FieldList data and source plug-in inventory are retained as scene metadata.</p>
-                <p className="text-[9px] leading-4 text-[#8D849F]">This is a scene-exchange bridge, not live Cineware rendering or native execution of Cinema 4D plug-ins inside Kinetix.</p>
-                <button type="button" onClick={() => onOpen3DStudio?.()} disabled={!onOpen3DStudio}
-                  className="w-full rounded bg-[#40325F] px-2 py-1.5 text-[9px] font-semibold text-[#E5DCFA] hover:bg-[#54417D] disabled:opacity-40">
-                  Open 3D Studio to import a C4D scene
-                </button>
-              </div>
-            </details>
             {filteredEffectPresets.length > 0 && (
               <section className="space-y-1.5 border-t border-[#2A323E] pt-3">
                 <div className="flex items-center justify-between gap-2 px-0.5">
@@ -1479,7 +1462,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-[#B9D4F3]">3D Scene Effects &amp; Tools</span>
                 <span className="text-[9px] text-[#8792A4]">{filteredThreeDEffectGroups.reduce((total, group) => total + group.items.length, 0)} tools</span>
               </div>
-              <p className="px-0.5 text-[9px] leading-4 text-[#8192A9]">Available and limited 3D scene tools are opened in Kinetix 3D Studio. Support status is shown per feature.</p>
+              <p className="px-0.5 text-[9px] leading-4 text-[#8192A9]">The Three.js Orbit Preview supports editable primitives, timeline model layers, object transforms and keyframes. Physics and simulation entries remain capability references unless marked available.</p>
               {filteredThreeDEffectGroups.length === 0 ? (
                 <div className="rounded border border-dashed border-[#343A46] p-3 text-center text-[10px] text-[#818B9B]">No matching 3D tools.</div>
               ) : filteredThreeDEffectGroups.map((group) => (
@@ -1500,7 +1483,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         </summary>
                         <p className="mt-2 pl-1 text-[9px] leading-4 text-[#8491A3]">{item.detail}</p>
                         {item.status !== 'Not available' && (
-                          <p className="mt-1 pl-1 text-[9px] font-medium text-[#A9C5E7]">Open View → Kinetix 3D Studio to use this scene tool.</p>
+                          <p className="mt-1 pl-1 text-[9px] font-medium text-[#A9C5E7]">Feature details and current integration status are listed above.</p>
                         )}
                       </details>
                     ))}
