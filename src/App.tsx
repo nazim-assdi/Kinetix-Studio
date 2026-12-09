@@ -93,7 +93,6 @@ import { createTimelineTransition, findAdjacentOutgoingClip, resolveTransitionPa
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { audioEngine } from './audio/audioEngine';
 import { TopToolbar } from './components/TopToolbar';
-import { Scene3DStudio } from './components/Scene3DStudio';
 import { AudioStudio, type AudioStudioInputSource, type AudioStudioStem } from './components/AudioStudio';
 import { LeftDockTab, ProjectBinPanel } from './components/ProjectBinPanel';
 import { ProgramMonitor } from './components/ProgramMonitor';
@@ -446,7 +445,6 @@ export default function App() {
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
 
   const [exportOpen, setExportOpen] = useState(false);
-  const [threeDStudioOpen, setThreeDStudioOpen] = useState(false);
   const [audioStudioOpen, setAudioStudioOpen] = useState(false);
 
   useEffect(() => {
@@ -491,6 +489,7 @@ export default function App() {
     });
   }, [assets, clips, selectedClipIds, tracks]);
   const [pendingSvgMesh, setPendingSvgMesh] = useState<{ name: string; markup: string; depth: number; bevel: number; requestId: number } | null>(null);
+  const [threeDPreviewRequest, setThreeDPreviewRequest] = useState(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [extensionsOpen, setExtensionsOpen] = useState(false);
   const [extensionsStartInstall, setExtensionsStartInstall] = useState(false);
@@ -4230,7 +4229,9 @@ export default function App() {
         }
       } else if (matches('open3DStudio')) {
         e.preventDefault();
-        setThreeDStudioOpen(true);
+        setIsPlaying(false);
+        setViewLayout('1-view');
+        setThreeDPreviewRequest((request) => request + 1);
       } else if (matches('openEffectsLibrary')) {
         e.preventDefault();
         setLeftTab('effects');
@@ -4505,10 +4506,9 @@ export default function App() {
         onChangeLeftTab={setLeftTab}
         viewLayout={viewLayout}
         onChangeViewLayout={setViewLayout}
-        onOpen3DStudio={() => { setIsPlaying(false); setThreeDStudioOpen(true); }}
+        onOpen3DPreview={() => { setIsPlaying(false); setViewLayout('1-view'); setThreeDPreviewRequest((request) => request + 1); }}
         onOpenAudioStudio={() => {
           setIsPlaying(false);
-          setThreeDStudioOpen(false);
           setAudioStudioOpen(true);
         }}
         onOpenWorkspaceManager={() => setWorkspaceManagerOpen(true)}
@@ -4597,8 +4597,12 @@ export default function App() {
               selectedClipIds={selectedClipIds}
               onUpdateFusionGraph={handleUpdateFusionGraph}
               onAdd3DLayer={(kind) => handleQuickAddLayer(kind)}
-              onOpen3DStudio={() => setThreeDStudioOpen(true)}
-              onOpenSvgIn3D={(request) => { setPendingSvgMesh(request); setIsPlaying(false); setThreeDStudioOpen(true); }}
+              onCreateSvgMesh={(request) => {
+                setPendingSvgMesh(request);
+                setIsPlaying(false);
+                setViewLayout('1-view');
+                setThreeDPreviewRequest((current) => current + 1);
+              }}
               onToggleEffect={(clipId, effectId) =>
                 updateClipById(
                   clipId,
@@ -4978,6 +4982,9 @@ export default function App() {
                 sharedSceneSelectedObjectId={sharedSceneSelectedObjectId}
                 onSharedSceneSelect={setSharedSceneSelectedObjectId}
                 onSharedSceneDocumentChange={handleSharedSceneDocumentChange}
+                pendingSvgAsset={pendingSvgMesh}
+                onSvgAssetConsumed={(requestId) => setPendingSvgMesh((current) => current?.requestId === requestId ? null : current)}
+                threeDPreviewRequest={threeDPreviewRequest}
                 playheadTime={playheadTime}
                 isPlaying={isPlaying} loopEnabled={loopEnabled} selectedClipId={selectedClipId}
                 tool={tool} mediaCache={mediaCache} previewPreset={previewPreset}
@@ -5169,16 +5176,6 @@ export default function App() {
         onNewProject={handleNewEmptyProject}
         onSaveAs={handleSaveProjectAs}
         onOpenProject={handleOpenLibraryProject}
-      />
-
-      <Scene3DStudio
-        isOpen={threeDStudioOpen}
-        pendingSvgAsset={pendingSvgMesh}
-        sharedSceneDocument={sharedSceneDocument}
-        sharedSceneSelectedObjectId={sharedSceneSelectedObjectId}
-        onSharedSceneSelect={setSharedSceneSelectedObjectId}
-        onSceneDocumentChange={handleSharedSceneDocumentChange}
-        onClose={() => setThreeDStudioOpen(false)}
       />
 
       <AudioStudio
