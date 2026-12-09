@@ -43,6 +43,7 @@ const RESOLUTION_PRESETS = [
 ] as const;
 
 const EXPORT_QUALITY = 'master' as const;
+const EXPORT_PROJECT_AUTOSAVE_KEY = 'kinetix_render_project_autosave_v1';
 
 // Scene-linear finishing stays enabled with neutral defaults while its controls
 // remain hidden to keep the export panel focused.
@@ -101,7 +102,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [exportFps, setExportFps] = useState(composition.fps);
   const [formatId, setFormatId] = useState<ExportFormatId>('h264');
   const [renderScope, setRenderScope] = useState<'selected-layer' | 'full-sequence'>('selected-layer');
-  const [autoSaveProjectFile, setAutoSaveProjectFile] = useState(true);
+  const [autoSaveProjectFile, setAutoSaveProjectFile] = useState(() => {
+    try { return window.localStorage.getItem(EXPORT_PROJECT_AUTOSAVE_KEY) !== 'false'; } catch { return true; }
+  });
   const [projectSaveStatus, setProjectSaveStatus] = useState('');
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>(
     'idle'
@@ -120,6 +123,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   useEffect(() => {
     setResId(getDefaultResolutionId(composition.width, composition.height));
   }, [composition.width, composition.height]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem(EXPORT_PROJECT_AUTOSAVE_KEY, String(autoSaveProjectFile)); } catch { /* Keep the setting session-local when storage is unavailable. */ }
+  }, [autoSaveProjectFile]);
 
   useEffect(() => {
     return () => {
@@ -237,9 +244,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
     try {
       if (autoSaveProjectFile) {
-        if (!onSaveProjectFile) throw new Error('Project file auto-save is unavailable in this build.');
-        const savedProject = await onSaveProjectFile('automatic');
-        setProjectSaveStatus(`Auto-saved ${savedProject.name} · Videos / Kinetix Editor Renders / ${savedProject.folder}`);
+        try {
+          if (!onSaveProjectFile) throw new Error('Project file auto-save is unavailable in this build.');
+          const savedProject = await onSaveProjectFile('automatic');
+          setProjectSaveStatus(`Auto-saved ${savedProject.name} · Videos / Kinetix Editor Renders / ${savedProject.folder}`);
+        } catch (saveError) {
+          const message = saveError instanceof Error ? saveError.message : 'Project auto-save failed.';
+          console.warn('Project sidecar auto-save failed; continuing video render:', saveError);
+          setProjectSaveStatus(`Auto-save failed: ${message}`);
+        }
         if (abortRef.current) { setStatus('idle'); return; }
       }
       // The monitor and offline renderer must never seek the same video elements.
