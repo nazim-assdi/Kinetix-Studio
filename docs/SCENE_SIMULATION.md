@@ -7,9 +7,10 @@ This document describes the current interactive implementations in Kinetix Edito
 - Cloth uses a Verlet position-based distance-constraint solver for structural, shear and bend links.
 - Cloth retains its spatial-hash point self-collision pass and adds vertex-versus-triangle self-contact. A per-substep triangle grid broad-phase finds nearby faces; topological one-ring neighbours are excluded so adjacent parts of the same sheet do not repel one another.
 - Spring soft bodies use the same vertex-versus-face self-contact with their closed-surface topology, alongside the signed-volume projection that resists collapse.
-- Scene collision meshes are collected from the visible 3D scene and passed into each deformable rig. A geometry-cached, median-split triangle BVH filters candidate faces; the mesh's current world transform is applied for each substep, allowing animated object transforms without rebuilding the local-space BVH.
+- Scene collision meshes are collected from the visible 3D scene and passed into each deformable rig. A geometry-cached, median-split triangle BVH filters candidate faces; the mesh's current world transform is applied for each substep, allowing animated object transforms without rebuilding an unchanged local-space BVH.
 - Cloth, spring soft body and FEM use swept particle paths against actual triangle faces plus endpoint sphere-to-triangle proximity using the configured particle radius. The old world-space AABB collision argument remains supported for callers that still supply boxes.
-- The triangle solver is a real triangle-surface upgrade, but not a complete swept-sphere CCD system: edge/corner fast-crossing tests, triangle-triangle continuous contact and topology-aware edge-edge cloth contact remain future work. Simulation-owned meshes are excluded from the static scene-collider list, so deformable-body-to-deformable-body collisions are not yet solved.
+- Solid Cloth, spring Soft Body and FEM rigs are included as peer triangle colliders, while each rig excludes its own descendant geometry. Hair and SPH Liquid are not yet in this CPU triangle-contact set; fluid/hair collision needs a separate scalable strategy.
+- The triangle solver is a surface-contact upgrade, but not a complete swept-sphere CCD system: fast edge/corner crossings, triangle-triangle continuous contact, topology-aware edge-edge cloth contact and volumetric signed-distance handling for deeply embedded points remain future work.
 
 ## Tetrahedral FEM soft body
 
