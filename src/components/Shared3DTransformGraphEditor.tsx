@@ -1,12 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Activity, Trash2, X } from 'lucide-react';
-import { applyEasing } from '../engine/keyframes';
 import type { SharedScenePropertyKey, SharedSceneTransformChannel } from '../engine/shared3dScene';
 
 export type AxisGraphChannel = Exclude<SharedSceneTransformChannel, 'scale'>;
 type AxisGraphKey = SharedScenePropertyKey<number>;
 type KeyMove = { fromTime: number; toTime: number; value: number };
+type BezierPoints = [number, number, number, number];
 
+const DEFAULT_BEZIER: BezierPoints = [0.42, 0, 0.58, 1];
 const CHANNELS: Array<{ value: AxisGraphChannel; label: string }> = [
   { value: 'positionX', label: 'Position X' },
   { value: 'positionY', label: 'Position Y' },
@@ -24,6 +25,7 @@ interface Props {
   onChannelChange: (channel: AxisGraphChannel) => void;
   onMoveKeys: (moves: KeyMove[]) => boolean;
   onDeleteKeys: (times: number[]) => void;
+  onUpdateCurve: (segmentStartTime: number, bezier: BezierPoints) => boolean;
   onSeek: (time: number) => void;
   onClose: () => void;
 }
@@ -37,11 +39,26 @@ const PLOT_BOTTOM = 322;
 const PLOT_WIDTH = PLOT_RIGHT - PLOT_LEFT;
 const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
 
+function normalizedBezier(key: AxisGraphKey): BezierPoints {
+  if (key.easing === 'linear') return [0, 0, 1, 1];
+  if (key.easing === 'ease-in') return [0.42, 0, 1, 1];
+  if (key.easing === 'ease-out') return [0, 0, 0.58, 1];
+  if (key.easing === 'ease-in-out') return [0.42, 0, 0.58, 1];
+  const value = key.bezier;
+  return value && value.every(Number.isFinite)
+    ? [value[0], value[1], value[2], value[3]]
+    : [...DEFAULT_BEZIER];
+}
+
 export const Shared3DTransformGraphEditor: React.FC<Props> = ({
-  isOpen, objectName, channel, keys, onChannelChange, onMoveKeys, onDeleteKeys, onSeek, onClose,
+  isOpen, objectName, channel, keys, onChannelChange, onMoveKeys, onDeleteKeys,
+  onUpdateCurve, onSeek, onClose,
 }) => {
   const [selectedTimes, setSelectedTimes] = useState<number[]>([]);
+  const [selectedSegmentTime, setSelectedSegmentTime] = useState<number | null>(null);
   const [dragDelta, setDragDelta] = useState({ time: 0, value: 0 });
+  const [curveDraft, setCurveDraft] = useState<BezierPoints | null>(null);
+  const curveDraftRef = useRef<BezierPoints | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -49,12 +66,21 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
     startY: number;
     keys: AxisGraphKey[];
   } | null>(null);
+  const handleDragRef = useRef<{
+    pointerId: number;
+    segmentStartTime: number;
+    handle: 'p1' | 'p2';
+    startValue: number;
+    endValue: number;
+    duration: number;
+    base: BezierPoints;
+  } | null>(null);
 
   const scalarKeys = useMemo(
     () => keys.filter((key) => typeof key.value === 'number').slice().sort((a, b) => a.time - b.time),
     [keys],
   );
-  const values = scalarKeys.map((key) => key.value);
+  const values = scalarKeys.map((key) => key.value as number);
   let valueMin = values.length ? Math.min(...values) : -1;
   let valueMax = values.length ? Math.max(...values) : 1;
   if (Math.abs(valueMax - valueMin) < 1e-6) {
@@ -71,29 +97,50 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
   const timeMax = Math.max(2, latestTime + Math.max(0.5, latestTime * 0.12));
   const timeToX = (time: number) => PLOT_LEFT + (time / timeMax) * PLOT_WIDTH;
   const valueToY = (value: number) => PLOT_BOTTOM - ((value - valueMin) / valueSpan) * PLOT_HEIGHT;
+  const xToTime = (x: number) => ((x - PLOT_LEFT) / PLOT_WIDTH) * timeMax;
+  const yToValue = (y: number) => valueMin + ((PLOT_BOTTOM - y) / PLOT_HEIGHT) * valueSpan;
   const selected = (time: number) => selectedTimes.some((entry) => Math.abs(entry - time) <= 0.015);
   const displayedKeys = scalarKeys.map((key) => {
     const moving = dragRef.current?.keys.some((entry) => Math.abs(entry.time - key.time) <= 0.015) ?? false;
     return moving
-      ? { ...key, time: Math.max(0, key.time + dragDelta.time), value: key.value + dragDelta.value }
+      ? { ...key, time: Math.max(0, key.time + dragDelta.time), value: (key.value as number) + dragDelta.value }
       : key;
   }).sort((a, b) => a.time - b.time);
 
-  const curvePath = (() => {
-    if (displayedKeys.length < 2) return '';
-    const commands: string[] = [];
-    displayedKeys.slice(0, -1).forEach((start, index) => {
-      const end = displayedKeys[index + 1];
-      for (let step = index === 0 ? 0 : 1; step <= 20; step += 1) {
-        const t = step / 20;
-        const eased = applyEasing(t, start.easing ?? 'bezier', start.bezier);
-        const time = start.time + (end.time - start.time) * t;
-        const value = start.value + (end.value - start.value) * eased;
-        commands.push((commands.length ? 'L ' : 'M ') + timeToX(time).toFixed(2) + ' ' + valueToY(value).toFixed(2));
-      }
-    });
-    return commands.join(' ');
-  })();
+  const validSegmentTimes = scalarKeys.slice(0, -1).map((key) => key.time);
+  const activeSegmentTime = selectedSegmentTime !== null
+    && validSegmentTimes.some((time) => Math.abs(time - selectedSegmentTime) <= 0.015)
+    ? selectedSegmentTime
+    : validSegmentTimes[0] ?? null;
+  const activeIndex = activeSegmentTime === null
+    ? -1
+    : scalarKeys.findIndex((key) => Math.abs(key.time - activeSegmentTime) <= 0.015);
+  const activeStart = activeIndex >= 0 ? scalarKeys[activeIndex] : null;
+  const activeEnd = activeIndex >= 0 ? scalarKeys[activeIndex + 1] : null;
+  const activeBezier = activeStart ? curveDraft ?? normalizedBezier(activeStart) : [...DEFAULT_BEZIER] as BezierPoints;
+  const effectiveDeltaFor = (start: AxisGraphKey, end: AxisGraphKey) => {
+    const delta = (end.value as number) - (start.value as number);
+    return Math.abs(delta) > 1e-6 ? delta : Math.max(valueSpan * 0.3, 0.001);
+  };
+
+  const curveSegments = displayedKeys.slice(0, -1).map((start, index) => {
+    const end = displayedKeys[index + 1];
+    const bezier = Math.abs(start.time - (activeStart?.time ?? -1000)) <= 0.015 && curveDraft
+      ? curveDraft
+      : normalizedBezier(start);
+    const delta = effectiveDeltaFor(start, end);
+    const duration = end.time - start.time;
+    const p1 = { x: timeToX(start.time + duration * bezier[0]), y: valueToY((start.value as number) + delta * bezier[1]) };
+    const p2 = { x: timeToX(start.time + duration * bezier[2]), y: valueToY((start.value as number) + delta * bezier[3]) };
+    return {
+      start,
+      end,
+      p1,
+      p2,
+      active: Math.abs(start.time - (activeStart?.time ?? -1000)) <= 0.015,
+      path: `M ${timeToX(start.time)} ${valueToY(start.value as number)} C ${p1.x} ${p1.y}, ${p2.x} ${p2.y}, ${timeToX(end.time)} ${valueToY(end.value as number)}`,
+    };
+  });
 
   const svgPoint = (clientX: number, clientY: number) => {
     const rect = svgRef.current?.getBoundingClientRect();
@@ -105,6 +152,28 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
   };
 
   const handlePointerMove = (event: React.PointerEvent<SVGSVGElement>) => {
+    const handleDrag = handleDragRef.current;
+    if (handleDrag && event.pointerId === handleDrag.pointerId) {
+      const point = svgPoint(event.clientX, event.clientY);
+      if (!point) return;
+      const relativeTime = Math.max(0, Math.min(1, (xToTime(point.x) - handleDrag.segmentStartTime) / handleDrag.duration));
+      const valueDelta = Math.abs(handleDrag.endValue - handleDrag.startValue) > 1e-6
+        ? handleDrag.endValue - handleDrag.startValue
+        : Math.max(valueSpan * 0.3, 0.001);
+      const relativeValue = (yToValue(point.y) - handleDrag.startValue) / valueDelta;
+      const next = [...handleDrag.base] as BezierPoints;
+      if (handleDrag.handle === 'p1') {
+        next[0] = Math.min(relativeTime, handleDrag.base[2]);
+        next[1] = Math.max(-2, Math.min(2, relativeValue));
+      } else {
+        next[2] = Math.max(relativeTime, handleDrag.base[0]);
+        next[3] = Math.max(-2, Math.min(2, relativeValue));
+      }
+      curveDraftRef.current = next;
+      setCurveDraft(next);
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag || event.pointerId !== drag.pointerId) return;
     const point = svgPoint(event.clientX, event.clientY);
@@ -118,6 +187,21 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
   };
 
   const finishPointer = (event: React.PointerEvent<SVGSVGElement>, commit: boolean) => {
+    const handleDrag = handleDragRef.current;
+    if (handleDrag && event.pointerId === handleDrag.pointerId) {
+      handleDragRef.current = null;
+      const finalCurve = curveDraftRef.current ?? curveDraft ?? handleDrag.base;
+      if (commit) {
+        onUpdateCurve(handleDrag.segmentStartTime, finalCurve);
+      }
+      setCurveDraft(null);
+      curveDraftRef.current = null;
+      try {
+        if (svgRef.current?.hasPointerCapture(event.pointerId)) svgRef.current.releasePointerCapture(event.pointerId);
+      } catch { /* pointer capture can be released by the browser */ }
+      return;
+    }
+
     const drag = dragRef.current;
     if (!drag || event.pointerId !== drag.pointerId) return;
     dragRef.current = null;
@@ -129,19 +213,49 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
         const moves = drag.keys.map((key) => ({
           fromTime: key.time,
           toTime: Math.max(0, Math.round((key.time + timeDelta) * 30) / 30),
-          value: key.value + valueDelta,
+          value: (key.value as number) + valueDelta,
         }));
         const moved = onMoveKeys(moves);
-        if (moved) setSelectedTimes(moves.map((move) => move.toTime));
+        if (moved) {
+          setSelectedTimes(moves.map((move) => move.toTime));
+          if (moves.length === 1) setSelectedSegmentTime(moves[0].toTime);
+        }
       } else if (drag.keys.length === 1) {
         onSeek(drag.keys[0].time);
       }
     }
     try {
       if (svgRef.current?.hasPointerCapture(event.pointerId)) svgRef.current.releasePointerCapture(event.pointerId);
-    } catch {
-      // The browser may already have released pointer capture.
-    }
+    } catch { /* pointer capture can be released by the browser */ }
+  };
+
+  const beginHandleDrag = (
+    event: React.PointerEvent<SVGCircleElement>,
+    segment: { start: AxisGraphKey; end: AxisGraphKey },
+    handle: 'p1' | 'p2',
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const start = segment.start;
+    const end = segment.end;
+    const bezier = normalizedBezier(start);
+    const point = svgPoint(event.clientX, event.clientY);
+    if (!point) return;
+    handleDragRef.current = {
+      pointerId: event.pointerId,
+      segmentStartTime: start.time,
+      handle,
+      startValue: start.value as number,
+      endValue: end.value as number,
+      duration: Math.max(1 / 30, end.time - start.time),
+      base: bezier,
+    };
+    setSelectedSegmentTime(start.time);
+    setSelectedTimes([start.time]);
+    curveDraftRef.current = bezier;
+    setCurveDraft(bezier);
+    svgRef.current?.focus();
+    try { svgRef.current?.setPointerCapture(event.pointerId); } catch { /* ignore */ }
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -150,6 +264,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
       event.stopPropagation();
       onDeleteKeys(selectedTimes);
       setSelectedTimes([]);
+      setSelectedSegmentTime(null);
     } else if (event.key === 'Escape') {
       event.stopPropagation();
       onClose();
@@ -161,6 +276,22 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
   const unit = channel.startsWith('rotation') ? '°' : 'u';
   const channelLabel = CHANNELS.find((entry) => entry.value === channel)?.label ?? channel;
   const gridValue = (value: number) => value.toFixed(Math.abs(value) >= 100 ? 0 : 2);
+  const activeHandlePositions = activeStart && activeEnd
+    ? (() => {
+        const duration = activeEnd.time - activeStart.time;
+        const delta = effectiveDeltaFor(activeStart, activeEnd);
+        return {
+          p1: {
+            x: timeToX(activeStart.time + duration * activeBezier[0]),
+            y: valueToY((activeStart.value as number) + delta * activeBezier[1]),
+          },
+          p2: {
+            x: timeToX(activeStart.time + duration * activeBezier[2]),
+            y: valueToY((activeStart.value as number) + delta * activeBezier[3]),
+          },
+        };
+      })()
+    : null;
 
   return (
     <div className="fixed inset-0 z-[190] flex items-center justify-center bg-black/70 p-4"
@@ -177,7 +308,7 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <select aria-label="Graph axis channel" value={channel}
-              onChange={(event) => { setSelectedTimes([]); onChannelChange(event.target.value as AxisGraphChannel); }}
+              onChange={(event) => { setSelectedTimes([]); setSelectedSegmentTime(null); setCurveDraft(null); curveDraftRef.current = null; onChannelChange(event.target.value as AxisGraphChannel); }}
               className="rounded border border-[#3B506A] bg-[#182638] px-2 py-1.5 text-[10px] text-[#D4E5F8] outline-none">
               {CHANNELS.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
             </select>
@@ -195,11 +326,11 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
         <div className="p-3">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#8EA3BB]">
             <span>Time → · Value ↑ · Rotation in degrees · Position in scene units</span>
-            <span>Shift/Ctrl-click to select multiple · Drag selected keys together · Delete to remove</span>
+            <span>Select a curve segment, then drag its two tangent handles. Shift/Ctrl-click keys to multi-select.</span>
           </div>
           <div className="overflow-hidden rounded-lg border border-[#2A3B50] bg-[#09121C] p-2">
             <svg ref={svgRef} viewBox="0 0 860 370" tabIndex={0} className="h-auto w-full touch-none select-none outline-none"
-              role="img" aria-label={channelLabel + ' value over time curve'}
+              role="img" aria-label={channelLabel + ' value over time curve with editable Bezier tangents'}
               onPointerMove={handlePointerMove}
               onPointerUp={(event) => finishPointer(event, true)}
               onPointerCancel={(event) => finishPointer(event, false)}>
@@ -217,15 +348,44 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
                   <text x={PLOT_LEFT - 8} y={valueToY(value) + 3} textAnchor="end" fill="#71869F" fontSize="10">{gridValue(value)}</text>
                 </g>;
               })}
-              <path d={curvePath} fill="none" stroke="#8FC4FF" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-              {displayedKeys.map((key) => {
+              {curveSegments.map((segment) => (
+                <path key={segment.start.time} d={segment.path} fill="none"
+                  stroke={segment.active ? '#A8D8FF' : '#5D89B4'}
+                  strokeWidth={segment.active ? 3.5 : 2}
+                  strokeLinecap="round" strokeLinejoin="round"
+                  className="cursor-pointer"
+                  onClick={() => { setSelectedSegmentTime(segment.start.time); setCurveDraft(null); curveDraftRef.current = null; setSelectedTimes([segment.start.time]); }}
+                  data-testid={'axis-curve-segment-' + segment.start.time}
+                />
+              ))}
+              {activeStart && activeEnd && activeHandlePositions && (
+                <g data-testid="axis-bezier-handles">
+                  <line x1={timeToX(activeStart.time)} y1={valueToY(activeStart.value as number)}
+                    x2={activeHandlePositions.p1.x} y2={activeHandlePositions.p1.y}
+                    stroke="#D69E53" strokeWidth="1.5" strokeDasharray="4 3" />
+                  <line x1={timeToX(activeEnd.time)} y1={valueToY(activeEnd.value as number)}
+                    x2={activeHandlePositions.p2.x} y2={activeHandlePositions.p2.y}
+                    stroke="#B38BEA" strokeWidth="1.5" strokeDasharray="4 3" />
+                  <circle cx={activeHandlePositions.p1.x} cy={activeHandlePositions.p1.y} r="9"
+                    fill="#D69E53" stroke="#FFF0D2" strokeWidth="1.5" className="cursor-grab active:cursor-grabbing"
+                    data-testid="axis-bezier-handle-p1"
+                    onPointerDown={(event) => beginHandleDrag(event, { start: activeStart, end: activeEnd }, 'p1')} />
+                  <circle cx={activeHandlePositions.p2.x} cy={activeHandlePositions.p2.y} r="9"
+                    fill="#9A72D0" stroke="#EBDFFF" strokeWidth="1.5" className="cursor-grab active:cursor-grabbing"
+                    data-testid="axis-bezier-handle-p2"
+                    onPointerDown={(event) => beginHandleDrag(event, { start: activeStart, end: activeEnd }, 'p2')} />
+                </g>
+              )}
+              {displayedKeys.map((key, index) => {
                 const active = selected(key.time - dragDelta.time);
+                const isLast = index === displayedKeys.length - 1;
                 const radius = active ? 7 : 5.5;
                 return <g key={key.time}>
-                  {active && <circle cx={timeToX(key.time)} cy={valueToY(key.value)} r="12" fill="#8FC4FF" opacity="0.14" />}
-                  <circle cx={timeToX(key.time)} cy={valueToY(key.value)} r={radius}
+                  {active && <circle cx={timeToX(key.time)} cy={valueToY(key.value as number)} r="12" fill="#8FC4FF" opacity="0.14" />}
+                  <circle cx={timeToX(key.time)} cy={valueToY(key.value as number)} r={radius}
                     fill={active ? '#C4E1FF' : '#4C88C1'} stroke={active ? '#FFFFFF' : '#A9D2F7'} strokeWidth="1.5"
                     className="cursor-move"
+                    data-testid={'axis-graph-key-' + key.time}
                     onPointerDown={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
@@ -242,6 +402,8 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
                       }
                       if (nextSelection.length === 0) nextSelection = [key.time];
                       setSelectedTimes(nextSelection);
+                      if (!isLast) setSelectedSegmentTime(key.time);
+                      else if (index > 0) setSelectedSegmentTime(displayedKeys[index - 1].time);
                       const movingKeys = scalarKeys.filter((entry) =>
                         nextSelection.some((time) => Math.abs(time - entry.time) <= 0.015)
                       );
@@ -256,8 +418,9 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
                       svgRef.current?.focus();
                       try { svgRef.current?.setPointerCapture(event.pointerId); } catch { /* ignore */ }
                     }} />
-                  <text x={timeToX(key.time)} y={valueToY(key.value) - 12} textAnchor="middle" fill={active ? '#E7F3FF' : '#90A6BE'} fontSize="9">
-                    {gridValue(key.value)}{unit}
+                  <text x={timeToX(key.time)} y={valueToY(key.value as number) - 12} textAnchor="middle"
+                    fill={active ? '#E7F3FF' : '#90A6BE'} fontSize="9">
+                    {gridValue(key.value as number)}{unit}
                   </text>
                 </g>;
               })}
@@ -266,9 +429,11 @@ export const Shared3DTransformGraphEditor: React.FC<Props> = ({
               {scalarKeys.length === 0 && <text x="443" y="184" textAnchor="middle" fill="#748AA3" fontSize="12">No keys on this axis yet. Add keys in the 3D timeline.</text>}
             </svg>
           </div>
-          <div className="mt-2 flex items-center justify-between text-[9px] text-[#71869F]">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[9px] text-[#71869F]">
             <span>{selectedTimes.length} selected · {scalarKeys.length} total on {channelLabel}</span>
-            <span>Group dragging preserves key spacing and per-key easing.</span>
+            {activeStart && activeEnd
+              ? <span>Editing segment {activeStart.time.toFixed(2)}s → {activeEnd.time.toFixed(2)}s · P1 / P2 handles are independent.</span>
+              : <span>Add at least two keys to edit a Bezier segment.</span>}
           </div>
         </div>
       </div>

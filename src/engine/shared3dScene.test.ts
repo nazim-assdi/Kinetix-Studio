@@ -291,3 +291,25 @@ test('axis keyframes survive shared-scene project serialization', () => {
   assert.deepEqual(getSharedSceneChannelKeys(loaded, 'positionX').map((key) => key.time), [0.5]);
   assert.deepEqual(getSharedSceneChannelKeys(loaded, 'rotationY').map((key) => key.time), [1.25]);
 });
+
+test('Bezier tangent edits are stored per axis segment without changing adjacent curves', () => {
+  const object = new THREE.Group();
+  upsertSharedSceneChannelKeyframe(object, 0, 'positionX', 0);
+  upsertSharedSceneChannelKeyframe(object, 1, 'positionX', 10);
+  upsertSharedSceneChannelKeyframe(object, 2, 'positionX', 5);
+  upsertSharedSceneChannelKeyframe(object, 0, 'positionY', 0);
+  upsertSharedSceneChannelKeyframe(object, 1, 'positionY', 20);
+
+  const customCurve: [number, number, number, number] = [0.18, 0.72, 0.64, 1.28];
+  assert.equal(updateSharedSceneChannelKeyframe(object, 0, 'positionX', {
+    easing: 'bezier',
+    bezier: customCurve,
+  }), true);
+
+  const xKeys = getSharedSceneChannelKeys(object, 'positionX');
+  const yKeys = getSharedSceneChannelKeys(object, 'positionY');
+  assert.deepEqual(xKeys[0].bezier, customCurve);
+  assert.equal(xKeys[0].easing, 'bezier');
+  assert.notDeepEqual(xKeys[1].bezier, customCurve, 'the adjacent Position X segment keeps its own curve');
+  assert.notDeepEqual(yKeys[0].bezier, customCurve, 'the Position Y channel is untouched');
+});

@@ -207,6 +207,18 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
     return true;
   };
 
+  const updateGraphCurve = (segmentStartTime: number, bezier: [number, number, number, number]) => {
+    const object = selectedId ? getObject(selectedId) : null;
+    if (!object) return false;
+    const updated = updateSharedSceneChannelKeyframe(object, segmentStartTime, graphChannel, {
+      easing: 'bezier',
+      bezier,
+    });
+    if (!updated) return false;
+    onRefresh();
+    return true;
+  };
+
   const deleteGraphKeys = (times: number[]) => {
     const object = selectedId ? getObject(selectedId) : null;
     if (!object || times.length === 0) return;
@@ -610,6 +622,7 @@ export const Scene3DAnimationTimeline: React.FC<Scene3DAnimationTimelineProps> =
         onChannelChange={setGraphChannel}
         onMoveKeys={moveGraphKeys}
         onDeleteKeys={deleteGraphKeys}
+        onUpdateCurve={updateGraphCurve}
         onSeek={onSeek}
         onClose={() => setGraphEditorOpen(false)}
       />
