@@ -50,9 +50,12 @@ export class VerletSpringSystem {
   readonly positions: Float32Array;
   readonly previous: Float32Array;
   readonly restPositions: Float32Array;
+  readonly pinnedTargets: Float32Array;
   readonly inverseMass: Float32Array;
   readonly constraints: DistanceConstraint[];
   iterations = 7;
+  private stepAccumulator = 0;
+  private readonly fixedStepSeconds = 1 / 60;
   groundY = -1;
   selfCollisionRadius = 0;
   private volumeIndices: number[] = [];
@@ -61,8 +64,18 @@ export class VerletSpringSystem {
     this.positions = positions;
     this.previous = positions.slice();
     this.restPositions = positions.slice();
+    this.pinnedTargets = positions.slice();
     this.inverseMass = inverseMass;
     this.constraints = constraints;
+  }
+  /** Move a fixed particle anchor without releasing its constraint. */
+  setPinnedTarget(index: number, position: THREE.Vector3): boolean {
+    if (!Number.isInteger(index) || index < 0 || index >= this.inverseMass.length || this.inverseMass[index] > 0) return false;
+    const offset = index * 3;
+    this.pinnedTargets[offset] = position.x;
+    this.pinnedTargets[offset + 1] = position.y;
+    this.pinnedTargets[offset + 2] = position.z;
+    return true;
   }
   setVolumeConstraint(triangleIndices: number[]): void {
     if (triangleIndices.length < 3 || triangleIndices.length % 3 !== 0) {
@@ -169,8 +182,17 @@ export class VerletSpringSystem {
     }
   }
   step(deltaSeconds: number, settings: SimulationControls, windAxis: 0 | 1 | 2 = 2, perVertexAcceleration?: Float32Array): void {
-    const dt = Math.min(1 / 30, Math.max(0, Number.isFinite(deltaSeconds) ? deltaSeconds : 0));
-    if (dt <= 0) return;
+    const incoming = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
+    if (incoming <= 0) return;
+    this.stepAccumulator = Math.min(0.12, this.stepAccumulator + incoming);
+    let substeps = 0;
+    while (this.stepAccumulator + 1e-8 >= this.fixedStepSeconds && substeps < 4) {
+      this.stepSubstep(this.fixedStepSeconds, settings, windAxis, perVertexAcceleration);
+      this.stepAccumulator -= this.fixedStepSeconds;
+      substeps += 1;
+    }
+  }
+  private stepSubstep(dt: number, settings: SimulationControls, windAxis: 0 | 1 | 2, perVertexAcceleration?: Float32Array): void {
     const dt2 = dt * dt;
     const damping = THREE.MathUtils.clamp(settings.damping ?? 0.985, 0.9, 0.9999);
     const wind = THREE.MathUtils.clamp(settings.wind ?? 0, -30, 30);
@@ -178,9 +200,9 @@ export class VerletSpringSystem {
     for (let i = 0; i < this.inverseMass.length; i++) {
       const p = i * 3;
       if (this.inverseMass[i] <= 0) {
-        this.positions[p] = this.restPositions[p];
-        this.positions[p + 1] = this.restPositions[p + 1];
-        this.positions[p + 2] = this.restPositions[p + 2];
+        this.positions[p] = this.pinnedTargets[p];
+        this.positions[p + 1] = this.pinnedTargets[p + 1];
+        this.positions[p + 2] = this.pinnedTargets[p + 2];
         this.previous[p] = this.positions[p];
         this.previous[p + 1] = this.positions[p + 1];
         this.previous[p + 2] = this.positions[p + 2];
@@ -446,6 +468,11 @@ export class SPHFluidSimulation {
   readonly foamPositions: Float32Array;
   readonly foamLifetimes: Float32Array;
   readonly foamVelocities: Float32Array;
+  private readonly accelerationScratch: Float32Array;
+  private readonly collisionLocal = new THREE.Vector3();
+  private readonly collisionWorld = new THREE.Vector3();
+  private stepAccumulator = 0;
+  private readonly fixedStepSeconds = 1 / 60;
   private foamCursor = 0;
   private frameNumber = 0;
   private randomState = 0x5EED1234;
@@ -456,6 +483,7 @@ export class SPHFluidSimulation {
     this.radius = 0.047;
     this.positions = new Float32Array(count * 3);
     this.velocities = new Float32Array(count * 3);
+    this.accelerationScratch = new Float32Array(count * 3);
     this.densities = new Float32Array(count);
     this.pressures = new Float32Array(count);
     this.foamPositions = new Float32Array(this.foamCount * 3);
@@ -490,9 +518,27 @@ export class SPHFluidSimulation {
     this.foamLifetimes[slot] = 1.2 + this.random() * 1.8;
   }
   step(deltaSeconds: number, controls: SimulationControls, colliders: readonly THREE.Box3[] = [], root?: THREE.Object3D, gpuForces?: WebGpuSPHResult): void {
-    const dt = Math.min(1 / 60, Math.max(0, deltaSeconds));
+    const incoming = THREE.MathUtils.clamp(Number.isFinite(deltaSeconds) ? deltaSeconds : 0, 0, 0.06);
+    if (incoming <= 0) return;
+    if (gpuForces) {
+      // GPU readback is already evaluated for this one bounded dispatch.
+      this.stepAccumulator = 0;
+      this.stepSubstep(Math.min(this.fixedStepSeconds, incoming), controls, colliders, root, gpuForces);
+      return;
+    }
+    this.stepAccumulator = Math.min(0.12, this.stepAccumulator + incoming);
+    let substeps = 0;
+    while (this.stepAccumulator + 1e-8 >= this.fixedStepSeconds && substeps < 4) {
+      this.stepSubstep(this.fixedStepSeconds, controls, colliders, root);
+      this.stepAccumulator -= this.fixedStepSeconds;
+      substeps += 1;
+    }
+  }
+  private stepSubstep(deltaSeconds: number, controls: SimulationControls, colliders: readonly THREE.Box3[], root?: THREE.Object3D, gpuForces?: WebGpuSPHResult): void {
+    const dt = Math.min(this.fixedStepSeconds, Math.max(0, deltaSeconds));
     if (!dt) return;
-    const acceleration = new Float32Array(this.count * 3);
+    const acceleration = this.accelerationScratch;
+    acceleration.fill(0);
     if (gpuForces && gpuForces.density.length === this.count && gpuForces.acceleration.length === this.count * 4) {
       for (let i = 0; i < this.count; i++) {
         this.densities[i] = Math.max(0.64, gpuForces.density[i]);
@@ -601,22 +647,31 @@ export class SPHFluidSimulation {
         impact = true;
       }
       if (inverseRoot && expandedColliders.length) {
-        const local = new THREE.Vector3(this.positions[p], this.positions[p + 1], this.positions[p + 2]);
-        const world = local.clone().applyMatrix4(root!.matrixWorld);
+        const local = this.collisionLocal.set(this.positions[p], this.positions[p + 1], this.positions[p + 2]);
+        const world = this.collisionWorld.copy(local).applyMatrix4(root!.matrixWorld);
         for (const box of expandedColliders) {
           if (!box.containsPoint(world)) continue;
-          const faces = [
-            { axis: 0, distance: world.x - box.min.x, value: box.min.x - 0.001 },
-            { axis: 0, distance: box.max.x - world.x, value: box.max.x + 0.001 },
-            { axis: 1, distance: world.y - box.min.y, value: box.min.y - 0.001 },
-            { axis: 1, distance: box.max.y - world.y, value: box.max.y + 0.001 },
-            { axis: 2, distance: world.z - box.min.z, value: box.min.z - 0.001 },
-            { axis: 2, distance: box.max.z - world.z, value: box.max.z + 0.001 },
-          ].sort((a, b) => a.distance - b.distance);
-          const face = faces[0];
-          if (face.axis === 0) world.x = face.value;
-          else if (face.axis === 1) world.y = face.value;
-          else world.z = face.value;
+          let nearestAxis = 0;
+          let nearestValue = world.x;
+          let nearestDistance = Infinity;
+          for (let axis = 0; axis < 3; axis++) {
+            const coordinate = world.getComponent(axis);
+            const min = box.min.getComponent(axis);
+            const max = box.max.getComponent(axis);
+            const distanceToMin = coordinate - min;
+            if (distanceToMin < nearestDistance) {
+              nearestDistance = distanceToMin;
+              nearestAxis = axis;
+              nearestValue = min - 0.001;
+            }
+            const distanceToMax = max - coordinate;
+            if (distanceToMax < nearestDistance) {
+              nearestDistance = distanceToMax;
+              nearestAxis = axis;
+              nearestValue = max + 0.001;
+            }
+          }
+          world.setComponent(nearestAxis, nearestValue);
           impact = true;
         }
         if (impact) {
@@ -876,6 +931,7 @@ export function createHairRig(strandCount = 420, segments = 7): { root: THREE.Gr
             system.positions[p] = endpoint.x; system.positions[p + 1] = endpoint.y; system.positions[p + 2] = endpoint.z;
             system.previous[p] = endpoint.x; system.previous[p + 1] = endpoint.y; system.previous[p + 2] = endpoint.z;
             system.restPositions[p] = endpoint.x; system.restPositions[p + 1] = endpoint.y; system.restPositions[p + 2] = endpoint.z;
+            system.setPinnedTarget(vertex, endpoint);
           }
           touched.add(strand);
           changed++;
