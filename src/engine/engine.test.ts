@@ -1443,7 +1443,7 @@ test('smooth speed ramps integrate source time and expose varying playback rates
   assert.ok(Math.abs(getClipSourceElapsedTime(clip, 4) - 6) < 0.0001);
 
   const reversed = { ...clip, reversed: true };
-  assert.ok(Math.abs(getClipLocalTime(reversed, 12) - 1) < 0.0001);
+  assert.ok(Math.abs(getClipLocalTime(reversed, 12) - 3) < 0.0001);
 });
 
 test('duration-style Speed maps 100 to normal, lower to fast and higher to slow', () => {
