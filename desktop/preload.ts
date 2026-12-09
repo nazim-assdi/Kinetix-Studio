@@ -100,6 +100,9 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
     x: number; y: number; pressure: number;
   }): Promise<boolean> => ipcRenderer.invoke('kinetix:interact-openfx', request),
   importAlembic: (): Promise<AlembicImportResult | null> => ipcRenderer.invoke('kinetix:import-alembic'),
+  saveProjectFile: (request: { projectName: string; projectJson: string }): Promise<{
+    name: string; size: number; folder: string;
+  }> => ipcRenderer.invoke('kinetix:project-save-file', request),
   startNativeRender: (options: {
     width: number; height: number; fps: number; duration: number; projectName: string;
     quality: 'compact' | 'balanced' | 'master' | 'max' | 'fast';
