@@ -13,7 +13,7 @@ test('page follow brings a playhead back when it is left outside the viewport', 
 
 test('center mode keeps the playhead centred and clamps at the sequence end', () => {
   assert.equal(resolvePlayheadFollowScrollLeft('center', 1500, 0, 1000, 4000), 1000);
-  assert.equal(resolvePlayheadFollowScrollLeft('center', 3900, 2500, 4000, 4000), 3000);
+  assert.equal(resolvePlayheadFollowScrollLeft('center', 3900, 2500, 1000, 4000), 3000);
 });
 
 test('off mode and invalid viewports never request automatic scrolling', () => {
