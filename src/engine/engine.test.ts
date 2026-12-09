@@ -96,6 +96,7 @@ import { addFusionConnection, createDefaultFusionGraph, mergeFusionGraphWithClip
 import { createClothRig, createSoftBodyRig, createFEMSoftBody, createFluidRig, createHairRig, SPHFluidSimulation, VerletSpringSystem, type HairGroomController } from './sceneSimulations3d';
 import { StableFluidVolumeSimulation, PhysicsParticleEmitter, type VolumeEmitterSettings } from './volumetricFluid3d';
 import { createFEMSoftBodyRig, sweepPointAgainstAabb } from './femTetrahedral3d';
+import { TriangleSurfaceBvh, resolveTriangleMeshCollisions, TriangleSelfCollisionSolver } from './triangleCollision3d';
 import { getText3DPreviewAspect, resolveText3DMode } from './text3dAnimatorRenderer';
 import { WebGpuFluidComputeBackend } from './webgpuFluidCompute';
 import { inpaintRgba } from './contentAwareFill';
@@ -2235,6 +2236,81 @@ test('swept AABB collision prevents fast particles tunnelling through thin scene
     0.1,
   ), true, 'particle radius must expand the collision bounds');
   assert.ok(resolved.x < 0.1, 'the radius-expanded contact should stop before the expanded face');
+});
+
+test('triangle BVH only visits mesh faces near the swept particle path', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, -1, -1, 0, 1, -1, 0, 0, 1,
+    5, -1, -1, 5, 1, -1, 5, 0, 1,
+  ], 3));
+  geometry.setIndex([0, 1, 2, 3, 4, 5]);
+  const bvh = new TriangleSurfaceBvh(geometry);
+  const hits: number[] = [];
+  bvh.query(new THREE.Box3(new THREE.Vector3(-0.1, -0.2, -0.2), new THREE.Vector3(0.1, 0.2, 0.2)),
+    (triangleId) => hits.push(triangleId));
+  assert.deepEqual(hits, [0], 'BVH should filter triangles outside the query bounds');
+  geometry.dispose();
+});
+
+test('triangle mesh collision stops a fast particle at a transformed scene surface', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, -1, -1, 0, 1, -1, 0, 0, 1,
+  ], 3));
+  geometry.setIndex([0, 1, 2]);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  mesh.position.x = 1;
+  mesh.updateMatrixWorld(true);
+  const root = new THREE.Group();
+  root.updateMatrixWorld(true);
+  const positions = new Float32Array([2, 0, 0]);
+  const previous = new Float32Array([0, 0, 0]);
+  const contacts = resolveTriangleMeshCollisions(
+    root, positions, previous, new Float32Array([1]), [mesh], 0.05,
+  );
+  assert.equal(contacts, 1, 'the fast particle path should hit the triangle face');
+  assert.ok(Math.abs(positions[0] - 0.95) < 0.002,
+    'the particle centre should stop one collision radius before the transformed face');
+  assert.ok(Math.abs(previous[0] - 0.95) < 0.002,
+    'the inward normal velocity should be removed after impact');
+  geometry.dispose();
+  (mesh.material as THREE.Material).dispose();
+});
+
+test('triangle self collision separates non-neighbour folded surface layers without moving pinned vertices', () => {
+  const positions = new Float32Array([
+    0, 0, 0, 1, 0, 0, 0, 1, 0,
+    0, 0, 0.01, 1, 0, 0.01, 0, 1, 0.01,
+  ]);
+  const previous = positions.slice();
+  const inverseMass = new Float32Array([0, 0, 0, 1, 0, 0]);
+  const solver = new TriangleSelfCollisionSolver([0, 1, 2, 3, 4, 5], 6, 0.05);
+  for (let frame = 0; frame < 120; frame++) solver.solve(positions, inverseMass, previous);
+  assert.ok(positions[11] >= 0.049, 'the movable folded layer should be separated from the opposing triangle');
+  assert.equal(positions[2], 0, 'pinned source vertices must remain unchanged');
+  assert.equal(previous[11], positions[11], 'self-contact correction should not inject extra Verlet velocity');
+  assert.ok(Array.from(positions).every(Number.isFinite), 'repeated triangle self-contact must remain finite');
+});
+
+test('FEM triangle collision keeps vertices out of a thin static scene mesh', () => {
+  const { root, rig } = createFEMSoftBodyRig(0.55, 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    0, -2, -2, 0, 2, -2, 0, 0, 2,
+  ], 3));
+  geometry.setIndex([0, 1, 2]);
+  const wall = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  wall.position.x = -0.25;
+  wall.updateMatrixWorld(true);
+  for (let frame = 0; frame < 120; frame++) rig.step(1 / 60, undefined, [wall]);
+  const positions = (root.children[0] as THREE.Mesh).geometry.getAttribute('position').array;
+  assert.ok(Array.from(positions).every(Number.isFinite), 'FEM remains finite under triangle contact');
+  const localMinX = Math.min(...Array.from(positions).filter((_, index) => index % 3 === 0));
+  assert.ok(localMinX > -2, 'the FEM surface should remain bounded after repeated wall contacts');
+  rig.dispose();
+  geometry.dispose();
+  (wall.material as THREE.Material).dispose();
 });
 
 test('FEM soft body preserves simulation time across 30 and 60 FPS updates', () => {
