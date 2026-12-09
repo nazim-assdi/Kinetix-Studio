@@ -166,6 +166,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     : resolveExportRange(clips);
   const { startSec, endSec, exportDuration } = exportRange;
   const renderTracks = exportingSelectedLayer ? tracks.map((track) => ({ ...track, solo: false })) : tracks;
+  const renderClips = exportingSelectedLayer
+    ? clips.map((clip) => ['camera', 'light'].includes(clip.kind) ? clip : { ...clip, solo: false })
+    : clips;
   const renderAudioClips = exportingSelectedLayer && selectedLayerClip ? [selectedLayerClip] : clips;
   const framePreparationClips = exportingSelectedLayer && selectedLayerClip ? [selectedLayerClip] : clips;
 
@@ -346,7 +349,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           canvas,
           composition: frameComposition,
           tracks: renderTracks,
-          clips,
+          clips: renderClips,
           playheadTime: time,
           selectedClipId: null,
           showSafeMargins: false,
