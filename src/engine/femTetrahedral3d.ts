@@ -51,16 +51,21 @@ export function sweepPointAgainstAabb(
   box: THREE.Box3,
   out: THREE.Vector3,
   epsilon = 0.001,
+  radius = 0,
 ): boolean {
   out.copy(end);
-  if (box.containsPoint(end)) {
+  const minX = box.min.x - radius, minY = box.min.y - radius, minZ = box.min.z - radius;
+  const maxX = box.max.x + radius, maxY = box.max.y + radius, maxZ = box.max.z + radius;
+  const inside = end.x >= minX && end.x <= maxX &&
+    end.y >= minY && end.y <= maxY && end.z >= minZ && end.z <= maxZ;
+  if (inside) {
     let nearestAxis = 0;
     let nearestDistance = Infinity;
     let nearestValue = box.min.x - epsilon;
     for (let axis = 0; axis < 3; axis++) {
       const coordinate = end.getComponent(axis);
-      const min = box.min.getComponent(axis);
-      const max = box.max.getComponent(axis);
+      const min = box.min.getComponent(axis) - radius;
+      const max = box.max.getComponent(axis) + radius;
       const toMin = coordinate - min;
       if (toMin < nearestDistance) {
         nearestDistance = toMin;
@@ -362,7 +367,6 @@ export function createFEMSoftBodyRig(
     if (!colliders?.length) return;
     root.updateWorldMatrix(true, false);
     rootInverse.copy(root.matrixWorld).invert();
-    const expanded = colliders.map((box) => box.clone().expandByScalar(0.025));
     for (let vertex = 1; vertex < mass.length; vertex++) {
       const p = vertex * 3;
       localPoint.set(
@@ -374,8 +378,8 @@ export function createFEMSoftBodyRig(
       localPoint.set(positions[p], positions[p + 1], positions[p + 2]);
       worldPoint.copy(localPoint).applyMatrix4(root.matrixWorld);
       let collided = false;
-      for (const box of expanded) {
-        if (!sweepPointAgainstAabb(previousWorldPoint, worldPoint, box, localPoint)) continue;
+      for (const box of colliders) {
+        if (!sweepPointAgainstAabb(previousWorldPoint, worldPoint, box, localPoint, 0.001, 0.025)) continue;
         worldPoint.copy(localPoint);
         collided = true;
       }
