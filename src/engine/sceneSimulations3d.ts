@@ -255,7 +255,9 @@ export class VerletSpringSystem {
         this.positions[bi + 2] -= dz * scaleB;
       }
       this.solveSelfCollision();
-      this.triangleSelfCollision?.solve(this.positions, this.inverseMass, this.previous);
+      if (iteration >= this.iterations - 2) {
+        this.triangleSelfCollision?.solve(this.positions, this.inverseMass, this.previous);
+      }
       this.solveVolumeConstraint(globalStiffness);
       // Simple floor contact with damped tangential slip.
       for (let i = 0; i < this.inverseMass.length; i++) {
