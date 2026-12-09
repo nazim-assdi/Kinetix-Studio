@@ -1,4 +1,5 @@
 import type { TimelineClip } from '../types/editor';
+import { findAdjacentIncomingClip, findAdjacentOutgoingClip } from './transitions';
 
 export interface ResolvedExportRange {
   /** Timeline end of the layer that finishes last. */
@@ -19,4 +20,40 @@ export function resolveExportRange(
   }, 0);
   const endSec = Math.max(0.2, lastLayerEndTime);
   return { lastLayerEndTime, startSec: 0, endSec, exportDuration: endSec };
+}
+
+
+/**
+ * Resolve the time range for an isolated timeline layer. Keep its own clip
+ * interval, extending only across edit-point transitions that involve it.
+ */
+export function resolveLayerExportRange(
+  selectedClip: TimelineClip,
+  clips: TimelineClip[],
+  fps: number
+): ResolvedExportRange {
+  const clipStart = Number.isFinite(selectedClip.start) ? Math.max(0, selectedClip.start) : 0;
+  const clipEnd = clipStart + (Number.isFinite(selectedClip.duration) ? Math.max(0, selectedClip.duration) : 0);
+  let startSec = clipStart;
+  let endSec = clipEnd;
+
+  if (selectedClip.transitionIn) {
+    const outgoing = findAdjacentOutgoingClip(clips, selectedClip, fps);
+    if (outgoing) {
+      startSec = Math.max(0, selectedClip.start - selectedClip.transitionIn.duration / 2);
+    }
+  }
+
+  const incoming = findAdjacentIncomingClip(clips, selectedClip, fps);
+  if (incoming?.transitionIn) {
+    endSec = Math.max(endSec, incoming.start + incoming.transitionIn.duration / 2);
+  }
+
+  endSec = Math.max(startSec + 0.05, endSec);
+  return {
+    lastLayerEndTime: endSec,
+    startSec,
+    endSec,
+    exportDuration: endSec - startSec,
+  };
 }
