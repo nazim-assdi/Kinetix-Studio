@@ -274,6 +274,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hdrRenderTicket = useRef(0);
   const scaledPreviewOverflow = previewOverflow * Math.min(100, zoomLevel) / 100;
+  const playbackRenderScale = isPlaying ? Math.min(renderScale, 0.72) : renderScale;
 
   useEffect(() => {
     if (angle === 'orbit') return;
@@ -297,7 +298,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       onMediaLoaded,
       drawGizmo: angle === 'active',
       activeTool: tool,
-      renderScale,
+      renderScale: playbackRenderScale,
       viewportOrbit,
       motionBlurEnabled: angle === 'active',
       motionBlurAngle: 180,
@@ -308,7 +309,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
     // The existing editor renderer produces an 8-bit sRGB preview. This opt-in
     // finishing pass promotes the composed frame to scene-linear Float32 and
     // runs the HDR math on WebGPU when available, with the CPU fallback.
-    if (angle === 'active' && hdrPreviewEnabled && hdrCompositor) {
+    if (angle === 'active' && hdrPreviewEnabled && hdrCompositor && !isPlaying) {
       const context = canvas.getContext('2d', { willReadFrequently: true });
       if (context) {
         try {
