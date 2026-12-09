@@ -307,6 +307,18 @@ export function createFEMSoftBodyRig(
   const previousWorldPoint = new THREE.Vector3();
   const localPoint = new THREE.Vector3();
   const collisionPreviousPositions = new Float32Array(positions.length);
+  const surfaceInverseMass = new Float64Array(surfaceCount);
+  for (let vertex = 0; vertex < surfaceCount; vertex++) {
+    const nodalMass = mass[vertex + 1];
+    surfaceInverseMass[vertex] = nodalMass > 0 ? 1 / (nodalMass * settings.density) : 0;
+  }
+  mesh.userData.kinetixDeformableSurface = {
+    positions: surfaceView,
+    previous: collisionPreviousPositions.subarray(3),
+    inverseMass: surfaceInverseMass,
+    velocities: velocity.subarray(3),
+    root,
+  };
   // Scratch matrices are reused for every tetrahedron; the element loop runs
   // many times per viewport frame and must not allocate typed arrays per tet.
   const deformation = new Float64Array(9);
@@ -445,6 +457,9 @@ export function createFEMSoftBodyRig(
     collide(colliders);
     resolveTriangleMeshCollisions(root, positions, collisionPreviousPositions, mass, triangleColliders, 0.025, velocity);
     selfCollisionSolver.solve(positions, mass, undefined, velocity);
+    selfCollisionSolver.solveAgainstMeshes(
+      root, positions, mass, collisionPreviousPositions, triangleColliders, velocity,
+    );
   };
 
   let disposed = false;
