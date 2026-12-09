@@ -45,6 +45,7 @@ import {
   WorkAreaRange,
 } from '../types/editor';
 import { clamp, findSnapTime, formatRulerTime, formatTimecode } from '../engine/timecode';
+import { PlayheadFollowMode, resolvePlayheadFollowScrollLeft } from '../engine/timelineFollow';
 import { speedDurationPercentToPlaybackRate } from '../engine/keyframes';
 import {
   DEFAULT_TIMELINE_TRANSITION,
@@ -339,6 +340,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
+  const [playheadFollowMode, setPlayheadFollowMode] = useState<PlayheadFollowMode>(() => {
+    try {
+      const stored = window.localStorage.getItem('kinetix_timeline_playhead_follow_mode');
+      return stored === 'center' || stored === 'off' ? stored : 'page';
+    } catch { return 'page'; }
+  });
   const [timelineTrackZoom, setTimelineTrackZoom] = useState(() => {
     try {
       const stored = Number(window.localStorage.getItem('kinetix_timeline_track_zoom'));
@@ -556,15 +563,28 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     };
   }, []);
 
-  // Smoothly keep the playhead centred while playback is running.
+  // Page-follow advances the viewport only near its edge, so the ruler does
+  // not jitter or recenter on every decoded frame. The custom scrollbar stays
+  // in sync through the shared scroll event handler.
   useEffect(() => {
     const viewport = lanesScrollRef.current;
-    if (!isPlaying || !viewport) return;
-    const playheadX = Math.max(0, playheadTime * pxPerSecond);
-    const visibleWidth = Math.max(1, viewport.clientWidth);
-    const nextScrollLeft = Math.max(0, playheadX - visibleWidth * 0.5);
-    if (Math.abs(nextScrollLeft - viewport.scrollLeft) > 1) viewport.scrollLeft = nextScrollLeft;
-  }, [isPlaying, playheadTime, pxPerSecond]);
+    if (!isPlaying || playheadFollowMode === 'off' || !viewport) return;
+    const nextScrollLeft = resolvePlayheadFollowScrollLeft(
+      playheadFollowMode,
+      Math.max(0, playheadTime * pxPerSecond),
+      viewport.scrollLeft,
+      viewport.clientWidth,
+      viewport.scrollWidth,
+    );
+    if (nextScrollLeft !== null && Math.abs(nextScrollLeft - viewport.scrollLeft) > 1) {
+      viewport.scrollLeft = nextScrollLeft;
+    }
+  }, [isPlaying, playheadTime, pxPerSecond, playheadFollowMode]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('kinetix_timeline_playhead_follow_mode', playheadFollowMode); }
+    catch { /* Session-only when storage is unavailable. */ }
+  }, [playheadFollowMode]);
   useEffect(() => {
     try { window.localStorage.setItem('kinetix_timeline_track_header_width', String(trackHeaderWidth)); }
     catch { /* Session-only when storage is unavailable. */ }
@@ -1058,6 +1078,32 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
   const timelineEndTime = clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
   const maxTimelineZoom = Math.max(2400, composition.fps * 1000);
+  const focusPlayhead = () => {
+    const viewport = lanesScrollRef.current;
+    if (!viewport) return;
+    const nextScrollLeft = Math.max(0, Math.min(
+      viewport.scrollWidth - viewport.clientWidth,
+      playheadTime * pxPerSecond - viewport.clientWidth * 0.5,
+    ));
+    viewport.scrollLeft = nextScrollLeft;
+    setTimelineScrollLeft(nextScrollLeft);
+  };
+
+  const fitTimelineToView = () => {
+    const viewport = lanesScrollRef.current;
+    const viewportWidth = Math.max(1, viewport?.clientWidth ?? timelineViewportWidth);
+    const duration = Math.max(1, timelineEndTime + 0.75);
+    pendingZoomAnchorRef.current = { time: 0, viewportX: 0 };
+    setPxPerSecond(clamp(Math.floor((viewportWidth - 32) / duration), 4, maxTimelineZoom));
+    if (viewport) {
+      viewport.scrollLeft = 0;
+      setTimelineScrollLeft(0);
+    }
+  };
+
+  const cyclePlayheadFollowMode = () => {
+    setPlayheadFollowMode((mode) => mode === 'page' ? 'center' : mode === 'center' ? 'off' : 'page');
+  };
   useEffect(() => {
     const handleTimelineNavigation = (event: KeyboardEvent) => {
       const viewport = lanesScrollRef.current;
@@ -1081,6 +1127,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         const direction = event.key === 'ArrowRight' ? 1 : -1;
         const frameStep = (event.shiftKey ? 5 : 1) / Math.max(1, composition.fps);
         onSeek(clamp(playheadTime + direction * frameStep, 0, Math.max(composition.duration, ...clips.map((clip) => clip.start + clip.duration))));
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        onSeek(0);
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        onSeek(timelineEndTime);
       } else if (event.key === 'PageUp' || event.key === 'PageDown') {
         event.preventDefault();
         const direction = event.key === 'PageDown' ? 1 : -1;
@@ -1811,6 +1863,36 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
         {/* Draggable Keyframe FX + independent timeline zoom */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={focusPlayhead}
+            title="Focus the current playhead · Follows current time"
+            aria-label="Focus playhead"
+            className="flex items-center gap-1 rounded border border-[#39465A] bg-[#182231] px-2 py-1 text-[9px] font-semibold text-[#BBD5F5] hover:bg-[#263B56]"
+          >
+            <MoveHorizontal className="h-3 w-3" />
+            <span>Focus</span>
+          </button>
+          <button
+            type="button"
+            onClick={fitTimelineToView}
+            title="Fit the entire sequence in the visible timeline · Home/End navigate sequence bounds"
+            aria-label="Fit entire timeline"
+            className="flex items-center gap-1 rounded border border-[#39465A] bg-[#182231] px-2 py-1 text-[9px] font-semibold text-[#BBD5F5] hover:bg-[#263B56]"
+          >
+            <ZoomIn className="h-3 w-3" />
+            <span>Fit</span>
+          </button>
+          <button
+            type="button"
+            onClick={cyclePlayheadFollowMode}
+            aria-pressed={playheadFollowMode !== 'off'}
+            title={`Playback follow mode: ${playheadFollowMode}. Click to cycle Page → Center → Off.`}
+            className={`flex items-center gap-1 rounded border px-2 py-1 text-[9px] font-semibold transition-colors ${playheadFollowMode === 'off' ? 'border-[#39465A] bg-[#182231] text-[#7E8BA0]' : 'border-[#2563A6] bg-[#17314C] text-[#BBD5F5] hover:bg-[#21486D]'}`}
+          >
+            <ArrowRight className="h-3 w-3" />
+            <span>Follow: {playheadFollowMode === 'page' ? 'Page' : playheadFollowMode === 'center' ? 'Center' : 'Off'}</span>
+          </button>
           <button type="button" onClick={() => {
             const target = selectedKf ?? selectedKfGroup[0];
             const clipId = target?.clipId ?? selectedClipId;
