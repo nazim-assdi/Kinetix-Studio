@@ -773,6 +773,10 @@ export interface ProjectAsset {
   fileSizeBytes?: number;
   /** Lowercase filename extension for generic project-bin files. */
   fileExtension?: string;
+  /** Recolourable SVG artwork identity from the built-in graphic library. */
+  graphicAssetPresetId?: string;
+  graphicAssetKind?: 'icon' | 'png';
+  graphicAssetColor?: string;
   /** Online asset provenance retained with the project. */
   sourceUrl?: string;
   license?: string;
@@ -871,6 +875,10 @@ export interface TimelineClip {
   /** Preview-only proxy; final export continues to read the original src. */
   proxyId?: string;
   proxySrc?: string;
+  /** Editable vector family identity and current artwork colour. */
+  graphicAssetPresetId?: string;
+  graphicAssetKind?: 'icon' | 'png';
+  graphicAssetColor?: string;
   is3D: boolean;
   /** Layer switches mirror the AE timeline: omitted means enabled/unlocked/not soloed. */
   enabled?: boolean;
