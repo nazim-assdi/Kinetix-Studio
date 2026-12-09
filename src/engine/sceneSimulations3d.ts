@@ -1059,32 +1059,38 @@ export function createHairRig(strandCount = 420, segments = 7): { root: THREE.Gr
           system.positions[p + 2] = system.restPositions[endpoint + 2];
         }
       }
-      let target = 0;
       const side = new THREE.Vector3();
       const tangent = new THREE.Vector3();
-      const normal = new THREE.Vector3();
+      const guideSide = new THREE.Vector3();
+      const start = new THREE.Vector3();
+      const end = new THREE.Vector3();
       for (let strand = 0; strand < strandCount; strand++) {
         const strandStart = strand * (segments + 1);
-        const guideSide = new THREE.Vector3(-rootNormals[strand].z, 0, rootNormals[strand].x);
+        guideSide.set(-rootNormals[strand].z, 0, rootNormals[strand].x);
         if (guideSide.lengthSq() < 1e-5) guideSide.set(1, 0, 0);
         guideSide.normalize();
         for (let segment = 0; segment < segments; segment++) {
           const a = (strandStart + segment) * 3;
           const b = (strandStart + segment + 1) * 3;
-          const start = new THREE.Vector3(system.positions[a], system.positions[a + 1], system.positions[a + 2]);
-          const end = new THREE.Vector3(system.positions[b], system.positions[b + 1], system.positions[b + 2]);
+          start.set(system.positions[a], system.positions[a + 1], system.positions[a + 2]);
+          end.set(system.positions[b], system.positions[b + 1], system.positions[b + 2]);
           tangent.copy(end).sub(start).normalize();
           side.copy(guideSide).addScaledVector(tangent, -guideSide.dot(tangent));
           if (side.lengthSq() < 1e-5) side.set(1, 0, 0).cross(tangent);
           side.normalize().multiplyScalar(0.006 * (1 - segment / segments * 0.86));
-          const base = (strand * segments + segment) * 4;
-          const points = [start.clone().add(side), start.clone().sub(side), end.clone().add(side), end.clone().sub(side)];
-          for (let k = 0; k < 4; k++) {
-            cardPositions[target++] = points[k].x;
-            cardPositions[target++] = points[k].y;
-            cardPositions[target++] = points[k].z;
-          }
-          void base;
+          const offset = (strand * segments + segment) * 12;
+          cardPositions[offset] = start.x + side.x;
+          cardPositions[offset + 1] = start.y + side.y;
+          cardPositions[offset + 2] = start.z + side.z;
+          cardPositions[offset + 3] = start.x - side.x;
+          cardPositions[offset + 4] = start.y - side.y;
+          cardPositions[offset + 5] = start.z - side.z;
+          cardPositions[offset + 6] = end.x + side.x;
+          cardPositions[offset + 7] = end.y + side.y;
+          cardPositions[offset + 8] = end.z + side.z;
+          cardPositions[offset + 9] = end.x - side.x;
+          cardPositions[offset + 10] = end.y - side.y;
+          cardPositions[offset + 11] = end.z - side.z;
         }
       }
       const attribute = lineGeometry.getAttribute('position') as THREE.BufferAttribute;
