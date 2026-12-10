@@ -197,6 +197,42 @@ function getTextAnimationSubtracks(clip: TimelineClip | null): TextAnimationSubt
   return rows;
 }
 
+const TimelineClipMediaPreview: React.FC<{
+  src: string;
+  kind: 'video' | 'image';
+  sourceTime: number;
+}> = ({ src, kind, sourceTime }) => {
+  const [failed, setFailed] = useState(false);
+  const [frameReady, setFrameReady] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    setFrameReady(false);
+  }, [src, kind, sourceTime]);
+
+  if (failed || !src) return null;
+  if (kind === 'image') {
+    return <img src={src} alt="" loading="lazy" decoding="async" draggable={false}
+      onError={() => setFailed(true)} className="h-full w-full object-cover opacity-85" />;
+  }
+  return (
+    <video src={src} muted playsInline preload="metadata" tabIndex={-1} aria-hidden="true"
+      onLoadedMetadata={(event) => {
+        const video = event.currentTarget;
+        if (!Number.isFinite(video.duration)) return;
+        const targetTime = clamp(sourceTime, 0, Math.max(0, video.duration - 0.04));
+        if (targetTime > 0.015 && Math.abs(video.currentTime - targetTime) > 0.015) {
+          try { video.currentTime = targetTime; } catch { setFailed(true); }
+        } else setFrameReady(true);
+      }}
+      onLoadedData={() => { if (sourceTime <= 0.015) setFrameReady(true); }}
+      onSeeked={() => setFrameReady(true)}
+      onError={() => setFailed(true)}
+      className={'h-full w-full object-cover transition-opacity duration-150 ' + (frameReady ? 'opacity-85' : 'opacity-0')}
+    />
+  );
+};
+
 interface TimelinePanelProps {
   composition: CompositionSettings;
   sharedSceneDocument?: string;
@@ -338,12 +374,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
-  const [timelineTrackZoom, setTimelineTrackZoom] = useState(() => {
-    try {
-      const stored = Number(window.localStorage.getItem('kinetix_timeline_track_zoom'));
-      return Number.isFinite(stored) ? clamp(stored, 50, 250) : 100;
-    } catch { return 100; }
-  });
   const [timelineToolsOpen, setTimelineToolsOpen] = useState(false);
   const [trackHeaderWidth, setTrackHeaderWidth] = useState(() => {
     try {
@@ -353,7 +383,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   });
   const trackHeaderResizeRef = useRef<{ pointerId: number; startX: number; width: number } | null>(null);
   const pendingZoomAnchorRef = useRef<{ time: number; viewportX: number } | null>(null);
-  const pendingVerticalZoomAnchorRef = useRef<{ logicalY: number; viewportY: number } | null>(null);
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editingTrackName, setEditingTrackName] = useState('');
   const trackRenameCancelledRef = useRef(false);
@@ -568,24 +597,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     pendingZoomAnchorRef.current = null;
   }, [pxPerSecond]);
 
-  useLayoutEffect(() => {
-    const anchor = pendingVerticalZoomAnchorRef.current;
-    const viewport = lanesScrollRef.current;
-    if (!anchor || !viewport) return;
-    viewport.scrollTop = Math.max(0, anchor.logicalY * timelineTrackZoom / 100 - anchor.viewportY);
-    pendingVerticalZoomAnchorRef.current = null;
-  }, [timelineTrackZoom]);
-
-  useEffect(() => {
-    try { window.localStorage.setItem('kinetix_timeline_track_zoom', String(timelineTrackZoom)); }
-    catch { /* Session-only when storage is unavailable. */ }
-  }, [timelineTrackZoom]);
-
-  const keyframeLaneHeight = Math.max(10, Math.round(18 * timelineTrackZoom / 100));
-  const keyframeHeaderHeight = Math.max(14, Math.round(22 * timelineTrackZoom / 100));
+  const keyframeLaneHeight = KEYFRAME_LANE_HEIGHT;
+  const keyframeHeaderHeight = KEYFRAME_HEADER_HEIGHT;
 
   const getTrackBaseHeight = (track: TimelineTrack) =>
-    Math.max(24, Math.min(600, Math.round((trackHeightOverrides[track.id] ?? track.height) * timelineTrackZoom / 100)));
+    Math.max(24, Math.min(600, Math.round(trackHeightOverrides[track.id] ?? track.height)));
 
   const timelineCanvasContentHeight = useMemo(() => {
     const tracksHeight = tracks.reduce((total, track) => {
@@ -602,10 +618,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     return 28 + tracksHeight;
   }, [
     tracks, clipsByTrack, selectedClipId, expandedKeyframeTrackId,
-    trackHeightOverrides, timelineTrackZoom, keyframeHeaderHeight, keyframeLaneHeight,
+    trackHeightOverrides, keyframeHeaderHeight, keyframeLaneHeight,
   ]);
 
-  const handleTrackHeightResizeStart = (event: React.PointerEvent<HTMLElement>, track: TimelineTrack, height: number) => {
+  const handleTrackHeightResizeStart = (
+    event: React.PointerEvent<HTMLElement>,
+    track: TimelineTrack,
+    height: number,
+    edge: 'top' | 'bottom' = 'bottom'
+  ) => {
     if (event.button !== 0) return;
     event.preventDefault();
     event.stopPropagation();
@@ -613,8 +634,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const origin = trackHeightResizeRef.current;
     const move = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== origin.pointerId) return;
-      const nextVisibleHeight = Math.max(24, Math.min(600, Math.round(origin.height + moveEvent.clientY - origin.startY)));
-      const nextBaseHeight = Math.max(24, Math.min(240, Math.round(nextVisibleHeight * 100 / timelineTrackZoom)));
+      const pointerDelta = moveEvent.clientY - origin.startY;
+      const edgeDirection = edge === 'top' ? -1 : 1;
+      const nextBaseHeight = clamp(Math.round(origin.height + pointerDelta * edgeDirection), 24, 600);
       setTrackHeightOverrides((previous) => previous[track.id] === nextBaseHeight ? previous : { ...previous, [track.id]: nextBaseHeight });
     };
     const finish = (upEvent: PointerEvent) => {
@@ -687,46 +709,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const finish = (upEvent: PointerEvent) => {
       if (upEvent.pointerId !== drag.pointerId) return;
       timelineVerticalDragRef.current = null;
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
-  };
-
-  const beginTimelineVerticalZoomDrag = (event: React.PointerEvent<HTMLElement>, edge: 'top' | 'bottom') => {
-    if (event.button !== 0) return;
-    const viewport = lanesScrollRef.current;
-    const rail = timelineVerticalRailRef.current;
-    const metrics = getTimelineVerticalMetrics();
-    if (!viewport || !rail || metrics.railHeight <= 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const drag = {
-      pointerId: event.pointerId,
-      startY: event.clientY,
-      startThumbHeight: metrics.thumbHeight,
-      railHeight: metrics.railHeight,
-      startZoom: timelineTrackZoom,
-      logicalY: (viewport.scrollTop + viewport.clientHeight / 2) * 100 / timelineTrackZoom,
-      viewportY: viewport.clientHeight / 2,
-    };
-    const move = (moveEvent: PointerEvent) => {
-      if (moveEvent.pointerId !== drag.pointerId) return;
-      const deltaY = moveEvent.clientY - drag.startY;
-      const nextThumbHeight = clamp(
-        drag.startThumbHeight + (edge === 'bottom' ? deltaY : -deltaY),
-        18,
-        drag.railHeight,
-      );
-      const nextZoom = clamp(drag.startZoom * drag.startThumbHeight / Math.max(18, nextThumbHeight), 50, 250);
-      pendingVerticalZoomAnchorRef.current = { logicalY: drag.logicalY, viewportY: drag.viewportY };
-      setTimelineTrackZoom(nextZoom);
-    };
-    const finish = (upEvent: PointerEvent) => {
-      if (upEvent.pointerId !== drag.pointerId) return;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', finish);
       window.removeEventListener('pointercancel', finish);
@@ -1022,13 +1004,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const anchorX = clamp(playheadTime * pxPerSecond - viewport.scrollLeft, 0, viewport.clientWidth);
     pendingZoomAnchorRef.current = { time: playheadTime, viewportX: anchorX };
     const factor = direction === 'in' ? 1.2 : 1 / 1.2;
-    const anchorY = viewport.clientHeight / 2;
-    pendingVerticalZoomAnchorRef.current = {
-      logicalY: (viewport.scrollTop + anchorY) * 100 / timelineTrackZoom,
-      viewportY: anchorY,
-    };
     setPxPerSecond((value) => clamp(Math.round(value * factor), 4, maxTimelineZoom));
-    setTimelineTrackZoom((value) => clamp(value * factor, 50, 250));
   };
   useEffect(() => {
     const handleTimelineNavigation = (event: KeyboardEvent) => {
@@ -2255,6 +2231,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     } ${tool === 'razor' ? 'cursor-crosshair' : ''}`}
                     onClick={(event) => handleTrackGapClick(event, track, trackClips, baseHeight)}
                   >
+                    <button type="button" role="separator"
+                      aria-label={`Zoom ${track.name} layer height from top edge`}
+                      title="Drag the layer's top edge up or down to change its height"
+                      onPointerDown={(event) => handleTrackHeightResizeStart(event, track, baseHeight, 'top')}
+                      style={{ top: 0 }}
+                      className="absolute left-0 right-0 z-[50] h-1.5 cursor-ns-resize border-0 bg-transparent hover:bg-[#60A5FA]/80 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#93C5FD]" />
+                    <button type="button" role="separator"
+                      aria-label={`Zoom ${track.name} layer height from bottom edge`}
+                      title="Drag the layer's bottom edge up or down to change its height"
+                      onPointerDown={(event) => handleTrackHeightResizeStart(event, track, baseHeight, 'bottom')}
+                      style={{ top: Math.max(0, baseHeight - 4) }}
+                      className="absolute left-0 right-0 z-[50] h-1.5 cursor-ns-resize border-0 bg-transparent hover:bg-[#60A5FA]/80 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#93C5FD]" />
                     {selectedGap?.trackId === track.id && (
                       <div
                         data-testid="selected-timeline-gap"
@@ -2351,11 +2339,17 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           {/* Top Color Accent Bar */}
                           <div
                             style={{ backgroundColor: clip.colorLabel }}
-                            className="h-1.5 w-full"
+                            className="relative z-10 h-1.5 w-full"
                           />
 
+                          {baseHeight >= 64 && (clip.kind === 'video' || clip.kind === 'image') && clip.src && (
+                            <div className="pointer-events-none absolute inset-x-1 top-6 bottom-1 z-0 overflow-hidden rounded-sm bg-[#0B1320]">
+                              <TimelineClipMediaPreview src={clip.proxySrc || clip.src} kind={clip.kind} sourceTime={clip.sourceIn} />
+                            </div>
+                          )}
+
                           {/* Layer name: double-click to rename without changing clip timing. */}
-                          <div className="px-1.5 py-0.5 flex items-center justify-between gap-1">
+                          <div className="relative z-10 px-1.5 py-0.5 flex items-center justify-between gap-1">
                             {editingClipId === clip.id ? (
                               <input
                                 autoFocus
@@ -2894,14 +2888,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 }}
                 className="absolute rounded-full border-2 border-[#151922] bg-[#536174] hover:bg-[#7890AD] cursor-grab active:cursor-grabbing"
               >
-                <button type="button" aria-label="Zoom vertical tracks from top edge"
-                  title="Drag top edge to zoom track heights"
-                  onPointerDown={(event) => beginTimelineVerticalZoomDrag(event, 'top')}
-                  className="absolute -left-1 -top-1 h-2.5 w-4 cursor-ns-resize rounded-sm border border-[#718096] bg-[#536174] hover:bg-[#A8C3E7]" />
-                <button type="button" aria-label="Zoom vertical tracks from bottom edge"
-                  title="Drag bottom edge to zoom track heights"
-                  onPointerDown={(event) => beginTimelineVerticalZoomDrag(event, 'bottom')}
-                  className="absolute -bottom-1 -left-1 h-2.5 w-4 cursor-ns-resize rounded-sm border border-[#718096] bg-[#536174] hover:bg-[#A8C3E7]" />
               </div>
             </div>
           </div>
