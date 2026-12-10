@@ -4306,12 +4306,18 @@ export default function App() {
       const matches = (action: ShortcutAction) => matchesShortcut(e, shortcutBindings[action]);
       if (matches('selectAll')) {
         e.preventDefault();
-        const allClipIds = clips.map((clip) => clip.id);
-        const primaryClip = [...clips].reverse().find((clip) =>
-          clip.kind !== 'audio' && clip.kind !== 'camera' && clip.kind !== 'light'
-        ) ?? clips[clips.length - 1];
-        setSelectedClipIds(allClipIds);
-        setSelectedClipId(primaryClip?.id ?? null);
+        if (leftTab === 'bin') {
+          setSelectedProjectAssetIds(assets
+            .filter((asset) => asset.kind !== 'file' || isSupported3DModelExtension(asset.fileExtension))
+            .map((asset) => asset.id));
+        } else {
+          const allClipIds = clips.map((clip) => clip.id);
+          const primaryClip = [...clips].reverse().find((clip) =>
+            clip.kind !== 'audio' && clip.kind !== 'camera' && clip.kind !== 'light'
+          ) ?? clips[clips.length - 1];
+          setSelectedClipIds(allClipIds);
+          setSelectedClipId(primaryClip?.id ?? null);
+        }
       } else if (matches('newSequence')) {
         e.preventDefault();
         setSequenceSetupMode('create');
@@ -4431,6 +4437,7 @@ export default function App() {
     selectedProjectAssetIds,
     leftTab,
     clips,
+    assets,
     handleRemoveAsset,
     handleDeleteClips,
     handleDeleteClip,
