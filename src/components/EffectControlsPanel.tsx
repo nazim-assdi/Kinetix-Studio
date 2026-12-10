@@ -18,7 +18,6 @@ import {
   GripVertical,
   Zap,
   Snowflake,
-  FunctionSquare,
   ArrowUp,
   ArrowDown,
   Route,
