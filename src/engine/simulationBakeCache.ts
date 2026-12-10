@@ -358,16 +358,20 @@ const CACHE_PROPERTY_TOKEN = '"kinetixSimulationBakeCache"';
 function scanStringEnd(source: string, start: number): number {
   let index = start + 1;
   while (index < source.length) {
-    if (source[index] === '\\\\') { index += 2; continue; }
+    if (source.charCodeAt(index) === 92) { index += 2; continue; }
     if (source[index] === '"') return index + 1;
     index++;
   }
   return source.length;
 }
 
+function isJsonWhitespace(code: number): boolean {
+  return code === 32 || code === 9 || code === 10 || code === 13;
+}
+
 function skipJsonWhitespace(source: string, start: number): number {
   let index = start;
-  while (index < source.length && /\\s/.test(source[index])) index++;
+  while (index < source.length && isJsonWhitespace(source.charCodeAt(index))) index++;
   return index;
 }
 
@@ -421,7 +425,7 @@ function stripSimulationBakeProperties(source: string): string {
       to = skipJsonWhitespace(source, to + 1);
     } else {
       let previous = index - 1;
-      while (previous >= 0 && /\\s/.test(source[previous])) previous--;
+      while (previous >= 0 && isJsonWhitespace(source.charCodeAt(previous))) previous--;
       if (source[previous] === ',') from = previous;
     }
     parts.push(source.slice(copiedUntil, from));
@@ -445,8 +449,10 @@ function fingerprintText(value: string): string {
 
 function fingerprintValue(value: unknown): string {
   if (value === undefined) return '';
-  try { return fingerprintText(JSON.stringify(value)); }
-  catch { return '[unserializable]'; }
+  try {
+    const serialized = JSON.stringify(value);
+    return typeof serialized === 'string' ? fingerprintText(serialized) : '';
+  } catch { return '[unserializable]'; }
 }
 
 /** Hash simulation scene, collider transforms, track visibility and sequence timing. */
