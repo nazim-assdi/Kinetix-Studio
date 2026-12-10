@@ -153,7 +153,8 @@ interface ProjectBinPanelProps {
   activeTab: LeftDockTab;
   onChangeTab: (tab: LeftDockTab) => void;
   onImportFiles: (files: FileList) => void;
-  onRemoveAsset: (assetId: string) => void;
+  selectedAssetIds: string[];
+  onAssetSelectionChange: (assetIds: string[]) => void;
   proxySupported: boolean;
   proxyProgress: Record<string, number>;
   onGenerateProxy: (asset: ProjectAsset) => void;
@@ -230,7 +231,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   activeTab,
   onChangeTab,
   onImportFiles,
-  onRemoveAsset,
+  selectedAssetIds,
+  onAssetSelectionChange,
   proxySupported,
   proxyProgress,
   onGenerateProxy,
@@ -315,7 +317,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [systemFonts, setSystemFonts] = useState<string[]>([
     'Arial', 'Calibri', 'Cambria', 'Consolas', 'Georgia', 'Segoe UI', 'Times New Roman', 'Verdana',
   ]);
-  const [confirmRemoveAssetId, setConfirmRemoveAssetId] = useState<string | null>(null);
+  const assetSelectionAnchorRef = useRef<string | null>(null);
 
   useEffect(() => {
     folderInputRef.current?.setAttribute('webkitdirectory', '');
@@ -465,6 +467,26 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
   const q = query.trim().toLowerCase();
   const filteredAssets = assets.filter((a) => a.name.toLowerCase().includes(q));
+  const handleProjectAssetSelection = (assetId: string, event: React.MouseEvent<HTMLDivElement>) => {
+    const visibleIds = filteredAssets.map((asset) => asset.id);
+    const anchorId = assetSelectionAnchorRef.current;
+    let nextIds: string[];
+    if (event.shiftKey && anchorId && visibleIds.includes(anchorId)) {
+      const anchorIndex = visibleIds.indexOf(anchorId);
+      const targetIndex = visibleIds.indexOf(assetId);
+      const range = visibleIds.slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1);
+      nextIds = range;
+    } else if (event.ctrlKey || event.metaKey) {
+      nextIds = selectedAssetIds.includes(assetId)
+        ? selectedAssetIds.filter((id) => id !== assetId)
+        : [...selectedAssetIds, assetId];
+      assetSelectionAnchorRef.current = assetId;
+    } else {
+      nextIds = [assetId];
+      assetSelectionAnchorRef.current = assetId;
+    }
+    onAssetSelectionChange(nextIds);
+  };
   const filteredFonts = systemFonts.filter((font) => font.toLowerCase().includes(q));
   const selectedTextProps = selectedClip?.kind === 'text' ? selectedClip.textProps ?? null : null;
   const filteredEffects = EFFECT_LIBRARY.filter(
@@ -759,7 +781,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   <FolderOpen className="w-3.5 h-3.5 text-[#7CB8F3]" /> Import Folder
                 </button>
               </div>
-              <div className="text-[9px] text-[#718197]">You can also drag files or folders from your PC into this Project panel.</div>
+              <div className="text-[9px] text-[#718197]">Click to select · Ctrl/Shift for multiple · drag selected media to Timeline · Delete to remove from Project Bin.</div>
               {projectBinDropMessage && <div role="status" className="text-[9px] text-[#8EDDC3]">{projectBinDropMessage}</div>}
             </>
           )}
@@ -889,6 +911,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         )}
         {activeTab === 'bin' && (
           <div
+            role="listbox"
+            aria-label="Project media"
+            aria-multiselectable="true"
             className="relative min-h-full"
             onDragOver={(event) => {
               if (Array.from(event.dataTransfer.types).includes('Files')) {
@@ -924,14 +949,34 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             filteredAssets.map((asset) => (
               <React.Fragment key={asset.id}>
                 <div
+                  role="option"
+                  aria-selected={selectedAssetIds.includes(asset.id)}
+                  aria-label={asset.name}
+                  tabIndex={0}
+                  data-kinetix-project-bin-asset={asset.id}
                   draggable={asset.kind !== 'file' || isSupported3DModelExtension(asset.fileExtension)}
+                  onClick={(event) => handleProjectAssetSelection(asset.id, event)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      handleProjectAssetSelection(asset.id, event as unknown as React.MouseEvent<HTMLDivElement>);
+                    }
+                  }}
                   onDragStart={(e) => {
                     if (asset.kind === 'file' && !isSupported3DModelExtension(asset.fileExtension)) { e.preventDefault(); return; }
-                    e.dataTransfer.setData('application/x-kinetix-asset', asset.id);
-                    e.dataTransfer.setData('text/plain', 'kinetix-asset:' + asset.id);
+                    const dragIds = (selectedAssetIds.includes(asset.id)
+                      ? filteredAssets.filter((item) => selectedAssetIds.includes(item.id))
+                      : [asset]).filter((item) => item.kind !== 'file' || isSupported3DModelExtension(item.fileExtension)).map((item) => item.id);
+                    if (!dragIds.length) { e.preventDefault(); return; }
+                    e.dataTransfer.setData('application/x-kinetix-assets', JSON.stringify(dragIds));
+                    if (dragIds.length === 1) e.dataTransfer.setData('application/x-kinetix-asset', dragIds[0]);
+                    e.dataTransfer.setData('text/plain', 'kinetix-asset:' + dragIds[0]);
                     e.dataTransfer.effectAllowed = 'copy';
                   }}
-                  className="group flex items-center gap-2.5 p-2 rounded-lg bg-gradient-to-r from-[#171A20] to-[#14161A] hover:from-[#202631] hover:to-[#1A1E26] border border-[#29303A] hover:border-[#3B82F6]/50 shadow-[0_2px_10px_rgba(0,0,0,0.12)] transition-colors"
+                  className={'group flex items-center gap-2.5 p-2 rounded-lg border shadow-[0_2px_10px_rgba(0,0,0,0.12)] transition-colors outline-none focus-visible:ring-1 focus-visible:ring-[#60A5FA] ' +
+                    (selectedAssetIds.includes(asset.id)
+                      ? 'bg-[#1C3551] border-[#60A5FA] ring-1 ring-[#3B82F6]/30'
+                      : 'bg-gradient-to-r from-[#171A20] to-[#14161A] hover:from-[#202631] hover:to-[#1A1E26] border-[#29303A] hover:border-[#3B82F6]/50')}
                 >
                   <div className="w-12 h-9 rounded-md bg-[#0B0D11] border border-[#303744] overflow-hidden shrink-0 flex items-center justify-center">
                     {asset.thumbnail ? (
@@ -977,49 +1022,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           : <HardDrive className="w-3.5 h-3.5" />}
                     </button>
                   )}
-                  {(asset.kind !== 'file' || isSupported3DModelExtension(asset.fileExtension)) && (
-                    <button
-                      type="button"
-                      onClick={() => onAddAssetToTimeline(asset)}
-                      title={`Insert ${asset.name} at playhead`}
-                      aria-label={`Insert ${asset.name} to timeline`}
-                      className="p-1.5 rounded-md bg-[#252B35] hover:bg-[#2563EB] text-[#C8CDD6] hover:text-white transition-colors shrink-0"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setConfirmRemoveAssetId((current) => current === asset.id ? null : asset.id)}
-                    title={`Remove ${asset.name} from this project`}
-                    aria-label={`Remove ${asset.name} from project`}
-                    aria-expanded={confirmRemoveAssetId === asset.id}
-                    className="p-1.5 rounded-md text-[#7E8796] hover:text-[#FCA5A5] hover:bg-[#3B2026] transition-colors shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                {confirmRemoveAssetId === asset.id && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#8B343C]/60 bg-[#28191D] px-2.5 py-2">
-                    <span className="text-[10px] text-[#F5C2C7]">Remove from project bin?</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onRemoveAsset(asset.id);
-                          setConfirmRemoveAssetId(null);
-                        }}
-                        className="flex items-center gap-1 rounded-md bg-[#8F303A] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#A63B47]"
-                      ><Check className="h-3 w-3" /> Remove</button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRemoveAssetId(null)}
-                        aria-label="Cancel media removal"
-                        className="rounded-md border border-[#45404A] p-1 text-[#C9B9BE] hover:bg-[#3A252B]"
-                      ><X className="h-3 w-3" /></button>
-                    </div>
-                  </div>
-                )}
               </React.Fragment>
             )))}
           {projectBinDropActive && (
