@@ -423,6 +423,21 @@ export default function App() {
     }
   );
 
+  // Keep sequence/render duration in sync with the furthest placed timeline clip.
+  // Some insertion paths (voiceover, generated layers and returned media) do not
+  // go through the standard import handler that extends composition.duration.
+  useEffect(() => {
+    if (!Number.isFinite(timelineEndTime) || timelineEndTime <= composition.duration + 0.001) return;
+    const nextDuration = timelineEndTime;
+    setComposition((current) => current.duration >= nextDuration
+      ? current
+      : { ...current, duration: nextDuration });
+    setWorkArea((current) => {
+      if (current.enabled || current.outTime < composition.duration - 0.01) return current;
+      return { ...current, outTime: Math.max(current.outTime, nextDuration) };
+    });
+  }, [timelineEndTime, composition.duration]);
+
   const [past, setPast] = useState<TimelineSnapshot[]>([]);
   const [future, setFuture] = useState<TimelineSnapshot[]>([]);
 
