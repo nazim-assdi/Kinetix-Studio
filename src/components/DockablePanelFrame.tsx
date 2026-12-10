@@ -119,12 +119,12 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
         height: displayRect.h,
         zIndex,
       }}
-      className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-[#343B49] bg-[#181A1F] shadow-[0_12px_36px_rgba(0,0,0,0.38)]"
+      className="kinetix-dock-panel flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-[#343B49] bg-[#181A1F] shadow-[0_12px_36px_rgba(0,0,0,0.38)]"
     >
       <header
         onPointerDown={(event) => startPointerAction(event, 'move')}
         title="Drag to move this panel anywhere in the workspace"
-        className="h-7 shrink-0 flex items-center gap-2 border-b border-[#343B49] bg-[#20242C] px-2 text-[10px] font-semibold uppercase tracking-wide text-[#C8CDD6] cursor-move select-none"
+        className="kinetix-dock-panel-header h-7 shrink-0 flex items-center gap-2 border-b border-[#343B49] bg-[#20242C] px-2 text-[10px] font-semibold uppercase tracking-wide text-[#C8CDD6] cursor-move select-none"
       >
         <Grip className="h-3.5 w-3.5 text-[#8D95A5]" />
         <span className="min-w-0 flex-1 truncate">{title}</span>
@@ -142,7 +142,7 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
           <RotateCcw className="h-3 w-3" />
         </button>
       </header>
-      <div className="min-h-0 min-w-0 flex flex-1 flex-col overflow-hidden bg-[#14161A]">
+      <div className="kinetix-dock-panel-content min-h-0 min-w-0 flex flex-1 flex-col overflow-hidden bg-[#14161A]">
         {children}
       </div>
       {(panelId === 'controls' || panelId === 'text' || panelId === 'shape') && (

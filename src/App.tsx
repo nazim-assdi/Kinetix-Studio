@@ -4831,7 +4831,7 @@ export default function App() {
     <div
       data-testid="studio-root"
       data-playing={isPlaying ? 'true' : 'false'}
-      className="h-screen w-screen flex flex-col bg-[#111215] text-[#E6E8EC] overflow-hidden"
+      className="kinetix-app-root h-screen w-screen flex flex-col bg-[#111215] text-[#E6E8EC] overflow-hidden"
     >
       <TopToolbar
         workspace={workspace}
@@ -4879,7 +4879,7 @@ export default function App() {
         onExportProjectFile={handleExportProjectFile}
         />
 
-      <main ref={studioStageRef} data-studio-stage="true" className="relative flex-1 min-h-0 overflow-hidden bg-[#101216]">
+      <main ref={studioStageRef} data-studio-stage="true" className="kinetix-app-stage relative flex-1 min-h-0 overflow-hidden bg-[#101216]">
         {(() => {
           const dockNode = (
             <ProjectBinPanel
@@ -5491,7 +5491,7 @@ export default function App() {
 </main>
       <footer
         aria-label="Application footer"
-        className="relative h-7 shrink-0 flex items-center justify-center border-t border-[#344052] bg-gradient-to-r from-[#11151B] via-[#1A2029] to-[#11151B] text-[10px] tracking-[0.12em] text-[#A6B2C4] shadow-[0_-5px_18px_rgba(0,0,0,0.18)] select-none"
+        className="kinetix-app-footer relative h-7 shrink-0 flex items-center justify-center border-t border-[#344052] bg-gradient-to-r from-[#11151B] via-[#1A2029] to-[#11151B] text-[10px] tracking-[0.12em] text-[#A6B2C4] shadow-[0_-5px_18px_rgba(0,0,0,0.18)] select-none"
       >
         <span>Developer: <strong className="font-semibold text-[#C7CBD3]">NTech</strong></span>
       </footer>

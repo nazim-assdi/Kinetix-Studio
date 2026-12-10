@@ -1,9 +1,29 @@
 @import "tailwindcss";
 
+/*
+ * Kinetix Studio unified eye-comfort design tokens.
+ * Shared neutral surfaces keep the main editor and embedded Cadence workspace
+ * visually related; each studio keeps its own restrained accent color.
+ */
 @layer base {
   :root {
+    color-scheme: dark;
     --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --kinetix-canvas: #111215;
+    --kinetix-surface: #181A1F;
+    --kinetix-panel: #202630;
+    --kinetix-panel-raised: #272F3B;
+    --kinetix-control: #141820;
+    --kinetix-border: rgba(159, 177, 201, 0.18);
+    --kinetix-text: #E6E8EC;
+    --kinetix-muted: #A8B3C2;
+    --kinetix-subtle: #929EAF;
+    --kinetix-accent: #5B9BFA;
+    --kinetix-accent-soft: rgba(91, 155, 250, 0.16);
+    --kinetix-scroll-track: #171D27;
+    --kinetix-scroll-thumb: #8495AA;
   }
 
   html,
@@ -14,8 +34,8 @@
     margin: 0;
     padding: 0;
     font-family: var(--font-sans);
-    background-color: #111215;
-    color: #e6e8ec;
+    background-color: var(--kinetix-canvas);
+    color: var(--kinetix-text);
     -webkit-font-smoothing: antialiased;
   }
 
@@ -23,8 +43,13 @@
   select:focus-visible,
   input:focus-visible,
   textarea:focus-visible {
-    outline: 1.5px solid #3b82f6;
-    outline-offset: 1px;
+    outline: 2px solid var(--kinetix-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    color: #F4F8FF;
+    background: rgba(91, 155, 250, 0.28);
   }
 }
 
@@ -36,29 +61,95 @@
 .app-titlebar-drag-region { -webkit-app-region: drag; }
 .app-titlebar-no-drag { -webkit-app-region: no-drag; }
 
-/* Pro NLE Studio scrollbars: visible horizontal and vertical navigation. */
+/* Shared application chrome */
+.kinetix-app-root {
+  background: var(--kinetix-canvas);
+  color: var(--kinetix-text);
+}
+
+.kinetix-app-toolbar {
+  background: var(--kinetix-surface) !important;
+  border-color: var(--kinetix-border) !important;
+}
+
+.kinetix-app-stage {
+  background: var(--kinetix-canvas) !important;
+}
+
+.kinetix-app-footer {
+  background: linear-gradient(90deg, #121720, #1B2430 50%, #121720) !important;
+  border-color: var(--kinetix-border) !important;
+  color: var(--kinetix-muted) !important;
+}
+
+.kinetix-app-footer strong {
+  color: #D0D9E5 !important;
+}
+
+/* Floating workspace panels use the same predictable surface ladder. */
+.kinetix-dock-panel {
+  background: var(--kinetix-surface) !important;
+  border-color: var(--kinetix-border) !important;
+}
+
+.kinetix-dock-panel-header {
+  background: var(--kinetix-panel) !important;
+  border-color: var(--kinetix-border) !important;
+  color: var(--kinetix-muted) !important;
+}
+
+.kinetix-dock-panel-content {
+  background: var(--kinetix-control) !important;
+}
+
+.kinetix-dock-panel button:focus-visible {
+  outline-color: var(--kinetix-accent);
+}
+
+/* Keep low-emphasis labels readable without making disabled controls look active. */
+[data-testid="studio-root"] [class~="text-[#6E7685]"],
+[data-testid="studio-root"] [class~="text-[#667085]"],
+[data-testid="studio-root"] [class~="text-[#737B89]"],
+[data-testid="studio-root"] [class~="text-[#7E8594]"],
+[data-testid="studio-root"] [class~="text-[#7F8795]"],
+[data-testid="studio-root"] [class~="text-[#8993A3]"] {
+  color: var(--kinetix-subtle) !important;
+}
+
+[data-testid="studio-root"] input::placeholder,
+[data-testid="studio-root"] textarea::placeholder {
+  color: var(--kinetix-subtle);
+  opacity: 1;
+}
+
+/* Pro NLE Studio scrollbars: stronger thumb contrast and clear hover state. */
 * {
   scrollbar-width: auto;
-  scrollbar-color: #536174 #151922;
+  scrollbar-color: var(--kinetix-scroll-thumb) var(--kinetix-scroll-track);
 }
+
 ::-webkit-scrollbar {
   width: 11px;
   height: 11px;
 }
+
 ::-webkit-scrollbar-track {
-  background: #151922;
-  border: 1px solid #252d39;
+  background: var(--kinetix-scroll-track);
+  border: 1px solid #293342;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: #536174;
-  border: 2px solid #151922;
+  background: var(--kinetix-scroll-thumb);
+  border: 2px solid var(--kinetix-scroll-track);
   border-radius: 6px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  background: #7890ad;
+  background: #A0B0C4;
 }
+
 ::-webkit-scrollbar-corner {
-  background: #151922;
+  background: var(--kinetix-scroll-track);
 }
 
 /* Hide only the timeline's native bars; custom synced rails replace them. */
@@ -76,7 +167,7 @@
    position remains controlled by the dedicated precision rail below. */
 .timeline-native-scroll-y {
   scrollbar-width: thin;
-  scrollbar-color: #536174 #151922;
+  scrollbar-color: var(--kinetix-scroll-thumb) var(--kinetix-scroll-track);
 }
 .timeline-native-scroll-y::-webkit-scrollbar {
   width: 11px;
@@ -91,7 +182,7 @@
 input[type='range'].studio-slider {
   -webkit-appearance: none;
   appearance: none;
-  background: #282c34;
+  background: #303B4C;
   height: 4px;
   border-radius: 2px;
   outline: none;
@@ -102,39 +193,96 @@ input[type='range'].studio-slider::-webkit-slider-thumb {
   width: 11px;
   height: 11px;
   border-radius: 9999px;
-  background: #3b82f6;
-  border: 1.5px solid #e6e8ec;
+  background: var(--kinetix-accent);
+  border: 1.5px solid #DCE7F5;
   cursor: pointer;
 }
 input[type='range'].studio-slider::-moz-range-thumb {
   width: 11px;
   height: 11px;
   border-radius: 9999px;
-  background: #3b82f6;
-  border: 1.5px solid #e6e8ec;
+  background: var(--kinetix-accent);
+  border: 1.5px solid #DCE7F5;
   cursor: pointer;
 }
 
-/* Timeline zoom rails: independent scrollbar-like horizontal and vertical handles. */
-.timeline-zoom-scrollbar { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 8px; margin: 0; padding: 0; background: transparent; cursor: ew-resize; outline: none; }
-.timeline-zoom-scrollbar::-webkit-slider-runnable-track { height: 5px; border: 1px solid #3A4658; border-radius: 999px; background: #202A38; }
-.timeline-zoom-scrollbar::-moz-range-track { height: 5px; border: 1px solid #3A4658; border-radius: 999px; background: #202A38; }
-.timeline-zoom-scrollbar::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 7px; margin-top: -2px; border: 1px solid #A8C3E7; border-radius: 999px; background: #607FA8; cursor: ew-resize; }
-.timeline-zoom-scrollbar::-moz-range-thumb { width: 24px; height: 7px; border: 1px solid #A8C3E7; border-radius: 999px; background: #607FA8; cursor: ew-resize; }
-.timeline-zoom-scrollbar-vertical { width: 8px; height: 100%; cursor: ns-resize; }
-.timeline-zoom-scrollbar-vertical::-webkit-slider-runnable-track { width: 5px; height: 100%; }
-.timeline-zoom-scrollbar-vertical::-moz-range-track { width: 5px; height: 100%; }
-.timeline-zoom-scrollbar-vertical::-webkit-slider-thumb { width: 7px; height: 24px; margin-left: -1px; margin-top: 0; cursor: ns-resize; }
-.timeline-zoom-scrollbar-vertical::-moz-range-thumb { width: 7px; height: 24px; cursor: ns-resize; }
+/* Timeline zoom rails: independent horizontal and vertical handles. */
+.timeline-zoom-scrollbar {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: ew-resize;
+  outline: none;
+}
+.timeline-zoom-scrollbar::-webkit-slider-runnable-track {
+  height: 5px;
+  border: 1px solid #46566D;
+  border-radius: 999px;
+  background: #202A38;
+}
+.timeline-zoom-scrollbar::-moz-range-track {
+  height: 5px;
+  border: 1px solid #46566D;
+  border-radius: 999px;
+  background: #202A38;
+}
+.timeline-zoom-scrollbar::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 24px;
+  height: 7px;
+  margin-top: -2px;
+  border: 1px solid #C4D6EE;
+  border-radius: 999px;
+  background: #849FC2;
+  cursor: ew-resize;
+}
+.timeline-zoom-scrollbar::-moz-range-thumb {
+  width: 24px;
+  height: 7px;
+  border: 1px solid #C4D6EE;
+  border-radius: 999px;
+  background: #849FC2;
+  cursor: ew-resize;
+}
+.timeline-zoom-scrollbar-vertical {
+  width: 8px;
+  height: 100%;
+  cursor: ns-resize;
+}
+.timeline-zoom-scrollbar-vertical::-webkit-slider-runnable-track {
+  width: 5px;
+  height: 100%;
+}
+.timeline-zoom-scrollbar-vertical::-moz-range-track {
+  width: 5px;
+  height: 100%;
+}
+.timeline-zoom-scrollbar-vertical::-webkit-slider-thumb {
+  width: 7px;
+  height: 24px;
+  margin-left: -1px;
+  margin-top: 0;
+  cursor: ns-resize;
+}
+.timeline-zoom-scrollbar-vertical::-moz-range-thumb {
+  width: 7px;
+  height: 24px;
+  cursor: ns-resize;
+}
 
 /* Transparency checkerboard for composition canvas */
 .checkerboard-bg {
-  background-color: #181a1f;
+  background-color: #181A1F;
   background-image:
-    linear-gradient(45deg, #21242b 25%, transparent 25%),
-    linear-gradient(-45deg, #21242b 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #21242b 75%),
-    linear-gradient(-45deg, transparent 75%, #21242b 75%);
+    linear-gradient(45deg, #212832 25%, transparent 25%),
+    linear-gradient(-45deg, #212832 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #212832 75%),
+    linear-gradient(-45deg, transparent 75%, #212832 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }

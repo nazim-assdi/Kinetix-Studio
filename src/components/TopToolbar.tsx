@@ -252,7 +252,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   ];
 
   return (
-    <header className="h-12 shrink-0 bg-[#181A1F] border-b border-[#2B303A] pl-2.5 pr-36 flex items-center justify-between gap-2 select-none relative z-40 app-titlebar-drag-region">
+    <header className="kinetix-app-toolbar h-12 shrink-0 bg-[#181A1F] border-b border-[#2B303A] pl-2.5 pr-36 flex items-center justify-between gap-2 select-none relative z-40 app-titlebar-drag-region">
       <input ref={loadInputRef} type="file" accept=".json,.kinetix,.kinetix.json" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; if (file) onLoadProjectFile(file); e.currentTarget.value = ''; }} />
       <input ref={mediaInputRef} type="file" multiple accept="video/*,image/*,audio/*,.psd,.ai,.svg,.srt" className="hidden" onChange={(e) => { if (e.currentTarget.files?.length) onImportMedia(e.currentTarget.files); e.currentTarget.value = ''; }} />
       <input ref={subtitleInputRef} type="file" accept=".srt,application/x-subrip,text/plain" className="hidden" onChange={(e) => { const file = e.currentTarget.files?.[0]; if (file) onImportSrt(file); e.currentTarget.value = ''; }} />
