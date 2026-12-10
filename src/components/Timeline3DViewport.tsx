@@ -1436,10 +1436,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       // The saved source mesh remains at its authored/rest pose; baked frame
       // data lives only in userData, so reloading cannot start at frame N.
       for (const [id, cache] of encodedCaches) {
-        let target: THREE.Object3D | null = null;
-        cacheDocumentRoot.traverse((object) => {
-          if (String(object.userData.kinetixId ?? '') === id) target = object;
-        });
+        const target = findKinetixObjectById(cacheDocumentRoot, id);
         if (!target) throw new Error(`Could not find simulation ${id} in the saved project scene.`);
         target.userData.kinetixSimulationBakeCache = cache;
       }
