@@ -306,6 +306,8 @@ export interface EffectItem {
   };
 }
 
+export type RotoAiMode = 'person' | 'general';
+
 export interface RotoBrushSeed {
   /** Normalised source-layer coordinates from 0 to 1. */
   x: number;
@@ -335,6 +337,8 @@ export interface RotoBrushData {
   feather: number;
   choke: number;
   edgeContrast: number;
+  /** Pretrained segmentation model used for this matte; legacy projects default to person. */
+  aiMode?: RotoAiMode;
 }
 
 export interface LayerMask {

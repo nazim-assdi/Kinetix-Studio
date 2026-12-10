@@ -16,6 +16,7 @@ import {
   RotoBrushData,
   RotoBrushFrame,
   RotoBrushSeed,
+  RotoAiMode,
   MediaKind,
   MotionPresetItem,
   MotionTrackData,
@@ -89,8 +90,9 @@ import { findTimelineEditPoint, getClipIdsAtEditPoint, nudgeTimelineClips } from
 import { parseSrtSubtitles } from './engine/srt';
 import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './engine/effectKeyframes';
 import { captureClipFrameForRotoBrush, createMediaCache } from './renderer/canvasRenderer';
-import { decodeRotoAlpha, encodeRotoAlpha, segmentRotoSubject } from './engine/rotoBrush';
+import { combineRotoAiMattes, decodeRotoAlpha, encodeRotoAlpha, segmentRotoSubject } from './engine/rotoBrush';
 import { propagateRotoMatteFrame } from './engine/rotoTracking';
+import { getRotoAiBackend, isRotoAiModelReady, resizeRotoAlphaMask, segmentRotoAiMatteFromRgba } from './engine/aiRotoSegmentation';
 import { loadNamedProject, loadProjectFromIndexedDb, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
 import { orderFusionEffectIds } from './engine/fusionGraph';
 import { evaluateColorNodeGraph } from './engine/colorGraph';
@@ -458,6 +460,7 @@ export default function App() {
   const [sequenceSetupMode, setSequenceSetupMode] = useState<'create' | 'edit' | 'launch'>('create');
   const [hasRestorableProject, setHasRestorableProject] = useState(Boolean(initialSave));
   const [tool, setTool] = useState<ToolMode>('select');
+  const [rotoAiStatus, setRotoAiStatus] = useState('AI Person Matte · model loads on first stroke');
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [loopEnabled, setLoopEnabled] = useState(true);
 
@@ -742,6 +745,7 @@ export default function App() {
   }, [playheadTime, isPlaying]);
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
+  const rotoStrokeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const tracksRef = useRef(tracks);
   tracksRef.current = tracks;
 
@@ -2454,80 +2458,108 @@ export default function App() {
     clipId: string,
     strokeSeeds: RotoBrushSeed[],
     action: 'new' | 'add' | 'subtract',
-    globalTime: number
+    globalTime: number,
+    aiMode: RotoAiMode
   ) => {
-    const clip = clips.find((item) => item.id === clipId);
-    if (!clip || !clip.src || (clip.kind !== 'image' && clip.kind !== 'video')) return;
-    const frameCanvas = captureClipFrameForRotoBrush(mediaCache, clip, composition, globalTime);
-    if (!frameCanvas) return;
-    const context = frameCanvas.getContext('2d', { willReadFrequently: true });
-    if (!context) return;
+    const processStroke = async () => {
+      const clip = clipsRef.current.find((item) => item.id === clipId);
+      if (!clip || !clip.src || (clip.kind !== 'image' && clip.kind !== 'video')) return;
+      const frameCanvas = captureClipFrameForRotoBrush(mediaCache, clip, composition, globalTime);
+      if (!frameCanvas) return;
+      const context = frameCanvas.getContext('2d', { willReadFrequently: true });
+      if (!context) return;
 
-    try {
-      const image = context.getImageData(0, 0, frameCanvas.width, frameCanvas.height);
-      const timelineLocal = clamp(globalTime - clip.start, 0, clip.duration);
-      const sourceElapsed = getClipSourceElapsedTime(clip, timelineLocal);
-      const sourceTime = clip.sourceIn + (clip.reversed ? Math.max(0, clip.duration - sourceElapsed) : sourceElapsed);
-      const existing = clip.rotoBrush;
-      const stroke = strokeSeeds.slice(0, 4096).map((seed) => ({
-        x: clamp(seed.x, 0, 1),
-        y: clamp(seed.y, 0, 1),
-        ...(seed.radius !== undefined ? { radius: clamp(seed.radius, 0.001, 0.25) } : {}),
-      }));
-      if (stroke.length === 0) return;
-      const tolerance = Math.max(0.001, 0.5 / Math.max(1, composition.fps));
-      const currentFrame = existing?.frames
-        .filter((frame) => Math.abs(frame.time - sourceTime) <= tolerance)
-        .sort((a, b) => Math.abs(a.time - sourceTime) - Math.abs(b.time - sourceTime))[0];
-      const inheritedFrame = currentFrame ?? (action === 'new'
-        ? undefined
-        : [...(existing?.frames ?? [])].filter((frame) => frame.time <= sourceTime)
-          .sort((a, b) => b.time - a.time)[0]);
-      const foregroundSeeds = action === 'new'
-        ? stroke
-        : inheritedFrame
-          ? [...inheritedFrame.foregroundSeeds, ...(action === 'add' ? stroke : [])].slice(-8192)
-          : action === 'add' ? stroke : [];
-      const backgroundSeeds = action === 'new'
-        ? []
-        : inheritedFrame
-          ? [...inheritedFrame.backgroundSeeds, ...(action === 'subtract' ? stroke : [])].slice(-8192)
-          : action === 'subtract' ? stroke : [];
-      if (foregroundSeeds.length === 0) {
-        throw new Error('Paint the subject with a foreground stroke before removing background areas.');
+      try {
+        const image = context.getImageData(0, 0, frameCanvas.width, frameCanvas.height);
+        const rgba = new Uint8ClampedArray(image.data);
+        const timelineLocal = clamp(globalTime - clip.start, 0, clip.duration);
+        const sourceElapsed = getClipSourceElapsedTime(clip, timelineLocal);
+        const sourceTime = clip.sourceIn + (clip.reversed ? Math.max(0, clip.duration - sourceElapsed) : sourceElapsed);
+        const existing = clipsRef.current.find((item) => item.id === clipId)?.rotoBrush;
+        const stroke = strokeSeeds.slice(0, 4096).map((seed) => ({
+          x: clamp(seed.x, 0, 1),
+          y: clamp(seed.y, 0, 1),
+          ...(seed.radius !== undefined ? { radius: clamp(seed.radius, 0.001, 0.25) } : {}),
+        }));
+        if (stroke.length === 0) return;
+        const tolerance = Math.max(0.001, 0.5 / Math.max(1, composition.fps));
+        const currentFrame = existing?.frames
+          .filter((frame) => Math.abs(frame.time - sourceTime) <= tolerance)
+          .sort((a, b) => Math.abs(a.time - sourceTime) - Math.abs(b.time - sourceTime))[0];
+        const inheritedFrame = currentFrame ?? (action === 'new'
+          ? undefined
+          : [...(existing?.frames ?? [])].filter((frame) => frame.time <= sourceTime)
+            .sort((a, b) => b.time - a.time)[0]);
+        const foregroundSeeds = action === 'new'
+          ? stroke
+          : inheritedFrame
+            ? [...inheritedFrame.foregroundSeeds, ...(action === 'add' ? stroke : [])].slice(-8192)
+            : action === 'add' ? stroke : [];
+        const backgroundSeeds = action === 'new'
+          ? []
+          : inheritedFrame
+            ? [...inheritedFrame.backgroundSeeds, ...(action === 'subtract' ? stroke : [])].slice(-8192)
+            : action === 'subtract' ? stroke : [];
+        if (foregroundSeeds.length === 0) {
+          throw new Error('Paint the subject with a foreground stroke before removing background areas.');
+        }
+
+        const modelName = aiMode === 'person' ? 'MODNet portrait' : 'ISNet general object';
+        setRotoAiStatus('Loading ' + modelName + ' · first use downloads model…');
+        const guidedAlpha = segmentRotoSubject(rgba, frameCanvas.width, frameCanvas.height, {
+          foregroundSeeds,
+          backgroundSeeds,
+          maxDimension: 256,
+          maxPixels: 32000,
+          iterations: 2,
+        });
+        let alpha = guidedAlpha;
+        try {
+          const ai = await segmentRotoAiMatteFromRgba(rgba, frameCanvas.width, frameCanvas.height, aiMode);
+          const aiForegroundRatio = ai.alpha.reduce((sum, value) => sum + (value > 127 ? 1 : 0), 0) / ai.alpha.length;
+          if (aiForegroundRatio > 0.001 && aiForegroundRatio < 0.985) {
+            alpha = combineRotoAiMattes(ai.alpha, guidedAlpha, frameCanvas.width, frameCanvas.height, foregroundSeeds, backgroundSeeds);
+            setRotoAiStatus((aiMode === 'person' ? 'MODNet Person + Hair' : 'ISNet General Object') + ' · ' + ai.backend.toUpperCase());
+          } else {
+            setRotoAiStatus('No clear foreground · brush-guided mode');
+          }
+        } catch (error) {
+          console.warn(modelName + ' model unavailable; keeping brush-guided matte.', error);
+          setRotoAiStatus(modelName + ' unavailable · guided fallback');
+        }
+
+        const nextFrame: RotoBrushFrame = {
+          time: sourceTime,
+          width: frameCanvas.width,
+          height: frameCanvas.height,
+          alpha: encodeRotoAlpha(alpha),
+          foregroundSeeds,
+          backgroundSeeds,
+          propagated: false,
+          confidence: 1,
+        };
+        const latestRoto = clipsRef.current.find((item) => item.id === clipId)?.rotoBrush ?? existing;
+        const frames = (latestRoto?.frames ?? []).filter((frame) => Math.abs(frame.time - sourceTime) > tolerance);
+        frames.push(nextFrame);
+        frames.sort((a, b) => a.time - b.time);
+        const nextRotoBrush: RotoBrushData = {
+          enabled: true,
+          frames,
+          feather: latestRoto?.feather ?? 1.2,
+          choke: latestRoto?.choke ?? 0,
+          edgeContrast: latestRoto?.edgeContrast ?? 1.25,
+          aiMode,
+        };
+        updateClipById(clipId, (current) => ({ ...current, rotoBrush: nextRotoBrush }), true);
+      } catch (error) {
+        console.warn('Roto Brush could not read or process this frame:', error);
+        setRotoAiStatus('Matte failed · check source frame');
       }
-      const alpha = segmentRotoSubject(image.data, frameCanvas.width, frameCanvas.height, {
-        foregroundSeeds,
-        backgroundSeeds,
-        maxDimension: 256,
-        maxPixels: 32000,
-        iterations: 2,
-      });
-      const nextFrame: RotoBrushFrame = {
-        time: sourceTime,
-        width: frameCanvas.width,
-        height: frameCanvas.height,
-        alpha: encodeRotoAlpha(alpha),
-        foregroundSeeds,
-        backgroundSeeds,
-        propagated: false,
-        confidence: 1,
-      };
-      const frames = (existing?.frames ?? []).filter((frame) => Math.abs(frame.time - sourceTime) > tolerance);
-      frames.push(nextFrame);
-      frames.sort((a, b) => a.time - b.time);
-      const nextRotoBrush: RotoBrushData = {
-        enabled: true,
-        frames,
-        feather: existing?.feather ?? 1.2,
-        choke: existing?.choke ?? 0,
-        edgeContrast: existing?.edgeContrast ?? 1.25,
-      };
-      updateClipById(clipId, (current) => ({ ...current, rotoBrush: nextRotoBrush }), true);
-    } catch (error) {
-      console.warn('Roto Brush could not read or process this frame:', error);
-    }
-  }, [clips, composition, mediaCache, updateClipById]);
+    };
+
+    const queued = rotoStrokeQueueRef.current.then(processStroke, processStroke);
+    rotoStrokeQueueRef.current = queued.then(() => undefined, () => undefined);
+  }, [composition, mediaCache, updateClipById]);
 
   const handlePropagateRotoBrush = useCallback(async (
     clipId: string,
@@ -2632,6 +2664,9 @@ export default function App() {
     const retainedManualFrames = originalFrames.filter((frame) => !frame.propagated);
     const generatedFrames: RotoBrushFrame[] = seedFrame.propagated ? [{ ...seedFrame }] : [];
     let processed = 0;
+    let lastAiReanchorIndex = startIndex;
+    let aiReanchorCount = 0;
+    const aiMode = clip.rotoBrush.aiMode ?? 'person';
     const workTotal = Math.max(1, totalFrames - 1);
 
     try {
@@ -2666,17 +2701,39 @@ export default function App() {
               previousMaskHeight,
               192
             );
+            let trackedAlpha = propagated.alpha;
+            const aiReanchorInterval = Math.max(5, Math.round(fps * 0.5));
+            if (
+              isRotoAiModelReady(aiMode) &&
+              propagated.confidence < 0.34 &&
+              Math.abs(frameIndex - lastAiReanchorIndex) >= aiReanchorInterval
+            ) {
+              try {
+                const ai = await segmentRotoAiMatteFromRgba(current.rgba, current.width, current.height, aiMode);
+                const aiFlowAlpha = resizeRotoAlphaMask(ai.alpha, current.width, current.height, propagated.width, propagated.height);
+                trackedAlpha = combineRotoAiMattes(
+                  aiFlowAlpha, propagated.alpha, propagated.width, propagated.height,
+                  propagated.foregroundSeeds, propagated.backgroundSeeds
+                );
+                lastAiReanchorIndex = frameIndex;
+                aiReanchorCount++;
+                setRotoAiStatus((aiMode === 'person' ? 'MODNet' : 'ISNet') + ' re-anchoring · ' + ai.backend.toUpperCase());
+              } catch (error) {
+                console.warn('AI matte re-anchoring skipped; retaining optical-flow result.', error);
+                lastAiReanchorIndex = frameIndex;
+              }
+            }
             generatedFrames.push({
               time: current.sourceTime,
               width: propagated.width,
               height: propagated.height,
-              alpha: encodeRotoAlpha(propagated.alpha),
+              alpha: encodeRotoAlpha(trackedAlpha),
               foregroundSeeds: propagated.foregroundSeeds,
               backgroundSeeds: propagated.backgroundSeeds,
               propagated: true,
               confidence: Number(propagated.confidence.toFixed(3)),
             });
-            previousAlpha = propagated.alpha;
+            previousAlpha = trackedAlpha;
             previousMaskWidth = propagated.width;
             previousMaskHeight = propagated.height;
           }
@@ -2702,6 +2759,10 @@ export default function App() {
       frames: merged,
     };
     updateClipById(clipId, (current) => ({ ...current, rotoBrush: nextRotoBrush }), true);
+    if (aiReanchorCount > 0) setRotoAiStatus('AI re-anchored ' + aiReanchorCount + ' uncertain frame(s)');
+    else if (isRotoAiModelReady(aiMode)) {
+      setRotoAiStatus((aiMode === 'person' ? 'MODNet' : 'ISNet') + ' AI · ' + getRotoAiBackend(aiMode).toUpperCase());
+    }
     return generatedFrames.filter((frame) => frame.propagated).length;
   }, [clips, composition, mediaCache, updateClipById]);
 
@@ -5378,6 +5439,7 @@ export default function App() {
                 onSetAnchorCanvas={handleSetAnchorCanvas} onTransformClipCanvas={handleUpdateClipTransform}
                 onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
                 onRotoBrushSelect={handleRotoBrushSelect}
+                rotoAiStatus={rotoAiStatus}
                 onUpdatePaintStroke={handleUpdatePaintStroke}
                 onCreatePathClip={handleCreatePathClip}
                 onBeginMotionPathEdit={() => {

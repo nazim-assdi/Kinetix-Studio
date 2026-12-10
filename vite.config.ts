@@ -7,7 +7,7 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     optimizeDeps: {
-      exclude: ['@huggingface/usd-web-viewer'],
+      exclude: ['@huggingface/usd-web-viewer', '@huggingface/transformers'],
     },
     plugins: [
       react(),

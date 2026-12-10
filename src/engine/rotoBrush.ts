@@ -343,6 +343,52 @@ export function segmentRotoSubject(
   return output;
 }
 
+/**
+ * Blends a pretrained AI matte with the brush-guided graph-cut and enforces
+ * the centre of keep/remove strokes, leaving their outer edge soft.
+ */
+export function combineRotoAiMattes(
+  aiAlpha: Uint8Array,
+  guidedAlpha: Uint8Array,
+  width: number,
+  height: number,
+  foregroundSeeds: RotoBrushSeed[] = [],
+  backgroundSeeds: RotoBrushSeed[] = [],
+): Uint8Array {
+  const count = width * height;
+  if (width < 1 || height < 1 || aiAlpha.length < count || guidedAlpha.length < count) {
+    throw new Error('Cannot combine incomplete Roto Brush mattes.');
+  }
+  const output = new Uint8Array(count);
+  for (let index = 0; index < count; index++) {
+    output[index] = Math.round(aiAlpha[index] * 0.84 + guidedAlpha[index] * 0.16);
+  }
+  const shortEdge = Math.min(width, height);
+  const applySeeds = (seeds: RotoBrushSeed[], foreground: boolean) => {
+    for (const seed of seeds) {
+      const cx = clamp(seed.x, 0, 1) * (width - 1);
+      const cy = clamp(seed.y, 0, 1) * (height - 1);
+      const radius = clamp((seed.radius ?? 0.02) * shortEdge * 0.58, 2, Math.max(2, shortEdge * 0.25));
+      const inner = radius * 0.58;
+      const left = Math.max(0, Math.floor(cx - radius));
+      const right = Math.min(width - 1, Math.ceil(cx + radius));
+      const top = Math.max(0, Math.floor(cy - radius));
+      const bottom = Math.min(height - 1, Math.ceil(cy + radius));
+      for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) {
+        const distance = Math.hypot(x - cx, y - cy);
+        if (distance > radius) continue;
+        const index = y * width + x;
+        const strength = distance <= inner ? 1 : 1 - (distance - inner) / Math.max(0.001, radius - inner);
+        const target = foreground ? 255 : 0;
+        output[index] = Math.round(output[index] * (1 - strength) + target * strength);
+      }
+    }
+  };
+  applySeeds(foregroundSeeds, true);
+  applySeeds(backgroundSeeds, false);
+  return output;
+}
+
 export function encodeRotoAlpha(alpha: Uint8Array): string {
   // PackBits-style RLE keeps long video sequences practical. Legacy base64
   // mattes remain readable by decodeRotoAlpha for existing project files.

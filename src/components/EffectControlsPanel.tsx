@@ -2519,7 +2519,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     <p className="text-[9px] leading-4 text-[#86A99A]">Create one clean matte at the playhead, then run tracking. Optical flow follows the subject forward and backward; low-confidence frames are selectively refined. Keep adding manual correction keys for occlusions or major scene changes.</p>
                   </div>
                 )}
-                <p className="text-[9px] leading-4 text-[#86A99A]">Drag to paint foreground. Shift-drag adds missing subject areas; Alt-drag marks unwanted background. Edge Feather, Matte Choke and Edge Contrast remain non-destructive.</p>
+                <p className="text-[9px] leading-4 text-[#86A99A]">Choose Person + Hair (MODNet) for portrait/hair matting, or General Object (ISNet) for other foreground subjects in the preview toolbar. Both run locally after their model downloads once and is cached.</p>
+                <p className="text-[9px] leading-4 text-[#86A99A]">Drag to paint foreground. Shift-drag adds missing subject areas; Alt-drag marks unwanted background. Optical flow tracks between frames, with AI re-anchoring when confidence is low.</p>
               </div>
             )}
             <div className="flex items-center justify-between gap-2">

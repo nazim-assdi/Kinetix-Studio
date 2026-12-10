@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeRotoAlpha, encodeRotoAlpha, processRotoAlpha, segmentRotoSubject } from './rotoBrush';
+import { combineRotoAiMattes, decodeRotoAlpha, encodeRotoAlpha, processRotoAlpha, segmentRotoSubject } from './rotoBrush';
 
 function makeSyntheticFrame(width: number, height: number): Uint8ClampedArray {
   const rgba = new Uint8ClampedArray(width * height * 4);
@@ -49,4 +49,32 @@ test('Roto matte edge processing keeps soft alpha values and output bounds', () 
   assert.equal(softened.length, matte.length);
   assert.ok(softened.some((value) => value > 0 && value < 255), 'feather should create antialiased edge pixels');
   assert.ok([...softened].every((value) => value >= 0 && value <= 255));
+});
+
+test('AI matte blend keeps soft pixels and applies positive/negative brush corrections', () => {
+  const width = 12, height = 12;
+  const ai = new Uint8Array(width * height).fill(128);
+  const guided = new Uint8Array(width * height).fill(128);
+  const combined = combineRotoAiMattes(
+    ai, guided, width, height,
+    [{ x: 0.25, y: 0.25, radius: 0.25 }],
+    [{ x: 0.75, y: 0.75, radius: 0.25 }],
+  );
+  assert.ok(combined[3 * width + 3] > 240, 'foreground stroke core should be opaque');
+  assert.ok(combined[9 * width + 9] < 15, 'background stroke core should be transparent');
+  assert.ok(combined[0] > 80 && combined[0] < 180, 'unpainted soft alpha should remain blended');
+});
+
+test('AI matte blend retains soft alpha and honours foreground/background stroke corrections', () => {
+  const width = 12, height = 12;
+  const ai = new Uint8Array(width * height).fill(128);
+  const guided = new Uint8Array(width * height).fill(128);
+  const combined = combineRotoAiMattes(
+    ai, guided, width, height,
+    [{ x: 0.25, y: 0.25, radius: 0.25 }],
+    [{ x: 0.75, y: 0.75, radius: 0.25 }],
+  );
+  assert.ok(combined[3 * width + 3] > 240);
+  assert.ok(combined[9 * width + 9] < 15);
+  assert.ok(combined[0] > 80 && combined[0] < 180);
 });

@@ -27,6 +27,7 @@ import {
   LayerMask,
   PathPoint,
   PaintStroke,
+  RotoAiMode,
   RotoBrushSeed,
   TimelineClip,
   TimelineTrack,
@@ -202,7 +203,8 @@ interface ProgramMonitorProps {
   onTransformClipCanvas: (clipId: string, patch: { scale?: number; rotation?: number; rotationX?: number; rotationY?: number }) => void;
   onResizeShapeCanvas: (clipId: string, width: number, height: number) => void;
   onUpdateMaskCanvas: (clipId: string, mask: LayerMask) => void;
-  onRotoBrushSelect?: (clipId: string, seeds: RotoBrushSeed[], action: 'new' | 'add' | 'subtract', playheadTime: number) => void;
+  onRotoBrushSelect?: (clipId: string, seeds: RotoBrushSeed[], action: 'new' | 'add' | 'subtract', playheadTime: number, aiMode: RotoAiMode) => void;
+  rotoAiStatus?: string;
   onUpdatePaintStroke?: (clipId: string, stroke: PaintStroke, final: boolean) => void;
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
   onBeginMotionPathEdit?: (clipId: string) => void;
@@ -472,6 +474,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [paintColor, setPaintColor] = useState('#FF557A');
   const [paintSize, setPaintSize] = useState(0.014);
   const [rotoBrushSize, setRotoBrushSize] = useState(36);
+  const [rotoAiMode, setRotoAiMode] = useState<RotoAiMode>('person');
   const [paintOpacity, setPaintOpacity] = useState(100);
   const [paintDuration, setPaintDuration] = useState<'frame' | 'clip'>('frame');
   const paintGestureRef = useRef<{ clipId: string; stroke: PaintStroke; centerX: number; centerY: number; rotationRad: number; scaleX: number; scaleY: number; baseWidth: number; baseHeight: number } | null>(null);
@@ -1689,7 +1692,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     if (rotoGestureRef.current) {
       const gesture = rotoGestureRef.current;
       rotoGestureRef.current = null;
-      if (gesture.seeds.length > 0) onRotoBrushSelect?.(gesture.clipId, gesture.seeds, gesture.action, playheadTime);
+      if (gesture.seeds.length > 0) onRotoBrushSelect?.(gesture.clipId, gesture.seeds, gesture.action, playheadTime, rotoAiMode);
       try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
       return;
     }
@@ -1729,7 +1732,14 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           </span>
           {tool === 'roto' && (
             <div className="flex items-center gap-2 rounded border border-[#31534A] bg-[#101B19] px-2 py-0.5 text-[9px] text-[#9FE6D3] whitespace-nowrap">
-              <span className="font-semibold">Drag to paint · Shift add · Alt remove</span>
+              <span className="font-semibold">Drag paint · Shift add · Alt remove</span>
+              <select aria-label="Roto Brush AI model" title="Choose the pretrained matting model"
+                value={rotoAiMode} onChange={(event) => setRotoAiMode(event.target.value as RotoAiMode)}
+                className="rounded border border-[#31534A] bg-[#111B19] px-1.5 py-0.5 text-[9px] text-[#B9F2E2]">
+                <option value="person">Person + Hair · MODNet</option>
+                <option value="general">General Object · ISNet</option>
+              </select>
+              <span className="max-w-[150px] truncate text-[#7DD3C7]" title={rotoAiStatus ?? ''}>{rotoAiStatus ?? 'AI ready on first stroke'}</span>
               <label className="flex items-center gap-1.5 text-[#A8C7BA]">
                 <span>Size {rotoBrushSize}px</span>
                 <input aria-label="Roto Brush Size" type="range" min="8" max="96" step="1"
