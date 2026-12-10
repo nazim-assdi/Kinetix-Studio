@@ -15,6 +15,7 @@ import {
   LayerMask,
   RotoBrushData,
   RotoBrushFrame,
+  RotoBrushSeed,
   MediaKind,
   MotionPresetItem,
   MotionTrackData,
@@ -2451,8 +2452,7 @@ export default function App() {
 
   const handleRotoBrushSelect = useCallback((
     clipId: string,
-    x: number,
-    y: number,
+    strokeSeeds: RotoBrushSeed[],
     action: 'new' | 'add' | 'subtract',
     globalTime: number
   ) => {
@@ -2466,9 +2466,15 @@ export default function App() {
     try {
       const image = context.getImageData(0, 0, frameCanvas.width, frameCanvas.height);
       const timelineLocal = clamp(globalTime - clip.start, 0, clip.duration);
-    const sourceElapsed = getClipSourceElapsedTime(clip, timelineLocal);
-    const sourceTime = clip.sourceIn + (clip.reversed ? Math.max(0, clip.duration - sourceElapsed) : sourceElapsed);
+      const sourceElapsed = getClipSourceElapsedTime(clip, timelineLocal);
+      const sourceTime = clip.sourceIn + (clip.reversed ? Math.max(0, clip.duration - sourceElapsed) : sourceElapsed);
       const existing = clip.rotoBrush;
+      const stroke = strokeSeeds.slice(0, 4096).map((seed) => ({
+        x: clamp(seed.x, 0, 1),
+        y: clamp(seed.y, 0, 1),
+        ...(seed.radius !== undefined ? { radius: clamp(seed.radius, 0.001, 0.25) } : {}),
+      }));
+      if (stroke.length === 0) return;
       const tolerance = Math.max(0.001, 0.5 / Math.max(1, composition.fps));
       const currentFrame = existing?.frames
         .filter((frame) => Math.abs(frame.time - sourceTime) <= tolerance)
@@ -2477,17 +2483,24 @@ export default function App() {
         ? undefined
         : [...(existing?.frames ?? [])].filter((frame) => frame.time <= sourceTime)
           .sort((a, b) => b.time - a.time)[0]);
-      const foregroundSeeds = action === 'new' || !inheritedFrame
-        ? [{ x, y }]
-        : [...inheritedFrame.foregroundSeeds, ...(action === 'add' ? [{ x, y }] : [])];
-      const backgroundSeeds = action === 'new' || !inheritedFrame
+      const foregroundSeeds = action === 'new'
+        ? stroke
+        : inheritedFrame
+          ? [...inheritedFrame.foregroundSeeds, ...(action === 'add' ? stroke : [])].slice(-8192)
+          : action === 'add' ? stroke : [];
+      const backgroundSeeds = action === 'new'
         ? []
-        : [...inheritedFrame.backgroundSeeds, ...(action === 'subtract' ? [{ x, y }] : [])];
+        : inheritedFrame
+          ? [...inheritedFrame.backgroundSeeds, ...(action === 'subtract' ? stroke : [])].slice(-8192)
+          : action === 'subtract' ? stroke : [];
+      if (foregroundSeeds.length === 0) {
+        throw new Error('Paint the subject with a foreground stroke before removing background areas.');
+      }
       const alpha = segmentRotoSubject(image.data, frameCanvas.width, frameCanvas.height, {
         foregroundSeeds,
         backgroundSeeds,
-        maxDimension: 192,
-        maxPixels: 18000,
+        maxDimension: 256,
+        maxPixels: 32000,
         iterations: 2,
       });
       const nextFrame: RotoBrushFrame = {
