@@ -374,7 +374,8 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
         if (mode === 'continue') return last.value + velocityAtTime(last.time) * elapsed;
         const cycles = Math.floor(elapsed / span);
         const remainder = elapsed - cycles * span;
-        const reflected = mode === 'pingpong' && cycles % 2 === 1;
+        if (mode === 'hold') return last.value;
+        const reflected = mode === 'pingpong' && cycles % 2 === 0;
         const wrappedTime = reflected ? last.time - remainder : first.time + remainder;
         const wrappedValue = valueAtTime(wrappedTime);
         if (mode === 'offset') return wrappedValue + (last.value - first.value) * (cycles + 1);
@@ -386,8 +387,9 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
       if (mode === 'continue') return first.value + velocityAtTime(first.time) * (ctx.time - first.time);
       const cycles = Math.floor(elapsed / span);
       const remainder = elapsed - cycles * span;
+      if (mode === 'hold') return first.value;
       const reflected = mode === 'pingpong' && cycles % 2 === 1;
-      const wrappedTime = reflected ? first.time + remainder : last.time - remainder;
+      const wrappedTime = reflected ? last.time - remainder : first.time + remainder;
       const wrappedValue = valueAtTime(wrappedTime);
       if (mode === 'offset') return wrappedValue - (last.value - first.value) * (cycles + 1);
       return wrappedValue;
