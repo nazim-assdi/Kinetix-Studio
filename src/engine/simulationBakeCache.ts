@@ -1,37 +1,50 @@
 import * as THREE from 'three';
 import { deflateSync, inflateSync } from 'fflate';
-import { parseShared3DScene } from './shared3dScene';
 
 export const SHARED_SIMULATION_BAKE_CACHE_KEY = 'kinetixSimulationBakeCache';
-export const SHARED_SIMULATION_BAKE_VERSION = 1;
-export const MAX_SIMULATION_BAKE_RAW_BYTES = 192 * 1024 * 1024;
+export const SHARED_SIMULATION_BAKE_VERSION = 2;
+export const MAX_SIMULATION_BAKE_RAW_BYTES = 128 * 1024 * 1024;
 
 export interface SimulationBakeLayoutEntry {
   path: number[];
-  offset: number;
-  stride: number;
-  positionLength: number;
-  normalLength: number;
-  instanceMatrixLength: number;
-  instanceColorLength: number;
+  positionCapacity: number;
+  normalCapacity: number;
+  instanceMatrixCapacity: number;
+  instanceColorCapacity: number;
+  indexedGeometry: boolean;
 }
 
 export interface SharedSimulationBakeCache {
-  version: 1;
+  version: 2;
   fps: number;
   frameCount: number;
   duration: number;
   sourceHash: string;
-  stride: number;
   entries: SimulationBakeLayoutEntry[];
+  /** Float32 offsets into the decompressed variable-length frame stream. */
+  frameOffsets: number[];
   rawByteLength: number;
   compressedBase64: string;
 }
 
 export interface SimulationBakeCaptureLayout {
+  /** Worst-case payload estimate per frame. */
   stride: number;
   entries: SimulationBakeLayoutEntry[];
 }
+
+interface CapturedSimulationEntry {
+  visible: number;
+  drawStart: number;
+  drawCount: number;
+  instanceCount: number;
+  position: Float32Array;
+  normal: Float32Array;
+  instanceMatrix: Float32Array;
+  instanceColor: Float32Array;
+}
+
+interface DecodedBakeEntry extends CapturedSimulationEntry {}
 
 const decodedFrames = new WeakMap<object, Float32Array>();
 
@@ -60,10 +73,26 @@ function resolveObjectPath(root: THREE.Object3D, path: number[]): THREE.Object3D
   return current;
 }
 
-function getFloatArray(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined): ArrayLike<number> | null {
-  if (!attribute) return null;
-  const array = attribute.array as ArrayLike<number>;
-  return array && typeof array.length === 'number' ? array : null;
+function captureAttribute(
+  attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined,
+  requestedLength: number,
+): Float32Array {
+  if (!attribute || requestedLength <= 0) return new Float32Array(0);
+  const source = attribute.array as ArrayLike<number>;
+  const length = Math.min(requestedLength, source.length);
+  const captured = new Float32Array(length);
+  for (let index = 0; index < length; index++) captured[index] = Number(source[index]) || 0;
+  return captured;
+}
+
+function activeGeometryLength(geometry: THREE.BufferGeometry, capacity: number): number {
+  if (!capacity) return 0;
+  // Indexed geometry addresses the complete vertex buffer even when only part
+  // of the index buffer is currently in the draw range.
+  if (geometry.index) return capacity;
+  const { start, count } = geometry.drawRange;
+  if (!Number.isFinite(count)) return capacity;
+  return Math.min(capacity, Math.max(0, Math.ceil(start + count)));
 }
 
 export function createSimulationBakeCaptureLayout(root: THREE.Object3D): SimulationBakeCaptureLayout {
@@ -75,28 +104,26 @@ export function createSimulationBakeCaptureLayout(root: THREE.Object3D): Simulat
     const mesh = object as THREE.Mesh;
     const instanced = object as THREE.InstancedMesh;
     const geometry = mesh.geometry;
-    const position = mesh.isMesh && !instanced.isInstancedMesh ? getFloatArray(geometry?.getAttribute('position')) : null;
-    const normal = mesh.isMesh && !instanced.isInstancedMesh ? getFloatArray(geometry?.getAttribute('normal')) : null;
-    const instanceMatrix = instanced.isInstancedMesh ? getFloatArray(instanced.instanceMatrix) : null;
-    const instanceColor = instanced.isInstancedMesh && instanced.instanceColor
-      ? getFloatArray(instanced.instanceColor)
-      : null;
-    const positionLength = position?.length ?? 0;
-    const normalLength = normal?.length ?? 0;
-    const instanceMatrixLength = instanceMatrix?.length ?? 0;
-    const instanceColorLength = instanceColor?.length ?? 0;
-    if (positionLength + normalLength + instanceMatrixLength + instanceColorLength === 0) return;
-    const entryStride = 3 + positionLength + normalLength + instanceMatrixLength + instanceColorLength;
+    // Instanced geometry itself is static: only its matrices and optional
+    // per-instance colors are stored. This is crucial for large SPH particle sets.
+    const positionCapacity = mesh.isMesh && !instanced.isInstancedMesh
+      ? geometry?.getAttribute('position')?.array.length ?? 0 : 0;
+    const normalCapacity = mesh.isMesh && !instanced.isInstancedMesh
+      ? geometry?.getAttribute('normal')?.array.length ?? 0 : 0;
+    const instanceMatrixCapacity = instanced.isInstancedMesh
+      ? instanced.instanceMatrix.array.length : 0;
+    const instanceColorCapacity = instanced.isInstancedMesh && instanced.instanceColor
+      ? instanced.instanceColor.array.length : 0;
+    if (positionCapacity + normalCapacity + instanceMatrixCapacity + instanceColorCapacity === 0) return;
     entries.push({
       path,
-      offset: stride,
-      stride: entryStride,
-      positionLength,
-      normalLength,
-      instanceMatrixLength,
-      instanceColorLength,
+      positionCapacity,
+      normalCapacity,
+      instanceMatrixCapacity,
+      instanceColorCapacity,
+      indexedGeometry: Boolean(geometry?.index),
     });
-    stride += entryStride;
+    stride += 8 + positionCapacity + normalCapacity + instanceMatrixCapacity + instanceColorCapacity;
   });
   return { stride, entries };
 }
@@ -105,48 +132,61 @@ export function estimateSimulationBakeRawBytes(layout: SimulationBakeCaptureLayo
   return Math.max(0, layout.stride * Math.max(0, Math.floor(frameCount)) * Float32Array.BYTES_PER_ELEMENT);
 }
 
-function writeArray(target: Float32Array, offset: number, values: ArrayLike<number> | null): number {
-  if (!values) return offset;
-  for (let index = 0; index < values.length; index++) target[offset + index] = Number(values[index]) || 0;
-  return offset + values.length;
-}
-
-/** Capture the visible simulation geometry state into one packed frame. */
+/** Capture only active solver-owned geometry for this frame, not unused buffer capacity. */
 export function captureSimulationBakeFrame(
   root: THREE.Object3D,
   layout: SimulationBakeCaptureLayout,
-  target: Float32Array,
-  frameIndex: number,
-): boolean {
-  if (layout.stride <= 0 || target.length < (frameIndex + 1) * layout.stride) return false;
-  const baseOffset = frameIndex * layout.stride;
+): Float32Array | null {
+  const entries: CapturedSimulationEntry[] = [];
+  let totalFloats = 0;
   for (const entry of layout.entries) {
     const object = resolveObjectPath(root, entry.path);
-    if (!object) return false;
+    if (!object) return null;
     const mesh = object as THREE.Mesh;
     const instanced = object as THREE.InstancedMesh;
     const geometry = mesh.geometry;
-    const offset = baseOffset + entry.offset;
-    target[offset] = object.visible ? 1 : 0;
-    target[offset + 1] = geometry?.drawRange.start ?? 0;
+    const drawStart = geometry?.drawRange.start ?? 0;
     const drawCount = geometry?.drawRange.count ?? Infinity;
-    target[offset + 2] = Number.isFinite(drawCount) ? drawCount : -1;
-    let writeOffset = offset + 3;
-    writeOffset = writeArray(target, writeOffset, entry.positionLength
-      ? getFloatArray(geometry?.getAttribute('position'))
-      : null);
-    writeOffset = writeArray(target, writeOffset, entry.normalLength
-      ? getFloatArray(geometry?.getAttribute('normal'))
-      : null);
-    writeOffset = writeArray(target, writeOffset, entry.instanceMatrixLength && instanced.isInstancedMesh
-      ? getFloatArray(instanced.instanceMatrix)
-      : null);
-    writeOffset = writeArray(target, writeOffset, entry.instanceColorLength && instanced.isInstancedMesh && instanced.instanceColor
-      ? getFloatArray(instanced.instanceColor)
-      : null);
-    if (writeOffset !== offset + entry.stride) return false;
+    const positionLength = geometry && entry.positionCapacity
+      ? activeGeometryLength(geometry, entry.positionCapacity) : 0;
+    const normalLength = geometry && entry.normalCapacity
+      ? activeGeometryLength(geometry, entry.normalCapacity) : 0;
+    const matrixLength = instanced.isInstancedMesh
+      ? Math.min(entry.instanceMatrixCapacity, instanced.count * 16) : 0;
+    const colorLength = instanced.isInstancedMesh && instanced.instanceColor
+      ? Math.min(entry.instanceColorCapacity, instanced.count * 3) : 0;
+    const captured: CapturedSimulationEntry = {
+      visible: object.visible ? 1 : 0,
+      drawStart,
+      drawCount: Number.isFinite(drawCount) ? drawCount : -1,
+      instanceCount: instanced.isInstancedMesh ? instanced.count : 0,
+      position: captureAttribute(geometry?.getAttribute('position'), positionLength),
+      normal: captureAttribute(geometry?.getAttribute('normal'), normalLength),
+      instanceMatrix: captureAttribute(instanced.isInstancedMesh ? instanced.instanceMatrix : undefined, matrixLength),
+      instanceColor: captureAttribute(instanced.isInstancedMesh ? instanced.instanceColor ?? undefined : undefined, colorLength),
+    };
+    totalFloats += 8 + captured.position.length + captured.normal.length +
+      captured.instanceMatrix.length + captured.instanceColor.length;
+    entries.push(captured);
   }
-  return true;
+
+  const frame = new Float32Array(totalFloats);
+  let cursor = 0;
+  for (const entry of entries) {
+    frame[cursor++] = entry.visible;
+    frame[cursor++] = entry.drawStart;
+    frame[cursor++] = entry.drawCount;
+    frame[cursor++] = entry.position.length;
+    frame[cursor++] = entry.normal.length;
+    frame[cursor++] = entry.instanceMatrix.length;
+    frame[cursor++] = entry.instanceColor.length;
+    frame[cursor++] = entry.instanceCount;
+    frame.set(entry.position, cursor); cursor += entry.position.length;
+    frame.set(entry.normal, cursor); cursor += entry.normal.length;
+    frame.set(entry.instanceMatrix, cursor); cursor += entry.instanceMatrix.length;
+    frame.set(entry.instanceColor, cursor); cursor += entry.instanceColor.length;
+  }
+  return frame;
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -167,21 +207,30 @@ function base64ToBytes(base64: string): Uint8Array {
 
 export function createSharedSimulationBakeCache(
   layout: SimulationBakeCaptureLayout,
-  frames: Float32Array,
+  frames: Float32Array[],
   fps: number,
   duration: number,
   sourceHash: string,
 ): SharedSimulationBakeCache {
-  const rawBytes = new Uint8Array(frames.buffer, frames.byteOffset, frames.byteLength);
+  const frameOffsets: number[] = [];
+  const totalFloats = frames.reduce((sum, frame) => sum + frame.length, 0);
+  const packed = new Float32Array(totalFloats);
+  let offset = 0;
+  for (const frame of frames) {
+    frameOffsets.push(offset);
+    packed.set(frame, offset);
+    offset += frame.length;
+  }
+  const rawBytes = new Uint8Array(packed.buffer);
   const compressed = deflateSync(rawBytes, { level: 6 });
   return {
     version: SHARED_SIMULATION_BAKE_VERSION,
     fps,
-    frameCount: layout.stride > 0 ? Math.floor(frames.length / layout.stride) : 0,
+    frameCount: frames.length,
     duration,
     sourceHash,
-    stride: layout.stride,
     entries: layout.entries.map((entry) => ({ ...entry, path: [...entry.path] })),
+    frameOffsets,
     rawByteLength: rawBytes.byteLength,
     compressedBase64: bytesToBase64(compressed),
   };
@@ -192,16 +241,16 @@ function isCache(value: unknown): value is SharedSimulationBakeCache {
   return Boolean(cache && cache.version === SHARED_SIMULATION_BAKE_VERSION &&
     Number.isFinite(cache.fps) && Number(cache.fps) > 0 &&
     Number.isInteger(cache.frameCount) && Number(cache.frameCount) > 0 &&
-    Number.isInteger(cache.stride) && Number(cache.stride) > 0 &&
-    Array.isArray(cache.entries) && typeof cache.sourceHash === 'string' &&
+    Array.isArray(cache.entries) && Array.isArray(cache.frameOffsets) &&
+    cache.frameOffsets.length === cache.frameCount &&
+    cache.frameOffsets.every((offset) => Number.isInteger(offset) && offset >= 0) &&
+    (cache.frameOffsets[0] === 0) &&
+    typeof cache.sourceHash === 'string' &&
     typeof cache.compressedBase64 === 'string' &&
     Number.isInteger(cache.rawByteLength) && Number(cache.rawByteLength) > 0);
 }
 
-export function hasValidSharedSimulationBake(
-  object: THREE.Object3D,
-  sourceHash: string,
-): boolean {
+export function hasValidSharedSimulationBake(object: THREE.Object3D, sourceHash: string): boolean {
   const cache = object.userData[SHARED_SIMULATION_BAKE_CACHE_KEY];
   return isCache(cache) && cache.sourceHash === sourceHash;
 }
@@ -215,7 +264,6 @@ function getDecodedFrames(cache: SharedSimulationBakeCache): Float32Array | null
     const aligned = new Uint8Array(inflated.byteLength);
     aligned.set(inflated);
     const frames = new Float32Array(aligned.buffer);
-    if (frames.length !== cache.frameCount * cache.stride) return null;
     decodedFrames.set(cache, frames);
     return frames;
   } catch {
@@ -223,7 +271,59 @@ function getDecodedFrames(cache: SharedSimulationBakeCache): Float32Array | null
   }
 }
 
-/** Apply a baked simulation pose at arbitrary time, interpolating cache samples. */
+function decodeFrame(cache: SharedSimulationBakeCache, frames: Float32Array, frameIndex: number): DecodedBakeEntry[] | null {
+  let cursor = cache.frameOffsets[frameIndex];
+  const frameEnd = frameIndex + 1 < cache.frameOffsets.length
+    ? cache.frameOffsets[frameIndex + 1]
+    : frames.length;
+  const decoded: DecodedBakeEntry[] = [];
+  for (const entry of cache.entries) {
+    if (cursor + 8 > frameEnd) return null;
+    const visible = frames[cursor++];
+    const drawStart = frames[cursor++];
+    const drawCount = frames[cursor++];
+    const positionLength = frames[cursor++];
+    const normalLength = frames[cursor++];
+    const matrixLength = frames[cursor++];
+    const colorLength = frames[cursor++];
+    const instanceCount = frames[cursor++];
+    const validLength = (length: number, capacity: number) =>
+      Number.isInteger(length) && length >= 0 && length <= capacity;
+    if (!validLength(positionLength, entry.positionCapacity) ||
+        !validLength(normalLength, entry.normalCapacity) ||
+        !validLength(matrixLength, entry.instanceMatrixCapacity) ||
+        !validLength(colorLength, entry.instanceColorCapacity) ||
+        !Number.isInteger(instanceCount) || instanceCount < 0 ||
+        !Number.isFinite(visible) || !Number.isFinite(drawStart) || !Number.isFinite(drawCount)) return null;
+    const required = positionLength + normalLength + matrixLength + colorLength;
+    if (cursor + required > frameEnd) return null;
+    const position = frames.subarray(cursor, cursor + positionLength); cursor += positionLength;
+    const normal = frames.subarray(cursor, cursor + normalLength); cursor += normalLength;
+    const instanceMatrix = frames.subarray(cursor, cursor + matrixLength); cursor += matrixLength;
+    const instanceColor = frames.subarray(cursor, cursor + colorLength); cursor += colorLength;
+    decoded.push({ visible, drawStart, drawCount, instanceCount, position, normal, instanceMatrix, instanceColor });
+  }
+  return cursor === frameEnd ? decoded : null;
+}
+
+function applyInterpolatedArray(
+  target: { [index: number]: number },
+  first: Float32Array,
+  second: Float32Array,
+  blend: number,
+  requestedLength: number,
+): void {
+  const length = Math.min(target.length, Math.max(0, requestedLength));
+  for (let index = 0; index < length; index++) {
+    const a = index < first.length ? first[index] : undefined;
+    const b = index < second.length ? second[index] : undefined;
+    target[index] = a !== undefined && b !== undefined
+      ? a + (b - a) * blend
+      : a !== undefined ? a : b ?? 0;
+  }
+}
+
+/** Apply a baked simulation pose at arbitrary time, interpolating variable-sized frame samples. */
 export function applySharedSimulationBakeFrame(
   object: THREE.Object3D,
   time: number,
@@ -234,87 +334,89 @@ export function applySharedSimulationBakeFrame(
   const cache = raw;
   const frames = getDecodedFrames(cache);
   if (!frames) return false;
-  for (const entry of cache.entries) {
-    const target = resolveObjectPath(object, entry.path);
-    if (!target) return false;
-    const mesh = target as THREE.Mesh;
-    const instanced = target as THREE.InstancedMesh;
-    const geometry = mesh.geometry;
-    if (entry.positionLength && geometry?.getAttribute('position')?.array.length !== entry.positionLength) return false;
-    if (entry.normalLength && geometry?.getAttribute('normal')?.array.length !== entry.normalLength) return false;
-    if (entry.instanceMatrixLength && (!instanced.isInstancedMesh || instanced.instanceMatrix.array.length !== entry.instanceMatrixLength)) return false;
-    if (entry.instanceColorLength && (!instanced.isInstancedMesh || !instanced.instanceColor || instanced.instanceColor.array.length !== entry.instanceColorLength)) return false;
-  }
   const position = THREE.MathUtils.clamp(Math.max(0, time) * cache.fps, 0, cache.frameCount - 1);
   const firstFrame = Math.floor(position);
   const secondFrame = Math.min(cache.frameCount - 1, firstFrame + 1);
   const blend = position - firstFrame;
-  for (const entry of cache.entries) {
+  const first = decodeFrame(cache, frames, firstFrame);
+  const second = firstFrame === secondFrame ? first : decodeFrame(cache, frames, secondFrame);
+  if (!first || !second || first.length !== cache.entries.length || second.length !== cache.entries.length) return false;
+
+  // Preflight every object/attribute before mutating any mesh.
+  for (let index = 0; index < cache.entries.length; index++) {
+    const entry = cache.entries[index];
     const target = resolveObjectPath(object, entry.path);
     if (!target) return false;
     const mesh = target as THREE.Mesh;
     const instanced = target as THREE.InstancedMesh;
     const geometry = mesh.geometry;
-    const frameA = firstFrame * cache.stride + entry.offset;
-    const frameB = secondFrame * cache.stride + entry.offset;
+    if (entry.positionCapacity && geometry?.getAttribute('position')?.array.length !== entry.positionCapacity) return false;
+    if (entry.normalCapacity && geometry?.getAttribute('normal')?.array.length !== entry.normalCapacity) return false;
+    if (entry.instanceMatrixCapacity && (!instanced.isInstancedMesh || instanced.instanceMatrix.array.length < entry.instanceMatrixCapacity)) return false;
+    if (entry.instanceColorCapacity && (!instanced.isInstancedMesh || !instanced.instanceColor || instanced.instanceColor.array.length < entry.instanceColorCapacity)) return false;
+    if (first[index].position.length > entry.positionCapacity || second[index].position.length > entry.positionCapacity) return false;
+  }
+
+  for (let index = 0; index < cache.entries.length; index++) {
+    const entry = cache.entries[index];
+    const sampleA = first[index];
+    const sampleB = second[index];
+    const target = resolveObjectPath(object, entry.path)!;
+    const mesh = target as THREE.Mesh;
+    const instanced = target as THREE.InstancedMesh;
+    const geometry = mesh.geometry;
     const interpolate = (a: number, b: number) => a + (b - a) * blend;
-    target.visible = interpolate(frames[frameA], frames[frameB]) >= 0.5;
-    const drawStart = Math.max(0, Math.round(interpolate(frames[frameA + 1], frames[frameB + 1])));
-    const rawDrawCount = interpolate(frames[frameA + 2], frames[frameB + 2]);
+    target.visible = interpolate(sampleA.visible, sampleB.visible) >= 0.5;
+    const drawStart = Math.max(0, Math.round(interpolate(sampleA.drawStart, sampleB.drawStart)));
+    const rawDrawCount = interpolate(sampleA.drawCount, sampleB.drawCount);
     geometry?.setDrawRange(drawStart, rawDrawCount < 0 ? Infinity : Math.max(0, Math.round(rawDrawCount)));
-    let sourceOffset = frameA + 3;
-    const positionLength = entry.positionLength;
-    const normalLength = entry.normalLength;
-    const matrixLength = entry.instanceMatrixLength;
-    const colorLength = entry.instanceColorLength;
-    if (positionLength) {
-      const attribute = geometry?.getAttribute('position') as THREE.BufferAttribute | undefined;
-      if (!attribute || attribute.array.length !== positionLength) return false;
-      const values = attribute.array as unknown as { [index: number]: number };
-      for (let index = 0; index < positionLength; index++) {
-        values[index] = interpolate(frames[sourceOffset + index], frames[frameB + 3 + index]);
-      }
-      attribute.needsUpdate = true;
-      sourceOffset += positionLength;
+
+    if (sampleA.position.length || sampleB.position.length) {
+      const attr = geometry?.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!attr) return false;
+      const activeLength = entry.indexedGeometry
+        ? entry.positionCapacity
+        : Math.min(entry.positionCapacity, Math.max(sampleA.position.length, sampleB.position.length));
+      applyInterpolatedArray(attr.array, sampleA.position, sampleB.position, blend, activeLength);
+      attr.needsUpdate = true;
     }
-    if (normalLength) {
-      const attribute = geometry?.getAttribute('normal') as THREE.BufferAttribute | undefined;
-      if (!attribute || attribute.array.length !== normalLength) return false;
-      const values = attribute.array as unknown as { [index: number]: number };
-      const normalFrameB = frameB + 3 + positionLength;
-      for (let index = 0; index < normalLength; index++) {
-        values[index] = interpolate(frames[sourceOffset + index], frames[normalFrameB + index]);
-      }
-      attribute.needsUpdate = true;
-      sourceOffset += normalLength;
+    if (sampleA.normal.length || sampleB.normal.length) {
+      const attr = geometry?.getAttribute('normal') as THREE.BufferAttribute | undefined;
+      if (!attr) return false;
+      const activeLength = entry.indexedGeometry
+        ? entry.normalCapacity
+        : Math.min(entry.normalCapacity, Math.max(sampleA.normal.length, sampleB.normal.length));
+      applyInterpolatedArray(attr.array, sampleA.normal, sampleB.normal, blend, activeLength);
+      attr.needsUpdate = true;
     }
-    if (matrixLength) {
-      if (!instanced.isInstancedMesh || instanced.instanceMatrix.array.length !== matrixLength) return false;
-      const values = instanced.instanceMatrix.array;
-      const frameBOffset = frameB + 3 + positionLength + normalLength;
-      for (let index = 0; index < matrixLength; index++) {
-        values[index] = interpolate(frames[sourceOffset + index], frames[frameBOffset + index]);
+    if (instanced.isInstancedMesh) {
+      if (sampleA.instanceMatrix.length || sampleB.instanceMatrix.length) {
+        applyInterpolatedArray(
+          instanced.instanceMatrix.array,
+          sampleA.instanceMatrix,
+          sampleB.instanceMatrix,
+          blend,
+          Math.max(sampleA.instanceMatrix.length, sampleB.instanceMatrix.length),
+        );
+        instanced.instanceMatrix.needsUpdate = true;
       }
-      instanced.instanceMatrix.needsUpdate = true;
-      sourceOffset += matrixLength;
-    }
-    if (colorLength) {
-      if (!instanced.isInstancedMesh || !instanced.instanceColor || instanced.instanceColor.array.length !== colorLength) return false;
-      const values = instanced.instanceColor.array;
-      const frameBOffset = frameB + 3 + positionLength + normalLength + matrixLength;
-      for (let index = 0; index < colorLength; index++) {
-        values[index] = interpolate(frames[sourceOffset + index], frames[frameBOffset + index]);
+      if (instanced.instanceColor && (sampleA.instanceColor.length || sampleB.instanceColor.length)) {
+        applyInterpolatedArray(
+          instanced.instanceColor.array,
+          sampleA.instanceColor,
+          sampleB.instanceColor,
+          blend,
+          Math.max(sampleA.instanceColor.length, sampleB.instanceColor.length),
+        );
+        instanced.instanceColor.needsUpdate = true;
       }
-      instanced.instanceColor.needsUpdate = true;
-      sourceOffset += colorLength;
+      instanced.count = Math.round(interpolate(sampleA.instanceCount, sampleB.instanceCount));
+      if (sampleA.instanceMatrix.length || sampleB.instanceMatrix.length) instanced.computeBoundingSphere();
     }
-    if (positionLength && !normalLength) geometry?.computeVertexNormals();
-    if (geometry && positionLength) {
+    if (geometry && (sampleA.position.length || sampleB.position.length)) {
+      if (!entry.normalCapacity) geometry.computeVertexNormals();
       geometry.computeBoundingSphere();
       geometry.computeBoundingBox();
-    }
-    if (instanced.isInstancedMesh && (matrixLength || colorLength)) {
-      instanced.computeBoundingSphere();
     }
   }
   object.updateMatrixWorld(true);
@@ -402,10 +504,6 @@ function scanJsonValueEnd(source: string, start: number): number {
   return index;
 }
 
-/**
- * Remove cache blobs directly from the minified Three.js JSON without creating
- * duplicate Object3D trees or materializing multi-megabyte geometry arrays.
- */
 function stripSimulationBakeProperties(source: string): string {
   const parts: string[] = [];
   let copiedUntil = 0;
