@@ -1446,17 +1446,17 @@ test('smooth speed ramps integrate source time and expose varying playback rates
   assert.ok(Math.abs(getClipLocalTime(reversed, 12) - 3) < 0.0001);
 });
 
-test('duration-style Speed maps 100 to normal, lower to fast and higher to slow', () => {
+test('Adobe Speed percentage maps 100 to normal, lower to slow and higher to fast', () => {
   assert.equal(speedDurationPercentToPlaybackRate(100), 1);
-  assert.equal(speedDurationPercentToPlaybackRate(50), 2);
-  assert.equal(speedDurationPercentToPlaybackRate(25), 4);
-  assert.equal(speedDurationPercentToPlaybackRate(200), 0.5);
-  assert.equal(speedDurationPercentToPlaybackRate(400), 0.25);
+  assert.equal(speedDurationPercentToPlaybackRate(50), 0.5);
+  assert.equal(speedDurationPercentToPlaybackRate(25), 0.25);
+  assert.equal(speedDurationPercentToPlaybackRate(200), 2);
+  assert.equal(speedDurationPercentToPlaybackRate(400), 4);
   assert.equal(playbackRateToSpeedDurationPercent(1), 100);
-  assert.equal(playbackRateToSpeedDurationPercent(2), 50);
-  assert.equal(playbackRateToSpeedDurationPercent(0.5), 200);
-  assert.equal(speedDurationPercentToPlaybackRate(0), 100);
-  assert.equal(speedDurationPercentToPlaybackRate(20000), 0.01);
+  assert.equal(playbackRateToSpeedDurationPercent(2), 200);
+  assert.equal(playbackRateToSpeedDurationPercent(0.5), 50);
+  assert.equal(speedDurationPercentToPlaybackRate(0), 0.01);
+  assert.equal(speedDurationPercentToPlaybackRate(20000), 100);
 });
 
 test('sync-locked track clips ripple together while unlocked tracks keep their timing', () => {
