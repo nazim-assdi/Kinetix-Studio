@@ -27,6 +27,7 @@ import {
   LayerMask,
   PathPoint,
   PaintStroke,
+  RotoBrushSeed,
   TimelineClip,
   TimelineTrack,
   MotionPresetItem,
@@ -201,7 +202,7 @@ interface ProgramMonitorProps {
   onTransformClipCanvas: (clipId: string, patch: { scale?: number; rotation?: number; rotationX?: number; rotationY?: number }) => void;
   onResizeShapeCanvas: (clipId: string, width: number, height: number) => void;
   onUpdateMaskCanvas: (clipId: string, mask: LayerMask) => void;
-  onRotoBrushSelect?: (clipId: string, x: number, y: number, action: 'new' | 'add' | 'subtract', playheadTime: number) => void;
+  onRotoBrushSelect?: (clipId: string, seeds: RotoBrushSeed[], action: 'new' | 'add' | 'subtract', playheadTime: number) => void;
   onUpdatePaintStroke?: (clipId: string, stroke: PaintStroke, final: boolean) => void;
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
   onBeginMotionPathEdit?: (clipId: string) => void;
@@ -470,12 +471,30 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   });
   const [paintColor, setPaintColor] = useState('#FF557A');
   const [paintSize, setPaintSize] = useState(0.014);
+  const [rotoBrushSize, setRotoBrushSize] = useState(36);
   const [paintOpacity, setPaintOpacity] = useState(100);
   const [paintDuration, setPaintDuration] = useState<'frame' | 'clip'>('frame');
   const paintGestureRef = useRef<{ clipId: string; stroke: PaintStroke; centerX: number; centerY: number; rotationRad: number; scaleX: number; scaleY: number; baseWidth: number; baseHeight: number } | null>(null);
+  const rotoGestureRef = useRef<{
+    clipId: string;
+    action: 'new' | 'add' | 'subtract';
+    seeds: RotoBrushSeed[];
+    centerX: number;
+    centerY: number;
+    rotationRad: number;
+    scaleX: number;
+    scaleY: number;
+    baseWidth: number;
+    baseHeight: number;
+    radius: number;
+  } | null>(null);
   const cloneSourceRef = useRef<{ x: number; y: number } | null>(null);
   const [panDraggingAngle, setPanDraggingAngle] = useState<ViewportCameraAngle | null>(null);
-  useEffect(() => { cloneSourceRef.current = null; paintGestureRef.current = null; }, [selectedClipId, tool]);
+  useEffect(() => {
+    cloneSourceRef.current = null;
+    paintGestureRef.current = null;
+    rotoGestureRef.current = null;
+  }, [selectedClipId, tool]);
   const panGestureRef = useRef<{ pointerId: number; angle: ViewportCameraAngle; startX: number; startY: number; originX: number; originY: number } | null>(null);
   const [activeZoomAngle, setActiveZoomAngle] = useState<ViewportCameraAngle>('active');
   const zoomLevel = viewportZooms[activeZoomAngle];
@@ -1189,10 +1208,26 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       if ((hitClip.kind === 'image' || hitClip.kind === 'video') && onRotoBrushSelect) {
         const layerX = localX / (layerScaleX || 1);
         const layerY = localY / (layerScaleY || 1);
-        const normalX = Math.max(0, Math.min(1, (layerX + baseWidth / 2) / Math.max(1, baseWidth)));
-        const normalY = Math.max(0, Math.min(1, (layerY + baseHeight / 2) / Math.max(1, baseHeight)));
-        const action = e.altKey ? 'subtract' : e.shiftKey ? 'add' : 'new';
-        onRotoBrushSelect(hitClip.id, normalX, normalY, action, playheadTime);
+        const seed: RotoBrushSeed = {
+          x: Math.max(0, Math.min(1, (layerX + baseWidth / 2) / Math.max(1, baseWidth))),
+          y: Math.max(0, Math.min(1, (layerY + baseHeight / 2) / Math.max(1, baseHeight))),
+          radius: rotoBrushSize / Math.max(1, Math.min(baseWidth, baseHeight)),
+        };
+        rotoGestureRef.current = {
+          clipId: hitClip.id,
+          action: e.altKey ? 'subtract' : e.shiftKey ? 'add' : 'new',
+          seeds: [seed],
+          centerX: pointerCenterX,
+          centerY: pointerCenterY,
+          rotationRad,
+          scaleX: layerScaleX,
+          scaleY: layerScaleY,
+          baseWidth,
+          baseHeight,
+          radius: seed.radius ?? 0.02,
+        };
+        canvas.setPointerCapture(e.pointerId);
+        e.stopPropagation();
       }
       return;
     }
@@ -1402,6 +1437,41 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     const geometry = getCompositionCanvasPoint(e, canvas, composition.width, composition.height, angle === 'active' ? previewOverflow : 0);
     const scaleX = geometry.scaleX;
     const scaleY = geometry.scaleY;
+    if (rotoGestureRef.current) {
+      const gesture = rotoGestureRef.current;
+      const dx = geometry.x - gesture.centerX;
+      const dy = geometry.y - gesture.centerY;
+      const localX = (dx * Math.cos(-gesture.rotationRad) - dy * Math.sin(-gesture.rotationRad)) / (gesture.scaleX || 1);
+      const localY = (dx * Math.sin(-gesture.rotationRad) + dy * Math.cos(-gesture.rotationRad)) / (gesture.scaleY || 1);
+      const point: RotoBrushSeed = {
+        x: Math.max(0, Math.min(1, (localX + gesture.baseWidth / 2) / Math.max(1, gesture.baseWidth))),
+        y: Math.max(0, Math.min(1, (localY + gesture.baseHeight / 2) / Math.max(1, gesture.baseHeight))),
+        radius: gesture.radius,
+      };
+      const previous = gesture.seeds[gesture.seeds.length - 1];
+      if (previous) {
+        const distance = Math.hypot(
+          (point.x - previous.x) * gesture.baseWidth,
+          (point.y - previous.y) * gesture.baseHeight
+        );
+        const spacing = Math.max(2, gesture.radius * Math.min(gesture.baseWidth, gesture.baseHeight) * 0.42);
+        const steps = Math.max(1, Math.ceil(distance / spacing));
+        if (distance >= spacing) {
+          for (let step = 1; step <= steps; step++) {
+            const t = step / steps;
+            gesture.seeds.push({
+              x: previous.x + (point.x - previous.x) * t,
+              y: previous.y + (point.y - previous.y) * t,
+              radius: gesture.radius,
+            });
+          }
+        }
+      } else {
+        gesture.seeds.push(point);
+      }
+      rotoGestureRef.current = gesture;
+      return;
+    }
     if (paintGestureRef.current) {
       const gesture = paintGestureRef.current;
       const dx = geometry.x - gesture.centerX;
@@ -1616,6 +1686,13 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     angle: ViewportCameraAngle = 'active'
   ) => {
     sendOpenFxPointerEvent(e, canvas, angle, 'up');
+    if (rotoGestureRef.current) {
+      const gesture = rotoGestureRef.current;
+      rotoGestureRef.current = null;
+      if (gesture.seeds.length > 0) onRotoBrushSelect?.(gesture.clipId, gesture.seeds, gesture.action, playheadTime);
+      try { if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      return;
+    }
     if (paintGestureRef.current) {
       const gesture = paintGestureRef.current;
       onUpdatePaintStroke?.(gesture.clipId, gesture.stroke, true);
@@ -1651,9 +1728,15 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             {composition.name}
           </span>
           {tool === 'roto' && (
-            <span className="rounded border border-[#31534A] bg-[#101B19] px-2 py-0.5 text-[9px] font-semibold text-[#9FE6D3] whitespace-nowrap">
-              Click subject · Shift + add · Alt + remove
-            </span>
+            <div className="flex items-center gap-2 rounded border border-[#31534A] bg-[#101B19] px-2 py-0.5 text-[9px] text-[#9FE6D3] whitespace-nowrap">
+              <span className="font-semibold">Drag to paint · Shift add · Alt remove</span>
+              <label className="flex items-center gap-1.5 text-[#A8C7BA]">
+                <span>Size {rotoBrushSize}px</span>
+                <input aria-label="Roto Brush Size" type="range" min="8" max="96" step="1"
+                  value={rotoBrushSize} onChange={(event) => setRotoBrushSize(Number(event.target.value))}
+                  className="w-16 accent-[#5EEAD4]" />
+              </label>
+            </div>
           )}
           <span className="text-[10px] font-mono-tabular text-[#7E8594] whitespace-nowrap">{composition.width}×{composition.height} · {composition.fps}fps</span>
           {onUpdateComposition && (
