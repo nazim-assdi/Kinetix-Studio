@@ -449,6 +449,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onResizeShapeCanvas,
   onUpdateMaskCanvas,
   onRotoBrushSelect,
+  rotoAiStatus,
   onUpdatePaintStroke,
   onCreatePathClip,
   onBeginMotionPathEdit,
