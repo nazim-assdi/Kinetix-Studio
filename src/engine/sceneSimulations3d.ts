@@ -389,6 +389,7 @@ export function createClothRig(width = 3, height = 2.6, columns = 26, rows = 24)
   const root = new THREE.Group();
   root.add(mesh);
   const system = new VerletSpringSystem(positions, inverseMass, buildConstraints(positions, pairs));
+  mesh.userData.kinetixSimulationBakeDynamic = true;
   mesh.userData.kinetixDeformableSurface = {
     positions: system.positions, previous: system.previous, inverseMass: system.inverseMass, root,
   };
@@ -483,6 +484,7 @@ export function createSoftBodyRig(radius = 0.86, detail = 2): { root: THREE.Grou
   mesh.receiveShadow = true;
   const root = new THREE.Group();
   root.add(mesh);
+  mesh.userData.kinetixSimulationBakeDynamic = true;
   mesh.userData.kinetixDeformableSurface = {
     positions: system.positions, previous: system.previous, inverseMass: system.inverseMass, root,
   };
@@ -782,6 +784,9 @@ export function createFluidRig(count = 320, options: { enableGpu?: boolean } = {
   foam.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const matrix = new THREE.Matrix4();
   const root = new THREE.Group();
+  surface.userData.kinetixSimulationBakeDynamic = true;
+  particles.userData.kinetixSimulationBakeDynamic = true;
+  foam.userData.kinetixSimulationBakeDynamic = true;
   root.add(surface, particles, foam);
   const settings: SimulationControls = { gravity: 9.81, wind: 0.5, stiffness: 0.8, damping: 0.995, foam: 0.65 };
   let gpuBackend: WebGpuSPHComputeBackend | null = null;
@@ -1065,6 +1070,7 @@ export function createHairRig(strandCount = 420, segments = 7): { root: THREE.Gr
     side: THREE.DoubleSide, clearcoat: 0.08,
   });
   const strandsMesh = new THREE.Mesh(lineGeometry, lineMaterial);
+  strandsMesh.userData.kinetixSimulationBakeDynamic = true;
   strandsMesh.name = 'Groom Strand Cards';
   strandsMesh.castShadow = true;
   strandsMesh.receiveShadow = true;
