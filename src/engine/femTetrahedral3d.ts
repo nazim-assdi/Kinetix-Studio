@@ -298,6 +298,7 @@ export function createFEMSoftBodyRig(
     color: '#9A9FD1', roughness: 0.34, metalness: 0.05, clearcoat: 0.28,
   });
   const mesh = new THREE.Mesh(geometry, material);
+  mesh.userData.kinetixSimulationBakeDynamic = true;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   const root = new THREE.Group();
