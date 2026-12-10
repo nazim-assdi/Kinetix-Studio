@@ -43,8 +43,6 @@ test('simulation bake cache captures geometry and instance states and interpolat
   assert.ok(layout.stride > 0);
   assert.ok(layout.entries.length >= 2);
   assert.ok(estimateSimulationBakeRawBytes(layout, 2) > 0);
-  const packed = new Float32Array(layout.stride * 2);
-
   const position = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
   const normal = mesh.geometry.getAttribute('normal') as THREE.BufferAttribute;
   position.array[0] = 0;
@@ -53,7 +51,9 @@ test('simulation bake cache captures geometry and instance states and interpolat
   const firstMatrix = new THREE.Matrix4().makeTranslation(0, 0, 0);
   instanced.setMatrixAt(0, firstMatrix);
   instanced.instanceMatrix.needsUpdate = true;
-  assert.equal(captureSimulationBakeFrame(simulation, layout, packed, 0), true);
+  const firstFrame = captureSimulationBakeFrame(simulation, layout);
+  assert.ok(firstFrame);
+  assert.equal(firstFrame.length, 8 + 12 + 12 + 32);
 
   position.array[0] = 2;
   normal.array[0] = 1;
@@ -61,11 +61,13 @@ test('simulation bake cache captures geometry and instance states and interpolat
   const secondMatrix = new THREE.Matrix4().makeTranslation(4, 6, 8);
   instanced.setMatrixAt(0, secondMatrix);
   instanced.instanceMatrix.needsUpdate = true;
-  assert.equal(captureSimulationBakeFrame(simulation, layout, packed, 1), true);
+  const secondFrame = captureSimulationBakeFrame(simulation, layout);
+  assert.ok(secondFrame);
+  assert.ok(secondFrame.length > firstFrame.length);
 
   const sourceHash = 'test-source-hash';
   simulation.userData[SHARED_SIMULATION_BAKE_CACHE_KEY] =
-    createSharedSimulationBakeCache(layout, packed, 30, 1 / 30, sourceHash);
+    createSharedSimulationBakeCache(layout, [firstFrame, secondFrame], 30, 1 / 30, sourceHash);
 
   position.array[0] = -20;
   position.needsUpdate = true;
@@ -85,8 +87,8 @@ test('simulation bake cache captures geometry and instance states and interpolat
 test('bake cache survives shared scene project serialization and cache blobs do not invalidate their own source hash', () => {
   const { root, simulation } = createFixture();
   const layout = createSimulationBakeCaptureLayout(simulation);
-  const frame = new Float32Array(layout.stride);
-  assert.equal(captureSimulationBakeFrame(simulation, layout, frame, 0), true);
+  const frame = captureSimulationBakeFrame(simulation, layout);
+  assert.ok(frame);
   const context = { width: 1920, height: 1080, fps: 30, duration: 2 };
   const tracks = [{ id: 'video-1', visible: true, solo: false }];
   const clips = [{ id: 'model-1', start: 0, duration: 2, kind: 'file' }];
@@ -95,7 +97,7 @@ test('bake cache survives shared scene project serialization and cache blobs do 
   const cacheDocumentRoot = parseShared3DScene(initialDocument);
   assert.ok(cacheDocumentRoot);
   cacheDocumentRoot.children[0].userData[SHARED_SIMULATION_BAKE_CACHE_KEY] =
-    createSharedSimulationBakeCache(layout, frame, 30, 0, sourceHash);
+    createSharedSimulationBakeCache(layout, [frame], 30, 0, sourceHash);
 
   // The real bake path attaches blobs to a freshly parsed project document,
   // then serializes it; this must not change the cache's source fingerprint.
