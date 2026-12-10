@@ -2664,13 +2664,22 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                 event.stopPropagation();
                                 const rect = event.currentTarget.getBoundingClientRect();
                                 const localTime = clamp(((event.clientX - rect.left) / Math.max(1, rect.width)) * clip.duration, 0, clip.duration);
-                                if (clip.speedRamp.some((point) => Math.abs(point.time - localTime) < 0.015)) return;
-                                const next = [...clip.speedRamp, {
+                                const currentPoints = clip.speedRamp ?? [];
+                                if (currentPoints.some((point) => Math.abs(point.time - localTime) < 0.015)) return;
+                                const baseSpeed = clip.speed ?? 1;
+                                const newPoint = {
                                   id: `speed-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                                   time: localTime,
                                   speed: getClipSpeedAtLocalTime(clip, localTime),
-                                }].sort((a, b) => a.time - b.time);
-                                onUpdateSpeedRamp(clip.id, next);
+                                };
+                                const seededPoints = currentPoints.length
+                                  ? [...currentPoints, newPoint]
+                                  : [
+                                      { id: `speed-start-${clip.id}`, time: 0, speed: baseSpeed },
+                                      { id: `speed-end-${clip.id}`, time: clip.duration, speed: baseSpeed },
+                                      newPoint,
+                                    ];
+                                onUpdateSpeedRamp(clip.id, seededPoints.sort((a, b) => a.time - b.time));
                                 onSelectClip(clip.id);
                                 updateSelection([clip.id]);
                               }}
@@ -2695,7 +2704,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                   }).join(' ')}
                                   fill="none" stroke="#FBBF24" strokeWidth="2" vectorEffect="non-scaling-stroke"
                                 />
-                                {clip.speedRamp.map((point) => {
+                                {(clip.speedRamp ?? []).map((point) => {
                                   const y = 27 - clamp(point.speed / 8, 0, 1) * 22;
                                   return <circle key={point.id} cx={point.time / Math.max(0.001, clip.duration) * 1000} cy={y} r="4" fill="#FDE68A" stroke="#78350F" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />;
                                 })}
