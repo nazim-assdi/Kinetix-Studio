@@ -756,7 +756,7 @@ export class SPHFluidSimulation {
   finite(): boolean { return this.positions.every(Number.isFinite) && this.velocities.every(Number.isFinite); }
 }
 
-export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimulationRig; solver: SPHFluidSimulation } {
+export function createFluidRig(count = 320, options: { enableGpu?: boolean } = {}): { root: THREE.Group; rig: SceneSimulationRig; solver: SPHFluidSimulation } {
   const solver = new SPHFluidSimulation(count);
   const particleGeometry = new THREE.SphereGeometry(solver.radius, 7, 6);
   const particleMaterial = new THREE.MeshPhysicalMaterial({
@@ -846,10 +846,12 @@ export function createFluidRig(count = 320): { root: THREE.Group; rig: SceneSimu
       if (!disposed && pendingDelta > 1e-5) void runGpu();
     }
   };
-  void WebGpuSPHComputeBackend.create(count).then((backend) => {
-    if (disposed) backend?.dispose();
-    else gpuBackend = backend;
-  }).catch(() => { gpuBackend = null; });
+  if (options.enableGpu !== false) {
+    void WebGpuSPHComputeBackend.create(count).then((backend) => {
+      if (disposed) backend?.dispose();
+      else gpuBackend = backend;
+    }).catch(() => { gpuBackend = null; });
+  }
 
   const rig: SceneSimulationRig = {
     type: 'fluid',
