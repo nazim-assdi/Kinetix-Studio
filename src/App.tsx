@@ -1224,108 +1224,138 @@ export default function App() {
         return;
       }
 
-      const visualSeedTrack = tracks.find((track) => track.kind === 'video' && !track.locked);
-      const audioSeedTrack = tracks.find((track) => track.kind === 'audio' && !track.locked);
+      // Multiple dropped items are arranged consecutively on one visual lane.
+      // Audio-only sources use one audio lane; video source audio stays aligned
+      // with its picture on a companion lane.
       let nextTracks = [...tracks];
       let nextClips = [...clips];
-      const mainClipIds: string[] = [];
+      const insertedClipIds: string[] = [];
       let latestEnd = composition.duration;
-      let insertedVideoTrackCount = 0;
 
-      selectedAssets.forEach((asset, index) => {
-        const destinationKind: 'video' | 'audio' = asset.kind === 'audio' ? 'audio' : 'video';
-        const seedTrack = destinationKind === 'audio' ? audioSeedTrack : visualSeedTrack;
-        if (!seedTrack) return;
+      const createTrack = (kind: 'video' | 'audio', name: string) => {
+        const count = nextTracks.filter((track) => track.kind === kind).length + 1;
+        const id = `track_batch_${kind === 'audio' ? 'a' : 'v'}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const track: TimelineTrack = {
+          id,
+          name: `${kind === 'audio' ? 'A' : 'V'}${count} · ${name}`,
+          kind,
+          muted: false,
+          solo: false,
+          locked: false,
+          visible: true,
+          targeted: true,
+          syncLocked: true,
+          height: kind === 'audio' ? 54 : 50,
+        };
+        if (kind === 'audio') {
+          nextTracks.push(track);
+        } else {
+          const firstVideoIndex = nextTracks.findIndex((item) => item.kind === 'video');
+          if (firstVideoIndex < 0) nextTracks.push(track);
+          else nextTracks.splice(firstVideoIndex, 0, track);
+        }
+        return id;
+      };
 
-        const builtClip = buildClipFromAsset(asset, seedTrack.id, startTime);
-        if (!builtClip) return;
+      const resolveTrack = (kind: 'video' | 'audio', preferDroppedTrack: boolean, name: string) => {
+        const droppedTrack = preferDroppedTrack
+          ? nextTracks.find((track) => track.id === targetTrackId && track.kind === kind && !track.locked)
+          : undefined;
+        const track = droppedTrack
+          ?? nextTracks.find((item) => item.kind === kind && !item.locked && (item.targeted ?? true))
+          ?? nextTracks.find((item) => item.kind === kind && !item.locked);
+        return track?.id ?? createTrack(kind, name);
+      };
+
+      const findNextFreeStart = (trackId: string, requestedStart: number, duration: number) => {
+        let candidate = Math.max(0, requestedStart);
+        const epsilon = 0.0001;
+        const occupied = nextClips
+          .filter((clip) => clip.trackId === trackId && clip.duration > 0)
+          .sort((left, right) => left.start - right.start);
+        for (const clip of occupied) {
+          const occupiedEnd = clip.start + clip.duration;
+          if (occupiedEnd <= candidate + epsilon) continue;
+          if (clip.start >= candidate + duration - epsilon) break;
+          candidate = Math.max(candidate, occupiedEnd);
+        }
+        return Number(candidate.toFixed(4));
+      };
+
+      const visualAssets = selectedAssets.filter((asset) => asset.kind !== 'audio');
+      const audioAssets = selectedAssets.filter((asset) => asset.kind === 'audio');
+      const visualBuilderTrack = tracks.find((track) => track.kind === 'video');
+      const audioBuilderTrack = tracks.find((track) => track.kind === 'audio');
+      const visualTrackId = visualAssets.length
+        ? resolveTrack('video', visualAssets[0].kind !== 'audio', visualAssets[0].name)
+        : null;
+      const userAudioTrackId = audioAssets.length
+        ? resolveTrack('audio', !visualAssets.length, audioAssets[0].name)
+        : null;
+      const hasVideoSources = visualAssets.some((asset) => asset.kind === 'video');
+      const companionAudioTrackId = hasVideoSources
+        ? resolveTrack('audio', false, 'Video Source Audio')
+        : null;
+
+      const insertSequential = (
+        asset: ProjectAsset,
+        trackKind: 'video' | 'audio',
+        destinationTrackId: string,
+        builderTrack: TimelineTrack | undefined,
+        requestedStart: number
+      ) => {
+        if (!builderTrack) return null;
+        const builtClip = buildClipFromAsset(asset, builderTrack.id, requestedStart);
+        if (!builtClip) return null;
         const sourceDuration = asset.kind === 'file' && isSupported3DModelExtension(asset.fileExtension)
           ? builtClip.duration
           : asset.duration;
         const duration = Math.max(0.05, Math.min(builtClip.duration, sourceDuration));
-        let mainClip: TimelineClip = {
+        const clipStart = findNextFreeStart(destinationTrackId, requestedStart, duration);
+        const clip: TimelineClip = {
           ...builtClip,
-          start: Math.max(0, startTime),
+          trackId: destinationTrackId,
+          start: clipStart,
           sourceIn: 0,
           duration,
-        };
-
-        const requestedTrack = index === 0
-          ? nextTracks.find((track) => track.id === targetTrackId)
-          : undefined;
-        let destinationTrackId: string | null = null;
-        if (requestedTrack && requestedTrack.kind === destinationKind && !requestedTrack.locked) {
-          destinationTrackId = findAvailableTrackForInsertion(
-            nextTracks,
-            nextClips,
-            destinationKind,
-            mainClip.start,
-            mainClip.duration,
-            requestedTrack.id
-          );
-        }
-
-        if (!destinationTrackId) {
-          const count = nextTracks.filter((track) => track.kind === destinationKind).length + 1;
-          const createdTrack: TimelineTrack = {
-            id: `track_batch_${destinationKind === 'audio' ? 'a' : 'v'}_${asset.id}_${Date.now()}_${index}`,
-            name: `${destinationKind === 'audio' ? 'A' : 'V'}${count} · ${asset.name}`,
-            kind: destinationKind,
-            muted: false,
-            solo: false,
-            locked: false,
-            visible: true,
-            targeted: true,
-            syncLocked: true,
-            height: destinationKind === 'audio' ? 54 : 50,
-          };
-          if (destinationKind === 'audio') {
-            nextTracks.push(createdTrack);
-          } else {
-            const firstVideoIndex = nextTracks.findIndex((track) => track.kind === 'video');
-            const insertionIndex = firstVideoIndex < 0
-              ? nextTracks.length
-              : firstVideoIndex + insertedVideoTrackCount;
-            nextTracks.splice(insertionIndex, 0, createdTrack);
-            insertedVideoTrackCount += 1;
-          }
-          destinationTrackId = createdTrack.id;
-        }
-
-        mainClip = {
-          ...mainClip,
-          trackId: destinationTrackId,
           ...(asset.kind === 'video' ? { volume: 0 } : {}),
         };
-        nextClips.push(mainClip);
-        mainClipIds.push(mainClip.id);
-        latestEnd = Math.max(latestEnd, mainClip.start + mainClip.duration);
+        nextClips.push(clip);
+        insertedClipIds.push(clip.id);
+        latestEnd = Math.max(latestEnd, clip.start + clip.duration);
+        return clip;
+      };
 
-        if (asset.kind === 'video') {
-          const audioCount = nextTracks.filter((track) => track.kind === 'audio').length + 1;
-          const audioTrack: TimelineTrack = {
-            id: `track_batch_audio_${asset.id}_${Date.now()}_${index}`,
-            name: `A${audioCount} · ${asset.name}`,
-            kind: 'audio',
-            muted: false,
-            solo: false,
-            locked: false,
-            visible: true,
-            targeted: true,
-            syncLocked: true,
-            height: 54,
-          };
-          nextTracks.push(audioTrack);
+      let visualCursor = Math.max(0, startTime);
+      for (const asset of visualAssets) {
+        const clip = visualTrackId
+          ? insertSequential(asset, 'video', visualTrackId, visualBuilderTrack, visualCursor)
+          : null;
+        if (!clip) continue;
+        visualCursor = clip.start + clip.duration;
+
+        if (asset.kind === 'video' && companionAudioTrackId) {
           const seed = asset.name.split('').reduce((sum, character) => sum + character.charCodeAt(0), 0);
-          nextClips.push(createCompanionAudioClip(
-            mainClip,
-            audioTrack.id,
+          const companion = createCompanionAudioClip(
+            clip,
+            companionAudioTrackId,
             asset.waveform ?? generateWaveformPeaks(seed, 120)
-          ));
+          );
+          nextClips.push(companion);
+          latestEnd = Math.max(latestEnd, companion.start + companion.duration);
         }
-      });
+      }
 
-      if (mainClipIds.length === 0) return;
+      let audioCursor = Math.max(0, startTime);
+      for (const asset of audioAssets) {
+        const clip = userAudioTrackId
+          ? insertSequential(asset, 'audio', userAudioTrackId, audioBuilderTrack, audioCursor)
+          : null;
+        if (!clip) continue;
+        audioCursor = clip.start + clip.duration;
+      }
+
+      if (insertedClipIds.length === 0) return;
       if (latestEnd > composition.duration) {
         const nextDuration = Math.ceil(latestEnd);
         setComposition((current) => ({ ...current, duration: Math.max(current.duration, nextDuration) }));
@@ -1337,13 +1367,12 @@ export default function App() {
       }
 
       commitHistory(nextTracks, nextClips);
-      setSelectedClipId(mainClipIds[mainClipIds.length - 1]);
-      setSelectedClipIds(mainClipIds);
+      setSelectedClipId(insertedClipIds[insertedClipIds.length - 1]);
+      setSelectedClipIds(insertedClipIds);
       setTool('select');
     },
     [assets, tracks, clips, composition.duration, workArea, buildClipFromAsset, insertAssetToTimeline, commitHistory]
   );
-
 
   const handleAddVoiceoverFile = useCallback(
     (file: File) => {
