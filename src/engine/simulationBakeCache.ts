@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { deflateSync, inflateSync } from 'fflate';
+import { parseShared3DScene } from './shared3dScene';
 
 export const SHARED_SIMULATION_BAKE_CACHE_KEY = 'kinetixSimulationBakeCache';
 export const SHARED_SIMULATION_BAKE_VERSION = 1;
@@ -361,25 +362,19 @@ export function getSharedSceneSimulationBakeCacheInfo(
 }
 
 /** Hash scene, timeline, track visibility/solo and sequence settings with bake blobs removed. */
-export function createSharedSimulationBakeSourceHash(
+export function createSharedSceneSimulationBakeSourceHash(
   sharedSceneDocument: string,
   composition: unknown,
   tracks: unknown,
   clips: unknown,
 ): string {
   let cleanDocument = sharedSceneDocument;
-  try {
-    const parsed = JSON.parse(sharedSceneDocument) as { object?: Record<string, unknown> };
-    const strip = (object: unknown) => {
-      if (!object || typeof object !== 'object') return;
-      const node = object as { userData?: Record<string, unknown>; children?: unknown[] };
-      if (node.userData) delete node.userData[SHARED_SIMULATION_BAKE_CACHE_KEY];
-      node.children?.forEach(strip);
-    };
-    strip(parsed.object);
-    cleanDocument = JSON.stringify(parsed);
-  } catch {
-    // Invalid/empty scene documents still receive a deterministic context hash.
+  const parsedScene = parseShared3DScene(sharedSceneDocument);
+  if (parsedScene) {
+    parsedScene.traverse((object) => {
+      delete object.userData[SHARED_SIMULATION_BAKE_CACHE_KEY];
+    });
+    cleanDocument = JSON.stringify(parsedScene.toJSON());
   }
   const source = JSON.stringify({ scene: cleanDocument, composition, tracks, clips });
   let first = 0x811c9dc5;
