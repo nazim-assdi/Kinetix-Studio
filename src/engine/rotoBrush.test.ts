@@ -65,16 +65,3 @@ test('AI matte blend keeps soft pixels and applies positive/negative brush corre
   assert.ok(combined[0] > 80 && combined[0] < 180, 'unpainted soft alpha should remain blended');
 });
 
-test('AI matte blend retains soft alpha and honours foreground/background stroke corrections', () => {
-  const width = 12, height = 12;
-  const ai = new Uint8Array(width * height).fill(128);
-  const guided = new Uint8Array(width * height).fill(128);
-  const combined = combineRotoAiMattes(
-    ai, guided, width, height,
-    [{ x: 0.25, y: 0.25, radius: 0.25 }],
-    [{ x: 0.75, y: 0.75, radius: 0.25 }],
-  );
-  assert.ok(combined[3 * width + 3] > 240);
-  assert.ok(combined[9 * width + 9] < 15);
-  assert.ok(combined[0] > 80 && combined[0] < 180);
-});
