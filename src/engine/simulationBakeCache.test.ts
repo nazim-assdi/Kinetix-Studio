@@ -90,10 +90,14 @@ test('bake cache survives shared scene project serialization and cache blobs do 
   const clips = [{ id: 'model-1', start: 0, duration: 2, kind: 'file' }];
   const initialDocument = serializeShared3DScene(root);
   const sourceHash = createSharedSceneSimulationBakeSourceHash(initialDocument, context, tracks, clips);
-  simulation.userData[SHARED_SIMULATION_BAKE_CACHE_KEY] =
+  const cacheDocumentRoot = parseShared3DScene(initialDocument);
+  assert.ok(cacheDocumentRoot);
+  cacheDocumentRoot.children[0].userData[SHARED_SIMULATION_BAKE_CACHE_KEY] =
     createSharedSimulationBakeCache(layout, frame, 30, 0, sourceHash);
 
-  const savedDocument = serializeShared3DScene(root);
+  // The real bake path attaches blobs to a freshly parsed project document,
+  // then serializes it; this must not change the cache's source fingerprint.
+  const savedDocument = serializeShared3DScene(cacheDocumentRoot);
   const restored = parseShared3DScene(savedDocument);
   assert.ok(restored);
   const restoredSimulation = restored.children[0];
