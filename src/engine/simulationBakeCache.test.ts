@@ -23,7 +23,9 @@ function createFixture() {
   simulation.userData.kinetixSimulationConfig = {
     version: 1, type: 'cloth', settings: { gravity: 9.81 },
   };
-  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(72), 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(72), 3));
   const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
   mesh.userData.kinetixSimulationBakeDynamic = true;
   simulation.add(mesh);
