@@ -1309,7 +1309,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         attachSharedSelection(selected, false);
       }
 
-      const sourceDocument = serializeShared3DScene(sharedRoot);
+      const sourceDocument = sharedSceneDocument.trim()
+        ? sharedSceneDocument
+        : serializeShared3DScene(sharedRoot);
       const sourceHash = createSharedSceneSimulationBakeSourceHash(sourceDocument, composition, tracks, clips);
       const bakeEntries = rebuiltRoots.map((object) => {
         const layout = createSimulationBakeCaptureLayout(object);
@@ -1365,6 +1367,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       }
 
       setSimulationBakeState({ phase: 'baking', progress: 92, message: 'Compressing baked simulation frames...' });
+      const encodedCaches = new Map<string, ReturnType<typeof createSharedSimulationBakeCache>>();
       for (let index = 0; index < bakeEntries.length; index++) {
         if (bakeCancelledRef.current) throw new Error('SIMULATION_BAKE_CANCELLED');
         const entry = bakeEntries[index];
@@ -1375,13 +1378,29 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
           (frameCount - 1) / fps,
           sourceHash,
         );
+        encodedCaches.set(entry.id, cache);
         entry.object.userData.kinetixSimulationBakeCache = cache;
         setSimulationBakeState({
           phase: 'baking',
-          progress: 92 + Math.round(((index + 1) / bakeEntries.length) * 7),
+          progress: 92 + Math.round(((index + 1) / bakeEntries.length) * 4),
           message: `Compressed ${index + 1}/${bakeEntries.length} simulation caches`,
         });
         await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      }
+
+      // Attach cache blobs to a fresh parse of the canonical project document.
+      // The saved source mesh remains at its authored/rest pose; baked frame data
+      // lives only in userData, so reloading cannot accidentally start at frame N.
+      const cacheDocumentRoot = parseShared3DScene(sourceDocument);
+      if (!cacheDocumentRoot) throw new Error('Could not rebuild the canonical shared 3D scene for cache storage.');
+      cacheDocumentRoot.traverse((object) => { delete object.userData.kinetixSimulationBakeCache; });
+      for (const [id, cache] of encodedCaches) {
+        let target: THREE.Object3D | null = null;
+        cacheDocumentRoot.traverse((object) => {
+          if (String(object.userData.kinetixId ?? '') === id) target = object;
+        });
+        if (!target) throw new Error(`Could not find simulation ${id} in the saved project scene.`);
+        target.userData.kinetixSimulationBakeCache = cache;
       }
 
       applySharedSceneKeyframes(sharedRoot, playheadTimeRef.current);
@@ -1389,7 +1408,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         applySharedSimulationBakeFrame(object, playheadTimeRef.current, sourceHash);
       }
       sharedRoot.updateMatrixWorld(true);
-      documentChangeCallbackRef.current?.(serializeShared3DScene(sharedRoot));
+      const bakedDocument = serializeShared3DScene(cacheDocumentRoot);
+      if (!bakedDocument) throw new Error('Could not serialize baked simulation caches into the project.');
+      documentChangeCallbackRef.current?.(bakedDocument);
       if (selectedId) {
         let selected: THREE.Object3D | null = null;
         sharedRoot.traverse((object) => {
