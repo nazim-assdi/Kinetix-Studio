@@ -1550,7 +1550,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     const canvas = canvasRef.current;
     const camera = cameraRef.current;
     const root = sharedSceneRootRef.current;
-    if (!canvas || !camera || !root || isPlayingRef.current) return;
+    if (!canvas || !camera || !root || isPlayingRef.current || simulationBakeRunningRef.current) return;
     const bounds = canvas.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     const ndc = new THREE.Vector2(
@@ -1578,6 +1578,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     ? hasSharedSceneKeyframeAtTime(selectedSharedObjectRef.current, Math.max(0, Math.round(playheadTime * 30) / 30))
     : false;
   const selectedSimulation = selectedSharedObjectRef.current?.userData.kinetixSimulation as SceneSimulationRig | undefined;
+  const bakeBusy = simulationBakeState.phase === 'baking';
   const simulationTitle = selectedSimulation ? ({
     cloth: 'Cloth / Fabric',
     'soft-body': 'PBD Soft Body',
@@ -1642,7 +1643,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             </div>
             <div className="flex flex-wrap items-center gap-1">
               <div className="relative">
-                <button type="button" disabled={isPlaying} onClick={() => setShowAddMenu((open) => !open)}
+                <button type="button" disabled={isPlaying || bakeBusy} onClick={() => setShowAddMenu((open) => !open)}
                   aria-expanded={showAddMenu} title="Add a Three.js object to the Kinetix 3D scene"
                   className="rounded bg-[#24517B] px-2 py-1 text-[9px] font-semibold text-white hover:bg-[#326A9F] disabled:opacity-40">+ Add 3D</button>
                 {showAddMenu && (
@@ -1658,7 +1659,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
                 )}
               </div>
               <div className="relative">
-                <button type="button" disabled={isPlaying} onClick={() => setShowSimulationMenu((open) => !open)}
+                <button type="button" disabled={isPlaying || bakeBusy} onClick={() => setShowSimulationMenu((open) => !open)}
                   aria-expanded={showSimulationMenu} title="Add a physics simulation to the shared Kinetix 3D scene"
                   className="rounded border border-[#42628A] px-2 py-1 text-[9px] font-semibold text-[#CDE3FB] hover:bg-[#203D58] disabled:opacity-40">+ Add Sim</button>
                 {showSimulationMenu && (
@@ -1684,7 +1685,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
               </button>}
               <span className="mx-0.5 h-4 w-px bg-[#35475E]" />
               {(['translate', 'rotate', 'scale'] as const).map((mode) => (
-                <button key={mode} type="button" disabled={!sharedSceneSelectedObjectId || isPlaying}
+                <button key={mode} type="button" disabled={!sharedSceneSelectedObjectId || isPlaying || bakeBusy}
                   aria-pressed={gizmoMode === mode} onClick={() => setGizmoMode(mode)}
                   title={mode === 'translate' ? 'Move selected 3D object' : mode === 'rotate' ? 'Rotate selected 3D object' : 'Scale selected 3D object'}
                   className={'rounded px-2 py-1 text-[9px] ' + (gizmoMode === mode ? 'bg-[#24517B] text-white' : 'text-[#9FB4CB] hover:bg-[#203144] disabled:opacity-40')}>
@@ -1714,7 +1715,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             </div>
             <div className="mb-3 rounded border border-[#2D4965] bg-[#111F2E] p-2">
               <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                <button type="button" disabled={isPlaying || exportMode || simulationBakeState.phase === 'baking'}
+                <button type="button" disabled={isPlaying || exportMode || bakeBusy}
                   onClick={() => void runSimulationBake()}
                   title="Bake every simulation in this shared scene from sequence start using the deterministic 60 Hz CPU solver"
                   className="rounded bg-[#245A83] px-2.5 py-1.5 text-[9px] font-semibold text-white hover:bg-[#2E719F] disabled:opacity-40">
@@ -1724,7 +1725,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
                   <button type="button" onClick={() => { bakeCancelledRef.current = true; }}
                     className="rounded border border-[#81515B] px-2 py-1.5 text-[9px] text-[#F1BBC3] hover:bg-[#3A242B]">Cancel</button>
                 ) : simulationBakeInfo.total > 0 ? (
-                  <button type="button" disabled={isPlaying || exportMode} onClick={clearSimulationBake}
+                  <button type="button" disabled={isPlaying || exportMode || bakeBusy} onClick={clearSimulationBake}
                     className="rounded border border-[#52677E] px-2 py-1.5 text-[9px] text-[#BBD0E6] hover:bg-[#203144] disabled:opacity-40">Clear Bake</button>
                 ) : null}
               </div>
@@ -1757,7 +1758,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
               ['damping', 'Damping', 0.9, 0.999, 0.001],
             ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
               <label key={field} className="mb-2 block text-[9px] text-[#C4D2E0]">{label} · {Number(selectedSimulation.settings[field] ?? 0).toFixed(field === 'damping' ? 3 : 2)}
-                <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying || simulationBakeState.phase === 'baking'}
+                <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying || bakeBusy}
                   onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
                   onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
                   className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
