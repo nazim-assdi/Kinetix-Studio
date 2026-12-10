@@ -4633,7 +4633,7 @@ export default function App() {
     handleExportProjectFile,
   ]);
 
-  const handleUpdateColorGraph = useCallback((clipId: string, colorGraph: ColorNodeGraph) => {
+  const handleUpdateColorGraph = useCallback((clipId: string, colorGraph: ColorNodeGraph, recordHistory = true) => {
     updateClipById(clipId, (clip) => {
       const hasEnabledGradeNode = colorGraph.nodes.some((node) =>
         node.kind !== 'input' && node.kind !== 'output' && node.enabled
@@ -4642,7 +4642,7 @@ export default function App() {
         ? (evaluateColorNodeGraph(colorGraph, { ...DEFAULT_COLOR_GRADE, ...(clip.colorGrade ?? {}), enabled: true }) ?? clip.colorGrade)
         : { ...DEFAULT_COLOR_GRADE, enabled: false };
       return { ...clip, colorGraph, colorGrade };
-    }, true);
+    }, recordHistory);
   }, [updateClipById]);
 
   const handleUpdateFusionGraph = useCallback(

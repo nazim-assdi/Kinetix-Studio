@@ -11,10 +11,14 @@ const labels: Record<ColorNodeKind, string> = { input: 'MEDIA IN', primary: 'PRI
 export const ColorNodeGraphEditor: React.FC<Props> = ({ graph, selectedNodeId, onSelectNode, onChange }) => {
   const [pendingSource, setPendingSource] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [dragPreview, setDragPreview] = useState<{ id: string; x: number; y: number } | null>(null);
   const drag = useRef<{ id: string; pointerId: number; startX: number; startY: number; x: number; y: number } | null>(null);
-  const width = Math.max(920, ...graph.nodes.map((node) => node.x + NODE_WIDTH + 40));
-  const height = Math.max(210, ...graph.nodes.map((node) => node.y + NODE_HEIGHT + 40));
-  const positions = useMemo(() => new Map(graph.nodes.map((node) => [node.id, node])), [graph.nodes]);
+  const displayNodes = dragPreview
+    ? graph.nodes.map((node) => node.id === dragPreview.id ? { ...node, x: dragPreview.x, y: dragPreview.y } : node)
+    : graph.nodes;
+  const width = Math.max(920, ...displayNodes.map((node) => node.x + NODE_WIDTH + 40));
+  const height = Math.max(210, ...displayNodes.map((node) => node.y + NODE_HEIGHT + 40));
+  const positions = useMemo(() => new Map(displayNodes.map((node) => [node.id, node])), [displayNodes]);
 
   const addNode = (kind: Exclude<ColorNodeKind, 'input' | 'output'>) => {
     const existing = graph.nodes.find((node) => node.kind === kind);
@@ -44,11 +48,24 @@ export const ColorNodeGraphEditor: React.FC<Props> = ({ graph, selectedNodeId, o
   };
   const moveDrag = (event: React.PointerEvent<HTMLDivElement>) => {
     const origin = drag.current; if (!origin || origin.pointerId !== event.pointerId) return;
-    onChange(updateColorNode(graph, origin.id, { x: Math.max(0, origin.x + event.clientX - origin.startX), y: Math.max(0, origin.y + event.clientY - origin.startY) }));
+    const x = Math.max(0, origin.x + event.clientX - origin.startX);
+    const y = Math.max(0, origin.y + event.clientY - origin.startY);
+    setDragPreview({ id: origin.id, x, y });
   };
   const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const origin = drag.current;
+    if (!origin || origin.pointerId !== event.pointerId) return;
+    drag.current = null;
+    setDragPreview(null);
+    const x = Math.max(0, origin.x + event.clientX - origin.startX);
+    const y = Math.max(0, origin.y + event.clientY - origin.startY);
+    onChange(updateColorNode(graph, origin.id, { x, y }));
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+  const cancelDrag = (event: React.PointerEvent<HTMLDivElement>) => {
     if (drag.current?.pointerId !== event.pointerId) return;
     drag.current = null;
+    setDragPreview(null);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
   return <div className="space-y-2 rounded-lg border border-[#303744] bg-[#0B0E13] p-2" data-testid="color-node-graph">
@@ -59,11 +76,11 @@ export const ColorNodeGraphEditor: React.FC<Props> = ({ graph, selectedNodeId, o
     {pendingSource && <div className="flex items-center justify-between rounded border border-[#35527B] bg-[#142338] p-1.5 text-[9px] text-[#C7DFFF]"><span>Choose an input port to connect from {graph.nodes.find((node) => node.id === pendingSource)?.label}</span><button type="button" onClick={() => setPendingSource(null)} aria-label="Cancel connection"><X className="h-3 w-3" /></button></div>}
     {error && <div role="alert" className="rounded border border-[#71313B] bg-[#321B20] p-1.5 text-[9px] text-[#FCA5A5]">{error}</div>}
     <div className="overflow-auto rounded border border-[#242D3A]">
-      <div className="relative" style={{ width, height, backgroundImage: 'radial-gradient(rgba(148,163,184,0.16) 1px, transparent 1px)', backgroundSize: '18px 18px' }} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
+      <div className="relative" style={{ width, height, backgroundImage: 'radial-gradient(rgba(148,163,184,0.16) 1px, transparent 1px)', backgroundSize: '18px 18px' }} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={cancelDrag}>
         <svg className="pointer-events-none absolute inset-0" width={width} height={height}>
           {graph.connections.map((edge) => { const from = positions.get(edge.from), to = positions.get(edge.to); if (!from || !to) return null; const x1 = from.x + NODE_WIDTH, y1 = from.y + NODE_HEIGHT / 2, x2 = to.x, y2 = to.y + NODE_HEIGHT / 2, bend = Math.max(42, Math.abs(x2 - x1) * 0.42); return <path key={edge.id} d={'M ' + x1 + ' ' + y1 + ' C ' + (x1 + bend) + ' ' + y1 + ', ' + (x2 - bend) + ' ' + y2 + ', ' + x2 + ' ' + y2} fill="none" stroke="#8B78BD" strokeWidth="2.2" opacity="0.85" />; })}
         </svg>
-        {graph.nodes.map((node) => <div key={node.id} onPointerDown={(event) => startDrag(event, node.id)} style={{ left: node.x, top: node.y, width: NODE_WIDTH, height: NODE_HEIGHT }} className={'absolute rounded-md border shadow-lg select-none ' + (selectedNodeId === node.id ? 'border-[#A78BFA] ring-1 ring-[#A78BFA]/35 ' : 'border-[#394457] ') + (node.enabled ? 'bg-[#191D28]' : 'bg-[#11141A] opacity-55')}>
+        {displayNodes.map((node) => <div key={node.id} onPointerDown={(event) => startDrag(event, node.id)} style={{ left: node.x, top: node.y, width: NODE_WIDTH, height: NODE_HEIGHT }} className={'absolute rounded-md border shadow-lg select-none ' + (selectedNodeId === node.id ? 'border-[#A78BFA] ring-1 ring-[#A78BFA]/35 ' : 'border-[#394457] ') + (node.enabled ? 'bg-[#191D28]' : 'bg-[#11141A] opacity-55')}>
           <div className="flex h-7 items-center justify-between gap-1 rounded-t-md border-b border-[#303747] bg-[#262438] px-2 cursor-grab active:cursor-grabbing"><button type="button" onClick={() => onSelectNode(node.id)} className="min-w-0 flex-1 truncate text-left text-[10px] font-semibold text-[#F1EAFE]">{node.label}</button><span className="text-[7px] font-mono text-[#A89AC7]">{labels[node.kind]}</span></div>
           <div className="flex h-9 items-center justify-between px-2">
             <button type="button" onClick={() => connect(node.id, 'input')} title="Connect input" className={'h-4 w-4 rounded-full border ' + (pendingSource ? 'border-white bg-[#60A5FA]' : 'border-[#8793A6] bg-[#313C50]')} />

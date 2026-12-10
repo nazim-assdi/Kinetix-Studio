@@ -38,14 +38,19 @@ export const VideoScopesPanel: React.FC<VideoScopesPanelProps> = ({
 
       if (programCanvas && programCanvas.width > 0 && programCanvas.height > 0) {
         try {
+          const maxSampleWidth = 160;
+          const maxSampleHeight = 90;
+          const scale = Math.min(maxSampleWidth / programCanvas.width, maxSampleHeight / programCanvas.height);
+          const sampleWidth = Math.max(1, Math.round(programCanvas.width * scale));
+          const sampleHeight = Math.max(1, Math.round(programCanvas.height * scale));
           const sampleCanvas = document.createElement('canvas');
-          sampleCanvas.width = 160;
-          sampleCanvas.height = 90;
+          sampleCanvas.width = sampleWidth;
+          sampleCanvas.height = sampleHeight;
           const sctx = sampleCanvas.getContext('2d');
           if (sctx) {
-            sctx.drawImage(programCanvas, 0, 0, 160, 90);
-            const img = sctx.getImageData(0, 0, 160, 90);
-            scopes = computeVideoScopes(img.data, 160, 90);
+            sctx.drawImage(programCanvas, 0, 0, sampleWidth, sampleHeight);
+            const img = sctx.getImageData(0, 0, sampleWidth, sampleHeight);
+            scopes = computeVideoScopes(img.data, sampleWidth, sampleHeight);
           }
         } catch {
           scopes = null;

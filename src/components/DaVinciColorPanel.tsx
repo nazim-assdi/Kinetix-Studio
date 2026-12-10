@@ -13,7 +13,7 @@ interface DaVinciColorPanelProps {
   playheadTime?: number;
   scopeRefreshKey?: string;
   onUpdateColorGrade: (clipId: string, grade: ColorWheelGrade) => void;
-  onUpdateColorGraph: (clipId: string, graph: ColorNodeGraph) => void;
+  onUpdateColorGraph: (clipId: string, graph: ColorNodeGraph, recordHistory?: boolean) => void;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -311,13 +311,20 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   const activeColorNode = colorGraph.nodes.find((node) => node.id === selectedColorNodeId && node.kind !== 'input' && node.kind !== 'output')
     ?? colorGraph.nodes.find((node) => node.kind === 'primary')!;
   const grade: ColorWheelGrade = { ...DEFAULT_COLOR_GRADE, ...(activeColorNode.grade ?? {}), enabled: true };
+  const pendingGradeHistoryRef = useRef(false);
+
   const patchGrade = (patch: Partial<ColorWheelGrade>) => {
     const nodeGrade = { ...(activeColorNode.grade ?? {}), ...patch, enabled: true };
     const enabledGraph = updateColorNode(colorGraph, activeColorNode.id, { enabled: true });
     const nextGraph = updateColorNodeGrade(enabledGraph, activeColorNode.id, nodeGrade as ColorWheelGrade);
     // The graph callback syncs graph + compatibility grade in one state update.
-    if (selectedClip.colorGraph) onUpdateColorGraph(selectedClip.id, nextGraph);
-    else onUpdateColorGrade(selectedClip.id, { ...grade, ...patch, enabled: true });
+    if (selectedClip.colorGraph) {
+      const recordHistory = !pendingGradeHistoryRef.current;
+      pendingGradeHistoryRef.current = true;
+      onUpdateColorGraph(selectedClip.id, nextGraph, recordHistory);
+    } else {
+      onUpdateColorGrade(selectedClip.id, { ...grade, ...patch, enabled: true });
+    }
   };
   const secondary = { ...DEFAULT_HSL_SECONDARY, ...(grade.hslSecondary ?? {}) };
   const rgbCurves = grade.rgbCurves ?? DEFAULT_RGB_CURVES;
@@ -418,7 +425,18 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   };
 
   return (
-    <div className="space-y-2.5 p-1" data-testid="davinci-color-panel">
+    <div
+      className="space-y-2.5 p-1"
+      data-testid="davinci-color-panel"
+      onPointerUp={() => { pendingGradeHistoryRef.current = false; }}
+      onPointerCancel={() => { pendingGradeHistoryRef.current = false; }}
+      onKeyUpCapture={() => { pendingGradeHistoryRef.current = false; }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          pendingGradeHistoryRef.current = false;
+        }
+      }}
+    >
       <ColorNodeGraphEditor graph={colorGraph} selectedNodeId={activeColorNode.id} onSelectNode={setSelectedColorNodeId} onChange={(nextGraph) => onUpdateColorGraph(selectedClip.id, nextGraph)} />
       <VideoScopesPanel playheadTime={playheadTime} gradeSignature={gradeSignature} scopeRefreshKey={scopeRefreshKey} />
 
@@ -509,7 +527,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
 <details className="rounded border border-[#303744] bg-[#12151A]">
         <summary className="cursor-pointer select-none px-2.5 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#E3E9F2]">3 · Curves</summary>
         <div className="space-y-2.5 border-t border-[#272E39] p-2.5">
-          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#9EADC0]">RGB Curves · Master / Red / Green / Blue</div>
+          <div className="text-[9px] font-semibold uppercase tracking-wider text-[#9EADC0]">RGB Tonal Curves · Master / Red / Green / Blue</div>
           {(['master', 'red', 'green', 'blue'] as const).map((channel) => (
             <div key={channel} className="rounded border border-[#2B303A] bg-[#0E1013] p-2">
               <div className="mb-2 text-[10px] font-semibold capitalize text-[#D0D8E4]">{channel}</div>
@@ -526,7 +544,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
             </div>
           ))}
           <div className="border-t border-[#303744] pt-2">
-            <div className="mb-2 text-[9px] font-semibold uppercase tracking-wider text-[#9EADC0]">Secondary Curves</div>
+            <div className="mb-2 text-[9px] font-semibold uppercase tracking-wider text-[#9EADC0]">5-Point Curve Parameters</div>
             {CURVE_NAMES.map((curve) => (
               <CurveControl key={curve.key} label={curve.label} min={curve.min} max={curve.max}
                 values={secondaryCurves[curve.key]}
@@ -589,10 +607,10 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
             </div>
           </div>
           <div className="rounded border border-[#2B303A] bg-[#0E1013] p-2">
-            <div className="mb-2 text-[10px] font-semibold text-[#CBD5E1]">Refine · Denoise / Blur / Feather</div>
+            <div className="mb-2 text-[10px] font-semibold text-[#CBD5E1]">Selection Refinement · Threshold / Feather</div>
             <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
-              <GradeSlider label="Denoise" value={secondary.denoise ?? 0} min={0} max={100} disabled={!secondary.enabled} onChange={(denoise) => patchGrade({ hslSecondary: { ...secondary, denoise } })} />
-              <GradeSlider label="Blur" value={secondary.blur ?? 0} min={0} max={100} disabled={!secondary.enabled} onChange={(blur) => patchGrade({ hslSecondary: { ...secondary, blur } })} />
+              <GradeSlider label="Matte Threshold" value={secondary.denoise ?? 0} min={0} max={100} disabled={!secondary.enabled} onChange={(denoise) => patchGrade({ hslSecondary: { ...secondary, denoise } })} />
+              <GradeSlider label="Extra Edge Feather" value={secondary.blur ?? 0} min={0} max={100} disabled={!secondary.enabled} onChange={(blur) => patchGrade({ hslSecondary: { ...secondary, blur } })} />
               <div className="col-span-2"><GradeSlider label="Feather / Softness" value={secondary.softness} min={0} max={100} disabled={!secondary.enabled} onChange={(softness) => patchGrade({ hslSecondary: { ...secondary, softness } })} /></div>
             </div>
           </div>

@@ -23,8 +23,9 @@ export interface VideoScopesData {
 }
 
 /**
- * Computes DaVinci Resolve-grade Waveform, RGB Parade, Histogram, and Vectorscope
- * from raw RGBA pixel buffer using strided sampling for smooth 30fps performance.
+ * Computes lightweight preview Waveform, RGB Parade, Histogram, and Vectorscope
+ * data from an RGBA sample. These scopes are diagnostic previews, not calibrated
+ * broadcast/reference instruments.
  */
 export function computeVideoScopes(
   rgba: Uint8ClampedArray,

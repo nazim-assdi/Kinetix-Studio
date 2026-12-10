@@ -194,7 +194,7 @@ interface ProjectBinPanelProps {
   onPreviewRecordedSfx?: (src: string) => void;
   onAddRecordedSfxToTimeline?: (preset: MotionPresetItem) => void;
   onUpdateColorGrade: (clipId: string, grade: ColorWheelGrade) => void;
-  onUpdateColorGraph: (clipId: string, graph: ColorNodeGraph) => void;
+  onUpdateColorGraph: (clipId: string, graph: ColorNodeGraph, recordHistory?: boolean) => void;
   onUpdateTrackData: (clipId: string, data: MotionTrackData) => void;
   onApplyTrackToLayer: (sourceClipId: string, targetClipId: string) => void;
   onApplyCameraTrack: (targetCameraId: string | null, sourceClipId: string, solution: CameraTrackSolution) => void;
