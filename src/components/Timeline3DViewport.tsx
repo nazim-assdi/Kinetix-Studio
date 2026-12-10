@@ -1309,9 +1309,22 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         attachSharedSelection(selected, false);
       }
 
-      const sourceDocument = sharedSceneDocument.trim()
+      const canonicalInput = sharedSceneDocument.trim()
         ? sharedSceneDocument
         : serializeShared3DScene(sharedRoot);
+      const cacheDocumentRoot = parseShared3DScene(canonicalInput);
+      if (!cacheDocumentRoot) throw new Error('Could not rebuild the canonical shared 3D scene for cache storage.');
+      cacheDocumentRoot.traverse((object) => { delete object.userData.kinetixSimulationBakeCache; });
+      for (const runtimeObject of rebuiltRoots) {
+        const id = String(runtimeObject.userData.kinetixId ?? '');
+        let canonicalObject: THREE.Object3D | null = null;
+        cacheDocumentRoot.traverse((object) => {
+          if (String(object.userData.kinetixId ?? '') === id) canonicalObject = object;
+        });
+        if (!canonicalObject) throw new Error(`Could not find simulation ${id} in the saved project scene.`);
+        canonicalObject.userData.kinetixSimulationConfig = JSON.parse(JSON.stringify(runtimeObject.userData.kinetixSimulationConfig));
+      }
+      const sourceDocument = serializeShared3DScene(cacheDocumentRoot);
       const sourceHash = createSharedSceneSimulationBakeSourceHash(sourceDocument, composition, tracks, clips);
       const bakeEntries = rebuiltRoots.map((object) => {
         const layout = createSimulationBakeCaptureLayout(object);
@@ -1388,12 +1401,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
       }
 
-      // Attach cache blobs to a fresh parse of the canonical project document.
-      // The saved source mesh remains at its authored/rest pose; baked frame data
-      // lives only in userData, so reloading cannot accidentally start at frame N.
-      const cacheDocumentRoot = parseShared3DScene(sourceDocument);
-      if (!cacheDocumentRoot) throw new Error('Could not rebuild the canonical shared 3D scene for cache storage.');
-      cacheDocumentRoot.traverse((object) => { delete object.userData.kinetixSimulationBakeCache; });
+      // The saved source mesh remains at its authored/rest pose; baked frame
+      // data lives only in userData, so reloading cannot start at frame N.
       for (const [id, cache] of encodedCaches) {
         let target: THREE.Object3D | null = null;
         cacheDocumentRoot.traverse((object) => {
