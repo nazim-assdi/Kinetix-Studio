@@ -467,7 +467,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
   const q = query.trim().toLowerCase();
   const filteredAssets = assets.filter((a) => a.name.toLowerCase().includes(q));
-  const handleProjectAssetSelection = (assetId: string, event: React.MouseEvent<HTMLDivElement>) => {
+  const handleProjectAssetSelection = (assetId: string, event: Pick<React.MouseEvent<HTMLDivElement>, 'shiftKey' | 'ctrlKey' | 'metaKey'>) => {
     const visibleIds = filteredAssets.map((asset) => asset.id);
     const anchorId = assetSelectionAnchorRef.current;
     let nextIds: string[];
@@ -959,7 +959,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
-                      handleProjectAssetSelection(asset.id, event as unknown as React.MouseEvent<HTMLDivElement>);
+                      handleProjectAssetSelection(asset.id, event);
                     }
                   }}
                   onDragStart={(e) => {
