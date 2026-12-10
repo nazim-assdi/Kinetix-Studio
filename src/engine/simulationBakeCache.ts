@@ -71,7 +71,7 @@ export function createSimulationBakeCaptureLayout(root: THREE.Object3D): Simulat
   let stride = 0;
   root.traverse((object) => {
     const path = getObjectPath(root, object);
-    if (!path) return;
+    if (!path || object.userData.kinetixSimulationBakeDynamic !== true) return;
     const mesh = object as THREE.Mesh;
     const instanced = object as THREE.InstancedMesh;
     const geometry = mesh.geometry;
