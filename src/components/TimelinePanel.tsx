@@ -3296,7 +3296,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     min="0.05"
                     step="0.001"
                     value={speedDurationDialog.duration}
-                    disabled={speedDurationDialog.linked}
                     onChange={(event) => updateSpeedDialogDuration(event.target.value)}
                     onKeyDown={(event) => { if (event.key === 'Enter') applySpeedDurationDialog(); }}
                     className="w-full rounded border border-[#3A4B62] bg-[#0D131C] px-2.5 py-2 text-right font-mono text-[12px] text-[#93C5FD] outline-none focus:border-[#60A5FA] disabled:opacity-45"
