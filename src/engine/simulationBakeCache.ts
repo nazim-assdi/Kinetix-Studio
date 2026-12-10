@@ -242,20 +242,23 @@ export function createSharedSimulationBakeCache(
 
 function isCache(value: unknown): value is SharedSimulationBakeCache {
   const cache = value as Partial<SharedSimulationBakeCache> | null;
+  const frameOffsets = cache?.frameOffsets;
+  const rawByteLength = cache?.rawByteLength;
   return Boolean(cache && cache.version === SHARED_SIMULATION_BAKE_VERSION &&
     Number.isFinite(cache.fps) && Number(cache.fps) > 0 &&
     Number.isInteger(cache.frameCount) && Number(cache.frameCount) > 0 &&
-    Array.isArray(cache.entries) && Array.isArray(cache.frameOffsets) &&
-    cache.frameOffsets.length === cache.frameCount &&
-    cache.rawByteLength % Float32Array.BYTES_PER_ELEMENT === 0 &&
-    cache.frameOffsets.every((offset, index) =>
+    Array.isArray(cache.entries) && Array.isArray(frameOffsets) &&
+    typeof rawByteLength === 'number' &&
+    Number.isInteger(rawByteLength) && rawByteLength > 0 &&
+    frameOffsets.length === cache.frameCount &&
+    rawByteLength % Float32Array.BYTES_PER_ELEMENT === 0 &&
+    frameOffsets.every((offset, index) =>
       Number.isInteger(offset) && offset >= 0 &&
-      offset < Number(cache.rawByteLength) / Float32Array.BYTES_PER_ELEMENT &&
-      (index === 0 || offset > cache.frameOffsets[index - 1])) &&
-    (cache.frameOffsets[0] === 0) &&
+      offset < rawByteLength / Float32Array.BYTES_PER_ELEMENT &&
+      (index === 0 || offset > frameOffsets[index - 1])) &&
+    frameOffsets[0] === 0 &&
     typeof cache.sourceHash === 'string' &&
-    typeof cache.compressedBase64 === 'string' &&
-    Number.isInteger(cache.rawByteLength) && Number(cache.rawByteLength) > 0);
+    typeof cache.compressedBase64 === 'string');
 }
 
 export function hasValidSharedSimulationBake(object: THREE.Object3D, sourceHash: string): boolean {
