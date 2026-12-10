@@ -223,20 +223,6 @@ function getDecodedFrames(cache: SharedSimulationBakeCache): Float32Array | null
   }
 }
 
-function applyAttribute(
-  attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined,
-  source: Float32Array,
-  offset: number,
-  length: number,
-): number {
-  if (!length) return offset;
-  if (!attribute || attribute.array.length !== length) return -1;
-  const array = attribute.array as unknown as { [index: number]: number };
-  for (let index = 0; index < length; index++) array[index] = source[offset + index];
-  attribute.needsUpdate = true;
-  return offset + length;
-}
-
 /** Apply a baked simulation pose at arbitrary time, interpolating cache samples. */
 export function applySharedSimulationBakeFrame(
   object: THREE.Object3D,
@@ -266,7 +252,6 @@ export function applySharedSimulationBakeFrame(
     const rawDrawCount = interpolate(frames[frameA + 2], frames[frameB + 2]);
     geometry?.setDrawRange(drawStart, rawDrawCount < 0 ? Infinity : Math.max(0, Math.round(rawDrawCount)));
     let sourceOffset = frameA + 3;
-    let targetOffset = 0;
     const positionLength = entry.positionLength;
     const normalLength = entry.normalLength;
     const matrixLength = entry.instanceMatrixLength;
@@ -280,7 +265,6 @@ export function applySharedSimulationBakeFrame(
       }
       attribute.needsUpdate = true;
       sourceOffset += positionLength;
-      targetOffset = sourceOffset;
     }
     if (normalLength) {
       const attribute = geometry?.getAttribute('normal') as THREE.BufferAttribute | undefined;
@@ -323,7 +307,6 @@ export function applySharedSimulationBakeFrame(
     if (instanced.isInstancedMesh && (matrixLength || colorLength)) {
       instanced.computeBoundingSphere();
     }
-    void targetOffset;
   }
   object.updateMatrixWorld(true);
   return true;
