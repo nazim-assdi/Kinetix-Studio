@@ -839,16 +839,25 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             if (record.kinetixVideoTexture) record.kinetixVideoTexture.needsUpdate = true;
           });
         };
-        const stepSimulations = (stepDelta: number) => {
+        const stepSimulations = (stepDelta: number, simulationTime: number) => {
           const simulationRoot = sharedSceneRootRef.current;
           if (!simulationRoot) return;
-          const broadPhase = triangleColliderBroadPhaseRef.current;
-          broadPhase.update(collectTriangleColliderMeshes(scene));
           const simulations: THREE.Object3D[] = [];
           simulationRoot.traverse((object) => {
             if (object.userData.kinetixSimulation) simulations.push(object);
           });
+          const liveSimulations: THREE.Object3D[] = [];
+          // Apply every valid baked pose first so live solvers colliding against
+          // a baked simulation see the exact cached geometry for this timestamp.
           for (const object of simulations) {
+            if (!applySharedSimulationBakeFrame(object, simulationTime, simulationBakeSourceHashRef.current)) {
+              liveSimulations.push(object);
+            }
+          }
+          if (!liveSimulations.length) return;
+          const broadPhase = triangleColliderBroadPhaseRef.current;
+          broadPhase.update(collectTriangleColliderMeshes(scene));
+          for (const object of liveSimulations) {
             const rig = object.userData.kinetixSimulation as SceneSimulationRig;
             rig.step(stepDelta, undefined, broadPhase);
             if (rig.type !== 'fluid' && rig.type !== 'hair') {
@@ -866,7 +875,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
           const fixedStep = 1 / 60;
           let simulationSteps = 0;
           while (exportSimulationAccumulatorRef.current + 1e-8 >= fixedStep && simulationSteps < 16) {
-            stepSimulations(fixedStep);
+            stepSimulations(fixedStep, playheadTimeRef.current);
             exportSimulationAccumulatorRef.current -= fixedStep;
             simulationSteps += 1;
           }
@@ -879,7 +888,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
 
         if (isPlayingRef.current) {
           markVideoTexturesDirty();
-          stepSimulations(delta);
+          stepSimulations(delta, playheadTimeRef.current);
         }
         rendererRef.current.render(scene, camera);
         frameRequestRef.current = requestAnimationFrame(tick);
