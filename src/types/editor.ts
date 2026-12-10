@@ -202,7 +202,19 @@ export interface SpeedRampPoint {
   id: string;
   /** Clip-local timeline time in seconds. */
   time: number;
+  /** Playback-rate multiplier: 0.5 = half speed, 2 = double speed. */
   speed: number;
+}
+
+export interface ClipSpeedChangeOptions {
+  preserveDuration?: boolean;
+  ripple?: boolean;
+  reversed?: boolean;
+  /** Browser media-element pitch preservation for audio clips. */
+  maintainAudioPitch?: boolean;
+  /** Rate Stretch overrides. */
+  newStartTime?: number;
+  newDuration?: number;
 }
 
 export type TrackMatteMode = 'none' | 'alpha' | 'alpha-inverted' | 'luma';
@@ -894,6 +906,7 @@ export interface TimelineClip {
   speed?: number; // 0.01 .. 100 (default 1)
   speedRamp?: SpeedRampPoint[];
   reversed?: boolean;
+  maintainAudioPitch?: boolean;
   /** Marks a recorded/dialogue clip as a voiceover source for automatic music ducking. */
   isVoiceover?: boolean;
   duckingEnabled?: boolean;

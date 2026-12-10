@@ -42,9 +42,16 @@ import {
   TimelineTransition,
   ToolMode,
   WorkAreaRange,
+  ClipSpeedChangeOptions,
+  SpeedRampPoint,
 } from '../types/editor';
 import { clamp, findSnapTime, formatRulerTime, formatTimecode } from '../engine/timecode';
-import { speedDurationPercentToPlaybackRate } from '../engine/keyframes';
+import {
+  getClipSpeedAtLocalTime,
+  getClipSourceElapsedTime,
+  playbackRateToSpeedDurationPercent,
+  speedDurationPercentToPlaybackRate,
+} from '../engine/keyframes';
 import {
   DEFAULT_TIMELINE_TRANSITION,
   findAdjacentOutgoingClip,
@@ -313,7 +320,8 @@ interface TimelinePanelProps {
   onSetTransitionAtEditPoint?: (incomingClipId: string, transition: TimelineTransition | null) => void;
   onMoveClips?: (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => void;
   onDeleteClips?: (clipIds: string[]) => void;
-  onSetClipSpeed?: (clipIds: string[], speed: number) => void;
+  onSetClipSpeed?: (clipIds: string[], speed: number, options?: ClipSpeedChangeOptions) => void;
+  onUpdateSpeedRamp?: (clipId: string, points: SpeedRampPoint[]) => void;
   onToggleLayerSwitch?: (clipId: string, flag: 'enabled' | 'locked' | 'solo' | 'is3D' | 'motionBlur') => void;
   onAddLayer?: (kind: MediaKind, shapeType?: ShapeLayerProps['shapeType'], solidColor?: string) => void;
   onNestSelection?: (clipIds: string[]) => void;
@@ -380,6 +388,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onMoveClips,
   onDeleteClips,
   onSetClipSpeed,
+  onUpdateSpeedRamp,
   onToggleLayerSwitch,
   onAddLayer,
   onNestSelection,
@@ -431,6 +440,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
   const [layerContextMenu, setLayerContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
   const [motionBlurMenu, setMotionBlurMenu] = useState<{ x: number; y: number } | null>(null);
+  const [speedDurationDialog, setSpeedDurationDialog] = useState<{
+    clipIds: string[];
+    speed: string;
+    duration: string;
+    linked: boolean;
+    reversed: boolean;
+    ripple: boolean;
+    maintainAudioPitch: boolean;
+  } | null>(null);
+  const [rateStretchPreview, setRateStretchPreview] = useState<{
+    clipId: string; start: number; duration: number; speed: number;
+  } | null>(null);
 
   useEffect(() => {
     const onRevealAnimatedProperties = (event: KeyboardEvent) => {
@@ -982,6 +1003,91 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const factor = direction === 'in' ? 1.2 : 1 / 1.2;
     setPxPerSecond((value) => clamp(Math.round(value * factor), 4, maxTimelineZoom));
   };
+  const openSpeedDurationDialog = (clipIds: string[]) => {
+    const ids = Array.from(new Set(clipIds)).filter((id) => {
+      const clip = clips.find((item) => item.id === id);
+      const track = clip ? tracks.find((item) => item.id === clip.trackId) : undefined;
+      return Boolean(clip && !clip.locked && !track?.locked && (clip.kind === 'video' || clip.kind === 'audio'));
+    });
+    const primary = clips.find((clip) => clip.id === (selectedClipId && ids.includes(selectedClipId) ? selectedClipId : ids[0]));
+    if (!primary || !ids.length || !onSetClipSpeed) return;
+    setSpeedDurationDialog({
+      clipIds: [primary.id, ...ids.filter((id) => id !== primary.id)],
+      speed: String(playbackRateToSpeedDurationPercent(primary.speed ?? 1)),
+      duration: primary.duration.toFixed(3),
+      linked: true,
+      reversed: Boolean(primary.reversed),
+      ripple: false,
+      maintainAudioPitch: Boolean(primary.maintainAudioPitch),
+    });
+    setLayerContextMenu(null);
+  };
+
+  const updateSpeedDialogSpeed = (value: string) => {
+    setSpeedDurationDialog((current) => {
+      if (!current) return current;
+      const next = { ...current, speed: value };
+      const clip = clips.find((item) => item.id === current.clipIds[0]);
+      const percent = Number(value);
+      if (current.linked && clip && Number.isFinite(percent) && percent > 0) {
+        const sourceSpan = Math.max(0.01, getClipSourceElapsedTime(clip, clip.duration));
+        next.duration = (sourceSpan / speedDurationPercentToPlaybackRate(percent)).toFixed(3);
+      }
+      return next;
+    });
+  };
+
+  const updateSpeedDialogDuration = (value: string) => {
+    setSpeedDurationDialog((current) => {
+      if (!current) return current;
+      const next = { ...current, duration: value };
+      const clip = clips.find((item) => item.id === current.clipIds[0]);
+      const duration = Number(value);
+      if (current.linked && clip && Number.isFinite(duration) && duration > 0) {
+        const sourceSpan = Math.max(0.01, getClipSourceElapsedTime(clip, clip.duration));
+        next.speed = String(playbackRateToSpeedDurationPercent(sourceSpan / duration));
+      }
+      return next;
+    });
+  };
+
+  const applySpeedDurationDialog = () => {
+    if (!speedDurationDialog || !onSetClipSpeed) return;
+    const percent = Number(speedDurationDialog.speed);
+    const duration = Number(speedDurationDialog.duration);
+    if (!Number.isFinite(percent) || percent < 1 || percent > 10000) return;
+    if (!speedDurationDialog.linked && (!Number.isFinite(duration) || duration <= 0)) return;
+    onSetClipSpeed(speedDurationDialog.clipIds, speedDurationPercentToPlaybackRate(percent), {
+      preserveDuration: false,
+      newDuration: speedDurationDialog.linked ? undefined : duration,
+      ripple: speedDurationDialog.ripple,
+      reversed: speedDurationDialog.reversed,
+      maintainAudioPitch: speedDurationDialog.maintainAudioPitch,
+    });
+    setSpeedDurationDialog(null);
+  };
+
+  const addSpeedRampPointAtPlayhead = (clip: TimelineClip) => {
+    if (!onUpdateSpeedRamp) return;
+    const currentTime = clamp(playheadTime - clip.start, 0, clip.duration);
+    const baseSpeed = clip.speed ?? 1;
+    const points = clip.speedRamp?.length
+      ? [...clip.speedRamp]
+      : [
+          { id: `speed-start-${clip.id}`, time: 0, speed: baseSpeed },
+          { id: `speed-end-${clip.id}`, time: clip.duration, speed: baseSpeed },
+        ];
+    if (!points.some((point) => Math.abs(point.time - currentTime) < 0.015)) {
+      points.push({
+        id: `speed-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        time: currentTime,
+        speed: getClipSpeedAtLocalTime(clip, currentTime),
+      });
+    }
+    onUpdateSpeedRamp(clip.id, points.sort((a, b) => a.time - b.time));
+    setLayerContextMenu(null);
+  };
+
   useEffect(() => {
     const handleTimelineBulkSelection = (event: KeyboardEvent) => {
       const viewport = lanesScrollRef.current;
@@ -992,6 +1098,19 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
 
       const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && event.key.toLowerCase() === 'r' && !event.shiftKey) {
+        const targetIds = selectedClipIds.length ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+        const selectedMediaIds = targetIds.filter((id) => clips.some((clip) =>
+          clip.id === id && (clip.kind === 'video' || clip.kind === 'audio')
+        ));
+        if (selectedMediaIds.length) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.stopImmediatePropagation();
+          openSpeedDurationDialog(selectedMediaIds);
+        }
+        return;
+      }
       if (modifier && event.key.toLowerCase() === 'a') {
         event.preventDefault();
         event.stopPropagation();
@@ -1022,7 +1141,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     };
     window.addEventListener('keydown', handleTimelineBulkSelection, true);
     return () => window.removeEventListener('keydown', handleTimelineBulkSelection, true);
-  }, [clips, tracks, selectedKf, selectedKfGroup, onSelectClip, onDeleteKeyframes, onDeleteKeyframe]);
+  }, [clips, tracks, selectedClipId, selectedClipIds, selectedKf, selectedKfGroup, onSelectClip, onDeleteKeyframes, onDeleteKeyframe]);
 
   useEffect(() => {
     const handleTimelineNavigation = (event: KeyboardEvent) => {
@@ -1350,32 +1469,73 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   ) => {
     e.stopPropagation();
     if (track.locked || clip.locked || tool === 'razor') return;
-    const originalDuration = clip.duration;
-    const originalSpeed = clip.speed ?? 1;
+    if (tool !== 'rate-stretch') {
+      const onMove = (ev: PointerEvent) => {
+        let t = timeFromClientX(ev.clientX);
+        if (snapEnabled) t = findSnapTime(t, clips, clip.id, playheadTime, 10 / pxPerSecond);
+        if (tool === 'ripple') (onRippleTrim ?? onTrimClip)(clip.id, edge, t);
+        else if (tool === 'rolling') (onRollingTrim ?? onTrimClip)(clip.id, edge, t);
+        else onTrimClip(clip.id, edge, t);
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+      return;
+    }
 
-    const onMove = (ev: PointerEvent) => {
-      let t = timeFromClientX(ev.clientX);
-      if (snapEnabled) {
-        t = findSnapTime(t, clips, clip.id, playheadTime, 10 / pxPerSecond);
-      }
-      if (tool === 'rate-stretch' && edge === 'right') {
-        const nextDuration = Math.max(0.05, t - clip.start);
-        const speed = originalSpeed * originalDuration / nextDuration;
-        onSetClipSpeed?.([clip.id], Math.max(0.01, Math.min(100, speed)));
-      } else if (tool === 'ripple') {
-        (onRippleTrim ?? onTrimClip)(clip.id, edge, t);
-      } else if (tool === 'rolling') {
-        (onRollingTrim ?? onTrimClip)(clip.id, edge, t);
-      } else {
-        onTrimClip(clip.id, edge, t);
-      }
+    const originalStart = clip.start;
+    const originalEnd = clip.start + clip.duration;
+    const sourceSpan = Math.max(0.01, getClipSourceElapsedTime(clip, clip.duration));
+    let pending: { start: number; duration: number; speed: number } | null = null;
+    let dragFrame = 0;
+    let latestX = e.clientX;
+
+    const updatePreview = () => {
+      dragFrame = 0;
+      let targetTime = timeFromClientX(latestX);
+      if (snapEnabled) targetTime = findSnapTime(targetTime, clips, clip.id, playheadTime, 10 / pxPerSecond);
+      const nextStart = edge === 'left' ? clamp(targetTime, 0, originalEnd - 0.05) : originalStart;
+      const nextEnd = edge === 'right' ? Math.max(originalStart + 0.05, targetTime) : originalEnd;
+      const duration = Math.max(0.05, nextEnd - nextStart);
+      const speed = clamp(sourceSpan / duration, 0.01, 100);
+      pending = { start: nextStart, duration, speed };
+      setRateStretchPreview({ clipId: clip.id, start: nextStart, duration, speed });
     };
-    const onUp = () => {
+    const onMove = (event: PointerEvent) => {
+      latestX = event.clientX;
+      if (dragFrame) return;
+      dragFrame = window.requestAnimationFrame(updatePreview);
+    };
+    const removeListeners = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+    };
+    const onUp = (event: PointerEvent) => {
+      latestX = event.clientX;
+      updatePreview();
+      if (dragFrame) window.cancelAnimationFrame(dragFrame);
+      if (pending && onSetClipSpeed) {
+        onSetClipSpeed([clip.id], pending.speed, { newStartTime: pending.start, newDuration: pending.duration });
+      }
+      pending = null;
+      setRateStretchPreview(null);
+      removeListeners();
+    };
+    const onCancel = () => {
+      if (dragFrame) window.cancelAnimationFrame(dragFrame);
+      pending = null;
+      setRateStretchPreview(null);
+      removeListeners();
     };
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onUp, { once: true });
+    window.addEventListener('pointercancel', onCancel, { once: true });
   };
 
   const handleKeyframePointerDown = (
@@ -1663,15 +1823,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     className="bg-[#111215] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] text-[#C8CDD6]"
                   >
                     <option value="">Set Speed</option>
-                    <option value="25">25 · 4× Fast</option>
-                    <option value="50">50 · 2× Fast</option>
-                    <option value="75">75 · Fast</option>
-                    <option value="100">100 · Normal</option>
-                    <option value="125">125 · Slow</option>
-                    <option value="150">150 · Slow</option>
-                    <option value="200">200 · Half speed</option>
-                    <option value="400">400 · ¼ speed</option>
-                    <option value="800">800 · ⅛ speed</option>
+                    <option value="25">25% · ¼× Slow</option>
+                    <option value="50">50% · ½× Slow</option>
+                    <option value="75">75% · ¾× Slow</option>
+                    <option value="100">100% · Normal</option>
+                    <option value="125">125% · 1.25× Fast</option>
+                    <option value="150">150% · 1.5× Fast</option>
+                    <option value="200">200% · 2× Fast</option>
+                    <option value="400">400% · 4× Fast</option>
+                    <option value="800">800% · 8× Fast</option>
                   </select>
                   {onDeleteClips && (
                     <button type="button" onClick={() => {
@@ -2325,8 +2485,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       </div>
                     )}
                     {trackClips.map((clip) => {
-                      const left = clip.start * pxPerSecond;
-                      const width = Math.max(18, clip.duration * pxPerSecond);
+                      const activeRatePreview = rateStretchPreview?.clipId === clip.id ? rateStretchPreview : null;
+                      const left = (activeRatePreview?.start ?? clip.start) * pxPerSecond;
+                      const width = Math.max(18, (activeRatePreview?.duration ?? clip.duration) * pxPerSecond);
                       const isSelected = selectedClipIds.includes(clip.id);
                       const audioVolumeKeyframes = [...(clip.keyframes.volume ?? [])].sort((a, b) => a.time - b.time);
                       const volumeEnvelope = audioVolumeKeyframes.length > 0
@@ -2466,7 +2627,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                                 {(clip.speed && clip.speed !== 1) || clip.reversed ? (
                                   <span className="text-[9px] font-mono-tabular px-1 rounded bg-[#14B8A6]/30 text-[#5EEAD4]">
                                     {clip.reversed ? 'REV ' : ''}
-                                    {clip.speed ? `${clip.speed}x` : ''}
+                                    {Math.round((clip.speed ?? 1) * 100)}%
                                   </span>
                                 ) : null}
                                 {clip.effects.length > 0 && (
@@ -2489,6 +2650,58 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                               </div>
                             </div>
                           </div>
+
+                          {/* Time Remapping speed envelope: Ctrl/Cmd-click to add a speed key. */}
+                          {clip.kind === 'video' && onUpdateSpeedRamp ? (
+                            <div
+                              data-testid={`speed-remapping-lane-${clip.id}`}
+                              aria-label="Time Remapping Speed"
+                              className="absolute inset-x-1 bottom-1 z-[8] h-3 cursor-crosshair rounded-sm bg-black/20"
+                              onPointerDown={(event) => {
+                                if (!event.ctrlKey && !event.metaKey) return;
+                                if (!onUpdateSpeedRamp || track.locked || clip.locked) return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                const rect = event.currentTarget.getBoundingClientRect();
+                                const localTime = clamp(((event.clientX - rect.left) / Math.max(1, rect.width)) * clip.duration, 0, clip.duration);
+                                if (clip.speedRamp.some((point) => Math.abs(point.time - localTime) < 0.015)) return;
+                                const next = [...clip.speedRamp, {
+                                  id: `speed-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                                  time: localTime,
+                                  speed: getClipSpeedAtLocalTime(clip, localTime),
+                                }].sort((a, b) => a.time - b.time);
+                                onUpdateSpeedRamp(clip.id, next);
+                                onSelectClip(clip.id);
+                                updateSelection([clip.id]);
+                              }}
+                              onContextMenu={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onSelectClip(clip.id);
+                                setLayerContextMenu({
+                                  x: Math.max(8, Math.min(event.clientX, window.innerWidth - 245)),
+                                  y: Math.max(8, Math.min(event.clientY, window.innerHeight - 430)),
+                                  clipId: clip.id,
+                                });
+                              }}
+                            >
+                              <svg viewBox="0 0 1000 30" preserveAspectRatio="none" className="absolute inset-0 h-full w-full overflow-visible pointer-events-none" aria-hidden="true">
+                                <polyline
+                                  points={Array.from({ length: 65 }, (_, index) => {
+                                    const time = (index / 64) * clip.duration;
+                                    const speed = getClipSpeedAtLocalTime(clip, time);
+                                    const y = 27 - clamp(speed / 8, 0, 1) * 22;
+                                    return `${index / 64 * 1000},${y}`;
+                                  }).join(' ')}
+                                  fill="none" stroke="#FBBF24" strokeWidth="2" vectorEffect="non-scaling-stroke"
+                                />
+                                {clip.speedRamp.map((point) => {
+                                  const y = 27 - clamp(point.speed / 8, 0, 1) * 22;
+                                  return <circle key={point.id} cx={point.time / Math.max(0.001, clip.duration) * 1000} cy={y} r="4" fill="#FDE68A" stroke="#78350F" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />;
+                                })}
+                              </svg>
+                            </div>
+                          ) : null}
 
                           {/* Audio waveform and draggable gain envelope */}
                           {clip.kind === 'audio' && (
@@ -3035,6 +3248,94 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </div>
         );
       })()}
+      {speedDurationDialog && (() => {
+        const clip = clips.find((item) => item.id === speedDurationDialog.clipIds[0]) ?? null;
+        const linkedAudio = speedDurationDialog.clipIds.some((id) => {
+          const selected = clips.find((item) => item.id === id);
+          return selected?.kind === 'audio' || (selected?.kind === 'video' && clips.some((item) => item.id === `${id}_audio`));
+        });
+        return (
+          <div
+            className="fixed inset-0 z-[10020] flex items-center justify-center bg-black/60 p-4"
+            role="presentation"
+            onPointerDown={(event) => { if (event.target === event.currentTarget) setSpeedDurationDialog(null); }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="kinetix-speed-duration-title"
+              className="w-full max-w-[390px] rounded-xl border border-[#3A4B62] bg-[#171E29] p-4 text-[#E6EDF7] shadow-[0_22px_70px_rgba(0,0,0,0.65)]"
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div>
+                  <h2 id="kinetix-speed-duration-title" className="text-[13px] font-semibold">Speed / Duration</h2>
+                  <p className="mt-0.5 truncate text-[9px] text-[#8395AC]">{clip?.name ?? 'Selected clips'} · {speedDurationDialog.clipIds.length} selected</p>
+                </div>
+                <button type="button" onClick={() => setSpeedDurationDialog(null)} aria-label="Close Speed/Duration" className="rounded p-1.5 text-[#91A4BC] hover:bg-[#283547] hover:text-white">×</button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="space-y-1 text-[10px] text-[#A9BAD0]">
+                  <span>Speed (%)</span>
+                  <input
+                    autoFocus
+                    type="number"
+                    min="1"
+                    max="10000"
+                    step="1"
+                    value={speedDurationDialog.speed}
+                    onChange={(event) => updateSpeedDialogSpeed(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') applySpeedDurationDialog(); }}
+                    className="w-full rounded border border-[#3A4B62] bg-[#0D131C] px-2.5 py-2 text-right font-mono text-[12px] text-[#93C5FD] outline-none focus:border-[#60A5FA]"
+                  />
+                </label>
+                <label className="space-y-1 text-[10px] text-[#A9BAD0]">
+                  <span>Duration (s)</span>
+                  <input
+                    type="number"
+                    min="0.05"
+                    step="0.001"
+                    value={speedDurationDialog.duration}
+                    disabled={speedDurationDialog.linked}
+                    onChange={(event) => updateSpeedDialogDuration(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') applySpeedDurationDialog(); }}
+                    className="w-full rounded border border-[#3A4B62] bg-[#0D131C] px-2.5 py-2 text-right font-mono text-[12px] text-[#93C5FD] outline-none focus:border-[#60A5FA] disabled:opacity-45"
+                  />
+                </label>
+              </div>
+              <button
+                type="button"
+                aria-pressed={speedDurationDialog.linked}
+                onClick={() => setSpeedDurationDialog((current) => current ? { ...current, linked: !current.linked } : current)}
+                className={`mt-3 flex w-full items-center justify-between rounded border px-2.5 py-2 text-[10px] ${speedDurationDialog.linked ? 'border-[#3B82F6]/50 bg-[#1A2C42] text-[#BFDBFE]' : 'border-[#3A4657] bg-[#1C2532] text-[#A8B6C8]'}`}
+              >
+                <span>Link Speed and Duration</span>
+                <span className="font-semibold">{speedDurationDialog.linked ? 'LINKED' : 'UNLINKED'}</span>
+              </button>
+              <div className="mt-3 space-y-2 rounded border border-[#2C394B] bg-[#111923] p-2.5">
+                <label className="flex items-center gap-2 text-[10px] text-[#CFDAE8]">
+                  <input type="checkbox" checked={speedDurationDialog.reversed} onChange={(event) => setSpeedDurationDialog((current) => current ? { ...current, reversed: event.target.checked } : current)} className="accent-[#60A5FA]" />
+                  Reverse Speed
+                </label>
+                <label className="flex items-center gap-2 text-[10px] text-[#CFDAE8]">
+                  <input type="checkbox" checked={speedDurationDialog.ripple} onChange={(event) => setSpeedDurationDialog((current) => current ? { ...current, ripple: event.target.checked } : current)} className="accent-[#60A5FA]" />
+                  Ripple Edit · Shift Trailing Clips
+                </label>
+                {linkedAudio && (
+                  <label className="flex items-center gap-2 text-[10px] text-[#CFDAE8]">
+                    <input type="checkbox" checked={speedDurationDialog.maintainAudioPitch} onChange={(event) => setSpeedDurationDialog((current) => current ? { ...current, maintainAudioPitch: event.target.checked } : current)} className="accent-[#60A5FA]" />
+                    Maintain Audio Pitch
+                  </label>
+                )}
+              </div>
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <button type="button" onClick={() => setSpeedDurationDialog(null)} className="rounded border border-[#3A4657] px-3 py-1.5 text-[10px] text-[#B8C5D6] hover:bg-[#273345]">Cancel</button>
+                <button type="button" onClick={applySpeedDurationDialog} disabled={!Number.isFinite(Number(speedDurationDialog.speed)) || Number(speedDurationDialog.speed) < 1 || Number(speedDurationDialog.speed) > 10000 || (!speedDurationDialog.linked && (!Number.isFinite(Number(speedDurationDialog.duration)) || Number(speedDurationDialog.duration) <= 0))} className="rounded bg-[#2563A6] px-3.5 py-1.5 text-[10px] font-semibold text-white hover:bg-[#347CC7] disabled:cursor-not-allowed disabled:opacity-40">Apply</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       {layerContextMenu && (() => {
         const targetClip = clips.find((clip) => clip.id === layerContextMenu.clipId);
         const targetIds = selectedClipIds.includes(layerContextMenu.clipId) && selectedClipIds.length > 0 ? selectedClipIds : [layerContextMenu.clipId];
@@ -3052,9 +3353,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           {menuAction(`Nest / Parent Group (${targetIds.length})`, () => { onNestSelection?.(targetIds); setLayerContextMenu(null); }, !onNestSelection)}
           {targetClip?.kind === 'precomp' && targetClip.precompData && menuAction('Open Pre-comp Editor', () => { onOpenPrecomp?.(targetClip.id); setLayerContextMenu(null); }, !onOpenPrecomp)}
           <div className="my-1 border-t border-[#2C394B]" />
-          <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#7F91A8]">Set Speed</div>
-          <div className="grid grid-cols-3 gap-1 p-1">{[25, 50, 75, 100, 125, 150, 200, 400, 800].map((percent) => <button key={percent} type="button" onClick={() => applySpeed(percent)} className={`rounded border border-[#34465D] px-1 py-1 text-[9px] font-mono text-[#C9DDF7] hover:bg-[#263B55] ${Math.round(100 / (targetClip?.speed ?? 1)) === percent ? 'bg-[#25446A]' : 'bg-[#1B2431]'}`}>{percent}</button>)}</div>
-          {menuAction('Custom Speed…', () => { const raw = window.prompt('Enter Speed value (100 = normal; below 100 = faster; above 100 = slower)', String(Math.round(100 / (targetClip?.speed ?? 1)))); if (raw !== null) applySpeed(Number(raw)); else setLayerContextMenu(null); }, !onSetClipSpeed)}
+          {menuAction('Speed/Duration…', () => openSpeedDurationDialog(targetIds), !onSetClipSpeed || !targetClip || (targetClip.kind !== 'video' && targetClip.kind !== 'audio'))}
+          {menuAction('Time Remapping > Speed', () => targetClip && addSpeedRampPointAtPlayhead(targetClip), !targetClip || (targetClip.kind !== 'video' && targetClip.kind !== 'audio') || !onUpdateSpeedRamp)}
+          <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#7F91A8]">Set Speed (%)</div>
+          <div className="grid grid-cols-3 gap-1 p-1">{[25, 50, 75, 100, 125, 150, 200, 400, 800].map((percent) => <button key={percent} type="button" onClick={() => applySpeed(percent)} className={`rounded border border-[#34465D] px-1 py-1 text-[9px] font-mono text-[#C9DDF7] hover:bg-[#263B55] ${Math.round(100 * (targetClip?.speed ?? 1)) === percent ? 'bg-[#25446A]' : 'bg-[#1B2431]'}`}>{percent}</button>)}</div>
+          {menuAction('Custom Speed…', () => { const raw = window.prompt('Enter Speed (%) · 100 normal, 50 half speed, 200 double speed', String(Math.round(100 * (targetClip?.speed ?? 1)))); if (raw !== null) applySpeed(Number(raw)); else setLayerContextMenu(null); }, !onSetClipSpeed)}
           <div className="my-1 border-t border-[#2C394B]" /><div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-[#7F91A8]">Create Layer</div>
           {([['Text Layer', 'text'], ['Shape Layer', 'shape'], ['Null Object', 'null'], ['Adjustment Layer', 'adjustment'], ['3D Camera', 'camera'], ['3D Light', 'light'], ['Solid Matte', 'solid'], ['Fill Color Layer', 'solid', '#FFFFFF']] as [string, MediaKind, string?][]).map(([label, kind, solidColor]) => menuAction(label, () => { onAddLayer?.(kind, kind === 'shape' ? 'rect' : undefined, solidColor); setLayerContextMenu(null); }, !onAddLayer))}
           <div className="my-1 border-t border-[#2C394B]" />{menuAction('Close', () => setLayerContextMenu(null))}

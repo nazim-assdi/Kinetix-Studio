@@ -436,6 +436,7 @@ class StudioAudioEngine {
             const timelineLocal = Math.max(0, Math.min(clip.duration, t - clip.start));
             const speed = getClipSpeedAtLocalTime(clip, timelineLocal);
             el.playbackRate = Math.max(0.1, Math.min(8, speed));
+            if ('preservesPitch' in el) el.preservesPitch = Boolean(clip.maintainAudioPitch);
             const targetTime = clip.sourceIn + getClipLocalTime(clip, t);
             if (Math.abs(el.currentTime - targetTime) > 0.25) el.currentTime = targetTime;
             const animatedVolume = (clip.keyframes.volume?.length ?? 0) > 0

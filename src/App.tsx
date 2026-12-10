@@ -23,6 +23,7 @@ import {
   ProjectAsset,
   SavedProjectPayload,
   TimelineClip,
+  ClipSpeedChangeOptions,
   TimelineTransition,
   TimelineMarker,
   TimelineTrack,
@@ -2026,7 +2027,7 @@ export default function App() {
   );
 
   const handleSetClipsSpeed = useCallback(
-    (clipIds: string[], speed: number) => {
+    (clipIds: string[], speed: number, options: ClipSpeedChangeOptions = {}) => {
       const ids = new Set(clipIds);
       clipIds.forEach((id) => {
         const selected = clips.find((clip) => clip.id === id);
@@ -2034,19 +2035,39 @@ export default function App() {
         if (selected?.kind === 'audio' && id.endsWith('_audio')) ids.add(id.slice(0, -6));
       });
       const boundedSpeed = Math.max(0.01, Math.min(100, speed));
-      const next = clips.map((clip) => {
-        if (!ids.has(clip.id) || clip.locked || tracks.find((track) => track.id === clip.trackId)?.locked) return clip;
-        if (clip.kind !== 'video' && clip.kind !== 'audio') return { ...clip, speed: boundedSpeed, speedRamp: undefined };
+      const editableTargets = clips.filter((clip) =>
+        ids.has(clip.id) &&
+        !clip.locked &&
+        !tracks.find((track) => track.id === clip.trackId)?.locked
+      );
+      if (editableTargets.length === 0) return;
+
+      const changed = new Map<string, TimelineClip>();
+      const rippleEvents: Array<{ oldEnd: number; delta: number }> = [];
+      editableTargets.forEach((clip) => {
         const asset = assets.find((item) => item.id === clip.assetId);
-        const elapsedSource = getClipSourceElapsedTime(clip, clip.duration);
-        const availableSource = Math.max(0.01, (asset?.duration ?? (clip.sourceIn + elapsedSource)) - clip.sourceIn);
+        const isMedia = clip.kind === 'video' || clip.kind === 'audio';
+        const elapsedSource = isMedia
+          ? getClipSourceElapsedTime(clip, clip.duration)
+          : clip.duration * (clip.speed ?? 1);
+        const availableSource = isMedia
+          ? Math.max(0.01, (asset?.duration ?? (clip.sourceIn + elapsedSource)) - clip.sourceIn)
+          : Math.max(0.01, elapsedSource);
         const sourceSpan = Math.max(0.01, Math.min(elapsedSource, availableSource));
-        const stretchedDuration = sourceSpan / boundedSpeed;
-        const timeScale = stretchedDuration / Math.max(0.001, clip.duration);
-        const keyframes = Object.fromEntries(Object.entries(clip.keyframes).map(([property, frames]) => [
-          property, frames?.map((frame) => ({ ...frame, time: frame.time * timeScale })) ?? frames,
-        ])) as typeof clip.keyframes;
-        const effects = clip.effects.map((effect) => ({
+        const requestedDuration = Number(options.newDuration);
+        const nextDuration = Number.isFinite(requestedDuration) && requestedDuration > 0
+          ? Math.max(0.05, requestedDuration)
+          : options.preserveDuration
+            ? clip.duration
+            : sourceSpan / boundedSpeed;
+        const nextStart = Number.isFinite(options.newStartTime) ? Math.max(0, Number(options.newStartTime)) : clip.start;
+        const timeScale = nextDuration / Math.max(0.001, clip.duration);
+        const keyframes = timeScale === 1
+          ? clip.keyframes
+          : Object.fromEntries(Object.entries(clip.keyframes).map(([property, frames]) => [
+              property, frames?.map((frame) => ({ ...frame, time: frame.time * timeScale })) ?? frames,
+            ])) as typeof clip.keyframes;
+        const effects = timeScale === 1 ? clip.effects : clip.effects.map((effect) => ({
           ...effect,
           keyframes: effect.keyframes
             ? Object.fromEntries(Object.entries(effect.keyframes).map(([property, frames]) => [
@@ -2054,12 +2075,45 @@ export default function App() {
               ]))
             : undefined,
         }));
-        return { ...clip, speed: boundedSpeed, duration: stretchedDuration, speedRamp: undefined, keyframes, effects };
+        changed.set(clip.id, {
+          ...clip,
+          start: nextStart,
+          speed: boundedSpeed,
+          duration: nextDuration,
+          speedRamp: undefined,
+          reversed: options.reversed ?? clip.reversed,
+          maintainAudioPitch: clip.kind === 'audio'
+            ? options.maintainAudioPitch ?? clip.maintainAudioPitch
+            : clip.maintainAudioPitch,
+          keyframes,
+          effects,
+        });
+        const delta = nextDuration - clip.duration;
+        if (Math.abs(delta) > 0.0001 && options.ripple) rippleEvents.push({ oldEnd: clip.start + clip.duration, delta });
+      });
+
+      const uniqueRippleEvents = rippleEvents.filter((event, index, all) =>
+        !all.slice(0, index).some((prior) =>
+          Math.abs(prior.oldEnd - event.oldEnd) < 0.001 &&
+          Math.abs(prior.delta - event.delta) < 0.001
+        )
+      );
+      const next = clips.map((clip) => {
+        const shift = uniqueRippleEvents.reduce((total, event) =>
+          clip.start >= event.oldEnd - 0.0001 ? total + event.delta : total, 0);
+        const updated = changed.get(clip.id);
+        if (updated) {
+          return Math.abs(shift) > 0.0001
+            ? { ...updated, start: Math.max(0, updated.start + shift) }
+            : updated;
+        }
+        if (clip.locked || tracks.find((track) => track.id === clip.trackId)?.locked) return clip;
+        return Math.abs(shift) > 0.0001 ? { ...clip, start: Math.max(0, clip.start + shift) } : clip;
       });
       const newEnd = next.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
       if (newEnd > composition.duration) setComposition((current) => ({ ...current, duration: Math.ceil(newEnd) }));
       commitHistory(tracks, next);
-      setSaveBadgeText(`Speed set to ${boundedSpeed}×`);
+      setSaveBadgeText(`Speed set to ${Math.round(boundedSpeed * 100)}%${options.ripple ? ' · Ripple' : ''}`);
       window.setTimeout(() => setSaveBadgeText(null), 1600);
     },
     [clips, tracks, assets, composition.duration, commitHistory]
@@ -4464,6 +4518,9 @@ export default function App() {
         handleQuickAddLayer('text');
       } else if (matches('shapeLayer')) {
         handleQuickAddLayer('shape');
+      } else if (matches('rateStretchTool')) {
+        e.preventDefault();
+        setTool('rate-stretch');
       } else if (matches('toggleSnapping')) {
         setSnapEnabled((enabled) => !enabled);
       } else if (matches('pinTool')) {
@@ -5361,6 +5418,9 @@ export default function App() {
           onMoveClips={handleMoveClips}
           onDeleteClips={handleDeleteClips}
           onSetClipSpeed={handleSetClipsSpeed}
+          onUpdateSpeedRamp={(clipId, points) =>
+            updateClipById(clipId, (clip) => ({ ...clip, speedRamp: [...points] }), true)
+          }
           onAddLayer={handleQuickAddLayer}
           onNestSelection={handleNestClips}
           onOpenPrecomp={handleOpenPrecomp}

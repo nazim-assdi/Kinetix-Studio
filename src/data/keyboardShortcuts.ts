@@ -6,6 +6,7 @@ export type ShortcutAction =
   | 'addEdit' | 'addEditAllTracks' | 'splitSelectedLayers'
   | 'nudgeSelectedLeft' | 'nudgeSelectedRight' | 'nudgeSelectedLeft5' | 'nudgeSelectedRight5'
   | 'revealAnimatedProperties'
+  | 'rateStretchTool'
   | 'duplicate' | 'rippleDelete' | 'delete' | 'undo' | 'redo'
   | 'openGraphEditor' | 'open3DStudio' | 'openEffectsLibrary' | 'openTransitionsLibrary'
   | 'openPresetsLibrary' | 'openSfxLibrary' | 'openColorLibrary' | 'openAudioLibrary';
@@ -16,13 +17,13 @@ export const DEFAULT_SHORTCUT_BINDINGS: ShortcutBindings = {
   playPause: 'Space', save: 'Ctrl+S', openProject: 'Ctrl+O',
   newSequence: 'Ctrl+Shift+N', exportVideo: 'Ctrl+Shift+E', exportProject: 'Ctrl+Shift+S',
   selectAll: 'Ctrl+A', selectTool: 'V', razorTool: 'C', penTool: 'G', pinTool: 'Y',
-  maskTool: 'M', textLayer: 'T', shapeLayer: 'R', toggleSnapping: 'S', addMarker: 'Alt+M',
+  maskTool: 'M', textLayer: 'T', shapeLayer: 'Shift+R', rateStretchTool: 'R', toggleSnapping: 'S', addMarker: 'Alt+M',
   workAreaIn: 'I', workAreaOut: 'O', previousFrame: 'ArrowLeft', nextFrame: 'ArrowRight',
   previousEditPoint: 'ArrowUp', nextEditPoint: 'ArrowDown',
   addEdit: 'Ctrl+K', addEditAllTracks: 'Ctrl+Shift+K', splitSelectedLayers: 'Ctrl+Shift+D',
   nudgeSelectedLeft: 'Alt+ArrowLeft', nudgeSelectedRight: 'Alt+ArrowRight',
   nudgeSelectedLeft5: 'Alt+Shift+ArrowLeft', nudgeSelectedRight5: 'Alt+Shift+ArrowRight',
-  revealAnimatedProperties: 'U',
+  revealAnimatedProperties: 'U', rateStretchTool: 'R',
   duplicate: 'Ctrl+D', rippleDelete: 'Shift+Delete', delete: 'Delete', undo: 'Ctrl+Z', redo: 'Ctrl+Shift+Z',
   openGraphEditor: 'Ctrl+Shift+G', open3DStudio: 'Ctrl+Shift+3',
   openEffectsLibrary: 'Ctrl+Alt+E', openTransitionsLibrary: 'Ctrl+Alt+T',
@@ -37,6 +38,7 @@ export const SHORTCUT_DESCRIPTIONS: Record<ShortcutAction, string> = {
   selectAll: 'Select all timeline clips', selectTool: 'Selection / move tool',
   razorTool: 'Razor split tool', penTool: 'Bezier path tool', pinTool: 'Anchor / pin tool',
   maskTool: 'Mask tool', textLayer: 'Insert text layer', shapeLayer: 'Insert vector shape layer',
+  rateStretchTool: 'Activate Rate Stretch tool',
   toggleSnapping: 'Toggle timeline snapping', addMarker: 'Add marker at playhead',
   workAreaIn: 'Set work-area In point', workAreaOut: 'Set work-area Out point',
   previousFrame: 'Step one frame backward', nextFrame: 'Step one frame forward',
@@ -105,6 +107,9 @@ export function readShortcutBindings(): ShortcutBindings {
     for (const action of SHORTCUT_ACTIONS) {
       const value = saved?.[action];
       if (typeof value === 'string') merged[action] = normalizeShortcutBinding(value) || DEFAULT_SHORTCUT_BINDINGS[action];
+    }
+    if (normalizeShortcutBinding(merged.shapeLayer) === normalizeShortcutBinding(merged.rateStretchTool)) {
+      merged.shapeLayer = 'Shift+R';
     }
     return merged;
   } catch {

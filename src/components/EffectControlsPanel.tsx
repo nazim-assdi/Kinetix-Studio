@@ -999,7 +999,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   {/* Speed / Reverse / Freeze Frame */}
                   <div className="bg-[#14161A] border border-[#262B34] rounded p-2 space-y-1.5">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[#C8CDD6]">Speed Duration</span>
+                      <span className="text-[#C8CDD6]">Speed / Time Remapping</span>
                       <div className="flex items-center gap-2">
                         <label className="flex items-center gap-1 text-[10px] text-[#9BA1AD] cursor-pointer">
                           <input
@@ -1043,11 +1043,11 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       }}
                       className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none"
                     />
-                    <span className="text-[9px] text-[#77849A]">100 normal · lower faster · higher slower</span>
+                    <span className="text-[9px] text-[#77849A]">100% normal · below 100% slower · above 100% faster</span>
                     <div className="pt-2 border-t border-[#2B303A] space-y-2">
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-semibold text-[#C4B5FD]">
-                          Speed Ramping {speedRampPoints.length > 0 ? `· ${speedRampPoints.length} points` : ''}
+                          Time Remapping · Speed {speedRampPoints.length > 0 ? `· ${speedRampPoints.length} points` : ''}
                         </span>
                         <div className="flex items-center gap-1">
                           <button
@@ -1092,7 +1092,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                     className="mt-1 w-full bg-[#0B0D10] border border-[#2B303A] rounded px-1.5 py-1 text-[10px] text-white"
                                   />
                                 </label>
-                                <label className="text-[9px] text-[#7E8594]">Speed Duration
+                                <label className="text-[9px] text-[#7E8594]">Speed (%)
                                   <input
                                     key={point.id}
                                     type="number"
