@@ -1623,6 +1623,44 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
               </div>
               <button type="button" onClick={() => setShowSimulationControls(false)} className="rounded px-1.5 py-1 text-[10px] text-[#B0C2D5] hover:bg-[#203144]" aria-label="Close simulation controls">×</button>
             </div>
+            <div className="mb-3 rounded border border-[#2D4965] bg-[#111F2E] p-2">
+              <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                <button type="button" disabled={isPlaying || exportMode || simulationBakeState.phase === 'baking'}
+                  onClick={() => void runSimulationBake()}
+                  title="Bake every simulation in this shared scene from sequence start using the deterministic 60 Hz CPU solver"
+                  className="rounded bg-[#245A83] px-2.5 py-1.5 text-[9px] font-semibold text-white hover:bg-[#2E719F] disabled:opacity-40">
+                  {simulationBakeState.phase === 'baking' ? 'Baking...' : simulationBakeInfo.valid > 0 ? 'Re-bake All Simulations' : 'Bake All Simulations'}
+                </button>
+                {simulationBakeState.phase === 'baking' ? (
+                  <button type="button" onClick={() => { bakeCancelledRef.current = true; }}
+                    className="rounded border border-[#81515B] px-2 py-1.5 text-[9px] text-[#F1BBC3] hover:bg-[#3A242B]">Cancel</button>
+                ) : simulationBakeInfo.total > 0 ? (
+                  <button type="button" disabled={isPlaying || exportMode} onClick={clearSimulationBake}
+                    className="rounded border border-[#52677E] px-2 py-1.5 text-[9px] text-[#BBD0E6] hover:bg-[#203144] disabled:opacity-40">Clear Bake</button>
+                ) : null}
+              </div>
+              {simulationBakeState.phase === 'baking' && (
+                <div className="mb-1 h-1.5 overflow-hidden rounded bg-[#26384A]">
+                  <div className="h-full rounded bg-[#62B99A] transition-[width]" style={{ width: simulationBakeState.progress + '%' }} />
+                </div>
+              )}
+              {simulationBakeInfo.valid > 0 ? (
+                <div className="text-[8px] text-[#9BE0BE]">
+                  {simulationBakeInfo.valid}/{simulationBakeInfo.total} caches valid · {simulationBakeInfo.frameCount} frames · {simulationBakeInfo.fps} fps
+                </div>
+              ) : simulationBakeInfo.total > 0 ? (
+                <div className="text-[8px] text-[#F2C98C]">Bake cache is outdated · re-bake required</div>
+              ) : (
+                <div className="text-[8px] text-[#8FA7C0]">Not baked · playback uses live physics and can vary with frame timing</div>
+              )}
+              {simulationBakeState.message && (
+                <div className={'mt-1 break-words text-[8px] leading-3 ' + (
+                  simulationBakeState.phase === 'error' ? 'text-[#F3A6AE]' :
+                  simulationBakeState.phase === 'done' ? 'text-[#9BE0BE]' :
+                  simulationBakeState.phase === 'cancelled' ? 'text-[#C9B9A1]' : 'text-[#B3C7DD]'
+                )}>{simulationBakeState.message}</div>
+              )}
+            </div>
             {([
               ['gravity', 'Gravity', 0, 25, 0.1],
               ['wind', 'Wind', -12, 12, 0.1],
@@ -1630,7 +1668,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
               ['damping', 'Damping', 0.9, 0.999, 0.001],
             ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
               <label key={field} className="mb-2 block text-[9px] text-[#C4D2E0]">{label} · {Number(selectedSimulation.settings[field] ?? 0).toFixed(field === 'damping' ? 3 : 2)}
-                <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
+                <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying || simulationBakeState.phase === 'baking'}
                   onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
                   onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
                   className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
@@ -1643,7 +1681,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
                 ['density', 'Material density', 0.2, 5, 0.1],
               ] as [string, string, number, number, number][]).map(([field, label, min, max, step]) => (
                 <label key={field} className="mb-2 block text-[9px] text-[#C4D2E0]">{label} · {Number(selectedSimulation.settings[field] ?? min).toFixed(field === 'youngsModulus' ? 0 : 2)}
-                  <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying}
+                  <input type="range" min={min} max={max} step={step} value={THREE.MathUtils.clamp(selectedSimulation.settings[field] ?? min, min, max)} disabled={isPlaying || simulationBakeState.phase === 'baking'}
                     onChange={(event) => updateSimulationSetting(field, Number(event.target.value))}
                     onPointerUp={commitSharedSceneEdit} onBlur={commitSharedSceneEdit}
                     className="mt-1 w-full accent-[#72A9EE] disabled:opacity-40" />
