@@ -25,9 +25,11 @@ function createFixture() {
   };
   const geometry = new THREE.BoxGeometry(1, 1, 1);
   const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial());
+  mesh.userData.kinetixSimulationBakeDynamic = true;
   simulation.add(mesh);
   const instancedGeometry = new THREE.SphereGeometry(0.1, 5, 4);
   const instanced = new THREE.InstancedMesh(instancedGeometry, new THREE.MeshBasicMaterial(), 2);
+  instanced.userData.kinetixSimulationBakeDynamic = true;
   instanced.setColorAt(0, new THREE.Color('#ff0000'));
   instanced.setColorAt(1, new THREE.Color('#00ff00'));
   simulation.add(instanced);
