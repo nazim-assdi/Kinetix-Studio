@@ -55,7 +55,7 @@ test('simulation bake cache captures geometry and instance states and interpolat
   instanced.instanceMatrix.needsUpdate = true;
   const firstFrame = captureSimulationBakeFrame(simulation, layout);
   assert.ok(firstFrame);
-  assert.equal(firstFrame.length, 8 + 12 + 12 + 32 + 6);
+  assert.equal(firstFrame.length, 16 + 12 + 12 + 32 + 6);
 
   position.array[0] = 2;
   normal.array[0] = 1;
