@@ -75,8 +75,8 @@ export function createSimulationBakeCaptureLayout(root: THREE.Object3D): Simulat
     const mesh = object as THREE.Mesh;
     const instanced = object as THREE.InstancedMesh;
     const geometry = mesh.geometry;
-    const position = mesh.isMesh ? getFloatArray(geometry?.getAttribute('position')) : null;
-    const normal = mesh.isMesh ? getFloatArray(geometry?.getAttribute('normal')) : null;
+    const position = mesh.isMesh && !instanced.isInstancedMesh ? getFloatArray(geometry?.getAttribute('position')) : null;
+    const normal = mesh.isMesh && !instanced.isInstancedMesh ? getFloatArray(geometry?.getAttribute('normal')) : null;
     const instanceMatrix = instanced.isInstancedMesh ? getFloatArray(instanced.instanceMatrix) : null;
     const instanceColor = instanced.isInstancedMesh && instanced.instanceColor
       ? getFloatArray(instanced.instanceColor)
@@ -234,6 +234,17 @@ export function applySharedSimulationBakeFrame(
   const cache = raw;
   const frames = getDecodedFrames(cache);
   if (!frames) return false;
+  for (const entry of cache.entries) {
+    const target = resolveObjectPath(object, entry.path);
+    if (!target) return false;
+    const mesh = target as THREE.Mesh;
+    const instanced = target as THREE.InstancedMesh;
+    const geometry = mesh.geometry;
+    if (entry.positionLength && geometry?.getAttribute('position')?.array.length !== entry.positionLength) return false;
+    if (entry.normalLength && geometry?.getAttribute('normal')?.array.length !== entry.normalLength) return false;
+    if (entry.instanceMatrixLength && (!instanced.isInstancedMesh || instanced.instanceMatrix.array.length !== entry.instanceMatrixLength)) return false;
+    if (entry.instanceColorLength && (!instanced.isInstancedMesh || !instanced.instanceColor || instanced.instanceColor.array.length !== entry.instanceColorLength)) return false;
+  }
   const position = THREE.MathUtils.clamp(Math.max(0, time) * cache.fps, 0, cache.frameCount - 1);
   const firstFrame = Math.floor(position);
   const secondFrame = Math.min(cache.frameCount - 1, firstFrame + 1);
@@ -286,7 +297,6 @@ export function applySharedSimulationBakeFrame(
       }
       instanced.instanceMatrix.needsUpdate = true;
       sourceOffset += matrixLength;
-      targetOffset = sourceOffset;
     }
     if (colorLength) {
       if (!instanced.isInstancedMesh || !instanced.instanceColor || instanced.instanceColor.array.length !== colorLength) return false;
