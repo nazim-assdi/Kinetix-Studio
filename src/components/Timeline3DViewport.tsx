@@ -32,7 +32,6 @@ import {
   createSharedSceneSimulationBakeSourceHash,
   createSharedSimulationBakeCache,
   createSimulationBakeCaptureLayout,
-  estimateSimulationBakeRawBytes,
   getSharedSceneSimulationBakeCacheInfo,
   MAX_SIMULATION_BAKE_RAW_BYTES,
 } from '../engine/simulationBakeCache';
@@ -1305,21 +1304,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     const fps = Math.max(1, Math.min(60, Math.round(composition.fps || 30)));
     const frameCount = Math.ceil(duration * fps) + 1;
     const estimatedLayouts = initialRoots.map((object) => createSimulationBakeCaptureLayout(object));
-    const estimatedBytes = estimatedLayouts.reduce(
-      (sum, layout) => sum + estimateSimulationBakeRawBytes(layout, frameCount),
-      0,
-    );
-    if (!estimatedLayouts.every((layout) => layout.stride > 0)) {
-      setSimulationBakeState({ phase: 'error', progress: 0, message: 'A simulation has no capturable geometry.' });
-      return;
-    }
-    if (estimatedBytes > MAX_SIMULATION_BAKE_RAW_BYTES) {
-      const estimatedMb = (estimatedBytes / (1024 * 1024)).toFixed(1);
-      const limitMb = (MAX_SIMULATION_BAKE_RAW_BYTES / (1024 * 1024)).toFixed(0);
-      setSimulationBakeState({
-        phase: 'error', progress: 0,
-        message: `Bake needs about ${estimatedMb} MB of working memory; limit is ${limitMb} MB. Shorten the sequence or reduce simulation detail.`,
-      });
+    if (!estimatedLayouts.every((layout) => layout.stride > 8)) {
+      setSimulationBakeState({ phase: 'error', progress: 0, message: 'A simulation has no capturable dynamic geometry.' });
       return;
     }
 
@@ -1358,17 +1344,14 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       }
       const sourceDocument = serializeShared3DScene(cacheDocumentRoot);
       const sourceHash = createSharedSceneSimulationBakeSourceHash(sourceDocument, composition, tracks, clips);
-      const bakeEntries = rebuiltRoots.map((object) => {
-        const layout = createSimulationBakeCaptureLayout(object);
-        const packedFrames = new Float32Array(frameCount * layout.stride);
-        return {
-          object,
-          id: String(object.userData.kinetixId ?? object.uuid),
-          layout,
-          packedFrames,
-        };
-      });
+      const bakeEntries = rebuiltRoots.map((object) => ({
+        object,
+        id: String(object.userData.kinetixId ?? object.uuid),
+        layout: createSimulationBakeCaptureLayout(object),
+        frames: [] as Float32Array[],
+      }));
       const broadPhase = triangleColliderBroadPhaseRef.current;
+      let capturedBytes = 0;
       let simulationStep = 0;
       for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
         if (bakeCancelledRef.current) throw new Error('SIMULATION_BAKE_CANCELLED');
@@ -1396,16 +1379,24 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         updateClipRecordsAtTime(targetTime);
         sharedRoot.updateMatrixWorld(true);
         for (const entry of bakeEntries) {
-          if (!captureSimulationBakeFrame(entry.object, entry.layout, entry.packedFrames, frameIndex)) {
+          const capturedFrame = captureSimulationBakeFrame(entry.object, entry.layout);
+          if (!capturedFrame) {
             throw new Error(`Could not capture ${entry.object.name || 'simulation'} at frame ${frameIndex + 1}.`);
           }
+          capturedBytes += capturedFrame.byteLength;
+          if (capturedBytes > MAX_SIMULATION_BAKE_RAW_BYTES) {
+            const usedMb = (capturedBytes / (1024 * 1024)).toFixed(1);
+            const limitMb = (MAX_SIMULATION_BAKE_RAW_BYTES / (1024 * 1024)).toFixed(0);
+            throw new Error(`Simulation bake reached its ${limitMb} MB working-memory limit at ${usedMb} MB. Shorten the sequence or reduce solver detail.`);
+          }
+          entry.frames.push(capturedFrame);
         }
         if (frameIndex % Math.max(1, Math.floor(fps / 3)) === 0 || frameIndex === frameCount - 1) {
           const progress = Math.round(((frameIndex + 1) / frameCount) * 88);
           setSimulationBakeState({
             phase: 'baking',
             progress,
-            message: `Simulating frame ${frameIndex + 1}/${frameCount} · ${fps} fps · 60 Hz solver`,
+            message: `Simulating frame ${frameIndex + 1}/${frameCount} · ${fps} fps · ${(capturedBytes / (1024 * 1024)).toFixed(1)} MB · 60 Hz solver`,
           });
           await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
         }
@@ -1418,7 +1409,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         const entry = bakeEntries[index];
         const cache = createSharedSimulationBakeCache(
           entry.layout,
-          entry.packedFrames,
+          entry.frames,
           fps,
           (frameCount - 1) / fps,
           sourceHash,
