@@ -99,6 +99,7 @@ export function hydrateSharedSceneSimulations(scene: THREE.Object3D): number {
     const config = readConfig(source);
     const parent = source.parent;
     if (!config || !parent) continue;
+    const originalIndex = parent.children.indexOf(source);
     const restored = createSharedSceneSimulation(config.type, String(source.userData.kinetixId ?? ''), config.settings, {
       enableGpu: !source.userData.kinetixSimulationBakeCache,
     });
@@ -120,6 +121,11 @@ export function hydrateSharedSceneSimulations(scene: THREE.Object3D): number {
     };
     parent.add(restored);
     parent.remove(source);
+    if (originalIndex >= 0) {
+      const insertedIndex = parent.children.indexOf(restored);
+      parent.children.splice(insertedIndex, 1);
+      parent.children.splice(Math.min(originalIndex, parent.children.length), 0, restored);
+    }
     hydrated += 1;
   }
   return hydrated;
