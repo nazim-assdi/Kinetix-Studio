@@ -83,7 +83,7 @@ test('simulation bake cache captures geometry and instance states and interpolat
 });
 
 test('bake cache survives shared scene project serialization and cache blobs do not invalidate their own source hash', () => {
-  const { root } = createFixture();
+  const { root, simulation } = createFixture();
   const layout = createSimulationBakeCaptureLayout(simulation);
   const frame = new Float32Array(layout.stride);
   assert.equal(captureSimulationBakeFrame(simulation, layout, frame, 0), true);
