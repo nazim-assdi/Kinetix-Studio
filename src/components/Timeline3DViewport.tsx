@@ -462,6 +462,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const simulationBakeSourceHashRef = useRef(simulationBakeSourceHash);
   simulationBakeSourceHashRef.current = simulationBakeSourceHash;
   const bakeCancelledRef = useRef(false);
+  const simulationBakeRunningRef = useRef(false);
+  const bakePlayheadAtStartRef = useRef(playheadTime);
   const [simulationBakeState, setSimulationBakeState] = useState<{
     phase: 'idle' | 'baking' | 'done' | 'error' | 'cancelled';
     progress: number;
@@ -477,7 +479,15 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   useEffect(() => { selectedClipIdRef.current = selectedClipId; }, [selectedClipId]);
   useEffect(() => { playheadTimeRef.current = playheadTime; }, [playheadTime]);
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+  useEffect(() => {
+    if (!simulationBakeRunningRef.current || !isPlaying) return;
+    bakeCancelledRef.current = true;
+    setSimulationBakeState((current) => current.phase === 'baking'
+      ? { ...current, message: 'Cancelling bake because Timeline playback started...' }
+      : current);
+  }, [isPlaying]);
   useEffect(() => { autoKeyRef.current = autoKey; }, [autoKey]);
+  useEffect(() => () => { bakeCancelledRef.current = true; }, []);
 
   const attachSharedSelection = useCallback((object: THREE.Object3D | null, notify = true) => {
     selectedSharedObjectRef.current = object;
@@ -585,7 +595,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const updateSimulationSetting = useCallback((field: string, value: number) => {
     const object = selectedSharedObjectRef.current;
     const rig = object?.userData.kinetixSimulation as SceneSimulationRig | undefined;
-    if (!object || !rig || isPlayingRef.current || !Number.isFinite(value)) return;
+    if (!object || !rig || isPlayingRef.current || simulationBakeRunningRef.current || !Number.isFinite(value)) return;
     rig.settings[field] = value;
     syncSharedSceneSimulationSettings(object);
     setSimulationControlRevision((revision) => revision + 1);
@@ -892,7 +902,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
           return;
         }
 
-        if (isPlayingRef.current) {
+        if (isPlayingRef.current && !simulationBakeRunningRef.current) {
           markVideoTexturesDirty();
           stepSimulations(delta, playheadTimeRef.current);
         }
@@ -997,6 +1007,13 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
 
   useEffect(() => {
     const root = sharedSceneRootRef.current;
+    if (simulationBakeRunningRef.current && Math.abs(playheadTime - bakePlayheadAtStartRef.current) > 0.0001) {
+      bakeCancelledRef.current = true;
+      setSimulationBakeState((current) => current.phase === 'baking'
+        ? { ...current, message: 'Cancelling bake because the Timeline playhead changed...' }
+        : current);
+      return;
+    }
     if (root) {
       applySharedSceneKeyframes(root, playheadTime);
       root.traverse((object) => {
@@ -1012,6 +1029,13 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   useEffect(() => {
     if (previousBakeSourceHashRef.current === simulationBakeSourceHash) return;
     previousBakeSourceHashRef.current = simulationBakeSourceHash;
+    if (simulationBakeRunningRef.current) {
+      bakeCancelledRef.current = true;
+      setSimulationBakeState((current) => current.phase === 'baking'
+        ? { ...current, message: 'Cancelling bake because the scene or Timeline changed...' }
+        : current);
+      return;
+    }
     const root = sharedSceneRootRef.current;
     if (!root) return;
     const info = getSharedSceneSimulationBakeCacheInfo(root, simulationBakeSourceHash);
@@ -1090,10 +1114,11 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   useEffect(() => {
     const controls = transformControlsRef.current;
     if (!controls) return;
-    controls.enabled = Boolean(selectedSharedObjectRef.current) && !isPlaying;
-    if (isPlaying) controls.detach();
+    const bakeBusy = simulationBakeState.phase === 'baking';
+    controls.enabled = Boolean(selectedSharedObjectRef.current) && !isPlaying && !bakeBusy;
+    if (isPlaying || bakeBusy) controls.detach();
     else if (selectedSharedObjectRef.current) controls.attach(selectedSharedObjectRef.current);
-  }, [isPlaying, sharedSceneSelectedObjectId]);
+  }, [isPlaying, sharedSceneSelectedObjectId, simulationBakeState.phase]);
 
   useEffect(() => {
     const root = clipsRootRef.current;
@@ -1259,7 +1284,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   }, []);
 
   const runSimulationBake = useCallback(async () => {
-    if (exportMode || isPlayingRef.current) return;
+    if (exportMode || isPlayingRef.current || simulationBakeRunningRef.current) return;
     const scene = sceneRef.current;
     const sharedRoot = sharedSceneRootRef.current;
     if (!scene || !sharedRoot) {
@@ -1301,6 +1326,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     const selectedId = String(selectedSharedObjectRef.current?.userData.kinetixId ?? '');
     const rebuiltRoots: THREE.Object3D[] = [];
     bakeCancelledRef.current = false;
+    simulationBakeRunningRef.current = true;
+    bakePlayheadAtStartRef.current = playheadTimeRef.current;
     setSimulationBakeState({ phase: 'baking', progress: 0, message: 'Resetting solvers and preparing a deterministic CPU bake...' });
     try {
       for (const source of initialRoots) {
@@ -1464,6 +1491,8 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
             phase: 'error', progress: 0,
             message: cause instanceof Error ? cause.message : 'Simulation bake failed.',
           });
+    } finally {
+      simulationBakeRunningRef.current = false;
     }
   }, [
     exportMode, composition, tracks, clips, collectSceneSimulationRoots,
@@ -1472,7 +1501,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
 
   const clearSimulationBake = useCallback(() => {
     const sharedRoot = sharedSceneRootRef.current;
-    if (!sharedRoot || isPlayingRef.current || exportMode) return;
+    if (!sharedRoot || isPlayingRef.current || exportMode || simulationBakeRunningRef.current) return;
     const selectedId = String(selectedSharedObjectRef.current?.userData.kinetixId ?? '');
     const existing = collectSceneSimulationRoots(sharedRoot);
     if (!existing.some((object) => object.userData.kinetixSimulationBakeCache)) return;
