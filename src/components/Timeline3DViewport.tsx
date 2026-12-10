@@ -1427,6 +1427,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
           (frameCount - 1) / fps,
           sourceHash,
         );
+        // Release this solver's raw frame arrays as soon as its compressed
+        // cache is ready, instead of holding both forms until the whole bake ends.
+        entry.frames.length = 0;
         encodedCaches.set(entry.id, cache);
         entry.object.userData.kinetixSimulationBakeCache = cache;
         setSimulationBakeState({
