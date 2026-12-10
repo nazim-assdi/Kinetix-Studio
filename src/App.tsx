@@ -1321,9 +1321,7 @@ export default function App() {
         : null;
       const hasVideoSources = visualAssets.some((asset) => asset.kind === 'video');
       const companionAudioTrackId = hasVideoSources
-        ? (audioAssets.length > 0
-          ? createTrack('audio', 'Video Source Audio')
-          : resolveTrack('audio', false, 'Video Source Audio'))
+        ? createTrack('audio', 'Video Source Audio')
         : null;
 
       const insertSequential = (
