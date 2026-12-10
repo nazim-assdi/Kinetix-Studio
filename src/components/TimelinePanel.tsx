@@ -996,7 +996,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
   const totalWidth = Math.max(timelineViewportWidth || 1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
   const timelineHorizontalMetrics = getTimelineHorizontalMetrics();
-  const timelineVerticalMetrics = getTimelineVerticalMetrics();
   const timelineThumbLeft = timelineHorizontalMetrics.left;
   const timelineThumbWidth = timelineHorizontalMetrics.thumbWidth;
 
