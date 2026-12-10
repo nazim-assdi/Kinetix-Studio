@@ -165,13 +165,16 @@ function sampleSeedMask(
   seeds: RotoBrushSeed[],
   width: number,
   height: number,
-  radius: number
+  radius: number,
+  radiusMultiplier = 1
 ): Uint8Array {
   const mask = new Uint8Array(width * height);
+  const shortEdge = Math.min(width, height);
   for (const seed of seeds) {
     const cx = Math.round(clamp(seed.x, 0, 1) * (width - 1));
     const cy = Math.round(clamp(seed.y, 0, 1) * (height - 1));
-    const r = Math.max(2, radius);
+    const seedRadius = seed.radius === undefined ? radius : seed.radius * shortEdge;
+    const r = clamp(Math.round(seedRadius * radiusMultiplier), 2, Math.max(2, Math.round(shortEdge * 0.28)));
     for (let y = Math.max(0, cy - r); y <= Math.min(height - 1, cy + r); y++) {
       for (let x = Math.max(0, cx - r); x <= Math.min(width - 1, cx + r); x++) {
         const dx = x - cx, dy = y - cy;
@@ -205,8 +208,10 @@ export function segmentRotoSubject(
   if (!options.foregroundSeeds.length) {
     throw new Error('Click the subject once to create a foreground seed.');
   }
-  const maximumDimension = clamp(Math.round(options.maxDimension ?? 192), 48, 256);
-  const maximumPixels = clamp(Math.round(options.maxPixels ?? 18000), 2304, 22000);
+  const maximumDimension = clamp(Math.round(options.maxDimension ?? 256), 48, 288);
+  // 32k analysis pixels stay bounded for 8 GB systems while preserving more
+  // boundary detail than the old 18k-pixel matte.
+  const maximumPixels = clamp(Math.round(options.maxPixels ?? 32000), 2304, 32768);
   const scale = Math.min(1, maximumDimension / Math.max(width, height), Math.sqrt(maximumPixels / (width * height)));
   const sw = Math.max(2, Math.round(width * scale));
   const sh = Math.max(2, Math.round(height * scale));
@@ -227,7 +232,7 @@ export function segmentRotoSubject(
   const foregroundSeeds = sampleSeedMask(options.foregroundSeeds, sw, sh, 4);
   // A wider colour-only sample captures nearby hair/skin/clothing tones without
   // forcing that entire patch to foreground in the graph-cut constraints.
-  const foregroundModelSeeds = sampleSeedMask(options.foregroundSeeds, sw, sh, 12);
+  const foregroundModelSeeds = sampleSeedMask(options.foregroundSeeds, sw, sh, 4, 3);
   const backgroundSeeds = sampleSeedMask(options.backgroundSeeds ?? [], sw, sh, 4);
   const borderSeeds = new Uint8Array(count);
   const borderWidth = Math.max(2, Math.round(Math.min(sw, sh) * 0.018));
@@ -321,13 +326,18 @@ export function segmentRotoSubject(
     }
   }
 
-  // Expand the analysis matte back to the captured preview-frame size.
+  // Expand the analysis matte with bilinear sampling so its boundary is
+  // antialiased instead of becoming a blocky nearest-neighbour silhouette.
   const output = new Uint8Array(width * height);
   for (let y = 0; y < height; y++) {
-    const sy = Math.min(sh - 1, Math.floor((y + 0.5) * sh / height));
+    const py = clamp((y + 0.5) * sh / height - 0.5, 0, sh - 1);
+    const y0 = Math.floor(py), y1 = Math.min(sh - 1, y0 + 1), ty = py - y0;
     for (let x = 0; x < width; x++) {
-      const sx = Math.min(sw - 1, Math.floor((x + 0.5) * sw / width));
-      output[y * width + x] = finalLabels[sy * sw + sx] ? 255 : 0;
+      const px = clamp((x + 0.5) * sw / width - 0.5, 0, sw - 1);
+      const x0 = Math.floor(px), x1 = Math.min(sw - 1, x0 + 1), tx = px - x0;
+      const top = finalLabels[y0 * sw + x0] * (1 - tx) + finalLabels[y0 * sw + x1] * tx;
+      const bottom = finalLabels[y1 * sw + x0] * (1 - tx) + finalLabels[y1 * sw + x1] * tx;
+      output[y * width + x] = Math.round((top * (1 - ty) + bottom * ty) * 255);
     }
   }
   return output;
