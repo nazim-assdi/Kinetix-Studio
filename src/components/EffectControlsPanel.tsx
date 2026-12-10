@@ -360,6 +360,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onSwapDockPanels,
 }) => {
   const [expandedAppliedEffectIds, setExpandedAppliedEffectIds] = React.useState<string[]>([]);
+  const [expandedExpressionKeys, setExpandedExpressionKeys] = React.useState<string[]>([]);
   const [rotoPropagationBusy, setRotoPropagationBusy] = React.useState(false);
   const [rotoPropagationProgress, setRotoPropagationProgress] = React.useState(0);
   const [rotoPropagationNotice, setRotoPropagationNotice] = React.useState('');
@@ -777,6 +778,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 const hasKfHere = kfs.some((k) => Math.abs(k.time - localTime) <= 0.05);
                 const val = Number((((currentTransform as unknown as Record<string, number>)[row.prop]) ?? 0).toFixed(1));
                 const expr = selectedClip.expressions?.[row.prop];
+                const expressionKey = selectedClip.id + ':' + row.prop;
+                const expressionOpen = expandedExpressionKeys.includes(expressionKey);
 
                 return (
                   <div key={row.prop} className="space-y-1">
@@ -787,13 +790,20 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           onClick={(event) => {
                             if (event.altKey) {
                               event.preventDefault();
-                              if (expr === undefined) onUpdateExpression(selectedClip.id, row.prop, 'value');
+                              if (!expressionOpen && expr === undefined) {
+                                onUpdateExpression(selectedClip.id, row.prop, 'value');
+                              }
+                              setExpandedExpressionKeys((current) =>
+                                current.includes(expressionKey)
+                                  ? current.filter((key) => key !== expressionKey)
+                                  : [...current, expressionKey]
+                              );
                               return;
                             }
                             onToggleStopwatch(selectedClip.id, row.prop);
                           }}
-                          title={`Toggle ${row.label} keyframes · Alt+click to edit an expression`}
-                          aria-label={`Toggle ${row.label} keyframing`}
+                          title={`Toggle ${row.label} keyframes · Alt+click opens/closes its expression editor`}
+                          aria-label={`Toggle ${row.label} keyframing or Alt+click expression editor`}
                           aria-pressed={keyframingActive}
                           className={`p-0.5 rounded transition-colors ${
                             keyframingActive
@@ -802,26 +812,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           }`}
                         >
                           <Clock className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateExpression(
-                              selectedClip.id,
-                              row.prop,
-                              expr !== undefined ? null : 'value'
-                            )
-                          }
-                          title={`Toggle AE Expression for ${row.label}`}
-                          aria-label={`Toggle expression for ${row.label}`}
-                          aria-pressed={expr !== undefined}
-                          className={`p-0.5 rounded transition-colors ${
-                            expr !== undefined
-                              ? 'text-[#14B8A6] bg-[#14B8A6]/15'
-                              : 'text-[#6E7685] hover:text-[#C8CDD6]'
-                          }`}
-                        >
-                          <FunctionSquare className="w-3 h-3" />
                         </button>
                         <span className="text-[11px] text-[#C8CDD6] truncate">
                           {row.label}
@@ -862,14 +852,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       </div>
                     </div>
 
-                    {expr !== undefined && (
+                    {expressionOpen && (
                       <div className="space-y-1 pt-0.5">
                         <div className="flex items-start gap-1">
                           <textarea
                             aria-label={`${row.label} Expression`}
                             rows={4}
                             spellCheck={false}
-                            value={expr}
+                            value={expr ?? 'value'}
                             onChange={(e) => onUpdateExpression(selectedClip.id, row.prop, e.target.value)}
                             placeholder="Write an expression…"
                             className="min-h-[68px] flex-1 resize-y rounded border border-[#8B3A43]/70 bg-[#24171B] px-2 py-1.5 text-[10px] font-mono leading-relaxed text-[#FCA5A5] placeholder:text-[#95666C] focus:border-[#F87171] focus:outline-none"
