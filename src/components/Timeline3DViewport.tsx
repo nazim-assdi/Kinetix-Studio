@@ -79,6 +79,14 @@ type ClipObjectRecord = {
   mixer?: THREE.AnimationMixer;
 };
 
+function findKinetixObjectById(root: THREE.Object3D, id: string): THREE.Object3D | null {
+  let found: THREE.Object3D | null = null;
+  root.traverse((object) => {
+    if (String(object.userData.kinetixId ?? '') === id) found = object;
+  });
+  return found;
+}
+
 function disposeTree(root: THREE.Object3D): void {
   const disposedTextures = new Set<THREE.Texture>();
   root.traverse((object) => {
@@ -1317,10 +1325,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       cacheDocumentRoot.traverse((object) => { delete object.userData.kinetixSimulationBakeCache; });
       for (const runtimeObject of rebuiltRoots) {
         const id = String(runtimeObject.userData.kinetixId ?? '');
-        let canonicalObject: THREE.Object3D | null = null;
-        cacheDocumentRoot.traverse((object) => {
-          if (String(object.userData.kinetixId ?? '') === id) canonicalObject = object;
-        });
+        const canonicalObject = findKinetixObjectById(cacheDocumentRoot, id);
         if (!canonicalObject) throw new Error(`Could not find simulation ${id} in the saved project scene.`);
         canonicalObject.userData.kinetixSimulationConfig = JSON.parse(JSON.stringify(runtimeObject.userData.kinetixSimulationConfig));
       }
