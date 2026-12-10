@@ -301,6 +301,7 @@ interface TimelinePanelProps {
   onSetKeyframeAtTime?: (clipId: string, prop: AnimatableProperty, localTime: number, value: number) => void;
   onUpdateTrackAudio?: (trackId: string, patch: Partial<Pick<TimelineTrack, 'volumeDb'>>) => void;
   onDeleteKeyframe: (clipId: string, prop: AnimatableProperty, kfId: string) => void;
+  onDeleteKeyframes?: (items: { clipId: string; prop: AnimatableProperty; kfId: string }[]) => void;
   onUpdateTextProps?: (clipId: string, patch: Partial<NonNullable<TimelineClip['textProps']>>) => void;
   onPasteKeyframes?: (clipId: string, keyframes: { prop: AnimatableProperty; time: number; value: number; easing: EasingType }[], localStart: number) => void;
   onAddVoiceover?: (file: File) => void;
@@ -366,6 +367,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSetKeyframeAtTime,
   onUpdateTrackAudio,
   onDeleteKeyframe,
+  onDeleteKeyframes,
   onUpdateTextProps,
   onPasteKeyframes,
   onAddVoiceover,
@@ -416,7 +418,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(0);
   const [selectedGap, setSelectedGap] = useState<{ trackId: string; start: number; duration: number } | null>(null);
   const [gainPenMode, setGainPenMode] = useState(false);
-  const [expandedKeyframeTrackId, setExpandedKeyframeTrackId] = useState<string | null>(null);
+  const [expandedKeyframeTrackIds, setExpandedKeyframeTrackIds] = useState<string[]>([]);
   const [revealAnimatedPropertiesOnly, setRevealAnimatedPropertiesOnly] = useState(false);
   const [selectedKf, setSelectedKf] = useState<{
     clipId: string;
@@ -443,7 +445,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         getTextAnimationSubtracks(selected).some((lane) => lane.keyframes.length > 0);
       if (!hasLayerKeyframes && !hasTextKeyframes) return;
       event.preventDefault();
-      setExpandedKeyframeTrackId(selected.trackId);
+      setExpandedKeyframeTrackIds((current) => current.includes(selected.trackId) ? current : [...current, selected.trackId]);
       setRevealAnimatedPropertiesOnly(true);
     };
     window.addEventListener('keydown', onRevealAnimatedProperties);
@@ -651,7 +653,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       const trackClips = clipsByTrack.get(track.id) ?? [];
       const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
       const baseHeight = getTrackBaseHeight(track);
-      const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
+      const expandedClip = expandedKeyframeTrackIds.includes(track.id) ? activeTrackClip : null;
       const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip), revealAnimatedPropertiesOnly);
       const textAnimationLanes = expandedClip?.kind === 'text'
         ? getTextAnimationSubtracks(expandedClip).filter((lane) => !revealAnimatedPropertiesOnly || lane.keyframes.length > 0)
@@ -662,7 +664,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     }, 0);
     return 28 + tracksHeight;
   }, [
-    tracks, clipsByTrack, selectedClipId, expandedKeyframeTrackId, revealAnimatedPropertiesOnly,
+    tracks, clipsByTrack, selectedClipId, expandedKeyframeTrackIds, revealAnimatedPropertiesOnly,
     trackHeightOverrides, verticalTimelineZoom, keyframeHeaderHeight, keyframeLaneHeight,
   ]);
 
@@ -883,7 +885,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       if ((event.key === 'Delete' || event.key === 'Backspace') && (selectedKfGroup.length > 0 || selectedKf)) {
         event.preventDefault();
         const targets = selectedKfGroup.length > 0 ? selectedKfGroup : [selectedKf!];
-        targets.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
+        deleteKeyframeBatch(targets);
         setSelectedKf(null);
         setSelectedKfGroup([]);
         return;
@@ -980,6 +982,48 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const factor = direction === 'in' ? 1.2 : 1 / 1.2;
     setPxPerSecond((value) => clamp(Math.round(value * factor), 4, maxTimelineZoom));
   };
+  useEffect(() => {
+    const handleTimelineBulkSelection = (event: KeyboardEvent) => {
+      const viewport = lanesScrollRef.current;
+      const target = event.target as HTMLElement | null;
+      const inTimeline = Boolean(target?.closest('[data-kinetix-timeline-root]'));
+      const timelineHovered = Boolean(viewport?.matches(':hover'));
+      if (!inTimeline && !timelineHovered) return;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+
+      const modifier = event.ctrlKey || event.metaKey;
+      if (modifier && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        if (event.shiftKey) {
+          selectAllKeyframes();
+        } else {
+          const unlockedTrackIds = new Set(tracks.filter((track) => !track.locked).map((track) => track.id));
+          const ids = clips.filter((clip) => !clip.locked && unlockedTrackIds.has(clip.trackId)).map((clip) => clip.id);
+          updateSelection(ids);
+          selectionAnchorRef.current = ids[0] ?? null;
+          onSelectClip(ids[ids.length - 1] ?? null);
+          setSelectedKf(null);
+          setSelectedKfGroup([]);
+        }
+        return;
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && (selectedKfGroup.length > 0 || selectedKf)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        const targets = selectedKfGroup.length > 0 ? selectedKfGroup : selectedKf ? [selectedKf] : [];
+        deleteKeyframeBatch(targets);
+        setSelectedKf(null);
+        setSelectedKfGroup([]);
+        setKeyframeContextMenu(null);
+      }
+    };
+    window.addEventListener('keydown', handleTimelineBulkSelection, true);
+    return () => window.removeEventListener('keydown', handleTimelineBulkSelection, true);
+  }, [clips, tracks, selectedKf, selectedKfGroup, onSelectClip, onDeleteKeyframes, onDeleteKeyframe]);
+
   useEffect(() => {
     const handleTimelineNavigation = (event: KeyboardEvent) => {
       const viewport = lanesScrollRef.current;
@@ -1175,7 +1219,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       onSelectClip(clip.id);
       setSelectedClipIds([clip.id]);
       if (clip.locked || track.locked) return;
-      setExpandedKeyframeTrackId(track.id);
+      setExpandedKeyframeTrackIds((current) => current.includes(track.id) ? current : [...current, track.id]);
       onSplitClip([clip.id], clickTime);
       return;
     }
@@ -1439,11 +1483,16 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   };
 
   const selectedClip = clips.find((c) => c.id === selectedClipId) ?? null;
+  const deleteKeyframeBatch = (items: { clipId: string; prop: AnimatableProperty; kfId: string }[]) => {
+    if (!items.length) return;
+    if (onDeleteKeyframes) onDeleteKeyframes(items);
+    else items.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
+  };
   const selectAllKeyframes = (targetClipId?: string) => {
     const unlockedTrackIds = new Set(tracks.filter((track) => !track.locked).map((track) => track.id));
     const sourceClips = targetClipId ? clips.filter((clip) => clip.id === targetClipId) : clips;
     const all = sourceClips.flatMap((clip) => {
-      if (!unlockedTrackIds.has(clip.trackId)) return [];
+      if (!unlockedTrackIds.has(clip.trackId) || clip.locked) return [];
       return KEYFRAME_PROPERTY_ORDER.flatMap((prop) => (clip.keyframes[prop] ?? []).map((keyframe) => ({
         clipId: clip.id, prop, kfId: keyframe.id, easing: keyframe.easing,
       })));
@@ -1452,7 +1501,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     setSelectedKf(all[0] ?? null);
     if (all[0]) {
       onSelectClip(all[0].clipId);
-      setExpandedKeyframeTrackId(clips.find((clip) => clip.id === all[0].clipId)?.trackId ?? null);
+      const expandedTrackIds = Array.from(new Set(all.map((item) => clips.find((clip) => clip.id === item.clipId)?.trackId).filter((id): id is string => Boolean(id))));
+      setExpandedKeyframeTrackIds(expandedTrackIds);
+      setRevealAnimatedPropertiesOnly(false);
+      setSelectedGap(null);
     }
   };
 
@@ -1461,7 +1513,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const targets = selected.length
       ? selected
       : selectedKf?.clipId === targetClipId ? [selectedKf] : [];
-    targets.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
+    deleteKeyframeBatch(targets);
     setSelectedKf(null);
     setSelectedKfGroup((previous) => previous.filter((item) => item.clipId !== targetClipId));
   };
@@ -1490,6 +1542,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
   return (
     <section
+      data-kinetix-timeline-root="true"
       aria-label="Multi-Track Timeline"
       style={{ height: panelHeight }}
       className="h-full w-full shrink-0 bg-[#14161A] border-t border-[#2B303A] flex flex-col select-none"
@@ -1748,7 +1801,20 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             className="rounded border border-[#39465A] bg-[#182231] p-1.5 text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">
             <Activity className="h-3.5 w-3.5" />
           </button>
-          <button type="button" onClick={() => selectAllKeyframes()} disabled={!clips.some((clip) => Object.values(clip.keyframes ?? {}).some((frames) => Boolean(frames?.length)))} title="Select every transform and layer keyframe across unlocked tracks" className="rounded border border-[#39465A] bg-[#182231] px-2 py-1 text-[9px] font-semibold text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">All KF</button>
+          <button type="button" onClick={() => {
+            const unlockedTrackIds = new Set(tracks.filter((track) => !track.locked).map((track) => track.id));
+            const ids = clips.filter((clip) => !clip.locked && unlockedTrackIds.has(clip.trackId)).map((clip) => clip.id);
+            updateSelection(ids);
+            selectionAnchorRef.current = ids[0] ?? null;
+            onSelectClip(ids[ids.length - 1] ?? null);
+            setSelectedKf(null);
+            setSelectedKfGroup([]);
+          }} disabled={!clips.some((clip) => !clip.locked && !tracks.find((track) => track.id === clip.trackId)?.locked)}
+            title="Select all clips on unlocked timeline tracks" aria-label="Select all timeline clips"
+            className="rounded border border-[#39465A] bg-[#182231] px-2 py-1 text-[9px] font-semibold text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">All Clips</button>
+          <button type="button" onClick={() => selectAllKeyframes()} disabled={!clips.some((clip) => Object.values(clip.keyframes ?? {}).some((frames) => Boolean(frames?.length)) || (clip.kind === 'text' && getTextAnimationSubtracks(clip).some((lane) => lane.keyframes.length > 0)))}
+            title="Select every transform and layer keyframe across unlocked tracks" aria-label="Select all timeline keyframes"
+            className="rounded border border-[#39465A] bg-[#182231] px-2 py-1 text-[9px] font-semibold text-[#BBD5F5] hover:bg-[#263B56] disabled:opacity-35">All KF</button>
           {selectedKfGroup.length > 0 && <span className="text-[9px] font-mono-tabular text-[#BDADE8]">{selectedKfGroup.length} selected</span>}
           {selectedKf && (
             <div className="flex items-center gap-1 rounded-lg border border-[#4A3C69] bg-gradient-to-r from-[#211B31] to-[#171923] px-2 py-1 shadow-[0_0_16px_rgba(139,92,246,0.08)]">
@@ -1783,7 +1849,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               ))}
               <button type="button" onClick={() => {
                 const keysToDelete = selectedKfGroup.length > 0 ? selectedKfGroup : [selectedKf];
-                keysToDelete.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
+                deleteKeyframeBatch(keysToDelete);
                 setSelectedKf(null);
                 setSelectedKfGroup([]);
               }} title={selectedKfGroup.length > 1 ? "Delete selected keyframes" : "Delete selected keyframe"} aria-label="Delete selected keyframe"
@@ -1835,7 +1901,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               const trackClips = clipsByTrack.get(track.id) ?? [];
               const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
               const baseHeight = getTrackBaseHeight(track);
-              const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
+              const expandedClip = expandedKeyframeTrackIds.includes(track.id) ? activeTrackClip : null;
               const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip), revealAnimatedPropertiesOnly);
               const textAnimationLanes = expandedClip?.kind === 'text'
                   ? getTextAnimationSubtracks(expandedClip).filter((lane) => !revealAnimatedPropertiesOnly || lane.keyframes.length > 0)
@@ -1909,10 +1975,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const nextTrackId = expandedKeyframeTrackId === track.id ? null : track.id;
+                      const isExpanded = expandedKeyframeTrackIds.includes(track.id);
                       setRevealAnimatedPropertiesOnly(false);
-                      setExpandedKeyframeTrackId(nextTrackId);
-                      if (nextTrackId) {
+                      setExpandedKeyframeTrackIds((current) => isExpanded
+                        ? current.filter((id) => id !== track.id)
+                        : [...current, track.id]);
+                      if (!isExpanded) {
                         const targetClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0];
                         if (targetClip) {
                           onSelectClip(targetClip.id);
@@ -2145,7 +2213,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 const trackClips = clipsByTrack.get(track.id) ?? [];
                 const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
                 const baseHeight = getTrackBaseHeight(track);
-                const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
+                const expandedClip = expandedKeyframeTrackIds.includes(track.id) ? activeTrackClip : null;
                 const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip), revealAnimatedPropertiesOnly);
                 const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
                 const expandedHeight = baseHeight + (expandedClip ? keyframeHeaderHeight + (laneProperties.length + textAnimationLanes.length) * keyframeLaneHeight : 0);
@@ -2743,7 +2811,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                               if ((event.key === 'Delete' || event.key === 'Backspace') && isKfSelected) {
                                 event.preventDefault(); event.stopPropagation();
                                 const targets = selectedKfGroup.length ? selectedKfGroup : [{ clipId: expandedClip.id, prop: property, kfId: kf.id, easing: kf.easing }];
-                                targets.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
+                                deleteKeyframeBatch(targets);
                                 setSelectedKf(null);
                                 setSelectedKfGroup([]);
                               }
@@ -3047,7 +3115,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           <div className="my-1 border-t border-[#343044]" />
           <button type="button" role="menuitem" onClick={() => {
             const targets = selectedKfGroup.length ? selectedKfGroup : [keyframeContextMenu];
-            targets.forEach((item) => onDeleteKeyframe(item.clipId, item.prop, item.kfId));
+            deleteKeyframeBatch(targets);
             setSelectedKf(null);
             setSelectedKfGroup([]);
             setKeyframeContextMenu(null);

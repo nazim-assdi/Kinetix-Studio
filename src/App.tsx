@@ -2689,6 +2689,35 @@ export default function App() {
     [updateClipById]
   );
 
+  const handleDeleteKeyframes = useCallback((
+    items: { clipId: string; prop: AnimatableProperty; kfId: string }[]
+  ) => {
+    if (!items.length) return;
+    const byClip = new Map<string, Map<AnimatableProperty, Set<string>>>();
+    for (const item of items) {
+      const clipMap = byClip.get(item.clipId) ?? new Map<AnimatableProperty, Set<string>>();
+      const ids = clipMap.get(item.prop) ?? new Set<string>();
+      ids.add(item.kfId);
+      clipMap.set(item.prop, ids);
+      byClip.set(item.clipId, clipMap);
+    }
+    let changed = false;
+    const nextClips = clips.map((clip) => {
+      const targets = byClip.get(clip.id);
+      if (!targets || clip.locked || tracks.find((track) => track.id === clip.trackId)?.locked) return clip;
+      let next = clip;
+      for (const [property, keyframeIds] of targets) {
+        for (const keyframeId of keyframeIds) {
+          const before = next;
+          next = removeKeyframeAtTime(next, property, keyframeId);
+          if (next !== before) changed = true;
+        }
+      }
+      return next;
+    });
+    if (changed) commitHistory(tracks, nextClips);
+  }, [clips, tracks, commitHistory]);
+
   const handleMoveKeyframe = useCallback(
     (
       clipId: string,
@@ -5372,6 +5401,7 @@ export default function App() {
           onSetKeyframeAtTime={handleSetTimelineKeyframeAtTime}
           onUpdateTrackAudio={handleUpdateTrackAudio}
           onDeleteKeyframe={handleDeleteKeyframe}
+          onDeleteKeyframes={handleDeleteKeyframes}
           onUpdateTextProps={(clipId, patch) =>
             updateClipById(clipId, (clip) => ({
               ...clip,
