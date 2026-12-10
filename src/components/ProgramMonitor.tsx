@@ -456,6 +456,12 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onOrbitViewChange,
   onOrbitPreviewActiveChange,
 }) => {
+  // The sequence duration may be shorter than the longest placed timeline clip.
+  // Playback, transport controls and the ruler must share the same true timeline end.
+  const timelineEndTime = clips.reduce(
+    (end, clip) => Math.max(end, clip.start + clip.duration),
+    Math.max(0, composition.duration)
+  );
   const [viewportZooms, setViewportZooms] = useState<Record<ViewportCameraAngle, number>>({
     active: 100, top: 100, front: 100, right: 100, orbit: 100,
   });
@@ -610,8 +616,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     } else if (parts.length === 1) {
       seconds = Number(timecodeDraft);
     }
-    const timelineLimit = Math.max(composition.duration, ...clips.map((clip) => clip.start + clip.duration));
-    if (Number.isFinite(seconds)) onSeek(Math.max(0, Math.min(timelineLimit, seconds)));
+    if (Number.isFinite(seconds)) onSeek(Math.max(0, Math.min(timelineEndTime, seconds)));
     setEditingTimecode(false);
   };
 
@@ -718,8 +723,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           width: canvas.width,
           height: canvas.height,
           fps: composition.fps,
-          duration: Math.max(0.1, composition.duration),
-          time: Math.min(Math.max(0, previewPlayheadTime), Math.max(0.1, composition.duration)),
+          duration: Math.max(0.1, timelineEndTime),
+          time: Math.min(Math.max(0, previewPlayheadTime), Math.max(0.1, timelineEndTime)),
           context: effect.nativeOpenFx.context ?? 'OfxImageEffectContextFilter',
           event: phase,
           x,
@@ -2110,9 +2115,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
           <button
             type="button"
-            onClick={() => onSeek(composition.duration)}
-            title="Jump to End (End)"
-            aria-label="Jump to End"
+            onClick={() => onSeek(timelineEndTime)}
+            title="Jump to Timeline End (End)"
+            aria-label="Jump to Timeline End"
             className="p-1.5 rounded text-[#9BA1AD] hover:text-white hover:bg-[#232730] transition-colors"
           >
             <SkipForward className="w-3.5 h-3.5" />
@@ -2135,7 +2140,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <Repeat className="w-3.5 h-3.5" />
           </button>
           <span className="font-mono-tabular text-[11px] text-[#7E8594]">
-            {formatTimecode(composition.duration, composition.fps)}
+            {formatTimecode(timelineEndTime, composition.fps)}
           </span>
         </div>
       </div>
