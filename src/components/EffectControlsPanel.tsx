@@ -878,8 +878,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                             ))}
                           </select>
                         </div>
-                        <div className={`text-[9px] ${validateExpressionSyntax(expr) ? 'text-[#7DD3A8]' : 'text-[#FCA5A5]'}`}>
-                          {validateExpressionSyntax(expr) ? 'Expression ready' : 'Syntax not supported yet · preview keeps the base value'}
+                        <div className={`text-[9px] ${validateExpressionSyntax(expr ?? '') ? 'text-[#7DD3A8]' : 'text-[#FCA5A5]'}`}>
+                          {validateExpressionSyntax(expr ?? '') ? 'Expression ready' : 'Syntax not supported yet · preview keeps the base value'}
                         </div>
                       </div>
                     )}

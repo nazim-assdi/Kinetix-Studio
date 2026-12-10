@@ -23,7 +23,7 @@ export const DEFAULT_SHORTCUT_BINDINGS: ShortcutBindings = {
   addEdit: 'Ctrl+K', addEditAllTracks: 'Ctrl+Shift+K', splitSelectedLayers: 'Ctrl+Shift+D',
   nudgeSelectedLeft: 'Alt+ArrowLeft', nudgeSelectedRight: 'Alt+ArrowRight',
   nudgeSelectedLeft5: 'Alt+Shift+ArrowLeft', nudgeSelectedRight5: 'Alt+Shift+ArrowRight',
-  revealAnimatedProperties: 'U', rateStretchTool: 'R',
+  revealAnimatedProperties: 'U',
   duplicate: 'Ctrl+D', rippleDelete: 'Shift+Delete', delete: 'Delete', undo: 'Ctrl+Z', redo: 'Ctrl+Shift+Z',
   openGraphEditor: 'Ctrl+Shift+G', open3DStudio: 'Ctrl+Shift+3',
   openEffectsLibrary: 'Ctrl+Alt+E', openTransitionsLibrary: 'Ctrl+Alt+T',
