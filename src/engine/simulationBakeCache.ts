@@ -276,7 +276,6 @@ export function applySharedSimulationBakeFrame(
       }
       attribute.needsUpdate = true;
       sourceOffset += normalLength;
-      targetOffset = sourceOffset;
     }
     if (matrixLength) {
       if (!instanced.isInstancedMesh || instanced.instanceMatrix.array.length !== matrixLength) return false;
