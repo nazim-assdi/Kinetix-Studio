@@ -190,7 +190,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
     },
     {
       id: 'roto',
-      label: 'Roto Brush · Click subject (Shift add / Alt subtract)',
+      label: 'Roto Brush · Drag subject strokes (Shift add / Alt subtract)',
       shortcut: 'B',
       icon: <Scan className="w-3.5 h-3.5" />,
     },
