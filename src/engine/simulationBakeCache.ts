@@ -307,7 +307,7 @@ function decodeFrame(cache: SharedSimulationBakeCache, frames: Float32Array, fra
 }
 
 function applyInterpolatedArray(
-  target: { [index: number]: number },
+  target: { readonly length: number; [index: number]: number },
   first: Float32Array,
   second: Float32Array,
   blend: number,
