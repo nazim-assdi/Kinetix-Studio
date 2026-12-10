@@ -25,12 +25,12 @@ const LABELS: Record<SharedSceneSimulationKind, string> = {
   hair: 'Physical Hair / Fur',
 };
 
-function createRig(type: SharedSceneSimulationKind) {
+function createRig(type: SharedSceneSimulationKind, enableGpu = true) {
   switch (type) {
     case 'cloth': return createClothRig(2.4, 2.1, 22, 20);
     case 'soft-body': return createSoftBodyRig(0.78, 2);
     case 'fem-soft-body': return createFEMSoftBody();
-    case 'fluid': return createFluidRig(240);
+    case 'fluid': return createFluidRig(240, { enableGpu });
     case 'hair': return createHairRig(360, 7);
   }
 }
@@ -50,8 +50,9 @@ export function createSharedSceneSimulation(
   type: SharedSceneSimulationKind,
   id: string,
   settings?: SharedSceneSimulationSettings,
+  options: { enableGpu?: boolean } = {},
 ): THREE.Group {
-  const { root, rig } = createRig(type);
+  const { root, rig } = createRig(type, options.enableGpu !== false);
   if (settings) {
     for (const [key, value] of Object.entries(settings)) {
       if (Number.isFinite(value) && key in rig.settings) rig.settings[key] = value;
@@ -120,6 +121,43 @@ export function hydrateSharedSceneSimulations(scene: THREE.Object3D): number {
     hydrated += 1;
   }
   return hydrated;
+}
+
+/**
+ * Replace a runtime solver with a clean instance at time zero. Baking uses the
+ * CPU SPH path so the stored frames do not depend on WebGPU adapter timing.
+ */
+export function rebuildSharedSceneSimulation(
+  source: THREE.Object3D,
+  options: { enableGpu?: boolean } = {},
+): THREE.Group | null {
+  const config = readConfig(source);
+  const parent = source.parent;
+  if (!config || !parent) return null;
+  const id = String(source.userData.kinetixId ?? '');
+  const restored = createSharedSceneSimulation(config.type, id, config.settings, options);
+  restored.uuid = source.uuid;
+  restored.name = source.name || LABELS[config.type];
+  restored.position.copy(source.position);
+  restored.quaternion.copy(source.quaternion);
+  restored.scale.copy(source.scale);
+  restored.visible = source.visible;
+  restored.renderOrder = source.renderOrder;
+  restored.matrixAutoUpdate = source.matrixAutoUpdate;
+  restored.userData = {
+    ...source.userData,
+    ...restored.userData,
+    kinetixSimulationConfig: {
+      version: 1,
+      type: config.type,
+      settings: { ...(restored.userData.kinetixSimulation as SceneSimulationRig).settings },
+    } satisfies SharedSceneSimulationConfig,
+  };
+  delete restored.userData.kinetixSimulationBakeCache;
+  parent.add(restored);
+  parent.remove(source);
+  disposeSharedSceneSimulations(source);
+  return restored;
 }
 
 /** Keep project metadata in sync with live controls without serializing solver internals. */
