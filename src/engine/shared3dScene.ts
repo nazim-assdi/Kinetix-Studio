@@ -14,7 +14,7 @@ type SharedTransformKey = {
 };
 
 const RUNTIME_USER_DATA_KEYS = new Set([
-  'kinetixSimulation', 'kinetixVolumeRig', 'kinetixGoboTexture', 'kinetixHairGroom',
+  'kinetixSimulation', 'kinetixVolumeRig', 'kinetixGoboTexture', 'kinetixHairGroom', 'kinetixDeformableSurface',
   'kinetixMaskBaseColorArray', 'kinetixMaskMaterialVertexColors',
 ]);
 
