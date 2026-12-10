@@ -472,7 +472,6 @@ export function createSharedSceneSimulationBakeSourceHash(
   }) : [];
   const clipState = Array.isArray(clips) ? clips.map((clip) => {
     const item = clip as Record<string, unknown>;
-    const source = typeof item.src === 'string' ? fingerprintText(item.src) : '';
     return {
       id: item.id,
       assetId: item.assetId,
@@ -482,7 +481,6 @@ export function createSharedSceneSimulationBakeSourceHash(
       start: item.start,
       duration: item.duration,
       sourceIn: item.sourceIn,
-      source,
       speed: item.speed,
       speedRamp: fingerprintValue(item.speedRamp),
       reversed: item.reversed,
