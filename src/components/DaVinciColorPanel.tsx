@@ -4,7 +4,7 @@ import type { ColorWheelChannel, ColorWheelGrade, HslSecondaryGrade, LumetriRgbC
 import { DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
 import { VideoScopesPanel } from './VideoScopesPanel';
 import { parseCubeLut } from '../engine/lut';
-import { createDefaultColorNodeGraph, updateColorNodeGrade } from '../engine/colorGraph';
+import { createDefaultColorNodeGraph, updateColorNode, updateColorNodeGrade } from '../engine/colorGraph';
 import { ColorNodeGraphEditor } from './ColorNodeGraphEditor';
 import type { ColorNodeGraph } from '../types/editor';
 
@@ -40,6 +40,22 @@ function hexToWheelChannel(hex: string): ColorWheelChannel {
     b: Number(((blue - 127.5) / 127.5).toFixed(3)),
     luma: 0,
   };
+}
+
+function hueSaturationToHex(hue: number, saturation: number): string {
+  const h = ((hue % 360) + 360) % 360;
+  const s = clamp(saturation, 0, 1);
+  const x = s * (1 - Math.abs((h / 60) % 2 - 1));
+  const rgb: [number, number, number] = h < 60 ? [s, x, 0]
+    : h < 120 ? [x, s, 0]
+    : h < 180 ? [0, s, x]
+    : h < 240 ? [0, x, s]
+    : h < 300 ? [x, 0, s]
+    : [s, 0, x];
+  const offset = 0.5 - s / 2;
+  return '#' + rgb.map((value) =>
+    clampColorUnit((value + offset) * 255).toString(16).padStart(2, '0')
+  ).join('');
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -85,8 +101,19 @@ interface ColorWheelControlProps {
 const ColorWheelControl: React.FC<ColorWheelControlProps> = ({ label, channel, onChange }) => {
   const wheelRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
-  const puckX = clamp(channel.r - channel.b * 0.6, -0.85, 0.85);
-  const puckY = clamp(-channel.g + channel.b * 0.4, -0.85, 0.85);
+  const wheelHex = wheelChannelToHex(channel);
+  const wheelHue = hexToHue(wheelHex);
+  const [wheelR, wheelG, wheelB] = hexToRgb(wheelHex);
+  const wheelMax = Math.max(wheelR, wheelG, wheelB) / 255;
+  const wheelMin = Math.min(wheelR, wheelG, wheelB) / 255;
+  const wheelLightness = (wheelMax + wheelMin) / 2;
+  const wheelDelta = wheelMax - wheelMin;
+  const wheelSaturation = wheelDelta <= 0.0001
+    ? 0
+    : wheelDelta / Math.max(0.0001, 1 - Math.abs(2 * wheelLightness - 1));
+  const wheelAngle = ((wheelHue - 90) * Math.PI) / 180;
+  const puckX = Math.cos(wheelAngle) * wheelSaturation;
+  const puckY = Math.sin(wheelAngle) * wheelSaturation;
   const updateFromPointer = (clientX: number, clientY: number) => {
     const element = wheelRef.current;
     if (!element) return;
@@ -95,14 +122,17 @@ const ColorWheelControl: React.FC<ColorWheelControlProps> = ({ label, channel, o
     let dx = (clientX - (rect.left + radius)) / radius;
     let dy = (clientY - (rect.top + radius)) / radius;
     const distance = Math.hypot(dx, dy);
-    if (distance > 0.9) { dx = dx / distance * 0.9; dy = dy / distance * 0.9; }
+    if (distance > 0.85) { dx = dx / distance * 0.85; dy = dy / distance * 0.85; }
     const angle = Math.atan2(dy, dx);
-    const magnitude = Math.min(1, Math.hypot(dx, dy));
+    // The conic wheel starts red at the top and advances clockwise.
+    const hue = ((angle * 180 / Math.PI) + 90 + 360) % 360;
+    const saturation = Math.min(1, Math.hypot(dx, dy) / 0.85);
+    const [red, green, blue] = hexToRgb(hueSaturationToHex(hue, saturation));
     onChange({
       ...channel,
-      r: Number((Math.cos(angle) * magnitude).toFixed(2)),
-      g: Number((-Math.sin(angle) * magnitude * 0.85).toFixed(2)),
-      b: Number((-Math.cos(angle - Math.PI / 3) * magnitude).toFixed(2)),
+      r: Number((red / 127.5 - 1).toFixed(3)),
+      g: Number((green / 127.5 - 1).toFixed(3)),
+      b: Number((blue / 127.5 - 1).toFixed(3)),
     });
   };
 
@@ -125,6 +155,7 @@ const ColorWheelControl: React.FC<ColorWheelControlProps> = ({ label, channel, o
         onPointerDown={(event) => { setDragging(true); event.currentTarget.setPointerCapture(event.pointerId); updateFromPointer(event.clientX, event.clientY); }}
         onPointerMove={(event) => { if (dragging) updateFromPointer(event.clientX, event.clientY); }}
         onPointerUp={(event) => { if (dragging) { setDragging(false); if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); } }}
+        onPointerCancel={() => setDragging(false)}
         style={{ background: 'conic-gradient(#ef4444, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444)' }}
         className="relative h-[5.4rem] w-[5.4rem] cursor-crosshair rounded-full border border-[#46505F] shadow-inner ring-1 ring-white/5">
         <div className="pointer-events-none absolute inset-0 rounded-full" style={{ background: 'radial-gradient(circle, rgba(24,26,31,0.92) 10%, rgba(24,26,31,0.35) 68%, rgba(24,26,31,0.08) 100%)' }} />
@@ -282,7 +313,8 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   const grade: ColorWheelGrade = { ...DEFAULT_COLOR_GRADE, ...(activeColorNode.grade ?? {}), enabled: true };
   const patchGrade = (patch: Partial<ColorWheelGrade>) => {
     const nodeGrade = { ...(activeColorNode.grade ?? {}), ...patch, enabled: true };
-    const nextGraph = updateColorNodeGrade(colorGraph, activeColorNode.id, nodeGrade as ColorWheelGrade);
+    const enabledGraph = updateColorNode(colorGraph, activeColorNode.id, { enabled: true });
+    const nextGraph = updateColorNodeGrade(enabledGraph, activeColorNode.id, nodeGrade as ColorWheelGrade);
     // The graph callback syncs graph + compatibility grade in one state update.
     if (selectedClip.colorGraph) onUpdateColorGraph(selectedClip.id, nextGraph);
     else onUpdateColorGrade(selectedClip.id, { ...grade, ...patch, enabled: true });
@@ -325,7 +357,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
       // Neutralize a sampled patch: blue/red difference adjusts temperature;
       // green-magenta difference adjusts tint.
       const temperature = clamp(((blue - red) / 255) * 110, -100, 100);
-      const tint = clamp((((red + blue) / 2 - green) / 255) * 150, -100, 100);
+      const tint = clamp(((green - (red + blue) / 2) / 255) * 150, -100, 100);
       patchGrade({ temp: Math.round(temperature), tint: Math.round(tint) });
       setStatus(`White balance sampled from ${result.sRGBHex} · Temperature/Tint adjusted`);
     } catch {

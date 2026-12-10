@@ -49,7 +49,7 @@ export function createDefaultColorNodeGraph(grade?: ColorWheelGrade): ColorNodeG
     label: layout.label,
     x: layout.x,
     y: layout.y,
-    enabled: true,
+    enabled: layout.kind === 'input' || layout.kind === 'output' ? true : (grade?.enabled ?? true),
     grade: layout.kind === 'primary' || layout.kind === 'curves' || layout.kind === 'secondary' || layout.kind === 'look'
       ? split[layout.kind]
       : undefined,

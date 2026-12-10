@@ -17,6 +17,12 @@ export const ColorNodeGraphEditor: React.FC<Props> = ({ graph, selectedNodeId, o
   const positions = useMemo(() => new Map(graph.nodes.map((node) => [node.id, node])), [graph.nodes]);
 
   const addNode = (kind: Exclude<ColorNodeKind, 'input' | 'output'>) => {
+    const existing = graph.nodes.find((node) => node.kind === kind);
+    if (existing) {
+      onSelectNode(existing.id);
+      setError('Only one node of each grading type is supported in this graph. The existing node is selected.');
+      return;
+    }
     const id = 'color-node-' + kind + '-' + Date.now();
     const node = { id, kind, label: COLOR_NODE_KINDS.find((item) => item.kind === kind)?.label ?? 'Color Node', x: Math.max(24, ...graph.nodes.map((item) => item.x + NODE_WIDTH + 24)), y: 24 + (graph.nodes.filter((item) => item.kind === kind).length % 3) * 86, enabled: true, grade: {} };
     onChange({ ...graph, nodes: [...graph.nodes, node] });

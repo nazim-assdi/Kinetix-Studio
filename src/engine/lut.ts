@@ -20,9 +20,12 @@ export function parseCubeLut(source: string, fileName = 'Imported LUT'): CubeLut
       title = line.slice(5).trim().replace(/^['"]|['"]$/g, '') || title;
       continue;
     }
+    if (keyword === 'LUT_1D_SIZE') {
+      throw new Error('1D .cube LUTs are not supported yet. Export the LUT as a 3D .cube LUT and try again.');
+    }
     if (keyword === 'LUT_3D_SIZE') {
       size = Number(parts[1]);
-      if (!Number.isInteger(size) || size < 2 || size > 65) {
+      if (!Number.isInteger(size) || size < 2 || size > 64) {
         throw new Error('3D LUT size must be an integer between 2 and 64.');
       }
       continue;
@@ -37,7 +40,8 @@ export function parseCubeLut(source: string, fileName = 'Imported LUT'): CubeLut
       continue;
     }
     if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(parts[0])) {
-      const values = parts.slice(0, 3).map(Number);
+      if (parts.length !== 3) throw new Error('Each LUT sample must contain exactly three RGB values.');
+      const values = parts.map(Number);
       if (values.length !== 3 || values.some((value) => !Number.isFinite(value))) {
         throw new Error('Invalid RGB sample in LUT file.');
       }
