@@ -449,6 +449,23 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   const [showSimulationControls, setShowSimulationControls] = useState(false);
   const [simulationControlRevision, setSimulationControlRevision] = useState(0);
   const selectedClipIdRef = useRef(selectedClipId);
+  const simulationBakeSourceHash = useMemo(
+    () => createSharedSceneSimulationBakeSourceHash(sharedSceneDocument, composition, tracks, clips),
+    [sharedSceneDocument, composition, tracks, clips],
+  );
+  const simulationBakeSourceHashRef = useRef(simulationBakeSourceHash);
+  simulationBakeSourceHashRef.current = simulationBakeSourceHash;
+  const bakeCancelledRef = useRef(false);
+  const [simulationBakeState, setSimulationBakeState] = useState<{
+    phase: 'idle' | 'baking' | 'done' | 'error' | 'cancelled';
+    progress: number;
+    message: string;
+    frameCount?: number;
+    fps?: number;
+  }>({ phase: 'idle', progress: 0, message: '' });
+  const simulationBakeInfo = sharedSceneRootRef.current
+    ? getSharedSceneSimulationBakeCacheInfo(sharedSceneRootRef.current, simulationBakeSourceHash)
+    : { total: 0, valid: 0, frameCount: 0, fps: 0, duration: 0 };
 
   useEffect(() => { targetOrbitRef.current = orbit; }, [orbit]);
   useEffect(() => { selectedClipIdRef.current = selectedClipId; }, [selectedClipId]);
@@ -942,6 +959,11 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       sharedSceneRootRef.current = sharedRoot;
       scene.add(sharedRoot);
       applySharedSceneKeyframes(sharedRoot, playheadTime);
+      sharedRoot.traverse((object) => {
+        if (object.userData.kinetixSimulation) {
+          applySharedSimulationBakeFrame(object, playheadTime, simulationBakeSourceHashRef.current);
+        }
+      });
     }
   }, [sharedSceneDocument]);
 
@@ -959,7 +981,15 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
   }, [sharedSceneDocument, sharedSceneSelectedObjectId, attachSharedSelection]);
 
   useEffect(() => {
-    if (sharedSceneRootRef.current) applySharedSceneKeyframes(sharedSceneRootRef.current, playheadTime);
+    const root = sharedSceneRootRef.current;
+    if (root) {
+      applySharedSceneKeyframes(root, playheadTime);
+      root.traverse((object) => {
+        if (object.userData.kinetixSimulation) {
+          applySharedSimulationBakeFrame(object, playheadTime, simulationBakeSourceHashRef.current);
+        }
+      });
+    }
     sharedSelectionHelperRef.current?.update();
   }, [playheadTime]);
 
