@@ -1379,7 +1379,20 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         updateClipRecordsAtTime(targetTime);
         sharedRoot.updateMatrixWorld(true);
         for (const entry of bakeEntries) {
-          const capturedFrame = captureSimulationBakeFrame(entry.object, entry.layout);
+          let capturedFrame: Float32Array | null;
+          try {
+            capturedFrame = captureSimulationBakeFrame(
+              entry.object,
+              entry.layout,
+              MAX_SIMULATION_BAKE_RAW_BYTES - capturedBytes,
+            );
+          } catch (cause) {
+            if (cause instanceof RangeError && cause.message === 'SIMULATION_BAKE_MEMORY_LIMIT') {
+              const limitMb = (MAX_SIMULATION_BAKE_RAW_BYTES / (1024 * 1024)).toFixed(0);
+              throw new Error(`Simulation bake reached its ${limitMb} MB memory limit. Shorten the sequence or reduce solver detail.`);
+            }
+            throw cause;
+          }
           if (!capturedFrame) {
             throw new Error(`Could not capture ${entry.object.name || 'simulation'} at frame ${frameIndex + 1}.`);
           }
