@@ -374,6 +374,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
+  const [verticalTimelineZoom, setVerticalTimelineZoom] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem('kinetix_timeline_vertical_zoom');
+      const stored = raw === null ? 100 : Number(raw);
+      return Number.isFinite(stored) ? clamp(stored, 10, 400) : 100;
+    } catch { return 100; }
+  });
   const [timelineToolsOpen, setTimelineToolsOpen] = useState(false);
   const [trackHeaderWidth, setTrackHeaderWidth] = useState(() => {
     try {
@@ -383,6 +390,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   });
   const trackHeaderResizeRef = useRef<{ pointerId: number; startX: number; width: number } | null>(null);
   const pendingZoomAnchorRef = useRef<{ time: number; viewportX: number } | null>(null);
+  const pendingVerticalZoomAnchorRef = useRef<{ logicalY: number; viewportY: number } | null>(null);
   const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
   const [editingTrackName, setEditingTrackName] = useState('');
   const trackRenameCancelledRef = useRef(false);
@@ -597,18 +605,31 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     pendingZoomAnchorRef.current = null;
   }, [pxPerSecond]);
 
-  const keyframeLaneHeight = KEYFRAME_LANE_HEIGHT;
-  const keyframeHeaderHeight = KEYFRAME_HEADER_HEIGHT;
+  useLayoutEffect(() => {
+    const anchor = pendingVerticalZoomAnchorRef.current;
+    const viewport = lanesScrollRef.current;
+    if (!anchor || !viewport) return;
+    viewport.scrollTop = Math.max(0, anchor.logicalY * verticalTimelineZoom / 100 - anchor.viewportY);
+    pendingVerticalZoomAnchorRef.current = null;
+  }, [verticalTimelineZoom]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('kinetix_timeline_vertical_zoom', String(verticalTimelineZoom)); }
+    catch { /* Session-only when storage is unavailable. */ }
+  }, [verticalTimelineZoom]);
+
+  const keyframeLaneHeight = Math.max(10, Math.round(KEYFRAME_LANE_HEIGHT * verticalTimelineZoom / 100));
+  const keyframeHeaderHeight = Math.max(10, Math.round(KEYFRAME_HEADER_HEIGHT * verticalTimelineZoom / 100));
 
   const getTrackBaseHeight = (track: TimelineTrack) =>
-    Math.max(24, Math.min(600, Math.round(trackHeightOverrides[track.id] ?? track.height)));
+    clamp(Math.round((trackHeightOverrides[track.id] ?? track.height) * verticalTimelineZoom / 100), 10, 600);
 
   const timelineCanvasContentHeight = useMemo(() => {
     const tracksHeight = tracks.reduce((total, track) => {
       const trackClips = clipsByTrack.get(track.id) ?? [];
       const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
       const baseHeight = getTrackBaseHeight(track);
-      const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
+      const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
       const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
       const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
       return total + baseHeight + (expandedClip
@@ -618,7 +639,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     return 28 + tracksHeight;
   }, [
     tracks, clipsByTrack, selectedClipId, expandedKeyframeTrackId,
-    trackHeightOverrides, keyframeHeaderHeight, keyframeLaneHeight,
+    trackHeightOverrides, verticalTimelineZoom, keyframeHeaderHeight, keyframeLaneHeight,
   ]);
 
   const handleTrackHeightResizeStart = (
@@ -636,7 +657,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       if (moveEvent.pointerId !== origin.pointerId) return;
       const pointerDelta = moveEvent.clientY - origin.startY;
       const edgeDirection = edge === 'top' ? -1 : 1;
-      const nextBaseHeight = clamp(Math.round(origin.height + pointerDelta * edgeDirection), 24, 600);
+      const nextVisibleHeight = clamp(Math.round(origin.height + pointerDelta * edgeDirection), 10, 600);
+      const nextBaseHeight = clamp(Math.round(nextVisibleHeight * 100 / verticalTimelineZoom), 1, 6000);
       setTrackHeightOverrides((previous) => previous[track.id] === nextBaseHeight ? previous : { ...previous, [track.id]: nextBaseHeight });
     };
     const finish = (upEvent: PointerEvent) => {
@@ -998,6 +1020,18 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
   const timelineEndTime = clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
   const maxTimelineZoom = Math.max(2400, composition.fps * 1000);
+  const adjustVerticalTimelineZoom = (direction: 'in' | 'out') => {
+    const viewport = lanesScrollRef.current;
+    if (viewport) {
+      const anchorY = viewport.clientHeight / 2;
+      pendingVerticalZoomAnchorRef.current = {
+        logicalY: (viewport.scrollTop + anchorY) * 100 / verticalTimelineZoom,
+        viewportY: anchorY,
+      };
+    }
+    const factor = direction === 'in' ? 1.2 : 1 / 1.2;
+    setVerticalTimelineZoom((value) => clamp(Math.round(value * factor), 10, 400));
+  };
   const adjustTimelineZoom = (direction: 'in' | 'out') => {
     const viewport = lanesScrollRef.current;
     if (!viewport) return;
@@ -1751,11 +1785,20 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-        {/* Timeline zoom controls */}
-        <div className="flex items-center gap-1 rounded border border-[#39465A] bg-[#182231] p-0.5">
-          <button type="button" onClick={() => adjustTimelineZoom('out')} aria-label="Zoom timeline out" title="Zoom out (−)"
+        {/* Horizontal time zoom */}
+        <div className="flex items-center gap-1 rounded border border-[#39465A] bg-[#182231] p-0.5" data-testid="timeline-horizontal-zoom">
+          <span className="px-1 text-[8px] font-bold text-[#8297B4]">H</span>
+          <button type="button" onClick={() => adjustTimelineZoom('out')} aria-label="Zoom horizontal timeline out" title="Horizontal time zoom out (−)"
             className="h-6 w-7 rounded text-[15px] font-semibold leading-none text-[#BBD5F5] hover:bg-[#263B56]">−</button>
-          <button type="button" onClick={() => adjustTimelineZoom('in')} aria-label="Zoom timeline in" title="Zoom in (+)"
+          <button type="button" onClick={() => adjustTimelineZoom('in')} aria-label="Zoom horizontal timeline in" title="Horizontal time zoom in (+)"
+            className="h-6 w-7 rounded text-[15px] font-semibold leading-none text-[#BBD5F5] hover:bg-[#263B56]">+</button>
+        </div>
+        {/* Full timeline vertical zoom */}
+        <div className="flex items-center gap-1 rounded border border-[#39465A] bg-[#182231] p-0.5" data-testid="timeline-vertical-zoom">
+          <span className="px-1 text-[8px] font-bold text-[#8297B4]">V</span>
+          <button type="button" onClick={() => adjustVerticalTimelineZoom('out')} aria-label="Zoom vertical timeline out" title={`Vertical zoom out · ${verticalTimelineZoom}%`}
+            className="h-6 w-7 rounded text-[15px] font-semibold leading-none text-[#BBD5F5] hover:bg-[#263B56]">−</button>
+          <button type="button" onClick={() => adjustVerticalTimelineZoom('in')} aria-label="Zoom vertical timeline in" title={`Vertical zoom in · ${verticalTimelineZoom}%`}
             className="h-6 w-7 rounded text-[15px] font-semibold leading-none text-[#BBD5F5] hover:bg-[#263B56]">+</button>
         </div>
           <button type="button" onClick={() => {
@@ -1853,7 +1896,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               const trackClips = clipsByTrack.get(track.id) ?? [];
               const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
               const baseHeight = getTrackBaseHeight(track);
-              const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
+              const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
               const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
               const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
               const expandedHeight = baseHeight + (expandedClip ? keyframeHeaderHeight + (laneProperties.length + textAnimationLanes.length) * keyframeLaneHeight : 0);
@@ -2160,7 +2203,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 const trackClips = clipsByTrack.get(track.id) ?? [];
                 const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
                 const baseHeight = getTrackBaseHeight(track);
-                const expandedClip = expandedKeyframeTrackId === track.id && baseHeight >= 24 ? activeTrackClip : null;
+                const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
                 const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
                 const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
                 const expandedHeight = baseHeight + (expandedClip ? keyframeHeaderHeight + (laneProperties.length + textAnimationLanes.length) * keyframeLaneHeight : 0);
@@ -2342,8 +2385,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             className="relative z-10 h-1.5 w-full"
                           />
 
-                          {baseHeight >= 64 && (clip.kind === 'video' || clip.kind === 'image') && clip.src && (
-                            <div className="pointer-events-none absolute inset-x-1 top-6 bottom-1 z-0 overflow-hidden rounded-sm bg-[#0B1320]">
+                          {baseHeight >= 48 && (clip.kind === 'video' || clip.kind === 'image') && clip.src && (
+                            <div className="pointer-events-none absolute inset-x-1 top-[18px] bottom-1 z-0 overflow-hidden rounded-sm bg-[#0B1320]">
                               <TimelineClipMediaPreview src={clip.proxySrc || clip.src} kind={clip.kind} sourceTime={clip.sourceIn} />
                             </div>
                           )}
