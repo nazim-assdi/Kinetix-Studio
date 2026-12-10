@@ -353,28 +353,156 @@ export function getSharedSceneSimulationBakeCacheInfo(
   return { total, valid, frameCount, fps, duration };
 }
 
-/** Hash scene, timeline, track visibility/solo and sequence settings with bake blobs removed. */
+const CACHE_PROPERTY_TOKEN = '"kinetixSimulationBakeCache"';
+
+function scanStringEnd(source: string, start: number): number {
+  let index = start + 1;
+  while (index < source.length) {
+    if (source[index] === '\\\\') { index += 2; continue; }
+    if (source[index] === '"') return index + 1;
+    index++;
+  }
+  return source.length;
+}
+
+function skipJsonWhitespace(source: string, start: number): number {
+  let index = start;
+  while (index < source.length && /\\s/.test(source[index])) index++;
+  return index;
+}
+
+function scanJsonValueEnd(source: string, start: number): number {
+  const valueStart = skipJsonWhitespace(source, start);
+  const first = source[valueStart];
+  if (first === '"') return scanStringEnd(source, valueStart);
+  if (first !== '{' && first !== '[') {
+    let index = valueStart;
+    while (index < source.length && source[index] !== ',' && source[index] !== '}' && source[index] !== ']') index++;
+    return index;
+  }
+  const stack: string[] = [first === '{' ? '}' : ']'];
+  let index = valueStart + 1;
+  while (index < source.length && stack.length) {
+    const char = source[index];
+    if (char === '"') {
+      index = scanStringEnd(source, index);
+      continue;
+    }
+    if (char === '{') stack.push('}');
+    else if (char === '[') stack.push(']');
+    else if (char === '}' || char === ']') {
+      if (stack[stack.length - 1] === char) stack.pop();
+    }
+    index++;
+  }
+  return index;
+}
+
+/**
+ * Remove cache blobs directly from the minified Three.js JSON without creating
+ * duplicate Object3D trees or materializing multi-megabyte geometry arrays.
+ */
+function stripSimulationBakeProperties(source: string): string {
+  const parts: string[] = [];
+  let copiedUntil = 0;
+  let index = 0;
+  let changed = false;
+  while (index < source.length) {
+    if (source[index] !== '"') { index++; continue; }
+    const stringEnd = scanStringEnd(source, index);
+    const token = source.slice(index, stringEnd);
+    if (token !== CACHE_PROPERTY_TOKEN) { index = stringEnd; continue; }
+    const colon = skipJsonWhitespace(source, stringEnd);
+    if (source[colon] !== ':') { index = stringEnd; continue; }
+    const valueEnd = scanJsonValueEnd(source, colon + 1);
+    let from = index;
+    let to = skipJsonWhitespace(source, valueEnd);
+    if (source[to] === ',') {
+      to = skipJsonWhitespace(source, to + 1);
+    } else {
+      let previous = index - 1;
+      while (previous >= 0 && /\\s/.test(source[previous])) previous--;
+      if (source[previous] === ',') from = previous;
+    }
+    parts.push(source.slice(copiedUntil, from));
+    copiedUntil = to;
+    index = to;
+    changed = true;
+  }
+  return changed ? parts.join('') + source.slice(copiedUntil) : source;
+}
+
+function fingerprintText(value: string): string {
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193) >>> 0;
+    second = Math.imul(second ^ (code + index), 0x85ebca6b) >>> 0;
+  }
+  return value.length.toString(36) + ':' + first.toString(16).padStart(8, '0') + second.toString(16).padStart(8, '0');
+}
+
+function fingerprintValue(value: unknown): string {
+  if (value === undefined) return '';
+  try { return fingerprintText(JSON.stringify(value)); }
+  catch { return '[unserializable]'; }
+}
+
+/** Hash simulation scene, collider transforms, track visibility and sequence timing. */
 export function createSharedSceneSimulationBakeSourceHash(
   sharedSceneDocument: string,
   composition: unknown,
   tracks: unknown,
   clips: unknown,
 ): string {
-  let cleanDocument = sharedSceneDocument;
-  const parsedScene = parseShared3DScene(sharedSceneDocument);
-  if (parsedScene) {
-    parsedScene.traverse((object) => {
-      delete object.userData[SHARED_SIMULATION_BAKE_CACHE_KEY];
-    });
-    cleanDocument = JSON.stringify(parsedScene.toJSON());
-  }
-  const source = JSON.stringify({ scene: cleanDocument, composition, tracks, clips });
-  let first = 0x811c9dc5;
-  let second = 0x9e3779b9;
-  for (let index = 0; index < source.length; index++) {
-    const code = source.charCodeAt(index);
-    first = Math.imul(first ^ code, 0x01000193) >>> 0;
-    second = Math.imul(second ^ (code + index), 0x85ebca6b) >>> 0;
-  }
-  return first.toString(16).padStart(8, '0') + second.toString(16).padStart(8, '0');
+  const sceneDocument = stripSimulationBakeProperties(sharedSceneDocument);
+  const compositionState = composition as {
+    width?: number; height?: number; fps?: number; duration?: number;
+  } | null;
+  const trackState = Array.isArray(tracks) ? tracks.map((track) => {
+    const item = track as { id?: string; kind?: string; visible?: boolean; solo?: boolean };
+    return [item.id, item.kind, item.visible !== false, Boolean(item.solo)];
+  }) : [];
+  const clipState = Array.isArray(clips) ? clips.map((clip) => {
+    const item = clip as Record<string, unknown>;
+    const source = typeof item.src === 'string' ? fingerprintText(item.src) : '';
+    return {
+      id: item.id,
+      assetId: item.assetId,
+      trackId: item.trackId,
+      name: item.name,
+      kind: item.kind,
+      start: item.start,
+      duration: item.duration,
+      sourceIn: item.sourceIn,
+      source,
+      speed: item.speed,
+      speedRamp: fingerprintValue(item.speedRamp),
+      reversed: item.reversed,
+      enabled: item.enabled,
+      is3D: item.is3D,
+      parentId: item.parentId,
+      transform: fingerprintValue(item.transform),
+      keyframes: fingerprintValue(item.keyframes),
+      expressions: fingerprintValue(item.expressions),
+      motionPath: fingerprintValue(item.motionPath),
+      shape: fingerprintValue(item.shapeProps),
+      text: fingerprintValue(item.textProps),
+      solid: fingerprintValue(item.solidProps),
+      camera: fingerprintValue(item.cameraProps),
+      light: fingerprintValue(item.lightProps),
+    };
+  }) : [];
+  const context = JSON.stringify({
+    composition: {
+      width: compositionState?.width,
+      height: compositionState?.height,
+      fps: compositionState?.fps,
+      duration: compositionState?.duration,
+    },
+    tracks: trackState,
+    clips: clipState,
+  });
+  return fingerprintText(sceneDocument + context);
 }
