@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { FontLoader, type Font } from 'three/addons/loaders/FontLoader.js';
 import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
@@ -10,7 +10,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
 import { createKinetixPrimitive, type KinetixPrimitiveKind } from '../engine/threeDObjects';
-import { createSharedSceneSimulation, disposeSharedSceneSimulations, hydrateSharedSceneSimulations, syncSharedSceneSimulationSettings, type SharedSceneSimulationKind } from '../engine/sharedSceneSimulations';
+import { createSharedSceneSimulation, disposeSharedSceneSimulations, hydrateSharedSceneSimulations, rebuildSharedSceneSimulation, syncSharedSceneSimulationSettings, type SharedSceneSimulationKind } from '../engine/sharedSceneSimulations';
 import type { SceneSimulationRig } from '../engine/sceneSimulations3d';
 import { collectTriangleColliderMeshes, TriangleColliderBroadPhase } from '../engine/triangleCollision3d';
 import { createOpenTypeTextGeometry } from '../engine/opentypeTextGeometry';
@@ -26,6 +26,18 @@ import {
 import { getClipSourceElapsedTime } from '../engine/keyframes';
 import { applySharedSceneKeyframes, getSharedSceneKeyframeAtTime, hasSharedSceneKeyframeAtTime, parseShared3DScene, removeSharedSceneKeyframeAtTime, serializeShared3DScene, upsertSharedSceneKeyframe } from '../engine/shared3dScene';
 import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
+import {
+  applySharedSimulationBakeFrame,
+  captureSimulationBakeFrame,
+  clearSharedSceneSimulationBakeCaches,
+  createSharedSceneSimulationBakeSourceHash,
+  createSharedSimulationBakeCache,
+  createSimulationBakeCaptureLayout,
+  estimateSimulationBakeRawBytes,
+  getSharedSceneSimulationBakeCacheInfo,
+  hasValidSharedSimulationBake,
+  MAX_SIMULATION_BAKE_RAW_BYTES,
+} from '../engine/simulationBakeCache';
 
 interface Timeline3DViewportProps {
   composition: CompositionSettings;
@@ -1093,7 +1105,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     };
   }, [clips, composition, mediaCache, renderTick, onMediaLoaded, defaultFontVersion, defaultFontReady]);
 
-  useEffect(() => {
+  const updateClipRecordsAtTime = useCallback((time: number) => {
     const selectedTrackIds = new Set(
       tracks.filter((track) => track.kind === 'video' && track.visible && (!tracks.some((item) => item.kind === 'video' && item.solo) || track.solo))
         .map((track) => track.id),
@@ -1103,13 +1115,13 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       const recordRoot = record.root;
       if (!clip) { recordRoot.visible = false; return; }
       const active = selectedTrackIds.has(clip.trackId) &&
-        playheadTime >= clip.start && playheadTime <= clip.start + clip.duration &&
+        time >= clip.start && time <= clip.start + clip.duration &&
         (clip.kind === 'camera' ? shouldUseCameraLayer(clip, clips) :
           clip.kind === 'light' ? shouldUseLightLayer(clip, clips) :
             shouldRenderVisualLayer(clip, clips));
       recordRoot.visible = active && clip.enabled !== false;
       if (!active) return;
-      const world = resolveWorldTransform(clip, clips, playheadTime);
+      const world = resolveWorldTransform(clip, clips, time);
       recordRoot.position.set(world.x, -world.y, world.z);
       if (world.orientation) recordRoot.quaternion.set(world.orientation.x, world.orientation.y, world.orientation.z, world.orientation.w);
       else recordRoot.rotation.set(
@@ -1124,7 +1136,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
         ((world.scaleY ?? world.scale) / 100) * modelUnitCompensation,
         ((world.scaleZ ?? world.scale) / 100) * modelUnitCompensation,
       );
-      record.mixer?.setTime(Math.max(0, getClipSourceElapsedTime(clip, playheadTime)));
+      record.mixer?.setTime(Math.max(0, getClipSourceElapsedTime(clip, time)));
       if (record.light && 'intensity' in record.light && clip.lightProps) {
         (record.light as THREE.PointLight).intensity = Math.max(0, clip.lightProps.intensity);
         record.light.color.set(clip.lightProps.color);
@@ -1142,6 +1154,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
           ((clip.shapeProps?.fillOpacity ?? 100) / 100);
         material.transparent = material.opacity < 0.999 || Boolean(clip.textProps);
       }
+      recordRoot.updateMatrixWorld(true);
     });
     const helper = selectedHelperRef.current;
     const selected = selectedClipId ? clipRecordsRef.current.get(selectedClipId) : null;
@@ -1157,7 +1170,9 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       if (helper) helper.visible = false;
       if (rotationRingsRef.current) rotationRingsRef.current.visible = false;
     }
-  }, [clips, tracks, playheadTime, selectedClipId]);
+  }, [clips, tracks, selectedClipId]);
+
+  useEffect(() => { updateClipRecordsAtTime(playheadTime); }, [updateClipRecordsAtTime, playheadTime]);
 
   useEffect(() => {
     clips.forEach((clip) => {
