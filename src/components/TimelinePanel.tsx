@@ -2279,13 +2279,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       title="Drag the layer's top edge up or down to change its height"
                       onPointerDown={(event) => handleTrackHeightResizeStart(event, track, baseHeight, 'top')}
                       style={{ top: 0 }}
-                      className="absolute left-0 right-0 z-[50] h-1.5 cursor-ns-resize border-0 bg-transparent hover:bg-[#60A5FA]/80 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#93C5FD]" />
+                      className="absolute left-0 right-0 z-[50] h-0.5 cursor-ns-resize border-0 bg-transparent hover:bg-[#60A5FA]/80 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#93C5FD]" />
                     <button type="button" role="separator"
                       aria-label={`Zoom ${track.name} layer height from bottom edge`}
                       title="Drag the layer's bottom edge up or down to change its height"
                       onPointerDown={(event) => handleTrackHeightResizeStart(event, track, baseHeight, 'bottom')}
-                      style={{ top: Math.max(0, baseHeight - 4) }}
-                      className="absolute left-0 right-0 z-[50] h-1.5 cursor-ns-resize border-0 bg-transparent hover:bg-[#60A5FA]/80 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#93C5FD]" />
+                      style={{ top: Math.max(0, baseHeight - 2) }}
+                      className="absolute left-0 right-0 z-[50] h-0.5 cursor-ns-resize border-0 bg-transparent hover:bg-[#60A5FA]/80 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#93C5FD]" />
                     {selectedGap?.trackId === track.id && (
                       <div
                         data-testid="selected-timeline-gap"
