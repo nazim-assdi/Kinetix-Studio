@@ -1321,12 +1321,13 @@ export default function App() {
         : null;
       const hasVideoSources = visualAssets.some((asset) => asset.kind === 'video');
       const companionAudioTrackId = hasVideoSources
-        ? resolveTrack('audio', false, 'Video Source Audio')
+        ? (audioAssets.length > 0
+          ? createTrack('audio', 'Video Source Audio')
+          : resolveTrack('audio', false, 'Video Source Audio'))
         : null;
 
       const insertSequential = (
         asset: ProjectAsset,
-        trackKind: 'video' | 'audio',
         destinationTrackId: string,
         builderTrack: TimelineTrack | undefined,
         requestedStart: number
@@ -1356,7 +1357,7 @@ export default function App() {
       let visualCursor = Math.max(0, startTime);
       for (const asset of visualAssets) {
         const clip = visualTrackId
-          ? insertSequential(asset, 'video', visualTrackId, visualBuilderTrack, visualCursor)
+          ? insertSequential(asset, visualTrackId, visualBuilderTrack, visualCursor)
           : null;
         if (!clip) continue;
         visualCursor = clip.start + clip.duration;
@@ -1376,7 +1377,7 @@ export default function App() {
       let audioCursor = Math.max(0, startTime);
       for (const asset of audioAssets) {
         const clip = userAudioTrackId
-          ? insertSequential(asset, 'audio', userAudioTrackId, audioBuilderTrack, audioCursor)
+          ? insertSequential(asset, userAudioTrackId, audioBuilderTrack, audioCursor)
           : null;
         if (!clip) continue;
         audioCursor = clip.start + clip.duration;
