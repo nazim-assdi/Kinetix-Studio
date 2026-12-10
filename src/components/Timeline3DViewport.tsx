@@ -1213,6 +1213,226 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
 
   useEffect(() => { updateClipRecordsAtTime(playheadTime); }, [updateClipRecordsAtTime, playheadTime]);
 
+  const collectSceneSimulationRoots = useCallback((root: THREE.Object3D) => {
+    const simulations: THREE.Object3D[] = [];
+    root.traverse((object) => {
+      if (object.userData.kinetixSimulation) simulations.push(object);
+    });
+    return simulations;
+  }, []);
+
+  const runSimulationBake = useCallback(async () => {
+    if (exportMode || isPlayingRef.current) return;
+    const scene = sceneRef.current;
+    const sharedRoot = sharedSceneRootRef.current;
+    if (!scene || !sharedRoot) {
+      setSimulationBakeState({ phase: 'error', progress: 0, message: 'The shared 3D scene is not ready.' });
+      return;
+    }
+    const initialRoots = collectSceneSimulationRoots(sharedRoot);
+    if (!initialRoots.length) {
+      setSimulationBakeState({ phase: 'error', progress: 0, message: 'Add a simulation before baking.' });
+      return;
+    }
+
+    const duration = Math.max(
+      composition.duration,
+      ...clips.map((clip) => clip.start + clip.duration),
+      0.1,
+    );
+    const fps = Math.max(1, Math.min(60, Math.round(composition.fps || 30)));
+    const frameCount = Math.ceil(duration * fps) + 1;
+    const estimatedLayouts = initialRoots.map((object) => createSimulationBakeCaptureLayout(object));
+    const estimatedBytes = estimatedLayouts.reduce(
+      (sum, layout) => sum + estimateSimulationBakeRawBytes(layout, frameCount),
+      0,
+    );
+    if (!estimatedLayouts.every((layout) => layout.stride > 0)) {
+      setSimulationBakeState({ phase: 'error', progress: 0, message: 'A simulation has no capturable geometry.' });
+      return;
+    }
+    if (estimatedBytes > MAX_SIMULATION_BAKE_RAW_BYTES) {
+      const estimatedMb = (estimatedBytes / (1024 * 1024)).toFixed(1);
+      const limitMb = (MAX_SIMULATION_BAKE_RAW_BYTES / (1024 * 1024)).toFixed(0);
+      setSimulationBakeState({
+        phase: 'error', progress: 0,
+        message: `Bake needs about ${estimatedMb} MB of working memory; limit is ${limitMb} MB. Shorten the sequence or reduce simulation detail.`,
+      });
+      return;
+    }
+
+    const selectedId = String(selectedSharedObjectRef.current?.userData.kinetixId ?? '');
+    const rebuiltRoots: THREE.Object3D[] = [];
+    bakeCancelledRef.current = false;
+    setSimulationBakeState({ phase: 'baking', progress: 0, message: 'Resetting solvers and preparing a deterministic CPU bake...' });
+    try {
+      for (const source of initialRoots) {
+        syncSharedSceneSimulationSettings(source);
+        const rebuilt = rebuildSharedSceneSimulation(source, { enableGpu: false });
+        if (!rebuilt) throw new Error(`Could not reset ${source.name || 'a simulation'} for baking.`);
+        rebuiltRoots.push(rebuilt);
+      }
+      if (selectedId) {
+        let selected: THREE.Object3D | null = null;
+        sharedRoot.traverse((object) => {
+          if (String(object.userData.kinetixId ?? '') === selectedId) selected = object;
+        });
+        attachSharedSelection(selected, false);
+      }
+
+      const sourceDocument = serializeShared3DScene(sharedRoot);
+      const sourceHash = createSharedSceneSimulationBakeSourceHash(sourceDocument, composition, tracks, clips);
+      const bakeEntries = rebuiltRoots.map((object) => {
+        const layout = createSimulationBakeCaptureLayout(object);
+        const packedFrames = new Float32Array(frameCount * layout.stride);
+        return {
+          object,
+          id: String(object.userData.kinetixId ?? object.uuid),
+          layout,
+          packedFrames,
+        };
+      });
+      const broadPhase = triangleColliderBroadPhaseRef.current;
+      let simulationStep = 0;
+      for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
+        if (bakeCancelledRef.current) throw new Error('SIMULATION_BAKE_CANCELLED');
+        const targetTime = frameIndex / fps;
+        const targetStep = Math.round(targetTime * 60);
+        while (simulationStep < targetStep) {
+          if (bakeCancelledRef.current) throw new Error('SIMULATION_BAKE_CANCELLED');
+          const stepTime = (simulationStep + 1) / 60;
+          applySharedSceneKeyframes(sharedRoot, stepTime);
+          updateClipRecordsAtTime(stepTime);
+          sharedRoot.updateMatrixWorld(true);
+          scene.updateMatrixWorld(true);
+          broadPhase.update(collectTriangleColliderMeshes(scene));
+          for (const object of rebuiltRoots) {
+            const rig = object.userData.kinetixSimulation as SceneSimulationRig | undefined;
+            if (!rig) continue;
+            rig.step(1 / 60, undefined, broadPhase);
+            if (rig.type !== 'fluid' && rig.type !== 'hair') {
+              broadPhase.update(collectTriangleColliderMeshes(scene));
+            }
+          }
+          simulationStep++;
+        }
+        applySharedSceneKeyframes(sharedRoot, targetTime);
+        updateClipRecordsAtTime(targetTime);
+        sharedRoot.updateMatrixWorld(true);
+        for (const entry of bakeEntries) {
+          if (!captureSimulationBakeFrame(entry.object, entry.layout, entry.packedFrames, frameIndex)) {
+            throw new Error(`Could not capture ${entry.object.name || 'simulation'} at frame ${frameIndex + 1}.`);
+          }
+        }
+        if (frameIndex % Math.max(1, Math.floor(fps / 3)) === 0 || frameIndex === frameCount - 1) {
+          const progress = Math.round(((frameIndex + 1) / frameCount) * 88);
+          setSimulationBakeState({
+            phase: 'baking',
+            progress,
+            message: `Simulating frame ${frameIndex + 1}/${frameCount} · ${fps} fps · 60 Hz solver`,
+          });
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
+      }
+
+      setSimulationBakeState({ phase: 'baking', progress: 92, message: 'Compressing baked simulation frames...' });
+      for (let index = 0; index < bakeEntries.length; index++) {
+        if (bakeCancelledRef.current) throw new Error('SIMULATION_BAKE_CANCELLED');
+        const entry = bakeEntries[index];
+        const cache = createSharedSimulationBakeCache(
+          entry.layout,
+          entry.packedFrames,
+          fps,
+          (frameCount - 1) / fps,
+          sourceHash,
+        );
+        entry.object.userData.kinetixSimulationBakeCache = cache;
+        setSimulationBakeState({
+          phase: 'baking',
+          progress: 92 + Math.round(((index + 1) / bakeEntries.length) * 7),
+          message: `Compressed ${index + 1}/${bakeEntries.length} simulation caches`,
+        });
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+      }
+
+      applySharedSceneKeyframes(sharedRoot, playheadTimeRef.current);
+      for (const object of rebuiltRoots) {
+        applySharedSimulationBakeFrame(object, playheadTimeRef.current, sourceHash);
+      }
+      sharedRoot.updateMatrixWorld(true);
+      documentChangeCallbackRef.current?.(serializeShared3DScene(sharedRoot));
+      if (selectedId) {
+        let selected: THREE.Object3D | null = null;
+        sharedRoot.traverse((object) => {
+          if (String(object.userData.kinetixId ?? '') === selectedId) selected = object;
+        });
+        attachSharedSelection(selected, false);
+      }
+      setSimulationControlRevision((revision) => revision + 1);
+      setSimulationBakeState({
+        phase: 'done',
+        progress: 100,
+        frameCount,
+        fps,
+        message: `Baked ${rebuiltRoots.length} simulations · ${frameCount} frames · ${fps} fps · ready for Preview and Final Render`,
+      });
+    } catch (cause) {
+      const cancelled = bakeCancelledRef.current || (cause instanceof Error && cause.message === 'SIMULATION_BAKE_CANCELLED');
+      // A failed/cancelled bake never leaves a half-simulated scene behind.
+      const currentRoots = collectSceneSimulationRoots(sharedRoot);
+      const resetRoots: THREE.Object3D[] = [];
+      for (const source of currentRoots) {
+        const rebuilt = rebuildSharedSceneSimulation(source, { enableGpu: true });
+        if (rebuilt) resetRoots.push(rebuilt);
+      }
+      if (selectedId) {
+        let selected: THREE.Object3D | null = null;
+        sharedRoot.traverse((object) => {
+          if (String(object.userData.kinetixId ?? '') === selectedId) selected = object;
+        });
+        attachSharedSelection(selected, false);
+      }
+      applySharedSceneKeyframes(sharedRoot, playheadTimeRef.current);
+      sharedRoot.updateMatrixWorld(true);
+      documentChangeCallbackRef.current?.(serializeShared3DScene(sharedRoot));
+      setSimulationControlRevision((revision) => revision + 1);
+      setSimulationBakeState(cancelled
+        ? { phase: 'cancelled', progress: 0, message: 'Bake cancelled · live simulation restored.' }
+        : {
+            phase: 'error', progress: 0,
+            message: cause instanceof Error ? cause.message : 'Simulation bake failed.',
+          });
+    }
+  }, [
+    exportMode, composition, tracks, clips, collectSceneSimulationRoots,
+    updateClipRecordsAtTime, attachSharedSelection,
+  ]);
+
+  const clearSimulationBake = useCallback(() => {
+    const sharedRoot = sharedSceneRootRef.current;
+    if (!sharedRoot || isPlayingRef.current || exportMode) return;
+    const selectedId = String(selectedSharedObjectRef.current?.userData.kinetixId ?? '');
+    const existing = collectSceneSimulationRoots(sharedRoot);
+    if (!existing.some((object) => object.userData.kinetixSimulationBakeCache)) return;
+    const resetRoots: THREE.Object3D[] = [];
+    for (const source of existing) {
+      const rebuilt = rebuildSharedSceneSimulation(source, { enableGpu: true });
+      if (rebuilt) resetRoots.push(rebuilt);
+    }
+    if (selectedId) {
+      let selected: THREE.Object3D | null = null;
+      sharedRoot.traverse((object) => {
+        if (String(object.userData.kinetixId ?? '') === selectedId) selected = object;
+      });
+      attachSharedSelection(selected, false);
+    }
+    applySharedSceneKeyframes(sharedRoot, playheadTimeRef.current);
+    sharedRoot.updateMatrixWorld(true);
+    documentChangeCallbackRef.current?.(serializeShared3DScene(sharedRoot));
+    setSimulationControlRevision((revision) => revision + 1);
+    setSimulationBakeState({ phase: 'idle', progress: 0, message: 'Bake cache cleared · live solver restored.' });
+  }, [exportMode, collectSceneSimulationRoots, attachSharedSelection]);
+
   useEffect(() => {
     clips.forEach((clip) => {
       if (clip.kind !== 'video' || !clip.src || playheadTime < clip.start || playheadTime > clip.start + clip.duration) return;
