@@ -99,7 +99,9 @@ export function hydrateSharedSceneSimulations(scene: THREE.Object3D): number {
     const config = readConfig(source);
     const parent = source.parent;
     if (!config || !parent) continue;
-    const restored = createSharedSceneSimulation(config.type, String(source.userData.kinetixId ?? ''), config.settings);
+    const restored = createSharedSceneSimulation(config.type, String(source.userData.kinetixId ?? ''), config.settings, {
+      enableGpu: !source.userData.kinetixSimulationBakeCache,
+    });
     restored.name = source.name || LABELS[config.type];
     restored.position.copy(source.position);
     restored.quaternion.copy(source.quaternion);
@@ -135,6 +137,7 @@ export function rebuildSharedSceneSimulation(
   const parent = source.parent;
   if (!config || !parent) return null;
   const id = String(source.userData.kinetixId ?? '');
+  const originalIndex = parent.children.indexOf(source);
   const restored = createSharedSceneSimulation(config.type, id, config.settings, options);
   restored.uuid = source.uuid;
   restored.name = source.name || LABELS[config.type];
@@ -156,6 +159,11 @@ export function rebuildSharedSceneSimulation(
   delete restored.userData.kinetixSimulationBakeCache;
   parent.add(restored);
   parent.remove(source);
+  if (originalIndex >= 0) {
+    const insertedIndex = parent.children.indexOf(restored);
+    parent.children.splice(insertedIndex, 1);
+    parent.children.splice(Math.min(originalIndex, parent.children.length), 0, restored);
+  }
   disposeSharedSceneSimulations(source);
   return restored;
 }
