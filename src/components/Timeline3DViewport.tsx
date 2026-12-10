@@ -29,13 +29,11 @@ import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } fr
 import {
   applySharedSimulationBakeFrame,
   captureSimulationBakeFrame,
-  clearSharedSceneSimulationBakeCaches,
   createSharedSceneSimulationBakeSourceHash,
   createSharedSimulationBakeCache,
   createSimulationBakeCaptureLayout,
   estimateSimulationBakeRawBytes,
   getSharedSceneSimulationBakeCacheInfo,
-  hasValidSharedSimulationBake,
   MAX_SIMULATION_BAKE_RAW_BYTES,
 } from '../engine/simulationBakeCache';
 
@@ -1002,6 +1000,37 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     sharedSelectionHelperRef.current?.update();
   }, [playheadTime]);
 
+  const previousBakeSourceHashRef = useRef(simulationBakeSourceHash);
+  useEffect(() => {
+    if (previousBakeSourceHashRef.current === simulationBakeSourceHash) return;
+    previousBakeSourceHashRef.current = simulationBakeSourceHash;
+    const root = sharedSceneRootRef.current;
+    if (!root) return;
+    const info = getSharedSceneSimulationBakeCacheInfo(root, simulationBakeSourceHash);
+    if (info.total === 0 || info.valid === info.total) return;
+    const selectedId = String(selectedSharedObjectRef.current?.userData.kinetixId ?? '');
+    const simulationRoots: THREE.Object3D[] = [];
+    root.traverse((object) => {
+      if (object.userData.kinetixSimulation) simulationRoots.push(object);
+    });
+    simulationRoots.forEach((object) => rebuildSharedSceneSimulation(object, { enableGpu: true }));
+    if (selectedId) {
+      let selected: THREE.Object3D | null = null;
+      root.traverse((object) => {
+        if (String(object.userData.kinetixId ?? '') === selectedId) selected = object;
+      });
+      attachSharedSelection(selected, false);
+    }
+    applySharedSceneKeyframes(root, playheadTimeRef.current);
+    root.updateMatrixWorld(true);
+    documentChangeCallbackRef.current?.(serializeShared3DScene(root));
+    setSimulationControlRevision((revision) => revision + 1);
+    setSimulationBakeState({
+      phase: 'idle',
+      progress: 0,
+      message: 'Bake cache invalidated because the scene or timeline changed. Re-bake before final render.',
+    });
+  }, [simulationBakeSourceHash, attachSharedSelection]);
 
   useEffect(() => {
     if (!pendingSvgAsset || isPlaying) return;
