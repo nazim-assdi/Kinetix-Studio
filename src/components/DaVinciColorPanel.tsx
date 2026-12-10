@@ -281,6 +281,9 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
 }) => {
   const inputLutRef = useRef<HTMLInputElement>(null);
   const lookLutRef = useRef<HTMLInputElement>(null);
+  // Keep this hook above all conditional returns. The Color tab can mount with
+  // no selected clip and receive one later without changing React hook order.
+  const pendingGradeHistoryRef = useRef(false);
   const [status, setStatus] = useState<string | null>(null);
   const [referenceFrame, setReferenceFrame] = useState<string | null>(null);
   const [comparisonFrame, setComparisonFrame] = useState<string | null>(null);
@@ -290,6 +293,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
     [selectedClip?.id, selectedClip?.colorGraph, selectedClip?.colorGrade]
   );
   useEffect(() => {
+    pendingGradeHistoryRef.current = false;
     if (!selectedClip) return;
     setSelectedColorNodeId('color-primary');
     if (!selectedClip.colorGraph) onUpdateColorGraph(selectedClip.id, createDefaultColorNodeGraph(selectedClip.colorGrade));
@@ -311,7 +315,6 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   const activeColorNode = colorGraph.nodes.find((node) => node.id === selectedColorNodeId && node.kind !== 'input' && node.kind !== 'output')
     ?? colorGraph.nodes.find((node) => node.kind === 'primary')!;
   const grade: ColorWheelGrade = { ...DEFAULT_COLOR_GRADE, ...(activeColorNode.grade ?? {}), enabled: true };
-  const pendingGradeHistoryRef = useRef(false);
 
   const patchGrade = (patch: Partial<ColorWheelGrade>) => {
     const nodeGrade = { ...(activeColorNode.grade ?? {}), ...patch, enabled: true };
