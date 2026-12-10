@@ -1022,6 +1022,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           : <HardDrive className="w-3.5 h-3.5" />}
                     </button>
                   )}
+                </div>
               </React.Fragment>
             )))}
           {projectBinDropActive && (
