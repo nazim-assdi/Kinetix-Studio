@@ -283,8 +283,9 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   const patchGrade = (patch: Partial<ColorWheelGrade>) => {
     const nodeGrade = { ...(activeColorNode.grade ?? {}), ...patch, enabled: true };
     const nextGraph = updateColorNodeGrade(colorGraph, activeColorNode.id, nodeGrade as ColorWheelGrade);
-    onUpdateColorGraph(selectedClip.id, nextGraph);
-    onUpdateColorGrade(selectedClip.id, { ...grade, ...patch, enabled: true });
+    // The graph callback syncs graph + compatibility grade in one state update.
+    if (selectedClip.colorGraph) onUpdateColorGraph(selectedClip.id, nextGraph);
+    else onUpdateColorGrade(selectedClip.id, { ...grade, ...patch, enabled: true });
   };
   const secondary = { ...DEFAULT_HSL_SECONDARY, ...(grade.hslSecondary ?? {}) };
   const rgbCurves = grade.rgbCurves ?? DEFAULT_RGB_CURVES;
@@ -395,7 +396,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
           <span className="truncate text-xs font-semibold text-[#E6E8EC]">Node Color Grading</span>
           <span className="rounded bg-[#243246] px-1.5 py-0.5 text-[8px] font-semibold text-[#B9D5F7]">6 SECTIONS</span>
         </div>
-        <button type="button" onClick={() => { const resetGraph = createDefaultColorNodeGraph({ ...DEFAULT_COLOR_GRADE, enabled: false }); onUpdateColorGraph(selectedClip.id, resetGraph); onUpdateColorGrade(selectedClip.id, { ...DEFAULT_COLOR_GRADE, enabled: false }); setStatus('Color graph reset.'); }}
+        <button type="button" onClick={() => { const resetGraph = createDefaultColorNodeGraph({ ...DEFAULT_COLOR_GRADE, enabled: false }); if (selectedClip.colorGraph) onUpdateColorGraph(selectedClip.id, resetGraph); else onUpdateColorGrade(selectedClip.id, { ...DEFAULT_COLOR_GRADE, enabled: false }); setStatus('Color graph reset.'); }}
           className="flex shrink-0 items-center gap-1 text-[10px] text-[#9BA1AD] hover:text-white"><RotateCcw className="h-3 w-3" />Reset</button>
       </div>
 

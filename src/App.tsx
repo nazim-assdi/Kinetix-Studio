@@ -92,6 +92,7 @@ import { decodeRotoAlpha, encodeRotoAlpha, segmentRotoSubject } from './engine/r
 import { propagateRotoMatteFrame } from './engine/rotoTracking';
 import { loadNamedProject, loadProjectFromIndexedDb, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
 import { orderFusionEffectIds } from './engine/fusionGraph';
+import { evaluateColorNodeGraph } from './engine/colorGraph';
 import { createTimelineTransition, findAdjacentOutgoingClip, resolveTransitionPairForClip } from './engine/transitions';
 import { ProjectManagerModal } from './components/ProjectManagerModal';
 import { audioEngine } from './audio/audioEngine';
@@ -4633,7 +4634,15 @@ export default function App() {
   ]);
 
   const handleUpdateColorGraph = useCallback((clipId: string, colorGraph: ColorNodeGraph) => {
-    updateClipById(clipId, (clip) => ({ ...clip, colorGraph }), true);
+    updateClipById(clipId, (clip) => {
+      const hasEnabledGradeNode = colorGraph.nodes.some((node) =>
+        node.kind !== 'input' && node.kind !== 'output' && node.enabled
+      );
+      const colorGrade = hasEnabledGradeNode
+        ? (evaluateColorNodeGraph(colorGraph, { ...DEFAULT_COLOR_GRADE, ...(clip.colorGrade ?? {}), enabled: true }) ?? clip.colorGrade)
+        : { ...DEFAULT_COLOR_GRADE, enabled: false };
+      return { ...clip, colorGraph, colorGrade };
+    }, true);
   }, [updateClipById]);
 
   const handleUpdateFusionGraph = useCallback(

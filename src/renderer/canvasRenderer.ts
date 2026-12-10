@@ -42,6 +42,8 @@ import {
   applyLumetriCreativeToPixels,
   applyLumetriRgbCurvesToPixels,
   applyLumetriSecondaryCurvesToPixels,
+  applyLumetriPrimaryGradeToPixels,
+  hasLumetriPrimaryAdjustments,
   applyLumetriSharpenToPixels,
   resolveActiveColorGrade,
 } from '../engine/lumetri';
@@ -1315,44 +1317,13 @@ function toCompositeOp(mode: BlendMode): GlobalCompositeOperation {
 
 function buildFilterString(
   effects: EffectItem[],
-  lightBrightness: number = 1,
-  colorGrade?: ColorWheelGrade
+  lightBrightness: number = 1
 ): string {
   const filters: string[] = [];
   if (Math.abs(lightBrightness - 1) > 0.03) {
     filters.push(`brightness(${Math.round(lightBrightness * 100)}%)`);
   }
 
-  if (colorGrade?.enabled) {
-    const lumaShift =
-      100 +
-      colorGrade.lift.luma * 0.25 +
-      colorGrade.gamma.luma * 0.35 +
-      colorGrade.gain.luma * 0.4 +
-      (colorGrade.highlights ?? 0) * 0.25 +
-      (colorGrade.shadows ?? 0) * 0.2 +
-      (colorGrade.whites ?? 0) * 0.3 +
-      (colorGrade.blacks ?? 0) * 0.18 +
-      (colorGrade.curveWhites ?? 0) * 0.18 +
-      (colorGrade.curveBlacks ?? 0) * 0.12;
-    const clarity = colorGrade.clarity ?? 0;
-    const dehaze = colorGrade.dehaze ?? 0;
-    const curveContrast =
-      colorGrade.contrast +
-      ((colorGrade.highlights ?? 0) - (colorGrade.shadows ?? 0)) * 0.35 +
-      clarity * 0.48 +
-      dehaze * 0.62 +
-      (colorGrade.curveMidtones ?? 0) * 0.45;
-    const exposureMultiplier = Math.pow(2, Math.max(-5, Math.min(5, colorGrade.exposureStops ?? 0)));
-    const saturation = Math.max(0, Math.min(300, (colorGrade.saturation + (colorGrade.vibrance ?? 0) * 0.55 + (colorGrade.colorBoost ?? 0) * 0.35 + dehaze * 0.12) * ((colorGrade.creativeSaturation ?? 100) / 100)));
-    const tempShift = (colorGrade.temp ?? 0) * 0.035;
-    const tintShift = (colorGrade.tint ?? 0) * -0.025;
-    const pivot = Math.max(0.1, Math.min(0.9, colorGrade.pivot ?? 0.5));
-    const pivotContrast = 100 + (0.5 - pivot) * 22;
-    filters.push(
-      `brightness(${Math.max(8, Math.min(800, Math.round(lumaShift * exposureMultiplier)))}%) contrast(${Math.max(40, Math.round(curveContrast + pivotContrast - 100))}%) saturate(${Math.round(saturation)}%) hue-rotate(${Math.round((colorGrade.hue ?? 0) + tempShift + tintShift)}deg)`
-    );
-  }
 
   for (const fx of effects) {
     if (!fx.enabled) continue;
@@ -1452,72 +1423,6 @@ function applyDaVinciToneOverlay(
   baseH: number
 ) {
   if (!grade.enabled) return;
-
-  // Lift (Shadows) + Gain (Highlights) + Temp/Tint wash
-  const liftR = Math.max(0, Math.min(255, Math.round(128 + grade.lift.r * 110)));
-  const liftG = Math.max(0, Math.min(255, Math.round(128 + grade.lift.g * 110)));
-  const liftB = Math.max(0, Math.min(255, Math.round(128 + grade.lift.b * 110)));
-  const liftStrength = Math.min(
-    0.45,
-    Math.hypot(grade.lift.r, grade.lift.g, grade.lift.b) * 0.42
-  );
-  if (liftStrength > 0.01) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = liftStrength * 0.55;
-    ctx.fillStyle = `rgb(${liftR}, ${liftG}, ${liftB})`;
-    ctx.fillRect(-baseW / 2, -baseH / 2, baseW, baseH);
-    ctx.restore();
-  }
-
-  const gammaR = Math.max(0, Math.min(255, Math.round(128 + grade.gamma.r * 120 + grade.temp * 0.6)));
-  const gammaG = Math.max(0, Math.min(255, Math.round(128 + grade.gamma.g * 120 - grade.tint * 0.5)));
-  const gammaB = Math.max(0, Math.min(255, Math.round(128 + grade.gamma.b * 120 - grade.temp * 0.6)));
-  const gammaStrength = Math.min(
-    0.45,
-    (Math.hypot(grade.gamma.r, grade.gamma.g, grade.gamma.b) +
-      Math.abs(grade.temp) / 140 +
-      Math.abs(grade.tint) / 140) *
-      0.38
-  );
-  if (gammaStrength > 0.01) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'overlay';
-    ctx.globalAlpha = gammaStrength;
-    ctx.fillStyle = `rgb(${gammaR}, ${gammaG}, ${gammaB})`;
-    ctx.fillRect(-baseW / 2, -baseH / 2, baseW, baseH);
-    ctx.restore();
-  }
-
-  const gainR = Math.max(0, Math.min(255, Math.round(128 + grade.gain.r * 125)));
-  const gainG = Math.max(0, Math.min(255, Math.round(128 + grade.gain.g * 125)));
-  const gainB = Math.max(0, Math.min(255, Math.round(128 + grade.gain.b * 125)));
-  const gainStrength = Math.min(
-    0.45,
-    Math.hypot(grade.gain.r, grade.gain.g, grade.gain.b) * 0.4
-  );
-  if (gainStrength > 0.01) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'soft-light';
-    ctx.globalAlpha = gainStrength;
-    ctx.fillStyle = `rgb(${gainR}, ${gainG}, ${gainB})`;
-    ctx.fillRect(-baseW / 2, -baseH / 2, baseW, baseH);
-    ctx.restore();
-  }
-
-  const offset = grade.offset ?? { r: 0, g: 0, b: 0, luma: 0 };
-  const offsetStrength = Math.min(0.32, (Math.hypot(offset.r, offset.g, offset.b) + Math.abs(offset.luma) / 100) * 0.25);
-  if (offsetStrength > 0.005) {
-    const r = Math.max(0, Math.min(255, Math.round(128 + offset.r * 115 + offset.luma * 0.7)));
-    const g = Math.max(0, Math.min(255, Math.round(128 + offset.g * 115 + offset.luma * 0.7)));
-    const b = Math.max(0, Math.min(255, Math.round(128 + offset.b * 115 + offset.luma * 0.7)));
-    ctx.save();
-    ctx.globalCompositeOperation = 'soft-light';
-    ctx.globalAlpha = offsetStrength;
-    ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-    ctx.fillRect(-baseW / 2, -baseH / 2, baseW, baseH);
-    ctx.restore();
-  }
 
   const detail = Math.max(-100, Math.min(100, grade.midtoneDetail ?? 0));
   if (Math.abs(detail) > 1) {
@@ -3579,11 +3484,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       : Math.max(0, Math.min(1, world.opacity / 100));
     renderCtx.filter = 'none';
     renderCtx.shadowBlur = 0;
-    let baseFilter = buildFilterString(
-      evaluatedEffects,
-      shading.brightnessFactor,
-      clip.colorGrade
-    );
+    let baseFilter = buildFilterString(evaluatedEffects, shading.brightnessFactor);
     let polygonalBokehRadius = 0;
     let polygonalBokehBlades = 0;
     let polygonalBokehRotation = 0;
@@ -5070,8 +4971,38 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     const activeColorGrade = resolveActiveColorGrade(clip.colorGraph ? evaluateColorNodeGraph(clip.colorGraph, clip.colorGrade) : clip.colorGrade);
     const lutMaxPixels = effectQuality === 'realtime' ? 230_400 : Number.POSITIVE_INFINITY;
     if (activeColorGrade?.inputLutData) {
-      // Camera/input transform is applied before the creative grade controls.
+      // Camera/input transform is applied before primary and creative grading.
       applyCubeLutToCanvas(renderCtx.canvas, activeColorGrade.inputLutData, 100, lutMaxPixels);
+    }
+    if (activeColorGrade && hasLumetriPrimaryAdjustments(activeColorGrade)) {
+      const targetWidth = renderCtx.canvas.width;
+      const targetHeight = renderCtx.canvas.height;
+      const primarySize = effectQuality === 'realtime'
+        ? getRealtimeEffectPreviewSize(targetWidth, targetHeight, 2)
+        : { width: targetWidth, height: targetHeight };
+      const scaled = primarySize.width !== targetWidth || primarySize.height !== targetHeight;
+      const primaryCanvas = scaled
+        ? getScratchCanvas(mediaCache, 'realtime-lumetri-primary-' + clip.id, primarySize.width, primarySize.height)
+        : renderCtx.canvas;
+      const primaryContext = scaled
+        ? primaryCanvas.getContext('2d', { willReadFrequently: true })
+        : renderCtx;
+      if (primaryContext) {
+        if (scaled) primaryContext.drawImage(renderCtx.canvas, 0, 0, primarySize.width, primarySize.height);
+        const image = primaryContext.getImageData(0, 0, primarySize.width, primarySize.height);
+        applyLumetriPrimaryGradeToPixels(image.data, activeColorGrade);
+        primaryContext.putImageData(image, 0, 0);
+        if (scaled) {
+          renderCtx.save();
+          renderCtx.setTransform(1, 0, 0, 1, 0, 0);
+          renderCtx.globalAlpha = 1;
+          renderCtx.globalCompositeOperation = 'copy';
+          renderCtx.filter = 'none';
+          renderCtx.clearRect(0, 0, targetWidth, targetHeight);
+          renderCtx.drawImage(primaryCanvas, 0, 0, targetWidth, targetHeight);
+          renderCtx.restore();
+        }
+      }
     }
     if (activeColorGrade) {
       applyDaVinciToneOverlay(renderCtx, activeColorGrade, baseW, baseH);

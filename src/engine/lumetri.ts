@@ -51,6 +51,129 @@ function hslToRgb(hue: number, saturation: number, lightness: number): [number, 
  * Hue is circular (0° and 360° are identical); luminance and saturation are
  * changed only where the selected hue range is strong.
  */
+function srgbToLinearChannel(value: number): number {
+  const c = clamp(value, 0, 1);
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+function linearToSrgbChannel(value: number): number {
+  const c = clamp(value, 0, 1);
+  return c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+}
+const ZERO_WHEEL: ColorWheelChannel = { r: 0, g: 0, b: 0, luma: 0 };
+function hasWheelAdjustment(channel?: ColorWheelChannel): boolean {
+  return Boolean(channel && [channel.r, channel.g, channel.b, channel.luma].some((v) => Math.abs(v) > 0.001));
+}
+
+/** Detects whether the primary correction stage has any active controls. */
+export function hasLumetriPrimaryAdjustments(grade: ColorWheelGrade): boolean {
+  return Math.abs((grade.exposureStops ?? 0)) > 0.001 ||
+    Math.abs((grade.contrast ?? 100) - 100) > 0.001 ||
+    Math.abs((grade.saturation ?? 100) - 100) > 0.001 ||
+    Math.abs(grade.temp ?? 0) > 0.001 ||
+    Math.abs(grade.tint ?? 0) > 0.001 ||
+    Math.abs((grade.pivot ?? 0.5) - 0.5) > 0.001 ||
+    Math.abs(grade.hue ?? 0) > 0.001 ||
+    Math.abs(grade.vibrance ?? 0) > 0.001 ||
+    Math.abs(grade.colorBoost ?? 0) > 0.001 ||
+    Math.abs((grade.creativeSaturation ?? 100) - 100) > 0.001 ||
+    Math.abs(grade.shadows ?? 0) > 0.001 ||
+    Math.abs(grade.highlights ?? 0) > 0.001 ||
+    Math.abs(grade.whites ?? 0) > 0.001 ||
+    Math.abs(grade.blacks ?? 0) > 0.001 ||
+    Math.abs(grade.clarity ?? 0) > 0.001 ||
+    Math.abs(grade.dehaze ?? 0) > 0.001 ||
+    Math.abs(grade.curveBlacks ?? 0) > 0.001 ||
+    Math.abs(grade.curveMidtones ?? 0) > 0.001 ||
+    Math.abs(grade.curveWhites ?? 0) > 0.001 ||
+    hasWheelAdjustment(grade.lift) || hasWheelAdjustment(grade.gamma) ||
+    hasWheelAdjustment(grade.gain) || hasWheelAdjustment(grade.offset);
+}
+
+/** Applies primary controls in linear light, after any input/camera LUT. */
+export function applyLumetriPrimaryGradeToPixels(pixels: Uint8ClampedArray, grade: ColorWheelGrade): void {
+  if (!grade.enabled || !hasLumetriPrimaryAdjustments(grade)) return;
+  const lift = grade.lift ?? ZERO_WHEEL;
+  const gamma = grade.gamma ?? ZERO_WHEEL;
+  const gain = grade.gain ?? ZERO_WHEEL;
+  const offset = grade.offset ?? ZERO_WHEEL;
+  const exposure = Math.pow(2, clamp(grade.exposureStops ?? 0, -5, 5));
+  const temperature = clamp(grade.temp ?? 0, -100, 100) / 100 * 0.16;
+  // Positive tint moves toward magenta; negative tint moves toward green.
+  const tint = clamp(grade.tint ?? 0, -100, 100) / 100 * 0.11;
+  const contrast = clamp((grade.contrast ?? 100) + (grade.clarity ?? 0) * 0.48 +
+    (grade.dehaze ?? 0) * 0.62 + (grade.curveMidtones ?? 0) * 0.45, 0, 300) / 100;
+  const pivot = clamp(grade.pivot ?? 0.5, 0.05, 0.95);
+  const saturation = clamp(((grade.saturation ?? 100) + (grade.vibrance ?? 0) * 0.55 +
+    (grade.colorBoost ?? 0) * 0.35 + (grade.dehaze ?? 0) * 0.12) *
+    ((grade.creativeSaturation ?? 100) / 100), 0, 300) / 100;
+  const hueShift = grade.hue ?? 0;
+  const tonal = {
+    shadows: clamp(grade.shadows ?? 0, -100, 100) / 100 * 0.16,
+    highlights: clamp(grade.highlights ?? 0, -100, 100) / 100 * 0.16,
+    whites: clamp(grade.whites ?? 0, -100, 100) / 100 * 0.16,
+    blacks: clamp(grade.blacks ?? 0, -100, 100) / 100 * 0.16,
+    curveBlacks: clamp(grade.curveBlacks ?? 0, -100, 100) / 100 * 0.12,
+    curveWhites: clamp(grade.curveWhites ?? 0, -100, 100) / 100 * 0.12,
+  };
+  const wheel = [
+    [lift.r, gamma.r, gain.r, offset.r],
+    [lift.g, gamma.g, gain.g, offset.g],
+    [lift.b, gamma.b, gain.b, offset.b],
+  ];
+  const redGain = Math.pow(2, temperature + tint * 0.35);
+  const greenGain = Math.pow(2, -tint);
+  const blueGain = Math.pow(2, -temperature + tint * 0.35);
+
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] === 0) {
+      pixels[i] = pixels[i + 1] = pixels[i + 2] = 0;
+      continue;
+    }
+    const red = srgbToLinearChannel(pixels[i] / 255) * redGain * exposure;
+    const green = srgbToLinearChannel(pixels[i + 1] / 255) * greenGain * exposure;
+    const blue = srgbToLinearChannel(pixels[i + 2] / 255) * blueGain * exposure;
+    const y = clamp(0.2126 * red + 0.7152 * green + 0.0722 * blue, 0, 1);
+    const shadowWeight = 1 - smoothstep(0.04, 0.62, y);
+    const midWeight = smoothstep(0.04, 0.38, y) * (1 - smoothstep(0.62, 0.96, y));
+    const highlightWeight = smoothstep(0.32, 0.94, y);
+    const whiteWeight = smoothstep(0.66, 0.99, y);
+    const blackWeight = 1 - smoothstep(0.015, 0.32, y);
+    const lumaWheel = lift.luma * 0.14 * shadowWeight + gamma.luma * 0.14 * midWeight +
+      gain.luma * 0.14 * highlightWeight + offset.luma * 0.14;
+    const rgb = [red, green, blue];
+    for (let channel = 0; channel < 3; channel++) {
+      const [liftValue, gammaValue, gainValue, offsetValue] = wheel[channel];
+      let value = rgb[channel];
+      value += liftValue * 0.18 * shadowWeight * (1 - value);
+      value += gammaValue * 0.14 * midWeight;
+      value += gainValue * 0.18 * highlightWeight * value;
+      value += offsetValue * 0.14 + lumaWheel;
+      value += tonal.shadows * shadowWeight + tonal.highlights * highlightWeight;
+      value += tonal.whites * whiteWeight + tonal.blacks * blackWeight;
+      value += tonal.curveBlacks * blackWeight + tonal.curveWhites * whiteWeight;
+      rgb[channel] = clamp((value - pivot) * contrast + pivot, 0, 1);
+    }
+    const luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    for (let channel = 0; channel < 3; channel++) {
+      rgb[channel] = clamp(luma + (rgb[channel] - luma) * saturation, 0, 1);
+    }
+    const sr = linearToSrgbChannel(rgb[0]);
+    const sg = linearToSrgbChannel(rgb[1]);
+    const sb = linearToSrgbChannel(rgb[2]);
+    if (Math.abs(hueShift) > 0.001) {
+      const [h, s, l] = rgbToHsl(sr, sg, sb);
+      const mapped = hslToRgb(h + hueShift, s, l);
+      pixels[i] = clamp(Math.round(mapped[0]), 0, 255);
+      pixels[i + 1] = clamp(Math.round(mapped[1]), 0, 255);
+      pixels[i + 2] = clamp(Math.round(mapped[2]), 0, 255);
+    } else {
+      pixels[i] = clamp(Math.round(sr * 255), 0, 255);
+      pixels[i + 1] = clamp(Math.round(sg * 255), 0, 255);
+      pixels[i + 2] = clamp(Math.round(sb * 255), 0, 255);
+    }
+  }
+}
+
 function sampleFivePointCurve(values: number[] | undefined, position: number): number {
   if (!values?.length) return 0;
   const safe = Array.from({ length: 5 }, (_, index) => Number.isFinite(values[index]) ? values[index] : 0);

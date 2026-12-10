@@ -56,8 +56,8 @@ export function computeVideoScopes(
 
   const vectorscope: { u: number; v: number; r: number; g: number; b: number }[] = [];
 
-  const stepX = Math.max(1, Math.floor(width / 64));
-  const stepY = Math.max(1, Math.floor(height / 36));
+  const stepX = Math.max(1, Math.ceil(width / 64));
+  const stepY = Math.max(1, Math.ceil(height / 36));
   let sampleCount = 0;
   let lumaSum = 0;
   let peakLuma = 0;
@@ -92,22 +92,19 @@ export function computeVideoScopes(
       paradeG[pCol][Math.min(wfRows - 1, Math.floor((g / 255) * (wfRows - 1)))]++;
       paradeB[pCol][Math.min(wfRows - 1, Math.floor((b / 255) * (wfRows - 1)))]++;
 
-      if (vectorscope.length < 480) {
-        // Rec.709 Pb / Pr normalized -0.5..0.5
-        const rn = r / 255;
-        const gn = g / 255;
-        const bn = b / 255;
-        const u = -0.1146 * rn - 0.3854 * gn + 0.5 * bn;
-        const v = 0.5 * rn - 0.4542 * gn - 0.0458 * bn;
-        vectorscope.push({ u, v, r, g, b });
-      }
+      // Evenly spaced samples cover the entire frame, not just the first rows.
+      const rn = r / 255;
+      const gn = g / 255;
+      const bn = b / 255;
+      const u = -0.1146 * rn - 0.3854 * gn + 0.5 * bn;
+      const v = 0.5 * rn - 0.4542 * gn - 0.0458 * bn;
+      vectorscope.push({ u, v, r, g, b });
     }
   }
 
-  const normalize1D = (arr: number[]) => {
-    const mx = Math.max(1, ...arr);
-    return arr.map((v) => v / mx);
-  };
+  // Use one scale so R, G, B and luma histogram heights are comparable.
+  const histogramPeak = Math.max(1, ...rHist, ...gHist, ...bHist, ...lHist);
+  const normalizeHistogram = (arr: number[]) => arr.map((value) => value / histogramPeak);
 
   const normalize2D = (grid: number[][]) => {
     let mx = 1;
@@ -119,10 +116,10 @@ export function computeVideoScopes(
 
   return {
     histogram: {
-      r: normalize1D(rHist),
-      g: normalize1D(gHist),
-      b: normalize1D(bHist),
-      luma: normalize1D(lHist),
+      r: normalizeHistogram(rHist),
+      g: normalizeHistogram(gHist),
+      b: normalizeHistogram(bHist),
+      luma: normalizeHistogram(lHist),
     },
     waveform: normalize2D(waveform),
     parade: {
