@@ -72,6 +72,21 @@
   height: 0 !important;
 }
 
+/* Keep the Timeline's native vertical scrollbar usable while its horizontal
+   position remains controlled by the dedicated precision rail below. */
+.timeline-native-scroll-y {
+  scrollbar-width: thin;
+  scrollbar-color: #536174 #151922;
+}
+.timeline-native-scroll-y::-webkit-scrollbar {
+  width: 11px;
+  height: 0 !important;
+}
+.timeline-native-scroll-y::-webkit-scrollbar:horizontal {
+  height: 0 !important;
+  display: none !important;
+}
+
 /* Custom precision sliders for Effect Controls & Timeline Zoom */
 input[type='range'].studio-slider {
   -webkit-appearance: none;
