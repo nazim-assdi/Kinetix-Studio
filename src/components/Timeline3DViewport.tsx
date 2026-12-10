@@ -1472,7 +1472,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
       // A failed/cancelled bake never leaves a half-simulated scene behind.
       const currentRoots = collectSceneSimulationRoots(sharedRoot);
       for (const source of currentRoots) {
-        const rebuilt = rebuildSharedSceneSimulation(source, { enableGpu: true });
+        rebuildSharedSceneSimulation(source, { enableGpu: true });
       }
       if (selectedId) {
         let selected: THREE.Object3D | null = null;
@@ -1506,7 +1506,7 @@ export const Timeline3DViewport: React.FC<Timeline3DViewportProps> = ({
     const existing = collectSceneSimulationRoots(sharedRoot);
     if (!existing.some((object) => object.userData.kinetixSimulationBakeCache)) return;
     for (const source of existing) {
-      const rebuilt = rebuildSharedSceneSimulation(source, { enableGpu: true });
+      rebuildSharedSceneSimulation(source, { enableGpu: true });
     }
     if (selectedId) {
       let selected: THREE.Object3D | null = null;
