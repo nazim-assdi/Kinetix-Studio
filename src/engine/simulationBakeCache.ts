@@ -136,6 +136,7 @@ export function estimateSimulationBakeRawBytes(layout: SimulationBakeCaptureLayo
 export function captureSimulationBakeFrame(
   root: THREE.Object3D,
   layout: SimulationBakeCaptureLayout,
+  maxBytes = Number.POSITIVE_INFINITY,
 ): Float32Array | null {
   const entries: CapturedSimulationEntry[] = [];
   let totalFloats = 0;
@@ -155,6 +156,10 @@ export function captureSimulationBakeFrame(
       ? Math.min(entry.instanceMatrixCapacity, instanced.count * 16) : 0;
     const colorLength = instanced.isInstancedMesh && instanced.instanceColor
       ? Math.min(entry.instanceColorCapacity, instanced.count * 3) : 0;
+    const entryFloats = 8 + positionLength + normalLength + matrixLength + colorLength;
+    if ((totalFloats + entryFloats) * Float32Array.BYTES_PER_ELEMENT > maxBytes) {
+      throw new RangeError('SIMULATION_BAKE_MEMORY_LIMIT');
+    }
     const captured: CapturedSimulationEntry = {
       visible: object.visible ? 1 : 0,
       drawStart,
@@ -165,8 +170,7 @@ export function captureSimulationBakeFrame(
       instanceMatrix: captureAttribute(instanced.isInstancedMesh ? instanced.instanceMatrix : undefined, matrixLength),
       instanceColor: captureAttribute(instanced.isInstancedMesh ? instanced.instanceColor ?? undefined : undefined, colorLength),
     };
-    totalFloats += 8 + captured.position.length + captured.normal.length +
-      captured.instanceMatrix.length + captured.instanceColor.length;
+    totalFloats += entryFloats;
     entries.push(captured);
   }
 
@@ -243,7 +247,11 @@ function isCache(value: unknown): value is SharedSimulationBakeCache {
     Number.isInteger(cache.frameCount) && Number(cache.frameCount) > 0 &&
     Array.isArray(cache.entries) && Array.isArray(cache.frameOffsets) &&
     cache.frameOffsets.length === cache.frameCount &&
-    cache.frameOffsets.every((offset) => Number.isInteger(offset) && offset >= 0) &&
+    cache.rawByteLength % Float32Array.BYTES_PER_ELEMENT === 0 &&
+    cache.frameOffsets.every((offset, index) =>
+      Number.isInteger(offset) && offset >= 0 &&
+      offset < Number(cache.rawByteLength) / Float32Array.BYTES_PER_ELEMENT &&
+      (index === 0 || offset > cache.frameOffsets[index - 1])) &&
     (cache.frameOffsets[0] === 0) &&
     typeof cache.sourceHash === 'string' &&
     typeof cache.compressedBase64 === 'string' &&
@@ -355,6 +363,8 @@ export function applySharedSimulationBakeFrame(
     if (entry.instanceMatrixCapacity && (!instanced.isInstancedMesh || instanced.instanceMatrix.array.length < entry.instanceMatrixCapacity)) return false;
     if (entry.instanceColorCapacity && (!instanced.isInstancedMesh || !instanced.instanceColor || instanced.instanceColor.array.length < entry.instanceColorCapacity)) return false;
     if (first[index].position.length > entry.positionCapacity || second[index].position.length > entry.positionCapacity) return false;
+    const maxInstances = entry.instanceMatrixCapacity / 16;
+    if (first[index].instanceCount > maxInstances || second[index].instanceCount > maxInstances) return false;
   }
 
   for (let index = 0; index < cache.entries.length; index++) {
