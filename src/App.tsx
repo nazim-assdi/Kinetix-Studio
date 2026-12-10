@@ -1043,7 +1043,7 @@ export default function App() {
   );
 
   const insertAssetToTimeline = useCallback(
-    (asset: ProjectAsset, targetTrackId?: string, startTime?: number, sourceIn = 0, sourceDuration?: number) => {
+    (asset: ProjectAsset, targetTrackId?: string, startTime?: number, sourceIn = 0, sourceDuration?: number, forceNewLayer = false) => {
       if (asset.kind === 'file' && !isSupported3DModelExtension(asset.fileExtension)) return;
       const targetTrack = targetTrackId ? tracks.find((track) => track.id === targetTrackId) : undefined;
 
@@ -1116,33 +1116,13 @@ export default function App() {
       let nextTracks = tracks;
       const companionAudio: TimelineClip[] = [];
       const destinationKind = asset.kind === 'audio' ? 'audio' : 'video';
-      const availableTrackId = findAvailableTrackForInsertion(
-        nextTracks,
-        clips,
-        destinationKind,
-        newClip.start,
-        newClip.duration,
-        targetTrackId ?? newClip.trackId
-      );
-
-      if (availableTrackId) {
-        newClip.trackId = availableTrackId;
-      } else {
+      if (forceNewLayer) {
         const count = nextTracks.filter((track) => track.kind === destinationKind).length + 1;
         const isAudio = destinationKind === 'audio';
+        const layerLabel = asset.kind === 'text' ? 'Title' : asset.kind === 'shape' ? 'Shape' : asset.name;
         const createdTrack: TimelineTrack = {
-          id: `track_${isAudio ? 'a' : 'v'}${count}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          name: isAudio
-            ? `A${count} · Audio`
-            : `V${count} · ${
-                asset.kind === 'path'
-                  ? 'Vector Path'
-                  : asset.kind === 'text'
-                  ? 'Title'
-                  : asset.kind === 'shape'
-                  ? 'Shape'
-                  : 'Layer'
-              }`,
+          id: `track_layer_${isAudio ? 'a' : 'v'}${count}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: `${isAudio ? 'A' : 'V'}${count} · ${layerLabel}`,
           kind: destinationKind,
           muted: false,
           solo: false,
@@ -1161,6 +1141,53 @@ export default function App() {
             : [...nextTracks.slice(0, firstVideoIndex), createdTrack, ...nextTracks.slice(firstVideoIndex)];
         }
         newClip.trackId = createdTrack.id;
+      } else {
+        const availableTrackId = findAvailableTrackForInsertion(
+          nextTracks,
+          clips,
+          destinationKind,
+          newClip.start,
+          newClip.duration,
+          targetTrackId ?? newClip.trackId
+        );
+
+        if (availableTrackId) {
+          newClip.trackId = availableTrackId;
+        } else {
+          const count = nextTracks.filter((track) => track.kind === destinationKind).length + 1;
+          const isAudio = destinationKind === 'audio';
+          const createdTrack: TimelineTrack = {
+            id: `track_${isAudio ? 'a' : 'v'}${count}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: isAudio
+              ? `A${count} · Audio`
+              : `V${count} · ${
+                  asset.kind === 'path'
+                    ? 'Vector Path'
+                    : asset.kind === 'text'
+                    ? 'Title'
+                    : asset.kind === 'shape'
+                    ? 'Shape'
+                    : 'Layer'
+                }`,
+            kind: destinationKind,
+            muted: false,
+            solo: false,
+            locked: false,
+            visible: true,
+            targeted: true,
+            syncLocked: true,
+            height: isAudio ? 54 : 50,
+          };
+          if (isAudio) {
+            nextTracks = [...nextTracks, createdTrack];
+          } else {
+            const firstVideoIndex = nextTracks.findIndex((item) => item.kind === 'video');
+            nextTracks = firstVideoIndex < 0
+              ? [createdTrack, ...nextTracks]
+              : [...nextTracks.slice(0, firstVideoIndex), createdTrack, ...nextTracks.slice(firstVideoIndex)];
+          }
+          newClip.trackId = createdTrack.id;
+        }
       }
 
       if (asset.kind === 'video') {
@@ -1561,7 +1588,7 @@ export default function App() {
         file: { id: 'generic-file', name: 'File', kind: 'file', duration: 0 },
       };
 
-      insertAssetToTimeline(defaults[kind]);
+      insertAssetToTimeline(defaults[kind], undefined, undefined, 0, undefined, kind === 'text' || kind === 'shape');
     },
     [insertAssetToTimeline, composition.width, composition.height]
   );
