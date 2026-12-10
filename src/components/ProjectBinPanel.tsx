@@ -86,6 +86,14 @@ const ASSET_LIBRARY_ITEMS = LIBRARY_CATALOG_ITEMS.filter(isCatalogAsset);
 const PRESET_LIBRARY_ITEMS = LIBRARY_CATALOG_ITEMS.filter((item) => !isCatalogAsset(item));
 const TRANSITION_LIBRARY_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Transition');
 const SHADER_EFFECT_PRESET_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Effects');
+const TRANSITION_CATEGORY_LABELS: Record<string, string> = {
+  whip: 'Whip Pan', zoom: 'Zoom', glitch: 'Glitch', wipe: 'Wipe', 'card-flip-3d': '3D Flip',
+  spin: 'Spin', push: 'Push', iris: 'Iris', radial: 'Radial', flash: 'Flash',
+  'film-burn': 'Film Burn', 'blur-dissolve': 'Blur Dissolve', 'tile-shatter': 'Tile Shatter',
+};
+const getTransitionLibraryCategory = (item: MotionPresetItem) =>
+  TRANSITION_CATEGORY_LABELS[item.transitionStyle ?? ''] || item.name.split('·')[0].trim() || 'Other';
+
 
 type DroppedFileEntry = {
   isFile: boolean;
@@ -289,6 +297,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [nativeOpenFxMessage, setNativeOpenFxMessage] = useState('');
   const [nativeOpenFxError, setNativeOpenFxError] = useState('');
   const [expandedPresetId, setExpandedPresetId] = useState<string | null>(null);
+  const [transitionDurationOverrides, setTransitionDurationOverrides] = useState<Record<string, string>>({});
   const [graphicExportSize, setGraphicExportSize] = useState<2048 | 4096>(2048);
   const [recordedSfxPresets, setRecordedSfxPresets] = useState<MotionPresetItem[]>([]);
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
@@ -552,6 +561,45 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     return filtered;
   }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets]);
   const filteredAnimationPresets = filteredPacks.filter((item) => item.category === 'Animation');
+  const filteredEffectPresetGroups = Array.from(new Set(filteredEffectPresets.map((preset) =>
+    EFFECT_LIBRARY.find((effect) => effect.type === preset.effectType)?.category ?? 'Looks'
+  ))).map((category) => ({
+    category,
+    items: filteredEffectPresets.filter((preset) =>
+      (EFFECT_LIBRARY.find((effect) => effect.type === preset.effectType)?.category ?? 'Looks') === category
+    ),
+  }));
+  const visiblePackGroups = (() => {
+    const visible = filteredPacks.slice(0, packLimit);
+    if (activeTab !== 'packs' && activeTab !== 'transitions') {
+      return [{ category: '', items: visible }];
+    }
+    const grouped = new Map<string, MotionPresetItem[]>();
+    visible.forEach((item) => {
+      const category = activeTab === 'transitions' ? getTransitionLibraryCategory(item) : item.category;
+      const group = grouped.get(category) ?? [];
+      group.push(item);
+      grouped.set(category, group);
+    });
+    return Array.from(grouped, ([category, items]) => ({ category, items }));
+  })();
+  const getCatalogDragItem = (item: MotionPresetItem): MotionPresetItem => {
+    if (item.category !== 'Transition') return item;
+    const rawDuration = transitionDurationOverrides[item.id];
+    const entered = rawDuration?.trim() ? Number(rawDuration) : Number.NaN;
+    const duration = Number.isFinite(entered) ? entered : item.motionVariant?.duration ?? 0.75;
+    return { ...item, motionVariant: { ...(item.motionVariant ?? {}), duration: Math.max(0.05, Math.min(3.5, duration)) } };
+  };
+  const startCatalogPresetDrag = (event: React.DragEvent<HTMLElement>, item: MotionPresetItem) => {
+    const payload = getCatalogDragItem(item);
+    event.dataTransfer.setData('application/x-kinetix-preset', JSON.stringify(payload));
+    if (payload.category === 'Transition') event.dataTransfer.setData('application/x-kinetix-transition', 'true');
+    event.dataTransfer.effectAllowed = 'copy';
+  };
+  const startCoreEffectDrag = (event: React.DragEvent<HTMLElement>, effectType: EffectType) => {
+    event.dataTransfer.setData('application/x-kinetix-effect', effectType);
+    event.dataTransfer.effectAllowed = 'copy';
+  };
 
   const saveAiApiKey = async () => {
     const key = aiApiKey.trim();
@@ -728,15 +776,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   : activeTab === 'sfx' ? 'Search recorded and procedural SFX...' : activeTab === 'transitions' ? 'Search transitions...' : `Search ${PRESET_LIBRARY_ITEMS.length.toLocaleString()} presets...`
               }
               aria-label="Search dock items"
-              className="w-full bg-[#111215] border border-[#2B303A] rounded pl-8 pr-2.5 py-1.5 text-xs text-[#E6E8EC] placeholder:text-[#6E7685] focus:outline-none focus:border-[#3B82F6]"
+              className="w-full bg-[#111215] border border-[#2B303A] rounded pl-8 pr-2.5 py-1.5 text-[10px] text-[#E6E8EC] placeholder:text-[#6E7685] focus:outline-none focus:border-[#3B82F6]"
             />
           </div>
 
-          {activeTab === 'transitions' && (
-            <div className="text-[10px] text-[#93C5FD]">
-              {selectedClipIds.length > 1 ? `Apply will target all ${selectedClipIds.length} selected timeline clips.` : 'Select one or more timeline clips, then Apply or drag a transition onto the timeline.'}
-            </div>
-          )}
           {activeTab === 'bin' && (
             <>
               <input
@@ -789,25 +832,23 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           {(activeTab === 'packs' || activeTab === 'assets') && (
             <div className="space-y-1.5">
               {activeTab === 'packs' && (
-                <section className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5">
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-[#E7EBF2]">Reusable Effect Stack Presets</span>
-                    <span className="text-[9px] text-[#8291A5]">Separate preset shelf</span>
+                <details className="group overflow-hidden rounded border border-[#303744] bg-[#11151B]">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 bg-[#192231] px-2.5 py-2 text-[10px] font-semibold text-[#C7D7EA]">
+                    <span>Effect Stacks</span>
+                    <ChevronDown className="h-3.5 w-3.5 text-[#8FA7C5] transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="p-2">
+                    <EffectTemplateShelf
+                      effects={selectedClip?.effects ?? []}
+                      disabled={!selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light' || selectedClip.kind === 'null'}
+                      onApply={(effects, mode) => {
+                        if (selectedClip) onApplyEffectStack(selectedClip.id, effects, mode);
+                      }}
+                    />
                   </div>
-                  <EffectTemplateShelf
-                    effects={selectedClip?.effects ?? []}
-                    disabled={!selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light' || selectedClip.kind === 'null'}
-                    onApply={(effects, mode) => {
-                      if (selectedClip) onApplyEffectStack(selectedClip.id, effects, mode);
-                    }}
-                  />
-                </section>
+                </details>
               )}
-              <div className="flex items-center justify-between text-[10px] text-[#8D95A5]">
-                <span>
-                  Showing {Math.min(packLimit, filteredPacks.length).toLocaleString()} of{' '}
-                  {filteredPacks.length.toLocaleString()} · {(activeTab === 'assets' ? ASSET_LIBRARY_ITEMS.length : PRESET_LIBRARY_ITEMS.length).toLocaleString()} {activeTab === 'assets' ? 'assets' : 'presets'}
-                </span>
+              <div className="flex items-center justify-end text-[10px] text-[#8D95A5]">
                 <GripVertical className="w-3 h-3 text-[#4B5261]" />
               </div>
 
@@ -857,7 +898,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 onChange={(e) =>
                   setCategoryFilter(e.target.value as 'All' | PresetCategory)
                 }
-                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-[#C8CDD6] focus:outline-none"
+                className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-[#C8CDD6] focus:outline-none"
               >
                 <option value="All">{activeTab === 'assets' ? 'All Asset Categories (' + ASSET_LIBRARY_ITEMS.length.toLocaleString() + ')' : 'All Preset Categories (' + PRESET_LIBRARY_ITEMS.length.toLocaleString() + ')'}</option>
                 <option value="Titles">Titles &amp; Typography</option>
@@ -1278,17 +1319,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
         {activeTab === 'effects' && (
           <div className="space-y-1.5">
-            {!selectedClip && (
-              <div className="p-2.5 rounded bg-[#14161A] border border-[#262B34] text-[11px] text-[#9BA1AD]">
-                Select a timeline layer to see a live effect preview in the Program Monitor, or drag an effect onto a layer.
-              </div>
-            )}
             <section className="space-y-2 rounded-lg border border-[#5B4A32] bg-[#201B15] p-2.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold text-[#F2D6A6]">Native OpenFX · CPU host</span>
-                <span className="text-[8px] text-[#BDA47F]">8-bit RGBA filter</span>
+                <span className="text-[10px] font-semibold text-[#F2D6A6]">Native OpenFX</span>
               </div>
-              <p className="text-[9px] leading-4 text-[#BFAE92]">Loads approved OFX bundles in a separate native CPU worker. Filter, Generator and Transition contexts are discoverable; additional named RGBA clip inputs can be connected from the Inspector. GPU/OpenGL rendering, interactive overlays, tile and multiresolution rendering, temporal clip sampling and real-time playback are not supported. Current host is 8-bit RGBA, up to 4 megapixels.</p>
               <button type="button" disabled={nativeOpenFxScanning}
                 onClick={() => void scanNativeOpenFxPlugins()}
                 className="w-full rounded border border-[#655033] bg-[#312719] px-2.5 py-2 text-[10px] font-semibold text-[#F4D9A9] hover:bg-[#40321F] disabled:opacity-50">
@@ -1309,11 +1343,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </div>
               ))}
             </section>
-            <div className="px-0.5 text-[9px] text-[#758195]">
-              {filteredEffects.length} effects · Open a card to preview it on the selected clip
-            </div>
             {filteredEffectGroups.map((group) => (
-              <details key={group.category} open={group.category === 'Blur & Sharpen' || q.length > 0}
+              <details key={group.category} open={q.length > 0}
                 className="group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#192231] px-2.5 py-2 text-[10px] font-semibold text-[#C7D7EA] hover:bg-[#202D3E]">
                   <span>{group.category}<span className="ml-1.5 text-[9px] font-normal text-[#72839A]">{group.items.length}</span></span>
@@ -1356,8 +1387,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           >
                             <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#A78BFA] transition-transform ${expanded ? 'rotate-180' : ''}`} />
                             <span className="min-w-0">
-                              <span className="block text-xs font-medium text-[#E6E8EC]">{fx.name}</span>
-                              <span className="block text-[10px] text-[#7E8594] truncate">{fx.category}</span>
+                              <span className="block text-[10px] font-medium text-[#E6E8EC]">{fx.name}</span>
                             </span>
                           </button>
                           <button
@@ -1366,20 +1396,30 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                             onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
                             aria-label={`Apply ${fx.name}`}
                             title={disabled ? 'Select a compatible visual clip first' : `Apply ${fx.name}`}
-                            className="shrink-0 self-start rounded bg-[#28213B] px-2 py-1 text-[10px] font-semibold text-[#D8C8FF] hover:bg-[#48346C] disabled:cursor-not-allowed disabled:opacity-35"
+                            className="shrink-0 self-start rounded bg-[#28213B] p-1.5 text-[#D8C8FF] hover:bg-[#48346C] disabled:cursor-not-allowed disabled:opacity-35"
                           >
-                            Apply
+                            <Check className="h-3 w-3" />
                           </button>
                         </div>
                         {expanded && (
-                          <div className="space-y-2 border-t border-[#30283F] px-2.5 py-2">
+                          <div className="flex items-center gap-2 border-t border-[#30283F] p-2">
+                            <div
+                              draggable
+                              onDragStart={(event) => startCoreEffectDrag(event, fx.type)}
+                              className="flex min-h-10 flex-1 cursor-grab items-center gap-2 rounded border border-dashed border-[#67518A] bg-[#201A2E] px-2 text-[10px] text-[#E6D8FF] active:cursor-grabbing"
+                              title={fx.name}
+                            >
+                              <Sparkles className="h-4 w-4 shrink-0 text-[#C4B5FD]" />
+                              <span className="truncate">{fx.name}</span>
+                            </div>
                             <button
                               type="button"
                               disabled={disabled}
                               onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
-                              className="w-full rounded bg-[#3A2A5A] px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-[#513879] disabled:opacity-40"
+                              aria-label={`Apply ${fx.name}`}
+                              className="rounded bg-[#3A2A5A] p-2 text-white hover:bg-[#513879] disabled:opacity-40"
                             >
-                              Apply {fx.name}
+                              <Check className="h-3 w-3" />
                             </button>
                           </div>
                         )}
@@ -1392,17 +1432,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             {filteredAnimationPresets.length > 0 && (
               <details className="group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#192231] px-2.5 py-2 text-[10px] font-semibold text-[#C7D7EA] hover:bg-[#202D3E]">
-                  <span>Animation Presets<span className="ml-1.5 text-[9px] font-normal text-[#72839A]">{filteredAnimationPresets.length}</span></span>
+                  <span>Animation<span className="ml-1.5 text-[9px] font-normal text-[#72839A]">{filteredAnimationPresets.length}</span></span>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FA7C5] transition-transform group-open:rotate-180" />
                 </summary>
                 <div className="space-y-1.5 p-2">
-                  <p className="text-[9px] leading-4 text-[#8192A9]">Motion rigs, direction presets, easing curves and animation strength presets. The full library is in Packs.</p>
                   {filteredAnimationPresets.slice(0, 8).map((preset) => (
                     <div key={preset.id} className="flex items-center gap-2 rounded border border-[#2C3543] bg-[#111720] px-2 py-1.5">
                       <span className="min-w-0 flex-1 truncate text-[10px] text-[#D5DFEC]">{preset.name}</span>
                       <button type="button" disabled={!selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light'}
                         onClick={() => onApplyCatalogPreset(preset)}
-                        className="rounded bg-[#243B5A] px-2 py-1 text-[9px] font-semibold text-[#C7E0FF] hover:bg-[#31527A] disabled:opacity-40">Apply</button>
+                        aria-label={`Apply ${preset.name}`}
+                        className="rounded bg-[#243B5A] p-1.5 text-[#C7E0FF] hover:bg-[#31527A] disabled:opacity-40"><Check className="h-3 w-3" /></button>
                     </div>
                   ))}
                   <button type="button" onClick={() => onChangeTab('packs')}
@@ -1414,50 +1454,55 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             )}
             <details className="group overflow-hidden rounded border border-[#2B3A4A] bg-[#141A22]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#253241] bg-[#192635] px-2.5 py-2 text-[10px] font-semibold text-[#CDE2F4] hover:bg-[#213449]">
-                <span>Audio<span className="ml-1.5 text-[9px] font-normal text-[#8299B2]">Fairlight Processing</span></span>
+                <span>Audio</span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FA7C5] transition-transform group-open:rotate-180" />
               </summary>
-              <div className="space-y-2 p-2">
-                <p className="text-[9px] leading-4 text-[#91A4B8]">Audio processing is handled by the Fairlight Mixer: track gain, stereo pan, 3-band EQ, compressor, solo, mute and track routing controls.</p>
-                <button type="button" onClick={() => onChangeTab('audio')}
-                  className="w-full rounded bg-[#243B55] px-2 py-1.5 text-[9px] font-semibold text-[#D5E8FA] hover:bg-[#315272]">
-                  Open Fairlight Audio Mixer
+              <div className="p-2">
+                <button type="button" onClick={() => onChangeTab('audio')} aria-label="Open Audio"
+                  className="w-full rounded bg-[#243B55] p-1.5 text-[#D5E8FA] hover:bg-[#315272]">
+                  <Sliders className="mx-auto h-3.5 w-3.5" />
                 </button>
               </div>
             </details>
             {filteredEffectPresets.length > 0 && (
               <section className="space-y-1.5 border-t border-[#2A323E] pt-3">
-                <div className="flex items-center justify-between gap-2 px-0.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[#B9A7F2]">Shader &amp; Looks Effect Presets</span>
-                  <span className="text-[9px] text-[#8792A4]">{filteredEffectPresets.length} looks</span>
-                </div>
-                {filteredEffectPresets.map((preset) => {
-                  const disabled = !selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light';
-                  return (
-                    <div key={preset.id} draggable
-                      onDragStart={(event) => {
-                        event.dataTransfer.setData('application/x-kinetix-preset', JSON.stringify(preset));
-                        event.dataTransfer.effectAllowed = 'copy';
-                      }}
-                      onMouseEnter={() => onPreviewCatalogPreset(preset)}
-                      onMouseLeave={() => onPreviewCatalogPreset(null)}
-                      className="rounded border border-[#302A42] bg-[#17151F] p-2 hover:border-[#8B5CF6]/60">
-                      <div className="flex items-center gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[10px] font-semibold text-[#E6E0F7]">{preset.name}</div>
-                          <div className="mt-0.5 text-[9px] text-[#8E879F]">{preset.effectType} · {preset.vendor}</div>
-                        </div>
-                        <button type="button" disabled={disabled}
-                          onClick={() => { onPreviewCatalogPreset(null); onApplyCatalogPreset(preset); }}
-                          title={disabled ? 'Select a compatible visual clip first' : `Apply ${preset.name}`}
-                          className="shrink-0 rounded bg-[#3A2A5A] px-2.5 py-1.5 text-[9px] font-semibold text-white hover:bg-[#513879] disabled:cursor-not-allowed disabled:opacity-35">
-                          Apply
-                        </button>
-                      </div>
-                      <p className="mt-1 text-[9px] leading-4 text-[#8992A4]">{preset.description}</p>
+                {filteredEffectPresetGroups.map((group) => (
+                  <details key={group.category} open={q.length > 0} className="group overflow-hidden rounded border border-[#302A42] bg-[#17151F]">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#302A42] px-2.5 py-2 text-[10px] font-semibold text-[#D7C8F7]">
+                      <span>{group.category}<span className="ml-1.5 text-[9px] font-normal text-[#8E879F]">{group.items.length}</span></span>
+                      <ChevronDown className="h-3.5 w-3.5 text-[#9F8BCB] transition-transform group-open:rotate-180" />
+                    </summary>
+                    <div className="space-y-1 p-1.5">
+                      {group.items.map((preset) => {
+                        const disabled = !selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light';
+                        return (
+                          <div key={preset.id} draggable
+                            onDragStart={(event) => startCatalogPresetDrag(event, preset)}
+                            onMouseEnter={() => onPreviewCatalogPreset(preset)}
+                            onMouseLeave={() => onPreviewCatalogPreset(null)}
+                            className="flex items-center gap-2 rounded border border-[#302A42] bg-[#111018] p-2 hover:border-[#8B5CF6]/60">
+                            <div
+                              draggable
+                              onDragStart={(event) => startCatalogPresetDrag(event, preset)}
+                              className="flex min-h-9 min-w-0 flex-1 cursor-grab items-center gap-2 rounded bg-[#211A2D] px-2 text-[10px] text-[#E6E0F7] active:cursor-grabbing"
+                              title={preset.name}
+                            >
+                              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#C4B5FD]" />
+                              <span className="truncate">{preset.name}</span>
+                            </div>
+                            <button type="button" disabled={disabled}
+                              onClick={() => { onPreviewCatalogPreset(null); onApplyCatalogPreset(preset); }}
+                              aria-label={`Apply ${preset.name}`}
+                              title={disabled ? 'Select a compatible visual clip first' : preset.name}
+                              className="shrink-0 rounded bg-[#3A2A5A] p-1.5 text-white hover:bg-[#513879] disabled:cursor-not-allowed disabled:opacity-35">
+                              <Check className="h-3 w-3" />
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
+                  </details>
+                ))}
               </section>
             )}
             <section className="space-y-2 border-t border-[#2A323E] pt-3">
@@ -1465,8 +1510,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-[#B9D4F3]">3D Scene Effects &amp; Tools</span>
                 <span className="text-[9px] text-[#8792A4]">{filteredThreeDEffectGroups.reduce((total, group) => total + group.items.length, 0)} tools</span>
               </div>
-              <p className="px-0.5 text-[9px] leading-4 text-[#8192A9]">The Three.js Orbit Preview supports editable primitives, timeline model layers, object transforms and keyframes. Physics and simulation entries remain capability references unless marked available.</p>
-              {filteredThreeDEffectGroups.length === 0 ? (
+                            {filteredThreeDEffectGroups.length === 0 ? (
                 <div className="rounded border border-dashed border-[#343A46] p-3 text-center text-[10px] text-[#818B9B]">No matching 3D tools.</div>
               ) : filteredThreeDEffectGroups.map((group) => (
                 <details key={group.category} className="group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]">
@@ -1484,10 +1528,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           <span className="min-w-0 flex-1 text-[10px] font-medium text-[#E0E6EF]">{item.name}</span>
                           <ChevronDown className="h-3 w-3 shrink-0 text-[#718096]" />
                         </summary>
-                        <p className="mt-2 pl-1 text-[9px] leading-4 text-[#8491A3]">{item.detail}</p>
-                        {item.status !== 'Not available' && (
-                          <p className="mt-1 pl-1 text-[9px] font-medium text-[#A9C5E7]">Feature details and current integration status are listed above.</p>
-                        )}
                       </details>
                     ))}
                   </div>
@@ -1505,7 +1545,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <p className="text-[10px] text-[#A7B8CC]">{activeTab === 'assets' ? 'No assets match this category or search.' : activeTab === 'packs' ? 'No presets match this category or search.' : 'No items found.'}</p>
               </div>
             )}
-            {filteredPacks.slice(0, packLimit).map((preset) => {
+            {visiblePackGroups.map((group, groupIndex) => (
+              <details key={group.category || 'library'} open={q.length > 0 || groupIndex === 0}
+                className={group.category ? "group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]" : "space-y-1.5"}>
+                {group.category && (
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#192231] px-2.5 py-2 text-[10px] font-semibold text-[#C7D7EA]">
+                    <span>{group.category}<span className="ml-1.5 text-[9px] font-normal text-[#72839A]">{group.items.length}</span></span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FA7C5] transition-transform group-open:rotate-180" />
+                  </summary>
+                )}
+                <div className="space-y-1.5 p-1.5">
+                {group.items.map((preset) => {
               const isFavorite = favoriteIds.includes(preset.id);
               const isAsset = isCatalogAsset(preset);
               const needsSelectedClip =
@@ -1519,14 +1569,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   draggable={activeTab !== 'sfx'}
                   onDragStart={(event) => {
                     if (activeTab === 'sfx') return;
-                    event.dataTransfer.setData('application/x-kinetix-preset', JSON.stringify(preset));
-                    if (preset.category === 'Transition') {
-                      event.dataTransfer.setData('application/x-kinetix-transition', 'true');
-                    }
-                    event.dataTransfer.effectAllowed = 'copy';
+                    startCatalogPresetDrag(event, preset);
                   }}
                   onMouseEnter={() => {
-                    if (activeTab !== 'sfx' && !isAsset) onPreviewCatalogPreset(preset);
+                    if (activeTab !== 'sfx' && !isAsset) onPreviewCatalogPreset(getCatalogDragItem(preset));
                   }}
                   onMouseLeave={() => { if (expandedPresetId !== preset.id) onPreviewCatalogPreset(null); }}
                   title={activeTab === 'sfx' || activeTab === 'transitions' ? undefined : isAsset ? 'Drag to the timeline or add as a new editable layer' : 'Drag onto a timeline clip to apply'}
@@ -1540,17 +1586,15 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                       onClick={() => {
                         const next = expandedPresetId === preset.id ? null : preset.id;
                         setExpandedPresetId(next);
-                        onPreviewCatalogPreset(next && activeTab !== 'sfx' && !isAsset ? preset : null);
+                        onPreviewCatalogPreset(next && activeTab !== 'sfx' && !isAsset ? getCatalogDragItem(preset) : null);
                       }}
                       className="flex min-w-0 flex-1 items-start gap-2 text-left"
                     >
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
-                          <span className="truncate text-xs font-medium text-[#E6E8EC]">{preset.name}</span>
+                          <span className="truncate text-[10px] font-medium text-[#E6E8EC]">{preset.name}</span>
                           {(preset.sfxPreset || preset.audioAssetUrl) && <Volume2 className="h-3 w-3 shrink-0 text-[#14B8A6]" aria-label="Includes SFX" />}
                         </span>
-                        <span className="block text-[10px] text-[#8D95A5]">{preset.vendor} · {preset.category}</span>
-                        <span className="mt-0.5 block text-[10px] leading-snug text-[#6E7685]">{activeTab === 'transitions' ? 'Drag to the join between two clips · Applied at the cut point' : preset.description}</span>
                       </span>
                       <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#91A4BA] transition-transform ${expandedPresetId === preset.id ? 'rotate-180' : ''}`} />
                     </button>
@@ -1563,19 +1607,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         title={isFavorite ? 'Remove favorite' : 'Save favorite'}
                         className={`rounded p-1 hover:bg-[#292D36] ${isFavorite ? 'text-[#FBBF24]' : 'text-[#687182] hover:text-white'}`}
                       ><Star className={`h-3.5 w-3.5 ${isFavorite ? 'fill-current' : ''}`} /></button>
-                      <span className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${isAsset ? 'bg-[#17332F] text-[#5EEAD4]' : 'bg-[#232730] text-[#93C5FD]'}`}>{isAsset ? 'ASSET' : 'LIVE'}</span>
+                      {activeTab === 'assets' && <span className="rounded bg-[#17332F] px-1.5 py-0.5 text-[9px] font-medium text-[#5EEAD4]">ASSET</span>}
                     </div>
                   </div>
                   {expandedPresetId === preset.id && (
                     <div className="ml-3 mt-2 space-y-2 border-t border-[#2B3543] pt-2">
                       <div className="rounded-md border border-[#34445A] bg-[#0F1620] p-2">
-                        <div className="mb-1 flex items-center justify-between gap-2">
-                          <span className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#BFDBFE]">
-                            {activeTab === 'transitions' ? 'Transition Preview' : activeTab === 'sfx' ? 'Sound Preview' : 'VFX / Motion Preview'}
-                          </span>
-                          <span className="text-[8px] font-semibold text-[#5EEAD4]">{activeTab === 'transitions' ? 'EDIT-POINT' : 'PROGRAM MONITOR'}</span>
-                        </div>
-                        <div className="relative flex h-16 items-center justify-center overflow-hidden rounded border border-[#34445A] bg-[radial-gradient(ellipse_at_50%_50%,rgba(59,130,246,0.32),transparent_58%),linear-gradient(120deg,#1C314B,#10151E_50%,#33213B)]">
+                        
+                        <div
+                          draggable={activeTab !== 'sfx'}
+                          onDragStart={(event) => { if (activeTab !== 'sfx') startCatalogPresetDrag(event, preset); }}
+                          className="relative flex h-16 cursor-grab items-center justify-center overflow-hidden rounded border border-[#34445A] bg-[radial-gradient(ellipse_at_50%_50%,rgba(59,130,246,0.32),transparent_58%),linear-gradient(120deg,#1C314B,#10151E_50%,#33213B)] active:cursor-grabbing">
                           {preset.texturePresetId ? (
                             <img src={renderProceduralTextureDataUrl(preset.texturePresetId, 128) ?? ''} alt={preset.name + ' texture preview'} className="absolute inset-0 h-full w-full object-cover" />
                           ) : preset.iconPresetId ? (
@@ -1591,13 +1633,37 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                             </>
                           )}
                         </div>
-                        <p className="mt-1.5 text-[9px] leading-4 text-[#93A4B9]">
-                          {activeTab === 'transitions'
-                            ? 'With two adjacent clips selected, the Program Monitor shows the transition at its cut point. Use Play to inspect its motion.'
-                            : activeTab === 'sfx'
-                              ? 'Use Play to audition this sound before adding it to the timeline.'
-                              : 'The live effect or motion preset is previewed on the selected clip in the Program Monitor.'}
-                        </p>
+                        {activeTab === 'transitions' && (
+                          <label className="mt-2 flex items-center justify-between gap-2 text-[10px] text-[#C7D7EA]">
+                            <span>Duration</span>
+                            <span className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                min="0.05"
+                                max="3.5"
+                                step="0.05"
+                                value={transitionDurationOverrides[preset.id] ?? preset.motionVariant?.duration ?? 0.75}
+                                onChange={(event) => {
+                                  const value = event.target.value;
+                                  setTransitionDurationOverrides((previous) => ({
+                                    ...previous,
+                                    [preset.id]: value,
+                                  }));
+                                  const duration = Number(value);
+                                  if (value.trim() && Number.isFinite(duration)) {
+                                    onPreviewCatalogPreset({
+                                      ...preset,
+                                      motionVariant: { ...(preset.motionVariant ?? {}), duration: Math.max(0.05, Math.min(3.5, duration)) },
+                                    });
+                                  }
+                                }}
+                                aria-label={`${preset.name} duration in seconds`}
+                                className="w-16 rounded border border-[#3A4C62] bg-[#182333] px-1.5 py-1 text-right text-[10px] text-white"
+                              />
+                              <span>s</span>
+                            </span>
+                          </label>
+                        )}
                         {(preset.iconPresetId || preset.pngAssetPresetId) && (
                           <div className="mt-2 space-y-1.5 rounded border border-[#2D4056] bg-[#111A26] p-2">
                             <div className="flex items-center justify-between gap-2">
@@ -1640,7 +1706,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                             <button
                               type="button"
                               disabled={needsSelectedClip}
-                              onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(preset, undefined, graphicExportSize); }}
+                              onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(getCatalogDragItem(preset), undefined, graphicExportSize); }}
                               className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-35"
                             >{isAsset ? 'Add to Timeline' : 'Apply Preset'}</button>
                           </>
@@ -1661,7 +1727,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           <button
                             type="button"
                             disabled={needsSelectedClip}
-                            onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(preset, undefined, graphicExportSize); }}
+                            onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(getCatalogDragItem(preset), undefined, graphicExportSize); }}
                             className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-35"
                           >{isAsset ? 'Add to Timeline' : 'Apply'}</button>
                         </>
@@ -1670,13 +1736,16 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   ) : null}
                 </div>
               );
-            })}
+                })}
+                </div>
+              </details>
+            ))}
 
             {filteredPacks.length > packLimit && (
               <button
                 type="button"
                 onClick={() => setPackLimit((n) => n + 80)}
-                className="w-full py-1.5 rounded bg-[#232730] hover:bg-[#2C313D] text-xs font-medium text-[#93C5FD]"
+                className="w-full py-1.5 rounded bg-[#232730] hover:bg-[#2C313D] text-[10px] font-medium text-[#93C5FD]"
               >
                 Load More Presets ({filteredPacks.length - packLimit} remaining)
               </button>

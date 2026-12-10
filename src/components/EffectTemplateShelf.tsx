@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { BookmarkPlus, Download, FileUp, Layers, Search, Sparkles, Trash2, Upload } from 'lucide-react';
+import { BookmarkPlus, Download, FileUp, Search, Sparkles, Trash2 } from 'lucide-react';
 import type { EffectItem } from '../types/editor';
 import {
   BUILT_IN_EFFECT_TEMPLATES,
@@ -100,18 +100,7 @@ export const EffectTemplateShelf: React.FC<EffectTemplateShelfProps> = ({ effect
   };
 
   return (
-    <section className="rounded-lg border border-[#303744] bg-[#11151B] p-2.5 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="rounded bg-[#26334C] p-1.5 text-[#93C5FD]"><Layers className="h-3.5 w-3.5" /></div>
-          <div className="min-w-0">
-            <div className="text-[11px] font-semibold text-[#E7EBF2]">Effect Presets &amp; Templates</div>
-            <div className="text-[9px] text-[#7F8999]">Premiere-style reusable effect stacks</div>
-          </div>
-        </div>
-        <span className="text-[9px] text-[#8C96A6] whitespace-nowrap">{allTemplates.length} templates</span>
-      </div>
-
+    <section className="space-y-2.5">
       <div className="grid grid-cols-2 gap-1.5">
         <button type="button" disabled={disabled || effects.length === 0} onClick={saveCurrent}
           className="flex items-center justify-center gap-1.5 rounded border border-[#36517A] bg-[#1A2B43] px-2 py-1.5 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#243B5C] disabled:opacity-40 disabled:cursor-not-allowed">
@@ -141,8 +130,7 @@ export const EffectTemplateShelf: React.FC<EffectTemplateShelfProps> = ({ effect
                 <div className="mt-0.5 text-[#A78BFA]"><Sparkles className="h-3.5 w-3.5" /></div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[10px] font-semibold text-[#E5EAF2]">{template.name}</div>
-                  <p className="mt-0.5 text-[9px] leading-snug text-[#8B95A5]">{template.description}</p>
-                  <div className="mt-1 flex flex-wrap gap-1">
+                                    <div className="mt-1 flex flex-wrap gap-1">
                     {template.effects.map((effect) => (
                       <span key={effect.type} className="rounded bg-[#252D39] px-1.5 py-0.5 text-[8px] text-[#B9C4D4]">{effect.name}</span>
                     ))}
@@ -173,12 +161,7 @@ export const EffectTemplateShelf: React.FC<EffectTemplateShelfProps> = ({ effect
         })}
         {filtered.length === 0 && <div className="rounded border border-dashed border-[#343A46] p-3 text-center text-[10px] text-[#818B9B]">No matching templates found.</div>}
       </div>
-      <div className="flex items-center justify-between gap-2 border-t border-[#2A323E] pt-2">
-        <span className="text-[9px] leading-snug text-[#748094]">Editable effects and keyframes are preserved in .kxtemplate files.</span>
-        <button type="button" onClick={() => exportTemplate(BUILT_IN_EFFECT_TEMPLATES[0])} title="Export a sample template"
-          className="shrink-0 text-[9px] text-[#8DB9F1] hover:text-white"><Upload className="mr-1 inline h-3 w-3" />Sample</button>
-      </div>
-      {notice && <div className="text-[9px] text-[#8FC6B7]" role="status">{notice}</div>}
+            {notice && <div className="text-[9px] text-[#8FC6B7]" role="status">{notice}</div>}
     </section>
   );
 };
