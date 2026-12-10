@@ -310,6 +310,8 @@ export interface RotoBrushSeed {
   /** Normalised source-layer coordinates from 0 to 1. */
   x: number;
   y: number;
+  /** Brush radius as a fraction of the source frame's shorter edge. Older seeds omit it. */
+  radius?: number;
 }
 
 export interface RotoBrushFrame {
