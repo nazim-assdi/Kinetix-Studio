@@ -300,7 +300,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             {activeDropdown === 'edit' && (
               <div role="menu" data-kinetix-toolbar-dropdown="menu" aria-label="Edit Menu" className="absolute left-0 top-full mt-1 w-56 rounded-md border border-[#303744] bg-[#181A1F] p-1.5 shadow-2xl z-[100]">
                 <button type="button" role="menuitem" disabled={!canUndo} onClick={() => { onUndo(); setActiveDropdown(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35] disabled:opacity-35"><Undo2 className="h-3.5 w-3.5 text-[#93C5FD]" />Undo <span className="ml-auto text-[9px] text-[#8290A3]">Ctrl+Z</span></button>
-                <button type="button" role="menuitem" disabled={!canRedo} onClick={() => { onRedo(); setActiveDropdown(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35] disabled:opacity-35"><Redo2 className="h-3.5 w-3.5 text-[#93C5FD]" />Redo <span className="ml-auto text-[9px] text-[#8290A3]">Ctrl+Y</span></button>
+                <button type="button" role="menuitem" disabled={!canRedo} onClick={() => { onRedo(); setActiveDropdown(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35] disabled:opacity-35"><Redo2 className="h-3.5 w-3.5 text-[#93C5FD]" />Redo <span className="ml-auto text-[9px] text-[#8290A3]">Ctrl+Shift+Z</span></button>
                 <div className="my-1 border-t border-[#2B303A]" />
                 <button type="button" role="menuitem" onClick={() => { onOpenShortcuts(); setActiveDropdown(null); }} className="flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-[#E6E8EC] hover:bg-[#252B35]"><HelpCircle className="h-3.5 w-3.5 text-[#A78BFA]" />Keyboard Shortcuts…</button>
               </div>
@@ -518,7 +518,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             type="button"
             onClick={onRedo}
             disabled={!canRedo}
-            title="Redo (Ctrl+Y)"
+            title="Redo (Ctrl+Shift+Z)"
             aria-label="Redo"
             className="p-1.5 rounded text-[#9BA1AD] hover:text-white hover:bg-[#252932] disabled:opacity-35 disabled:pointer-events-none transition-colors"
           >

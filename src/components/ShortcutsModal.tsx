@@ -20,9 +20,9 @@ interface ShortcutsModalProps {
 
 const GROUPS: { label: string; actions: ShortcutAction[] }[] = [
   { label: 'Project & Export', actions: ['save', 'openProject', 'newSequence', 'exportVideo', 'exportProject'] },
-  { label: 'Playback & Navigation', actions: ['playPause', 'previousFrame', 'nextFrame', 'addMarker', 'workAreaIn', 'workAreaOut'] },
-  { label: 'Timeline Editing', actions: ['selectAll', 'duplicate', 'rippleDelete', 'delete', 'undo', 'redo', 'toggleSnapping'] },
-  { label: 'Tools & Layers', actions: ['selectTool', 'razorTool', 'penTool', 'pinTool', 'maskTool', 'textLayer', 'shapeLayer'] },
+  { label: 'Playback & Navigation', actions: ['playPause', 'previousFrame', 'nextFrame', 'previousEditPoint', 'nextEditPoint', 'addMarker', 'workAreaIn', 'workAreaOut'] },
+  { label: 'Timeline Editing', actions: ['selectAll', 'addEdit', 'addEditAllTracks', 'nudgeSelectedLeft', 'nudgeSelectedRight', 'nudgeSelectedLeft5', 'nudgeSelectedRight5', 'duplicate', 'rippleDelete', 'delete', 'undo', 'redo', 'toggleSnapping'] },
+  { label: 'Tools & Layers', actions: ['selectTool', 'razorTool', 'penTool', 'pinTool', 'maskTool', 'textLayer', 'shapeLayer', 'splitSelectedLayers', 'revealAnimatedProperties'] },
   { label: 'Panels & Studios', actions: ['openGraphEditor', 'open3DStudio', 'openEffectsLibrary', 'openTransitionsLibrary', 'openPresetsLibrary', 'openSfxLibrary', 'openColorLibrary', 'openAudioLibrary'] },
 ];
 

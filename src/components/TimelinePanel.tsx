@@ -53,6 +53,7 @@ import {
 } from '../engine/transitions';
 import { VoiceoverRecorder } from './VoiceoverRecorder';
 import { Shared3DKeyframeTracks } from './Shared3DKeyframeTracks';
+import { matchesShortcut } from '../data/keyboardShortcuts';
 
 
 const KEYFRAME_LANE_HEIGHT = 18;
@@ -78,10 +79,20 @@ const KEYFRAME_PROPERTY_LABELS: Record<AnimatableProperty, string> = {
 function getTrackKeyframeProperties(
   trackClips: TimelineClip[],
   selectedClipId: string | null,
-  expanded: boolean
+  expanded: boolean,
+  animatedOnly = false
 ): AnimatableProperty[] {
   if (!expanded) return [];
+  const selected = trackClips.find((clip) => clip.id === selectedClipId);
   const properties = new Set<AnimatableProperty>();
+  if (animatedOnly) {
+    for (const [rawProperty, keyframes] of Object.entries(selected?.keyframes ?? {})) {
+      if (keyframes?.length && KEYFRAME_PROPERTY_ORDER.includes(rawProperty as AnimatableProperty)) {
+        properties.add(rawProperty as AnimatableProperty);
+      }
+    }
+    return KEYFRAME_PROPERTY_ORDER.filter((property) => properties.has(property));
+  }
   for (const clip of trackClips) {
     for (const [rawProperty, keyframes] of Object.entries(clip.keyframes ?? {})) {
       if (keyframes?.length && KEYFRAME_PROPERTY_ORDER.includes(rawProperty as AnimatableProperty)) {
@@ -89,7 +100,6 @@ function getTrackKeyframeProperties(
       }
     }
   }
-  const selected = trackClips.find((clip) => clip.id === selectedClipId);
   if (selected?.kind === 'audio') {
     properties.add('volume');
   } else if (selected) {
@@ -309,6 +319,7 @@ interface TimelinePanelProps {
   onOpenPrecomp?: (clipId: string) => void;
   panelHeight?: number;
   onOpenGraphEditor?: (clipId: string, property?: AnimatableProperty, keyframeId?: string) => void;
+  revealAnimatedPropertiesShortcut?: string;
 }
 
 export const TimelinePanel: React.FC<TimelinePanelProps> = ({
@@ -373,6 +384,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onOpenPrecomp,
   panelHeight = 300,
   onOpenGraphEditor,
+  revealAnimatedPropertiesShortcut = 'U',
 
 }) => {
   const [pxPerSecond, setPxPerSecond] = useState(72);
@@ -405,6 +417,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [selectedGap, setSelectedGap] = useState<{ trackId: string; start: number; duration: number } | null>(null);
   const [gainPenMode, setGainPenMode] = useState(false);
   const [expandedKeyframeTrackId, setExpandedKeyframeTrackId] = useState<string | null>(null);
+  const [revealAnimatedPropertiesOnly, setRevealAnimatedPropertiesOnly] = useState(false);
   const [selectedKf, setSelectedKf] = useState<{
     clipId: string;
     prop: AnimatableProperty;
@@ -416,6 +429,27 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [keyframeContextMenu, setKeyframeContextMenu] = useState<{ x: number; y: number; clipId: string; prop: AnimatableProperty; kfId: string } | null>(null);
   const [layerContextMenu, setLayerContextMenu] = useState<{ x: number; y: number; clipId: string } | null>(null);
   const [motionBlurMenu, setMotionBlurMenu] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const onRevealAnimatedProperties = (event: KeyboardEvent) => {
+      if (!matchesShortcut(event, revealAnimatedPropertiesShortcut)) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' || target.isContentEditable)) return;
+      const selected = clips.find((clip) => clip.id === selectedClipId);
+      if (!selected) return;
+      const hasLayerKeyframes = Object.values(selected.keyframes ?? {}).some((frames) => Boolean(frames?.length));
+      const hasTextKeyframes = selected.kind === 'text' &&
+        getTextAnimationSubtracks(selected).some((lane) => lane.keyframes.length > 0);
+      if (!hasLayerKeyframes && !hasTextKeyframes) return;
+      event.preventDefault();
+      setExpandedKeyframeTrackId(selected.trackId);
+      setRevealAnimatedPropertiesOnly(true);
+    };
+    window.addEventListener('keydown', onRevealAnimatedProperties);
+    return () => window.removeEventListener('keydown', onRevealAnimatedProperties);
+  }, [clips, selectedClipId, revealAnimatedPropertiesShortcut]);
+
   useEffect(() => {
     if (!timelineToolsOpen) return;
     const dismissOutside = (event: PointerEvent) => {
@@ -618,15 +652,17 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
       const baseHeight = getTrackBaseHeight(track);
       const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
-      const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
-      const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
+      const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip), revealAnimatedPropertiesOnly);
+      const textAnimationLanes = expandedClip?.kind === 'text'
+        ? getTextAnimationSubtracks(expandedClip).filter((lane) => !revealAnimatedPropertiesOnly || lane.keyframes.length > 0)
+        : [];
       return total + baseHeight + (expandedClip
         ? keyframeHeaderHeight + (laneProperties.length + textAnimationLanes.length) * keyframeLaneHeight
         : 0);
     }, 0);
     return 28 + tracksHeight;
   }, [
-    tracks, clipsByTrack, selectedClipId, expandedKeyframeTrackId,
+    tracks, clipsByTrack, selectedClipId, expandedKeyframeTrackId, revealAnimatedPropertiesOnly,
     trackHeightOverrides, verticalTimelineZoom, keyframeHeaderHeight, keyframeLaneHeight,
   ]);
 
@@ -1800,8 +1836,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
               const baseHeight = getTrackBaseHeight(track);
               const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
-              const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
-              const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
+              const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip), revealAnimatedPropertiesOnly);
+              const textAnimationLanes = expandedClip?.kind === 'text'
+                  ? getTextAnimationSubtracks(expandedClip).filter((lane) => !revealAnimatedPropertiesOnly || lane.keyframes.length > 0)
+                  : [];
               const expandedHeight = baseHeight + (expandedClip ? keyframeHeaderHeight + (laneProperties.length + textAnimationLanes.length) * keyframeLaneHeight : 0);
               return (
               <div
@@ -1872,6 +1910,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                     type="button"
                     onClick={() => {
                       const nextTrackId = expandedKeyframeTrackId === track.id ? null : track.id;
+                      setRevealAnimatedPropertiesOnly(false);
                       setExpandedKeyframeTrackId(nextTrackId);
                       if (nextTrackId) {
                         const targetClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0];
@@ -2107,7 +2146,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                 const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
                 const baseHeight = getTrackBaseHeight(track);
                 const expandedClip = expandedKeyframeTrackId === track.id ? activeTrackClip : null;
-                const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip));
+                const laneProperties = getTrackKeyframeProperties(trackClips, expandedClip?.id ?? null, Boolean(expandedClip), revealAnimatedPropertiesOnly);
                 const textAnimationLanes = expandedClip?.kind === 'text' ? getTextAnimationSubtracks(expandedClip) : [];
                 const expandedHeight = baseHeight + (expandedClip ? keyframeHeaderHeight + (laneProperties.length + textAnimationLanes.length) * keyframeLaneHeight : 0);
                 return (

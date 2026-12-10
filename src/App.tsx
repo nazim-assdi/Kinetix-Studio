@@ -83,6 +83,7 @@ import { reparentClipPreservingWorldTransform } from './engine/math3d';
 import { isSupported3DModelExtension, KINETIX_DEFAULT_ORBIT_VIEW } from './engine/scene3dViewportProfile';
 import type { LayerSwitch } from './engine/layerSwitches';
 import { clamp, snapToFrame } from './engine/timecode';
+import { findTimelineEditPoint, getClipIdsAtEditPoint, nudgeTimelineClips } from './engine/adobeTimelineWorkflow';
 import { parseSrtSubtitles } from './engine/srt';
 import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './engine/effectKeyframes';
 import { captureClipFrameForRotoBrush, createMediaCache } from './renderer/canvasRenderer';
@@ -4359,7 +4360,39 @@ export default function App() {
       ) return;
 
       const matches = (action: ShortcutAction) => matchesShortcut(e, shortcutBindings[action]);
-      if (matches('selectAll')) {
+      if (matches('previousEditPoint') || matches('nextEditPoint')) {
+        const direction = matches('nextEditPoint') ? 1 : -1;
+        const editPoint = findTimelineEditPoint(clips, tracks, playheadRef.current, direction, composition.fps);
+        if (editPoint !== null) {
+          e.preventDefault();
+          setIsPlaying(false);
+          handleSeek(editPoint);
+        }
+      } else if (matches('addEdit') || matches('addEditAllTracks')) {
+        e.preventDefault();
+        const allTracks = matches('addEditAllTracks');
+        const targetClipIds = getClipIdsAtEditPoint(clips, tracks, playheadRef.current, composition.fps, allTracks);
+        if (targetClipIds.length > 0) handleSplitClip(targetClipIds, playheadRef.current);
+      } else if (matches('splitSelectedLayers')) {
+        const targetClipIds = selectedClipIds.length > 0 ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+        if (targetClipIds.length > 0) {
+          e.preventDefault();
+          handleSplitClip(targetClipIds, playheadRef.current);
+        }
+      } else if (
+        matches('nudgeSelectedLeft') || matches('nudgeSelectedRight') ||
+        matches('nudgeSelectedLeft5') || matches('nudgeSelectedRight5')
+      ) {
+        const targetClipIds = selectedClipIds.length > 0 ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+        if (targetClipIds.length > 0) {
+          e.preventDefault();
+          const frameDelta = matches('nudgeSelectedLeft5') ? -5
+            : matches('nudgeSelectedRight5') ? 5
+              : matches('nudgeSelectedLeft') ? -1 : 1;
+          const nextClips = nudgeTimelineClips(clips, tracks, targetClipIds, frameDelta, composition.fps);
+          if (nextClips !== clips) commitHistory(tracks, nextClips);
+        }
+      } else if (matches('selectAll')) {
         e.preventDefault();
         if (leftTab === 'bin') {
           setSelectedProjectAssetIds(assets
@@ -4492,7 +4525,12 @@ export default function App() {
     selectedProjectAssetIds,
     leftTab,
     clips,
+    tracks,
+    composition.fps,
     assets,
+    handleSeek,
+    handleSplitClip,
+    commitHistory,
     handleRemoveAsset,
     handleDeleteClips,
     handleDeleteClip,
@@ -5357,6 +5395,7 @@ export default function App() {
             )
           }
           panelHeight={Math.max(140, panelLayout.timeline.h - 28)}
+          revealAnimatedPropertiesShortcut={shortcutBindings.revealAnimatedProperties}
       />
       </DockablePanelFrame>
 </main>
