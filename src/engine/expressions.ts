@@ -361,6 +361,13 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
       const count = !durationMode && typeof keyframeCount === 'number'
         ? keyframeCount
         : typeof modeOrDuration === 'number' ? modeOrDuration : 0;
+      // Keep the original time-based single-value loop behaviour used by existing projects.
+      if (keys.length < 2 && side === 'out' && typeof modeOrDuration === 'number' && !durationMode) {
+        const cycleSeconds = Math.max(0.1, Number.isFinite(modeOrDuration) ? modeOrDuration : 2);
+        const phase = (((ctx.localTime % cycleSeconds) + cycleSeconds) % cycleSeconds) / cycleSeconds;
+        const triangle = phase < 0.5 ? phase * 2 : 2 - phase * 2;
+        return ctx.value * (0.75 + 0.5 * triangle);
+      }
       const segment = getLoopKeys(side, count, durationSeconds);
       if (segment.length < 2) return ctx.value;
       const first = segment[0];
@@ -388,8 +395,9 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
       const cycles = Math.floor(elapsed / span);
       const remainder = elapsed - cycles * span;
       if (mode === 'hold') return first.value;
-      const reflected = mode === 'pingpong' && cycles % 2 === 1;
-      const wrappedTime = reflected ? last.time - remainder : first.time + remainder;
+      const wrappedTime = mode === 'pingpong'
+        ? (cycles % 2 === 0 ? first.time + remainder : last.time - remainder)
+        : last.time - remainder;
       const wrappedValue = valueAtTime(wrappedTime);
       if (mode === 'offset') return wrappedValue - (last.value - first.value) * (cycles + 1);
       return wrappedValue;
@@ -474,10 +482,10 @@ export function evaluateExpression(expr: string | undefined, ctx: ExpressionCont
       Math.abs, Math.max, Math.min, Math.round, Math.floor, Math.ceil, Math.pow,
       Math.exp, Math.log, Math.log10, Math.sign, Math.trunc, Math, Math.PI, Math.E,
       keys.length, key, nearestKey, valueAtTime, velocityAtTime,
+      { frameDuration: Math.max(0.000001, ctx.frameDuration ?? 1 / 30) },
       linear, ease, easeIn, easeOut, clampValue, degreesToRadians, radiansToDegrees,
       framesToTime, timeToFrames, posterizeTime, random, gaussRandom, seedRandom, smooth,
       'cycle', 'pingpong', 'offset', 'hold', 0, 0, 0, ctx.layerIndex ?? 1,
-      { frameDuration: Math.max(0.000001, ctx.frameDuration ?? 1 / 30) },
     );
     return typeof result === 'number' && Number.isFinite(result) ? result : ctx.value;
   } catch {
