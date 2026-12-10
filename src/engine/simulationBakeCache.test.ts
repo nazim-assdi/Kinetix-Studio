@@ -36,7 +36,7 @@ function createFixture() {
 }
 
 test('simulation bake cache captures geometry and instance states and interpolates exact frame data', () => {
-  const { root, simulation, mesh, instanced } = createFixture();
+  const { simulation, mesh, instanced } = createFixture();
   const layout = createSimulationBakeCaptureLayout(simulation);
   assert.ok(layout.stride > 0);
   assert.ok(layout.entries.length >= 2);
@@ -81,7 +81,7 @@ test('simulation bake cache captures geometry and instance states and interpolat
 });
 
 test('bake cache survives shared scene project serialization and cache blobs do not invalidate their own source hash', () => {
-  const { root, simulation } = createFixture();
+  const { root } = createFixture();
   const layout = createSimulationBakeCaptureLayout(simulation);
   const frame = new Float32Array(layout.stride);
   assert.equal(captureSimulationBakeFrame(simulation, layout, frame, 0), true);
