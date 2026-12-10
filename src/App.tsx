@@ -461,6 +461,7 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+  const [selectedProjectAssetIds, setSelectedProjectAssetIds] = useState<string[]>([]);
 
   const [exportOpen, setExportOpen] = useState(false);
   const [audioStudioOpen, setAudioStudioOpen] = useState(false);
@@ -1207,6 +1208,142 @@ export default function App() {
     },
     [buildClipFromAsset, composition.duration, tracks, clips, workArea, commitHistory]
   );
+
+  // A group drop makes each selected source its own editable layer.
+  // The first source uses the track under the pointer when it is compatible;
+  // every remaining source receives a separate track at the same start time.
+  const handleDropAssetsOnTrack = useCallback(
+    (assetIds: string[], targetTrackId: string, startTime: number) => {
+      const selectedAssets = assetIds
+        .map((assetId) => assets.find((asset) => asset.id === assetId))
+        .filter((asset): asset is ProjectAsset => Boolean(asset) &&
+          (asset!.kind !== 'file' || isSupported3DModelExtension(asset!.fileExtension)));
+      if (selectedAssets.length === 0) return;
+      if (selectedAssets.length === 1) {
+        insertAssetToTimeline(selectedAssets[0], targetTrackId, startTime);
+        return;
+      }
+
+      const visualSeedTrack = tracks.find((track) => track.kind === 'video' && !track.locked);
+      const audioSeedTrack = tracks.find((track) => track.kind === 'audio' && !track.locked);
+      let nextTracks = [...tracks];
+      let nextClips = [...clips];
+      const mainClipIds: string[] = [];
+      let latestEnd = composition.duration;
+      let insertedVideoTrackCount = 0;
+
+      selectedAssets.forEach((asset, index) => {
+        const destinationKind: 'video' | 'audio' = asset.kind === 'audio' ? 'audio' : 'video';
+        const seedTrack = destinationKind === 'audio' ? audioSeedTrack : visualSeedTrack;
+        if (!seedTrack) return;
+
+        const builtClip = buildClipFromAsset(asset, seedTrack.id, startTime);
+        if (!builtClip) return;
+        const sourceDuration = asset.kind === 'file' && isSupported3DModelExtension(asset.fileExtension)
+          ? builtClip.duration
+          : asset.duration;
+        const duration = Math.max(0.05, Math.min(builtClip.duration, sourceDuration));
+        let mainClip: TimelineClip = {
+          ...builtClip,
+          start: Math.max(0, startTime),
+          sourceIn: 0,
+          duration,
+        };
+
+        const requestedTrack = index === 0
+          ? nextTracks.find((track) => track.id === targetTrackId)
+          : undefined;
+        let destinationTrackId: string | null = null;
+        if (requestedTrack && requestedTrack.kind === destinationKind && !requestedTrack.locked) {
+          destinationTrackId = findAvailableTrackForInsertion(
+            nextTracks,
+            nextClips,
+            destinationKind,
+            mainClip.start,
+            mainClip.duration,
+            requestedTrack.id
+          );
+        }
+
+        if (!destinationTrackId) {
+          const count = nextTracks.filter((track) => track.kind === destinationKind).length + 1;
+          const createdTrack: TimelineTrack = {
+            id: `track_batch_${destinationKind === 'audio' ? 'a' : 'v'}_${asset.id}_${Date.now()}_${index}`,
+            name: `${destinationKind === 'audio' ? 'A' : 'V'}${count} · ${asset.name}`,
+            kind: destinationKind,
+            muted: false,
+            solo: false,
+            locked: false,
+            visible: true,
+            targeted: true,
+            syncLocked: true,
+            height: destinationKind === 'audio' ? 54 : 50,
+          };
+          if (destinationKind === 'audio') {
+            nextTracks.push(createdTrack);
+          } else {
+            const firstVideoIndex = nextTracks.findIndex((track) => track.kind === 'video');
+            const insertionIndex = firstVideoIndex < 0
+              ? nextTracks.length
+              : firstVideoIndex + insertedVideoTrackCount;
+            nextTracks.splice(insertionIndex, 0, createdTrack);
+            insertedVideoTrackCount += 1;
+          }
+          destinationTrackId = createdTrack.id;
+        }
+
+        mainClip = {
+          ...mainClip,
+          trackId: destinationTrackId,
+          ...(asset.kind === 'video' ? { volume: 0 } : {}),
+        };
+        nextClips.push(mainClip);
+        mainClipIds.push(mainClip.id);
+        latestEnd = Math.max(latestEnd, mainClip.start + mainClip.duration);
+
+        if (asset.kind === 'video') {
+          const audioCount = nextTracks.filter((track) => track.kind === 'audio').length + 1;
+          const audioTrack: TimelineTrack = {
+            id: `track_batch_audio_${asset.id}_${Date.now()}_${index}`,
+            name: `A${audioCount} · ${asset.name}`,
+            kind: 'audio',
+            muted: false,
+            solo: false,
+            locked: false,
+            visible: true,
+            targeted: true,
+            syncLocked: true,
+            height: 54,
+          };
+          nextTracks.push(audioTrack);
+          const seed = asset.name.split('').reduce((sum, character) => sum + character.charCodeAt(0), 0);
+          nextClips.push(createCompanionAudioClip(
+            mainClip,
+            audioTrack.id,
+            asset.waveform ?? generateWaveformPeaks(seed, 120)
+          ));
+        }
+      });
+
+      if (mainClipIds.length === 0) return;
+      if (latestEnd > composition.duration) {
+        const nextDuration = Math.ceil(latestEnd);
+        setComposition((current) => ({ ...current, duration: Math.max(current.duration, nextDuration) }));
+        if (!workArea.enabled && workArea.outTime >= composition.duration - 0.01) {
+          setWorkArea((current) => !current.enabled && current.outTime >= composition.duration - 0.01
+            ? { ...current, outTime: Math.max(current.outTime, nextDuration) }
+            : current);
+        }
+      }
+
+      commitHistory(nextTracks, nextClips);
+      setSelectedClipId(mainClipIds[mainClipIds.length - 1]);
+      setSelectedClipIds(mainClipIds);
+      setTool('select');
+    },
+    [assets, tracks, clips, composition.duration, workArea, buildClipFromAsset, insertAssetToTimeline, commitHistory]
+  );
+
 
   const handleAddVoiceoverFile = useCallback(
     (file: File) => {
@@ -4227,15 +4364,21 @@ export default function App() {
         e.preventDefault();
         if (selectedClipId) handleRippleDeleteClip(selectedClipId);
       } else if (matches('delete')) {
-        const selectedIds = selectedClipIds.length > 0
-          ? selectedClipIds
-          : selectedClipId ? [selectedClipId] : [];
-        if (selectedIds.length > 1) {
+        if (leftTab === 'bin' && selectedProjectAssetIds.length > 0) {
           e.preventDefault();
-          handleDeleteClips(selectedIds);
-        } else if (selectedIds.length === 1) {
-          e.preventDefault();
-          handleDeleteClip(selectedIds[0]);
+          selectedProjectAssetIds.forEach(handleRemoveAsset);
+          setSelectedProjectAssetIds([]);
+        } else {
+          const selectedIds = selectedClipIds.length > 0
+            ? selectedClipIds
+            : selectedClipId ? [selectedClipId] : [];
+          if (selectedIds.length > 1) {
+            e.preventDefault();
+            handleDeleteClips(selectedIds);
+          } else if (selectedIds.length === 1) {
+            e.preventDefault();
+            handleDeleteClip(selectedIds[0]);
+          }
         }
       } else if (matches('duplicate')) {
         e.preventDefault();
@@ -4285,7 +4428,10 @@ export default function App() {
     shortcutBindings,
     selectedClipId,
     selectedClipIds,
+    selectedProjectAssetIds,
+    leftTab,
     clips,
+    handleRemoveAsset,
     handleDeleteClips,
     handleDeleteClip,
     handleRippleDeleteClip,
@@ -4557,14 +4703,15 @@ export default function App() {
               tracks={tracks}
               allClips={clips}
               selectedClip={selectedClip}
+              selectedAssetIds={selectedProjectAssetIds}
+              onAssetSelectionChange={setSelectedProjectAssetIds}
               playheadTime={playheadTime}
               fps={composition.fps}
               compositionWidth={composition.width}
               compositionHeight={composition.height}
               activeTab={leftTab}
-              onChangeTab={setLeftTab}
+              onChangeTab={(tab) => { setLeftTab(tab); if (tab !== 'bin') setSelectedProjectAssetIds([]); }}
               onImportFiles={handleImportFiles}
-              onRemoveAsset={handleRemoveAsset}
               proxySupported={Boolean(window.kinetixDesktop?.generateProxy)}
               proxyProgress={proxyProgress}
               onGenerateProxy={handleGenerateProxy}
@@ -5103,6 +5250,7 @@ export default function App() {
             const asset = assets.find((a) => a.id === assetId);
             if (asset) insertAssetToTimeline(asset, trackId, time);
           }}
+          onDropAssetsOnTrack={handleDropAssetsOnTrack}
           onDropEffect={(clipId, effectType) => {
             handleSelectClip(clipId);
             setSelectedClipIds([clipId]);
