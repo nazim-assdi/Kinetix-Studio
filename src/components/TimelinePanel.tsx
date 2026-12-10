@@ -274,6 +274,7 @@ interface TimelinePanelProps {
   ) => void;
   onAddTrack: (kind: 'video' | 'audio') => void;
   onDropAssetOnTrack: (assetId: string, trackId: string, time: number) => void;
+  onDropAssetsOnTrack?: (assetIds: string[], trackId: string, time: number) => void;
   onUpdateKeyframeEasing: (
     clipId: string,
     prop: AnimatableProperty,
@@ -348,6 +349,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onToggleTrackFlag,
   onAddTrack,
   onDropAssetOnTrack,
+  onDropAssetsOnTrack,
   onUpdateKeyframeEasing,
   onMoveKeyframe,
   onSetKeyframeAtTime,
@@ -397,14 +399,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [trackHeightOverrides, setTrackHeightOverrides] = useState<Record<string, number>>({});
   const trackHeightResizeRef = useRef<{ pointerId: number; trackId: string; startY: number; height: number } | null>(null);
   const timelineHorizontalRailRef = useRef<HTMLDivElement>(null);
-  const timelineVerticalRailRef = useRef<HTMLDivElement>(null);
   const timelineHorizontalDragRef = useRef<{ pointerId: number; startX: number; startScroll: number; railWidth: number; totalWidth: number; viewportWidth: number } | null>(null);
-  const timelineVerticalDragRef = useRef<{ pointerId: number; startY: number; startScroll: number; maxScroll: number; thumbTravel: number } | null>(null);
   const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
-  const [timelineScrollTop, setTimelineScrollTop] = useState(0);
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(0);
-  const [timelineViewportHeight, setTimelineViewportHeight] = useState(0);
-  const [timelineContentHeight, setTimelineContentHeight] = useState(0);
   const [selectedGap, setSelectedGap] = useState<{ trackId: string; start: number; duration: number } | null>(null);
   const [gainPenMode, setGainPenMode] = useState(false);
   const [expandedKeyframeTrackId, setExpandedKeyframeTrackId] = useState<string | null>(null);
@@ -562,8 +559,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       headers.scrollTop = event.currentTarget.scrollTop;
     }
     setTimelineScrollLeft(event.currentTarget.scrollLeft);
-    setTimelineScrollTop(event.currentTarget.scrollTop);
-    setTimelineContentHeight(event.currentTarget.scrollHeight);
   };
 
   useEffect(() => {
@@ -572,14 +567,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const content = viewport.firstElementChild as HTMLElement | null;
     const updateSize = () => {
       setTimelineViewportWidth(viewport.clientWidth);
-      setTimelineViewportHeight(viewport.clientHeight);
-      setTimelineContentHeight(Math.max(
-        viewport.scrollHeight,
-        content?.scrollHeight ?? 0,
-        content?.getBoundingClientRect().height ?? 0,
-      ));
       setTimelineScrollLeft(viewport.scrollLeft);
-      setTimelineScrollTop(viewport.scrollTop);
     };
     updateSize();
     const observer = new ResizeObserver(updateSize);
@@ -683,90 +671,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const maxScroll = Math.max(0, fullWidth - viewWidth);
     const left = maxScroll > 0 ? timelineScrollLeft / maxScroll * Math.max(0, railWidth - thumbWidth) : 0;
     return { viewWidth, fullWidth, railWidth, thumbWidth, maxScroll, left };
-  };
-
-  const getTimelineVerticalMetrics = () => {
-    const viewport = lanesScrollRef.current;
-    const rail = timelineVerticalRailRef.current;
-    const viewHeight = Math.max(1, timelineViewportHeight || viewport?.clientHeight || 1);
-    const content = viewport?.firstElementChild as HTMLElement | null;
-    const fullHeight = Math.max(
-      viewHeight,
-      timelineContentHeight,
-      viewport?.scrollHeight ?? 0,
-      content?.scrollHeight ?? 0,
-      content?.getBoundingClientRect().height ?? 0,
-    );
-    const railHeight = Math.max(1, rail?.clientHeight || viewHeight);
-    const thumbHeight = Math.min(railHeight, Math.max(22, viewHeight / fullHeight * railHeight));
-    const maxScroll = Math.max(0, fullHeight - viewHeight);
-    const thumbTravel = Math.max(0, railHeight - thumbHeight);
-    const top = maxScroll > 0 && thumbTravel > 0
-      ? timelineScrollTop / maxScroll * thumbTravel
-      : 0;
-    return { viewHeight, fullHeight, railHeight, thumbHeight, maxScroll, thumbTravel, top };
-  };
-
-  const beginTimelineVerticalDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || timelineVerticalDragRef.current) return;
-    const viewport = lanesScrollRef.current;
-    const metrics = getTimelineVerticalMetrics();
-    if (!viewport || metrics.maxScroll <= 0 || metrics.thumbTravel <= 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const drag = {
-      pointerId: event.pointerId,
-      startY: event.clientY,
-      startScroll: viewport.scrollTop,
-      maxScroll: metrics.maxScroll,
-      thumbTravel: metrics.thumbTravel,
-    };
-    timelineVerticalDragRef.current = drag;
-    const move = (moveEvent: PointerEvent) => {
-      if (moveEvent.pointerId !== drag.pointerId) return;
-      const deltaY = moveEvent.clientY - drag.startY;
-      const nextScroll = clamp(drag.startScroll + deltaY * drag.maxScroll / drag.thumbTravel, 0, drag.maxScroll);
-      viewport.scrollTop = nextScroll;
-    };
-    const finish = (upEvent: PointerEvent) => {
-      if (upEvent.pointerId !== drag.pointerId) return;
-      timelineVerticalDragRef.current = null;
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
-  };
-
-  const handleTimelineVerticalRailPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    const viewport = lanesScrollRef.current;
-    const metrics = getTimelineVerticalMetrics();
-    if (!viewport || metrics.maxScroll <= 0 || metrics.thumbTravel <= 0) return;
-    event.preventDefault();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const thumbTop = clamp(event.clientY - rect.top - metrics.thumbHeight * 0.5, 0, metrics.thumbTravel);
-    viewport.scrollTop = thumbTop / metrics.thumbTravel * metrics.maxScroll;
-  };
-
-  const handleTimelineVerticalRailKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const viewport = lanesScrollRef.current;
-    if (!viewport) return;
-    const metrics = getTimelineVerticalMetrics();
-    const page = Math.max(40, viewport.clientHeight * 0.85);
-    let nextScroll: number | null = null;
-    if (event.key === 'ArrowUp') nextScroll = viewport.scrollTop - 40;
-    else if (event.key === 'ArrowDown') nextScroll = viewport.scrollTop + 40;
-    else if (event.key === 'PageUp') nextScroll = viewport.scrollTop - page;
-    else if (event.key === 'PageDown') nextScroll = viewport.scrollTop + page;
-    else if (event.key === 'Home') nextScroll = 0;
-    else if (event.key === 'End') nextScroll = metrics.maxScroll;
-    if (nextScroll !== null) {
-      event.preventDefault();
-      viewport.scrollTop = clamp(nextScroll, 0, metrics.maxScroll);
-    }
   };
 
   const beginTimelineHorizontalScrollDrag = (event: React.PointerEvent<HTMLElement>) => {
@@ -2114,7 +2018,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           ref={lanesScrollRef}
           onPointerDown={(event) => { beginTimelinePan(event); }}
           onScroll={syncLaneScroll}
-          className="timeline-native-scroll-hidden absolute inset-0 overflow-scroll relative bg-[#111215]"
+          className="timeline-native-scroll-y absolute inset-0 overflow-scroll bg-[#111215]"
           onClick={() => setSelectedKf(null)}
         >
           <div
@@ -2266,8 +2170,26 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       const plainAssetId = plainPayload.startsWith('kinetix-asset:')
                         ? plainPayload.slice('kinetix-asset:'.length)
                         : '';
+                      let assetIds: string[] = [];
+                      const multiAssetPayload = e.dataTransfer.getData('application/x-kinetix-assets');
+                      if (multiAssetPayload) {
+                        try {
+                          const parsed = JSON.parse(multiAssetPayload) as unknown;
+                          if (Array.isArray(parsed)) {
+                            assetIds = Array.from(new Set(parsed.filter((id): id is string => typeof id === 'string' && id.length > 0)));
+                          }
+                        } catch {
+                          assetIds = [];
+                        }
+                      }
                       const assetId = e.dataTransfer.getData('application/x-kinetix-asset') || plainAssetId;
-                      if (assetId && !track.locked) onDropAssetOnTrack(assetId, track.id, dropTime);
+                      if (!track.locked && assetIds.length > 1 && onDropAssetsOnTrack) {
+                        onDropAssetsOnTrack(assetIds, track.id, dropTime);
+                      } else if (!track.locked && assetIds.length === 1) {
+                        onDropAssetOnTrack(assetIds[0], track.id, dropTime);
+                      } else if (!track.locked && assetId) {
+                        onDropAssetOnTrack(assetId, track.id, dropTime);
+                      }
                     }}
                     className={`relative overflow-hidden ${
                       track.locked ? 'opacity-60' : ''
@@ -2905,34 +2827,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           </div>
         </div>
           </div>
-            <div
-              ref={timelineVerticalRailRef}
-              role="scrollbar"
-              tabIndex={0}
-              aria-label="Timeline vertical scroll"
-              aria-orientation="vertical"
-              aria-valuemin={0}
-              aria-valuemax={Math.round(timelineVerticalMetrics.maxScroll)}
-              aria-valuenow={Math.round(timelineScrollTop)}
-              onPointerDown={handleTimelineVerticalRailPointerDown}
-              onKeyDown={handleTimelineVerticalRailKeyDown}
-              className={`relative my-1 mr-1 w-3 shrink-0 rounded-full border border-[#252D39] bg-[#151922] shadow-inner outline-none focus-visible:ring-1 focus-visible:ring-[#60A5FA] ${timelineVerticalMetrics.maxScroll > 0 ? 'cursor-pointer' : 'opacity-35'}`}
-              title="Scroll timeline tracks vertically"
-            >
-              <div
-                onPointerDown={beginTimelineVerticalDrag}
-                title="Drag to scroll vertically"
-                style={{
-                  top: timelineVerticalMetrics.top,
-                  height: timelineVerticalMetrics.thumbHeight,
-                  minHeight: 18,
-                  left: 1,
-                  right: 1,
-                }}
-                className="absolute rounded-full border-2 border-[#151922] bg-[#536174] hover:bg-[#7890AD] cursor-grab active:cursor-grabbing"
-              >
-              </div>
-            </div>
           </div>
         <div
             ref={timelineHorizontalRailRef}
