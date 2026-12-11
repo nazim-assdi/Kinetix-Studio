@@ -84,6 +84,32 @@ function pointInProjectedQuad(
   return inside;
 }
 
+function getTextLayerFrameSize(textProps: NonNullable<TimelineClip['textProps']>): { width: number; height: number } {
+  const measurementCanvas = document.createElement('canvas');
+  const context = measurementCanvas.getContext('2d');
+  const lines = textProps.text.split(/\r?\n/);
+  const leading = Math.max(1, Math.min(1200, textProps.lineHeight ?? textProps.fontSize * 1.22));
+  const padding = Math.max(0, Math.min(500, textProps.backgroundPadding ?? 16));
+  const pathRadius = Math.max(80, Math.min(1200, textProps.textPathRadius ?? 360));
+  const pathAmplitude = Math.max(0, Math.min(240, textProps.textPathAmplitude ?? 24));
+  const prefix = textProps.fontStyle === 'italic' ? 'italic ' : '';
+  const font = [prefix, textProps.fontWeight, textProps.fontSize + 'px', '"' + (textProps.fontFamily ?? 'Plus Jakarta Sans') + '", sans-serif'].filter(Boolean).join(' ');
+  if (!context) {
+    const width = Math.max(120, ...lines.map((line) => line.length * textProps.fontSize * 0.65)) + padding * 2;
+    return { width, height: Math.max(48, lines.length * leading + padding * 2) };
+  }
+  context.font = font;
+  if ('letterSpacing' in context) {
+    (context as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = textProps.letterSpacing + 'px';
+  }
+  const widestLine = Math.max(0, ...lines.map((line) => context.measureText(line).width));
+  const width = Math.max(120, widestLine + padding * 2);
+  const pathSagitta = textProps.textPathMode === 'arc-up' || textProps.textPathMode === 'arc-down'
+    ? pathRadius * (1 - Math.cos(Math.min(1.45, widestLine / (2 * pathRadius))))
+    : textProps.textPathMode === 'wave' ? pathAmplitude * 2 : 0;
+  return { width, height: Math.max(48, lines.length * leading + padding * 2 + pathSagitta) };
+}
+
 function getCompositionCanvasPoint(event: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, width: number, height: number, overflow = 0) {
   const rect = canvas.getBoundingClientRect();
   const stageWidth = width + overflow * 2;
@@ -1022,7 +1048,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           baseW = c.solidProps.width;
           baseH = c.solidProps.height;
         } else if ((c.kind === 'image' || c.kind === 'video') && c.src) {
-          const media = c.kind === 'image' ? mediaCache.images.get(c.src) : mediaCache.videos.get(c.src);
+          const mediaSrc = c.kind === 'video' ? (c.proxySrc ?? c.src) : c.src;
+          const media = c.kind === 'image' ? mediaCache.images.get(mediaSrc) : mediaCache.videos.get(mediaSrc);
           const sourceWidth = c.kind === 'image' ? media?.naturalWidth : media?.videoWidth;
           const sourceHeight = c.kind === 'image' ? media?.naturalHeight : media?.videoHeight;
           if ((sourceWidth ?? 0) > 0 && (sourceHeight ?? 0) > 0) {
@@ -1036,8 +1063,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           baseW = Math.max(1, shapeTransform.shapeWidth ?? c.shapeProps.width);
           baseH = Math.max(1, shapeTransform.shapeHeight ?? c.shapeProps.height);
         } else if (c.kind === 'text' && c.textProps) {
-          baseW = Math.max(280, c.textProps.text.length * c.textProps.fontSize * 0.65);
-          baseH = Math.max(80, c.textProps.fontSize * 1.8);
+          const textFrame = getTextLayerFrameSize(c.textProps);
+          baseW = textFrame.width;
+          baseH = textFrame.height;
         } else if (c.kind === 'path') {
           baseW = 360;
           baseH = 260;
