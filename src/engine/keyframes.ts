@@ -363,8 +363,12 @@ export function evaluateClipTransform(
   const baseRotation = evalProp('rotation', clip.transform.rotation, 7.8);
   const uniformScale = evalProp('scale', clip.transform.scale, 6.4);
   // Axis-specific scale belongs to 3D layers. Older projects can retain
-  // scaleX/Y/Z values after returning to 2D; those must not override Scale.
-  const usesAxisScale = clip.is3D || clip.kind === 'camera' || clip.kind === 'light';
+  // stale static scaleX/Y/Z values after returning to 2D; those must not
+  // override Scale. Explicit axis keyframes/expressions remain authoritative.
+  const usesAxisScale = clip.is3D || clip.kind === 'camera' || clip.kind === 'light' ||
+    ['scaleX', 'scaleY', 'scaleZ'].some((property) =>
+      (clip.keyframes[property]?.length ?? 0) > 0 || Boolean(exp[property])
+    );
   const motionPathSample = clip.motionPath?.points.length
     ? sampleMotionPath(clip.motionPath, clip.duration > 0 ? (globalTime - clip.start) / clip.duration : 0)
     : null;
