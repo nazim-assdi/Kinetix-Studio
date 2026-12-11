@@ -799,7 +799,7 @@ function drawExtrudedShapeSides(
   ctx.restore();
 }
 
-function getFittedMediaSize(
+export function getFittedMediaSize(
   sourceWidth: number,
   sourceHeight: number,
   frameWidth: number,
