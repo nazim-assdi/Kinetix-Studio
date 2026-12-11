@@ -5363,7 +5363,7 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
     if (
       drawGizmo &&
       clip.id === selectedClipId &&
-      (clip.kind === 'text' || clip.kind === 'shape') &&
+      !['audio', 'camera', 'light', 'adjustment', 'null'].includes(clip.kind) &&
       activeTool === 'select' &&
       world.opacity > 0.01
     ) {
