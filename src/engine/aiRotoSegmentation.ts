@@ -70,7 +70,7 @@ async function getPipeline(mode: RotoMatteModelMode): Promise<RotoAiPipeline> {
 }
 
 /** True after the selected pretrained AI model is ready for local inference. */
-export function isRotoMatteModelModelReady(mode: RotoAiMode): boolean {
+export function isRotoAiModelReady(mode: RotoMatteModelMode): boolean {
   return activeBackends[mode] === 'webgpu' || activeBackends[mode] === 'wasm';
 }
 

@@ -2782,7 +2782,6 @@ export default function App() {
               const aiReanchorInterval = Math.max(5, Math.round(fps * 0.5));
               if (
                 !temporalMode &&
-                aiMode !== 'temporal' &&
                 isRotoAiModelReady(aiMode) &&
                 propagated.confidence < 0.34 &&
                 Math.abs(frameIndex - lastAiReanchorIndex) >= aiReanchorInterval
@@ -2842,7 +2841,7 @@ export default function App() {
     updateClipById(clipId, (current) => ({ ...current, rotoBrush: nextRotoBrush }), true);
     if (temporalMode) setRotoAiStatus('SAM 2.1 Tiny · temporally tracked ' + generatedFrames.filter((frame) => frame.propagated).length + ' frame(s)');
     else if (aiReanchorCount > 0) setRotoAiStatus('AI re-anchored ' + aiReanchorCount + ' uncertain frame(s)');
-    else if (aiMode !== 'temporal' && isRotoAiModelReady(aiMode)) {
+    else if (isRotoAiModelReady(aiMode)) {
       setRotoAiStatus((aiMode === 'person' ? 'MODNet' : 'ISNet') + ' AI · ' + getRotoAiBackend(aiMode).toUpperCase());
     }
     return generatedFrames.filter((frame) => frame.propagated).length;
