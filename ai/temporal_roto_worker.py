@@ -66,14 +66,15 @@ def begin_session(request: dict[str, Any]) -> dict[str, Any]:
         inference_device=DEVICE, inference_state_device="cpu", processing_device=DEVICE,
         video_storage_device="cpu", dtype=torch.float32, max_vision_features_cache_size=1,
     )
-    inputs = PROCESSOR(images=image, return_tensors="pt").to(DEVICE)
+    inputs = PROCESSOR(images=image, device=DEVICE, return_tensors="pt").to(DEVICE)
+    original_size = tuple(int(value) for value in inputs.original_sizes[0])
     PROCESSOR.add_inputs_to_inference_session(
         inference_session=SESSION, frame_idx=0, obj_ids=1,
-        input_masks=(seed[None, :, :] > 127), original_size=(height, width),
+        input_masks=(seed[None, :, :] > 127), original_size=original_size,
     )
     with torch.inference_mode():
-        outputs = MODEL(inference_session=SESSION, frame=inputs.pixel_values[0], frame_idx=0)
-    alpha = get_mask_alpha(outputs, (height, width))
+        outputs = MODEL(inference_session=SESSION, frame=inputs.pixel_values[0])
+    alpha = get_mask_alpha(outputs, original_size)
     return {"ok": True, "width": width, "height": height, "alpha": base64.b64encode(alpha.tobytes()).decode("ascii"), "device": DEVICE, "frameIndex": 0}
 
 def step_session(request: dict[str, Any]) -> dict[str, Any]:
@@ -92,12 +93,12 @@ def step_session(request: dict[str, Any]) -> dict[str, Any]:
         anchor_mask = np.frombuffer(decode_payload(anchor, width * height, "Correction matte"), dtype=np.uint8).reshape((height, width))
         PROCESSOR.add_inputs_to_inference_session(
             inference_session=SESSION, frame_idx=frame_index, obj_ids=1,
-            input_masks=(anchor_mask[None, :, :] > 127), original_size=(height, width),
+            input_masks=(anchor_mask[None, :, :] > 127), original_size=original_size,
         )
     with torch.inference_mode():
-        outputs = MODEL(inference_session=SESSION, frame=inputs.pixel_values[0], frame_idx=frame_index)
+        outputs = MODEL(inference_session=SESSION, frame=inputs.pixel_values[0])
     FRAME_INDEX = frame_index
-    alpha = get_mask_alpha(outputs, (height, width))
+    alpha = get_mask_alpha(outputs, original_size)
     return {"ok": True, "width": width, "height": height, "alpha": base64.b64encode(alpha.tobytes()).decode("ascii"), "device": DEVICE, "frameIndex": FRAME_INDEX}
 
 def close_session() -> dict[str, Any]:
