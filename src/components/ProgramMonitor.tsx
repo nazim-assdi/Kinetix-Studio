@@ -205,6 +205,7 @@ interface ProgramMonitorProps {
   onUpdateMaskCanvas: (clipId: string, mask: LayerMask) => void;
   onRotoBrushSelect?: (clipId: string, seeds: RotoBrushSeed[], action: 'new' | 'add' | 'subtract', playheadTime: number, aiMode: RotoAiMode) => void;
   rotoAiStatus?: string;
+  onInstallTemporalRoto?: () => Promise<void>;
   onUpdatePaintStroke?: (clipId: string, stroke: PaintStroke, final: boolean) => void;
   onCreatePathClip: (points: PathPoint[], closed: boolean) => void;
   onBeginMotionPathEdit?: (clipId: string) => void;
@@ -450,6 +451,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onUpdateMaskCanvas,
   onRotoBrushSelect,
   rotoAiStatus,
+  onInstallTemporalRoto,
   onUpdatePaintStroke,
   onCreatePathClip,
   onBeginMotionPathEdit,
@@ -1739,8 +1741,15 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 className="rounded border border-[#31534A] bg-[#111B19] px-1.5 py-0.5 text-[9px] text-[#B9F2E2]">
                 <option value="person">Person + Hair · MODNet</option>
                 <option value="general">General Object · ISNet</option>
+                <option value="temporal">Temporal Video · SAM 2.1 Tiny</option>
               </select>
-              <span className="max-w-[150px] truncate text-[#7DD3C7]" title={rotoAiStatus ?? ''}>{rotoAiStatus ?? 'AI ready on first stroke'}</span>
+              {rotoAiMode === 'temporal' && (
+                <button type="button" onClick={() => { void onInstallTemporalRoto?.().catch(() => undefined); }}
+                  className="rounded border border-[#3C7767] bg-[#17342D] px-2 py-0.5 text-[9px] text-[#C0F4E6] hover:bg-[#21483C]">
+                  Install SAM 2
+                </button>
+              )}
+              <span className="max-w-[170px] truncate text-[#7DD3C7]" title={rotoAiStatus ?? ''}>{rotoAiStatus ?? 'AI ready on first stroke'}</span>
               <label className="flex items-center gap-1.5 text-[#A8C7BA]">
                 <span>Size {rotoBrushSize}px</span>
                 <input aria-label="Roto Brush Size" type="range" min="8" max="96" step="1"

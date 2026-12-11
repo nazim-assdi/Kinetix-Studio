@@ -1,4 +1,5 @@
 import type { RotoAiMode } from '../types/editor';
+type RotoMatteModelMode = Exclude<RotoAiMode, 'temporal'>;
 
 export type RotoAiDevice = 'webgpu' | 'wasm';
 type RotoAiBackend = RotoAiDevice | 'loading' | 'idle';
@@ -15,22 +16,22 @@ interface GeneralSegmentationResult {
 type PipelineOutput = RotoAiImage | GeneralSegmentationResult;
 type RotoAiPipeline = (image: HTMLCanvasElement) => Promise<PipelineOutput[]>;
 
-const pipelinePromises: Record<RotoAiMode, Promise<RotoAiPipeline> | null> = {
+const pipelinePromises: Record<RotoMatteModelMode, Promise<RotoAiPipeline> | null> = {
   person: null,
   general: null,
 };
-const activeBackends: Record<RotoAiMode, RotoAiBackend> = {
+const activeBackends: Record<RotoMatteModelMode, RotoAiBackend> = {
   person: 'idle',
   general: 'idle',
 };
 
-function modelDetails(mode: RotoAiMode): { task: 'background-removal' | 'image-segmentation'; model: string } {
+function modelDetails(mode: RotoMatteModelMode): { task: 'background-removal' | 'image-segmentation'; model: string } {
   return mode === 'person'
     ? { task: 'background-removal', model: 'Xenova/modnet' }
     : { task: 'image-segmentation', model: 'Ko033/isnet-general-use-onnx' };
 }
 
-async function loadPipeline(mode: RotoAiMode, device: RotoAiDevice): Promise<RotoAiPipeline> {
+async function loadPipeline(mode: RotoMatteModelMode, device: RotoAiDevice): Promise<RotoAiPipeline> {
   const transformers = await import('@huggingface/transformers');
   transformers.env.useBrowserCache = true;
   transformers.env.allowRemoteModels = true;
@@ -42,7 +43,7 @@ async function loadPipeline(mode: RotoAiMode, device: RotoAiDevice): Promise<Rot
   return segmenter as unknown as RotoAiPipeline;
 }
 
-async function getPipeline(mode: RotoAiMode): Promise<RotoAiPipeline> {
+async function getPipeline(mode: RotoMatteModelMode): Promise<RotoAiPipeline> {
   if (pipelinePromises[mode]) return pipelinePromises[mode]!;
 
   activeBackends[mode] = 'loading';
@@ -69,11 +70,11 @@ async function getPipeline(mode: RotoAiMode): Promise<RotoAiPipeline> {
 }
 
 /** True after the selected pretrained AI model is ready for local inference. */
-export function isRotoAiModelReady(mode: RotoAiMode): boolean {
+export function isRotoMatteModelModelReady(mode: RotoAiMode): boolean {
   return activeBackends[mode] === 'webgpu' || activeBackends[mode] === 'wasm';
 }
 
-export function getRotoAiBackend(mode: RotoAiMode): RotoAiBackend {
+export function getRotoAiBackend(mode: RotoMatteModelMode): RotoAiBackend {
   return activeBackends[mode];
 }
 
@@ -160,7 +161,7 @@ function extractAlpha(image: RotoAiImage): Uint8Array {
   return alpha;
 }
 
-async function runWithFallback(input: HTMLCanvasElement, mode: RotoAiMode): Promise<RotoAiImage> {
+async function runWithFallback(input: HTMLCanvasElement, mode: RotoMatteModelMode): Promise<RotoAiImage> {
   let model = await getPipeline(mode);
   try {
     return resolveOutput(mode, await model(input));
@@ -186,7 +187,7 @@ export async function segmentRotoAiMatteFromRgba(
   rgba: Uint8ClampedArray,
   width: number,
   height: number,
-  mode: RotoAiMode,
+  mode: RotoMatteModelMode,
 ): Promise<{ alpha: Uint8Array; backend: RotoAiDevice }> {
   if (typeof document === 'undefined') throw new Error('AI Roto Brush requires the browser canvas runtime.');
   if (width < 2 || height < 2 || rgba.length < width * height * 4) {

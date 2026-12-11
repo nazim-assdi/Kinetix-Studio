@@ -306,7 +306,7 @@ export interface EffectItem {
   };
 }
 
-export type RotoAiMode = 'person' | 'general';
+export type RotoAiMode = 'person' | 'general' | 'temporal';
 
 export interface RotoBrushSeed {
   /** Normalised source-layer coordinates from 0 to 1. */
