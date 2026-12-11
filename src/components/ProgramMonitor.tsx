@@ -55,6 +55,7 @@ import {
 } from '../engine/math3d';
 import {
   MediaCache,
+  getFittedMediaSize,
   renderCompositionFrame,
 } from '../renderer/canvasRenderer';
 import type { HdrPrimaries, HdrTimelineCompositor } from '../renderer/hdrTimelineCompositor';
