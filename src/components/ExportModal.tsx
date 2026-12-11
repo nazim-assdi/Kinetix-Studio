@@ -297,10 +297,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   };
 
   const handleStartRender = async () => {
-    if (!canRenderSelectedLayer) {
+    // Entire Sequence can render without an active selection. Only the explicit
+    // Selected Layer Only mode requires a selected visual clip.
+    if (!orbitViewActive && renderScope === 'selected-layer' && !canRenderSelectedLayer) {
       setErrorMsg(selectedClipId
         ? 'The selected item is not a renderable visual layer. Select a video, image, text, shape or 3D layer.'
         : 'Select a visual layer on the timeline before rendering.');
+      setStatus('error');
+      return;
+    }
+    if (!orbitViewActive && renderScope === 'sequence' && sequenceVisualClips.length === 0) {
+      setErrorMsg('Add at least one visual layer to the timeline before rendering the sequence.');
       setStatus('error');
       return;
     }
@@ -645,8 +652,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       aria-labelledby="export-modal-title"
       className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-md bg-[#181A1F] border border-[#2B303A] rounded-lg shadow-2xl overflow-hidden">
-        <div className="px-4 py-3 bg-[#14161A] border-b border-[#2B303A] flex items-center justify-between">
+      <div className="w-full max-w-md max-h-[calc(100vh-2rem)] flex flex-col bg-[#181A1F] border border-[#2B303A] rounded-lg shadow-2xl overflow-hidden">
+        <div className="shrink-0 px-4 py-3 bg-[#14161A] border-b border-[#2B303A] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Film className="w-4 h-4 text-[#3B82F6]" />
             <h2
@@ -666,7 +673,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 space-y-3.5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 space-y-3.5">
           <div className="rounded border border-[#2B303A] bg-[#111215] px-3 py-2.5 min-w-0 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="export-render-scope" className="text-[10px] text-[#9BA1AD]">Render scope</label>
@@ -868,7 +875,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           )}
         </div>
 
-        <div className="px-4 py-3 bg-[#14161A] border-t border-[#2B303A] flex items-center justify-between gap-2">
+        <div className="shrink-0 px-4 py-3 bg-[#14161A] border-t border-[#2B303A] flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={handleSnapshotPng}
@@ -888,6 +895,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </button>
             <button
               type="button"
+              data-testid="export-start-render"
+              aria-label="Start Render"
               disabled={status === 'rendering' || !canStartRender}
               onClick={handleStartRender}
               className="px-4 py-1.5 rounded bg-[#3B82F6] hover:bg-[#2563EB] disabled:opacity-50 text-xs font-semibold text-white"
