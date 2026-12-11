@@ -111,6 +111,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [aspectId, setAspectId] = useState<string>('sequence');
   const [exportFps, setExportFps] = useState(composition.fps);
   const [formatId, setFormatId] = useState<ExportFormatId>('h264');
+  const [renderScope, setRenderScope] = useState<'sequence' | 'selected-layer'>('sequence');
   const [autoSaveProjectFile, setAutoSaveProjectFile] = useState(() => {
     try { return window.localStorage.getItem(EXPORT_PROJECT_AUTOSAVE_KEY) !== 'false'; } catch { return true; }
   });
@@ -203,8 +204,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const outH = Math.max(1, Math.round(outW / exportRatio));
 
   const selectedLayerClip = selectedClipId ? clips.find((clip) => clip.id === selectedClipId) ?? null : null;
-  const canRenderSelectedLayer = orbitViewActive || Boolean(selectedLayerClip &&
-    !['audio', 'camera', 'light', 'null', 'adjustment'].includes(selectedLayerClip.kind));
+  const isRenderableVisualClip = (clip: TimelineClip) =>
+    !['audio', 'camera', 'light', 'null', 'adjustment'].includes(clip.kind);
+  const sequenceVisualClips = clips.filter(isRenderableVisualClip);
+  const canRenderSelectedLayer = Boolean(selectedLayerClip && isRenderableVisualClip(selectedLayerClip));
+  const canStartRender = orbitViewActive || (renderScope === 'sequence'
+    ? sequenceVisualClips.length > 0
+    : canRenderSelectedLayer);
+  const rotoBrushClips = clips.filter((clip) =>
+    isRenderableVisualClip(clip) && clip.rotoBrush?.enabled && clip.rotoBrush.frames.length > 0
+  );
+  const selectedRoto = selectedLayerClip?.rotoBrush?.enabled && selectedLayerClip.rotoBrush.frames.length > 0
+    ? selectedLayerClip.rotoBrush
+    : null;
+  const rotoModelLabel = (mode: string | undefined) =>
+    mode === 'temporal' ? 'Temporal Video · SAM 2.1 Tiny'
+      : mode === 'general' ? 'General Object · ISNet'
+        : 'Person + Hair · MODNet';
   // Match Premiere Pro's Entire Sequence range: start at sequence zero
   // and continue to the last clip's end, while renderOnlyClipId below limits
   // the actual video pixels to the selected visual layer.
@@ -216,7 +232,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   // audio-only clips). Mix every audible audio/video source through that end,
   // while the video frame renderer remains restricted to selectedLayerClip.
   const renderAudioClips = renderClips.filter((clip) => clip.kind === 'audio' || clip.kind === 'video');
-  const framePreparationClips = orbitViewActive ? clips : selectedLayerClip ? [selectedLayerClip] : [];
+  const framePreparationClips = orbitViewActive
+    ? clips
+    : renderScope === 'sequence'
+      ? sequenceVisualClips
+      : selectedLayerClip ? [selectedLayerClip] : [];
   const requestOrbitExportFrame = useCallback((time: number, frameDelta: number) => new Promise<void>((resolve, reject) => {
     const requestId = ++orbitFrameSequenceRef.current;
     const timer = window.setTimeout(() => {
@@ -469,7 +489,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             drawGizmo: false,
             motionBlurEnabled: true,
             quality: 'final',
-            renderOnlyClipId: selectedLayerClip?.id ?? null,
+            renderOnlyClipId: !orbitViewActive && renderScope === 'selected-layer' ? selectedLayerClip?.id ?? null : null,
           }));
         }
         if (abortRef.current) throw new Error('Render cancelled.');
@@ -648,16 +668,52 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         </div>
 
         <div className="p-4 space-y-3.5">
-          <div className="rounded border border-[#2B303A] bg-[#111215] px-3 py-2 min-w-0">
-            <div className="text-[10px] text-[#9BA1AD] mb-1">{orbitViewActive ? 'Render mode · Orbit 3D Preview' : 'Render mode · Selected layer only'}</div>
-            <div className="text-xs text-white truncate" title={orbitViewActive ? 'The full active Orbit camera and visible 3D timeline scene' : selectedLayerClip?.name ?? ''}>
-              {orbitViewActive ? 'Active Orbit camera · Shared 3D scene · Timeline 3D layers' : selectedLayerClip?.name ?? 'No layer selected'}
+          <div className="rounded border border-[#2B303A] bg-[#111215] px-3 py-2.5 min-w-0 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="export-render-scope" className="text-[10px] text-[#9BA1AD]">Render scope</label>
+              <select id="export-render-scope" value={orbitViewActive ? 'sequence' : renderScope}
+                disabled={status === 'rendering' || orbitViewActive}
+                onChange={(event) => setRenderScope(event.target.value as 'sequence' | 'selected-layer')}
+                className="rounded border border-[#344054] bg-[#1A202B] px-2 py-1 text-[10px] text-[#E5E7EB]">
+                <option value="sequence">Entire Sequence · All Layers</option>
+                <option value="selected-layer">Selected Layer Only</option>
+              </select>
             </div>
-            {!canRenderSelectedLayer ? (
-              <div className="text-[10px] text-amber-300 mt-1">Select a visual layer on the timeline</div>
+            <div className="text-xs text-white truncate" title={orbitViewActive ? 'The full active Orbit camera and visible 3D timeline scene' : renderScope === 'sequence' ? 'All enabled visible timeline layers' : selectedLayerClip?.name ?? ''}>
+              {orbitViewActive
+                ? 'Active Orbit camera · Shared 3D scene · Timeline 3D layers'
+                : renderScope === 'sequence'
+                  ? 'Full composition · ' + sequenceVisualClips.length + ' visual layer(s)'
+                  : selectedLayerClip?.name ?? 'No layer selected'}
+            </div>
+            {renderScope === 'selected-layer' && !orbitViewActive && !canRenderSelectedLayer ? (
+              <div className="text-[10px] text-amber-300">Select a visual layer on the timeline</div>
             ) : (
-              <div className="text-[10px] text-[#9BA1AD] mt-1">
-                Sequence range · 00:00 → {exportDuration.toFixed(2)}s (longest audio / video / image layer)
+              <div className="text-[10px] text-[#9BA1AD]">
+                Sequence range · 00:00 → {exportDuration.toFixed(2)}s (longest timeline layer)
+              </div>
+            )}
+            {rotoBrushClips.length > 0 && (
+              <div className="rounded border border-[#31534A] bg-[#10221E] px-2.5 py-2">
+                <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[#9FE6D3]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#5EEAD4]" />
+                  Roto Brush · Included in render
+                </div>
+                {renderScope === 'selected-layer' && !orbitViewActive ? (
+                  selectedRoto ? (
+                    <div className="mt-1 text-[10px] text-[#C2D8D0]">
+                      {rotoModelLabel(selectedRoto.aiMode)} · {selectedRoto.frames.length} matte frame(s)
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-[10px] text-amber-200">
+                      Selected layer has no Roto Brush matte. {rotoBrushClips.length} other Roto Brush layer(s) are in the sequence.
+                    </div>
+                  )
+                ) : (
+                  <div className="mt-1 text-[10px] text-[#C2D8D0]">
+                    {rotoBrushClips.length} Roto Brush layer(s) · {rotoBrushClips.reduce((sum, clip) => sum + (clip.rotoBrush?.frames.length ?? 0), 0)} matte frame(s)
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -829,7 +885,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={status === 'rendering' || !canRenderSelectedLayer}
+              disabled={status === 'rendering' || !canStartRender}
               onClick={handleStartRender}
               className="px-4 py-1.5 rounded bg-[#3B82F6] hover:bg-[#2563EB] disabled:opacity-50 text-xs font-semibold text-white"
             >
