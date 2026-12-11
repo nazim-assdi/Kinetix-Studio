@@ -362,6 +362,9 @@ export function evaluateClipTransform(
 
   const baseRotation = evalProp('rotation', clip.transform.rotation, 7.8);
   const uniformScale = evalProp('scale', clip.transform.scale, 6.4);
+  // Axis-specific scale belongs to 3D layers. Older projects can retain
+  // scaleX/Y/Z values after returning to 2D; those must not override Scale.
+  const usesAxisScale = clip.is3D || clip.kind === 'camera' || clip.kind === 'light';
   const motionPathSample = clip.motionPath?.points.length
     ? sampleMotionPath(clip.motionPath, clip.duration > 0 ? (globalTime - clip.start) / clip.duration : 0)
     : null;
@@ -373,9 +376,9 @@ export function evaluateClipTransform(
     anchorY: evalProp('anchorY', clip.transform.anchorY ?? 0, 5.2),
     anchorZ: evalProp('anchorZ', clip.transform.anchorZ ?? 0, 5.8),
     scale: uniformScale,
-    scaleX: evalProp('scaleX', clip.transform.scaleX ?? uniformScale, 6.8),
-    scaleY: evalProp('scaleY', clip.transform.scaleY ?? uniformScale, 7.4),
-    scaleZ: evalProp('scaleZ', clip.transform.scaleZ ?? uniformScale, 7.9),
+    scaleX: usesAxisScale ? evalProp('scaleX', clip.transform.scaleX ?? uniformScale, 6.8) : uniformScale,
+    scaleY: usesAxisScale ? evalProp('scaleY', clip.transform.scaleY ?? uniformScale, 7.4) : uniformScale,
+    scaleZ: usesAxisScale ? evalProp('scaleZ', clip.transform.scaleZ ?? uniformScale, 7.9) : uniformScale,
     rotation: motionPathSample && clip.motionPath?.autoOrient ? baseRotation + motionPathSample.rotation : baseRotation,
     rotationX: evalProp('rotationX', clip.transform.rotationX ?? 0, 8.5),
     rotationY: evalProp('rotationY', clip.transform.rotationY ?? 0, 9.9),
