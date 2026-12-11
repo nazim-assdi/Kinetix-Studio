@@ -221,9 +221,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     mode === 'temporal' ? 'Temporal Video · SAM 2.1 Tiny'
       : mode === 'general' ? 'General Object · ISNet'
         : 'Person + Hair · MODNet';
-  // Match Premiere Pro's Entire Sequence range: start at sequence zero
-  // and continue to the last clip's end, while renderOnlyClipId below limits
-  // the actual video pixels to the selected visual layer.
+  // Entire Sequence is the default export scope. Selected Layer Only is an
+  // explicit opt-in that passes renderOnlyClipId to the frame renderer.
   const exportRange = resolveExportRange(clips);
   const { startSec, endSec, exportDuration } = exportRange;
   const renderTracks = tracks.map((track) => ({ ...track, solo: false }));
@@ -688,6 +687,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             </div>
             {renderScope === 'selected-layer' && !orbitViewActive && !canRenderSelectedLayer ? (
               <div className="text-[10px] text-amber-300">Select a visual layer on the timeline</div>
+            ) : renderScope === 'sequence' && !orbitViewActive && sequenceVisualClips.length === 0 ? (
+              <div className="text-[10px] text-amber-300">Add at least one visual layer before rendering the sequence</div>
             ) : (
               <div className="text-[10px] text-[#9BA1AD]">
                 Sequence range · 00:00 → {exportDuration.toFixed(2)}s (longest timeline layer)
@@ -697,7 +698,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               <div className="rounded border border-[#31534A] bg-[#10221E] px-2.5 py-2">
                 <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[#9FE6D3]">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#5EEAD4]" />
-                  Roto Brush · Included in render
+                  {renderScope === 'selected-layer' && !orbitViewActive && !selectedRoto
+                    ? 'Roto Brush · Found on other layers'
+                    : 'Roto Brush · Included in render'}
                 </div>
                 {renderScope === 'selected-layer' && !orbitViewActive ? (
                   selectedRoto ? (
