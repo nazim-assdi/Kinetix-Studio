@@ -2393,12 +2393,20 @@ export default function App() {
   );
 
   const handleUpdateClipTransform = useCallback(
-    (clipId: string, patch: { scale?: number; rotation?: number; rotationX?: number; rotationY?: number }) => {
+    (clipId: string, patch: {
+      scale?: number;
+      scaleX?: number;
+      scaleY?: number;
+      scaleZ?: number;
+      rotation?: number;
+      rotationX?: number;
+      rotationY?: number;
+    }) => {
       updateClipById(clipId, (clip) => {
         const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
         let next = clip;
         if (patch.scale !== undefined) {
-          const value = Math.max(1, Math.min(1000, patch.scale));
+          const value = clamp(patch.scale, 0.1, 10000);
           if ((clip.keyframes.scale?.length ?? 0) > 0) next = upsertKeyframe(next, 'scale', localTime, value);
           else next = { ...next, transform: { ...next.transform, scale: value } };
         }
@@ -2406,9 +2414,10 @@ export default function App() {
           if ((clip.keyframes.rotation?.length ?? 0) > 0) next = upsertKeyframe(next, 'rotation', localTime, patch.rotation);
           else next = { ...next, transform: { ...next.transform, rotation: patch.rotation } };
         }
-        for (const axis of ['rotationX', 'rotationY'] as const) {
-          const value = patch[axis];
-          if (value === undefined) continue;
+        for (const axis of ['rotationX', 'rotationY', 'scaleX', 'scaleY', 'scaleZ'] as const) {
+          const rawValue = patch[axis];
+          if (rawValue === undefined) continue;
+          const value = axis.startsWith('scale') ? clamp(rawValue, 0.1, 10000) : rawValue;
           if ((clip.keyframes[axis]?.length ?? 0) > 0) next = upsertKeyframe(next, axis, localTime, value);
           else next = { ...next, transform: { ...next.transform, [axis]: value } };
         }
