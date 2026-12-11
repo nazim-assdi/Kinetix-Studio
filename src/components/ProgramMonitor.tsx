@@ -1021,6 +1021,16 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         if (c.kind === 'solid' && c.solidProps) {
           baseW = c.solidProps.width;
           baseH = c.solidProps.height;
+        } else if ((c.kind === 'image' || c.kind === 'video') && c.src) {
+          const media = c.kind === 'image' ? mediaCache.images.get(c.src) : mediaCache.videos.get(c.src);
+          const sourceWidth = c.kind === 'image' ? media?.naturalWidth : media?.videoWidth;
+          const sourceHeight = c.kind === 'image' ? media?.naturalHeight : media?.videoHeight;
+          if ((sourceWidth ?? 0) > 0 && (sourceHeight ?? 0) > 0) {
+            const fitMode = composition.fitMode ?? 'contain';
+            const fitted = getFittedMediaSize(sourceWidth!, sourceHeight!, composition.width, composition.height, fitMode);
+            baseW = fitMode === 'contain' ? fitted.width : composition.width;
+            baseH = fitMode === 'contain' ? fitted.height : composition.height;
+          }
         } else if (c.kind === 'shape' && c.shapeProps) {
           const shapeTransform = evaluateClipTransform(c, playheadTime);
           baseW = Math.max(1, shapeTransform.shapeWidth ?? c.shapeProps.width);
