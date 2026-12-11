@@ -175,6 +175,11 @@ interface ScrubbyNumberInputProps {
 /** Number fields accept unrestricted numeric values and can be edited or scrubbed by dragging. */
 const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, unit = '', ariaLabel, onChange, className }) => {
   const pointer = React.useRef<{ id: number; startX: number; startValue: number; scrubbing: boolean } | null>(null);
+  const editing = React.useRef(false);
+  const [draft, setDraft] = React.useState(String(value));
+  React.useEffect(() => {
+    if (!editing.current && !pointer.current?.scrubbing) setDraft(String(value));
+  }, [value]);
   const roundToStep = (next: number, increment: number) => {
     const precision = Math.min(8, (String(increment).split('.')[1] ?? '').length);
     return Number.isFinite(next) && Math.abs(next) < 1e21 ? Number(next.toFixed(precision)) : next;
@@ -186,7 +191,7 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, un
   };
   return <div className="inline-flex items-center gap-1">
     <input type="number" aria-label={ariaLabel} aria-valuetext={`${value}${unit}`} step={step}
-      value={value} title={`Drag left/right to scrub ${unit || 'value'} · Shift: fine · Alt: fast`}
+      value={draft} title={`Drag left/right to scrub ${unit || 'value'} · Shift: fine · Alt: fast`}
     onPointerDown={(event) => {
       if (event.button !== 0) return;
       pointer.current = { id: event.pointerId, startX: event.clientX, startValue: value, scrubbing: false };
@@ -202,20 +207,43 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, un
       const multiplier = event.shiftKey ? 0.1 : event.altKey ? 10 : 1;
       const increment = Math.max(0.000001, step * multiplier);
       const next = drag.startValue + delta * increment;
-      if (Number.isFinite(next)) onChange(roundToStep(next, increment));
+      if (Number.isFinite(next)) {
+        const rounded = roundToStep(next, increment);
+        setDraft(String(rounded));
+        onChange(rounded);
+      }
     }}
     onPointerUp={finishScrub} onPointerCancel={finishScrub}
+    onFocus={() => { editing.current = true; }}
+    onBlur={(event) => {
+      editing.current = false;
+      const raw = event.currentTarget.value.trim();
+      const next = Number(raw);
+      if (raw !== '' && Number.isFinite(next)) {
+        setDraft(String(next));
+        onChange(next);
+      } else {
+        setDraft(String(value));
+      }
+    }}
     onDoubleClick={(event) => { pointer.current = null; event.currentTarget.focus(); }}
     onKeyDown={(event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
+      const current = Number(draft);
       const increment = event.shiftKey ? step * 0.1 : event.altKey ? step * 10 : step;
-      const next = value + (event.key === 'ArrowRight' ? 1 : -1) * increment;
-      if (Number.isFinite(next)) onChange(roundToStep(next, increment));
+      const next = (Number.isFinite(current) ? current : value) + (event.key === 'ArrowRight' ? 1 : -1) * increment;
+      if (Number.isFinite(next)) {
+        const rounded = roundToStep(next, increment);
+        setDraft(String(rounded));
+        onChange(rounded);
+      }
     }}
     onChange={(event) => {
-      const next = Number(event.target.value);
-      if (event.target.value !== '' && Number.isFinite(next)) onChange(next);
+      const raw = event.target.value;
+      setDraft(raw);
+      const next = Number(raw);
+      if (raw !== '' && Number.isFinite(next)) onChange(next);
     }}
       className={className} style={{ touchAction: 'none' }} />
     {unit && <span className="shrink-0 text-[9px] font-mono-tabular text-[#6C8DB8]">{unit}</span>}
