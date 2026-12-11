@@ -200,7 +200,7 @@ interface ProgramMonitorProps {
   onMoveClipCanvas: (clipId: string, x: number, y: number, z?: number) => void;
   onSetClip3D: (clipId: string, enabled: boolean) => void;
   onSetAnchorCanvas: (clipId: string, anchorX: number, anchorY: number) => void;
-  onTransformClipCanvas: (clipId: string, patch: { scale?: number; rotation?: number; rotationX?: number; rotationY?: number }) => void;
+  onTransformClipCanvas: (clipId: string, patch: { scale?: number; scaleX?: number; scaleY?: number; scaleZ?: number; rotation?: number; rotationX?: number; rotationY?: number }) => void;
   onResizeShapeCanvas: (clipId: string, width: number, height: number) => void;
   onUpdateMaskCanvas: (clipId: string, mask: LayerMask) => void;
   onRotoBrushSelect?: (clipId: string, seeds: RotoBrushSeed[], action: 'new' | 'add' | 'subtract', playheadTime: number, aiMode: RotoAiMode) => void;
@@ -699,6 +699,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     | { mode: 'move'; clipId: string; startClientX: number; startClientY: number; origX: number; origY: number }
     | { mode: 'resize-shape'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'resize-text'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; origScale: number; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
+    | { mode: 'resize-scale'; clipId: string; startClientX: number; startClientY: number; origWidth: number; origHeight: number; origScale: number; origScaleX: number; origScaleY: number; is3D: boolean; signX: number; signY: number; rotationRad: number; scaleX: number; scaleY: number }
     | { mode: 'rotate'; clipId: string; centerX: number; centerY: number; startAngle: number; origRotation: number }
     | { mode: 'rotate-axis'; clipId: string; axis: OrbitRotationAxis; centerX: number; centerY: number; startAngle: number; origRotation: number; origRotationX: number; origRotationY: number; promoteTo3D?: boolean }
     | { mode: 'move-anchor'; clipId: string; startClientX: number; startClientY: number; origAnchorX: number; origAnchorY: number; rotationRad: number; scaleX: number; scaleY: number }
@@ -1115,7 +1116,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             )
           );
           const cornersVisible = projectedCorners.every((point) => point.visible);
-          if (cornersVisible && c.id === selectedClipId && tool === 'select' && (c.kind === 'shape' || c.kind === 'text')) {
+          if (cornersVisible && c.id === selectedClipId && tool === 'select' && !['audio', 'camera', 'light', 'adjustment', 'null'].includes(c.kind)) {
             const midpoint = (a: number, b: number) => (a + b) * 0.5;
             const quadCenter = {
               x: projectedCorners.reduce((sum, point) => sum + point.x, 0) / 4,
@@ -1342,7 +1343,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       return;
     }
 
-    if (tool === 'select' && hitClip.id === selectedClipId && hitClip.is3D && hitInfo.projectedResizeHandle && (hitClip.kind === 'shape' || hitClip.kind === 'text')) {
+    if (tool === 'select' && hitClip.id === selectedClipId && hitClip.is3D && hitInfo.projectedResizeHandle &&
+      !['audio', 'camera', 'light', 'adjustment', 'null'].includes(hitClip.kind)) {
       const handle = hitInfo.projectedResizeHandle;
       if (hitClip.kind === 'shape' && hitClip.shapeProps) {
         const shapeTransform = evaluateClipTransform(hitClip, playheadTime);
@@ -1352,18 +1354,26 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           origHeight: shapeTransform.shapeHeight ?? hitClip.shapeProps.height,
           signX: handle.x, signY: handle.y, rotationRad, scaleX: layerScaleX, scaleY: layerScaleY,
         };
-      } else {
+      } else if (hitClip.kind === 'text') {
         dragRef.current = {
           mode: 'resize-text', clipId: hitClip.id, startClientX: e.clientX, startClientY: e.clientY,
           origWidth: baseWidth, origHeight: baseHeight, origScale: transform.scale,
           signX: handle.x, signY: handle.y, rotationRad, scaleX: layerScaleX, scaleY: layerScaleY,
+        };
+      } else {
+        dragRef.current = {
+          mode: 'resize-scale', clipId: hitClip.id, startClientX: e.clientX, startClientY: e.clientY,
+          origWidth: baseWidth, origHeight: baseHeight, origScale: transform.scale,
+          origScaleX: transform.scaleX ?? transform.scale, origScaleY: transform.scaleY ?? transform.scale,
+          is3D: true, signX: handle.x, signY: handle.y, rotationRad, scaleX: layerScaleX, scaleY: layerScaleY,
         };
       }
       canvas.setPointerCapture(e.pointerId);
       return;
     }
 
-    if (tool === 'select' && hitClip.id === selectedClipId && !hitClip.is3D && (hitClip.kind === 'shape' || hitClip.kind === 'text')) {
+    if (tool === 'select' && hitClip.id === selectedClipId && !hitClip.is3D &&
+      !['audio', 'camera', 'light', 'adjustment', 'null'].includes(hitClip.kind)) {
       const minScale = Math.max(0.01, Math.min(Math.abs(layerScaleX), Math.abs(layerScaleY)));
       const radius = 12 / minScale;
       const rotateDistance = 34 / Math.max(0.01, Math.abs(layerScaleY));
@@ -1406,7 +1416,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             scaleX: layerScaleX,
             scaleY: layerScaleY,
           };
-        } else {
+        } else if (hitClip.kind === 'text') {
           dragRef.current = {
             mode: 'resize-text',
             clipId: hitClip.id,
@@ -1415,6 +1425,24 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             origWidth: baseWidth,
             origHeight: baseHeight,
             origScale: transform.scale,
+            signX: handle.x,
+            signY: handle.y,
+            rotationRad,
+            scaleX: layerScaleX,
+            scaleY: layerScaleY,
+          };
+        } else {
+          dragRef.current = {
+            mode: 'resize-scale',
+            clipId: hitClip.id,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            origWidth: baseWidth,
+            origHeight: baseHeight,
+            origScale: transform.scale,
+            origScaleX: transform.scaleX ?? transform.scale,
+            origScaleY: transform.scaleY ?? transform.scale,
+            is3D: false,
             signX: handle.x,
             signY: handle.y,
             rotationRad,
@@ -1654,7 +1682,21 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       const ratioX = drag.signX === 0 ? 1 : Math.max(0.02, (drag.origWidth + unscaledDx * 2 * drag.signX) / drag.origWidth);
       const ratioY = drag.signY === 0 ? 1 : Math.max(0.02, (drag.origHeight + unscaledDy * 2 * drag.signY) / drag.origHeight);
       const ratio = drag.signX === 0 ? ratioY : drag.signY === 0 ? ratioX : Math.max(ratioX, ratioY);
-      onTransformClipCanvas(drag.clipId, { scale: Math.max(1, drag.origScale * ratio) });
+      onTransformClipCanvas(drag.clipId, { scale: Math.max(0.1, drag.origScale * ratio) });
+      return;
+    }
+    if (drag.mode === 'resize-scale') {
+      const ratioX = drag.signX === 0 ? 1 : Math.max(0.02, (drag.origWidth + unscaledDx * 2 * drag.signX) / drag.origWidth);
+      const ratioY = drag.signY === 0 ? 1 : Math.max(0.02, (drag.origHeight + unscaledDy * 2 * drag.signY) / drag.origHeight);
+      if (drag.is3D) {
+        onTransformClipCanvas(drag.clipId, {
+          scaleX: Math.max(0.1, drag.origScaleX * ratioX),
+          scaleY: Math.max(0.1, drag.origScaleY * ratioY),
+        });
+      } else {
+        const ratio = drag.signX === 0 ? ratioY : drag.signY === 0 ? ratioX : Math.max(ratioX, ratioY);
+        onTransformClipCanvas(drag.clipId, { scale: Math.max(0.1, drag.origScale * ratio) });
+      }
       return;
     }
     if (!('origMask' in drag)) return;
