@@ -51,6 +51,12 @@ declare global {
       removeGeminiApiKey: () => Promise<boolean>;
       listSystemFonts: () => Promise<string[]>;
       getFilePath: (file: File) => string;
+      installTemporalRoto: () => Promise<{ installed: true; output: string }>;
+      beginTemporalRoto: (request: { width: number; height: number; rgba: Uint8Array; alpha: Uint8Array }) =>
+        Promise<{ width: number; height: number; alpha: Uint8Array; device: 'cpu' | 'cuda'; frameIndex: number }>;
+      stepTemporalRoto: (request: { width: number; height: number; rgba: Uint8Array; alpha?: Uint8Array }) =>
+        Promise<{ width: number; height: number; alpha: Uint8Array; device: 'cpu' | 'cuda'; frameIndex: number }>;
+      endTemporalRoto: () => Promise<boolean>;
       decodeAudioFile: (sourcePath: string) => Promise<{ sampleRate: 48000; channelCount: 2; samples: Float32Array } | null>;
       generateProxy: (request: {
         assetId: string; sourcePath: string; duration: number; fps: number;

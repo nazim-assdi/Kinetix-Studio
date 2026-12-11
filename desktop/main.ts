@@ -15,6 +15,7 @@ import { startServer } from '../server';
 import { ProxyMediaManager, type ProxyMediaRequest } from './proxyMedia';
 import { decodeAudioFileToFloat32Pcm } from './ffmpegAudioDecoder';
 import { isAllowedOfflineCoreRequest } from './offlineNetworkPolicy';
+import { TemporalRotoWorker, resolveTemporalRotoPaths } from './temporalRotoWorker';
 
 let localServer: Server | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -22,6 +23,15 @@ let quitting = false;
 let envGeminiApiKey = '';
 let proxyMediaManager: ProxyMediaManager | null = null;
 let audioStudioActive = false;
+let temporalRotoWorker: TemporalRotoWorker | null = null;
+const temporalRotoPaths = () => resolveTemporalRotoPaths(app.isPackaged, process.resourcesPath, app.getAppPath(), app.getPath('userData'));
+const getTemporalRotoWorker = () => {
+  if (!temporalRotoWorker) {
+    const paths = temporalRotoPaths();
+    temporalRotoWorker = new TemporalRotoWorker(paths.pythonPath, paths.workerPath, paths.cachePath);
+  }
+  return temporalRotoWorker;
+};
 
 ipcMain.on('kinetix:audio-studio:set-active', (event, active: unknown) => {
   if (event.sender !== mainWindow?.webContents) return;
@@ -1004,6 +1014,57 @@ ipcMain.handle('kinetix:proxy-generate', async (_event, request: ProxyMediaReque
   };
 });
 
+
+ipcMain.handle('kinetix:temporal-roto:install', async (event) => {
+  if (event.sender !== mainWindow?.webContents) throw new Error('Temporal Roto setup is only available from the Kinetix Editor window.');
+  if (process.platform !== 'win32') throw new Error('One-click Temporal Roto setup currently supports Windows.');
+  const paths = temporalRotoPaths();
+  await access(paths.setupPath);
+  await access(paths.workerPath);
+  await mkdir(paths.runtimeRoot, { recursive: true });
+  const result = await execFileAsync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', paths.setupPath,
+    '-RuntimeRoot', paths.runtimeRoot, '-WorkerPath', paths.workerPath,
+  ], { windowsHide: true, timeout: 45 * 60 * 1000, maxBuffer: 16 * 1024 * 1024 });
+  temporalRotoWorker?.stop();
+  temporalRotoWorker = null;
+  return { installed: true as const, output: String(result.stdout ?? '').slice(-6000) };
+});
+
+function validateTemporalRotoFrameRequest(event: Electron.IpcMainInvokeEvent, request: {
+  width?: number; height?: number; rgba?: Uint8Array; alpha?: Uint8Array;
+}) {
+  if (event.sender !== mainWindow?.webContents) throw new Error('Temporal Roto frames can only be sent by the Kinetix Editor window.');
+  const width = Math.floor(Number(request?.width));
+  const height = Math.floor(Number(request?.height));
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 8 || height < 8 ||
+      width > 640 || height > 640 || width * height > 409600) throw new Error('Temporal Roto accepts frames up to 640×640 pixels.');
+  if (!(request.rgba instanceof Uint8Array) || request.rgba.byteLength !== width * height * 4) throw new Error('Temporal Roto received an invalid RGBA frame.');
+  if (request.alpha !== undefined && (!(request.alpha instanceof Uint8Array) || request.alpha.byteLength !== width * height)) throw new Error('Temporal Roto received an invalid correction matte.');
+  return { width, height, rgba: request.rgba, alpha: request.alpha };
+}
+
+ipcMain.handle('kinetix:temporal-roto:begin', async (event, request: {
+  width: number; height: number; rgba: Uint8Array; alpha: Uint8Array;
+}) => {
+  const frame = validateTemporalRotoFrameRequest(event, request);
+  if (!frame.alpha) throw new Error('Temporal Roto needs an initial matte.');
+  return getTemporalRotoWorker().begin({ width: frame.width, height: frame.height, rgba: frame.rgba, alpha: frame.alpha });
+});
+
+ipcMain.handle('kinetix:temporal-roto:step', async (event, request: {
+  width: number; height: number; rgba: Uint8Array; alpha?: Uint8Array;
+}) => {
+  const frame = validateTemporalRotoFrameRequest(event, request);
+  return getTemporalRotoWorker().step(frame);
+});
+
+ipcMain.handle('kinetix:temporal-roto:close', async (event) => {
+  if (event.sender !== mainWindow?.webContents) throw new Error('Temporal Roto session close is not authorized.');
+  if (!temporalRotoWorker) return true;
+  return temporalRotoWorker.close();
+});
+
 ipcMain.handle('kinetix:audio-decode', async (event, sourcePathInput: unknown) => {
   if (event.sender !== mainWindow?.webContents) {
     throw new Error('Audio decoding is only available from the Kinetix Editor window.');
@@ -1780,6 +1841,8 @@ app.on('activate', () => {
 app.on('before-quit', () => {
   quitting = true;
   proxyMediaManager?.cancelAll();
+  temporalRotoWorker?.stop();
+  temporalRotoWorker = null;
   // Native OFX code runs outside Electron. Stop every active worker before
   // the host exits so plug-ins cannot keep orphaned render processes alive.
   for (const worker of openFxWorkers.values()) stopOpenFxWorker(worker);

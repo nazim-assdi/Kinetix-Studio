@@ -49,6 +49,13 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
   getFilePath: (file: File): string => webUtils.getPathForFile(file),
+  installTemporalRoto: (): Promise<{ installed: true; output: string }> =>
+    ipcRenderer.invoke('kinetix:temporal-roto:install'),
+  beginTemporalRoto: (request: { width: number; height: number; rgba: Uint8Array; alpha: Uint8Array }) =>
+    ipcRenderer.invoke('kinetix:temporal-roto:begin', request) as Promise<{ width: number; height: number; alpha: Uint8Array; device: 'cpu' | 'cuda'; frameIndex: number }>,
+  stepTemporalRoto: (request: { width: number; height: number; rgba: Uint8Array; alpha?: Uint8Array }) =>
+    ipcRenderer.invoke('kinetix:temporal-roto:step', request) as Promise<{ width: number; height: number; alpha: Uint8Array; device: 'cpu' | 'cuda'; frameIndex: number }>,
+  endTemporalRoto: (): Promise<boolean> => ipcRenderer.invoke('kinetix:temporal-roto:close'),
   decodeAudioFile: (sourcePath: string): Promise<{ sampleRate: 48000; channelCount: 2; samples: Float32Array } | null> =>
     ipcRenderer.invoke('kinetix:audio-decode', sourcePath),
   generateProxy: (request: {
