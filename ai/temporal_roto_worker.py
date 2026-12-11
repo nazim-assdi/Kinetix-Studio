@@ -84,7 +84,8 @@ def step_session(request: dict[str, Any]) -> dict[str, Any]:
     width, height = int(request.get("width", 0)), int(request.get("height", 0))
     if (height, width) != FRAME_SIZE: raise ValueError("Frame dimensions changed during Temporal Roto tracking.")
     image = prepare_frame(width, height, request.get("rgba", ""))
-    inputs = PROCESSOR(images=image, return_tensors="pt").to(DEVICE)
+    inputs = PROCESSOR(images=image, device=DEVICE, return_tensors="pt").to(DEVICE)
+    original_size = tuple(int(value) for value in inputs.original_sizes[0])
     frame_index = FRAME_INDEX + 1
     anchor = request.get("alpha")
     if anchor is not None:
