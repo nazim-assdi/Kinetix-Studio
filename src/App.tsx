@@ -2505,7 +2505,11 @@ export default function App() {
         }
 
         const modelName = aiMode === 'person' ? 'MODNet portrait' : 'ISNet general object';
-        setRotoAiStatus('Loading ' + modelName + ' · first use downloads model…');
+        if (aiMode === 'temporal') {
+          setRotoAiStatus('SAM 2.1 Tiny · seed matte ready; run Propagate');
+        } else {
+          setRotoAiStatus('Loading ' + modelName + ' · first use downloads model…');
+        }
         const guidedAlpha = segmentRotoSubject(rgba, frameCanvas.width, frameCanvas.height, {
           foregroundSeeds,
           backgroundSeeds,
@@ -2514,18 +2518,20 @@ export default function App() {
           iterations: 2,
         });
         let alpha = guidedAlpha;
-        try {
-          const ai = await segmentRotoAiMatteFromRgba(rgba, frameCanvas.width, frameCanvas.height, aiMode);
-          const aiForegroundRatio = ai.alpha.reduce((sum, value) => sum + (value > 127 ? 1 : 0), 0) / ai.alpha.length;
-          if (aiForegroundRatio > 0.001 && aiForegroundRatio < 0.985) {
-            alpha = combineRotoAiMattes(ai.alpha, guidedAlpha, frameCanvas.width, frameCanvas.height, foregroundSeeds, backgroundSeeds);
-            setRotoAiStatus((aiMode === 'person' ? 'MODNet Person + Hair' : 'ISNet General Object') + ' · ' + ai.backend.toUpperCase());
-          } else {
-            setRotoAiStatus('No clear foreground · brush-guided mode');
+        if (aiMode !== 'temporal') {
+          try {
+            const ai = await segmentRotoAiMatteFromRgba(rgba, frameCanvas.width, frameCanvas.height, aiMode);
+            const aiForegroundRatio = ai.alpha.reduce((sum, value) => sum + (value > 127 ? 1 : 0), 0) / ai.alpha.length;
+            if (aiForegroundRatio > 0.001 && aiForegroundRatio < 0.985) {
+              alpha = combineRotoAiMattes(ai.alpha, guidedAlpha, frameCanvas.width, frameCanvas.height, foregroundSeeds, backgroundSeeds);
+              setRotoAiStatus((aiMode === 'person' ? 'MODNet Person + Hair' : 'ISNet General Object') + ' · ' + ai.backend.toUpperCase());
+            } else {
+              setRotoAiStatus('No clear foreground · brush-guided mode');
+            }
+          } catch (error) {
+            console.warn(modelName + ' model unavailable; keeping brush-guided matte.', error);
+            setRotoAiStatus(modelName + ' unavailable · guided fallback');
           }
-        } catch (error) {
-          console.warn(modelName + ' model unavailable; keeping brush-guided matte.', error);
-          setRotoAiStatus(modelName + ' unavailable · guided fallback');
         }
 
         const nextFrame: RotoBrushFrame = {
@@ -2560,6 +2566,23 @@ export default function App() {
     const queued = rotoStrokeQueueRef.current.then(processStroke, processStroke);
     rotoStrokeQueueRef.current = queued.then(() => undefined, () => undefined);
   }, [composition, mediaCache, updateClipById]);
+
+
+  const handleInstallTemporalRoto = useCallback(async () => {
+    const desktop = window.kinetixDesktop;
+    if (!desktop?.installTemporalRoto) {
+      throw new Error('Install the Kinetix Windows desktop application to set up the optional SAM 2.1 Tiny engine.');
+    }
+    setRotoAiStatus('Installing SAM 2.1 Tiny · Python runtime and model download…');
+    try {
+      await desktop.installTemporalRoto();
+      setRotoAiStatus('SAM 2.1 Tiny installed · select Temporal Video and paint a seed');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Temporal Roto installation failed.';
+      setRotoAiStatus(message.slice(0, 160));
+      throw error;
+    }
+  }, []);
 
   const handlePropagateRotoBrush = useCallback(async (
     clipId: string,
@@ -2667,83 +2690,141 @@ export default function App() {
     let lastAiReanchorIndex = startIndex;
     let aiReanchorCount = 0;
     const aiMode = clip.rotoBrush.aiMode ?? 'person';
+    const temporalMode = aiMode === 'temporal';
+    const temporalDesktop = window.kinetixDesktop;
+    if (temporalMode && (!temporalDesktop?.beginTemporalRoto || !temporalDesktop.stepTemporalRoto || !temporalDesktop.endTemporalRoto)) {
+      throw new Error('Temporal Roto requires the Kinetix Windows desktop application. Open the desktop build to use SAM 2.1 Tiny.');
+    }
     const workTotal = Math.max(1, totalFrames - 1);
+    const makeTemporalFrame = (frame: { width: number; height: number; rgba: Uint8ClampedArray }) => {
+      const scale = Math.min(1, 640 / Math.max(frame.width, frame.height));
+      if (scale >= 1) return { width: frame.width, height: frame.height, rgba: new Uint8Array(frame.rgba) };
+      const source = document.createElement('canvas');
+      source.width = frame.width;
+      source.height = frame.height;
+      const sourceContext = source.getContext('2d', { willReadFrequently: true });
+      if (!sourceContext) throw new Error('Could not prepare a frame for Temporal Roto.');
+      sourceContext.putImageData(new ImageData(new Uint8ClampedArray(frame.rgba), frame.width, frame.height), 0, 0);
+      const width = Math.max(8, Math.round(frame.width * scale));
+      const height = Math.max(8, Math.round(frame.height * scale));
+      const resized = document.createElement('canvas');
+      resized.width = width;
+      resized.height = height;
+      const resizedContext = resized.getContext('2d', { willReadFrequently: true });
+      if (!resizedContext) throw new Error('Could not resize a frame for Temporal Roto.');
+      resizedContext.imageSmoothingEnabled = true;
+      resizedContext.imageSmoothingQuality = 'high';
+      resizedContext.drawImage(source, 0, 0, width, height);
+      return { width, height, rgba: new Uint8Array(resizedContext.getImageData(0, 0, width, height).data) };
+    };
 
     try {
       const startFrame = await captureFrame(startIndex);
       for (const direction of [1, -1] as const) {
+        let temporalSessionActive = false;
         let previousPixels = startFrame.rgba;
         let previousAlpha = decodeRotoAlpha(seedFrame.alpha);
         let previousMaskWidth = seedFrame.width;
         let previousMaskHeight = seedFrame.height;
         let previousFrameIndex = startIndex;
 
-        for (let frameIndex = startIndex + direction; frameIndex >= 0 && frameIndex < totalFrames; frameIndex += direction) {
-          const current = await captureFrame(frameIndex);
-          const localSourceDelta = Math.abs(current.sourceTime - sourceTimeAt(previousFrameIndex));
-          const tolerance = Math.max(0.001, localSourceDelta * 0.58);
-          const manualAnchor = retainedManualFrames
-            .filter((frame) => Math.abs(frame.time - current.sourceTime) <= tolerance)
-            .sort((a, b) => Math.abs(a.time - current.sourceTime) - Math.abs(b.time - current.sourceTime))[0];
+        if (temporalMode && temporalDesktop) {
+          const modelFrame = makeTemporalFrame(startFrame);
+          const seedAlpha = resizeRotoAlphaMask(previousAlpha, seedFrame.width, seedFrame.height, modelFrame.width, modelFrame.height);
+          const started = await temporalDesktop.beginTemporalRoto({ ...modelFrame, alpha: seedAlpha });
+          temporalSessionActive = true;
+          setRotoAiStatus('SAM 2.1 Tiny · temporal memory active · ' + started.device.toUpperCase());
+        }
 
-          if (manualAnchor) {
-            previousAlpha = decodeRotoAlpha(manualAnchor.alpha);
-            previousMaskWidth = manualAnchor.width;
-            previousMaskHeight = manualAnchor.height;
-          } else {
-            const propagated = propagateRotoMatteFrame(
-              previousPixels,
-              current.rgba,
-              current.width,
-              current.height,
-              previousAlpha,
-              previousMaskWidth,
-              previousMaskHeight,
-              192
-            );
-            let trackedAlpha = propagated.alpha;
-            const aiReanchorInterval = Math.max(5, Math.round(fps * 0.5));
-            if (
-              isRotoAiModelReady(aiMode) &&
-              propagated.confidence < 0.34 &&
-              Math.abs(frameIndex - lastAiReanchorIndex) >= aiReanchorInterval
-            ) {
-              try {
-                const ai = await segmentRotoAiMatteFromRgba(current.rgba, current.width, current.height, aiMode);
-                const aiFlowAlpha = resizeRotoAlphaMask(ai.alpha, current.width, current.height, propagated.width, propagated.height);
-                trackedAlpha = combineRotoAiMattes(
-                  aiFlowAlpha, propagated.alpha, propagated.width, propagated.height,
-                  propagated.foregroundSeeds, propagated.backgroundSeeds
-                );
-                lastAiReanchorIndex = frameIndex;
-                aiReanchorCount++;
-                setRotoAiStatus((aiMode === 'person' ? 'MODNet' : 'ISNet') + ' re-anchoring · ' + ai.backend.toUpperCase());
-              } catch (error) {
-                console.warn('AI matte re-anchoring skipped; retaining optical-flow result.', error);
-                lastAiReanchorIndex = frameIndex;
-              }
+        try {
+          for (let frameIndex = startIndex + direction; frameIndex >= 0 && frameIndex < totalFrames; frameIndex += direction) {
+            const current = await captureFrame(frameIndex);
+            const localSourceDelta = Math.abs(current.sourceTime - sourceTimeAt(previousFrameIndex));
+            const tolerance = Math.max(0.001, localSourceDelta * 0.58);
+            const manualAnchor = retainedManualFrames
+              .filter((frame) => Math.abs(frame.time - current.sourceTime) <= tolerance)
+              .sort((a, b) => Math.abs(a.time - current.sourceTime) - Math.abs(b.time - current.sourceTime))[0];
+
+            let temporalAlpha: Uint8Array | null = null;
+            if (temporalMode && temporalDesktop) {
+              const modelFrame = makeTemporalFrame(current);
+              const correctionAlpha = manualAnchor
+                ? resizeRotoAlphaMask(decodeRotoAlpha(manualAnchor.alpha), manualAnchor.width, manualAnchor.height, modelFrame.width, modelFrame.height)
+                : undefined;
+              const temporalResult = await temporalDesktop.stepTemporalRoto({
+                ...modelFrame,
+                ...(correctionAlpha ? { alpha: correctionAlpha } : {}),
+              });
+              temporalAlpha = resizeRotoAlphaMask(
+                temporalResult.alpha, temporalResult.width, temporalResult.height, current.width, current.height
+              );
+              setRotoAiStatus('SAM 2.1 Tiny · frame ' + (processed + 1) + ' · temporal memory');
             }
-            generatedFrames.push({
-              time: current.sourceTime,
-              width: propagated.width,
-              height: propagated.height,
-              alpha: encodeRotoAlpha(trackedAlpha),
-              foregroundSeeds: propagated.foregroundSeeds,
-              backgroundSeeds: propagated.backgroundSeeds,
-              propagated: true,
-              confidence: Number(propagated.confidence.toFixed(3)),
-            });
-            previousAlpha = trackedAlpha;
-            previousMaskWidth = propagated.width;
-            previousMaskHeight = propagated.height;
-          }
 
-          previousPixels = current.rgba;
-          previousFrameIndex = frameIndex;
-          processed++;
-          onProgress(processed / workTotal);
-          // Let the UI paint progress and allow the user to keep using the editor between frames.
-          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+            if (manualAnchor) {
+              previousAlpha = decodeRotoAlpha(manualAnchor.alpha);
+              previousMaskWidth = manualAnchor.width;
+              previousMaskHeight = manualAnchor.height;
+            } else {
+              const propagated = propagateRotoMatteFrame(
+                previousPixels,
+                current.rgba,
+                current.width,
+                current.height,
+                previousAlpha,
+                previousMaskWidth,
+                previousMaskHeight,
+                192
+              );
+              let trackedAlpha = temporalAlpha
+                ? resizeRotoAlphaMask(temporalAlpha, current.width, current.height, propagated.width, propagated.height)
+                : propagated.alpha;
+              const aiReanchorInterval = Math.max(5, Math.round(fps * 0.5));
+              if (
+                !temporalMode &&
+                aiMode !== 'temporal' &&
+                isRotoAiModelReady(aiMode) &&
+                propagated.confidence < 0.34 &&
+                Math.abs(frameIndex - lastAiReanchorIndex) >= aiReanchorInterval
+              ) {
+                try {
+                  const ai = await segmentRotoAiMatteFromRgba(current.rgba, current.width, current.height, aiMode);
+                  const aiFlowAlpha = resizeRotoAlphaMask(ai.alpha, current.width, current.height, propagated.width, propagated.height);
+                  trackedAlpha = combineRotoAiMattes(
+                    aiFlowAlpha, propagated.alpha, propagated.width, propagated.height,
+                    propagated.foregroundSeeds, propagated.backgroundSeeds
+                  );
+                  lastAiReanchorIndex = frameIndex;
+                  aiReanchorCount++;
+                  setRotoAiStatus((aiMode === 'person' ? 'MODNet' : 'ISNet') + ' re-anchoring · ' + ai.backend.toUpperCase());
+                } catch (error) {
+                  console.warn('AI matte re-anchoring skipped; retaining optical-flow result.', error);
+                  lastAiReanchorIndex = frameIndex;
+                }
+              }
+              generatedFrames.push({
+                time: current.sourceTime,
+                width: propagated.width,
+                height: propagated.height,
+                alpha: encodeRotoAlpha(trackedAlpha),
+                foregroundSeeds: propagated.foregroundSeeds,
+                backgroundSeeds: propagated.backgroundSeeds,
+                propagated: true,
+                ...(temporalMode ? {} : { confidence: Number(propagated.confidence.toFixed(3)) }),
+              });
+              previousAlpha = trackedAlpha;
+              previousMaskWidth = propagated.width;
+              previousMaskHeight = propagated.height;
+            }
+
+            previousPixels = current.rgba;
+            previousFrameIndex = frameIndex;
+            processed++;
+            onProgress(processed / workTotal);
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+          }
+        } finally {
+          if (temporalSessionActive && temporalDesktop) await temporalDesktop.endTemporalRoto().catch(() => undefined);
         }
       }
     } finally {
@@ -2759,8 +2840,9 @@ export default function App() {
       frames: merged,
     };
     updateClipById(clipId, (current) => ({ ...current, rotoBrush: nextRotoBrush }), true);
-    if (aiReanchorCount > 0) setRotoAiStatus('AI re-anchored ' + aiReanchorCount + ' uncertain frame(s)');
-    else if (isRotoAiModelReady(aiMode)) {
+    if (temporalMode) setRotoAiStatus('SAM 2.1 Tiny · temporally tracked ' + generatedFrames.filter((frame) => frame.propagated).length + ' frame(s)');
+    else if (aiReanchorCount > 0) setRotoAiStatus('AI re-anchored ' + aiReanchorCount + ' uncertain frame(s)');
+    else if (aiMode !== 'temporal' && isRotoAiModelReady(aiMode)) {
       setRotoAiStatus((aiMode === 'person' ? 'MODNet' : 'ISNet') + ' AI · ' + getRotoAiBackend(aiMode).toUpperCase());
     }
     return generatedFrames.filter((frame) => frame.propagated).length;
@@ -5440,6 +5522,7 @@ export default function App() {
                 onResizeShapeCanvas={handleResizeShapeCanvas} onUpdateMaskCanvas={handleUpdateMaskCanvas}
                 onRotoBrushSelect={handleRotoBrushSelect}
                 rotoAiStatus={rotoAiStatus}
+                onInstallTemporalRoto={handleInstallTemporalRoto}
                 onUpdatePaintStroke={handleUpdatePaintStroke}
                 onCreatePathClip={handleCreatePathClip}
                 onBeginMotionPathEdit={() => {
