@@ -587,6 +587,36 @@ test('explicit axis scale keyframes remain independent of uniform Scale animatio
   assert.equal(middle.scaleZ, 150);
 });
 
+test('2D uniform Scale ignores stale static 3D axis scale values', () => {
+  const clip = makeClip({
+    is3D: false,
+    transform: {
+      x: 0, y: 0, z: 0, scale: 125, scaleX: 350, scaleY: 225, scaleZ: 175,
+      rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
+    },
+  });
+  const transform = evaluateClipTransform(clip, clip.start + 1);
+  assert.equal(transform.scale, 125);
+  assert.equal(transform.scaleX, 125);
+  assert.equal(transform.scaleY, 125);
+  assert.equal(transform.scaleZ, 125);
+});
+
+test('3D axis scale values remain independent from uniform Scale', () => {
+  const clip = makeClip({
+    is3D: true,
+    transform: {
+      x: 0, y: 0, z: 0, scale: 125, scaleX: 350, scaleY: 225, scaleZ: 175,
+      rotation: 0, rotationX: 0, rotationY: 0, opacity: 100,
+    },
+  });
+  const transform = evaluateClipTransform(clip, clip.start + 1);
+  assert.equal(transform.scale, 125);
+  assert.equal(transform.scaleX, 350);
+  assert.equal(transform.scaleY, 225);
+  assert.equal(transform.scaleZ, 175);
+});
+
 test('adjacent-frame keyframes are preserved and shape dimensions can be animated', () => {
   const shape = makeClip({
     kind: 'shape',
