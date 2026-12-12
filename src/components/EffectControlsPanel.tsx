@@ -1650,13 +1650,15 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   aria-label="System Font Family"
                   value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}
                   onChange={async (event) => {
+                    const textProps = selectedClip.textProps;
+                    if (!textProps) return;
                     const fontFamily = event.target.value;
                     await ensureCanvasTextFontLoaded({
                       family: fontFamily,
-                      sampleText: selectedClip.textProps.text,
-                      fontSize: selectedClip.textProps.fontSize,
-                      fontWeight: selectedClip.textProps.fontWeight,
-                      fontStyle: selectedClip.textProps.fontStyle,
+                      sampleText: textProps.text,
+                      fontSize: textProps.fontSize,
+                      fontWeight: textProps.fontWeight,
+                      fontStyle: textProps.fontStyle,
                     });
                     onUpdateTextProps(selectedClip.id, {
                       fontFamily,
