@@ -68,6 +68,7 @@ import {
   createCompanionAudioClip,
   dedupeEffectStack,
   duplicateClip,
+  pasteTimelineClipsAtTime,
   findAvailableTrackForInsertion,
   freezeFrameClip,
   rippleDeleteClip,
@@ -468,6 +469,7 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+  const [timelineClipClipboard, setTimelineClipClipboard] = useState<TimelineClip[]>([]);
   const [selectedProjectAssetIds, setSelectedProjectAssetIds] = useState<string[]>([]);
 
   const [exportOpen, setExportOpen] = useState(false);
@@ -2331,6 +2333,25 @@ export default function App() {
     },
     [clips, tracks, commitHistory]
   );
+
+  const handleCopyTimelineClips = useCallback((clipIds: string[]) => {
+    const ids = new Set(clipIds);
+    const snapshots = clips.filter((clip) => ids.has(clip.id)).map((clip) =>
+      typeof structuredClone === 'function'
+        ? structuredClone(clip)
+        : JSON.parse(JSON.stringify(clip)) as TimelineClip
+    );
+    if (snapshots.length > 0) setTimelineClipClipboard(snapshots);
+  }, [clips]);
+
+  const handlePasteTimelineClips = useCallback(() => {
+    const pasted = pasteTimelineClipsAtTime(timelineClipClipboard, tracks, playheadRef.current);
+    if (pasted.length === 0) return;
+    commitHistory(tracks, [...clips, ...pasted]);
+    const ids = pasted.map((clip) => clip.id);
+    setSelectedClipIds(ids);
+    setSelectedClipId(ids[0] ?? null);
+  }, [timelineClipClipboard, tracks, clips, commitHistory]);
 
   const handleFreezeFrameClip = useCallback(
     (clipId: string) => {
@@ -5592,6 +5613,9 @@ export default function App() {
           onMoveClip={handleMoveClip}
           onMoveClips={handleMoveClips}
           onDeleteClips={handleDeleteClips}
+          onCopyClips={handleCopyTimelineClips}
+          onPasteClips={handlePasteTimelineClips}
+          canPasteClips={timelineClipClipboard.length > 0}
           onSetClipSpeed={handleSetClipsSpeed}
           onUpdateSpeedRamp={(clipId, points) =>
             updateClipById(clipId, (clip) => ({ ...clip, speedRamp: [...points] }), true)
