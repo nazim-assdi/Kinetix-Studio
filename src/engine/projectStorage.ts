@@ -43,6 +43,16 @@ async function readLibraryIndex(store: IDBObjectStore): Promise<ProjectLibraryEn
   });
 }
 
+/** Ask the browser to retain the editor's IndexedDB project store between sessions. */
+export async function requestPersistentProjectStorage(): Promise<boolean> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.persist) return false;
+  try {
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}
+
 export async function saveProjectToIndexedDb(payload: SavedProjectPayload): Promise<void> {
   const db = await openProjectDatabase();
   try {
