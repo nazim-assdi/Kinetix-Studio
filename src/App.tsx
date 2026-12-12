@@ -3102,13 +3102,13 @@ export default function App() {
     const eligible = clips.filter((clip) => {
       const track = tracks.find((item) => item.id === clip.trackId);
       return selectedIds.has(clip.id) && !clip.locked && !track?.locked &&
-        !['audio', 'camera', 'light', 'adjustment', 'null', 'file'].includes(clip.kind) &&
-        time >= clip.start && time <= clip.start + clip.duration;
+        !['audio', 'camera', 'light', 'adjustment', 'null', 'file'].includes(clip.kind);
     });
     if (!eligible.length) return;
 
     const bounds = eligible.map((clip) => {
-      const transform = evaluateClipTransform(clip, time);
+      const clipTime = clamp(time, clip.start, clip.start + clip.duration);
+      const transform = evaluateClipTransform(clip, clipTime);
       let width = composition.width;
       let height = composition.height;
       if (clip.kind === 'shape' && clip.shapeProps) {
@@ -3155,7 +3155,7 @@ export default function App() {
     const nextClips = clips.map((clip) => {
       const position = byId.get(clip.id);
       if (!position || clip.locked) return clip;
-      const localTime = clamp(time - clip.start, 0, clip.duration);
+      const localTime = clamp(time, clip.start, clip.start + clip.duration) - clip.start;
       let next = clip;
       if ((clip.keyframes.x?.length ?? 0) > 0) next = upsertKeyframe(next, 'x', localTime, position.x);
       else next = { ...next, transform: { ...next.transform, x: position.x } };
