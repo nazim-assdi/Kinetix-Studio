@@ -320,6 +320,9 @@ interface TimelinePanelProps {
   onSetTransitionAtEditPoint?: (incomingClipId: string, transition: TimelineTransition | null) => void;
   onMoveClips?: (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => void;
   onDeleteClips?: (clipIds: string[]) => void;
+  onCopyClips?: (clipIds: string[]) => void;
+  onPasteClips?: () => void;
+  canPasteClips?: boolean;
   onSetClipSpeed?: (clipIds: string[], speed: number, options?: ClipSpeedChangeOptions) => void;
   onUpdateSpeedRamp?: (clipId: string, points: SpeedRampPoint[]) => void;
   onToggleLayerSwitch?: (clipId: string, flag: 'enabled' | 'locked' | 'solo' | 'is3D' | 'motionBlur') => void;
@@ -387,6 +390,9 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   onSetTransitionAtEditPoint,
   onMoveClips,
   onDeleteClips,
+  onCopyClips,
+  onPasteClips,
+  canPasteClips = false,
   onSetClipSpeed,
   onUpdateSpeedRamp,
   onToggleLayerSwitch,
@@ -858,6 +864,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const [selectedClipIds, setSelectedClipIds] = useState<string[]>(selectedClipId ? [selectedClipId] : []);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
       const selectedTransitionClip = selectedTransitionIncomingId
@@ -916,29 +923,44 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         const sourceSelection = selectedKfGroup.length ? selectedKfGroup : selectedKf ? [selectedKf] : [];
         const sourceClipId = sourceSelection[0]?.clipId;
         const sourceClip = sourceClipId ? clips.find((item) => item.id === sourceClipId) : null;
-        if (!sourceClip) return;
-        const keyframes = sourceSelection
+        const keyframes = sourceClip ? sourceSelection
           .filter((item) => item.clipId === sourceClip.id)
           .map((item) => {
             const keyframe = sourceClip.keyframes[item.prop]?.find((kf) => kf.id === item.kfId);
             return keyframe ? { prop: item.prop, time: keyframe.time, value: keyframe.value, easing: keyframe.easing } : null;
           })
-          .filter((item): item is { prop: AnimatableProperty; time: number; value: number; easing: EasingType } => Boolean(item));
-        if (keyframes.length === 0) return;
-        event.preventDefault();
-        setKeyframeClipboard(keyframes);
-      } else if (event.key.toLowerCase() === 'v' && keyframeClipboard?.length && selectedClipId && onPasteKeyframes) {
-        const targetClip = clips.find((item) => item.id === selectedClipId);
-        if (!targetClip) return;
-        event.preventDefault();
-        onPasteKeyframes(targetClip.id, keyframeClipboard, clamp(playheadTime - targetClip.start, 0, targetClip.duration));
+          .filter((item): item is { prop: AnimatableProperty; time: number; value: number; easing: EasingType } => Boolean(item)) : [];
+        if (keyframes.length > 0) {
+          event.preventDefault();
+          setKeyframeClipboard(keyframes);
+          return;
+        }
+        const layerIds = selectedClipIds.length > 0 ? selectedClipIds : selectedClipId ? [selectedClipId] : [];
+        if (layerIds.length > 0 && onCopyClips) {
+          event.preventDefault();
+          onCopyClips(layerIds);
+        }
+      } else if (event.key.toLowerCase() === 'v') {
+        if (keyframeClipboard?.length && selectedClipId && onPasteKeyframes) {
+          const targetClip = clips.find((item) => item.id === selectedClipId);
+          if (targetClip) {
+            event.preventDefault();
+            onPasteKeyframes(targetClip.id, keyframeClipboard, clamp(playheadTime - targetClip.start, 0, targetClip.duration));
+            return;
+          }
+        }
+        if (canPasteClips && onPasteClips) {
+          event.preventDefault();
+          onPasteClips();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     selectedTransitionIncomingId, transitionClipboard, composition.fps, tracks, clips, onSetTransitionAtEditPoint,
-    selectedKf, selectedKfGroup, keyframeClipboard, selectedClipId, playheadTime, onPasteKeyframes, onDeleteKeyframe, selectedGap, onDeleteGap,
+    selectedKf, selectedKfGroup, keyframeClipboard, selectedClipId, selectedClipIds, playheadTime,
+    onPasteKeyframes, onCopyClips, onPasteClips, canPasteClips, onDeleteKeyframe, selectedGap, onDeleteGap,
   ]);
 
   useEffect(() => {
@@ -3355,7 +3377,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         const menuAction = (label: string, callback: () => void, disabled = false) => <button key={label} type="button" role="menuitem" disabled={disabled} onClick={callback} className="w-full rounded px-2.5 py-1.5 text-left text-[11px] text-[#D9E2EE] hover:bg-[#27354A] disabled:cursor-not-allowed disabled:opacity-35">{label}</button>;
         return <div data-kinetix-layer-context-menu role="menu" aria-label="Timeline layer actions" onPointerDown={(event) => event.stopPropagation()} className="fixed z-[10001] w-56 overflow-hidden rounded-lg border border-[#3A4B62] bg-[#151B25] p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.6)]" style={{ left: layerContextMenu.x, top: layerContextMenu.y }}>
           <div className="truncate px-2.5 py-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-[#8DBBFA]">{targetClip?.name ?? 'Timeline Layer'}</div>
-          {menuAction(targetClip?.enabled === false ? 'Show Layer' : 'Hide Layer', () => { targetIds.forEach((id) => onToggleLayerSwitch?.(id, 'enabled')); setLayerContextMenu(null); }, !targetClip)}
+          {menuAction('Copy Layers  ·  Ctrl+C', () => { onCopyClips?.(targetIds); setLayerContextMenu(null); }, !onCopyClips || !targetClip)}
+           {menuAction('Paste Layers  ·  Ctrl+V', () => { onPasteClips?.(); setLayerContextMenu(null); }, !canPasteClips || !onPasteClips)}
+           <div className="my-1 border-t border-[#2C394B]" />
+           {menuAction(targetClip?.enabled === false ? 'Show Layer' : 'Hide Layer', () => { targetIds.forEach((id) => onToggleLayerSwitch?.(id, 'enabled')); setLayerContextMenu(null); }, !targetClip)}
           {menuAction(targetClip?.locked ? 'Unlock Layer' : 'Lock Layer', () => { targetIds.forEach((id) => onToggleLayerSwitch?.(id, 'locked')); setLayerContextMenu(null); }, !targetClip)}
           <div className="my-1 border-t border-[#2C394B]" />
           {menuAction(`Nest / Parent Group (${targetIds.length})`, () => { onNestSelection?.(targetIds); setLayerContextMenu(null); }, !onNestSelection)}
