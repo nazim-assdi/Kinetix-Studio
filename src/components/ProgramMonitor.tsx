@@ -38,6 +38,7 @@ import {
   ViewportOrbitState,
 } from '../types/editor';
 import { formatTimecode } from '../engine/timecode';
+import { buildCanvasFontShorthand, ensureCanvasTextFontLoaded } from '../engine/textFonts';
 import { evaluateClipMask, evaluateClipTransform, getClipSourceElapsedTime } from '../engine/keyframes';
 import { applyMotionPresetToClip } from '../data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from '../engine/catalogVariants';
@@ -93,7 +94,7 @@ function getTextLayerFrameSize(textProps: NonNullable<TimelineClip['textProps']>
   const pathRadius = Math.max(80, Math.min(1200, textProps.textPathRadius ?? 360));
   const pathAmplitude = Math.max(0, Math.min(240, textProps.textPathAmplitude ?? 24));
   const prefix = textProps.fontStyle === 'italic' ? 'italic ' : '';
-  const font = [prefix, textProps.fontWeight, textProps.fontSize + 'px', '"' + (textProps.fontFamily ?? 'Plus Jakarta Sans') + '", sans-serif'].filter(Boolean).join(' ');
+  const font = buildCanvasFontShorthand(textProps.fontFamily ?? 'Plus Jakarta Sans', textProps.fontWeight, textProps.fontSize, textProps.fontStyle ?? 'normal');
   if (!context) {
     const width = Math.max(120, ...lines.map((line) => line.length * textProps.fontSize * 0.65)) + padding * 2;
     return { width, height: Math.max(48, lines.length * leading + padding * 2) };
@@ -653,6 +654,35 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [editingTimecode, setEditingTimecode] = useState(false);
   const [timecodeDraft, setTimecodeDraft] = useState(() => formatTimecode(playheadTime, composition.fps));
   const handleMediaLoaded = React.useCallback(() => setRenderTick((value) => value + 1), []);
+  const textFontLoadSignature = clips
+    .filter((clip) => clip.kind === 'text' && clip.textProps)
+    .map((clip) => {
+      const props = clip.textProps!;
+      const asset = props.fontAssetData;
+      return [
+        props.fontFamily ?? 'Plus Jakarta Sans',
+        props.fontAssetName ?? '',
+        asset ? asset.length + ':' + asset.slice(0, 24) + ':' + asset.slice(-24) : 'system',
+        props.fontWeight,
+        props.fontStyle ?? 'normal',
+      ].join(':');
+    })
+    .join('|');
+  useEffect(() => {
+    let cancelled = false;
+    const textLayers = clips.filter((clip) => clip.kind === 'text' && clip.textProps);
+    void Promise.all(textLayers.map((clip) => ensureCanvasTextFontLoaded({
+      family: clip.textProps?.fontFamily ?? 'Plus Jakarta Sans',
+      assetData: clip.textProps?.fontAssetData,
+      sampleText: clip.textProps?.text,
+      fontSize: clip.textProps?.fontSize,
+      fontWeight: clip.textProps?.fontWeight,
+      fontStyle: clip.textProps?.fontStyle,
+    }))).then(() => {
+      if (!cancelled) handleMediaLoaded();
+    });
+    return () => { cancelled = true; };
+  }, [textFontLoadSignature, handleMediaLoaded]);
 
   useEffect(() => {
     if (!editingTimecode) setTimecodeDraft(formatTimecode(playheadTime, composition.fps));
