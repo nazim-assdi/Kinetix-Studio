@@ -94,7 +94,8 @@ import { captureClipFrameForRotoBrush, createMediaCache } from './renderer/canva
 import { combineRotoAiMattes, decodeRotoAlpha, encodeRotoAlpha, segmentRotoSubject } from './engine/rotoBrush';
 import { propagateRotoMatteFrame } from './engine/rotoTracking';
 import { getRotoAiBackend, isRotoAiModelReady, resizeRotoAlphaMask, segmentRotoAiMatteFromRgba } from './engine/aiRotoSegmentation';
-import { loadNamedProject, loadProjectFromIndexedDb, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
+import { loadNamedProject, loadProjectFromIndexedDb, requestPersistentProjectStorage, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
+import { AUTO_PROXY_MAX_HEIGHT, getVideoPosterSize, shouldAutoGenerateProxy } from './engine/automation';
 import { orderFusionEffectIds } from './engine/fusionGraph';
 import { evaluateColorNodeGraph } from './engine/colorGraph';
 import { createTimelineTransition, findAdjacentOutgoingClip, resolveTransitionPairForClip } from './engine/transitions';
@@ -456,6 +457,10 @@ export default function App() {
     try { return window.localStorage.getItem('kinetix_autosave_enabled_v1') !== 'false'; }
     catch { return true; }
   });
+  const [autoProxyEnabled, setAutoProxyEnabled] = useState(() => {
+    try { return window.localStorage.getItem('kinetix_auto_proxy_enabled_v1') !== 'false'; }
+    catch { return true; }
+  });
   const [projectStorageReady, setProjectStorageReady] = useState(false);
   const [sequenceSetupOpen, setSequenceSetupOpen] = useState(false);
   const [sequenceSetupMode, setSequenceSetupMode] = useState<'create' | 'edit' | 'launch'>('create');
@@ -684,6 +689,15 @@ export default function App() {
   const portableMediaCacheRef = useRef(new Map<string, string>());
   const autosaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const autosaveRevisionRef = useRef(0);
+  const assetsRef = useRef(assets);
+  assetsRef.current = assets;
+  const proxyJobsRef = useRef(new Set<string>());
+  const autoProxyQueueRef = useRef<string[]>([]);
+  const autoProxyQueuedRef = useRef(new Set<string>());
+  const autoProxyAttemptedRef = useRef(new Set<string>());
+  const autoProxyRunningRef = useRef(false);
+  const autoProxyEnabledRef = useRef(autoProxyEnabled);
+  autoProxyEnabledRef.current = autoProxyEnabled;
 
   useEffect(() => {
     const unsubscribe = window.kinetixDesktop?.onProxyProgress((update) => {
@@ -755,10 +769,16 @@ export default function App() {
     if (!projectStorageReady) return;
     try {
       window.localStorage.setItem('kinetix_autosave_enabled_v1', String(autoSaveEnabled));
+      window.localStorage.setItem('kinetix_auto_proxy_enabled_v1', String(autoProxyEnabled));
     } catch {
       // The setting is session-local when browser storage is disabled.
     }
-  }, [autoSaveEnabled, projectStorageReady]);
+  }, [autoSaveEnabled, autoProxyEnabled, projectStorageReady]);
+
+  useEffect(() => {
+    if (!projectStorageReady) return;
+    void requestPersistentProjectStorage();
+  }, [projectStorageReady]);
 
   // Debounced project autosave. Imported media is embedded once and cached so
   // repeated edits do not repeatedly decode large blob URLs.
@@ -813,6 +833,52 @@ export default function App() {
   }, [
     projectStorageReady, autoSaveEnabled, sequenceSetupOpen, composition, tracks, clips, assets, markers, workArea, compositionStack,
     currentProjectId, currentProjectName, currentProjectFolder, sharedSceneDocument,
+  ]);
+
+  // Flush a fresh project snapshot when Kinetix is backgrounded or the window closes.
+  // The normal debounced autosave remains the main save path.
+  useEffect(() => {
+    if (!projectStorageReady || !autoSaveEnabled || sequenceSetupOpen) return;
+    const flush = () => {
+      const revision = ++autosaveRevisionRef.current;
+      const task = autosaveQueueRef.current.catch(() => undefined).then(async () => {
+        if (revision !== autosaveRevisionRef.current) return;
+        try {
+          const payload = await createPortableProjectPayload({
+            composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument,
+          }, portableMediaCacheRef.current, true);
+          if (revision !== autosaveRevisionRef.current) return;
+          try {
+            window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(createCompactAutosave(payload)));
+          } catch {
+            // IndexedDB is the durable fallback when localStorage is full.
+          }
+          await saveProjectToIndexedDb(payload);
+          if (currentProjectId) {
+            await saveNamedProject(payload, {
+              id: currentProjectId,
+              name: currentProjectName || composition.name,
+              folder: currentProjectFolder,
+            }).catch((error) => console.warn('Background named-project save failed:', error));
+          }
+        } catch (error) {
+          console.warn('Background project autosave could not finish:', error);
+        }
+      });
+      autosaveQueueRef.current = task;
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, [
+    projectStorageReady, autoSaveEnabled, sequenceSetupOpen, composition, tracks, clips, assets, markers,
+    workArea, compositionStack, sharedSceneDocument, currentProjectId, currentProjectName, currentProjectFolder,
   ]);
 
   const commitHistory = useCallback(
@@ -1761,12 +1827,19 @@ export default function App() {
     });
   };
 
-  const handleGenerateProxy = useCallback(async (asset: ProjectAsset) => {
+  const handleGenerateProxy = useCallback(async (
+    asset: ProjectAsset,
+    options: { silent?: boolean } = {},
+  ) => {
     const desktop = window.kinetixDesktop;
     if (!desktop?.generateProxy || !asset.sourcePath) {
-      window.alert('Proxy generation requires the Kinetix desktop app. Re-import this video from the desktop Project Bin to register its source file.');
+      const error = new Error('Proxy generation requires the Kinetix desktop app and an imported source file.');
+      if (!options.silent) window.alert(error.message);
+      else console.warn(error.message, asset.name);
       return;
     }
+    if (proxyJobsRef.current.has(asset.id)) return;
+    proxyJobsRef.current.add(asset.id);
     setProxyProgress((previous) => ({ ...previous, [asset.id]: 0 }));
     try {
       const proxy = await desktop.generateProxy({
@@ -1776,7 +1849,7 @@ export default function App() {
         fps: composition.fps,
         width: asset.width,
         height: asset.height,
-        maxHeight: 540,
+        maxHeight: AUTO_PROXY_MAX_HEIGHT,
       });
       setAssets((previous) => previous.map((item) => item.id === asset.id
         ? { ...item, proxyId: proxy.id, proxySrc: proxy.src }
@@ -1784,11 +1857,17 @@ export default function App() {
       setClips((previous) => previous.map((clip) => clip.assetId === asset.id
         ? { ...clip, proxyId: proxy.id, proxySrc: proxy.src }
         : clip));
-      setSaveBadgeText(`Preview proxy ready · ${asset.name}`);
+      setSaveBadgeText(`${options.silent ? 'Auto proxy ready' : 'Preview proxy ready'} · ${asset.name}`);
       window.setTimeout(() => setSaveBadgeText(null), 2400);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Could not create preview proxy media.');
+      if (options.silent) {
+        console.warn('Automatic preview proxy failed:', asset.name, error);
+        setSaveBadgeText(`Auto proxy failed · ${asset.name}`);
+      } else {
+        window.alert(error instanceof Error ? error.message : 'Could not create preview proxy media.');
+      }
     } finally {
+      proxyJobsRef.current.delete(asset.id);
       setProxyProgress((previous) => {
         const next = { ...previous };
         delete next[asset.id];
@@ -1796,6 +1875,36 @@ export default function App() {
       });
     }
   }, [composition.fps]);
+
+  // Sequential queue keeps proxy transcoding within modest CPU/RAM budgets.
+  useEffect(() => {
+    if (!autoProxyEnabled || !window.kinetixDesktop?.generateProxy) return;
+    assets.filter(shouldAutoGenerateProxy).forEach((asset) => {
+      if (autoProxyAttemptedRef.current.has(asset.id) || autoProxyQueuedRef.current.has(asset.id)) return;
+      autoProxyQueueRef.current.push(asset.id);
+      autoProxyQueuedRef.current.add(asset.id);
+    });
+    if (autoProxyRunningRef.current || autoProxyQueueRef.current.length === 0) return;
+
+    const drainQueue = async () => {
+      if (autoProxyRunningRef.current) return;
+      autoProxyRunningRef.current = true;
+      try {
+        while (autoProxyQueueRef.current.length > 0 && autoProxyEnabledRef.current) {
+          const assetId = autoProxyQueueRef.current.shift();
+          if (!assetId) continue;
+          autoProxyQueuedRef.current.delete(assetId);
+          const asset = assetsRef.current.find((item) => item.id === assetId);
+          if (!asset || !shouldAutoGenerateProxy(asset) || asset.proxySrc) continue;
+          autoProxyAttemptedRef.current.add(assetId);
+          await handleGenerateProxy(asset, { silent: true });
+        }
+      } finally {
+        autoProxyRunningRef.current = false;
+      }
+    };
+    void drainQueue();
+  }, [assets, autoProxyEnabled, handleGenerateProxy]);
 
   const handleImportFiles = (fileList: FileList) => {
     Array.from(fileList).forEach((file) => {
@@ -1878,24 +1987,59 @@ export default function App() {
       } else if (mime.startsWith('video/')) {
         const vid = document.createElement('video');
         vid.preload = 'metadata';
+        vid.muted = true;
+        vid.playsInline = true;
         vid.src = url;
         vid.onloadedmetadata = () => {
           const dur =
             Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 6;
-          setAssets((prev) => [
-            {
-              id: `asset_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-              name: file.name,
-              kind: 'video',
-              src: url,
-              sourcePath: desktopSourcePath,
-              duration: Number(dur.toFixed(2)),
-              width: vid.videoWidth,
-              height: vid.videoHeight,
-              ...importedFileMetadata,
-            },
-            ...prev,
-          ]);
+          const assetId = `asset_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+          const importedAsset: ProjectAsset = {
+            id: assetId,
+            name: file.name,
+            kind: 'video',
+            src: url,
+            sourcePath: desktopSourcePath,
+            duration: Number(dur.toFixed(2)),
+            width: vid.videoWidth,
+            height: vid.videoHeight,
+            ...importedFileMetadata,
+          };
+          setAssets((prev) => [importedAsset, ...prev]);
+
+          // Capture a small local poster image for the Project Bin automatically.
+          const capturePoster = () => {
+            try {
+              const size = getVideoPosterSize(vid.videoWidth, vid.videoHeight);
+              const poster = document.createElement('canvas');
+              poster.width = size.width;
+              poster.height = size.height;
+              const context = poster.getContext('2d');
+              if (!context || !vid.videoWidth || !vid.videoHeight) return;
+              context.drawImage(vid, 0, 0, size.width, size.height);
+              const thumbnail = poster.toDataURL('image/jpeg', 0.78);
+              setAssets((previous) => previous.map((item) => item.id === assetId
+                ? { ...item, thumbnail }
+                : item));
+            } catch (error) {
+              console.debug('Video poster capture skipped:', error);
+            } finally {
+              vid.pause();
+              vid.removeAttribute('src');
+              vid.load();
+            }
+          };
+          const posterTime = Math.max(0, Math.min(dur * 0.12, 1));
+          vid.addEventListener('seeked', capturePoster, { once: true });
+          try {
+            if (posterTime <= 0.001) {
+              vid.addEventListener('loadeddata', capturePoster, { once: true });
+            } else {
+              vid.currentTime = posterTime;
+            }
+          } catch {
+            vid.removeEventListener('seeked', capturePoster);
+          }
         };
       } else if (mime.startsWith('audio/')) {
         const aud = new Audio(url);
@@ -5095,6 +5239,8 @@ export default function App() {
               proxySupported={Boolean(window.kinetixDesktop?.generateProxy)}
               proxyProgress={proxyProgress}
               onGenerateProxy={handleGenerateProxy}
+              autoProxyEnabled={autoProxyEnabled}
+              onToggleAutoProxyEnabled={() => setAutoProxyEnabled((enabled) => !enabled)}
               onUpdateSelectedTextProps={(patch: Partial<TextLayerProps>) => {
                 if (!selectedClip) return;
                 updateClipById(selectedClip.id, (clip) => clip.textProps
