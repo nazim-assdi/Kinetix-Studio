@@ -58,6 +58,8 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   endTemporalRoto: (): Promise<boolean> => ipcRenderer.invoke('kinetix:temporal-roto:close'),
   decodeAudioFile: (sourcePath: string): Promise<{ sampleRate: 48000; channelCount: 2; samples: Float32Array } | null> =>
     ipcRenderer.invoke('kinetix:audio-decode', sourcePath),
+  decodeAudioSegment: (request: { sourcePath: string; startSeconds: number; durationSeconds: number }): Promise<{ sampleRate: 16000; samples: Float32Array } | null> =>
+    ipcRenderer.invoke('kinetix:audio-decode-segment', request),
   generateProxy: (request: {
     assetId: string; sourcePath: string; duration: number; fps: number;
     width?: number; height?: number; maxHeight?: number;
