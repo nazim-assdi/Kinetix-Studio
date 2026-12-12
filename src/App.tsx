@@ -2475,7 +2475,7 @@ export default function App() {
       });
       const result = splitClipsAtTime(currentClips, editableIds, splitTime);
       if (result.splitCount === 0) return;
-      commitHistory(currentTracks, result.currentClips);
+      commitHistory(currentTracks, result.clips);
       setSelectedClipIds(result.rightClipIds);
       setSelectedClipId(result.rightClipIds[0] ?? null);
     },
@@ -2585,14 +2585,16 @@ export default function App() {
 
   const handleFreezeFrameClip = useCallback(
     (clipId: string) => {
-      const target = clips.find((c) => c.id === clipId);
-      if (!target || target.locked || tracks.find((track) => track.id === target.trackId)?.locked) return;
+      const currentClips = clipsRef.current;
+      const currentTracks = tracksRef.current;
+      const target = currentClips.find((c) => c.id === clipId);
+      if (!target || target.locked || currentTracks.find((track) => track.id === target.trackId)?.locked) return;
       const evalT = evaluateClipTransform(target, playheadRef.current);
       const frozen = freezeFrameClip(target, playheadRef.current, evalT);
-      commitHistory(tracks, [...clips, frozen]);
+      commitHistory(currentTracks, [...currentClips, frozen]);
       setSelectedClipId(frozen.id);
     },
-    [clips, tracks, commitHistory]
+    [commitHistory]
   );
 
   const handleUpdateProperty = useCallback(
