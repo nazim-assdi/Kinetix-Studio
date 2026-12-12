@@ -1092,11 +1092,11 @@ test('motion presets preserve the layer scale, opacity and editable text font si
     assert.equal(animated.textProps?.fontSize, 200, presetId + ' must not rewrite text font size');
     const scaleFrames = animated.keyframes.scale ?? [];
     if (scaleFrames.length) {
-      assert.equal(scaleFrames[scaleFrames.length - 1].value, 240, presetId + ' must return to the user's scale');
+      assert.equal(scaleFrames[scaleFrames.length - 1].value, 240, presetId + " must return to the user scale");
     }
     const opacityFrames = animated.keyframes.opacity ?? [];
     if (opacityFrames.length) {
-      assert.equal(opacityFrames[opacityFrames.length - 1].value, 68, presetId + ' must return to the user's opacity');
+      assert.equal(opacityFrames[opacityFrames.length - 1].value, 68, presetId + " must return to the user opacity");
       assert.ok(opacityFrames.every((frame) => frame.value >= 0 && frame.value <= 68),
         presetId + ' opacity animation must respect the layer opacity baseline');
     }
