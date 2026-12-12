@@ -34,6 +34,7 @@ import { evaluateColorNodeGraph } from '../engine/colorGraph';
 import { findAdjacentOutgoingClip, getTransitionProgress } from '../engine/transitions';
 import { shouldRenderVisualLayer, shouldUseCameraLayer, shouldUseLightLayer } from '../engine/layerSwitches';
 import { getTextAnimatorDefinition } from '../data/textAnimators';
+import { buildCanvasFontShorthand } from '../engine/textFonts';
 import { evaluateTextAnimatorProperty, evaluateTextAnimatorColor, evaluateTextAnimatorWeights, evaluateTextContentAtTime, evaluateTextTrimPathValue, mixTextColor } from '../engine/textAnimator';
 import { applyCubeLutToCanvas } from '../engine/lut';
 import {
@@ -152,7 +153,7 @@ function getTextFluidPreview(
     maskContext.clearRect(0, 0, maskWidth, maskHeight);
     const scale = Math.min((maskWidth - 6) / Math.max(1, fontSize * Math.max(1, text.length) * 0.62), (maskHeight - 8) / Math.max(1, fontSize * 1.5));
     const scaledFontSize = Math.max(4, fontSize * scale);
-    maskContext.font = `${fontWeight} ${scaledFontSize}px "${fontFamily}", sans-serif`;
+    maskContext.font = buildCanvasFontShorthand(fontFamily, Number(fontWeight) || 400, scaledFontSize);
     maskContext.textAlign = 'center';
     maskContext.textBaseline = 'middle';
     maskContext.fillStyle = '#FFFFFF';
@@ -3995,8 +3996,12 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         animGradientPreset = 0;
       }
 
-      const fontStylePrefix = tp.fontStyle === 'italic' ? 'italic ' : '';
-      renderCtx.font = [fontStylePrefix, tp.fontWeight, tp.fontSize + 'px', '"' + (tp.fontFamily ?? 'Plus Jakarta Sans') + '", sans-serif'].filter(Boolean).join(' ');
+      renderCtx.font = buildCanvasFontShorthand(
+        tp.fontFamily ?? 'Plus Jakarta Sans',
+        tp.fontWeight,
+        tp.fontSize,
+        tp.fontStyle ?? 'normal',
+      );
       renderCtx.textAlign = tp.align === 'justify' ? 'left' : tp.align;
       renderCtx.textBaseline = 'middle';
       if ('letterSpacing' in renderCtx) {
