@@ -566,7 +566,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     );
     return filtered;
   }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets]);
-  const filteredAnimationPresets = filteredPacks.filter((item) => item.category === 'Animation');
   const filteredEffectPresetGroups = Array.from(new Set(filteredEffectPresets.map((preset) =>
     EFFECT_LIBRARY.find((effect) => effect.type === preset.effectType)?.category ?? 'Looks'
   ))).map((category) => ({
@@ -1105,122 +1104,18 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <div className="space-y-3">
             <div className="rounded-xl border border-[#303A49] bg-gradient-to-br from-[#202735] via-[#171C25] to-[#14171D] p-3 shadow-[0_8px_24px_rgba(0,0,0,0.18)]">
               <div className="flex items-center justify-between gap-2">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#A9B8D0]">System Typography</div>
+                <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#A9B8D0]">Font Browser</div>
                 <span className="rounded-full border border-[#3A4A60] bg-[#202B3B] px-2 py-0.5 text-[10px] font-mono-tabular text-[#BBD4F5]">{systemFonts.length} fonts</span>
               </div>
               {selectedTextProps ? (
-                <>
-                  <div className="mt-3 rounded-lg border border-[#35445A] bg-[#0E1219] px-3 py-2.5">
-                    <div className="text-[10px] text-[#8493A8]">Selected typeface</div>
-                    <div className="mt-1 truncate text-xl text-[#F0F4FA]" style={{ fontFamily: selectedTextProps.fontFamily ?? 'Arial, sans-serif' }}>Aa Bb 123</div>
-                    <div className="mt-1 truncate text-[10px] text-[#9BAAC0]">{selectedTextProps.fontFamily ?? 'Arial'} · {selectedTextProps.fontSize}px</div>
-                  </div>
-                  <div className="mt-2 grid grid-cols-2 gap-2">
-                    <label className="text-[10px] text-[#9AA8BB]">Size
-                      <input
-                        aria-label="Text Font Size"
-                        type="number"
-                        min={8}
-                        max={512}
-                        value={selectedTextProps.fontSize}
-                        onChange={(event) => onUpdateSelectedTextProps({ fontSize: Math.max(8, Math.min(512, Number(event.target.value) || 8)) })}
-                        className="mt-1 w-full rounded-md border border-[#354052] bg-[#0E1219] px-2 py-1.5 text-xs text-white outline-none focus:border-[#5B8ED9]"
-                      />
-                    </label>
-                    <label className="text-[10px] text-[#9AA8BB]">Variable Font Weight · {selectedTextProps.fontWeight}
-                      <input
-                        aria-label="Variable Font Weight"
-                        type="range"
-                        min={100}
-                        max={900}
-                        step={1}
-                        value={selectedTextProps.fontWeight}
-                        onChange={(event) => onUpdateSelectedTextProps({ fontWeight: Number(event.target.value) })}
-                        className="mt-2 w-full accent-[#60A5FA]"
-                      />
-                    </label>
-                  </div>
-                  <div className="mt-2 grid grid-cols-3 gap-1">
-                    {(['left', 'center', 'right'] as const).map((align) => (
-                      <button
-                        key={align}
-                        type="button"
-                        onClick={() => onUpdateSelectedTextProps({ align })}
-                        aria-pressed={selectedTextProps.align === align}
-                        className={`rounded-md border px-2 py-1.5 text-[10px] capitalize transition-colors ${selectedTextProps.align === align ? 'border-[#5B8ED9] bg-[#263A57] text-white' : 'border-[#354052] bg-[#111720] text-[#9BAAC0] hover:text-white'}`}
-                      >{align}</button>
-                    ))}
-                  </div>
-                  <div className="mt-2 space-y-2 rounded-lg border border-[#35445A] bg-[#111720] p-2.5">
-                    <div className="text-[9px] font-semibold uppercase tracking-[0.12em] text-[#8FA5C2]">Advanced Typography</div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="text-[9px] text-[#9AA8BB]">Letter Spacing · {selectedTextProps.letterSpacing}px
-                        <input type="range" min={-10} max={60} step={0.5} value={selectedTextProps.letterSpacing}
-                          onChange={(event) => onUpdateSelectedTextProps({ letterSpacing: Number(event.target.value) })}
-                          className="mt-1 w-full accent-[#60A5FA]" />
-                      </label>
-                      <label className="text-[9px] text-[#9AA8BB]">Line Height · {Math.round(selectedTextProps.lineHeight ?? selectedTextProps.fontSize * 1.22)}px
-                        <input type="range" min={12} max={240} step={1} value={selectedTextProps.lineHeight ?? selectedTextProps.fontSize * 1.22}
-                          onChange={(event) => onUpdateSelectedTextProps({ lineHeight: Number(event.target.value) })}
-                          className="mt-1 w-full accent-[#60A5FA]" />
-                      </label>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button type="button" onClick={() => onUpdateSelectedTextProps({ fontStyle: selectedTextProps.fontStyle === 'italic' ? 'normal' : 'italic' })}
-                        aria-pressed={selectedTextProps.fontStyle === 'italic'}
-                        className={`rounded border px-2 py-1.5 text-[9px] font-semibold ${selectedTextProps.fontStyle === 'italic' ? 'border-[#60A5FA] bg-[#203653] text-white' : 'border-[#354052] bg-[#0E1219] text-[#9BAAC0]'}`}>
-                        Italic {selectedTextProps.fontStyle === 'italic' ? 'On' : 'Off'}
-                      </button>
-                      <label className="text-[9px] text-[#9AA8BB]">Baseline Shift · {selectedTextProps.baselineShift ?? 0}px
-                        <input type="range" min={-120} max={120} step={1} value={selectedTextProps.baselineShift ?? 0}
-                          onChange={(event) => onUpdateSelectedTextProps({ baselineShift: Number(event.target.value) })}
-                          className="mt-1 w-full accent-[#60A5FA]" />
-                      </label>
-                    </div>
-                    <label className="block text-[9px] text-[#9AA8BB]">Text on Path
-                      <select aria-label="Text on Path Style" value={selectedTextProps.textPathMode ?? 'none'}
-                        onChange={(event) => onUpdateSelectedTextProps({ textPathMode: event.target.value as NonNullable<TextLayerProps['textPathMode']> })}
-                        className="mt-1 w-full rounded border border-[#354052] bg-[#0E1219] px-2 py-1.5 text-[10px] text-white">
-                        <option value="none">Straight Baseline</option>
-                        <option value="arc-up">Arc Up</option>
-                        <option value="arc-down">Arc Down</option>
-                        <option value="wave">Wave</option>
-                        <option value="custom">Custom SVG Path</option>
-                      </select>
-                    </label>
-                    {selectedTextProps.textPathMode === 'custom' && (
-                      <label className="block text-[9px] text-[#9AA8BB]">Custom SVG Path Data
-                        <textarea rows={4} spellCheck={false}
-                          value={selectedTextProps.textPathData ?? ''}
-                          placeholder="M 0 180 C 160 20 840 20 1000 180"
-                          onChange={(event) => onUpdateSelectedTextProps({ textPathData: event.target.value.slice(0, 12000) })}
-                          className="mt-1 w-full resize-y rounded border border-[#354052] bg-[#0E1219] px-2 py-1.5 font-mono text-[9px] leading-4 text-white"
-                          aria-label="Custom SVG path data" />
-                        <span className="mt-1 block text-[8px] leading-4 text-[#687B92]">Paste SVG path d data. The text is distributed along the path and rotated to follow its tangent. Invalid paths safely fall back to a straight baseline.</span>
-                      </label>
-                    )}
-                    {(selectedTextProps.textPathMode === 'arc-up' || selectedTextProps.textPathMode === 'arc-down' || selectedTextProps.textPathMode === 'wave') && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="text-[9px] text-[#9AA8BB]">Path Radius / Wavelength · {selectedTextProps.textPathRadius ?? 360}px
-                          <input type="range" min={80} max={1200} step={5} value={selectedTextProps.textPathRadius ?? 360}
-                            onChange={(event) => onUpdateSelectedTextProps({ textPathRadius: Number(event.target.value) })}
-                            className="mt-1 w-full accent-[#60A5FA]" />
-                        </label>
-                        {selectedTextProps.textPathMode === 'wave' && (
-                          <label className="text-[9px] text-[#9AA8BB]">Wave Amplitude · {selectedTextProps.textPathAmplitude ?? 24}px
-                            <input type="range" min={0} max={240} step={1} value={selectedTextProps.textPathAmplitude ?? 24}
-                              onChange={(event) => onUpdateSelectedTextProps({ textPathAmplitude: Number(event.target.value) })}
-                              className="mt-1 w-full accent-[#60A5FA]" />
-                          </label>
-                        )}
-                      </div>
-                    )}
-                    <p className="text-[8px] leading-4 text-[#687B92]">Weight range can use a font's variable weight axis when the selected installed font supports it. Text Animator presets remain available in the Motion / Presets libraries.</p>
-                  </div>
-                </>
+                <div className="mt-3 rounded-lg border border-[#35445A] bg-[#0E1219] px-3 py-3">
+                  <div className="text-[10px] text-[#8493A8]">Selected typeface</div>
+                  <div className="mt-2 truncate text-xl text-[#F0F4FA]" style={{ fontFamily: selectedTextProps.fontFamily ?? 'Arial, sans-serif' }}>Aa Bb 123</div>
+                  <div className="mt-1 truncate text-[10px] text-[#9BAAC0]">{selectedTextProps.fontFamily ?? 'Arial'}</div>
+                </div>
               ) : (
                 <div className="mt-3 rounded-lg border border-dashed border-[#3B4554] bg-[#111720] px-3 py-4 text-center text-[11px] text-[#9BA8BA]">
-                  Select a text layer to apply an installed font
+                  Select a text layer to browse and apply installed fonts
                 </div>
               )}
             </div>
@@ -1427,23 +1322,12 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         {expanded && (
                           <div className="flex items-center gap-2 border-t border-[#30283F] p-2">
                             <div
-                              draggable
-                              onDragStart={(event) => startCoreEffectDrag(event, fx.type)}
-                              className="flex min-h-10 flex-1 cursor-grab items-center gap-2 rounded border border-dashed border-[#67518A] bg-[#201A2E] px-2 text-[10px] text-[#E6D8FF] active:cursor-grabbing"
+                              className="flex min-h-10 flex-1 items-center gap-2 rounded border border-dashed border-[#67518A] bg-[#201A2E] px-2 text-[10px] text-[#E6D8FF]"
                               title={fx.name}
                             >
                               <Sparkles className="h-4 w-4 shrink-0 text-[#C4B5FD]" />
                               <span className="truncate">{fx.name}</span>
                             </div>
-                            <button
-                              type="button"
-                              disabled={disabled}
-                              onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
-                              aria-label={`Apply ${fx.name}`}
-                              className="rounded bg-[#3A2A5A] p-2 text-white hover:bg-[#513879] disabled:opacity-40"
-                            >
-                              <Check className="h-3 w-3" />
-                            </button>
                           </div>
                         )}
                       </div>
@@ -1452,29 +1336,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </div>
               </details>
             ))}
-            {filteredAnimationPresets.length > 0 && (
-              <details className="group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#192231] px-2.5 py-2 text-[10px] font-semibold text-[#C7D7EA] hover:bg-[#202D3E]">
-                  <span>Animation<span className="ml-1.5 text-[9px] font-normal text-[#72839A]">{filteredAnimationPresets.length}</span></span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FA7C5] transition-transform group-open:rotate-180" />
-                </summary>
-                <div className="space-y-1.5 p-2">
-                  {filteredAnimationPresets.slice(0, 8).map((preset) => (
-                    <div key={preset.id} className="flex items-center gap-2 rounded border border-[#2C3543] bg-[#111720] px-2 py-1.5">
-                      <span className="min-w-0 flex-1 truncate text-[10px] text-[#D5DFEC]">{preset.name}</span>
-                      <button type="button" disabled={!selectedClip || selectedClip.kind === 'audio' || selectedClip.kind === 'camera' || selectedClip.kind === 'light'}
-                        onClick={() => onApplyCatalogPreset(preset)}
-                        aria-label={`Apply ${preset.name}`}
-                        className="rounded bg-[#243B5A] p-1.5 text-[#C7E0FF] hover:bg-[#31527A] disabled:opacity-40"><Check className="h-3 w-3" /></button>
-                    </div>
-                  ))}
-                  <button type="button" onClick={() => onChangeTab('packs')}
-                    className="w-full rounded border border-[#34465D] bg-[#18263A] px-2 py-1.5 text-[9px] font-semibold text-[#B9D4F3] hover:bg-[#223651]">
-                    Browse all {filteredAnimationPresets.length} animation presets in Packs
-                  </button>
-                </div>
-              </details>
-            )}
             <details className="group overflow-hidden rounded border border-[#2B3A4A] bg-[#141A22]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#253241] bg-[#192635] px-2.5 py-2 text-[10px] font-semibold text-[#CDE2F4] hover:bg-[#213449]">
                 <span>Audio</span>

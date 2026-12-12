@@ -50,14 +50,6 @@ import { RgbColorControl } from './RgbColorControl';
 import { GradientEditor } from './GradientEditor';
 import { TEXT_DESIGNS } from '../data/textDesigns';
 
-const FALLBACK_SYSTEM_FONTS = [
-  'Arial', 'Arial Black', 'Arial Narrow', 'Aptos', 'Calibri', 'Cambria', 'Candara',
-  'Comic Sans MS', 'Consolas', 'Courier New', 'Georgia', 'Impact', 'Inter',
-  'Montserrat', 'Nirmala UI', 'Noto Sans Bengali', 'Noto Serif Bengali',
-  'Plus Jakarta Sans', 'Roboto', 'Segoe UI', 'SolaimanLipi', 'Kalpurush',
-  'Siyam Rupali', 'Nikosh', 'SutonnyMJ', 'Tahoma', 'Times New Roman',
-  'Trebuchet MS', 'Verdana',
-];
 const TEXT_DESIGN_CATEGORIES = Array.from(new Set(TEXT_DESIGNS.map((preset) => preset.category)));
 
 
@@ -163,6 +155,7 @@ interface EffectControlsPanelProps {
   onClearMotionPath?: (targetClipId: string) => void;
   onSetMotionPathAutoOrient?: (targetClipId: string, enabled: boolean) => void;
   onOpenGraphEditor: () => void;
+  onOpenFontBrowser?: () => void;
   onDeleteClip: (clipId: string) => void;
   panelWidth?: number;
   onSwapDockPanels?: () => void;
@@ -383,6 +376,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onClearMotionPath,
   onSetMotionPathAutoOrient,
   onOpenGraphEditor,
+  onOpenFontBrowser,
   onDeleteClip,
   panelWidth = 320,
   onSwapDockPanels,
@@ -410,22 +404,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   };
   const [motionPathSourceId, setMotionPathSourceId] = React.useState('');
   const [textFontError, setTextFontError] = React.useState('');
-  const [systemFonts, setSystemFonts] = React.useState<string[]>(FALLBACK_SYSTEM_FONTS);
-  React.useEffect(() => {
-    let cancelled = false;
-    const loadSystemFonts = async () => {
-      try {
-        const fonts = await window.kinetixDesktop?.listSystemFonts();
-        if (!cancelled && Array.isArray(fonts) && fonts.length > 0) {
-          setSystemFonts([...new Set([...FALLBACK_SYSTEM_FONTS, ...fonts])].sort((a, b) => a.localeCompare(b)));
-        }
-      } catch {
-        // Browser builds keep the bundled fallback typeface list.
-      }
-    };
-    void loadSystemFonts();
-    return () => { cancelled = true; };
-  }, []);
   const importTextFont = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -1645,37 +1623,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <label className="text-[10px] text-[#9BA1AD]">System Font
-                <select
-                  aria-label="System Font Family"
-                  value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}
-                  onChange={async (event) => {
-                    const textProps = selectedClip.textProps;
-                    if (!textProps) return;
-                    const fontFamily = event.target.value;
-                    await ensureCanvasTextFontLoaded({
-                      family: fontFamily,
-                      sampleText: textProps.text,
-                      fontSize: textProps.fontSize,
-                      fontWeight: textProps.fontWeight,
-                      fontStyle: textProps.fontStyle,
-                    });
-                    onUpdateTextProps(selectedClip.id, {
-                      fontFamily,
-                      fontAssetData: undefined,
-                      fontAssetName: undefined,
-                    });
-                  }}
-                  className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
-                >
-                  <optgroup label={`Installed System Fonts · ${systemFonts.length}`}>
-                    {!systemFonts.includes(selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans') && (
-                      <option value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}>Current · {selectedClip.textProps.fontFamily}</option>
-                    )}
-                    {systemFonts.map((font) => <option key={font} value={font}>{font}</option>)}
-                  </optgroup>
-                </select>
-              </label>
+              <button type="button" onClick={onOpenFontBrowser} disabled={!onOpenFontBrowser}
+                className="flex min-h-[38px] w-full items-center justify-center gap-2 rounded border border-[#3A4E68] bg-[#17263A] px-2 py-2 text-[10px] font-semibold text-[#C9DFFF] hover:bg-[#203653] disabled:opacity-40">
+                Browse Installed Fonts
+              </button>
               <label className="text-[10px] text-[#9BA1AD]">Text Preset
                 <select
                   aria-label="Text Design Preset"

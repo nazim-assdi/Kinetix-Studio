@@ -5767,6 +5767,7 @@ export default function App() {
               onUpdateRotoBrush={handleUpdateRotoBrush}
               onPropagateRotoBrush={handlePropagateRotoBrush}
               onOpenGraphEditor={() => { setGraphEditorTarget(null); setGraphEditorOpen(true); }}
+              onOpenFontBrowser={() => setLeftTab('fonts')}
               onDeleteClip={handleDeleteClip}
               panelWidth={panelLayout[selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls'].w}
               onSwapDockPanels={undefined}
@@ -5844,7 +5845,6 @@ export default function App() {
                 }
                 onUpdateComposition={(patch) => setComposition((prev) => ({ ...prev, ...patch }))}
                 selectionIds={selectedClipIds.length > 1 && selectedClipId && selectedClipIds.includes(selectedClipId) ? selectedClipIds : selectedClipId ? [selectedClipId] : []}
-                onQuickAddText={() => handleQuickAddLayer('text')}
                 onUpdateTextProps={handleUpdateTextProps}
                 onAlignLayers={handleAlignPreviewLayers}
                 onRecordSelectedPose={handleRecordSelectedPose}

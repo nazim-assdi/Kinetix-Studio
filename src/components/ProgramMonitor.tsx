@@ -16,7 +16,6 @@ import {
   Square,
   Check,
   X,
-  Type,
   Diamond,
   ZoomIn,
   ZoomOut,
@@ -241,7 +240,6 @@ interface ProgramMonitorProps {
   onBeginMotionPathEdit?: (clipId: string) => void;
   onUpdateMotionPath?: (clipId: string, points: PathPoint[]) => void;
   onUpdateComposition?: (patch: Partial<CompositionSettings>) => void;
-  onQuickAddText?: () => void;
   onUpdateTextProps?: (clipId: string, patch: Partial<TextLayerProps>) => void;
   onAlignLayers?: (clipIds: string[], alignment: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom') => void;
   onRecordSelectedPose?: (clipId: string) => void;
@@ -493,7 +491,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onBeginMotionPathEdit,
   onUpdateMotionPath,
   onUpdateComposition,
-  onQuickAddText,
   onUpdateTextProps,
   onAlignLayers,
   onRecordSelectedPose,
@@ -2082,7 +2079,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               {tool === 'clone' && <span className="hidden 2xl:inline text-[8px] text-[#A6A4B4]">{cloneSourceRef.current ? 'Alt-click to resample' : 'Alt-click source'}</span>}
             </div>
           )}
-          <button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
           {onAlignLayers && alignmentTargetIds.length > 0 && (
             <details className="relative">
               <summary title="Align selected visual layers in Preview" className="list-none cursor-pointer rounded-md border border-[#35506D] bg-[#142235] px-2 py-1 text-[10px] font-semibold text-[#BBD9FA] hover:bg-[#1D3450]">Align ▾</summary>
