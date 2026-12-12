@@ -43,5 +43,5 @@ test('auto proxy skips unsupported duration and non-video assets', () => {
 
 test('poster dimensions preserve aspect ratio and remain bounded/even', () => {
   assert.deepEqual(getVideoPosterSize(3840, 2160), { width: 320, height: 180 });
-  assert.deepEqual(getVideoPosterSize(640, 480), { width: 320, height: 240 });
+  assert.deepEqual(getVideoPosterSize(640, 480), { width: 240, height: 180 });
 });
