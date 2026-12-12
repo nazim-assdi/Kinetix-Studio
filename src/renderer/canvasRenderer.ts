@@ -3200,6 +3200,17 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
+  // A canvas can retain compositing state between frames if its backing size
+  // does not change. Reset it so opacity, filters and blend state remain local.
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.filter = 'none';
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0)';
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.setLineDash([]);
+  ctx.lineDashOffset = 0;
   mediaCache.nativeOpenFxFrameContext = {
     fps: Math.max(1, Math.min(120, composition.fps || 30)),
     duration: Math.max(0.1, Math.min(3600, composition.duration || 1)),

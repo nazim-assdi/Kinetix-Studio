@@ -127,6 +127,12 @@ export function applyMotionPresetToClip(
 ): TimelineClip {
   const dur = clip.duration;
   const inEnd = Math.min(0.85, dur * 0.45);
+  const baseScale = Number.isFinite(clip.transform.scale) ? clip.transform.scale : 100;
+  const baseOpacity = Number.isFinite(clip.transform.opacity) ? clip.transform.opacity : 100;
+  const baseX = Number.isFinite(clip.transform.x) ? clip.transform.x : 0;
+  const baseZ = Number.isFinite(clip.transform.z) ? clip.transform.z : 0;
+  const baseRotationY = Number.isFinite(clip.transform.rotationY) ? clip.transform.rotationY : 0;
+  const opacityAt = (factor: number) => Math.max(0, Math.min(100, baseOpacity * factor));
   const idSuffix = `${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
 
   switch (presetId) {
@@ -136,12 +142,12 @@ export function applyMotionPresetToClip(
         keyframes: {
           ...clip.keyframes,
           scale: [
-            { id: `kf_p1_${idSuffix}`, time: 0, value: 15, easing: 'elastic' },
-            { id: `kf_p2_${idSuffix}`, time: inEnd, value: 100, easing: 'linear' },
+            { id: `kf_p1_${idSuffix}`, time: 0, value: baseScale * 0.15, easing: 'elastic' },
+            { id: `kf_p2_${idSuffix}`, time: inEnd, value: baseScale, easing: 'linear' },
           ],
           opacity: [
             { id: `kf_o1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
-            { id: `kf_o2_${idSuffix}`, time: Math.min(0.25, inEnd), value: 100, easing: 'linear' },
+            { id: `kf_o2_${idSuffix}`, time: Math.min(0.25, inEnd), value: opacityAt(1), easing: 'linear' },
           ],
         },
       };
@@ -152,12 +158,12 @@ export function applyMotionPresetToClip(
         keyframes: {
           ...clip.keyframes,
           x: [
-            { id: `kf_sx1_${idSuffix}`, time: 0, value: clip.transform.x - 380, easing: 'overshoot' },
-            { id: `kf_sx2_${idSuffix}`, time: inEnd, value: clip.transform.x, easing: 'linear' },
+            { id: `kf_sx1_${idSuffix}`, time: 0, value: baseX - 380, easing: 'overshoot' },
+            { id: `kf_sx2_${idSuffix}`, time: inEnd, value: baseX, easing: 'linear' },
           ],
           opacity: [
             { id: `kf_so1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
-            { id: `kf_so2_${idSuffix}`, time: Math.min(0.3, inEnd), value: 100, easing: 'linear' },
+            { id: `kf_so2_${idSuffix}`, time: Math.min(0.3, inEnd), value: opacityAt(1), easing: 'linear' },
           ],
         },
       };
@@ -169,12 +175,12 @@ export function applyMotionPresetToClip(
         keyframes: {
           ...clip.keyframes,
           rotationY: [
-            { id: `kf_fy1_${idSuffix}`, time: 0, value: -88, easing: 'overshoot' },
-            { id: `kf_fy2_${idSuffix}`, time: inEnd, value: 0, easing: 'linear' },
+            { id: `kf_fy1_${idSuffix}`, time: 0, value: baseRotationY - 88, easing: 'overshoot' },
+            { id: `kf_fy2_${idSuffix}`, time: inEnd, value: baseRotationY, easing: 'linear' },
           ],
           opacity: [
             { id: `kf_fo1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
-            { id: `kf_fo2_${idSuffix}`, time: Math.min(0.25, inEnd), value: 100, easing: 'linear' },
+            { id: `kf_fo2_${idSuffix}`, time: Math.min(0.25, inEnd), value: opacityAt(1), easing: 'linear' },
           ],
         },
       };
@@ -185,12 +191,12 @@ export function applyMotionPresetToClip(
         keyframes: {
           ...clip.keyframes,
           scale: [
-            { id: `kf_kd1_${idSuffix}`, time: 0, value: 230, easing: 'bezier', bezier: [0.12, 0.92, 0.24, 1] },
-            { id: `kf_kd2_${idSuffix}`, time: Math.min(0.55, dur * 0.35), value: 100, easing: 'linear' },
+            { id: `kf_kd1_${idSuffix}`, time: 0, value: baseScale * 2.3, easing: 'bezier', bezier: [0.12, 0.92, 0.24, 1] },
+            { id: `kf_kd2_${idSuffix}`, time: Math.min(0.55, dur * 0.35), value: baseScale, easing: 'linear' },
           ],
           opacity: [
             { id: `kf_kdo1_${idSuffix}`, time: 0, value: 0, easing: 'ease-out' },
-            { id: `kf_kdo2_${idSuffix}`, time: 0.15, value: 100, easing: 'linear' },
+            { id: `kf_kdo2_${idSuffix}`, time: 0.15, value: opacityAt(1), easing: 'linear' },
           ],
         },
       };
@@ -202,12 +208,12 @@ export function applyMotionPresetToClip(
         keyframes: {
           ...clip.keyframes,
           z: [
-            { id: `kf_pz1_${idSuffix}`, time: 0, value: 40, easing: 'ease-in-out' },
-            { id: `kf_pz2_${idSuffix}`, time: dur, value: -90, easing: 'linear' },
+            { id: `kf_pz1_${idSuffix}`, time: 0, value: baseZ + 40, easing: 'ease-in-out' },
+            { id: `kf_pz2_${idSuffix}`, time: dur, value: baseZ - 90, easing: 'linear' },
           ],
           rotationY: [
-            { id: `kf_pry1_${idSuffix}`, time: 0, value: -10, easing: 'ease-in-out' },
-            { id: `kf_pry2_${idSuffix}`, time: dur, value: 10, easing: 'linear' },
+            { id: `kf_pry1_${idSuffix}`, time: 0, value: baseRotationY - 10, easing: 'ease-in-out' },
+            { id: `kf_pry2_${idSuffix}`, time: dur, value: baseRotationY + 10, easing: 'linear' },
           ],
         },
       };
@@ -218,8 +224,8 @@ export function applyMotionPresetToClip(
         keyframes: {
           ...clip.keyframes,
           x: [
-            { id: `kf_wp1_${idSuffix}`, time: 0, value: 520, easing: 'bezier', bezier: [0.1, 0.95, 0.2, 1] },
-            { id: `kf_wp2_${idSuffix}`, time: Math.min(0.45, dur * 0.4), value: 0, easing: 'linear' },
+            { id: `kf_wp1_${idSuffix}`, time: 0, value: baseX + 520, easing: 'bezier', bezier: [0.1, 0.95, 0.2, 1] },
+            { id: `kf_wp2_${idSuffix}`, time: Math.min(0.45, dur * 0.4), value: baseX, easing: 'linear' },
           ],
         },
         effects: [
@@ -234,8 +240,8 @@ export function applyMotionPresetToClip(
         keyframes: {
           ...clip.keyframes,
           scale: [
-            { id: `kf_zp1_${idSuffix}`, time: 0, value: 165, easing: 'bezier', bezier: [0.16, 1, 0.3, 1] },
-            { id: `kf_zp2_${idSuffix}`, time: Math.min(0.5, dur * 0.4), value: 100, easing: 'linear' },
+            { id: `kf_zp1_${idSuffix}`, time: 0, value: baseScale * 1.65, easing: 'bezier', bezier: [0.16, 1, 0.3, 1] },
+            { id: `kf_zp2_${idSuffix}`, time: Math.min(0.5, dur * 0.4), value: baseScale, easing: 'linear' },
           ],
         },
         effects: [
@@ -255,10 +261,10 @@ export function applyMotionPresetToClip(
         keyframes: {
           ...clip.keyframes,
           opacity: [
-            { id: `kf_gf1_${idSuffix}`, time: 0, value: 20, easing: 'linear' },
-            { id: `kf_gf2_${idSuffix}`, time: 0.12, value: 95, easing: 'linear' },
-            { id: `kf_gf3_${idSuffix}`, time: 0.22, value: 45, easing: 'linear' },
-            { id: `kf_gf4_${idSuffix}`, time: 0.34, value: 100, easing: 'linear' },
+            { id: `kf_gf1_${idSuffix}`, time: 0, value: opacityAt(0.2), easing: 'linear' },
+            { id: `kf_gf2_${idSuffix}`, time: 0.12, value: opacityAt(0.95), easing: 'linear' },
+            { id: `kf_gf3_${idSuffix}`, time: 0.22, value: opacityAt(0.45), easing: 'linear' },
+            { id: `kf_gf4_${idSuffix}`, time: 0.34, value: opacityAt(1), easing: 'linear' },
           ],
         },
       };
@@ -284,8 +290,8 @@ export function applyMotionPresetToClip(
         keyframes: {
           ...clip.keyframes,
           scale: [
-            { id: `kf_cn1_${idSuffix}`, time: 0, value: 82, easing: 'ease-out' },
-            { id: `kf_cn2_${idSuffix}`, time: inEnd, value: 100, easing: 'linear' },
+            { id: `kf_cn1_${idSuffix}`, time: 0, value: baseScale * 0.82, easing: 'ease-out' },
+            { id: `kf_cn2_${idSuffix}`, time: inEnd, value: baseScale, easing: 'linear' },
           ],
         },
       };

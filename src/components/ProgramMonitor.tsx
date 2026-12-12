@@ -445,6 +445,8 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
         height: `calc(${Math.min(100, zoomLevel)}% + ${scaledPreviewOverflow * 2}px)`,
         flex: 'none',
         objectFit: 'contain',
+        touchAction: 'none',
+        userSelect: 'none',
       }}
       className={`object-contain block max-w-none max-h-none ${tool === 'hand' ? 'cursor-grab' : tool === 'pen' || tool === 'pin' || tool === 'mask' || tool === 'roto' || tool === 'brush' || tool === 'clone' || tool === 'eraser' ? 'cursor-crosshair' : 'cursor-default'}`}
     />
@@ -1112,6 +1114,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       projectedRotationHandle?: boolean;
       projectedRotationCenter?: { x: number; y: number };
     } | null = null;
+    let fallbackHitInfo: typeof hitInfo = null;
 
     for (const track of getPreviewHitTestOrder(visibleTracks)) {
       const candidatesInRenderOrder = clips.filter((c) =>
@@ -1197,17 +1200,27 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         const dy = compY - screenCy;
         const localX = dx * Math.cos(-rotationRad) - dy * Math.sin(-rotationRad);
         const localY = dx * Math.sin(-rotationRad) + dy * Math.cos(-rotationRad);
-        const hitPadding = 16 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
-        const rotatePadding = 14 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
+        const screenHitRadius = Math.max(geometry.scaleX, geometry.scaleY);
+        const minLayerScale = Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
+        const hitPadding = 16 * screenHitRadius;
+        const rotatePadding = 14 * screenHitRadius;
         const rotationHandleHit =
           c.id === selectedClipId &&
           !['audio', 'camera', 'light', 'adjustment', 'null', 'file'].includes(c.kind) &&
           Math.abs(localX) <= rotatePadding &&
-          Math.abs(localY + halfH + 34 / Math.max(0.01, Math.abs(effScaleY))) <= rotatePadding;
+          Math.abs(localY + halfH + 34 * geometry.scaleY) <= rotatePadding;
         const pivotHandleHit =
           c.id === selectedClipId &&
           tool === 'pin' &&
-          Math.hypot(compX - cx, compY - cy) <= 16;
+          Math.hypot(compX - cx, compY - cy) <= 16 * screenHitRadius;
+        const resizeSigns = [
+          { x: -1, y: -1 }, { x: 0, y: -1 }, { x: 1, y: -1 },
+          { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 },
+          { x: -1, y: 1 }, { x: -1, y: 0 },
+        ];
+        const resizeHandleHit = c.id === selectedClipId && tool === 'select' && !c.is3D &&
+          !['audio', 'camera', 'light', 'adjustment', 'null', 'file'].includes(c.kind) &&
+          resizeSigns.some((sign) => Math.hypot(localX - sign.x * halfW, localY - sign.y * halfH) <= 12 * screenHitRadius);
         // Mask controls live in the layer's full-composition local plane. Convert
         // their 0..100% center to the centered coordinates used by the hit-test.
         let maskControlHit = false;
@@ -1220,7 +1233,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           const my = (mask.y / 100) * composition.height;
           const mw = (mask.width / 100) * composition.width;
           const mh = (mask.height / 100) * composition.height;
-          const handleRadius = 18 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
+          const handleRadius = 18 * screenHitRadius / minLayerScale;
           const maskHandles = [
             { x: -1, y: -1 }, { x: 0, y: -1 }, { x: 1, y: -1 },
             { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 },
@@ -1234,6 +1247,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           (Math.abs(localX) <= halfW + hitPadding && Math.abs(localY) <= halfH + hitPadding) ||
           rotationHandleHit ||
           pivotHandleHit ||
+          resizeHandleHit ||
           maskControlHit;
         let projectedResizeHandle: { x: number; y: number } | undefined;
         let projectedRotationHandle = false;
@@ -1284,7 +1298,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
               x: topCenter.x + outwardX / outwardLength * 34 * geometry.scaleX,
               y: topCenter.y + outwardY / outwardLength * 34 * geometry.scaleX,
             };
-            projectedRotationHandle = Math.hypot(compX - rotateHandle.x, compY - rotateHandle.y) <= Math.max(14, 17 * geometry.scaleX);
+            projectedRotationHandle = Math.hypot(compX - rotateHandle.x, compY - rotateHandle.y) <= 17 * screenHitRadius;
             const resizeHandles = [
               { x: -1, y: -1, px: projectedCorners[0].x, py: projectedCorners[0].y },
               { x: 0, y: -1, px: midpoint(projectedCorners[0].x, projectedCorners[1].x), py: midpoint(projectedCorners[0].y, projectedCorners[1].y) },
@@ -1298,7 +1312,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             const closest = resizeHandles
               .map((handle) => ({ ...handle, distance: Math.hypot(compX - handle.px, compY - handle.py) }))
               .sort((a, b) => a.distance - b.distance)[0];
-            if (closest && closest.distance <= Math.max(12, 17 * geometry.scaleX)) {
+            if (closest && closest.distance <= 17 * screenHitRadius) {
               projectedResizeHandle = { x: closest.x, y: closest.y };
             }
           }
@@ -1308,12 +1322,30 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         }
 
         if (isInside) {
-          hitInfo = { clip: c, localX, localY, halfW, halfH, scaleX: effScaleX, scaleY: effScaleY, rotationRad, centerX: cx, centerY: cy, pointerCenterX: screenCx, pointerCenterY: screenCy, baseWidth: baseW, baseHeight: baseH, ...(projectedResizeHandle ? { projectedResizeHandle } : {}), ...(projectedRotationHandle ? { projectedRotationHandle: true } : {}), ...(projectedRotationCenter ? { projectedRotationCenter } : {}) };
-          break;
+          const candidateHitInfo = {
+            clip: c, localX, localY, halfW, halfH,
+            scaleX: effScaleX, scaleY: effScaleY, rotationRad,
+            centerX: cx, centerY: cy,
+            pointerCenterX: screenCx, pointerCenterY: screenCy,
+            baseWidth: baseW, baseHeight: baseH,
+            ...(projectedResizeHandle ? { projectedResizeHandle } : {}),
+            ...(projectedRotationHandle ? { projectedRotationHandle: true } : {}),
+            ...(projectedRotationCenter ? { projectedRotationCenter } : {}),
+          };
+          const selectedHandleHit = c.id === selectedClipId && (
+            rotationHandleHit || pivotHandleHit || resizeHandleHit || maskControlHit ||
+            Boolean(projectedResizeHandle) || projectedRotationHandle
+          );
+          if (selectedHandleHit) {
+            hitInfo = candidateHitInfo;
+            break;
+          }
+          if (!fallbackHitInfo) fallbackHitInfo = candidateHitInfo;
         }
       }
       if (hitInfo) break;
     }
+    if (!hitInfo) hitInfo = fallbackHitInfo;
 
     if (!hitInfo) {
       previewTextEditHitRef.current = null;
@@ -1419,7 +1451,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 },
         { x: -1, y: 1 }, { x: -1, y: 0 },
       ];
-      const radius = 18 / Math.max(0.01, Math.min(Math.abs(layerScaleX), Math.abs(layerScaleY)));
+      const radius = 18 * Math.max(geometry.scaleX, geometry.scaleY) / Math.max(0.01, Math.min(Math.abs(layerScaleX), Math.abs(layerScaleY)));
       const handle = signs.find((sign) =>
         Math.hypot(layerLocalX - (mx + sign.x * mw / 2), layerLocalY - (my + sign.y * mh / 2)) <= radius
       );
@@ -1531,9 +1563,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
     if (tool === 'select' && hitClip.id === selectedClipId && !hitClip.is3D &&
       !['audio', 'camera', 'light', 'adjustment', 'null'].includes(hitClip.kind)) {
-      const minScale = Math.max(0.01, Math.min(Math.abs(layerScaleX), Math.abs(layerScaleY)));
-      const radius = 12 / minScale;
-      const rotateDistance = 34 / Math.max(0.01, Math.abs(layerScaleY));
+      const radius = 12 * Math.max(geometry.scaleX, geometry.scaleY);
+      const rotateDistance = 34 * geometry.scaleY;
       if (Math.abs(localX) <= radius * 1.5 && Math.abs(localY + halfH + rotateDistance) <= radius * 1.5) {
         dragRef.current = {
           mode: 'rotate',

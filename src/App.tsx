@@ -891,12 +891,16 @@ export default function App() {
 
   const commitHistory = useCallback(
     (nextTracks: TimelineTrack[], nextClips: TimelineClip[]) => {
-      setPast((prev) => [...prev.slice(-29), { tracks, clips }]);
+      const previousTracks = tracksRef.current;
+      const previousClips = clipsRef.current;
+      setPast((prev) => [...prev.slice(-29), { tracks: previousTracks, clips: previousClips }]);
       setFuture([]);
+      tracksRef.current = nextTracks;
+      clipsRef.current = nextClips;
       setTracks(nextTracks);
       setClips(nextClips);
     },
-    [tracks, clips]
+    []
   );
 
   const handleSharedSceneDocumentChange = useCallback((document: string) => {
@@ -911,6 +915,8 @@ export default function App() {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
       setFuture((f) => [{ tracks, clips, sharedSceneDocument }, ...f]);
+      tracksRef.current = last.tracks;
+      clipsRef.current = last.clips;
       setTracks(last.tracks);
       setClips(last.clips);
       if (last.sharedSceneDocument !== undefined) setSharedSceneDocument(last.sharedSceneDocument);
@@ -923,6 +929,8 @@ export default function App() {
       if (prev.length === 0) return prev;
       const next = prev[0];
       setPast((p) => [...p, { tracks, clips, sharedSceneDocument }]);
+      tracksRef.current = next.tracks;
+      clipsRef.current = next.clips;
       setTracks(next.tracks);
       setClips(next.clips);
       if (next.sharedSceneDocument !== undefined) setSharedSceneDocument(next.sharedSceneDocument);
@@ -2101,16 +2109,21 @@ export default function App() {
       updater: (c: TimelineClip) => TimelineClip,
       recordHistory = false
     ) => {
-      const current = clips.find((clip) => clip.id === clipId);
-      if (!current || current.locked) return;
-      const nextClips = clips.map((c) => (c.id === clipId ? updater(c) : c));
+      const currentTracks = tracksRef.current;
+      const currentClips = clipsRef.current;
+      const current = currentClips.find((clip) => clip.id === clipId);
+      if (!current || current.locked || currentTracks.find((track) => track.id === current.trackId)?.locked) return;
+      const updated = updater(current);
+      if (updated === current) return;
+      const nextClips = currentClips.map((clip) => clip.id === clipId ? updated : clip);
       if (recordHistory) {
-        commitHistory(tracks, nextClips);
-      } else {
-        setClips(nextClips);
+        setPast((previous) => [...previous.slice(-29), { tracks: currentTracks, clips: currentClips }]);
+        setFuture([]);
       }
+      clipsRef.current = nextClips;
+      setClips(nextClips);
     },
-    [clips, tracks, commitHistory]
+    []
   );
 
   const handleToggleLayerSwitch = useCallback((clipId: string, flag: LayerSwitch) => {
@@ -3070,41 +3083,31 @@ export default function App() {
 
   const handleMoveClipCanvas = useCallback(
     (clipId: string, x: number, y: number, z?: number) => {
-      setClips((prev) =>
-        prev.map((clip) => {
-          if (clip.id !== clipId) return clip;
-          let updated = clip;
-          const localTime = clamp(
-            playheadRef.current - clip.start,
-            0,
-            clip.duration
-          );
-          if ((updated.keyframes.x?.length ?? 0) > 0) {
-            updated = upsertKeyframe(updated, 'x', localTime, x);
-          } else {
-            updated = { ...updated, transform: { ...updated.transform, x } };
-          }
-          if ((updated.keyframes.y?.length ?? 0) > 0) {
-            updated = upsertKeyframe(updated, 'y', localTime, y);
-          } else {
-            updated = { ...updated, transform: { ...updated.transform, y } };
-          }
-          if (z !== undefined) {
-            if ((updated.keyframes.z?.length ?? 0) > 0) updated = upsertKeyframe(updated, 'z', localTime, z);
-            else updated = { ...updated, transform: { ...updated.transform, z } };
-          }
-          return updated;
-        })
-      );
+      updateClipById(clipId, (clip) => {
+        const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
+        let updated = clip;
+        if ((updated.keyframes.x?.length ?? 0) > 0) updated = upsertKeyframe(updated, 'x', localTime, x);
+        else updated = { ...updated, transform: { ...updated.transform, x } };
+        if ((updated.keyframes.y?.length ?? 0) > 0) updated = upsertKeyframe(updated, 'y', localTime, y);
+        else updated = { ...updated, transform: { ...updated.transform, y } };
+        if (z !== undefined) {
+          if ((updated.keyframes.z?.length ?? 0) > 0) updated = upsertKeyframe(updated, 'z', localTime, z);
+          else updated = { ...updated, transform: { ...updated.transform, z } };
+        }
+        return updated;
+      });
     },
-    []
+    [updateClipById]
   );
 
   const handleAlignPreviewLayers = useCallback((clipIds: string[], alignment: PreviewLayerAlignment) => {
+    const currentClips = clipsRef.current;
+    const currentTracks = tracksRef.current;
+    const currentAssets = assetsRef.current;
     const selectedIds = new Set(clipIds);
     const time = playheadRef.current;
-    const eligible = clips.filter((clip) => {
-      const track = tracks.find((item) => item.id === clip.trackId);
+    const eligible = currentClips.filter((clip) => {
+      const track = currentTracks.find((item) => item.id === clip.trackId);
       return selectedIds.has(clip.id) && !clip.locked && !track?.locked &&
         !['audio', 'camera', 'light', 'adjustment', 'null', 'file'].includes(clip.kind);
     });
@@ -3128,7 +3131,7 @@ export default function App() {
         width = clip.solidProps.width ?? composition.width;
         height = clip.solidProps.height ?? composition.height;
       } else if (clip.kind === 'image' || clip.kind === 'video') {
-        const asset = assets.find((item) => item.id === clip.assetId);
+        const asset = currentAssets.find((item) => item.id === clip.assetId);
         const sourceWidth = asset?.width ?? composition.width;
         const sourceHeight = asset?.height ?? composition.height;
         if ((composition.fitMode ?? 'contain') === 'contain' && sourceWidth > 0 && sourceHeight > 0) {
@@ -3156,9 +3159,9 @@ export default function App() {
     const positions = computePreviewLayerAlignment(bounds, alignment, composition.width, composition.height);
     if (!positions.length) return;
     const byId = new Map(positions.map((item) => [item.id, item]));
-    const nextClips = clips.map((clip) => {
+    const nextClips = currentClips.map((clip) => {
       const position = byId.get(clip.id);
-      if (!position || clip.locked) return clip;
+      if (!position || clip.locked || currentTracks.find((track) => track.id === clip.trackId)?.locked) return clip;
       const localTime = clamp(time, clip.start, clip.start + clip.duration) - clip.start;
       let next = clip;
       if ((clip.keyframes.x?.length ?? 0) > 0) next = upsertKeyframe(next, 'x', localTime, position.x);
@@ -3167,8 +3170,8 @@ export default function App() {
       else next = { ...next, transform: { ...next.transform, y: position.y } };
       return next;
     });
-    if (nextClips.some((clip, index) => clip !== clips[index])) commitHistory(tracks, nextClips);
-  }, [clips, tracks, assets, composition.width, composition.height, composition.fitMode, commitHistory]);
+    if (nextClips.some((clip, index) => clip !== currentClips[index])) commitHistory(currentTracks, nextClips);
+  }, [composition.width, composition.height, composition.fitMode, commitHistory]);
 
   const handleDeleteKeyframe = useCallback(
     (clipId: string, prop: AnimatableProperty, keyframeId: string) => {
@@ -3189,10 +3192,12 @@ export default function App() {
       clipMap.set(item.prop, ids);
       byClip.set(item.clipId, clipMap);
     }
+    const currentClips = clipsRef.current;
+    const currentTracks = tracksRef.current;
     let changed = false;
-    const nextClips = clips.map((clip) => {
+    const nextClips = currentClips.map((clip) => {
       const targets = byClip.get(clip.id);
-      if (!targets || clip.locked || tracks.find((track) => track.id === clip.trackId)?.locked) return clip;
+      if (!targets || clip.locked || currentTracks.find((track) => track.id === clip.trackId)?.locked) return clip;
       let next = clip;
       for (const [property, keyframeIds] of targets) {
         for (const keyframeId of keyframeIds) {
@@ -3203,8 +3208,8 @@ export default function App() {
       }
       return next;
     });
-    if (changed) commitHistory(tracks, nextClips);
-  }, [clips, tracks, commitHistory]);
+    if (changed) commitHistory(currentTracks, nextClips);
+  }, [commitHistory]);
 
   const handleMoveKeyframe = useCallback(
     (
@@ -3216,13 +3221,9 @@ export default function App() {
     ) => {
       // Pointer drags can emit dozens of updates per second. A functional update
       // prevents stale render closures from restoring an older clip snapshot.
-      setClips((previous) =>
-        previous.map((clip) =>
-          clip.id === clipId ? moveKeyframe(clip, prop, keyframeId, time, value) : clip
-        )
-      );
+      updateClipById(clipId, (clip) => moveKeyframe(clip, prop, keyframeId, time, value));
     },
-    []
+    [updateClipById]
   );
 
   const handleSetTimelineKeyframeAtTime = (
@@ -3418,15 +3419,17 @@ export default function App() {
   const handleAddEffectToClips = (clipIds: string[], type: EffectType) => {
     const ids = new Set(clipIds);
     const template = createEffectInstance(type);
-    const next = clips.map((clip) => {
-      const targetTrack = tracks.find((track) => track.id === clip.trackId);
-      if (!ids.has(clip.id) || targetTrack?.locked || ['audio', 'camera', 'light'].includes(clip.kind)) return clip;
+    const currentClips = clipsRef.current;
+    const currentTracks = tracksRef.current;
+    const next = currentClips.map((clip) => {
+      const targetTrack = currentTracks.find((track) => track.id === clip.trackId);
+      if (!ids.has(clip.id) || clip.locked || targetTrack?.locked || ['audio', 'camera', 'light'].includes(clip.kind)) return clip;
       const effects = dedupeEffectStack(clip.effects ?? []);
       if (effects.some((effect) => effect.type === type)) return { ...clip, effects };
       const fx = { ...template, id: `fx_${Date.now()}_${clip.id}`, params: { ...template.params } };
       return { ...clip, effects: [...effects, fx] };
     });
-    commitHistory(tracks, next);
+    commitHistory(currentTracks, next);
     setSelectedClipId(clipIds[0] ?? null);
   };
 
@@ -3966,7 +3969,9 @@ export default function App() {
   };
 
   const handleApplyCatalogPresetToClips = (clipIds: string[], item: MotionPresetItem) => {
-    const targetIds = Array.from(new Set(clipIds)).filter((id) => clips.some((clip) => clip.id === id));
+    const currentClips = clipsRef.current;
+    const currentTracks = tracksRef.current;
+    const targetIds = Array.from(new Set(clipIds)).filter((id) => currentClips.some((clip) => clip.id === id));
     if (targetIds.length === 0) return;
 
     // Complete multi-layer packs are intentionally inserted once rather than duplicated per selected target.
@@ -3977,8 +3982,8 @@ export default function App() {
 
     if (item.category === 'Effects' || (item.effectType && item.category !== 'Transition')) {
       if (!item.effectType) return;
-      const next = clips.map((clip) => {
-        if (!targetIds.includes(clip.id)) return clip;
+      const next = currentClips.map((clip) => {
+        if (!targetIds.includes(clip.id) || clip.locked || currentTracks.find((track) => track.id === clip.trackId)?.locked) return clip;
         const effect = createEffectInstance(item.effectType!);
         effect.name = item.name;
         effect.params = { ...effect.params, ...(item.effectParams ?? {}) };
@@ -3988,7 +3993,7 @@ export default function App() {
           : [...clip.effects, effect];
         return { ...clip, effects };
       });
-      commitHistory(tracks, next);
+      commitHistory(currentTracks, next);
       setSelectedClipId(targetIds[0]);
       return;
     }
@@ -3997,7 +4002,7 @@ export default function App() {
       const lut = DAVINCI_LUTS.find((candidate) => candidate.name === item.lutName);
       if (!lut) return;
       const grade = buildCatalogColorGrade(item, lut.grade);
-      commitHistory(tracks, clips.map((clip) => targetIds.includes(clip.id) ? { ...clip, colorGrade: grade } : clip));
+      commitHistory(currentTracks, currentClips.map((clip) => targetIds.includes(clip.id) && !clip.locked && !currentTracks.find((track) => track.id === clip.trackId)?.locked ? { ...clip, colorGrade: grade } : clip));
       setSelectedClipId(targetIds[0]);
       return;
     }
@@ -4009,7 +4014,7 @@ export default function App() {
 
     if (item.category === 'Animation') {
       const baseId = item.basePresetId || item.id;
-      commitHistory(tracks, clips.map((clip) => targetIds.includes(clip.id)
+      commitHistory(currentTracks, currentClips.map((clip) => targetIds.includes(clip.id) && !clip.locked && !currentTracks.find((track) => track.id === clip.trackId)?.locked
         ? applyCatalogMotionVariant(applyMotionPresetToClip(clip, baseId), item.motionVariant)
         : clip));
       setSelectedClipId(targetIds[0]);

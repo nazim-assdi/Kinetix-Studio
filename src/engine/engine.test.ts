@@ -1063,6 +1063,66 @@ test('EFFECT_LIBRARY exposes 59 native effects and 203 bundled plug-in effects',
 });
 
 
+test('motion presets preserve the layer scale, opacity and editable text font size', () => {
+  const textProps = {
+    text: 'Large title',
+    fontSize: 200,
+    color: '#FFFFFF',
+    fontWeight: 700,
+    letterSpacing: 0,
+    align: 'center' as const,
+  };
+  const sourceClip = makeClip({
+    kind: 'text',
+    duration: 4,
+    transform: { ...makeClip().transform, scale: 240, opacity: 68 },
+    textProps,
+  });
+
+  for (const presetId of [
+    'elastic_pop_in',
+    'smooth_slide_in',
+    'flip_3d_in',
+    'kinetic_scale_drop',
+    'zoom_punch_transition',
+    'glitch_flicker_in',
+    'cyber_neon_title',
+  ]) {
+    const animated = applyMotionPresetToClip(sourceClip, presetId);
+    assert.equal(animated.textProps?.fontSize, 200, presetId + ' must not rewrite text font size');
+    const scaleFrames = animated.keyframes.scale ?? [];
+    if (scaleFrames.length) {
+      assert.equal(scaleFrames[scaleFrames.length - 1].value, 240, presetId + ' must return to the user's scale');
+    }
+    const opacityFrames = animated.keyframes.opacity ?? [];
+    if (opacityFrames.length) {
+      assert.equal(opacityFrames[opacityFrames.length - 1].value, 68, presetId + ' must return to the user's opacity');
+      assert.ok(opacityFrames.every((frame) => frame.value >= 0 && frame.value <= 68),
+        presetId + ' opacity animation must respect the layer opacity baseline');
+    }
+  }
+});
+
+test('catalogue motion variants keep a custom scale baseline rather than normalizing to 100', () => {
+  const sourceClip = makeClip({
+    duration: 4,
+    transform: { ...makeClip().transform, scale: 250 },
+    keyframes: {
+      scale: [
+        { id: 'scale-in', time: 0, value: 37.5, easing: 'linear' },
+        { id: 'scale-rest', time: 0.8, value: 250, easing: 'linear' },
+      ],
+    },
+  });
+  const variant = applyCatalogMotionVariant(sourceClip, {
+    direction: 'left',
+    duration: 0.8,
+    intensity: 1.4,
+    easing: 'ease-out',
+  });
+  assert.equal(variant.keyframes.scale?.at(-1)?.value, 250);
+});
+
 test('Kinetix plug-in SDK registers bundled suites and exposes animatable effect definitions', () => {
   assert.equal(KINETIX_EFFECT_SDK_VERSION, '1.0.0');
   const plugins = listRegisteredEffectPlugins();
