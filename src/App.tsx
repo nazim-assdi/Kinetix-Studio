@@ -2609,6 +2609,16 @@ export default function App() {
           return { ...clip, shapeProps: { ...clip.shapeProps, [prop === 'shapeWidth' ? 'width' : 'height']: value } };
         }
         if (prop === 'volume') return { ...clip, volume: value };
+        if (prop === 'maskX' || prop === 'maskY' || prop === 'maskWidth' ||
+            prop === 'maskHeight' || prop === 'maskFeather' || prop === 'maskOpacity') {
+          if (!clip.mask) return clip;
+          const maskProperty = prop === 'maskX' ? 'x'
+            : prop === 'maskY' ? 'y'
+            : prop === 'maskWidth' ? 'width'
+            : prop === 'maskHeight' ? 'height'
+            : prop === 'maskFeather' ? 'feather' : 'opacity';
+          return { ...clip, mask: { ...clip.mask, [maskProperty]: value } };
+        }
         return { ...clip, transform: { ...clip.transform, [prop]: value } };
       });
     },
@@ -3355,7 +3365,7 @@ export default function App() {
         if (near) {
           return removeKeyframeAtTime(clip, prop, near.id);
         }
-        const currentVal = evaluateAnimatableValue(clip, prop, playheadTime);
+        const currentVal = evaluateAnimatableValue(clip, prop, playheadRef.current);
         return upsertKeyframe(clip, prop, localTime, Number(currentVal.toFixed(1)));
       },
       true
