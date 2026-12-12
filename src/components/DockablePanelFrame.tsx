@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Grip, RotateCcw } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Grip, Maximize2, Minimize2, RotateCcw } from 'lucide-react';
 
 export interface PanelRect {
   x: number;
@@ -32,8 +32,46 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
   children,
 }) => {
   const activePointer = useRef<number | null>(null);
+  const panelElementRef = useRef<HTMLElement | null>(null);
+  const pointerOverPanel = useRef(false);
+  const restoreRectRef = useRef<PanelRect | null>(null);
+  const [isMaximized, setIsMaximized] = useState(false);
   const [previewRect, setPreviewRect] = useState<PanelRect | null>(null);
   const displayRect = previewRect ?? rect;
+
+  const toggleMaximize = useCallback(() => {
+    const stage = panelElementRef.current?.closest('[data-studio-stage="true"]') as HTMLElement | null;
+    if (!stage) return;
+    onFocus();
+    if (isMaximized) {
+      if (restoreRectRef.current) onRectChange(restoreRectRef.current);
+      restoreRectRef.current = null;
+      setIsMaximized(false);
+      return;
+    }
+    restoreRectRef.current = { ...rect };
+    onRectChange({
+      x: 8,
+      y: 8,
+      w: Math.max(160, stage.clientWidth - 16),
+      h: Math.max(140, stage.clientHeight - 16),
+    });
+    setIsMaximized(true);
+  }, [isMaximized, onFocus, onRectChange, rect]);
+
+  useEffect(() => {
+    const handlePanelMaximizeShortcut = (event: KeyboardEvent) => {
+      if (!pointerOverPanel.current || (event.code !== 'Backquote' && event.key !== '`' && event.key !== '~')) return;
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement &&
+        (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      event.preventDefault();
+      toggleMaximize();
+    };
+    window.addEventListener('keydown', handlePanelMaximizeShortcut);
+    return () => window.removeEventListener('keydown', handlePanelMaximizeShortcut);
+  }, [toggleMaximize]);
 
   const startPointerAction = (
     event: React.PointerEvent<HTMLElement>,
@@ -108,8 +146,11 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
 
   return (
     <section
+      ref={panelElementRef}
       data-panel-id={panelId}
       aria-label={title}
+      onMouseEnter={() => { pointerOverPanel.current = true; }}
+      onMouseLeave={() => { pointerOverPanel.current = false; }}
       onPointerDown={onFocus}
       style={{
         position: 'absolute',
@@ -123,7 +164,7 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
     >
       <header
         onPointerDown={(event) => startPointerAction(event, 'move')}
-        title="Drag to move this panel anywhere in the workspace"
+        title="Drag to move · Hover and press ~ to maximize or restore"
         className="kinetix-dock-panel-header h-7 shrink-0 flex items-center gap-2 border-b border-[#343B49] bg-[#20242C] px-2 text-[10px] font-semibold uppercase tracking-wide text-[#C8CDD6] cursor-move select-none"
       >
         <Grip className="h-3.5 w-3.5 text-[#8D95A5]" />
@@ -133,10 +174,26 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
+            toggleMaximize();
+          }}
+          title={isMaximized ? 'Restore panel size (~)' : 'Maximize panel (~)'}
+          aria-label={isMaximized ? `Restore ${title} panel` : `Maximize ${title} panel`}
+          aria-pressed={isMaximized}
+          className="rounded p-1 text-[#A9BBD3] hover:bg-[#343B49] hover:text-white"
+        >
+          {isMaximized ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+        </button>
+        <button
+          type="button"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            restoreRectRef.current = null;
+            setIsMaximized(false);
             onReset();
           }}
           title="Restore this panel's default position and size"
-          aria-label={`Restore ${title} panel layout`}
+          aria-label={`Reset ${title} panel layout`}
           className="rounded p-1 text-[#8993A4] hover:bg-[#343B49] hover:text-white"
         >
           <RotateCcw className="h-3 w-3" />

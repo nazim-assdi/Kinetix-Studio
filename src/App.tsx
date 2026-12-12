@@ -121,41 +121,70 @@ import { DockablePanelFrame, type PanelRect, type StudioPanelId } from './compon
 import type { UserMotionTemplate } from './components/StudioToolsPanel';
 
 
-const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v2';
+const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v3';
 const CUSTOM_WORKSPACES_KEY = 'kinetix_custom_workspaces_v1';
 type StudioPanelLayout = Record<StudioPanelId, PanelRect>;
+
+type PanelLayoutMode = 'narrow' | 'compact' | 'wide';
+
+function getPanelLayoutMode(width: number, height: number): PanelLayoutMode {
+  if (width < 1120) return 'narrow';
+  if (width < 1500 || height < 800) return 'compact';
+  return 'wide';
+}
 
 function createDefaultPanelLayout(availableWidth?: number, availableHeight?: number): StudioPanelLayout {
   const viewportWidth = Math.max(400, Math.floor(availableWidth ??
     (typeof window === 'undefined' ? 1600 : window.innerWidth)));
-  // The work area is the <main> stage, below the 48px toolbar and above the 28px footer.
+  // The work area is the <main> stage, below the toolbar and above the footer.
   const stageHeight = Math.max(300, Math.floor(availableHeight ??
     (typeof window === 'undefined' ? 904 : window.innerHeight - 76)));
-  const controlsHeight = Math.max(130, stageHeight - 16);
-  if (viewportWidth < 1100) {
-    // Compact monitors use two columns: Project + Inspector stacked at left,
-    // Preview + Timeline stacked at right, so the panels never fight for width.
-    const sideWidth = Math.round(Math.max(140, Math.min(280, viewportWidth * 0.28)));
-    const rightX = sideWidth + 16;
-    const rightWidth = Math.max(160, viewportWidth - rightX - 8);
-    const inspectorY = Math.round(stageHeight * 0.48);
-    const inspectorHeight = Math.max(120, stageHeight - inspectorY - 8);
-    const inspectorRect = { x: 8, y: inspectorY, w: sideWidth, h: inspectorHeight };
+  const mode = getPanelLayoutMode(viewportWidth, stageHeight);
+
+  if (mode !== 'wide') {
+    // Compact NLE layout: the monitor gets the largest uninterrupted area and
+    // the timeline spans the full width instead of sharing the monitor column.
+    const timelineHeight = Math.round(Math.max(150, Math.min(245, stageHeight * 0.30)));
+    const topHeight = Math.max(170, stageHeight - timelineHeight - 24);
+    const timelineY = Math.min(stageHeight - 130, topHeight + 16);
+
+    if (mode === 'narrow') {
+      // On narrow monitors, stack Project and Inspector in a slim left column.
+      // Preview stays wide on the right; Timeline uses the whole lower row.
+      const sideWidth = Math.round(Math.max(145, Math.min(205, viewportWidth * 0.19)));
+      const previewX = sideWidth + 16;
+      const previewWidth = Math.max(180, viewportWidth - previewX - 8);
+      const projectHeight = Math.round(Math.max(150, Math.min(topHeight * 0.46, topHeight - 158)));
+      const controlsY = 8 + projectHeight + 8;
+      const controlsHeight = Math.max(140, topHeight - projectHeight - 8);
+      return {
+        controls: { x: 8, y: controlsY, w: sideWidth, h: controlsHeight },
+        text: { x: 8, y: controlsY, w: sideWidth, h: controlsHeight },
+        shape: { x: 8, y: controlsY, w: sideWidth, h: controlsHeight },
+        project: { x: 8, y: 8, w: sideWidth, h: projectHeight },
+        preview: { x: previewX, y: 8, w: previewWidth, h: topHeight },
+        timeline: { x: 8, y: timelineY, w: viewportWidth - 16, h: Math.max(120, stageHeight - timelineY - 8) },
+      };
+    }
+
+    // Medium/small desktop monitors use compact left and right docks with a
+    // wide center monitor. The timeline is a full-width lower workspace row.
+    const projectWidth = Math.round(Math.max(180, Math.min(230, viewportWidth * 0.16)));
+    const controlsWidth = Math.round(Math.max(190, Math.min(240, viewportWidth * 0.17)));
+    const previewX = projectWidth + 16;
+    const previewWidth = Math.max(220, viewportWidth - previewX - controlsWidth - 24);
     return {
-      controls: inspectorRect,
-      text: inspectorRect,
-      shape: inspectorRect,
-      project: { x: 8, y: 8, w: sideWidth, h: Math.max(120, inspectorY - 16) },
-      preview: { x: rightX, y: 8, w: rightWidth, h: Math.max(150, Math.round(stageHeight * 0.58)) },
-      timeline: {
-        x: rightX,
-        y: Math.round(stageHeight * 0.60),
-        w: rightWidth,
-        h: Math.max(120, Math.round(stageHeight * 0.37)),
-      },
+      controls: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: topHeight },
+      text: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: topHeight },
+      shape: { x: viewportWidth - controlsWidth - 8, y: 8, w: controlsWidth, h: topHeight },
+      project: { x: 8, y: 8, w: projectWidth, h: topHeight },
+      preview: { x: previewX, y: 8, w: previewWidth, h: topHeight },
+      timeline: { x: 8, y: timelineY, w: viewportWidth - 16, h: Math.max(120, stageHeight - timelineY - 8) },
     };
   }
 
+  // Large monitors retain the spacious three-column editing workspace.
+  const controlsHeight = Math.max(130, stageHeight - 16);
   const sideWidth = Math.round(Math.max(180, Math.min(320, viewportWidth * 0.20)));
   const controlsWidth = sideWidth;
   const rightX = sideWidth + 16;
@@ -178,8 +207,8 @@ function createDefaultPanelLayout(availableWidth?: number, availableHeight?: num
 function fitPanelLayoutToBounds(layout: StudioPanelLayout, width: number, height: number): StudioPanelLayout {
   const safeWidth = Math.max(160, Math.floor(width));
   const safeHeight = Math.max(140, Math.floor(height));
-  const minWidth = Math.min(160, safeWidth - 16);
-  const minHeight = Math.min(150, safeHeight - 16);
+  const minWidth = Math.min(safeWidth < 900 ? 140 : 160, safeWidth - 16);
+  const minHeight = Math.min(140, safeHeight - 16);
   const fitted = {} as StudioPanelLayout;
   (Object.keys(layout) as StudioPanelId[]).forEach((id) => {
     const rect = layout[id];
@@ -188,8 +217,8 @@ function fitPanelLayoutToBounds(layout: StudioPanelLayout, width: number, height
     fitted[id] = {
       x: Math.max(8, Math.min(safeWidth - w - 8, rect.x)),
       y: Math.max(8, Math.min(safeHeight - h - 8, rect.y)),
-      w: w,
-      h: h,
+      w,
+      h,
     };
   });
   return fitted;
@@ -201,10 +230,17 @@ function readPanelLayout(): StudioPanelLayout {
   try {
     const raw = window.localStorage.getItem(PANEL_LAYOUT_KEY);
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<StudioPanelLayout>;
+    const parsed = JSON.parse(raw) as {
+      mode?: PanelLayoutMode;
+      layout?: Partial<StudioPanelLayout>;
+    };
+    const currentMode = getPanelLayoutMode(window.innerWidth, Math.max(300, window.innerHeight - 76));
+    if (parsed.mode && parsed.mode !== currentMode) return defaults;
+    const storedLayout = parsed.layout;
+    if (!storedLayout) return defaults;
     const result = { ...defaults };
     (Object.keys(defaults) as StudioPanelId[]).forEach((id) => {
-      const rect = parsed[id];
+      const rect = storedLayout[id];
       if (
         rect &&
         [rect.x, rect.y, rect.w, rect.h].every((value) => Number.isFinite(value)) &&
@@ -566,6 +602,11 @@ export default function App() {
   // Floating workspace panels use the actual available stage size, not the outer monitor dimensions.
   const studioStageRef = useRef<HTMLElement | null>(null);
   const [panelLayout, setPanelLayout] = useState<StudioPanelLayout>(() => readPanelLayout());
+  const panelLayoutModeRef = useRef<PanelLayoutMode>(getPanelLayoutMode(
+    typeof window === 'undefined' ? 1600 : window.innerWidth,
+    typeof window === 'undefined' ? 904 : Math.max(300, window.innerHeight - 76),
+  ));
+  const panelLayoutViewportRef = useRef<{ width: number; height: number } | null>(null);
   const [panelZOrder, setPanelZOrder] = useState<StudioPanelId[]>(['controls', 'text', 'shape', 'project', 'preview', 'timeline']);
   const focusPanel = useCallback((panelId: StudioPanelId) => {
     setPanelZOrder((previous) => [...previous.filter((id) => id !== panelId), panelId]);
@@ -598,15 +639,27 @@ export default function App() {
       const width = stage.clientWidth;
       const height = stage.clientHeight;
       if (width < 160 || height < 140) return;
-      setPanelLayout((previous) => {
-        const next = fitPanelLayoutToBounds(previous, width, height);
-        const unchanged = (Object.keys(next) as StudioPanelId[]).every((id) => {
-          const before = previous[id];
-          const after = next[id];
-          return before.x === after.x && before.y === after.y && before.w === after.w && before.h === after.h;
+      const nextMode = getPanelLayoutMode(width, height);
+      const previousSize = panelLayoutViewportRef.current;
+      const viewportChanged = Boolean(previousSize &&
+        (Math.abs(width - previousSize.width) > 80 || Math.abs(height - previousSize.height) > 80));
+      const modeChanged = nextMode !== panelLayoutModeRef.current;
+
+      if (modeChanged || viewportChanged) {
+        panelLayoutModeRef.current = nextMode;
+        setPanelLayout(createDefaultPanelLayout(width, height));
+      } else {
+        setPanelLayout((previous) => {
+          const next = fitPanelLayoutToBounds(previous, width, height);
+          const unchanged = (Object.keys(next) as StudioPanelId[]).every((id) => {
+            const before = previous[id];
+            const after = next[id];
+            return before.x === after.x && before.y === after.y && before.w === after.w && before.h === after.h;
+          });
+          return unchanged ? previous : next;
         });
-        return unchanged ? previous : next;
-      });
+      }
+      panelLayoutViewportRef.current = { width, height };
     };
     fitToStage();
     const observer = new ResizeObserver(fitToStage);
@@ -620,7 +673,12 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(PANEL_LAYOUT_KEY, JSON.stringify(panelLayout));
+      const stage = studioStageRef.current;
+      const mode = getPanelLayoutMode(
+        stage?.clientWidth ?? window.innerWidth,
+        stage?.clientHeight ?? Math.max(300, window.innerHeight - 76),
+      );
+      window.localStorage.setItem(PANEL_LAYOUT_KEY, JSON.stringify({ mode, layout: panelLayout }));
     } catch {
       // The workspace remains adjustable for the current session when storage is unavailable.
     }
@@ -5437,7 +5495,7 @@ export default function App() {
         onExportProjectFile={handleExportProjectFile}
         />
 
-      <main ref={studioStageRef} data-studio-stage="true" className="kinetix-app-stage relative flex-1 min-h-0 overflow-hidden bg-[#101216]">
+      <main ref={studioStageRef} data-studio-stage="true" className="kinetix-app-stage relative flex-1 min-h-0 min-w-0 overflow-hidden bg-[#101216]">
         {(() => {
           const dockNode = (
             <ProjectBinPanel
