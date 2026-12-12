@@ -2215,42 +2215,47 @@ export default function App() {
 
   const handleDeleteClips = useCallback(
     (clipIds: string[]) => {
+      const currentClips = clipsRef.current;
+      const currentTracks = tracksRef.current;
       const ids = new Set(clipIds);
-      const deletableIds = new Set(clips
-          .filter((clip) => ids.has(clip.id) && !clip.locked && !tracks.find((track) => track.id === clip.trackId)?.locked)
+      const deletableIds = new Set(currentClips
+          .filter((clip) => ids.has(clip.id) && !clip.locked && !currentTracks.find((track) => track.id === clip.trackId)?.locked)
         .map((clip) => clip.id));
-      const next = clips.filter((clip) => !deletableIds.has(clip.id));
-      if (next.length === clips.length) return;
-      commitHistory(tracks, next);
+      const next = currentClips.filter((clip) => !deletableIds.has(clip.id));
+      if (next.length === currentClips.length) return;
+      commitHistory(currentTracks, next);
       const remainingSelection = selectedClipIds.filter((id) => !deletableIds.has(id));
       setSelectedClipIds(remainingSelection);
       if (selectedClipId && deletableIds.has(selectedClipId)) {
         setSelectedClipId(remainingSelection[remainingSelection.length - 1] ?? next[0]?.id ?? null);
       }
     },
-    [clips, tracks, selectedClipId, selectedClipIds, commitHistory]
+    [selectedClipId, selectedClipIds, commitHistory]
   );
 
   const handleSetClipsSpeed = useCallback(
     (clipIds: string[], speed: number, options: ClipSpeedChangeOptions = {}) => {
+      const currentClips = clipsRef.current;
+      const currentTracks = tracksRef.current;
+      const currentAssets = assetsRef.current;
       const ids = new Set(clipIds);
       clipIds.forEach((id) => {
-        const selected = clips.find((clip) => clip.id === id);
+        const selected = currentClips.find((clip) => clip.id === id);
         if (selected?.kind === 'video') ids.add(`${id}_audio`);
         if (selected?.kind === 'audio' && id.endsWith('_audio')) ids.add(id.slice(0, -6));
       });
       const boundedSpeed = Math.max(0.01, Math.min(100, speed));
-      const editableTargets = clips.filter((clip) =>
+      const editableTargets = currentClips.filter((clip) =>
         ids.has(clip.id) &&
         !clip.locked &&
-        !tracks.find((track) => track.id === clip.trackId)?.locked
+        !currentTracks.find((track) => track.id === clip.trackId)?.locked
       );
       if (editableTargets.length === 0) return;
 
       const changed = new Map<string, TimelineClip>();
       const rippleEvents: Array<{ oldEnd: number; delta: number }> = [];
       editableTargets.forEach((clip) => {
-        const asset = assets.find((item) => item.id === clip.assetId);
+        const asset = currentAssets.find((item) => item.id === clip.assetId);
         const isMedia = clip.kind === 'video' || clip.kind === 'audio';
         const elapsedSource = isMedia
           ? getClipSourceElapsedTime(clip, clip.duration)
@@ -2303,7 +2308,7 @@ export default function App() {
           Math.abs(prior.delta - event.delta) < 0.001
         )
       );
-      const next = clips.map((clip) => {
+      const next = currentClips.map((clip) => {
         const shift = uniqueRippleEvents.reduce((total, event) =>
           clip.start >= event.oldEnd - 0.0001 ? total + event.delta : total, 0);
         const updated = changed.get(clip.id);
@@ -2312,16 +2317,16 @@ export default function App() {
             ? { ...updated, start: Math.max(0, updated.start + shift) }
             : updated;
         }
-        if (clip.locked || tracks.find((track) => track.id === clip.trackId)?.locked) return clip;
+        if (clip.locked || currentTracks.find((track) => track.id === clip.trackId)?.locked) return clip;
         return Math.abs(shift) > 0.0001 ? { ...clip, start: Math.max(0, clip.start + shift) } : clip;
       });
       const newEnd = next.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
       if (newEnd > composition.duration) setComposition((current) => ({ ...current, duration: Math.ceil(newEnd) }));
-      commitHistory(tracks, next);
+      commitHistory(currentTracks, next);
       setSaveBadgeText(`Speed set to ${Math.round(boundedSpeed * 100)}%${options.ripple ? ' · Ripple' : ''}`);
       window.setTimeout(() => setSaveBadgeText(null), 1600);
     },
-    [clips, tracks, assets, composition.duration, commitHistory]
+    [composition.duration, commitHistory]
   );
 
   const handleTrimClip = useCallback(
@@ -2347,7 +2352,9 @@ export default function App() {
     edge: 'left' | 'right',
     newEdgeTime: number
   ) => {
-    const clip = clips.find((item) => item.id === clipId);
+    const currentClips = clipsRef.current;
+    const currentTracks = tracksRef.current;
+    const clip = currentClips.find((item) => item.id === clipId);
     if (!clip || clip.locked) return;
     const trimmedResult = trimClipEdge(clip, edge, newEdgeTime);
     if (trimmedResult === clip || Math.abs(trimmedResult.duration - clip.duration) < 0.0001) return;
@@ -2356,33 +2363,35 @@ export default function App() {
     // following edits by the amount of material removed/added at either edge.
     const trimmed = edge === 'left' ? { ...trimmedResult, start: clip.start } : trimmedResult;
     const oldEnd = clip.start + clip.duration;
-    const locked = tracks.find((track) => track.id === clip.trackId)?.locked;
+    const locked = currentTracks.find((track) => track.id === clip.trackId)?.locked;
     if (locked) return;
     const rippleTrackIds = new Set([
       clip.trackId,
-      ...tracks.filter((track) => track.id !== clip.trackId && (track.syncLocked ?? true) && !track.locked).map((track) => track.id),
+      ...currentTracks.filter((track) => track.id !== clip.trackId && (track.syncLocked ?? true) && !track.locked).map((track) => track.id),
     ]);
-    const next = clips.map((item) => {
+    const next = currentClips.map((item) => {
       if (item.id === clip.id) return trimmed;
-      if (rippleTrackIds.has(item.trackId) && !item.locked && !tracks.find((track) => track.id === item.trackId)?.locked &&
+      if (rippleTrackIds.has(item.trackId) && !item.locked && !currentTracks.find((track) => track.id === item.trackId)?.locked &&
           item.start >= oldEnd - 0.001) {
         return { ...item, start: Math.max(0, item.start + delta) };
       }
       return item;
     });
-    commitHistory(tracks, next);
-  }, [clips, tracks, commitHistory]);
+    commitHistory(currentTracks, next);
+  }, [commitHistory]);
 
   const handleRollingTrim = useCallback((
     clipId: string,
     edge: 'left' | 'right',
     newEdgeTime: number
   ) => {
-    const clip = clips.find((item) => item.id === clipId);
-    if (!clip || clip.locked || tracks.find((track) => track.id === clip.trackId)?.locked) return;
+    const currentClips = clipsRef.current;
+    const currentTracks = tracksRef.current;
+    const clip = currentClips.find((item) => item.id === clipId);
+    if (!clip || clip.locked || currentTracks.find((track) => track.id === clip.trackId)?.locked) return;
     const epsilon = 1 / Math.max(1, composition.fps);
-    const peers = clips.filter((item) => item.trackId === clip.trackId && item.id !== clip.id && !item.locked &&
-      !tracks.find((track) => track.id === item.trackId)?.locked);
+    const peers = currentClips.filter((item) => item.trackId === clip.trackId && item.id !== clip.id && !item.locked &&
+      !currentTracks.find((track) => track.id === item.trackId)?.locked);
     const neighbour = edge === 'right'
       ? peers.filter((item) => Math.abs(item.start - (clip.start + clip.duration)) <= epsilon)
         .sort((a, b) => a.start - b.start)[0]
@@ -2404,10 +2413,10 @@ export default function App() {
     const second = edge === 'right'
       ? trimClipEdge(neighbour, 'left', boundary)
       : trimClipEdge(clip, 'left', boundary);
-    const next = clips.map((item) => item.id === first.id ? first : item.id === second.id ? second : item);
-    commitHistory(tracks, next);
+    const next = currentClips.map((item) => item.id === first.id ? first : item.id === second.id ? second : item);
+    commitHistory(currentTracks, next);
     void otherBoundary;
-  }, [clips, tracks, composition.fps, handleTrimClip, commitHistory]);
+  }, [composition.fps, handleTrimClip, commitHistory]);
 
   const handleSlipClip = useCallback((clipId: string, deltaTimeline: number) => {
     updateClipById(clipId, (clip) => {
@@ -2421,9 +2430,12 @@ export default function App() {
   }, [assets, updateClipById]);
 
   const handleSlideClip = useCallback((clipId: string, deltaTimeline: number) => {
-    const clip = clips.find((item) => item.id === clipId);
-    if (!clip || clip.locked || tracks.find((track) => track.id === clip.trackId)?.locked || Math.abs(deltaTimeline) < 0.0001) return;
-    const lane = clips.filter((item) => item.trackId === clip.trackId && item.id !== clip.id)
+    const currentClips = clipsRef.current;
+    const currentTracks = tracksRef.current;
+    const currentAssets = assetsRef.current;
+    const clip = currentClips.find((item) => item.id === clipId);
+    if (!clip || clip.locked || currentTracks.find((track) => track.id === clip.trackId)?.locked || Math.abs(deltaTimeline) < 0.0001) return;
+    const lane = currentClips.filter((item) => item.trackId === clip.trackId && item.id !== clip.id)
       .sort((a, b) => a.start - b.start);
     const previous = lane.filter((item) => Math.abs(item.start + item.duration - clip.start) <= 0.05)
       .sort((a, b) => b.start - a.start)[0];
@@ -2433,39 +2445,41 @@ export default function App() {
       handleMoveClip(clip.id, Math.max(0, clip.start + deltaTimeline));
       return;
     }
-    if (previous.locked || nextClip.locked || tracks.find((track) => track.id === previous.trackId)?.locked ||
-        tracks.find((track) => track.id === nextClip.trackId)?.locked) return;
+    if (previous.locked || nextClip.locked || currentTracks.find((track) => track.id === previous.trackId)?.locked ||
+        currentTracks.find((track) => track.id === nextClip.trackId)?.locked) return;
     const minDelta = -(previous.duration - 0.05);
     const maxDelta = nextClip.duration - 0.05;
     const delta = clamp(deltaTimeline, minDelta, maxDelta);
     if (Math.abs(delta) < 0.0001) return;
     const previousNext = { ...previous, duration: Math.max(0.05, previous.duration + delta) };
     const nextSourceSpan = Math.max(0.01, getClipSourceElapsedTime(nextClip, Math.max(0.05, nextClip.duration - delta)));
-    const nextAsset = assets.find((item) => item.id === nextClip.assetId);
+    const nextAsset = currentAssets.find((item) => item.id === nextClip.assetId);
     const sourceIn = clamp(nextClip.sourceIn + delta * (nextClip.speed ?? 1), 0,
       Math.max(0, (nextAsset?.duration ?? (nextClip.sourceIn + nextSourceSpan)) - nextSourceSpan));
     const nextNext = { ...nextClip, sourceIn, duration: Math.max(0.05, nextClip.duration - delta) };
     const moved = { ...clip, start: Math.max(0, clip.start + delta) };
-    commitHistory(tracks, clips.map((item) =>
+    commitHistory(currentTracks, currentClips.map((item) =>
       item.id === previous.id ? previousNext :
       item.id === nextClip.id ? nextNext :
       item.id === clip.id ? moved : item
     ));
-  }, [clips, tracks, assets, handleMoveClip, commitHistory]);
+  }, [handleMoveClip, commitHistory]);
 
   const handleSplitClip = useCallback(
     (clipIds: string[], splitTime: number) => {
+      const currentClips = clipsRef.current;
+      const currentTracks = tracksRef.current;
       const editableIds = clipIds.filter((id) => {
-        const clip = clips.find((item) => item.id === id);
-        return clip && !clip.locked && !tracks.find((track) => track.id === clip.trackId)?.locked;
+        const clip = currentClips.find((item) => item.id === id);
+        return clip && !clip.locked && !currentTracks.find((track) => track.id === clip.trackId)?.locked;
       });
-      const result = splitClipsAtTime(clips, editableIds, splitTime);
+      const result = splitClipsAtTime(currentClips, editableIds, splitTime);
       if (result.splitCount === 0) return;
-      commitHistory(tracks, result.clips);
+      commitHistory(currentTracks, result.currentClips);
       setSelectedClipIds(result.rightClipIds);
       setSelectedClipId(result.rightClipIds[0] ?? null);
     },
-    [clips, tracks, commitHistory]
+    [commitHistory]
   );
 
   const handleRenameClip = useCallback(
@@ -2487,76 +2501,87 @@ export default function App() {
 
   const handleDeleteClip = useCallback(
     (clipId: string) => {
-      const target = clips.find((clip) => clip.id === clipId);
-      if (!target || target.locked || tracks.find((track) => track.id === target.trackId)?.locked) return;
-      const nextClips = clips.filter((c) => c.id !== clipId);
-      commitHistory(tracks, nextClips);
+      const currentClips = clipsRef.current;
+      const currentTracks = tracksRef.current;
+      const target = currentClips.find((clip) => clip.id === clipId);
+      if (!target || target.locked || currentTracks.find((track) => track.id === target.trackId)?.locked) return;
+      const nextClips = currentClips.filter((c) => c.id !== clipId);
+      commitHistory(currentTracks, nextClips);
       if (selectedClipId === clipId) setSelectedClipId(null);
       setSelectedClipIds((previous) => previous.filter((id) => id !== clipId));
     },
-    [clips, tracks, selectedClipId, commitHistory]
+    [selectedClipId, commitHistory]
   );
 
   const handleRippleDeleteClip = useCallback(
     (clipId: string) => {
-      const target = clips.find((clip) => clip.id === clipId);
-      if (!target || target.locked || tracks.find((track) => track.id === target.trackId)?.locked) return;
-      const syncLockedTrackIds = tracks
+      const currentClips = clipsRef.current;
+      const currentTracks = tracksRef.current;
+      const target = currentClips.find((clip) => clip.id === clipId);
+      if (!target || target.locked || currentTracks.find((track) => track.id === target.trackId)?.locked) return;
+      const syncLockedTrackIds = currentTracks
         .filter((track) => track.id !== target.trackId && (track.syncLocked ?? true) && !track.locked)
         .map((track) => track.id);
-      const editableClips = clips.filter((clip) => !clip.locked);
+      const editableClips = currentClips.filter((clip) => !clip.locked);
       const shiftedEditable = rippleDeleteClip(editableClips, clipId, syncLockedTrackIds);
       const shiftedById = new Map(shiftedEditable.map((clip) => [clip.id, clip]));
-      const nextClips = clips.filter((clip) => clip.locked || clip.id !== clipId).map((clip) =>
+      const nextClips = currentClips.filter((clip) => clip.locked || clip.id !== clipId).map((clip) =>
         clip.locked ? clip : shiftedById.get(clip.id) ?? clip
       );
-      commitHistory(tracks, nextClips);
+      commitHistory(currentTracks, nextClips);
       if (selectedClipId === clipId) setSelectedClipId(null);
     },
-    [clips, tracks, selectedClipId, commitHistory]
+    [selectedClipId, commitHistory]
   );
   const handleRippleDeleteGap = useCallback((trackId: string, start: number, duration: number) => {
-    if (tracks.find((track) => track.id === trackId)?.locked) return;
-    const syncLockedTrackIds = tracks
+    const currentClips = clipsRef.current;
+    const currentTracks = tracksRef.current;
+    if (currentTracks.find((track) => track.id === trackId)?.locked) return;
+    const syncLockedTrackIds = currentTracks
       .filter((track) => track.id !== trackId && (track.syncLocked ?? true) && !track.locked)
       .map((track) => track.id);
-    const editableClips = clips.filter((clip) => !clip.locked);
+    const editableClips = currentClips.filter((clip) => !clip.locked);
     const shiftedEditable = rippleDeleteGap(editableClips, trackId, start, duration, syncLockedTrackIds);
     if (shiftedEditable === editableClips) return;
     const shiftedById = new Map(shiftedEditable.map((clip) => [clip.id, clip]));
-    const nextClips = clips.map((clip) => clip.locked ? clip : shiftedById.get(clip.id) ?? clip);
-    commitHistory(tracks, nextClips);
-  }, [clips, tracks, commitHistory]);
+    const nextClips = currentClips.map((clip) => clip.locked ? clip : shiftedById.get(clip.id) ?? clip);
+    commitHistory(currentTracks, nextClips);
+  }, [commitHistory]);
 
   const handleDuplicateClip = useCallback(
     (clipId: string) => {
-      const target = clips.find((c) => c.id === clipId);
-      if (!target || target.locked || tracks.find((track) => track.id === target.trackId)?.locked) return;
+      const currentClips = clipsRef.current;
+      const currentTracks = tracksRef.current;
+      const target = currentClips.find((c) => c.id === clipId);
+      if (!target || target.locked || currentTracks.find((track) => track.id === target.trackId)?.locked) return;
       const copy = duplicateClip(target);
-      commitHistory(tracks, [...clips, copy]);
+      commitHistory(currentTracks, [...currentClips, copy]);
       setSelectedClipId(copy.id);
     },
-    [clips, tracks, commitHistory]
+    [commitHistory]
   );
 
   const handleCopyTimelineClips = useCallback((clipIds: string[]) => {
+    const currentClips = clipsRef.current;
     const ids = new Set(clipIds);
-    const snapshots = clips.filter((clip) => ids.has(clip.id)).map((clip) =>
+    const snapshots = currentClips.filter((clip) => ids.has(clip.id)).map((clip) =>
       typeof structuredClone === 'function'
         ? structuredClone(clip)
         : JSON.parse(JSON.stringify(clip)) as TimelineClip
     );
     if (snapshots.length > 0) setTimelineClipClipboard(snapshots);
-  }, [clips]);
+  }, []);
 
   const handlePasteTimelineClips = useCallback(() => {
-    const pasted = pasteTimelineClipsAtTime(timelineClipClipboard, tracks, playheadRef.current);
+    const currentClips = clipsRef.current;
+    const currentTracks = tracksRef.current;
+    const pasted = pasteTimelineClipsAtTime(timelineClipClipboard, currentTracks, playheadRef.current);
     if (pasted.length === 0) return;
-    commitHistory(tracks, [...clips, ...pasted]);
+    commitHistory(currentTracks, [...currentClips, ...pasted]);
     const ids = pasted.map((clip) => clip.id);
     setSelectedClipIds(ids);
     setSelectedClipId(ids[0] ?? null);
-  }, [timelineClipClipboard, tracks, clips, commitHistory]);
+  }, [timelineClipClipboard, commitHistory]);
 
   const handleFreezeFrameClip = useCallback(
     (clipId: string) => {
