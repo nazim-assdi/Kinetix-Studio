@@ -366,7 +366,7 @@ export function evaluateClipTransform(
   // stale static scaleX/Y/Z values after returning to 2D; those must not
   // override Scale. Explicit axis keyframes/expressions remain authoritative.
   const usesAxisScale = clip.is3D || clip.kind === 'camera' || clip.kind === 'light' ||
-    ['scaleX', 'scaleY', 'scaleZ'].some((property) =>
+    (['scaleX', 'scaleY', 'scaleZ'] as const).some((property) =>
       (clip.keyframes[property]?.length ?? 0) > 0 || Boolean(exp[property])
     );
   const motionPathSample = clip.motionPath?.points.length
