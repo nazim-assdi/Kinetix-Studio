@@ -601,11 +601,6 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     if (payload.category === 'Transition') event.dataTransfer.setData('application/x-kinetix-transition', 'true');
     event.dataTransfer.effectAllowed = 'copy';
   };
-  const startCoreEffectDrag = (event: React.DragEvent<HTMLElement>, effectType: EffectType) => {
-    event.dataTransfer.setData('application/x-kinetix-effect', effectType);
-    event.dataTransfer.effectAllowed = 'copy';
-  };
-
   const saveAiApiKey = async () => {
     const key = aiApiKey.trim();
     if (!key) return;
