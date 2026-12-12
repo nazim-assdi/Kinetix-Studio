@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Captions, Plus, Trash2, Download, Sparkles, Wand2, Loader2, Scissors, AudioLines } from 'lucide-react';
 import { CaptionCue, ProjectAsset, TimelineClip } from '../types/editor';
-import { createLocalAudioReader, sourceElapsedToTimelineOffset, transcribeLocalWhisper, type WhisperLanguage, type WhisperProgress } from '../engine/localWhisper';
+import { createLocalAudioReader, readPlaybackOrderedAudioSegment, sourceElapsedToTimelineOffset, transcribeLocalWhisper, type WhisperLanguage, type WhisperProgress } from '../engine/localWhisper';
 import { detectSpeechIntervals, mergeSpeechIntervals, type SpeechInterval } from '../engine/speechAnalysis';
 import { getClipSourceElapsedTime } from '../engine/keyframes';
 import { generateSrtSubtitles } from '../engine/scopes';
@@ -79,10 +79,6 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
 
   const runLocalSpeechAnalysis = async (mode: 'transcribe' | 'silence') => {
     if (!selectedMedia?.src || transcribing) return;
-    if (selectedMedia.reversed) {
-      setTranscriptionError('Reverse-playback clips are not supported by local Whisper yet. Analyze a forward-playing clip.');
-      return;
-    }
     setTranscribing(true);
     setTranscriptionError('');
     setTranscriptionMessage(mode === 'transcribe' ? 'Preparing local Whisper…' : 'Analyzing audio levels locally…');
@@ -109,7 +105,9 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
       for (let index = 0; index < chunkCount; index++) {
         const offset = index * chunkSeconds;
         const duration = Math.min(chunkSeconds, sourceDuration - offset);
-        const samples = await reader.read(sourceStart + offset, duration);
+        const samples = await readPlaybackOrderedAudioSegment(
+          reader, selectedMedia, sourceStart, sourceDuration, offset, duration,
+        );
         if (samples.length < 16000 * 0.1) continue;
         const detected = detectSpeechIntervals(samples, reader.sampleRate, {
           thresholdDb, minimumSilenceSeconds, minimumSpeechSeconds: 0.16, speechPaddingSeconds: 0.1,

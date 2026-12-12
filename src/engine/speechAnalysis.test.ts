@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { INITIAL_CLIPS } from '../data/demoProject';
 import { createSpeechCutPieces, detectSpeechIntervals } from './speechAnalysis';
+import { readPlaybackOrderedAudioSegment, type LocalAudioReader } from './localWhisper';
 
 test('RMS speech detector separates two spoken regions across a long pause', () => {
   const sampleRate = 16000;
@@ -26,4 +27,66 @@ test('speech cutting keeps speech segments, removes long pauses, and packs them 
   assert.ok(Math.abs(result.removedDuration - 4) < 0.04);
   assert.deepEqual(result.clips.map((item) => Number(item.start.toFixed(2))), [3, 5, 7]);
   assert.ok(result.clips.every((item) => item.kind === 'video'));
+});
+
+
+test('reverse playback reads the correct source interval and reverses PCM to timeline order', async () => {
+  let requestedStart = -1;
+  let requestedDuration = -1;
+  const reader: LocalAudioReader = {
+    sampleRate: 16000,
+    read: async (start, duration) => {
+      requestedStart = start;
+      requestedDuration = duration;
+      return new Float32Array([6, 7, 8]);
+    },
+    close: async () => undefined,
+  };
+  const result = await readPlaybackOrderedAudioSegment(
+    reader,
+    { reversed: true },
+    2,
+    8,
+    1,
+    3,
+  );
+  assert.equal(requestedStart, 6);
+  assert.equal(requestedDuration, 3);
+  assert.deepEqual(Array.from(result), [8, 7, 6]);
+});
+
+test('forward playback keeps source order and advances from sourceIn', async () => {
+  let requestedStart = -1;
+  const reader: LocalAudioReader = {
+    sampleRate: 16000,
+    read: async (start) => {
+      requestedStart = start;
+      return new Float32Array([3, 4, 5]);
+    },
+    close: async () => undefined,
+  };
+  const result = await readPlaybackOrderedAudioSegment(
+    reader,
+    { reversed: false },
+    2,
+    8,
+    1,
+    3,
+  );
+  assert.equal(requestedStart, 3);
+  assert.deepEqual(Array.from(result), [3, 4, 5]);
+});
+
+test('speech-based cuts preserve reverse playback and its source ranges', () => {
+  const source = INITIAL_CLIPS.find((clip) => clip.kind === 'image');
+  assert.ok(source);
+  const clip = { ...source, kind: 'video' as const, start: 0, duration: 10, sourceIn: 2, reversed: true };
+  const result = createSpeechCutPieces(clip, [
+    { start: 0, end: 2 },
+    { start: 4, end: 6 },
+    { start: 8, end: 10 },
+  ], 30);
+  assert.equal(result.clips.length, 3);
+  assert.ok(result.clips.every((item) => item.reversed === true));
+  assert.deepEqual(result.clips.map((item) => item.sourceIn), [10, 6, 2]);
 });

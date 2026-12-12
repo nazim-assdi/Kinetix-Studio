@@ -1,4 +1,5 @@
 import { getClipSourceElapsedTime } from './keyframes';
+import type { TimelineClip } from '../types/editor';
 
 export type WhisperLanguage = 'auto' | 'bengali' | 'english';
 export interface WhisperProgress { status?: string; progress?: number; file?: string; }
@@ -9,6 +10,33 @@ export interface LocalAudioReader {
   read(sourceStartSeconds: number, durationSeconds: number): Promise<Float32Array>;
   close(): Promise<void>;
 }
+
+/**
+ * Read a segment in the order the clip is played on the timeline.
+ * Reverse clips read the corresponding source interval from its lower bound,
+ * then reverse the PCM samples so Whisper and silence detection see playback order.
+ */
+export async function readPlaybackOrderedAudioSegment(
+  reader: LocalAudioReader,
+  clip: Pick<TimelineClip, 'reversed'>,
+  sourceStart: number,
+  sourceDuration: number,
+  playbackOffset: number,
+  duration: number,
+): Promise<Float32Array> {
+  if (![sourceStart, sourceDuration, playbackOffset, duration].every(Number.isFinite) ||
+      sourceStart < 0 || sourceDuration <= 0 || playbackOffset < 0 || duration <= 0 ||
+      playbackOffset + duration > sourceDuration + 0.001) {
+    throw new Error('The requested playback audio segment is outside the selected clip source range.');
+  }
+  const segmentStart = clip.reversed
+    ? sourceStart + Math.max(0, sourceDuration - playbackOffset - duration)
+    : sourceStart + playbackOffset;
+  const samples = await reader.read(segmentStart, duration);
+  if (!(samples instanceof Float32Array)) throw new Error('The audio reader returned an invalid PCM segment.');
+  return clip.reversed ? samples.reverse() : samples;
+}
+
 type PipelineResult = { text?: string; chunks?: Array<{ text?: string; timestamp?: [number | null, number | null] }> };
 type WhisperPipeline = (audio: { array: Float32Array; sampling_rate: number }, options: Record<string, unknown>) => Promise<PipelineResult>;
 
