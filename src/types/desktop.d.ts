@@ -58,6 +58,8 @@ declare global {
         Promise<{ width: number; height: number; alpha: Uint8Array; device: 'cpu' | 'cuda'; frameIndex: number }>;
       endTemporalRoto: () => Promise<boolean>;
       decodeAudioFile: (sourcePath: string) => Promise<{ sampleRate: 48000; channelCount: 2; samples: Float32Array } | null>;
+      decodeAudioSegment: (request: { sourcePath: string; startSeconds: number; durationSeconds: number }) =>
+        Promise<{ sampleRate: 16000; samples: Float32Array } | null>;
       generateProxy: (request: {
         assetId: string; sourcePath: string; duration: number; fps: number;
         width?: number; height?: number; maxHeight?: number;
