@@ -13,7 +13,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { startServer } from '../server';
 import { ProxyMediaManager, type ProxyMediaRequest } from './proxyMedia';
-import { decodeAudioFileToFloat32Pcm } from './ffmpegAudioDecoder';
+import { decodeAudioFileToFloat32Pcm, decodeAudioSegmentToMonoFloat32Pcm } from './ffmpegAudioDecoder';
 import { isAllowedOfflineCoreRequest } from './offlineNetworkPolicy';
 import { TemporalRotoWorker, resolveTemporalRotoPaths } from './temporalRotoWorker';
 
@@ -1063,6 +1063,27 @@ ipcMain.handle('kinetix:temporal-roto:close', async (event) => {
   if (event.sender !== mainWindow?.webContents) throw new Error('Temporal Roto session close is not authorized.');
   if (!temporalRotoWorker) return true;
   return temporalRotoWorker.close();
+});
+
+ipcMain.handle('kinetix:audio-decode-segment', async (event, request: {
+  sourcePath?: unknown; startSeconds?: unknown; durationSeconds?: unknown;
+}) => {
+  if (event.sender !== mainWindow?.webContents) throw new Error('Audio segment decoding is only available from the Kinetix Editor window.');
+  if (typeof request?.sourcePath !== 'string' || !request.sourcePath.trim() || request.sourcePath.length > 4096) {
+    throw new Error('A valid local media source path is required for speech analysis.');
+  }
+  const startSeconds = Number(request.startSeconds);
+  const durationSeconds = Number(request.durationSeconds);
+  if (!Number.isFinite(startSeconds) || startSeconds < 0 || startSeconds > 14_400 ||
+      !Number.isFinite(durationSeconds) || durationSeconds <= 0 || durationSeconds > 60) {
+    throw new Error('Choose a valid audio segment of up to 60 seconds.');
+  }
+  const sourcePath = path.resolve(request.sourcePath);
+  const file = await stat(sourcePath).catch(() => null);
+  if (!file?.isFile()) throw new Error('The original media file is no longer available. Re-import it before speech analysis.');
+  const ffmpegPath = ffmpegExecutablePath();
+  try { await access(ffmpegPath); } catch { throw new Error('The bundled FFmpeg audio decoder is missing. Reinstall Kinetix Editor.'); }
+  return decodeAudioSegmentToMonoFloat32Pcm(ffmpegPath, sourcePath, startSeconds, durationSeconds);
 });
 
 ipcMain.handle('kinetix:audio-decode', async (event, sourcePathInput: unknown) => {
