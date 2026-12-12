@@ -182,6 +182,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     };
   }, []);
 
+  const requestOrbitExportFrame = useCallback((time: number, frameDelta: number) => new Promise<void>((resolve, reject) => {
+    const requestId = ++orbitFrameSequenceRef.current;
+    const timer = window.setTimeout(() => {
+      orbitFrameWaitersRef.current.delete(requestId);
+      reject(new Error(`Orbit 3D preview did not return export frame ${requestId} in time.`));
+    }, 30000);
+    orbitFrameWaitersRef.current.set(requestId, { resolve, reject, timer });
+    setOrbitExportSurface((current) => current
+      ? { ...current, frameRequest: requestId, playheadTime: time, frameDelta }
+      : current);
+  }), []);
+
   if (!isOpen) return null;
 
   const preset =
@@ -236,17 +248,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     : renderScope === 'sequence'
       ? sequenceVisualClips
       : selectedLayerClip ? [selectedLayerClip] : [];
-  const requestOrbitExportFrame = useCallback((time: number, frameDelta: number) => new Promise<void>((resolve, reject) => {
-    const requestId = ++orbitFrameSequenceRef.current;
-    const timer = window.setTimeout(() => {
-      orbitFrameWaitersRef.current.delete(requestId);
-      reject(new Error(`Orbit 3D preview did not return export frame ${requestId} in time.`));
-    }, 30000);
-    orbitFrameWaitersRef.current.set(requestId, { resolve, reject, timer });
-    setOrbitExportSurface((current) => current
-      ? { ...current, frameRequest: requestId, playheadTime: time, frameDelta }
-      : current);
-  }), []);
 
   const handleSnapshotPng = async () => {
     try {
