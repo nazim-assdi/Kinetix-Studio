@@ -253,7 +253,7 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
           <select value={language} onChange={(event) => setLanguage(event.target.value as WhisperLanguage)}
             aria-label="Whisper transcription language" disabled={transcribing}
             className="min-w-0 rounded border border-[#344255] bg-[#0B121C] px-2 py-1.5 text-[10px] text-white">
-            <option value="auto">Auto Detect Language</option>{WHISPER_LANGUAGES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>}
+            <option value="auto">Auto Detect Language</option>{WHISPER_LANGUAGES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
           </select>
           <label className="flex items-center justify-between rounded border border-[#344255] bg-[#0B121C] px-2 text-[9px] text-[#C7D6E8]">
             Pause {minimumSilenceSeconds.toFixed(2)}s
