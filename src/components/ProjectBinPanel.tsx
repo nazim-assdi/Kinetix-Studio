@@ -219,6 +219,7 @@ interface ProjectBinPanelProps {
     patch: Partial<NonNullable<TimelineClip['captionProps']>>
   ) => void;
   onRunAiPrompt: (prompt: string) => Promise<{ summary: string }>;
+  onApplySpeechCuts: (clipId: string, speechRanges: Array<{ start: number; end: number }>) => void;
   onApplyMotionCreatorCurve: (bezier: [number, number, number, number]) => void;
   onUpdateFusionGraph: (clipId: string, graph: FusionGraph) => void;
   onAdd3DLayer: (kind: 'camera' | 'light') => void;
@@ -280,6 +281,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   onCreateCaptionClip,
   onUpdateCaptions,
   onRunAiPrompt,
+  onApplySpeechCuts,
   onApplyMotionCreatorCurve,
   onUpdateFusionGraph,
   onAdd3DLayer,
@@ -1833,11 +1835,13 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
         {activeTab === 'captions' && (
           <CaptionsPanel
+            assets={assets}
             allClips={allClips}
             selectedClip={selectedClip}
             playheadTime={playheadTime}
             onCreateCaptionClip={onCreateCaptionClip}
             onUpdateCaptions={onUpdateCaptions}
+            onApplySpeechCuts={onApplySpeechCuts}
           />
         )}
 
