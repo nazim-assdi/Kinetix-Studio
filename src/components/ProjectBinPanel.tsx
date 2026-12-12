@@ -1845,7 +1845,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           <div className="space-y-3 p-1">
             <div className="rounded border border-[#2B303A] bg-[#14161A] p-2 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-[#D6D9E0]">Gemini API Key</span>
+                <span className="text-[11px] font-semibold text-[#D6D9E0]">Optional Gemini API Key</span>
                 <span className={`text-[9px] font-semibold ${aiKeySaved ? 'text-[#5EEAD4]' : 'text-[#FBBF24]'}`}>
                   {aiKeySaved ? 'KEY SAVED' : 'NOT CONFIGURED'}
                 </span>
@@ -1896,23 +1896,31 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 </button>
               )}
               <p className="text-[9px] leading-snug text-[#7F8795]">
-                {window.kinetixDesktop
-                  ? 'Saved encrypted on this device. The key is hidden after saving and never added to project files.'
-                  : 'Saved for this browser session only. The key is hidden after saving and never added to project files.'}
+                Optional only for separate cloud-based image generation and legacy cloud transcription. Local AI Director editing does not use this key.
+                {window.kinetixDesktop ? ' If saved, the key is encrypted on this device.' : ' If saved, the key stays in this browser session.'}
               </p>
             </div>
 
-            {/* AI Director Editing */}
+            {/* Local AI Director Editing */}
+            <div className="rounded border border-[#24564A] bg-[#101B19] p-2">
+              <div className="text-[10px] font-semibold text-[#9DE5D1]">On-device AI · No API key required</div>
+              <p className="mt-1 text-[9px] leading-relaxed text-[#A7B9B2]">
+                Uses a small local Qwen model to understand Bangla, Romanized Bangla and English editing instructions.
+                The model downloads once on first use (about 1 GB), stays cached on this device, and then runs locally.
+                Your prompt and timeline data are not sent to a cloud AI service.
+              </p>
+            </div>
+            {/* Optional Gemini key is retained for separate cloud-only tools such as graphic generation. */}
             <form onSubmit={handleAiSubmit} className="space-y-2">
               <div className="text-xs font-semibold text-[#E6E8EC] flex items-center gap-1.5">
                 <Wand2 className="w-3.5 h-3.5 text-[#3B82F6]" />
-                <span>AI Director &amp; Motion Generator</span>
+                <span>Local AI Director &amp; Motion Generator</span>
               </div>
               <textarea
                 rows={3}
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="Describe an edit, 3D camera move, lighting rig, transition, or kinetic title..."
+                placeholder="বাংলা বা English-এ বলুন: selected clip 3 sec-এ split করো, silence বাদ দাও, color grade করো..."
                 aria-label="AI Editing Prompt"
                 className="w-full bg-[#111215] border border-[#2B303A] rounded p-2 text-xs text-white placeholder:text-[#6E7685] focus:outline-none focus:border-[#3B82F6] resize-none"
               />
@@ -1924,12 +1932,12 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 {aiLoading ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Generating Edit...</span>
+                    <span>Working locally...</span>
                   </>
                 ) : (
                   <>
                     <Wand2 className="w-3.5 h-3.5" />
-                    <span>Run AI Edit</span>
+                    <span>Run Local AI Edit</span>
                   </>
                 )}
               </button>

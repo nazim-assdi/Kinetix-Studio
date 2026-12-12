@@ -92,6 +92,7 @@ import { parseSrtSubtitles } from './engine/srt';
 import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './engine/effectKeyframes';
 import { captureClipFrameForRotoBrush, createMediaCache } from './renderer/canvasRenderer';
 import { combineRotoAiMattes, decodeRotoAlpha, encodeRotoAlpha, segmentRotoSubject } from './engine/rotoBrush';
+import { generateLocalEditPlan } from './engine/localAiDirector';
 import { propagateRotoMatteFrame } from './engine/rotoTracking';
 import { getRotoAiBackend, isRotoAiModelReady, resizeRotoAlphaMask, segmentRotoAiMatteFromRgba } from './engine/aiRotoSegmentation';
 import { loadNamedProject, loadProjectFromIndexedDb, requestPersistentProjectStorage, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
@@ -393,6 +394,11 @@ interface AiAction {
   maskFeather?: number;
   maskInverted?: boolean;
   transitionDirection?: 'left' | 'right' | 'up' | 'down';
+  trimStart?: number;
+  trimEnd?: number;
+  endTime?: number;
+  speed?: number;
+  volume?: number;
 }
 
 export default function App() {
@@ -4078,78 +4084,29 @@ export default function App() {
     });
   };
 
-  // Real Server-Side AI Director Integration
+  // Local API-free AI Director: the model only creates a validated edit plan; Kinetix executes the edits on the real timeline.
   const handleRunAiPrompt = async (prompt: string) => {
     const selected = clips.find((c) => c.id === selectedClipId) ?? null;
-    const requestBody = JSON.stringify({
-      prompt,
-      context: {
-        playheadTime,
-        selectedClipId: selected?.id ?? null,
-        selectedClipName: selected?.name ?? null,
-        selectedClipKind: selected?.kind ?? null,
-        clipCount: clips.length,
-        duration: composition.duration,
-        layers: [
-          ...(selected ? [selected] : []),
-          ...clips.filter((clip) => clip.id !== selected?.id),
-        ].slice(0, 80).map((clip) => ({
-          id: clip.id,
-          name: clip.name,
-          kind: clip.kind,
-          start: clip.start,
-          duration: clip.duration,
-          track: tracks.find((track) => track.id === clip.trackId)?.name ?? clip.trackId,
-        })),
-      },
-    });
-    const sendRequest = (accessKey = '', geminiApiKey = '') =>
-      fetch('/api/ai-edit', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(accessKey ? { 'X-Kinetix-Access-Key': accessKey } : {}),
-          ...(geminiApiKey ? { 'X-Kinetix-Gemini-Key': geminiApiKey } : {}),
-        },
-        body: requestBody,
-      });
-
-    let geminiApiKey = '';
-    try {
-      geminiApiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? '';
-    } catch {
-      // Session storage may be disabled in private browser contexts.
-    }
-
-    let accessKey = '';
-    try {
-      accessKey = window.sessionStorage.getItem('kinetix_ai_access_key') ?? '';
-    } catch {
-      // Session storage may be disabled in private browser contexts.
-    }
-    let response = await sendRequest(accessKey, geminiApiKey);
-    if (response.status === 401) {
-      const enteredKey = window.prompt('This Kinetix Studio server requires an AI access key. Enter the key provided by the server owner:');
-      if (!enteredKey?.trim()) {
-        throw new Error('AI access key is required by this server.');
-      }
-      accessKey = enteredKey.trim();
-      try {
-        window.sessionStorage.setItem('kinetix_ai_access_key', accessKey);
-      } catch {
-        // The key is still used for this request if session storage is unavailable.
-      }
-      response = await sendRequest(accessKey, geminiApiKey);
-    }
-
-    const data = await response.json();
-    if (!response.ok) {
-      if (data.code === 'AI_NOT_CONFIGURED') {
-        throw new Error('AI Edit needs a Gemini API key. Add it in the AI panel under “Gemini API Key”, then try again.');
-      }
-      throw new Error(data.error || 'AI editing service returned an error.');
-    }
-
+    const context = {
+      playheadTime,
+      selectedClipId: selected?.id ?? null,
+      selectedClipName: selected?.name ?? null,
+      selectedClipKind: selected?.kind ?? null,
+      clipCount: clips.length,
+      duration: composition.duration,
+      layers: [
+        ...(selected ? [selected] : []),
+        ...clips.filter((clip) => clip.id !== selected?.id),
+      ].slice(0, 80).map((clip) => ({
+        id: clip.id,
+        name: clip.name,
+        kind: clip.kind,
+        start: clip.start,
+        duration: clip.duration,
+        track: tracks.find((track) => track.id === clip.trackId)?.name ?? clip.trackId,
+      })),
+    };
+    const data = await generateLocalEditPlan(prompt, context);
     const actions: AiAction[] = Array.isArray(data.actions) ? data.actions : [];
     if (actions.length === 0) {
       throw new Error(data.summary || 'AI returned no timeline actions. Try describing one specific edit, effect, mask, transition or grade.');
@@ -4208,6 +4165,62 @@ export default function App() {
               latestSelected = result.rightClipIds[0] ?? target.id;
             }
           }
+        }
+      } else if (act.actionType === 'trim_clip') {
+        const target = resolveAiTargetClip(act);
+        if (target) {
+          const originalStart = target.start;
+          const originalEnd = target.start + target.duration;
+          const minDuration = 1 / Math.max(1, composition.fps);
+          const nextStart = Number.isFinite(act.trimStart)
+            ? clamp(act.trimStart!, originalStart, originalEnd - minDuration)
+            : originalStart;
+          const nextEnd = Number.isFinite(act.trimEnd)
+            ? clamp(act.trimEnd!, nextStart + minDuration, originalEnd)
+            : originalEnd;
+          if (nextEnd > nextStart) {
+            const sourceOffset = Math.max(0, nextStart - originalStart) * Math.max(0.01, Math.abs(target.speed ?? 1));
+            nextClips = nextClips.map((clip) => clip.id === target.id
+              ? {
+                  ...clip,
+                  start: nextStart,
+                  duration: nextEnd - nextStart,
+                  sourceIn: clip.kind === 'video' || clip.kind === 'audio'
+                    ? (clip.sourceIn ?? 0) + sourceOffset
+                    : clip.sourceIn,
+                }
+              : clip);
+          }
+        }
+      } else if (act.actionType === 'remove_range') {
+        const target = resolveAiTargetClip(act);
+        if (target && Number.isFinite(act.time) && Number.isFinite(act.endTime)) {
+          const frame = 1 / Math.max(1, composition.fps);
+          const rangeStart = clamp(act.time!, target.start, target.start + target.duration);
+          const rangeEnd = clamp(act.endTime!, rangeStart, target.start + target.duration);
+          if (rangeStart > target.start + frame * 0.5 && rangeEnd < target.start + target.duration - frame * 0.5 && rangeEnd - rangeStart >= frame) {
+            const firstSplit = splitClipsAtTime(nextClips, [target.id], rangeStart);
+            const middleId = firstSplit.rightClipIds[0];
+            if (firstSplit.splitCount > 0 && middleId) {
+              const secondSplit = splitClipsAtTime(firstSplit.clips, [middleId], rangeEnd);
+              if (secondSplit.splitCount > 0) {
+                nextClips = secondSplit.clips.filter((clip) => clip.id !== middleId);
+                latestSelected = secondSplit.rightClipIds[0] ?? target.id;
+              }
+            }
+          }
+        }
+      } else if (act.actionType === 'set_speed') {
+        const target = resolveAiTargetClip(act);
+        if (target && Number.isFinite(act.speed)) {
+          const nextSpeed = clamp(act.speed!, 0.1, 16);
+          nextClips = nextClips.map((clip) => clip.id === target.id ? { ...clip, speed: nextSpeed } : clip);
+        }
+      } else if (act.actionType === 'set_clip_volume') {
+        const target = resolveAiTargetClip(act);
+        if (target && Number.isFinite(act.volume)) {
+          const nextVolume = clamp(act.volume!, 0, 200);
+          nextClips = nextClips.map((clip) => clip.id === target.id ? { ...clip, volume: nextVolume } : clip);
         }
       } else if (act.actionType === 'set_keyframe') {
         const target = resolveAiTargetClip(act);
