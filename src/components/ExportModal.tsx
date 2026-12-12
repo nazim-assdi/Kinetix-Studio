@@ -17,6 +17,7 @@ import { renderTimelineAudioPcm } from '../renderer/offlineAudioRenderer';
 import { Timeline3DViewport } from './Timeline3DViewport';
 import type { ProjectAsset } from '../types/editor';
 import { resolveExportRange } from '../engine/exportRange';
+import { ensureCanvasTextFontLoaded } from '../engine/textFonts';
 import {
   createHdrTimelineCompositor,
   encodeHdr10Rec2020Rgba64,
@@ -251,6 +252,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
 
   const handleSnapshotPng = async () => {
     try {
+      await Promise.all(clips.filter((clip) => clip.kind === 'text' && clip.textProps).map((clip) =>
+        ensureCanvasTextFontLoaded({
+          family: clip.textProps?.fontFamily ?? 'Plus Jakarta Sans',
+          assetData: clip.textProps?.fontAssetData,
+          sampleText: clip.textProps?.text,
+          fontSize: clip.textProps?.fontSize,
+          fontWeight: clip.textProps?.fontWeight,
+          fontStyle: clip.textProps?.fontStyle,
+        })
+      ));
       await awaitMediaReadyForFrame(mediaCache, clips, playheadTime, composition.fps);
       const offscreen = document.createElement('canvas');
       offscreen.width = outW;
@@ -330,6 +341,18 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     let renderMediaCache: MediaCache | null = null;
 
     try {
+      setFrameLabel('Loading text fonts...');
+      await Promise.all(framePreparationClips.filter((clip) => clip.kind === 'text' && clip.textProps).map((clip) =>
+        ensureCanvasTextFontLoaded({
+          family: clip.textProps?.fontFamily ?? 'Plus Jakarta Sans',
+          assetData: clip.textProps?.fontAssetData,
+          sampleText: clip.textProps?.text,
+          fontSize: clip.textProps?.fontSize,
+          fontWeight: clip.textProps?.fontWeight,
+          fontStyle: clip.textProps?.fontStyle,
+        })
+      ));
+      if (abortRef.current) { setStatus('idle'); return; }
       if (autoSaveProjectFile) {
         try {
           if (!onSaveProjectFile) throw new Error('Project file auto-save is unavailable in this build.');
