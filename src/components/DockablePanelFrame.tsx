@@ -38,7 +38,8 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
   const [isMaximized, setIsMaximized] = useState(false);
   const [previewRect, setPreviewRect] = useState<PanelRect | null>(null);
   const displayRect = previewRect ?? rect;
-  const stageWidth = panelElementRef.current?.closest('[data-studio-stage="true"]')?.clientWidth ?? window.innerWidth;
+  const panelStage = panelElementRef.current?.closest('[data-studio-stage="true"]') as HTMLElement | null;
+  const stageWidth = panelStage?.clientWidth ?? window.innerWidth;
   const resizeWidthFromRight = panelId === 'project' ||
     ((panelId === 'controls' || panelId === 'text' || panelId === 'shape') && rect.x < stageWidth / 2);
 
