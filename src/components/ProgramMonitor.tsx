@@ -93,7 +93,6 @@ function getTextLayerFrameSize(textProps: NonNullable<TimelineClip['textProps']>
   const padding = Math.max(0, Math.min(500, textProps.backgroundPadding ?? 16));
   const pathRadius = Math.max(80, Math.min(1200, textProps.textPathRadius ?? 360));
   const pathAmplitude = Math.max(0, Math.min(240, textProps.textPathAmplitude ?? 24));
-  const prefix = textProps.fontStyle === 'italic' ? 'italic ' : '';
   const font = buildCanvasFontShorthand(textProps.fontFamily ?? 'Plus Jakarta Sans', textProps.fontWeight, textProps.fontSize, textProps.fontStyle ?? 'normal');
   if (!context) {
     const width = Math.max(120, ...lines.map((line) => line.length * textProps.fontSize * 0.65)) + padding * 2;
