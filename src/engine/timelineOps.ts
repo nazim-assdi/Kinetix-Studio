@@ -829,19 +829,64 @@ export function duplicateClip(clip: TimelineClip): TimelineClip {
     id: `${clip.id}_dup_${uid}`,
     name: `${clip.name} Copy`,
     start: Number((clip.start + clip.duration + 0.1).toFixed(3)),
-    effects: clip.effects.map((fx) => ({
+    effects: (clip.effects ?? []).map((fx) => ({
       ...fx,
       id: `${fx.id}_dup_${uid}`,
       params: { ...fx.params },
     })),
     keyframes: Object.fromEntries(
-      Object.entries(clip.keyframes).map(([prop, list]) => [
+      Object.entries(clip.keyframes ?? {}).map(([prop, list]) => [
         prop,
-        (list ?? []).map((k) => ({ ...k, id: `${k.id}_dup_${uid}` })),
+        (list ?? []).map((keyframe) => ({ ...keyframe, id: `${keyframe.id}_dup_${uid}` })),
       ])
     ),
+    speedRamp: clip.speedRamp?.map((point) => ({ ...point, id: `${point.id}_dup_${uid}` })),
+    transitionIn: clip.transitionIn
+      ? { ...clip.transitionIn, id: `${clip.transitionIn.id}_dup_${uid}` }
+      : undefined,
     expressions: clip.expressions ? { ...clip.expressions } : undefined,
   };
+}
+
+/** Paste copied timeline layers at the playhead while retaining relative offsets. */
+export function pasteTimelineClipsAtTime(
+  sourceClips: TimelineClip[],
+  tracks: TimelineTrack[],
+  playheadTime: number
+): TimelineClip[] {
+  if (sourceClips.length === 0) return [];
+  const origin = Math.min(...sourceClips.map((clip) => clip.start));
+  const safePlayhead = Math.max(0, Number.isFinite(playheadTime) ? playheadTime : 0);
+  const destinationBySourceTrack = new Map<string, TimelineTrack>();
+  const pastedBySourceId = new Map<string, string>();
+  const pending: Array<{ source: TimelineClip; copy: TimelineClip }> = [];
+
+  for (const source of sourceClips) {
+    let destination = destinationBySourceTrack.get(source.trackId);
+    if (!destination) {
+      const sourceTrack = tracks.find((track) => track.id === source.trackId);
+      const expectedKind = sourceTrack?.kind ?? (source.kind === 'audio' ? 'audio' : 'video');
+      destination = sourceTrack && !sourceTrack.locked
+        ? sourceTrack
+        : tracks.find((track) => !track.locked && track.kind === expectedKind);
+      if (!destination) continue;
+      destinationBySourceTrack.set(source.trackId, destination);
+    }
+    const duplicated = duplicateClip(source);
+    const copy = typeof structuredClone === 'function'
+      ? structuredClone(duplicated)
+      : JSON.parse(JSON.stringify(duplicated)) as TimelineClip;
+    copy.trackId = destination.id;
+    copy.start = Number(Math.max(0, safePlayhead + source.start - origin).toFixed(3));
+    copy.locked = false;
+    pastedBySourceId.set(source.id, copy.id);
+    pending.push({ source, copy });
+  }
+
+  return pending.map(({ source, copy }) => ({
+    ...copy,
+    parentId: source.parentId ? pastedBySourceId.get(source.parentId) ?? null : source.parentId,
+  }));
 }
 
 /**
