@@ -3496,6 +3496,11 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
       : Math.max(0, Math.min(1, world.opacity / 100));
     renderCtx.filter = 'none';
     renderCtx.shadowBlur = 0;
+    renderCtx.shadowColor = 'rgba(0, 0, 0, 0)';
+    renderCtx.shadowOffsetX = 0;
+    renderCtx.shadowOffsetY = 0;
+    renderCtx.setLineDash([]);
+    renderCtx.lineDashOffset = 0;
     let baseFilter = buildFilterString(evaluatedEffects, shading.brightnessFactor);
     let polygonalBokehRadius = 0;
     let polygonalBokehBlades = 0;
