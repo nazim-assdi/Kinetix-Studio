@@ -87,6 +87,7 @@ import { reparentClipPreservingWorldTransform } from './engine/math3d';
 import { isSupported3DModelExtension, KINETIX_DEFAULT_ORBIT_VIEW } from './engine/scene3dViewportProfile';
 import type { LayerSwitch } from './engine/layerSwitches';
 import { clamp, snapToFrame } from './engine/timecode';
+import { computePreviewLayerAlignment, type PreviewLayerAlignment } from './engine/previewAlignment';
 import { findTimelineEditPoint, getClipIdsAtEditPoint, nudgeTimelineClips } from './engine/adobeTimelineWorkflow';
 import { parseSrtSubtitles } from './engine/srt';
 import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './engine/effectKeyframes';
@@ -2599,6 +2600,28 @@ export default function App() {
     [updateClipById]
   );
 
+  const handleUpdateTextProps = useCallback((clipId: string, patch: Partial<TextLayerProps>) => {
+    updateClipById(clipId, (clip) => {
+      if (!clip.textProps) return clip;
+      let nextProps: TextLayerProps = { ...clip.textProps, ...patch };
+      if (patch.text !== undefined && clip.textProps.contentKeyframes?.length) {
+        const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
+        const keyframes = [...clip.textProps.contentKeyframes];
+        const existing = keyframes.findIndex((item) => Math.abs(item.time - localTime) < 0.001);
+        const textKeyframe = {
+          id: existing >= 0 ? keyframes[existing].id : `text_edit_${Date.now()}`,
+          time: localTime,
+          value: patch.text,
+          easing: 'linear' as const,
+        };
+        if (existing >= 0) keyframes[existing] = textKeyframe;
+        else keyframes.push(textKeyframe);
+        nextProps = { ...nextProps, text: clip.textProps.text, contentKeyframes: keyframes.sort((a, b) => a.time - b.time) };
+      }
+      return { ...clip, textProps: nextProps };
+    }, true);
+  }, [updateClipById]);
+
   const handleResizeShapeCanvas = useCallback(
     (clipId: string, width: number, height: number) => {
       updateClipById(clipId, (clip) => {
@@ -3072,6 +3095,76 @@ export default function App() {
     },
     []
   );
+
+  const handleAlignPreviewLayers = useCallback((clipIds: string[], alignment: PreviewLayerAlignment) => {
+    const selectedIds = new Set(clipIds);
+    const time = playheadRef.current;
+    const eligible = clips.filter((clip) => {
+      const track = tracks.find((item) => item.id === clip.trackId);
+      return selectedIds.has(clip.id) && !clip.locked && !track?.locked &&
+        !['audio', 'camera', 'light', 'adjustment', 'null', 'file'].includes(clip.kind) &&
+        time >= clip.start && time <= clip.start + clip.duration;
+    });
+    if (!eligible.length) return;
+
+    const bounds = eligible.map((clip) => {
+      const transform = evaluateClipTransform(clip, time);
+      let width = composition.width;
+      let height = composition.height;
+      if (clip.kind === 'shape' && clip.shapeProps) {
+        width = transform.shapeWidth ?? clip.shapeProps.width;
+        height = transform.shapeHeight ?? clip.shapeProps.height;
+      } else if (clip.kind === 'text' && clip.textProps) {
+        const lines = clip.textProps.text.split(/\r?\n/);
+        const fontSize = clip.textProps.fontSize || 28;
+        const padding = clip.textProps.backgroundPadding ?? 16;
+        width = Math.max(120, ...lines.map((line) => line.length * fontSize * 0.65)) + padding * 2;
+        height = Math.max(48, lines.length * (clip.textProps.lineHeight ?? fontSize * 1.22) + padding * 2);
+      } else if (clip.kind === 'solid' && clip.solidProps) {
+        width = clip.solidProps.width ?? composition.width;
+        height = clip.solidProps.height ?? composition.height;
+      } else if (clip.kind === 'image' || clip.kind === 'video') {
+        const asset = assets.find((item) => item.id === clip.assetId);
+        const sourceWidth = asset?.width ?? composition.width;
+        const sourceHeight = asset?.height ?? composition.height;
+        if ((composition.fitMode ?? 'contain') === 'contain' && sourceWidth > 0 && sourceHeight > 0) {
+          const fit = Math.min(composition.width / sourceWidth, composition.height / sourceHeight);
+          width = sourceWidth * fit;
+          height = sourceHeight * fit;
+        }
+      } else if (clip.kind === 'path') {
+        width = 360; height = 260;
+      } else if (clip.kind === 'visualizer') {
+        width = 580; height = 200;
+      } else if (clip.kind === 'caption') {
+        width = 680; height = 120;
+      }
+
+      const scaleX = (transform.scaleX ?? transform.scale) / 100;
+      const scaleY = (transform.scaleY ?? transform.scale) / 100;
+      const rotation = (transform.rotation * Math.PI) / 180;
+      const cosine = Math.abs(Math.cos(rotation));
+      const sine = Math.abs(Math.sin(rotation));
+      const displayWidth = Math.abs(width * scaleX) * cosine + Math.abs(height * scaleY) * sine;
+      const displayHeight = Math.abs(width * scaleX) * sine + Math.abs(height * scaleY) * cosine;
+      return { id: clip.id, x: transform.x, y: transform.y, width: displayWidth, height: displayHeight };
+    });
+    const positions = computePreviewLayerAlignment(bounds, alignment, composition.width, composition.height);
+    if (!positions.length) return;
+    const byId = new Map(positions.map((item) => [item.id, item]));
+    const nextClips = clips.map((clip) => {
+      const position = byId.get(clip.id);
+      if (!position || clip.locked) return clip;
+      const localTime = clamp(time - clip.start, 0, clip.duration);
+      let next = clip;
+      if ((clip.keyframes.x?.length ?? 0) > 0) next = upsertKeyframe(next, 'x', localTime, position.x);
+      else next = { ...next, transform: { ...next.transform, x: position.x } };
+      if ((clip.keyframes.y?.length ?? 0) > 0) next = upsertKeyframe(next, 'y', localTime, position.y);
+      else next = { ...next, transform: { ...next.transform, y: position.y } };
+      return next;
+    });
+    if (nextClips.some((clip, index) => clip !== clips[index])) commitHistory(tracks, nextClips);
+  }, [clips, tracks, assets, composition.width, composition.height, composition.fitMode, commitHistory]);
 
   const handleDeleteKeyframe = useCallback(
     (clipId: string, prop: AnimatableProperty, keyframeId: string) => {
@@ -5752,7 +5845,10 @@ export default function App() {
                     : clip)
                 }
                 onUpdateComposition={(patch) => setComposition((prev) => ({ ...prev, ...patch }))}
+                selectionIds={selectedClipIds.length > 1 && selectedClipId && selectedClipIds.includes(selectedClipId) ? selectedClipIds : selectedClipId ? [selectedClipId] : []}
                 onQuickAddText={() => handleQuickAddLayer('text')}
+                onUpdateTextProps={handleUpdateTextProps}
+                onAlignLayers={handleAlignPreviewLayers}
                 onRecordSelectedPose={handleRecordSelectedPose}
               />
               </DockablePanelFrame>
@@ -5849,12 +5945,7 @@ export default function App() {
           onUpdateTrackAudio={handleUpdateTrackAudio}
           onDeleteKeyframe={handleDeleteKeyframe}
           onDeleteKeyframes={handleDeleteKeyframes}
-          onUpdateTextProps={(clipId, patch) =>
-            updateClipById(clipId, (clip) => ({
-              ...clip,
-              textProps: clip.textProps ? { ...clip.textProps, ...patch } : undefined,
-            }), true)
-          }
+          onUpdateTextProps={handleUpdateTextProps}
           onOpenGraphEditor={(clipId, property, keyframeId) => {
             if (!clips.some((clip) => clip.id === clipId)) return;
             setSelectedClipId(clipId);

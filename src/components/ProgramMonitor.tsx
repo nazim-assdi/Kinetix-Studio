@@ -31,6 +31,7 @@ import {
   RotoBrushSeed,
   TimelineClip,
   TimelineTrack,
+  TextLayerProps,
   MotionPresetItem,
   ToolMode,
   ViewLayoutMode,
@@ -214,6 +215,7 @@ interface ProgramMonitorProps {
   isPlaying: boolean;
   loopEnabled: boolean;
   selectedClipId: string | null;
+  selectionIds?: string[];
   tool: ToolMode;
   mediaCache: MediaCache;
   previewPreset: MotionPresetItem | null;
@@ -239,6 +241,8 @@ interface ProgramMonitorProps {
   onUpdateMotionPath?: (clipId: string, points: PathPoint[]) => void;
   onUpdateComposition?: (patch: Partial<CompositionSettings>) => void;
   onQuickAddText?: () => void;
+  onUpdateTextProps?: (clipId: string, patch: Partial<TextLayerProps>) => void;
+  onAlignLayers?: (clipIds: string[], alignment: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom') => void;
   onRecordSelectedPose?: (clipId: string) => void;
 }
 
@@ -460,6 +464,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   isPlaying,
   loopEnabled,
   selectedClipId,
+  selectionIds = [],
   tool,
   mediaCache,
   previewPreset,
@@ -485,6 +490,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   onUpdateMotionPath,
   onUpdateComposition,
   onQuickAddText,
+  onUpdateTextProps,
+  onAlignLayers,
   onRecordSelectedPose,
   onOrbitViewChange,
   onOrbitPreviewActiveChange,
@@ -495,6 +502,23 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     (end, clip) => Math.max(end, clip.start + clip.duration),
     Math.max(0, composition.duration)
   );
+  const monitorRef = useRef<HTMLElement | null>(null);
+  const [inlineTextEditor, setInlineTextEditor] = useState<{
+    clipId: string; value: string; left: number; top: number; width: number; height: number;
+    fontSize: number; fontFamily: string; color: string; fontWeight: number; rotation: number;
+  } | null>(null);
+  const alignmentTargetIds = (selectionIds.length ? selectionIds : selectedClipId ? [selectedClipId] : [])
+    .filter((id, index, ids) => ids.indexOf(id) === index)
+    .filter((id) => {
+      const clip = clips.find((item) => item.id === id);
+      return Boolean(clip && !['audio', 'camera', 'light', 'adjustment', 'null', 'file'].includes(clip.kind));
+    });
+  const finishInlineTextEdit = (save: boolean) => {
+    if (!inlineTextEditor) return;
+    if (save) onUpdateTextProps?.(inlineTextEditor.clipId, { text: inlineTextEditor.value });
+    setInlineTextEditor(null);
+  };
+
   const [viewportZooms, setViewportZooms] = useState<Record<ViewportCameraAngle, number>>({
     active: 100, top: 100, front: 100, right: 100, orbit: 100,
   });
@@ -1247,6 +1271,37 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }
 
     const { clip: hitClip, localX, localY, halfW, halfH, scaleX: layerScaleX, scaleY: layerScaleY, rotationRad, centerX, centerY, pointerCenterX, pointerCenterY, baseWidth, baseHeight } = hitInfo;
+    if (tool === 'select' && angle === 'active' && e.detail >= 2 && hitClip.kind === 'text' && hitClip.textProps && onUpdateTextProps) {
+      const canvasRect = canvas.getBoundingClientRect();
+      const monitorRect = monitorRef.current?.getBoundingClientRect();
+      if (monitorRect) {
+        const overflow = previewOverflow;
+        const stageWidth = composition.width + overflow * 2;
+        const stageHeight = composition.height + overflow * 2;
+        const fitScale = Math.max(0.0001, Math.min(canvasRect.width / stageWidth, canvasRect.height / stageHeight));
+        const offsetX = (canvasRect.width - stageWidth * fitScale) / 2;
+        const offsetY = (canvasRect.height - stageHeight * fitScale) / 2;
+        const displayedWidth = Math.max(150, baseWidth * Math.abs(layerScaleX) * fitScale);
+        const displayedHeight = Math.max(42, baseHeight * Math.abs(layerScaleY) * fitScale);
+        setInlineTextEditor({
+          clipId: hitClip.id,
+          value: hitClip.textProps.text,
+          left: canvasRect.left - monitorRect.left + offsetX + (pointerCenterX + overflow) * fitScale - displayedWidth / 2,
+          top: canvasRect.top - monitorRect.top + offsetY + (pointerCenterY + overflow) * fitScale - displayedHeight / 2,
+          width: displayedWidth,
+          height: displayedHeight,
+          fontSize: Math.max(10, hitClip.textProps.fontSize * Math.abs(layerScaleY) * fitScale),
+          fontFamily: hitClip.textProps.fontFamily ?? 'Plus Jakarta Sans',
+          color: hitClip.textProps.color ?? '#FFFFFF',
+          fontWeight: hitClip.textProps.fontWeight ?? 700,
+          rotation: rotationRad,
+        });
+        onSelectClip(hitClip.id);
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
     onSelectClip(hitClip.id);
     const transform = evaluateClipTransform(hitClip, playheadTime);
 
@@ -1842,8 +1897,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
   return (
     <section
+      ref={monitorRef}
       aria-label="Composition Program Monitor"
-      className="h-full w-full flex-1 min-w-0 bg-[#111215] flex flex-col min-h-0"
+      className="relative h-full w-full flex-1 min-w-0 bg-[#111215] flex flex-col min-h-0"
     >
       {/* Monitor Header Strip with View Modes (1 / 2H / 2V / 4 Quad) */}
       <div className="h-9 shrink-0 px-3 bg-[#16181D] border-b border-[#2B303A] flex items-center justify-between gap-2 relative z-30">
@@ -1998,6 +2054,27 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             </div>
           )}
           <button type="button" onClick={onQuickAddText} disabled={!onQuickAddText} title="Create a text layer on the timeline" className="flex items-center gap-1 rounded-md border border-[#4A3A65] bg-[#201A2C] px-2 py-1 text-[10px] font-semibold text-[#D8C8F9] hover:bg-[#302442] disabled:opacity-40"><Type className="h-3 w-3" /><span className="hidden 2xl:inline">Text</span></button>
+          {onAlignLayers && alignmentTargetIds.length > 0 && (
+            <details className="relative">
+              <summary title="Align selected visual layers in Preview" className="list-none cursor-pointer rounded-md border border-[#35506D] bg-[#142235] px-2 py-1 text-[10px] font-semibold text-[#BBD9FA] hover:bg-[#1D3450]">Align ▾</summary>
+              <div className="absolute right-0 top-full z-[100] mt-1 w-52 rounded-lg border border-[#34465B] bg-[#101923] p-2 shadow-2xl">
+                <div className="mb-2 flex items-center justify-between gap-2 text-[9px] text-[#8FA9C6]">
+                  <span>Align visual layers</span>
+                  <span>{alignmentTargetIds.length === 1 ? 'to canvas' : 'to selection'}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {([
+                    ['left', 'Left'], ['center-x', 'H Center'], ['right', 'Right'],
+                    ['top', 'Top'], ['center-y', 'V Center'], ['bottom', 'Bottom'],
+                  ] as const).map(([alignment, label]) => (
+                    <button key={alignment} type="button" onClick={() => onAlignLayers(alignmentTargetIds, alignment)}
+                      title={label === 'H Center' ? 'Align horizontal centers' : label === 'V Center' ? 'Align vertical centers' : 'Align ' + label.toLowerCase()}
+                      className="rounded border border-[#2D4056] bg-[#192638] px-1.5 py-1.5 text-[9px] font-semibold text-[#D7E6F8] hover:border-[#60A5FA] hover:bg-[#243D59]">{label}</button>
+                  ))}
+                </div>
+              </div>
+            </details>
+          )}
           <button type="button" onClick={() => selectedClipId && onRecordSelectedPose?.(selectedClipId)} disabled={!selectedClipId || !onRecordSelectedPose} title="Record transform keyframes at the current playhead" className="flex items-center gap-1 rounded-md border border-[#654B22] bg-[#2B2114] px-2 py-1 text-[10px] font-semibold text-[#FDE68A] hover:bg-[#423019] disabled:opacity-40"><Diamond className="h-3 w-3" /><span className="hidden 2xl:inline">Record Pose</span></button>
           <div className="flex items-center gap-1 rounded-md border border-[#3D4A61] bg-[#111A27] px-1.5 py-1">
             <button type="button" aria-label="Toggle HDR Float32 Preview" aria-pressed={hdrPreviewEnabled}
@@ -2086,6 +2163,48 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           </button>
         </div>
       </div>
+
+      {inlineTextEditor && (
+        <textarea
+          autoFocus
+          aria-label="Edit text directly in Preview"
+          data-testid="preview-inline-text-editor"
+          value={inlineTextEditor.value}
+          onChange={(event) => setInlineTextEditor((current) => current ? { ...current, value: event.target.value } : current)}
+          onBlur={() => finishInlineTextEdit(true)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') { event.preventDefault(); finishInlineTextEdit(false); }
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.currentTarget.blur(); }
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          spellCheck={false}
+          style={{
+            position: 'absolute',
+            zIndex: 95,
+            left: inlineTextEditor.left,
+            top: inlineTextEditor.top,
+            width: inlineTextEditor.width,
+            height: inlineTextEditor.height,
+            minWidth: 150,
+            minHeight: 42,
+            resize: 'both',
+            transform: `rotate(${inlineTextEditor.rotation}rad)`,
+            transformOrigin: 'center center',
+            fontFamily: inlineTextEditor.fontFamily,
+            fontSize: inlineTextEditor.fontSize,
+            fontWeight: inlineTextEditor.fontWeight,
+            lineHeight: 1.2,
+            color: inlineTextEditor.color,
+            textAlign: 'center',
+            background: 'rgba(8, 14, 24, 0.88)',
+            border: '1px solid #60A5FA',
+            borderRadius: 4,
+            padding: 6,
+            outline: '2px solid rgba(59,130,246,0.22)',
+          }}
+          placeholder="Type your text…"
+        />
+      )}
 
       {/* Pen Tool Draft Action Bar */}
       {tool === 'pen' && (
