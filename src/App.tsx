@@ -1878,7 +1878,7 @@ export default function App() {
 
   // Sequential queue keeps proxy transcoding within modest CPU/RAM budgets.
   useEffect(() => {
-    if (!autoProxyEnabled || !window.kinetixDesktop?.generateProxy) return;
+    if (!projectStorageReady || sequenceSetupOpen || !autoProxyEnabled || !window.kinetixDesktop?.generateProxy) return;
     assets.filter(shouldAutoGenerateProxy).forEach((asset) => {
       if (autoProxyAttemptedRef.current.has(asset.id) || autoProxyQueuedRef.current.has(asset.id)) return;
       autoProxyQueueRef.current.push(asset.id);
@@ -1904,7 +1904,7 @@ export default function App() {
       }
     };
     void drainQueue();
-  }, [assets, autoProxyEnabled, handleGenerateProxy]);
+  }, [assets, autoProxyEnabled, projectStorageReady, sequenceSetupOpen, handleGenerateProxy]);
 
   const handleImportFiles = (fileList: FileList) => {
     Array.from(fileList).forEach((file) => {
