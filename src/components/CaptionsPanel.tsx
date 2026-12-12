@@ -1,10 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { Captions, Plus, Trash2, Download, Sparkles, Wand2, Loader2 } from 'lucide-react';
-import { CaptionCue, TimelineClip } from '../types/editor';
+import { Captions, Plus, Trash2, Download, Sparkles, Wand2, Loader2, Scissors, AudioLines } from 'lucide-react';
+import { CaptionCue, ProjectAsset, TimelineClip } from '../types/editor';
+import { createLocalAudioReader, sourceElapsedToTimelineOffset, transcribeLocalWhisper, type WhisperLanguage, type WhisperProgress } from '../engine/localWhisper';
+import { detectSpeechIntervals, mergeSpeechIntervals, type SpeechInterval } from '../engine/speechAnalysis';
+import { getClipSourceElapsedTime } from '../engine/keyframes';
 import { generateSrtSubtitles } from '../engine/scopes';
 import { RgbColorControl } from './RgbColorControl';
 
 interface CaptionsPanelProps {
+  assets: ProjectAsset[];
   allClips: TimelineClip[];
   selectedClip: TimelineClip | null;
   playheadTime: number;
@@ -13,24 +17,33 @@ interface CaptionsPanelProps {
     clipId: string,
     patch: Partial<NonNullable<TimelineClip['captionProps']>>
   ) => void;
+  onApplySpeechCuts: (clipId: string, speechRanges: SpeechInterval[]) => void;
 }
 
 export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
+  assets,
   allClips,
   selectedClip,
   playheadTime,
   onCreateCaptionClip,
   onUpdateCaptions,
+  onApplySpeechCuts,
 }) => {
   const [transcribing, setTranscribing] = useState(false);
   const [transcriptionMessage, setTranscriptionMessage] = useState('');
   const [transcriptionError, setTranscriptionError] = useState('');
   const [sourceMediaId, setSourceMediaId] = useState('');
+  const [language, setLanguage] = useState<WhisperLanguage>('auto');
+  const [thresholdDb, setThresholdDb] = useState(-42);
+  const [minimumSilenceSeconds, setMinimumSilenceSeconds] = useState(0.45);
+  const [speechProgress, setSpeechProgress] = useState(0);
+  const [speechRanges, setSpeechRanges] = useState<SpeechInterval[]>([]);
   const mediaClips = useMemo(() => allClips.filter((clip) =>
     (clip.kind === 'video' || clip.kind === 'audio') && Boolean(clip.src)
   ), [allClips]);
   const selectedMedia = mediaClips.find((clip) => clip.id === sourceMediaId) ??
     ((selectedClip?.kind === 'video' || selectedClip?.kind === 'audio') && selectedClip.src ? selectedClip : mediaClips[0]) ?? null;
+  const selectedAsset = selectedMedia ? assets.find((asset) => asset.id === selectedMedia.assetId) ?? null : null;
 
   const captionClip =
     (selectedClip?.kind === 'caption' ? selectedClip : null) ??
@@ -64,61 +77,113 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
 
   const cp = captionClip.captionProps;
 
-  const handleAutomaticTranscription = async () => {
+  const runLocalSpeechAnalysis = async (mode: 'transcribe' | 'silence') => {
     if (!selectedMedia?.src || transcribing) return;
+    if (selectedMedia.reversed) {
+      setTranscriptionError('Reverse-playback clips are not supported by local Whisper yet. Analyze a forward-playing clip.');
+      return;
+    }
     setTranscribing(true);
     setTranscriptionError('');
-    setTranscriptionMessage('');
+    setTranscriptionMessage(mode === 'transcribe' ? 'Preparing local Whisper…' : 'Analyzing audio levels locally…');
+    setSpeechProgress(0);
+    setSpeechRanges([]);
+    const sourceStart = Math.max(0, selectedMedia.sourceIn ?? 0);
+    const sourceDuration = Math.min(
+      getClipSourceElapsedTime(selectedMedia, selectedMedia.duration),
+      Math.max(0, (selectedAsset?.duration ?? Number.POSITIVE_INFINITY) - sourceStart),
+    );
+    if (!Number.isFinite(sourceDuration) || sourceDuration < 0.2) {
+      setTranscriptionError('The selected clip does not contain a readable audio range.');
+      setTranscribing(false);
+      return;
+    }
+
+    let reader: Awaited<ReturnType<typeof createLocalAudioReader>> | null = null;
+    const sourceSpeech: SpeechInterval[] = [];
+    const generatedCues: CaptionCue[] = [];
     try {
-      const mediaResponse = await fetch(selectedMedia.src);
-      if (!mediaResponse.ok) throw new Error('Could not read the selected media file.');
-      const mediaBlob = await mediaResponse.blob();
-      if (!mediaBlob.size) throw new Error('The selected media file is empty.');
-      if (mediaBlob.size > 16 * 1024 * 1024) {
-        throw new Error('Automatic captions currently accept media files up to 16 MB. Use a shorter or compressed clip.');
+      reader = await createLocalAudioReader(selectedMedia.src, selectedAsset?.sourcePath, sourceDuration, selectedAsset?.fileSizeBytes);
+      const chunkSeconds = 30;
+      const chunkCount = Math.ceil(sourceDuration / chunkSeconds);
+      for (let index = 0; index < chunkCount; index++) {
+        const offset = index * chunkSeconds;
+        const duration = Math.min(chunkSeconds, sourceDuration - offset);
+        const samples = await reader.read(sourceStart + offset, duration);
+        if (samples.length < 16000 * 0.1) continue;
+        const detected = detectSpeechIntervals(samples, reader.sampleRate, {
+          thresholdDb, minimumSilenceSeconds, minimumSpeechSeconds: 0.16, speechPaddingSeconds: 0.1,
+        });
+        sourceSpeech.push(...detected.map((range) => ({ start: offset + range.start, end: offset + range.end })));
+
+        if (mode === 'transcribe') {
+          const result = await transcribeLocalWhisper(samples, reader.sampleRate, language, (progress: WhisperProgress) => {
+            if (typeof progress.progress === 'number' && Number.isFinite(progress.progress)) {
+              setTranscriptionMessage('Downloading local Whisper model · ' + Math.round(progress.progress) + '%');
+            } else if (progress.status === 'initiate') setTranscriptionMessage('Downloading local Whisper model…');
+          });
+          const chunks = result.chunks.length ? result.chunks : result.text.trim()
+            ? [{ text: result.text.trim(), timestamp: [0, duration] as [number, number] }]
+            : [];
+          for (const chunk of chunks) {
+            const localStart = typeof chunk.timestamp[0] === 'number' ? chunk.timestamp[0] : 0;
+            const localEnd = typeof chunk.timestamp[1] === 'number' ? chunk.timestamp[1] : duration;
+            const sourceCueStart = Math.max(0, Math.min(sourceDuration, offset + localStart));
+            const sourceCueEnd = Math.max(sourceCueStart + 0.12, Math.min(sourceDuration, offset + localEnd));
+            if (!chunk.text.trim() || sourceCueEnd <= sourceCueStart) continue;
+            const timelineStart = selectedMedia.start + sourceElapsedToTimelineOffset(selectedMedia, sourceCueStart);
+            const timelineEnd = selectedMedia.start + sourceElapsedToTimelineOffset(selectedMedia, sourceCueEnd);
+            generatedCues.push({
+              id: 'local_whisper_' + Date.now().toString(36) + '_' + index + '_' + generatedCues.length,
+              start: Number(timelineStart.toFixed(2)),
+              end: Number(Math.max(timelineStart + 0.12, timelineEnd).toFixed(2)),
+              text: chunk.text.trim(),
+            });
+          }
+        }
+        setSpeechProgress(Math.min(100, Math.round(((index + 1) / chunkCount) * 100)));
+        setTranscriptionMessage((mode === 'transcribe' ? 'Transcribing' : 'Detecting speech') + ' · ' + (index + 1) + '/' + chunkCount + ' segments');
       }
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error('Could not prepare the media file for transcription.'));
-        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Unsupported media data.'));
-        reader.readAsDataURL(mediaBlob);
-      });
-      const mediaBase64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-      let geminiKey = '';
-      try { geminiKey = window.sessionStorage.getItem('kinetix_gemini_api_key') ?? ''; } catch { /* Desktop uses its protected server-side key. */ }
-      const response = await fetch('/api/transcribe-captions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(geminiKey ? { 'x-kinetix-gemini-key': geminiKey } : {}),
-        },
-        body: JSON.stringify({ mediaBase64 }),
-      });
-      const payload = await response.json() as {
-        cues?: Array<{ id: string; start: number; end: number; text: string }>;
-        error?: string;
-        truncatedToSeconds?: number;
-      };
-      if (!response.ok) throw new Error(payload.error || 'Caption transcription failed.');
-      const generated = (payload.cues ?? []).map((cue, index) => ({
-        id: 'ai_caption_' + Date.now().toString(36) + '_' + index,
-        start: Number((selectedMedia.start + cue.start).toFixed(2)),
-        end: Number((selectedMedia.start + cue.end).toFixed(2)),
-        text: cue.text,
-      }));
-      if (generated.length === 0) {
-        setTranscriptionMessage('No intelligible speech was detected. You can still add cues manually.');
+
+      const mergedSource = mergeSpeechIntervals(sourceSpeech, 0.12, sourceDuration);
+      const timelineSpeech = mergeSpeechIntervals(mergedSource.map((range) => ({
+        start: sourceElapsedToTimelineOffset(selectedMedia, range.start),
+        end: sourceElapsedToTimelineOffset(selectedMedia, range.end),
+      })), 0.06, selectedMedia.duration);
+      setSpeechRanges(timelineSpeech);
+
+      if (mode === 'transcribe') {
+        const uniqueCues = generatedCues.filter((cue) => cue.text.trim() && cue.end > cue.start)
+          .sort((a, b) => a.start - b.start)
+          .filter((cue, index, list) => {
+            const previous = list[index - 1];
+            return !previous || previous.text.toLocaleLowerCase() !== cue.text.toLocaleLowerCase() || cue.start >= previous.end - 0.08;
+          });
+        if (uniqueCues.length) {
+          onUpdateCaptions(captionClip.id, { cues: [...cp.cues, ...uniqueCues].sort((a, b) => a.start - b.start) });
+          setTranscriptionMessage('Local Whisper generated ' + uniqueCues.length + ' subtitle cues. Speech regions are ready for review.');
+        } else setTranscriptionMessage('No intelligible speech was detected. Try another language or lower the silence threshold.');
       } else {
-        onUpdateCaptions(captionClip.id, { cues: [...cp.cues, ...generated].sort((a, b) => a.start - b.start) });
-        setTranscriptionMessage(generated.length + ' caption cues generated and added to the timeline.');
-      }
-      if (payload.truncatedToSeconds) {
-        setTranscriptionMessage((current) => current + ' Only the first ' + Math.floor(payload.truncatedToSeconds! / 60) + ' minutes ' + (payload.truncatedToSeconds! % 60) + ' seconds were analysed.');
+        const speechSeconds = timelineSpeech.reduce((sum, range) => sum + range.end - range.start, 0);
+        setTranscriptionMessage('Detected ' + timelineSpeech.length + ' speech regions · ' +
+          Math.max(0, selectedMedia.duration - speechSeconds).toFixed(1) + 's of pauses can be removed.');
       }
     } catch (error) {
-      setTranscriptionError(error instanceof Error ? error.message : 'Automatic caption transcription failed.');
+      setTranscriptionError(error instanceof Error ? error.message : 'Local speech analysis failed.');
     } finally {
+      if (reader) await reader.close().catch(() => undefined);
       setTranscribing(false);
+    }
+  };
+
+  const handleApplySpeechCuts = () => {
+    if (!selectedMedia || speechRanges.length === 0) return;
+    try {
+      onApplySpeechCuts(selectedMedia.id, speechRanges);
+      setTranscriptionMessage('Applied speech-based cuts to ' + selectedMedia.name + '.');
+      setSpeechRanges([]);
+    } catch (error) {
+      setTranscriptionError(error instanceof Error ? error.message : 'Could not apply speech cuts.');
     }
   };
 
@@ -173,25 +238,65 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
         </button>
       </div>
 
-      <div className="rounded-lg border border-[#304158] bg-[#111C2A] p-2.5 space-y-2" data-testid="automatic-caption-transcription">
+      <div className="rounded-lg border border-[#304158] bg-[#111C2A] p-2.5 space-y-2" data-testid="local-whisper-speech-tools">
         <div className="flex items-center gap-1.5 text-[10px] font-semibold text-[#DCEBFF]">
-          <Wand2 className="h-3.5 w-3.5 text-[#60A5FA]" />
-          <span>Automatic Speech-to-Text</span>
+          <AudioLines className="h-3.5 w-3.5 text-[#60A5FA]" />
+          <span>Local Whisper · Speech &amp; Silence</span>
+          <span className="ml-auto rounded bg-[#12352E] px-1.5 py-0.5 text-[8px] text-[#9DE5D1]">OFFLINE AI</span>
         </div>
-        <select value={selectedMedia?.id ?? ''} onChange={(event) => setSourceMediaId(event.target.value)}
-          aria-label="Caption transcription source media"
-          disabled={mediaClips.length === 0 || transcribing}
+        <select value={selectedMedia?.id ?? ''} onChange={(event) => { setSourceMediaId(event.target.value); setSpeechRanges([]); setTranscriptionError(''); }}
+          aria-label="Speech analysis source media" disabled={mediaClips.length === 0 || transcribing}
           className="w-full rounded border border-[#344255] bg-[#0B121C] px-2 py-1.5 text-[10px] text-white disabled:opacity-50">
           {mediaClips.length === 0 ? <option value="">Import audio/video first</option> : mediaClips.map((clip) =>
             <option key={clip.id} value={clip.id}>{clip.name} · {clip.kind}</option>
           )}
         </select>
-        <button type="button" onClick={() => void handleAutomaticTranscription()}
-          disabled={!selectedMedia || transcribing}
-          className="flex w-full items-center justify-center gap-1.5 rounded bg-[#24518A] px-2 py-2 text-[10px] font-semibold text-white hover:bg-[#2D65A8] disabled:cursor-not-allowed disabled:opacity-45">
-          {transcribing ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />Transcribing audio…</> : <><Wand2 className="h-3.5 w-3.5" />Generate Captions from Audio</>}
-        </button>
-        <p className="text-[8px] leading-4 text-[#788CA6]">Uses Gemini and FFmpeg. Original language is preserved when supported. Media limit: 16 MB; first 7 min 30 sec are analysed. Requires the Gemini key in Project Bin → AI.</p>
+        <div className="grid grid-cols-2 gap-1.5">
+          <select value={language} onChange={(event) => setLanguage(event.target.value as WhisperLanguage)}
+            aria-label="Whisper transcription language" disabled={transcribing}
+            className="min-w-0 rounded border border-[#344255] bg-[#0B121C] px-2 py-1.5 text-[10px] text-white">
+            <option value="auto">Auto Detect Language</option><option value="bengali">বাংলা (Bengali)</option><option value="english">English</option>
+          </select>
+          <label className="flex items-center justify-between rounded border border-[#344255] bg-[#0B121C] px-2 text-[9px] text-[#C7D6E8]">
+            Pause {minimumSilenceSeconds.toFixed(2)}s
+            <input type="range" min={0.25} max={1.5} step={0.05} value={minimumSilenceSeconds}
+              onChange={(event) => setMinimumSilenceSeconds(Number(event.target.value))}
+              aria-label="Minimum silence duration" disabled={transcribing} className="w-16 accent-blue-500" />
+          </label>
+        </div>
+        <div className="flex items-center justify-between text-[9px] text-[#91A2B8]"><span>Audio threshold</span><span>{thresholdDb} dB</span></div>
+        <input type="range" min={-60} max={-24} step={1} value={thresholdDb}
+          onChange={(event) => setThresholdDb(Number(event.target.value))}
+          aria-label="Silence detection threshold" disabled={transcribing} className="w-full accent-blue-500" />
+        <div className="grid grid-cols-2 gap-1.5">
+          <button type="button" onClick={() => void runLocalSpeechAnalysis('transcribe')} disabled={!selectedMedia || transcribing}
+            className="flex items-center justify-center gap-1 rounded bg-[#24518A] px-2 py-2 text-[9px] font-semibold text-white hover:bg-[#2D65A8] disabled:cursor-not-allowed disabled:opacity-45">
+            {transcribing ? <><Loader2 className="h-3 w-3 animate-spin" />Working…</> : <><Wand2 className="h-3 w-3" />Transcribe locally</>}
+          </button>
+          <button type="button" onClick={() => void runLocalSpeechAnalysis('silence')} disabled={!selectedMedia || transcribing}
+            className="flex items-center justify-center gap-1 rounded bg-[#263B36] px-2 py-2 text-[9px] font-semibold text-[#BCE9D8] hover:bg-[#315349] disabled:cursor-not-allowed disabled:opacity-45">
+            {transcribing ? <Loader2 className="h-3 w-3 animate-spin" /> : <AudioLines className="h-3 w-3" />}Detect speech
+          </button>
+        </div>
+        {transcribing && <div className="h-1.5 overflow-hidden rounded bg-[#273342]"><div className="h-full rounded bg-[#3B82F6] transition-all" style={{ width: speechProgress + '%' }} /></div>}
+        <p className="text-[8px] leading-4 text-[#788CA6]">Multilingual Whisper Tiny runs on this device. First use downloads the model files; later runs use local cache. Desktop decodes 30-second FFmpeg chunks to limit RAM.</p>
+        {speechRanges.length > 0 && (
+          <div className="rounded border border-[#24564A] bg-[#101B19] p-2 space-y-1.5">
+            <div className="text-[9px] text-[#9DE5D1]">{speechRanges.length} speech regions detected</div>
+            <div className="max-h-24 space-y-0.5 overflow-y-auto">
+              {speechRanges.slice(0, 20).map((range, index) => (
+                <div key={index} className="flex justify-between text-[8px] font-mono text-[#A7B9B2]">
+                  <span>Speech {index + 1}</span><span>{Math.floor(range.start / 60)}:{(range.start % 60).toFixed(1).padStart(4, '0')} → {Math.floor(range.end / 60)}:{(range.end % 60).toFixed(1).padStart(4, '0')}</span>
+                </div>
+              ))}
+              {speechRanges.length > 20 && <div className="text-[8px] text-[#788CA6]">+{speechRanges.length - 20} more regions</div>}
+            </div>
+            <button type="button" onClick={handleApplySpeechCuts}
+              className="flex w-full items-center justify-center gap-1 rounded bg-[#176B50] px-2 py-2 text-[9px] font-semibold text-white hover:bg-[#1A805F]">
+              <Scissors className="h-3 w-3" />Apply Speech Cuts · Ripple Remove Silence
+            </button>
+          </div>
+        )}
         {transcriptionMessage && <p role="status" className="text-[9px] leading-4 text-[#8FD7B2]">{transcriptionMessage}</p>}
         {transcriptionError && <p role="alert" className="text-[9px] leading-4 text-[#FCA5A5]">{transcriptionError}</p>}
       </div>
