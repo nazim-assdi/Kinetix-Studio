@@ -1049,12 +1049,20 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
           baseH = c.solidProps.height;
         } else if ((c.kind === 'image' || c.kind === 'video') && c.src) {
           const mediaSrc = c.kind === 'video' ? (c.proxySrc ?? c.src) : c.src;
-          const media = c.kind === 'image' ? mediaCache.images.get(mediaSrc) : mediaCache.videos.get(mediaSrc);
-          const sourceWidth = c.kind === 'image' ? media?.naturalWidth : media?.videoWidth;
-          const sourceHeight = c.kind === 'image' ? media?.naturalHeight : media?.videoHeight;
-          if ((sourceWidth ?? 0) > 0 && (sourceHeight ?? 0) > 0) {
+          let sourceWidth = 0;
+          let sourceHeight = 0;
+          if (c.kind === 'image') {
+            const image = mediaCache.images.get(mediaSrc);
+            sourceWidth = image?.naturalWidth ?? 0;
+            sourceHeight = image?.naturalHeight ?? 0;
+          } else {
+            const video = mediaCache.videos.get(mediaSrc);
+            sourceWidth = video?.videoWidth ?? 0;
+            sourceHeight = video?.videoHeight ?? 0;
+          }
+          if (sourceWidth > 0 && sourceHeight > 0) {
             const fitMode = composition.fitMode ?? 'contain';
-            const fitted = getFittedMediaSize(sourceWidth!, sourceHeight!, composition.width, composition.height, fitMode);
+            const fitted = getFittedMediaSize(sourceWidth, sourceHeight, composition.width, composition.height, fitMode);
             baseW = fitMode === 'contain' ? fitted.width : composition.width;
             baseH = fitMode === 'contain' ? fitted.height : composition.height;
           }
