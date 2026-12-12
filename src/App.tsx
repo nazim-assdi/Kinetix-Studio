@@ -93,6 +93,7 @@ import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectPar
 import { captureClipFrameForRotoBrush, createMediaCache } from './renderer/canvasRenderer';
 import { combineRotoAiMattes, decodeRotoAlpha, encodeRotoAlpha, segmentRotoSubject } from './engine/rotoBrush';
 import { generateLocalEditPlan } from './engine/localAiDirector';
+import { createSpeechCutPieces, type SpeechInterval } from './engine/speechAnalysis';
 import { propagateRotoMatteFrame } from './engine/rotoTracking';
 import { getRotoAiBackend, isRotoAiModelReady, resizeRotoAlphaMask, segmentRotoAiMatteFromRgba } from './engine/aiRotoSegmentation';
 import { loadNamedProject, loadProjectFromIndexedDb, requestPersistentProjectStorage, saveNamedProject, saveProjectToIndexedDb } from './engine/projectStorage';
@@ -4084,6 +4085,33 @@ export default function App() {
     });
   };
 
+  const handleApplySpeechCuts = useCallback((clipId: string, speechRanges: SpeechInterval[]) => {
+    const target = clips.find((clip) => clip.id === clipId);
+    if (!target || (target.kind !== 'video' && target.kind !== 'audio')) {
+      throw new Error('Select an audio or video timeline clip before applying speech cuts.');
+    }
+    const targetTrack = tracks.find((track) => track.id === target.trackId);
+    if (targetTrack?.locked) throw new Error('Unlock the selected timeline track before applying speech cuts.');
+    const result = createSpeechCutPieces(target, speechRanges, composition.fps);
+    if (result.clips.length === 0 || result.keptDuration < 1 / Math.max(1, composition.fps)) {
+      throw new Error('No usable speech segments were found. Lower the silence threshold or choose another recording.');
+    }
+    const removed = result.removedDuration;
+    const originalEnd = target.start + target.duration;
+    const nextClips = clips.flatMap((clip) => {
+      if (clip.id === target.id) return result.clips;
+      if (clip.trackId === target.trackId && clip.start >= originalEnd - 0.001 && removed > 0.001) {
+        return [{ ...clip, start: Math.max(target.start, Number((clip.start - removed).toFixed(3))) }];
+      }
+      return [clip];
+    });
+    commitHistory(tracks, nextClips);
+    setSelectedClipId(result.clips[0].id);
+    setSelectedClipIds(result.clips.map((clip) => clip.id));
+    setSaveBadgeText(`Speech edit applied · ${result.clips.length} kept segments · ${removed.toFixed(2)}s removed`);
+    window.setTimeout(() => setSaveBadgeText(null), 3200);
+  }, [clips, tracks, composition.fps, commitHistory]);
+
   // Local API-free AI Director: the model only creates a validated edit plan; Kinetix executes the edits on the real timeline.
   const handleRunAiPrompt = async (prompt: string) => {
     const selected = clips.find((c) => c.id === selectedClipId) ?? null;
@@ -5422,6 +5450,7 @@ export default function App() {
                 }))
               }
               onRunAiPrompt={handleRunAiPrompt}
+              onApplySpeechCuts={handleApplySpeechCuts}
               onApplyMotionCreatorCurve={handleApplyMotionCreatorCurve}
               panelWidth={panelLayout.project.w}
               onSwapDockPanels={undefined}
