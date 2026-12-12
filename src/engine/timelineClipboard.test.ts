@@ -38,7 +38,10 @@ test('paste creates unique effect, keyframe, speed-ramp and transition IDs', () 
   });
   const pasted = pasteTimelineClipsAtTime([source], [track('V1', 'video')], 5)[0];
   assert.notEqual(pasted.effects[0].id, source.effects[0].id);
-  assert.notEqual(pasted.keyframes.opacity[0].id, source.keyframes.opacity[0].id);
+  const pastedOpacity = pasted.keyframes.opacity?.[0];
+  const sourceOpacity = source.keyframes.opacity?.[0];
+  assert.ok(pastedOpacity && sourceOpacity, 'copied opacity keyframes should remain present');
+  assert.notEqual(pastedOpacity.id, sourceOpacity.id);
   assert.notEqual(pasted.speedRamp?.[0].id, source.speedRamp?.[0].id);
   assert.notEqual(pasted.transitionIn?.id, source.transitionIn?.id);
   pasted.effects[0].params.amount = 99;
