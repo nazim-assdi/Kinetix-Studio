@@ -1095,7 +1095,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       composition.height
     );
 
-    let hitInfo: {
+    type PreviewHitInfo = {
       clip: TimelineClip;
       localX: number;
       localY: number;
@@ -1113,8 +1113,9 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       projectedResizeHandle?: { x: number; y: number };
       projectedRotationHandle?: boolean;
       projectedRotationCenter?: { x: number; y: number };
-    } | null = null;
-    let fallbackHitInfo: typeof hitInfo = null;
+    };
+    let hitInfo: PreviewHitInfo | null = null;
+    let fallbackHitInfo: PreviewHitInfo | null = null;
 
     for (const track of getPreviewHitTestOrder(visibleTracks)) {
       const candidatesInRenderOrder = clips.filter((c) =>

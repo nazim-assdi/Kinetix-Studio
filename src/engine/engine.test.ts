@@ -1451,6 +1451,39 @@ test('rippleDeleteGap closes only the selected track and keeps other lanes in pl
   assert.equal(rippleDeleteGap(unchanged, 'track_v1', 2, 0), unchanged);
 });
 
+test('duplicateClip deep-copies nested layer properties and effect controls', () => {
+  const source = makeClip({
+    kind: 'text',
+    textProps: {
+      text: 'Independent title',
+      fontSize: 200,
+      color: '#FFFFFF',
+      fontWeight: 700,
+      letterSpacing: 0,
+      align: 'center',
+    },
+    effects: [createEffectInstance('blur')],
+    keyframes: {
+      opacity: [{ id: 'source-opacity', time: 0, value: 68, easing: 'linear' }],
+    },
+  });
+  const copy = duplicateClip(source);
+
+  assert.notEqual(copy.textProps, source.textProps);
+  assert.notEqual(copy.effects, source.effects);
+  assert.notEqual(copy.effects[0], source.effects[0]);
+  assert.notEqual(copy.effects[0].params, source.effects[0].params);
+  assert.notEqual(copy.keyframes.opacity, source.keyframes.opacity);
+  assert.notEqual(copy.keyframes.opacity?.[0].id, source.keyframes.opacity?.[0].id);
+
+  copy.textProps!.fontSize = 120;
+  copy.effects[0].params.radius = 44;
+  copy.keyframes.opacity![0].value = 12;
+  assert.equal(source.textProps?.fontSize, 200);
+  assert.equal(source.effects[0].params.radius, 8);
+  assert.equal(source.keyframes.opacity?.[0].value, 68);
+});
+
 test('rippleDeleteClip, duplicateClip, and freezeFrameClip preserve NLE invariants', () => {
   const c1 = makeClip({ id: 'c1', start: 0, duration: 2, trackId: 'track_v1' });
   const c2 = makeClip({ id: 'c2', start: 3, duration: 2, trackId: 'track_v1' });

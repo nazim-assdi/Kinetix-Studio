@@ -824,27 +824,37 @@ export function rippleDeleteGap(
 
 export function duplicateClip(clip: TimelineClip): TimelineClip {
   const uid = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  // Duplicate every nested layer object so editing the copy can never mutate its source.
+  const cloned = typeof structuredClone === 'function'
+    ? structuredClone(clip)
+    : JSON.parse(JSON.stringify(clip)) as TimelineClip;
   return {
-    ...clip,
-    id: `${clip.id}_dup_${uid}`,
-    name: `${clip.name} Copy`,
-    start: Number((clip.start + clip.duration + 0.1).toFixed(3)),
-    effects: (clip.effects ?? []).map((fx) => ({
+    ...cloned,
+    id: `${cloned.id}_dup_${uid}`,
+    name: `${cloned.name} Copy`,
+    start: Number((cloned.start + cloned.duration + 0.1).toFixed(3)),
+    effects: (cloned.effects ?? []).map((fx) => ({
       ...fx,
       id: `${fx.id}_dup_${uid}`,
       params: { ...fx.params },
+      keyframes: fx.keyframes
+        ? Object.fromEntries(Object.entries(fx.keyframes).map(([property, frames]) => [
+            property,
+            frames.map((frame) => ({ ...frame, id: `${frame.id}_dup_${uid}` })),
+          ]))
+        : undefined,
     })),
     keyframes: Object.fromEntries(
-      Object.entries(clip.keyframes ?? {}).map(([prop, list]) => [
+      Object.entries(cloned.keyframes ?? {}).map(([prop, list]) => [
         prop,
         (list ?? []).map((keyframe) => ({ ...keyframe, id: `${keyframe.id}_dup_${uid}` })),
       ])
     ),
-    speedRamp: clip.speedRamp?.map((point) => ({ ...point, id: `${point.id}_dup_${uid}` })),
-    transitionIn: clip.transitionIn
-      ? { ...clip.transitionIn, id: `${clip.transitionIn.id}_dup_${uid}` }
+    speedRamp: cloned.speedRamp?.map((point) => ({ ...point, id: `${point.id}_dup_${uid}` })),
+    transitionIn: cloned.transitionIn
+      ? { ...cloned.transitionIn, id: `${cloned.transitionIn.id}_dup_${uid}` }
       : undefined,
-    expressions: clip.expressions ? { ...clip.expressions } : undefined,
+    expressions: cloned.expressions ? { ...cloned.expressions } : undefined,
   };
 }
 

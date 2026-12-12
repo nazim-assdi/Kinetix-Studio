@@ -2103,82 +2103,114 @@ export default function App() {
     window.setTimeout(() => setSaveBadgeText(null), 2200);
   }, [assets, clips]);
 
+  const updateClipsFromLatest = useCallback((
+    updater: (currentClips: TimelineClip[]) => TimelineClip[],
+    recordHistory = false
+  ) => {
+    const currentTracks = tracksRef.current;
+    const currentClips = clipsRef.current;
+    const nextClips = updater(currentClips);
+    if (nextClips === currentClips) return false;
+    if (recordHistory) {
+      setPast((previous) => [...previous.slice(-29), { tracks: currentTracks, clips: currentClips }]);
+      setFuture([]);
+    }
+    // Update the ref synchronously because pointer and scrub events can repeat
+    // before React commits the following render.
+    clipsRef.current = nextClips;
+    setClips(nextClips);
+    return true;
+  }, []);
+
   const updateClipById = useCallback(
     (
       clipId: string,
       updater: (c: TimelineClip) => TimelineClip,
       recordHistory = false
     ) => {
-      const currentTracks = tracksRef.current;
-      const currentClips = clipsRef.current;
-      const current = currentClips.find((clip) => clip.id === clipId);
-      if (!current || current.locked || currentTracks.find((track) => track.id === current.trackId)?.locked) return;
-      const updated = updater(current);
-      if (updated === current) return;
-      const nextClips = currentClips.map((clip) => clip.id === clipId ? updated : clip);
-      if (recordHistory) {
-        setPast((previous) => [...previous.slice(-29), { tracks: currentTracks, clips: currentClips }]);
-        setFuture([]);
-      }
-      clipsRef.current = nextClips;
-      setClips(nextClips);
+      updateClipsFromLatest((currentClips) => {
+        const currentTracks = tracksRef.current;
+        const current = currentClips.find((clip) => clip.id === clipId);
+        if (!current || current.locked || currentTracks.find((track) => track.id === current.trackId)?.locked) {
+          return currentClips;
+        }
+        const updated = updater(current);
+        if (updated === current) return currentClips;
+        return currentClips.map((clip) => clip.id === clipId ? updated : clip);
+      }, recordHistory);
     },
-    []
+    [updateClipsFromLatest]
   );
 
   const handleToggleLayerSwitch = useCallback((clipId: string, flag: LayerSwitch) => {
-    const current = clips.find((clip) => clip.id === clipId);
-    if (!current) return;
-    if (flag === 'is3D' && (
-      current.locked || current.kind === 'audio' || current.kind === 'camera' || current.kind === 'light'
-    )) return;
-
-    const next = clips.map((clip) => {
-      if (clip.id !== clipId) return clip;
-      switch (flag) {
-        case 'enabled': return { ...clip, enabled: clip.enabled === false };
-        case 'locked': return { ...clip, locked: !clip.locked };
-        case 'solo': return { ...clip, solo: !clip.solo };
-        case 'is3D': return { ...clip, is3D: !clip.is3D };
-        case 'motionBlur': return { ...clip, motionBlur: !clip.motionBlur };
-      }
-    });
-    commitHistory(tracks, next);
-  }, [clips, tracks, commitHistory]);
+    updateClipsFromLatest((currentClips) => {
+      const current = currentClips.find((clip) => clip.id === clipId);
+      if (!current) return currentClips;
+      const currentTrack = tracksRef.current.find((track) => track.id === current.trackId);
+      // The lock switch itself must remain available to unlock a locked layer.
+      if (flag !== 'locked' && (current.locked || currentTrack?.locked)) return currentClips;
+      if (flag === 'is3D' && (
+        current.kind === 'audio' || current.kind === 'camera' || current.kind === 'light'
+      )) return currentClips;
+      return currentClips.map((clip) => {
+        if (clip.id !== clipId) return clip;
+        switch (flag) {
+          case 'enabled': return { ...clip, enabled: clip.enabled === false };
+          case 'locked': return { ...clip, locked: !clip.locked };
+          case 'solo': return { ...clip, solo: !clip.solo };
+          case 'is3D': return { ...clip, is3D: !clip.is3D };
+          case 'motionBlur': return { ...clip, motionBlur: !clip.motionBlur };
+        }
+      });
+    }, true);
+  }, [updateClipsFromLatest]);
 
   const handleMoveClip = useCallback(
     (clipId: string, newStart: number, newTrackId?: string) => {
-      setClips((prev) => prev.map((c) => {
-        if (c.id !== clipId) return c;
-        if (c.locked || tracks.find((track) => track.id === c.trackId)?.locked) return c;
-        const destination = tracks.find((track) => track.id === (newTrackId ?? c.trackId));
-        if (destination?.locked || destination && destination.kind !== tracks.find((track) => track.id === c.trackId)?.kind) return c;
-        return { ...c, start: newStart, trackId: newTrackId ?? c.trackId };
-      }));
+      updateClipsFromLatest((currentClips) => {
+        const currentTracks = tracksRef.current;
+        let changed = false;
+        const next = currentClips.map((clip) => {
+          if (clip.id !== clipId) return clip;
+          const sourceTrack = currentTracks.find((track) => track.id === clip.trackId);
+          if (clip.locked || sourceTrack?.locked) return clip;
+          const destination = currentTracks.find((track) => track.id === (newTrackId ?? clip.trackId));
+          if (destination?.locked || (destination && sourceTrack && destination.kind !== sourceTrack.kind)) return clip;
+          const trackId = newTrackId ?? clip.trackId;
+          if (clip.start === newStart && clip.trackId === trackId) return clip;
+          changed = true;
+          return { ...clip, start: Math.max(0, newStart), trackId };
+        });
+        return changed ? next : currentClips;
+      });
     },
-    [tracks]
+    [updateClipsFromLatest]
   );
 
   const handleMoveClips = useCallback(
     (clipIds: string[], deltaTime: number, primaryClipId: string, targetTrackId?: string) => {
       const ids = new Set(clipIds);
-      setClips((previous) => previous.map((clip) => {
-        if (!ids.has(clip.id) || clip.locked) return clip;
-        const sourceTrack = tracks.find((track) => track.id === clip.trackId);
-        if (sourceTrack?.locked) return clip;
-        const destinationTrack = clip.id === primaryClipId && targetTrackId
-          ? tracks.find((track) => track.id === targetTrackId)
-          : sourceTrack;
-        if (destinationTrack?.locked) return clip;
-        if (destinationTrack && sourceTrack && destinationTrack.kind !== sourceTrack.kind) return clip;
-        return {
-          ...clip,
-          start: Math.max(0, Number((clip.start + deltaTime).toFixed(4))),
-          trackId: clip.id === primaryClipId ? (targetTrackId ?? clip.trackId) : clip.trackId,
-        };
-      }));
+      updateClipsFromLatest((currentClips) => {
+        const currentTracks = tracksRef.current;
+        let changed = false;
+        const next = currentClips.map((clip) => {
+          if (!ids.has(clip.id) || clip.locked) return clip;
+          const sourceTrack = currentTracks.find((track) => track.id === clip.trackId);
+          if (sourceTrack?.locked) return clip;
+          const destinationTrack = clip.id === primaryClipId && targetTrackId
+            ? currentTracks.find((track) => track.id === targetTrackId)
+            : sourceTrack;
+          if (destinationTrack?.locked || (destinationTrack && sourceTrack && destinationTrack.kind !== sourceTrack.kind)) return clip;
+          const start = Math.max(0, Number((clip.start + deltaTime).toFixed(4)));
+          const trackId = clip.id === primaryClipId ? (targetTrackId ?? clip.trackId) : clip.trackId;
+          if (start === clip.start && trackId === clip.trackId) return clip;
+          changed = true;
+          return { ...clip, start, trackId };
+        });
+        return changed ? next : currentClips;
+      });
     },
-    [tracks]
+    [updateClipsFromLatest]
   );
 
   const handleDeleteClips = useCallback(
@@ -2294,12 +2326,20 @@ export default function App() {
 
   const handleTrimClip = useCallback(
     (clipId: string, edge: 'left' | 'right', newEdgeTime: number) => {
-      setClips((prev) => prev.map((c) => {
-        if (c.id !== clipId || c.locked || tracks.find((track) => track.id === c.trackId)?.locked) return c;
-        return trimClipEdge(c, edge, newEdgeTime);
-      }));
+      updateClipsFromLatest((currentClips) => {
+        const currentTracks = tracksRef.current;
+        let changed = false;
+        const next = currentClips.map((clip) => {
+          if (clip.id !== clipId || clip.locked || currentTracks.find((track) => track.id === clip.trackId)?.locked) return clip;
+          const trimmed = trimClipEdge(clip, edge, newEdgeTime);
+          if (trimmed === clip) return clip;
+          changed = true;
+          return trimmed;
+        });
+        return changed ? next : currentClips;
+      });
     },
-    [tracks]
+    [updateClipsFromLatest]
   );
 
   const handleRippleTrim = useCallback((
@@ -3268,7 +3308,7 @@ export default function App() {
     updateClipById(
       clipId,
       (clip) => {
-        const localTime = clamp(playheadTime - clip.start, 0, clip.duration);
+        const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
         return togglePropertyKeyframing(clip, prop, localTime);
       },
       true
@@ -3282,7 +3322,7 @@ export default function App() {
     updateClipById(
       clipId,
       (clip) => {
-        const localTime = clamp(playheadTime - clip.start, 0, clip.duration);
+        const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
         const existing = clip.keyframes[prop] ?? [];
         const near = existing.find((k) => Math.abs(k.time - localTime) <= 0.0005);
         if (near) {
