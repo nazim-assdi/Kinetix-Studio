@@ -166,6 +166,8 @@ interface ProjectBinPanelProps {
   proxySupported: boolean;
   proxyProgress: Record<string, number>;
   onGenerateProxy: (asset: ProjectAsset) => void;
+  autoProxyEnabled?: boolean;
+  onToggleAutoProxyEnabled?: () => void;
   onUpdateSelectedTextProps: (patch: Partial<TextLayerProps>) => void;
   onAddAssetToTimeline: (asset: ProjectAsset) => void;
   onCreateMultiCamera: (assets: ProjectAsset[], offsets?: Record<string, number>) => void;
@@ -244,6 +246,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   proxySupported,
   proxyProgress,
   onGenerateProxy,
+  autoProxyEnabled = true,
+  onToggleAutoProxyEnabled,
   onUpdateSelectedTextProps,
   onAddAssetToTimeline,
   onCreateMultiCamera,
@@ -951,6 +955,22 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           />
         )}
         {activeTab === 'bin' && (
+          <>
+          {proxySupported && (
+            <label className="mb-2 flex items-center gap-2 rounded-md border border-[#2D4055] bg-[#121D2A] px-2.5 py-2 text-[10px] text-[#C9D8E8]">
+              <input
+                type="checkbox"
+                checked={autoProxyEnabled}
+                onChange={onToggleAutoProxyEnabled}
+                className="accent-[#60A5FA]"
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block font-semibold text-[#DCEBFA]">Auto Proxy for heavy video</span>
+                <span className="block text-[9px] text-[#8195AC]">1080p+ or 80 MB+ · 540p · one at a time</span>
+              </span>
+              <span className="rounded bg-[#20364D] px-1.5 py-0.5 text-[8px] text-[#9CCBEB]">{autoProxyEnabled ? 'ON' : 'OFF'}</span>
+            </label>
+          )}
           <div
             role="listbox"
             aria-label="Project media"
@@ -1076,6 +1096,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             </div>
           )}
           </div>
+          </>
         )}
 
         {activeTab === 'fonts' && (
