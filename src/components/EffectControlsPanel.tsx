@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { getOpenTypeFontName } from '../engine/opentypeTextGeometry';
+import { ensureCanvasTextFontLoaded } from '../engine/textFonts';
 import {
   AnimatableProperty,
   BlendMode,
@@ -449,10 +450,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       const dataUrl = `data:${mime};base64,${btoa(binary)}`;
       const parsedName = getOpenTypeFontName(dataUrl);
       const family = `Kinetix_${parsedName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${file.size}`;
-      if (typeof FontFace !== 'undefined' && document.fonts) {
-        const loadedFace = await new FontFace(family, `url(${dataUrl})`).load();
-        document.fonts.add(loadedFace);
-      }
+      await ensureCanvasTextFontLoaded({
+        family,
+        assetData: dataUrl,
+        sampleText: selectedClip.textProps.text,
+        fontSize: selectedClip.textProps.fontSize,
+        fontWeight: selectedClip.textProps.fontWeight,
+        fontStyle: selectedClip.textProps.fontStyle,
+      });
       onUpdateTextProps(selectedClip.id, {
         fontFamily: family,
         fontAssetData: dataUrl,
@@ -1644,11 +1649,21 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <select
                   aria-label="System Font Family"
                   value={selectedClip.textProps.fontFamily ?? 'Plus Jakarta Sans'}
-                  onChange={(event) => onUpdateTextProps(selectedClip.id, {
-                    fontFamily: event.target.value,
-                    fontAssetData: undefined,
-                    fontAssetName: undefined,
-                  })}
+                  onChange={async (event) => {
+                    const fontFamily = event.target.value;
+                    await ensureCanvasTextFontLoaded({
+                      family: fontFamily,
+                      sampleText: selectedClip.textProps.text,
+                      fontSize: selectedClip.textProps.fontSize,
+                      fontWeight: selectedClip.textProps.fontWeight,
+                      fontStyle: selectedClip.textProps.fontStyle,
+                    });
+                    onUpdateTextProps(selectedClip.id, {
+                      fontFamily,
+                      fontAssetData: undefined,
+                      fontAssetName: undefined,
+                    });
+                  }}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white"
                 >
                   <optgroup label={`Installed System Fonts · ${systemFonts.length}`}>
