@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { INITIAL_CLIPS } from '../data/demoProject';
 import { createSpeechCutPieces, detectSpeechIntervals } from './speechAnalysis';
-import { readPlaybackOrderedAudioSegment, type LocalAudioReader } from './localWhisper';
+import { readPlaybackOrderedAudioSegment, WHISPER_LANGUAGES, type LocalAudioReader } from './localWhisper';
 
 test('RMS speech detector separates two spoken regions across a long pause', () => {
   const sampleRate = 16000;
@@ -89,4 +89,17 @@ test('speech-based cuts preserve reverse playback and its source ranges', () => 
   assert.equal(result.clips.length, 3);
   assert.ok(result.clips.every((item) => item.reversed === true));
   assert.deepEqual(result.clips.map((item) => item.sourceIn), [10, 6, 2]);
+});
+
+
+test('local Whisper exposes the complete multilingual language selector without duplicates', () => {
+  const values = WHISPER_LANGUAGES.map((language) => language.value);
+  assert.ok(values.length >= 99);
+  assert.equal(new Set(values).size, values.length);
+  assert.ok(values.includes('bengali'));
+  assert.ok(values.includes('arabic'));
+  assert.ok(values.includes('urdu'));
+  assert.ok(values.includes('pashto'));
+  assert.ok(values.includes('persian'));
+  assert.ok(values.includes('cantonese'));
 });

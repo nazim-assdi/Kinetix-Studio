@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Captions, Plus, Trash2, Download, Sparkles, Wand2, Loader2, Scissors, AudioLines } from 'lucide-react';
 import { CaptionCue, ProjectAsset, TimelineClip } from '../types/editor';
-import { createLocalAudioReader, readPlaybackOrderedAudioSegment, sourceElapsedToTimelineOffset, transcribeLocalWhisper, type WhisperLanguage, type WhisperProgress } from '../engine/localWhisper';
+import { createLocalAudioReader, readPlaybackOrderedAudioSegment, sourceElapsedToTimelineOffset, transcribeLocalWhisper, WHISPER_LANGUAGES, type WhisperLanguage, type WhisperProgress } from '../engine/localWhisper';
 import { detectSpeechIntervals, mergeSpeechIntervals, type SpeechInterval } from '../engine/speechAnalysis';
 import { getClipSourceElapsedTime } from '../engine/keyframes';
 import { generateSrtSubtitles } from '../engine/scopes';
@@ -253,7 +253,7 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
           <select value={language} onChange={(event) => setLanguage(event.target.value as WhisperLanguage)}
             aria-label="Whisper transcription language" disabled={transcribing}
             className="min-w-0 rounded border border-[#344255] bg-[#0B121C] px-2 py-1.5 text-[10px] text-white">
-            <option value="auto">Auto Detect Language</option><option value="bengali">বাংলা (Bengali)</option><option value="english">English</option>
+            <option value="auto">Auto Detect Language</option>{WHISPER_LANGUAGES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>}
           </select>
           <label className="flex items-center justify-between rounded border border-[#344255] bg-[#0B121C] px-2 text-[9px] text-[#C7D6E8]">
             Pause {minimumSilenceSeconds.toFixed(2)}s
@@ -277,7 +277,7 @@ export const CaptionsPanel: React.FC<CaptionsPanelProps> = ({
           </button>
         </div>
         {transcribing && <div className="h-1.5 overflow-hidden rounded bg-[#273342]"><div className="h-full rounded bg-[#3B82F6] transition-all" style={{ width: speechProgress + '%' }} /></div>}
-        <p className="text-[8px] leading-4 text-[#788CA6]">Multilingual Whisper Tiny runs on this device. First use downloads the model files; later runs use local cache. Desktop decodes 30-second FFmpeg chunks to limit RAM.</p>
+        <p className="text-[8px] leading-4 text-[#788CA6]">Multilingual Whisper Tiny supports the full built-in language list, including Bengali, Arabic, Urdu and many more. First use downloads the model files; later runs use local cache. Desktop decodes 30-second FFmpeg chunks to limit RAM.</p>
         {speechRanges.length > 0 && (
           <div className="rounded border border-[#24564A] bg-[#101B19] p-2 space-y-1.5">
             <div className="text-[9px] text-[#9DE5D1]">{speechRanges.length} speech regions detected</div>
