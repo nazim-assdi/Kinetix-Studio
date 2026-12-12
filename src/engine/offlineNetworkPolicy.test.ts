@@ -19,6 +19,28 @@ test('offline core allows local assets and the loopback desktop bridge', () => {
   }
 });
 
+test('offline core permits only HTTPS model downloads from Hugging Face hosts', () => {
+  const allowed = [
+    'https://huggingface.co/onnx-community/Qwen3-0.6B-Instruct-ONNX/resolve/main/config.json',
+    'https://cdn-lfs.huggingface.co/model-file',
+    'https://cas-bridge.xethub.hf.co/xet-bridge/model-file',
+    'https://hf.co/onnx-community/Qwen3-0.6B-Instruct-ONNX',
+  ];
+  for (const url of allowed) {
+    assert.equal(isAllowedOfflineCoreRequest(url), true, `expected model host to be allowed: ${url}`);
+  }
+
+  const blockedModelUrls = [
+    'http://huggingface.co/model-file',
+    'wss://huggingface.co/socket',
+    'https://evilhuggingface.co/model-file',
+    'https://example.com/onnx-community/model-file',
+  ];
+  for (const url of blockedModelUrls) {
+    assert.equal(isAllowedOfflineCoreRequest(url), false, `expected model-like URL to be blocked: ${url}`);
+  }
+});
+
 test('offline core blocks public and LAN network resources', () => {
   const blocked = [
     'https://fonts.googleapis.com/css?family=Inter',
