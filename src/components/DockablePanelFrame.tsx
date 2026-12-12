@@ -38,6 +38,9 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
   const [isMaximized, setIsMaximized] = useState(false);
   const [previewRect, setPreviewRect] = useState<PanelRect | null>(null);
   const displayRect = previewRect ?? rect;
+  const stageWidth = panelElementRef.current?.closest('[data-studio-stage="true"]')?.clientWidth ?? window.innerWidth;
+  const resizeWidthFromRight = panelId === 'project' ||
+    ((panelId === 'controls' || panelId === 'text' || panelId === 'shape') && rect.x < stageWidth / 2);
 
   const toggleMaximize = useCallback(() => {
     const stage = panelElementRef.current?.closest('[data-studio-stage="true"]') as HTMLElement | null;
@@ -75,7 +78,7 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
 
   const startPointerAction = (
     event: React.PointerEvent<HTMLElement>,
-    mode: 'move' | 'resize' | 'resize-width'
+    mode: 'move' | 'resize' | 'resize-width' | 'resize-width-right'
   ) => {
     if (event.button !== 0 || activePointer.current !== null) return;
     event.preventDefault();
@@ -111,6 +114,16 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
         const nextX = Math.max(80 - origin.w, Math.min(stageWidth - 80, origin.x + dx));
         const nextY = Math.max(0, Math.min(stageHeight - 56, origin.y + dy));
         finalRect = { ...origin, x: Math.round(nextX), y: Math.round(nextY) };
+        setPreviewRect(finalRect);
+        return;
+      }
+
+      if (mode === 'resize-width-right') {
+        const maxWidth = Math.max(minPanelWidth, stageWidth - origin.x - 8);
+        finalRect = {
+          ...origin,
+          w: Math.round(Math.max(minPanelWidth, Math.min(maxWidth, origin.w + dx))),
+        };
         setPreviewRect(finalRect);
         return;
       }
@@ -202,14 +215,14 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
       <div className="kinetix-dock-panel-content min-h-0 min-w-0 flex flex-1 flex-col overflow-hidden bg-[#14161A]">
         {children}
       </div>
-      {(panelId === 'controls' || panelId === 'text' || panelId === 'shape') && (
+      {(panelId === 'project' || panelId === 'controls' || panelId === 'text' || panelId === 'shape') && (
         <div
           role="separator"
-          aria-label="Resize Effect Controls panel width"
+          aria-label={`Resize ${title} panel width`}
           aria-orientation="vertical"
-          onPointerDown={(event) => startPointerAction(event, 'resize-width')}
-          title="Drag to adjust the Effect Controls panel width"
-          className="absolute left-0 top-1/2 z-30 h-16 w-1.5 -translate-y-1/2 cursor-ew-resize touch-none rounded-r bg-[#66758B]/65 hover:bg-[#8FB6E9]"
+          onPointerDown={(event) => startPointerAction(event, resizeWidthFromRight ? 'resize-width-right' : 'resize-width')}
+          title="Drag to adjust panel width"
+          className={`absolute top-1/2 z-30 h-16 w-1.5 -translate-y-1/2 cursor-ew-resize touch-none bg-[#66758B]/65 hover:bg-[#8FB6E9] ${resizeWidthFromRight ? 'right-0 rounded-l' : 'left-0 rounded-r'}`}
         />
       )}
       <div
