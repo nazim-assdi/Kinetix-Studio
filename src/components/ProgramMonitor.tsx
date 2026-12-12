@@ -1118,7 +1118,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
 
     for (const track of getPreviewHitTestOrder(visibleTracks)) {
       const candidatesInRenderOrder = clips.filter((c) =>
-        c.trackId === track.id && c.enabled !== false && !['adjustment', 'camera', 'light', 'audio'].includes(c.kind) &&
+        c.trackId === track.id && c.enabled !== false && !['adjustment', 'camera', 'light', 'audio', 'null', 'file'].includes(c.kind) &&
         playheadTime >= c.start && playheadTime <= c.start + c.duration
       ).sort((a, b) => {
         if (!a.is3D && !b.is3D) return 0;
@@ -1204,7 +1204,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
         const rotatePadding = 14 / Math.max(0.01, Math.min(Math.abs(effScaleX), Math.abs(effScaleY)));
         const rotationHandleHit =
           c.id === selectedClipId &&
-          (c.kind === 'text' || c.kind === 'shape') &&
+          !['audio', 'camera', 'light', 'adjustment', 'null', 'file'].includes(c.kind) &&
           Math.abs(localX) <= rotatePadding &&
           Math.abs(localY + halfH + 34 / Math.max(0.01, Math.abs(effScaleY))) <= rotatePadding;
         const pivotHandleHit =
