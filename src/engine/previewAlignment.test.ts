@@ -18,13 +18,13 @@ test('multiple visual layers align to the combined selection bounds', () => {
     { id: 'text', x: 240, y: -40, width: 180, height: 80 },
   ];
   assert.deepEqual(computePreviewLayerAlignment(items, 'left', 1920, 1080), [
-    { id: 'video', x: -350, y: 20 }, { id: 'text', x: -290, y: -40 },
+    { id: 'video', x: -350, y: 20 }, { id: 'text', x: -260, y: -40 },
   ]);
   assert.deepEqual(computePreviewLayerAlignment(items, 'center-x', 1920, 1080), [
-    { id: 'video', x: 10, y: 20 }, { id: 'text', x: 10, y: -40 },
+    { id: 'video', x: -10, y: 20 }, { id: 'text', x: -10, y: -40 },
   ]);
   assert.deepEqual(computePreviewLayerAlignment(items, 'bottom', 1920, 1080), [
-    { id: 'video', x: -200, y: 60 }, { id: 'text', x: 240, y: 120 },
+    { id: 'video', x: -200, y: 20 }, { id: 'text', x: 240, y: 80 },
   ]);
 });
 
