@@ -5,6 +5,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { createOpenTypeTextGeometry, getOpenTypeFontFingerprint } from './opentypeTextGeometry';
+import { buildCanvasFontShorthand } from './textFonts';
 
 export interface Text3DRenderOptions {
   clipId: string;
@@ -295,7 +296,7 @@ function createCpuExtrudedTextFallback(options: Editable3DTextOptions): HTMLCanv
     const weight = Math.round(THREE.MathUtils.clamp(options.fontWeight ?? 700, 100, 900));
     const style = options.fontStyle === 'italic' ? 'italic' : 'normal';
     const maxWidth = width - 72;
-    const setFont = () => { context.font = `${style} ${weight} ${fontSize}px "${family}", Arial, sans-serif`; };
+    const setFont = () => { context.font = buildCanvasFontShorthand(family, weight, fontSize, style); };
     setFont();
     for (let attempt = 0; attempt < 20; attempt++) {
       const widest = Math.max(0, ...lines.map((line) => context.measureText(line).width));
@@ -365,7 +366,7 @@ function makeRasterGlyphs(
   const fontPx = 176;
   const advanceContext = document.createElement('canvas').getContext('2d');
   if (!advanceContext) return [];
-  advanceContext.font = '800 ' + fontPx + 'px "' + family + '", system-ui, sans-serif';
+  advanceContext.font = buildCanvasFontShorthand(family, 800, fontPx);
   const measured = lines.map((line) => splitTextGlyphs(line).map((character) => ({
     character,
     width: Math.max(0, advanceContext.measureText(character).width),
@@ -387,7 +388,7 @@ function makeRasterGlyphs(
         const context = canvas.getContext('2d');
         if (context) {
           context.clearRect(0, 0, canvas.width, canvas.height);
-          context.font = '800 ' + fontPx + 'px "' + family + '", system-ui, sans-serif';
+          context.font = buildCanvasFontShorthand(family, 800, fontPx);
           context.textAlign = 'center';
           context.textBaseline = 'middle';
           context.fillStyle = '#FFFFFF';
@@ -572,7 +573,10 @@ export class Text3DAnimatorRenderer {
     root.add(animatedGroup);
     const material = createMaterial(options.variant, options.color);
     const mode = resolveText3DMode(options.variant);
-    const rasterText = !fontSupportsText(font, options.text);
+    const selectedSystemFont = options.fontFamily?.trim() ?? '';
+    const usesNonDefaultSystemFont = Boolean(selectedSystemFont) &&
+      !['helvetiker', 'helvetiker regular'].includes(selectedSystemFont.toLowerCase());
+    const rasterText = usesNonDefaultSystemFont || !fontSupportsText(font, options.text);
     let mainMesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]> | null = null;
     let orbitGroup: THREE.Group | null = null;
     let cylinder: THREE.Mesh | null = null;
@@ -775,7 +779,13 @@ export class Text3DAnimatorRenderer {
     if (!hasCustomFont) this.loadFont();
     this.activeAspect = Math.max(0.6, Math.min(4, options.width / Math.max(1, options.height)));
     let customGeometry: THREE.BufferGeometry | null = null;
-    if (!hasCustomFont && (!this.font || !fontSupportsText(this.font, options.text))) {
+    const selectedSystemFont = options.fontFamily?.trim() ?? '';
+    const usesNonDefaultSystemFont = Boolean(selectedSystemFont) &&
+      !['helvetiker', 'helvetiker regular'].includes(selectedSystemFont.toLowerCase());
+    if (!hasCustomFont && (usesNonDefaultSystemFont || !this.font || !fontSupportsText(this.font, options.text))) {
+      // The bundled Helvetiker mesh ignores the user's installed family.
+      // Raster extrusion keeps the chosen system font visible; imported fonts
+      // still use true OpenType vector geometry above.
       return createCpuExtrudedTextFallback(options);
     }
     if (!this.ensureRenderer()) return createCpuExtrudedTextFallback(options);
