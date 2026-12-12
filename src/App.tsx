@@ -2618,7 +2618,11 @@ export default function App() {
         else keyframes.push(textKeyframe);
         nextProps = { ...nextProps, text: clip.textProps.text, contentKeyframes: keyframes.sort((a, b) => a.time - b.time) };
       }
-      return { ...clip, textProps: nextProps };
+      return {
+        ...clip,
+        name: patch.text !== undefined ? patch.text || 'Text' : clip.name,
+        textProps: nextProps,
+      };
     }, true);
   }, [updateClipById]);
 
@@ -5669,13 +5673,7 @@ export default function App() {
               }
               onFreezeFrame={handleFreezeFrameClip}
               onRippleDeleteClip={handleRippleDeleteClip}
-              onUpdateTextProps={(clipId, patch) =>
-                updateClipById(clipId, (c) => ({
-                  ...c,
-                  name: patch.text !== undefined ? patch.text || 'Text' : c.name,
-                  textProps: c.textProps ? { ...c.textProps, ...patch } : undefined,
-                }))
-              }
+              onUpdateTextProps={handleUpdateTextProps}
               onUpdateGraphicAssetColor={handleUpdateGraphicAssetColor}
               onUpdateShapeProps={(clipId, patch) =>
                 updateClipById(clipId, (c) => ({

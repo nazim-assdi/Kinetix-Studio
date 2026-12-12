@@ -31,3 +31,11 @@ test('multiple visual layers align to the combined selection bounds', () => {
 test('invalid bounds are ignored safely', () => {
   assert.deepEqual(computePreviewLayerAlignment([{ id: 'bad', x: Number.NaN, y: 0, width: 20, height: 20 }], 'left', 1920, 1080), []);
 });
+
+import { getPreviewHitTestOrder } from './previewInteraction';
+
+test('preview hit testing checks the topmost drawn layer first without mutating render order', () => {
+  const drawOrder = ['back', 'middle', 'front'];
+  assert.deepEqual(getPreviewHitTestOrder(drawOrder), ['front', 'middle', 'back']);
+  assert.deepEqual(drawOrder, ['back', 'middle', 'front']);
+});

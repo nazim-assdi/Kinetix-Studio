@@ -68,6 +68,7 @@ import {
   srgb8ToLinearFloat32,
 } from '../renderer/hdrTimelineCompositor';
 import { Timeline3DViewport } from './Timeline3DViewport';
+import { getPreviewHitTestOrder } from '../engine/previewInteraction';
 
 
 function pointInProjectedQuad(
@@ -279,6 +280,7 @@ interface ViewportSlotProps {
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
+  onDoubleClick?: (e: React.MouseEvent<HTMLCanvasElement>, canvas: HTMLCanvasElement, angle: ViewportCameraAngle) => void;
 }
 
 const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
@@ -314,6 +316,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
   onPointerDown,
   onPointerMove,
   onPointerUp,
+  onDoubleClick,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hdrRenderTicket = useRef(0);
@@ -435,6 +438,7 @@ const ViewportCanvasSlot: React.FC<ViewportSlotProps> = ({
       ref={canvasRef}
       data-testid={angle === 'active' ? 'composition-canvas' : `viewport-${angle}`}
       onPointerDown={(e) => canvasRef.current && onPointerDown?.(e, canvasRef.current, angle)}
+      onDoubleClick={(e) => canvasRef.current && onDoubleClick?.(e, canvasRef.current, angle)}
       onPointerMove={(e) => canvasRef.current && onPointerMove?.(e, canvasRef.current, angle)}
       onPointerUp={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
       onPointerCancel={(e) => canvasRef.current && onPointerUp?.(e, canvasRef.current, angle)}
@@ -503,6 +507,11 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     Math.max(0, composition.duration)
   );
   const monitorRef = useRef<HTMLElement | null>(null);
+  const previewTextEditHitRef = useRef<{
+    clipId: string; pointerCenterX: number; pointerCenterY: number; baseWidth: number; baseHeight: number;
+    scaleX: number; scaleY: number; rotationRad: number;
+  } | null>(null);
+  const inlineTextEditFinishGuardRef = useRef(false);
   const [inlineTextEditor, setInlineTextEditor] = useState<{
     clipId: string; value: string; left: number; top: number; width: number; height: number;
     fontSize: number; fontFamily: string; color: string; fontWeight: number; rotation: number;
@@ -514,7 +523,8 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       return Boolean(clip && !['audio', 'camera', 'light', 'adjustment', 'null', 'file'].includes(clip.kind));
     });
   const finishInlineTextEdit = (save: boolean) => {
-    if (!inlineTextEditor) return;
+    if (!inlineTextEditor || inlineTextEditFinishGuardRef.current) return;
+    inlineTextEditFinishGuardRef.current = true;
     if (save) onUpdateTextProps?.(inlineTextEditor.clipId, { text: inlineTextEditor.value });
     setInlineTextEditor(null);
   };
@@ -559,12 +569,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const setZoomMode = (mode: 'fit' | '50' | '75' | '100' | '125' | '150' | '200' | '250') => {
     setViewportZooms((current) => ({ ...current, [activeZoomAngle]: mode === 'fit' ? 100 : Number(mode) }));
     if (mode === 'fit') setViewportPans((current) => ({ ...current, [activeZoomAngle]: { x: 0, y: 0 } }));
-  };
-  const adjustZoom = (direction: -1 | 1) => {
-    setViewportZooms((current) => ({
-      ...current,
-      [activeZoomAngle]: Math.min(250, Math.max(50, current[activeZoomAngle] + direction * 25)),
-    }));
   };
   const [previewQuality, setPreviewQuality] = useState<'auto' | 'low-latency' | 'draft' | 'balanced' | 'high' | 'ultra'>('auto');
   const [hdrPreviewEnabled, setHdrPreviewEnabled] = useState(false);
@@ -843,6 +847,50 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }
   };
 
+  const handleCanvasDoubleClick = (
+    event: React.MouseEvent<HTMLCanvasElement>,
+    canvas: HTMLCanvasElement,
+    angle: ViewportCameraAngle = 'active'
+  ) => {
+    if (angle !== 'active' || tool !== 'select') return;
+    const target = previewTextEditHitRef.current;
+    previewTextEditHitRef.current = null;
+    if (!target) return;
+    const hitClip = clips.find((clip) => clip.id === target.clipId);
+    const hitTrack = hitClip ? tracks.find((track) => track.id === hitClip.trackId) : null;
+    if (!hitClip?.textProps || hitClip.locked || hitTrack?.locked || !onUpdateTextProps) return;
+
+    const canvasRect = canvas.getBoundingClientRect();
+    const monitorRect = monitorRef.current?.getBoundingClientRect();
+    if (!monitorRect) return;
+    const overflow = previewOverflow;
+    const stageWidth = composition.width + overflow * 2;
+    const stageHeight = composition.height + overflow * 2;
+    const fitScale = Math.max(0.0001, Math.min(canvasRect.width / stageWidth, canvasRect.height / stageHeight));
+    const offsetX = (canvasRect.width - stageWidth * fitScale) / 2;
+    const offsetY = (canvasRect.height - stageHeight * fitScale) / 2;
+    const displayedWidth = Math.max(150, target.baseWidth * Math.abs(target.scaleX) * fitScale);
+    const displayedHeight = Math.max(42, target.baseHeight * Math.abs(target.scaleY) * fitScale);
+
+    inlineTextEditFinishGuardRef.current = false;
+    setInlineTextEditor({
+      clipId: hitClip.id,
+      value: hitClip.textProps.text,
+      left: canvasRect.left - monitorRect.left + offsetX + (target.pointerCenterX + overflow) * fitScale - displayedWidth / 2,
+      top: canvasRect.top - monitorRect.top + offsetY + (target.pointerCenterY + overflow) * fitScale - displayedHeight / 2,
+      width: displayedWidth,
+      height: displayedHeight,
+      fontSize: Math.max(10, hitClip.textProps.fontSize * Math.abs(target.scaleY) * fitScale),
+      fontFamily: hitClip.textProps.fontFamily ?? 'Plus Jakarta Sans',
+      color: hitClip.textProps.color ?? '#FFFFFF',
+      fontWeight: hitClip.textProps.fontWeight ?? 700,
+      rotation: target.rotationRad,
+    });
+    onSelectClip(hitClip.id);
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   const handleCanvasPointerDown = (
     e: React.PointerEvent<HTMLCanvasElement>,
     canvas: HTMLCanvasElement,
@@ -1068,12 +1116,17 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
       projectedRotationCenter?: { x: number; y: number };
     } | null = null;
 
-    for (const track of visibleTracks) {
-      const candidates = clips.filter((c) =>
-        c.trackId === track.id && !['adjustment', 'camera', 'light', 'audio'].includes(c.kind) &&
+    for (const track of getPreviewHitTestOrder(visibleTracks)) {
+      const candidatesInRenderOrder = clips.filter((c) =>
+        c.trackId === track.id && c.enabled !== false && !['adjustment', 'camera', 'light', 'audio'].includes(c.kind) &&
         playheadTime >= c.start && playheadTime <= c.start + c.duration
-      );
-      for (const c of candidates) {
+      ).sort((a, b) => {
+        if (!a.is3D && !b.is3D) return 0;
+        const worldA = resolveWorldTransform(a, clips, playheadTime);
+        const worldB = resolveWorldTransform(b, clips, playheadTime);
+        return worldB.z - worldA.z;
+      });
+      for (const c of getPreviewHitTestOrder(candidatesInRenderOrder)) {
         const world = resolveWorldTransform(c, clips, playheadTime);
         let cx = composition.width / 2 + world.x;
         let cy = composition.height / 2 + world.y;
@@ -1266,43 +1319,19 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     }
 
     if (!hitInfo) {
+      previewTextEditHitRef.current = null;
       if (tool !== 'mask') onSelectClip(null);
       return;
     }
 
     const { clip: hitClip, localX, localY, halfW, halfH, scaleX: layerScaleX, scaleY: layerScaleY, rotationRad, centerX, centerY, pointerCenterX, pointerCenterY, baseWidth, baseHeight } = hitInfo;
-    if (tool === 'select' && angle === 'active' && e.detail >= 2 && hitClip.kind === 'text' && hitClip.textProps && onUpdateTextProps) {
-      const canvasRect = canvas.getBoundingClientRect();
-      const monitorRect = monitorRef.current?.getBoundingClientRect();
-      if (monitorRect) {
-        const overflow = previewOverflow;
-        const stageWidth = composition.width + overflow * 2;
-        const stageHeight = composition.height + overflow * 2;
-        const fitScale = Math.max(0.0001, Math.min(canvasRect.width / stageWidth, canvasRect.height / stageHeight));
-        const offsetX = (canvasRect.width - stageWidth * fitScale) / 2;
-        const offsetY = (canvasRect.height - stageHeight * fitScale) / 2;
-        const displayedWidth = Math.max(150, baseWidth * Math.abs(layerScaleX) * fitScale);
-        const displayedHeight = Math.max(42, baseHeight * Math.abs(layerScaleY) * fitScale);
-        setInlineTextEditor({
-          clipId: hitClip.id,
-          value: hitClip.textProps.text,
-          left: canvasRect.left - monitorRect.left + offsetX + (pointerCenterX + overflow) * fitScale - displayedWidth / 2,
-          top: canvasRect.top - monitorRect.top + offsetY + (pointerCenterY + overflow) * fitScale - displayedHeight / 2,
-          width: displayedWidth,
-          height: displayedHeight,
-          fontSize: Math.max(10, hitClip.textProps.fontSize * Math.abs(layerScaleY) * fitScale),
-          fontFamily: hitClip.textProps.fontFamily ?? 'Plus Jakarta Sans',
-          color: hitClip.textProps.color ?? '#FFFFFF',
-          fontWeight: hitClip.textProps.fontWeight ?? 700,
-          rotation: rotationRad,
-        });
-        onSelectClip(hitClip.id);
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-    }
+    previewTextEditHitRef.current = hitClip.kind === 'text' ? {
+      clipId: hitClip.id, pointerCenterX, pointerCenterY, baseWidth, baseHeight,
+      scaleX: layerScaleX, scaleY: layerScaleY, rotationRad,
+    } : null;
     onSelectClip(hitClip.id);
+    const hitTrack = tracks.find((track) => track.id === hitClip.trackId);
+    if (hitClip.locked || hitTrack?.locked) return;
     const transform = evaluateClipTransform(hitClip, playheadTime);
 
     if (tool === 'brush' || tool === 'eraser' || tool === 'clone') {
@@ -2115,8 +2144,6 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
             <option value="ultra">Ultra · up to 1.25×</option>
           </select>
 
-          <button type="button" onClick={() => adjustZoom(-1)} title="Zoom Out" aria-label="Zoom Out" className="p-1 rounded text-[#9BA1AD] hover:text-white hover:bg-[#232730]">−</button>
-          <button type="button" onClick={() => adjustZoom(1)} title="Zoom In" aria-label="Zoom In" className="p-1 rounded text-[#9BA1AD] hover:text-white hover:bg-[#232730]">+</button>
           <button
             type="button"
             onClick={() => setShowWireframes((v) => !v)}
@@ -2364,6 +2391,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
                 hdrExposureStops={hdrExposureStops}
                 hdrPrimaries={hdrPrimaries}
                 onPointerDown={(tool === 'hand') ? undefined : handleCanvasPointerDown}
+                onDoubleClick={(tool === 'hand') ? undefined : handleCanvasDoubleClick}
                 onPointerMove={(tool === 'hand') ? undefined : handleCanvasPointerMove}
                 onPointerUp={(tool === 'hand') ? undefined : handleCanvasPointerUp}
               />
