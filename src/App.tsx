@@ -5975,6 +5975,15 @@ export default function App() {
 
           const getActualPanelId = (dockPanelId: DockPanelKey): StudioPanelId =>
             dockPanelId === 'inspector' ? inspectorPanelId : dockPanelId;
+          const assignDockRect = (layout: StudioPanelLayout, dockPanelId: DockPanelKey, rect: PanelRect) => {
+            if (dockPanelId === 'inspector') {
+              layout.controls = rect;
+              layout.text = rect;
+              layout.shape = rect;
+            } else {
+              layout[dockPanelId] = rect;
+            }
+          };
           const getDockGroup = (dockPanelId: DockPanelKey) =>
             dockGroups.find((group) => group.panelIds.includes(dockPanelId)) ??
             { id: `dock-${dockPanelId}`, panelIds: [dockPanelId], activePanelId: dockPanelId };
@@ -5996,7 +6005,7 @@ export default function App() {
             const group = getDockGroup(dockPanelId);
             setPanelLayout((previous) => {
               const next = { ...previous };
-              group.panelIds.forEach((id) => { next[getActualPanelId(id)] = rect; });
+              group.panelIds.forEach((id) => assignDockRect(next, id, rect));
               return next;
             });
           };
@@ -6038,10 +6047,11 @@ export default function App() {
                 };
                 return next;
               });
-              setPanelLayout((previous) => ({
-                ...previous,
-                [getActualPanelId(source)]: targetRect,
-              }));
+              setPanelLayout((previous) => {
+                const next = { ...previous };
+                assignDockRect(next, source, targetRect);
+                return next;
+              });
               return;
             }
 
@@ -6088,9 +6098,9 @@ export default function App() {
             setPanelLayout((previous) => {
               const next = { ...previous };
               targetGroup.panelIds.forEach((id) => {
-                if (id !== source) next[getActualPanelId(id)] = remainingRect;
+                if (id !== source) assignDockRect(next, id, remainingRect);
               });
-              next[getActualPanelId(source)] = sourceRect;
+              assignDockRect(next, source, sourceRect);
               return next;
             });
           };
@@ -6114,7 +6124,11 @@ export default function App() {
               return remaining;
             });
             const actual = getActualPanelId(key);
-            setPanelLayout((previous) => ({ ...previous, [actual]: defaults[actual] }));
+            setPanelLayout((previous) => {
+              const next = { ...previous };
+              assignDockRect(next, key, defaults[actual]);
+              return next;
+            });
           };
           const handleGroupReset = (dockPanelId: DockPanelKey) => {
             const group = getDockGroup(dockPanelId);
@@ -6124,7 +6138,7 @@ export default function App() {
             const rect = defaults[actual];
             setPanelLayout((previous) => {
               const next = { ...previous };
-              group.panelIds.forEach((id) => { next[getActualPanelId(id)] = rect; });
+              group.panelIds.forEach((id) => assignDockRect(next, id, rect));
               return next;
             });
           };
