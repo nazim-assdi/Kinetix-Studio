@@ -133,6 +133,25 @@ interface DockTabGroup {
 const DOCK_GROUPS_KEY = 'kinetix_dock_tab_groups_v1';
 const DOCK_PANEL_KEYS: DockPanelKey[] = ['inspector', 'project', 'preview', 'timeline'];
 
+function syncDockGroupRects(layout: StudioPanelLayout, groups: DockTabGroup[]): StudioPanelLayout {
+  const next = { ...layout };
+  groups.forEach((group) => {
+    if (group.panelIds.length < 2) return;
+    const anchorId: StudioPanelId = group.panelIds[0] === 'inspector' ? 'controls' : group.panelIds[0];
+    const rect = next[anchorId];
+    group.panelIds.forEach((id) => {
+      if (id === 'inspector') {
+        next.controls = rect;
+        next.text = rect;
+        next.shape = rect;
+      } else {
+        next[id] = rect;
+      }
+    });
+  });
+  return next;
+}
+
 function readDockTabGroups(): DockTabGroup[] {
   const defaults = DOCK_PANEL_KEYS.map((id) => ({
     id: `dock-${id}`,
@@ -651,7 +670,9 @@ export default function App() {
   const studioStageRef = useRef<HTMLElement | null>(null);
   const [panelLayout, setPanelLayout] = useState<StudioPanelLayout>(() => readPanelLayout());
   const [dockGroups, setDockGroups] = useState<DockTabGroup[]>(() => readDockTabGroups());
+  const dockGroupsRef = useRef(dockGroups);
   useEffect(() => {
+    dockGroupsRef.current = dockGroups;
     try { window.localStorage.setItem(DOCK_GROUPS_KEY, JSON.stringify(dockGroups)); }
     catch { /* keep dock tabs usable for the current session */ }
   }, [dockGroups]);
@@ -688,8 +709,11 @@ export default function App() {
 
   const fitWorkspaceToScreen = useCallback(() => {
     const stage = studioStageRef.current;
-    setPanelLayout(createDefaultPanelLayout(stage?.clientWidth, stage?.clientHeight));
-  }, []);
+    setPanelLayout(syncDockGroupRects(
+      createDefaultPanelLayout(stage?.clientWidth, stage?.clientHeight),
+      dockGroups,
+    ));
+  }, [dockGroups]);
 
   useEffect(() => {
     const stage = studioStageRef.current;
@@ -706,7 +730,7 @@ export default function App() {
 
       if (modeChanged || viewportChanged) {
         panelLayoutModeRef.current = nextMode;
-        setPanelLayout(createDefaultPanelLayout(width, height));
+        setPanelLayout(syncDockGroupRects(createDefaultPanelLayout(width, height), dockGroupsRef.current));
       } else {
         setPanelLayout((previous) => {
           const next = fitPanelLayoutToBounds(previous, width, height);
@@ -788,14 +812,14 @@ export default function App() {
     setLeftTab(profile.leftTab);
     setViewLayout(profile.viewLayout);
     setPanelLayout(fitPanelLayoutToBounds(
-      next,
+      syncDockGroupRects(next, dockGroups),
       stage?.clientWidth ?? window.innerWidth,
       stage?.clientHeight ?? Math.max(300, window.innerHeight - 76),
     ));
     setWorkspaceManagerOpen(false);
     setSaveBadgeText('Workspace loaded · ' + profile.name);
     window.setTimeout(() => setSaveBadgeText(null), 2200);
-  }, []);
+  }, [dockGroups]);
 
   const handleImportWorkspaceProfiles = useCallback((profiles: SavedWorkspaceProfile[]) => {
     setSavedWorkspaceProfiles((previous) => {
