@@ -117,13 +117,61 @@ import { WorkspaceManagerModal, type SavedWorkspaceProfile } from './components/
 import { BezierGraphEditorModal } from './components/BezierGraphEditorModal';
 import { matchesShortcut, readShortcutBindings, writeShortcutBindings, DEFAULT_SHORTCUT_BINDINGS, type ShortcutAction, type ShortcutBindings } from './data/keyboardShortcuts';
 import { SequenceSetupModal } from './components/SequenceSetupModal';
-import { DockablePanelFrame, type PanelRect, type StudioPanelId } from './components/DockablePanelFrame';
+import { DockablePanelFrame, type DockDropZone, type PanelRect, type StudioPanelId } from './components/DockablePanelFrame';
 import type { UserMotionTemplate } from './components/StudioToolsPanel';
 
 
 const PANEL_LAYOUT_KEY = 'kinetix_workspace_panel_layout_v3';
 const CUSTOM_WORKSPACES_KEY = 'kinetix_custom_workspaces_v1';
 type StudioPanelLayout = Record<StudioPanelId, PanelRect>;
+type DockPanelKey = 'inspector' | 'project' | 'preview' | 'timeline';
+interface DockTabGroup {
+  id: string;
+  panelIds: DockPanelKey[];
+  activePanelId: DockPanelKey;
+}
+const DOCK_GROUPS_KEY = 'kinetix_dock_tab_groups_v1';
+const DOCK_PANEL_KEYS: DockPanelKey[] = ['inspector', 'project', 'preview', 'timeline'];
+
+function readDockTabGroups(): DockTabGroup[] {
+  const defaults = DOCK_PANEL_KEYS.map((id) => ({
+    id: `dock-${id}`,
+    panelIds: [id],
+    activePanelId: id,
+  }));
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(DOCK_GROUPS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<DockTabGroup>[];
+    if (!Array.isArray(parsed)) return defaults;
+    const seen = new Set<DockPanelKey>();
+    const groups: DockTabGroup[] = [];
+    parsed.forEach((entry, index) => {
+      if (!entry || !Array.isArray(entry.panelIds)) return;
+      const panelIds = entry.panelIds.filter((id): id is DockPanelKey => {
+        if (!DOCK_PANEL_KEYS.includes(id as DockPanelKey) || seen.has(id as DockPanelKey)) return false;
+        seen.add(id as DockPanelKey);
+        return true;
+      });
+      if (!panelIds.length) return;
+      const activePanelId = panelIds.includes(entry.activePanelId as DockPanelKey)
+        ? entry.activePanelId as DockPanelKey
+        : panelIds[0];
+      groups.push({
+        id: typeof entry.id === 'string' && entry.id ? entry.id : `dock-restored-${index}`,
+        panelIds,
+        activePanelId,
+      });
+    });
+    DOCK_PANEL_KEYS.forEach((id) => {
+      if (!seen.has(id)) groups.push({ id: `dock-${id}`, panelIds: [id], activePanelId: id });
+    });
+    return groups;
+  } catch {
+    return defaults;
+  }
+}
 
 type PanelLayoutMode = 'narrow' | 'compact' | 'wide';
 
@@ -602,6 +650,16 @@ export default function App() {
   // Floating workspace panels use the actual available stage size, not the outer monitor dimensions.
   const studioStageRef = useRef<HTMLElement | null>(null);
   const [panelLayout, setPanelLayout] = useState<StudioPanelLayout>(() => readPanelLayout());
+  const [dockGroups, setDockGroups] = useState<DockTabGroup[]>(() => readDockTabGroups());
+  useEffect(() => {
+    try { window.localStorage.setItem(DOCK_GROUPS_KEY, JSON.stringify(dockGroups)); }
+    catch { /* keep dock tabs usable for the current session */ }
+  }, [dockGroups]);
+  const focusDockPanel = useCallback((dockPanelId: DockPanelKey) => {
+    setDockGroups((previous) => previous.map((group) =>
+      group.panelIds.includes(dockPanelId) ? { ...group, activePanelId: dockPanelId } : group
+    ));
+  }, []);
   const panelLayoutModeRef = useRef<PanelLayoutMode>(getPanelLayoutMode(
     typeof window === 'undefined' ? 1600 : window.innerWidth,
     typeof window === 'undefined' ? 904 : Math.max(300, window.innerHeight - 76),
@@ -615,9 +673,10 @@ export default function App() {
   const handleSelectClip = useCallback((clipId: string | null) => {
     setSelectedClipId(clipId);
     if (!clipId) return;
+    focusDockPanel('inspector');
     const clip = clips.find((item) => item.id === clipId);
     focusPanel(clip?.kind === 'text' ? 'text' : clip?.kind === 'shape' ? 'shape' : 'controls');
-  }, [clips, focusPanel]);
+  }, [clips, focusPanel, focusDockPanel]);
   const resetPanel = useCallback((panelId: StudioPanelId) => {
     const stage = studioStageRef.current;
     const defaults = createDefaultPanelLayout(stage?.clientWidth, stage?.clientHeight);
@@ -5914,40 +5973,220 @@ export default function App() {
             />
           );
 
+          const getActualPanelId = (dockPanelId: DockPanelKey): StudioPanelId =>
+            dockPanelId === 'inspector' ? inspectorPanelId : dockPanelId;
+          const getDockGroup = (dockPanelId: DockPanelKey) =>
+            dockGroups.find((group) => group.panelIds.includes(dockPanelId)) ??
+            { id: `dock-${dockPanelId}`, panelIds: [dockPanelId], activePanelId: dockPanelId };
+          const dockTitle = (dockPanelId: DockPanelKey) => ({
+            inspector: inspectorPanelTitle,
+            project: 'Project · FX · SFX',
+            preview: 'Preview Monitor',
+            timeline: 'Timeline',
+          })[dockPanelId];
+          const getDockTabs = (dockPanelId: DockPanelKey) =>
+            getDockGroup(dockPanelId).panelIds.map((id) => ({ id, title: dockTitle(id) }));
+          const handleDockTabSelect = (dockPanelId: string) => {
+            if (!DOCK_PANEL_KEYS.includes(dockPanelId as DockPanelKey)) return;
+            const key = dockPanelId as DockPanelKey;
+            focusDockPanel(key);
+            focusPanel(getActualPanelId(key));
+          };
+          const handleGroupRectChange = (dockPanelId: DockPanelKey, rect: PanelRect) => {
+            const group = getDockGroup(dockPanelId);
+            setPanelLayout((previous) => {
+              const next = { ...previous };
+              group.panelIds.forEach((id) => { next[getActualPanelId(id)] = rect; });
+              return next;
+            });
+          };
+          const handleDockPanelDrop = (sourceId: string, targetId: string, zone: DockDropZone) => {
+            const source = sourceId as DockPanelKey;
+            const target = targetId as DockPanelKey;
+            if (!DOCK_PANEL_KEYS.includes(source) || !DOCK_PANEL_KEYS.includes(target) || source === target) return;
+            const sourceGroup = getDockGroup(source);
+            const targetGroup = getDockGroup(target);
+            const targetRect = panelLayout[getActualPanelId(target)];
+            const removeSource = (groups: DockTabGroup[]) => groups
+              .map((group) => {
+                const panelIds = group.panelIds.filter((id) => id !== source);
+                const activePanelId = group.activePanelId === source ? (panelIds[0] ?? group.activePanelId) : group.activePanelId;
+                return { ...group, panelIds, activePanelId };
+              })
+              .filter((group) => group.panelIds.length > 0);
+
+            if (zone === 'center') {
+              if (sourceGroup.id === targetGroup.id) {
+                setDockGroups((previous) => previous.map((group) => {
+                  if (group.id !== sourceGroup.id) return group;
+                  const panelIds = group.panelIds.filter((id) => id !== source);
+                  const targetIndex = panelIds.indexOf(target);
+                  panelIds.splice(targetIndex < 0 ? panelIds.length : targetIndex + 1, 0, source);
+                  return { ...group, panelIds, activePanelId: source };
+                }));
+                return;
+              }
+              setDockGroups((previous) => {
+                const next = removeSource(previous);
+                const targetIndex = next.findIndex((group) => group.panelIds.includes(target));
+                if (targetIndex < 0) return previous;
+                const targetGroupNext = next[targetIndex];
+                next[targetIndex] = {
+                  ...targetGroupNext,
+                  panelIds: [...targetGroupNext.panelIds, source],
+                  activePanelId: source,
+                };
+                return next;
+              });
+              setPanelLayout((previous) => ({
+                ...previous,
+                [getActualPanelId(source)]: targetRect,
+              }));
+              return;
+            }
+
+            const gap = 6;
+            let sourceRect: PanelRect;
+            let remainingRect: PanelRect;
+            if (zone === 'left' || zone === 'right') {
+              const available = Math.max(80, targetRect.w - gap);
+              const minSegment = Math.min(120, Math.floor(available / 2));
+              const sourceW = Math.max(minSegment, Math.min(available - minSegment, Math.round(available * 0.32)));
+              if (zone === 'left') {
+                sourceRect = { ...targetRect, w: sourceW };
+                remainingRect = { ...targetRect, x: targetRect.x + sourceW + gap, w: available - sourceW };
+              } else {
+                remainingRect = { ...targetRect, w: available - sourceW };
+                sourceRect = { ...targetRect, x: targetRect.x + targetRect.w - sourceW, w: sourceW };
+              }
+            } else {
+              const available = Math.max(80, targetRect.h - gap);
+              const minSegment = Math.min(110, Math.floor(available / 2));
+              const sourceH = Math.max(minSegment, Math.min(available - minSegment, Math.round(available * 0.32)));
+              if (zone === 'top') {
+                sourceRect = { ...targetRect, h: sourceH };
+                remainingRect = { ...targetRect, y: targetRect.y + sourceH + gap, h: available - sourceH };
+              } else {
+                remainingRect = { ...targetRect, h: available - sourceH };
+                sourceRect = { ...targetRect, y: targetRect.y + targetRect.h - sourceH, h: sourceH };
+              }
+            }
+
+            const newGroup: DockTabGroup = {
+              id: `dock-${source}-${Date.now().toString(36)}`,
+              panelIds: [source],
+              activePanelId: source,
+            };
+            setDockGroups((previous) => {
+              const next = removeSource(previous);
+              const targetIndex = next.findIndex((group) => group.panelIds.includes(target));
+              if (targetIndex < 0) return previous;
+              next[targetIndex] = { ...next[targetIndex], activePanelId: target };
+              next.push(newGroup);
+              return next;
+            });
+            setPanelLayout((previous) => {
+              const next = { ...previous };
+              targetGroup.panelIds.forEach((id) => {
+                if (id !== source) next[getActualPanelId(id)] = remainingRect;
+              });
+              next[getActualPanelId(source)] = sourceRect;
+              return next;
+            });
+          };
+          const handleUndockPanelTab = (dockPanelId: string) => {
+            if (!DOCK_PANEL_KEYS.includes(dockPanelId as DockPanelKey)) return;
+            const key = dockPanelId as DockPanelKey;
+            const group = getDockGroup(key);
+            if (group.panelIds.length < 2) return;
+            const stage = studioStageRef.current;
+            const defaults = createDefaultPanelLayout(stage?.clientWidth, stage?.clientHeight);
+            setDockGroups((previous) => {
+              const remaining = previous
+                .map((item) => {
+                  if (item.id !== group.id) return item;
+                  const panelIds = item.panelIds.filter((id) => id !== key);
+                  const activePanelId = panelIds.includes(item.activePanelId) ? item.activePanelId : panelIds[0] ?? key;
+                  return { ...item, panelIds, activePanelId };
+                })
+                .filter((item) => item.panelIds.length > 0);
+              remaining.push({ id: `dock-${key}-${Date.now().toString(36)}`, panelIds: [key], activePanelId: key });
+              return remaining;
+            });
+            const actual = getActualPanelId(key);
+            setPanelLayout((previous) => ({ ...previous, [actual]: defaults[actual] }));
+          };
+          const handleGroupReset = (dockPanelId: DockPanelKey) => {
+            const group = getDockGroup(dockPanelId);
+            const actual = getActualPanelId(dockPanelId);
+            const stage = studioStageRef.current;
+            const defaults = createDefaultPanelLayout(stage?.clientWidth, stage?.clientHeight);
+            const rect = defaults[actual];
+            setPanelLayout((previous) => {
+              const next = { ...previous };
+              group.panelIds.forEach((id) => { next[getActualPanelId(id)] = rect; });
+              return next;
+            });
+          };
+
+          const inspectorGroup = getDockGroup('inspector');
+          const projectGroup = getDockGroup('project');
+          const previewGroup = getDockGroup('preview');
+          const timelineGroup = getDockGroup('timeline');
+
           return (
             <>
               <DockablePanelFrame
                 panelId={inspectorPanelId}
                 title={inspectorPanelTitle}
+                dockPanelId="inspector"
+                tabs={getDockTabs('inspector')}
+                activeDockPanelId={inspectorGroup.activePanelId}
+                isDockTabActive={inspectorGroup.activePanelId === 'inspector'}
+                onSelectDockTab={handleDockTabSelect}
+                onDockPanelDrop={handleDockPanelDrop}
+                onUndockDockPanel={handleUndockPanelTab}
                 rect={panelLayout[inspectorPanelId]}
                 zIndex={20 + panelZOrder.indexOf(inspectorPanelId)}
-                onRectChange={(rect) => {
-                  setPanelLayout((previous) => ({ ...previous, [inspectorPanelId]: rect }));
-                }}
-                onFocus={() => focusPanel(inspectorPanelId)}
-                onReset={() => resetPanel(inspectorPanelId)}
+                onRectChange={(rect) => handleGroupRectChange('inspector', rect)}
+                onFocus={() => { focusDockPanel('inspector'); focusPanel(inspectorPanelId); }}
+                onReset={() => handleGroupReset('inspector')}
               >
                 {inspectorNode}
               </DockablePanelFrame>
               <DockablePanelFrame
                 panelId="project"
                 title="Project · FX · SFX"
+                dockPanelId="project"
+                tabs={getDockTabs('project')}
+                activeDockPanelId={projectGroup.activePanelId}
+                isDockTabActive={projectGroup.activePanelId === 'project'}
+                onSelectDockTab={handleDockTabSelect}
+                onDockPanelDrop={handleDockPanelDrop}
+                onUndockDockPanel={handleUndockPanelTab}
                 rect={panelLayout.project}
                 zIndex={20 + panelZOrder.indexOf('project')}
-                onRectChange={(rect) => setPanelLayout((previous) => ({ ...previous, project: rect }))}
-                onFocus={() => focusPanel('project')}
-                onReset={() => resetPanel('project')}
+                onRectChange={(rect) => handleGroupRectChange('project', rect)}
+                onFocus={() => { focusDockPanel('project'); focusPanel('project'); }}
+                onReset={() => handleGroupReset('project')}
               >
                 {dockNode}
               </DockablePanelFrame>
               <DockablePanelFrame
                 panelId="preview"
                 title="Preview Monitor"
+                dockPanelId="preview"
+                tabs={getDockTabs('preview')}
+                activeDockPanelId={previewGroup.activePanelId}
+                isDockTabActive={previewGroup.activePanelId === 'preview'}
+                onSelectDockTab={handleDockTabSelect}
+                onDockPanelDrop={handleDockPanelDrop}
+                onUndockDockPanel={handleUndockPanelTab}
                 rect={panelLayout.preview}
                 zIndex={20 + panelZOrder.indexOf('preview')}
-                onRectChange={(rect) => setPanelLayout((previous) => ({ ...previous, preview: rect }))}
-                onFocus={() => focusPanel('preview')}
-                onReset={() => resetPanel('preview')}
+                onRectChange={(rect) => handleGroupRectChange('preview', rect)}
+                onFocus={() => { focusDockPanel('preview'); focusPanel('preview'); }}
+                onReset={() => handleGroupReset('preview')}
               >
               <ProgramMonitor
                 composition={composition} tracks={tracks} clips={clips} sharedSceneDocument={sharedSceneDocument}
@@ -5990,18 +6229,22 @@ export default function App() {
                 onRecordSelectedPose={handleRecordSelectedPose}
               />
               </DockablePanelFrame>
-            </>
-          );
-        })()}
-            <DockablePanelFrame
-        panelId="timeline"
-        title="Timeline · Audio Gain / Keyframes"
-        rect={panelLayout.timeline}
-        zIndex={20 + panelZOrder.indexOf('timeline')}
-        onRectChange={(rect) => setPanelLayout((previous) => ({ ...previous, timeline: rect }))}
-        onFocus={() => focusPanel('timeline')}
-        onReset={() => resetPanel('timeline')}
-      >
+              <DockablePanelFrame
+                panelId="timeline"
+                title="Timeline · Audio Gain / Keyframes"
+                dockPanelId="timeline"
+                tabs={getDockTabs('timeline')}
+                activeDockPanelId={timelineGroup.activePanelId}
+                isDockTabActive={timelineGroup.activePanelId === 'timeline'}
+                onSelectDockTab={handleDockTabSelect}
+                onDockPanelDrop={handleDockPanelDrop}
+                onUndockDockPanel={handleUndockPanelTab}
+                rect={panelLayout.timeline}
+                zIndex={20 + panelZOrder.indexOf('timeline')}
+                onRectChange={(rect) => handleGroupRectChange('timeline', rect)}
+                onFocus={() => { focusDockPanel('timeline'); focusPanel('timeline'); }}
+                onReset={() => handleGroupReset('timeline')}
+              >
         <TimelinePanel
           composition={composition}
           sharedSceneDocument={sharedSceneDocument}
@@ -6103,7 +6346,10 @@ export default function App() {
           panelHeight={Math.max(140, panelLayout.timeline.h - 28)}
           revealAnimatedPropertiesShortcut={shortcutBindings.revealAnimatedProperties}
       />
-      </DockablePanelFrame>
+              </DockablePanelFrame>
+            </>
+          );
+        })()}
 </main>
       <footer
         aria-label="Application footer"

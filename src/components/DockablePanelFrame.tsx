@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Grip, Maximize2, Minimize2, RotateCcw } from 'lucide-react';
+import { Grip, Maximize2, Minimize2, RotateCcw, X } from 'lucide-react';
 
 export interface PanelRect {
   x: number;
@@ -9,6 +9,8 @@ export interface PanelRect {
 }
 
 export type StudioPanelId = 'controls' | 'text' | 'shape' | 'project' | 'preview' | 'timeline';
+export type DockDropZone = 'center' | 'left' | 'right' | 'top' | 'bottom';
+export interface DockTabItem { id: string; title: string; }
 
 interface DockablePanelFrameProps {
   panelId: StudioPanelId;
@@ -18,6 +20,13 @@ interface DockablePanelFrameProps {
   onRectChange: (rect: PanelRect) => void;
   onFocus: () => void;
   onReset: () => void;
+  dockPanelId?: string;
+  tabs?: DockTabItem[];
+  activeDockPanelId?: string;
+  isDockTabActive?: boolean;
+  onSelectDockTab?: (panelId: string) => void;
+  onDockPanelDrop?: (sourcePanelId: string, targetPanelId: string, zone: DockDropZone) => void;
+  onUndockDockPanel?: (panelId: string) => void;
   children: React.ReactNode;
 }
 
@@ -29,9 +38,17 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
   onRectChange,
   onFocus,
   onReset,
+  dockPanelId = panelId,
+  tabs = [],
+  activeDockPanelId = dockPanelId,
+  isDockTabActive = true,
+  onSelectDockTab,
+  onDockPanelDrop,
+  onUndockDockPanel,
   children,
 }) => {
   const activePointer = useRef<number | null>(null);
+  const [dropZone, setDropZone] = useState<DockDropZone | null>(null);
   const panelElementRef = useRef<HTMLElement | null>(null);
   const pointerOverPanel = useRef(false);
   const restoreRectRef = useRef<PanelRect | null>(null);
@@ -166,6 +183,43 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
       onMouseEnter={() => { pointerOverPanel.current = true; }}
       onMouseLeave={() => { pointerOverPanel.current = false; }}
       onPointerDown={onFocus}
+      onDragOver={(event) => {
+        if (!Array.from(event.dataTransfer.types).includes('application/x-kinetix-panel')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const x = event.clientX - bounds.left;
+        const y = event.clientY - bounds.top;
+        const edgeX = Math.max(48, Math.min(112, bounds.width * 0.23));
+        const edgeY = Math.max(42, Math.min(88, bounds.height * 0.23));
+        let next: DockDropZone = 'center';
+        if (x < edgeX) next = 'left';
+        else if (x > bounds.width - edgeX) next = 'right';
+        else if (y < edgeY) next = 'top';
+        else if (y > bounds.height - edgeY) next = 'bottom';
+        setDropZone(next);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropZone(null);
+      }}
+      onDrop={(event) => {
+        const sourcePanelId = event.dataTransfer.getData('application/x-kinetix-panel');
+        if (!sourcePanelId) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const x = event.clientX - bounds.left;
+        const y = event.clientY - bounds.top;
+        const edgeX = Math.max(48, Math.min(112, bounds.width * 0.23));
+        const edgeY = Math.max(42, Math.min(88, bounds.height * 0.23));
+        let zone: DockDropZone = 'center';
+        if (x < edgeX) zone = 'left';
+        else if (x > bounds.width - edgeX) zone = 'right';
+        else if (y < edgeY) zone = 'top';
+        else if (y > bounds.height - edgeY) zone = 'bottom';
+        onDockPanelDrop?.(sourcePanelId, dockPanelId, zone);
+        setDropZone(null);
+      }}
       style={{
         position: 'absolute',
         left: displayRect.x,
@@ -173,16 +227,70 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
         width: displayRect.w,
         height: displayRect.h,
         zIndex,
+        display: isDockTabActive ? 'flex' : 'none',
       }}
       className="kinetix-dock-panel flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-[#343B49] bg-[#181A1F] shadow-[0_12px_36px_rgba(0,0,0,0.38)]"
     >
       <header
-        onPointerDown={(event) => startPointerAction(event, 'move')}
-        title="Drag to move · Hover and press ~ to maximize or restore"
-        className="kinetix-dock-panel-header h-7 shrink-0 flex items-center gap-2 border-b border-[#343B49] bg-[#20242C] px-2 text-[10px] font-semibold uppercase tracking-wide text-[#C8CDD6] cursor-move select-none"
+        onPointerDown={(event) => {
+          if ((event.target as HTMLElement).closest('[data-dock-tab="true"]')) return;
+          startPointerAction(event, 'move');
+        }}
+        title="Drag empty header area to move · Drag a tab onto another panel to dock"
+        className="kinetix-dock-panel-header h-8 min-h-8 shrink-0 flex items-center gap-1.5 border-b border-[#343B49] bg-[#20242C] px-2 text-[10px] font-semibold uppercase tracking-wide text-[#C8CDD6] select-none"
       >
-        <Grip className="h-3.5 w-3.5 text-[#8D95A5]" />
-        <span className="min-w-0 flex-1 truncate">{title}</span>
+        <Grip className="h-3.5 w-3.5 shrink-0 text-[#8D95A5]" />
+        {tabs.length > 0 ? (
+          <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                data-dock-tab="true"
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('application/x-kinetix-panel', tab.id);
+                  event.dataTransfer.setData('text/plain', tab.id);
+                }}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onSelectDockTab?.(tab.id);
+                }}
+                title={`Select ${tab.title} · Drag to dock`}
+                aria-pressed={activeDockPanelId === tab.id}
+                className={`group flex h-6 max-w-[180px] min-w-[56px] shrink-0 items-center gap-1 rounded-t px-2 text-[9px] normal-case tracking-normal transition-colors ${tabs.length === 1 ? 'cursor-grab border-0 bg-transparent text-[#C8D3E2] active:cursor-grabbing' : activeDockPanelId === tab.id ? 'border border-b-0 border-[#46658C] bg-[#151D29] text-[#DCEBFF]' : 'text-[#9AA9BD] hover:bg-[#2B3543] hover:text-white'}`}
+              >
+                <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+                {tabs.length > 1 && onUndockDockPanel && (
+                  <span
+                    role="button"
+                    tabIndex={0}
+                    title={`Detach ${tab.title} into its own panel`}
+                    aria-label={`Detach ${tab.title} panel`}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onUndockDockPanel(tab.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onUndockDockPanel(tab.id);
+                      }
+                    }}
+                    className="rounded p-0.5 opacity-60 hover:bg-[#455268] hover:opacity-100"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-[10px]">{title}</span>
+        )}
         <button
           type="button"
           onPointerDown={(event) => event.stopPropagation()}
@@ -225,6 +333,14 @@ export const DockablePanelFrame: React.FC<DockablePanelFrameProps> = ({
           title="Drag to adjust panel width"
           className={`absolute top-1/2 z-30 h-16 w-1.5 -translate-y-1/2 cursor-ew-resize touch-none bg-[#66758B]/65 hover:bg-[#8FB6E9] ${resizeWidthFromRight ? 'right-0 rounded-l' : 'left-0 rounded-r'}`}
         />
+      )}
+      {dropZone && (
+        <div className="pointer-events-none absolute inset-0 z-40 rounded-md border-2 border-[#7DB7FF] bg-[#3B82F6]/[0.06]">
+          <div className={`absolute rounded border border-[#8CC2FF] bg-[#3B82F6]/25 ${dropZone === 'center' ? 'inset-[24%]' : dropZone === 'left' ? 'inset-y-0 left-0 w-[23%]' : dropZone === 'right' ? 'inset-y-0 right-0 w-[23%]' : dropZone === 'top' ? 'inset-x-0 top-0 h-[23%]' : 'inset-x-0 bottom-0 h-[23%]'}`} />
+          <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded bg-[#0B1420]/90 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-[#DDEEFF]">
+            {dropZone === 'center' ? 'Stack as tab' : `Dock ${dropZone}`}
+          </span>
+        </div>
       )}
       <div
         role="separator"
