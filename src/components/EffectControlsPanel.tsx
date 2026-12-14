@@ -24,6 +24,8 @@ import {
   Upload,
   Play,
   X,
+  Search,
+  Star,
 } from 'lucide-react';
 import { getOpenTypeFontName } from '../engine/opentypeTextGeometry';
 import { ensureCanvasTextFontLoaded } from '../engine/textFonts';
@@ -55,6 +57,7 @@ const TEXT_DESIGN_CATEGORIES = Array.from(new Set(TEXT_DESIGNS.map((preset) => p
 
 interface EffectControlsPanelProps {
   selectedClip: TimelineClip | null;
+  selectedClipIds?: string[];
   allClips: TimelineClip[];
   playheadTime: number;
   onSeek: (time: number) => void;
@@ -164,17 +167,17 @@ interface EffectControlsPanelProps {
 
 interface ScrubbyNumberInputProps {
   value: number; step: number;
-  unit?: string; ariaLabel: string; onChange: (value: number) => void; className?: string; disabled?: boolean;
+  unit?: string; ariaLabel: string; onChange: (value: number) => void; className?: string; disabled?: boolean; mixed?: boolean;
 }
 
 /** Number fields accept unrestricted numeric values and can be edited or scrubbed by dragging. */
-const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, unit = '', ariaLabel, onChange, className, disabled = false }) => {
+const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, unit = '', ariaLabel, onChange, className, disabled = false, mixed = false }) => {
   const pointer = React.useRef<{ id: number; startX: number; startValue: number; scrubbing: boolean } | null>(null);
   const editing = React.useRef(false);
-  const [draft, setDraft] = React.useState(String(value));
+  const [draft, setDraft] = React.useState(mixed ? "" : String(value));
   React.useEffect(() => {
-    if (!editing.current && !pointer.current?.scrubbing) setDraft(String(value));
-  }, [value]);
+    if (!editing.current && !pointer.current?.scrubbing) setDraft(mixed ? '' : String(value));
+  }, [value, mixed]);
   const roundToStep = (next: number, increment: number) => {
     const precision = Math.min(8, (String(increment).split('.')[1] ?? '').length);
     return Number.isFinite(next) && Math.abs(next) < 1e21 ? Number(next.toFixed(precision)) : next;
@@ -187,7 +190,7 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, un
   return <div className="inline-flex items-center gap-1">
     <input type="number" aria-label={ariaLabel} aria-valuetext={`${value}${unit}`} step={step}
       disabled={disabled}
-      value={draft} title={`Drag left/right to scrub ${unit || 'value'} · Shift: fine · Alt: fast`}
+      value={draft} placeholder={mixed ? 'Mixed' : undefined} title={`Drag left/right to scrub ${unit || 'value'} · Shift: fine · Alt: fast`}
     onPointerDown={(event) => {
       if (event.button !== 0) return;
       pointer.current = { id: event.pointerId, startX: event.clientX, startValue: value, scrubbing: false };
@@ -219,7 +222,7 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, un
         setDraft(String(next));
         onChange(next);
       } else {
-        setDraft(String(value));
+        setDraft(mixed ? '' : String(value));
       }
     }}
     onDoubleClick={(event) => { pointer.current = null; event.currentTarget.focus(); }}
@@ -330,6 +333,7 @@ export const THREE_D_EFFECT_GROUPS: {
 
 export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   selectedClip,
+  selectedClipIds = [],
   allClips,
   playheadTime,
   onSeek,
@@ -385,6 +389,99 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onSwapDockPanels,
 }) => {
   const [expandedAppliedEffectIds, setExpandedAppliedEffectIds] = React.useState<string[]>([]);
+  type InspectorTab = 'all' | 'motion' | 'effects' | 'text' | 'audio' | '3d' | 'graphics' | 'favorites';
+  const [activeInspectorTab, setActiveInspectorTab] = React.useState<InspectorTab>('all');
+  const [inspectorSearch, setInspectorSearch] = React.useState('');
+  const [compactInspector, setCompactInspector] = React.useState(() => {
+    try { return typeof window !== 'undefined' && window.localStorage.getItem('kinetix-inspector-density') === 'compact'; }
+    catch { return false; }
+  });
+  const [favoriteProperties, setFavoriteProperties] = React.useState<AnimatableProperty[]>(() => {
+    try {
+      const stored = typeof window !== 'undefined' ? window.localStorage.getItem('kinetix-inspector-favorites') : null;
+      return stored ? (JSON.parse(stored) as AnimatableProperty[]) : [];
+    } catch { return []; }
+  });
+  const inspectorScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const selectedInspectorClipIds = selectedClip
+    ? (selectedClipIds.length > 1 && selectedClipIds.includes(selectedClip.id) ? selectedClipIds : [selectedClip.id])
+    : [];
+  const compatibleSelectedIds = selectedInspectorClipIds.filter((id) => {
+    const clip = allClips.find((item) => item.id === id);
+    return Boolean(clip && selectedClip && clip.kind === selectedClip.kind && (!clip.locked || selectedInspectorClipIds.length === 1));
+  });
+  React.useEffect(() => {
+    try { window.localStorage.setItem('kinetix-inspector-favorites', JSON.stringify(favoriteProperties)); } catch { /* storage may be unavailable */ }
+  }, [favoriteProperties]);
+  React.useEffect(() => {
+    try { window.localStorage.setItem('kinetix-inspector-density', compactInspector ? 'compact' : 'comfortable'); } catch { /* storage may be unavailable */ }
+  }, [compactInspector]);
+  React.useEffect(() => {
+    const root = inspectorScrollRef.current;
+    if (!root) return;
+    const query = inspectorSearch.trim().toLowerCase();
+    root.querySelectorAll<HTMLElement>('[data-inspector-search-group]').forEach((group) => {
+      const searchable = (group.dataset.searchText || group.textContent || '').toLowerCase();
+      group.hidden = Boolean(query) && !searchable.includes(query);
+    });
+  }, [inspectorSearch, activeInspectorTab, selectedClip?.id, expandedAppliedEffectIds]);
+  const toggleFavoriteProperty = (prop: AnimatableProperty) => {
+    setFavoriteProperties((current) => current.includes(prop)
+      ? current.filter((item) => item !== prop)
+      : [...current, prop]);
+  };
+  const inspectorTabs: { id: InspectorTab; label: string }[] = [
+    { id: 'all', label: 'All' },
+    { id: 'motion', label: 'Motion' },
+    { id: 'effects', label: 'Effects' },
+    { id: 'text', label: 'Text' },
+    { id: 'audio', label: 'Audio' },
+    { id: '3d', label: '3D' },
+    { id: 'graphics', label: 'Graphics' },
+    { id: 'favorites', label: '★ Saved' },
+  ];
+  const renderInspectorTools = () => (
+    <div className="kinetix-inspector-tools shrink-0">
+      <div className="kinetix-inspector-search-row">
+        <label className="kinetix-inspector-search">
+          <Search className="h-3.5 w-3.5 shrink-0" />
+          <input
+            type="search"
+            value={inspectorSearch}
+            onChange={(event) => setInspectorSearch(event.target.value)}
+            placeholder="Find a property or control…"
+            aria-label="Search inspector properties"
+          />
+          {inspectorSearch && <button type="button" onClick={() => setInspectorSearch('')} aria-label="Clear inspector search"><X className="h-3 w-3" /></button>}
+        </label>
+        <button
+          type="button"
+          className={compactInspector ? 'kinetix-inspector-density is-active' : 'kinetix-inspector-density'}
+          onClick={() => setCompactInspector((value) => !value)}
+          title={compactInspector ? 'Switch to comfortable spacing' : 'Switch to compact spacing'}
+          aria-pressed={compactInspector}
+        >{compactInspector ? 'Compact' : 'Comfort'}</button>
+      </div>
+      <div className="kinetix-inspector-tab-strip" role="tablist" aria-label="Inspector categories">
+        {inspectorTabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeInspectorTab === tab.id}
+            className={activeInspectorTab === tab.id ? 'kinetix-inspector-tab is-active' : 'kinetix-inspector-tab'}
+            onClick={() => setActiveInspectorTab(tab.id)}
+          >{tab.label}{tab.id === 'favorites' && favoriteProperties.length > 0 ? <span>{favoriteProperties.length}</span> : null}</button>
+        ))}
+      </div>
+      {selectedInspectorClipIds.length > 1 && (
+        <div className="kinetix-inspector-batch-note">
+          {selectedInspectorClipIds.length} layers selected · compatible unlocked layers receive shared Transform edits.
+        </div>
+      )}
+    </div>
+  );
+
   const [expandedExpressionKeys, setExpandedExpressionKeys] = React.useState<string[]>([]);
   const canEditEffectParams = isEffectEditable;
   const [rotoPropagationBusy, setRotoPropagationBusy] = React.useState(false);
@@ -519,7 +616,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           <span className="kinetix-inspector-icon-tile"><Sliders className="w-4 h-4" /></span>
           <span className="kinetix-inspector-title-stack"><span className="kinetix-inspector-eyebrow">INSPECTOR</span><span className="kinetix-inspector-title">{textLayers.length > 0 ? "Text Graphics" : "Effect Controls"}</span></span>
         </div>
-        <div className="kinetix-inspector-scroll flex-1 min-h-0 overflow-y-auto p-2.5 space-y-3">
+        {renderInspectorTools()}
+        <div ref={inspectorScrollRef} data-active-tab={activeInspectorTab} data-compact={compactInspector ? "true" : "false"} className="kinetix-inspector-scroll flex-1 min-h-0 overflow-y-auto p-2.5 space-y-3">
           {renderTextLayerDropdown()}
           <div className="kinetix-inspector-empty-state flex flex-col items-center justify-center p-6 text-center">
             <Sliders className="w-7 h-7 text-[#4B5261] mb-2.5" />
@@ -681,10 +779,11 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
         </div>
       </div>
 
+      {renderInspectorTools()}
       {/* Scrollable Inspector */}
-      <div className="kinetix-inspector-scroll flex-1 overflow-y-auto min-h-0">
+      <div ref={inspectorScrollRef} data-active-tab={activeInspectorTab} data-compact={compactInspector ? "true" : "false"} className="kinetix-inspector-scroll flex-1 overflow-y-auto min-h-0">
         {selectedClip.graphicAssetPresetId && selectedClip.graphicAssetKind && (
-          <section className="border-b border-[#242831] p-3 space-y-2">
+          <section data-inspector-category="graphics" data-inspector-search-group className="border-b border-[#242831] p-3 space-y-2">
             <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#9FC7F1]">Editable Vector Artwork</div>
             <RgbColorControl compact label="Artwork Color"
               value={selectedClip.graphicAssetColor ?? '#5B8DEF'}
@@ -693,10 +792,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <p className="text-[9px] leading-4 text-[#7F8EA2]">This is a real SVG vector, not a flattened PNG. Change its colour at any time; the artwork remains sharp at any size.</p>
           </section>
         )}
-        {textLayers.length > 0 && <div className="border-b border-[#242831] p-2.5">{renderTextLayerDropdown()}</div>}
+        {textLayers.length > 0 && <div data-inspector-category="text" data-inspector-search-group className="border-b border-[#242831] p-2.5">{renderTextLayerDropdown()}</div>}
         {selectedClip.locked && <div className="px-3 py-2 bg-[#38290F] border-b border-[#6B4A16] text-[10px] text-[#FDE68A]">Layer locked · unlock it to edit transforms, effects or layer content</div>}
         {showTransform && selectedClip.kind !== 'path' && (
-          <div className="kinetix-inspector-section kinetix-inspector-motion-path-section p-3 border-b border-[#242831] space-y-2">
+          <div data-inspector-category="motion" data-inspector-search-group className="kinetix-inspector-section kinetix-inspector-motion-path-section p-3 border-b border-[#242831] space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-[#D8F4FF]">
                 <Route className="w-3.5 h-3.5 text-[#67D7F5]" /> Motion Path
@@ -749,7 +848,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           </div>
         )}
         {showTransform && (
-          <div className="kinetix-inspector-section kinetix-inspector-transform-section p-3 space-y-2.5">
+          <div data-inspector-category={selectedClip.is3D ? "motion 3d" : "motion"} data-inspector-search-group className="kinetix-inspector-section kinetix-inspector-transform-section p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-xs font-semibold text-[#E6E8EC]">
                 {selectedClip.is3D ? '3D Transform' : 'Motion & Transform'}
@@ -777,7 +876,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             </div>
 
             <div className="space-y-2">
-              {visibleRows.map((row) => {
+              {visibleRows.filter((row) =>
+                (activeInspectorTab !== 'favorites' || favoriteProperties.includes(row.prop)) &&
+                (!inspectorSearch.trim() || row.label.toLowerCase().includes(inspectorSearch.trim().toLowerCase()) || row.prop.toLowerCase().includes(inspectorSearch.trim().toLowerCase()))
+              ).map((row) => {
                 const kfs = selectedClip.keyframes[row.prop] ?? [];
                 const keyframingActive = kfs.length > 0;
                 const sortedKfs = [...kfs].sort((a, b) => a.time - b.time);
@@ -785,12 +887,19 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 const nextKeyframe = sortedKfs.find((keyframe) => keyframe.time > localTime + 0.0005);
                 const hasKfHere = kfs.some((k) => Math.abs(k.time - localTime) <= 0.05);
                 const val = Number((((currentTransform as unknown as Record<string, number>)[row.prop]) ?? 0).toFixed(1));
+                const batchValues = compatibleSelectedIds.map((id) => {
+                  const clip = allClips.find((item) => item.id === id);
+                  if (!clip) return val;
+                  const transform = evaluateClipTransform(clip, playheadTime) as unknown as Record<string, number>;
+                  return Number((transform[row.prop] ?? 0).toFixed(1));
+                });
+                const isMixedValue = batchValues.length > 1 && batchValues.some((value) => Math.abs(value - batchValues[0]) > 0.0001);
                 const expr = selectedClip.expressions?.[row.prop];
                 const expressionKey = selectedClip.id + ':' + row.prop;
                 const expressionOpen = expandedExpressionKeys.includes(expressionKey);
 
                 return (
-                  <div key={row.prop} className="space-y-1">
+                  <div key={row.prop} data-inspector-search-group data-search-text={row.label + " " + row.prop} className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <button
@@ -808,7 +917,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               );
                               return;
                             }
-                            onToggleStopwatch(selectedClip.id, row.prop);
+                            compatibleSelectedIds.forEach((id) => onToggleStopwatch(id, row.prop));
                           }}
                           title={`Toggle ${row.label} keyframes · Alt+click opens/closes its expression editor`}
                           aria-label={`Toggle ${row.label} keyframing or Alt+click expression editor`}
@@ -824,6 +933,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         <span className="text-[11px] text-[#C8CDD6] truncate">
                           {row.label}
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => toggleFavoriteProperty(row.prop)}
+                          aria-label={favoriteProperties.includes(row.prop) ? 'Remove ' + row.label + ' from saved properties' : 'Save ' + row.label + ' property'}
+                          aria-pressed={favoriteProperties.includes(row.prop)}
+                          title={favoriteProperties.includes(row.prop) ? 'Remove from Saved' : 'Add to Saved'}
+                          className={favoriteProperties.includes(row.prop) ? 'kinetix-inspector-favorite is-saved' : 'kinetix-inspector-favorite'}
+                        ><Star className="h-3 w-3" /></button>
                       </div>
 
                       <div className="flex items-center gap-1">
@@ -835,7 +952,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         <button
                           type="button"
                           onClick={() =>
-                            onToggleKeyframeAtPlayhead(selectedClip.id, row.prop)
+                            compatibleSelectedIds.forEach((id) => onToggleKeyframeAtPlayhead(id, row.prop))
                           }
                           title={`Add or remove ${row.label} keyframe at playhead`}
                           aria-label={`Add or remove ${row.label} keyframe`}
@@ -854,8 +971,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           title={nextKeyframe ? `Next ${row.label} keyframe` : 'No next keyframe'}
                           aria-label={`Next ${row.label} keyframe`}
                           className="p-0.5 rounded text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronRight className="w-3 h-3" /></button>
-                        <ScrubbyNumberInput ariaLabel={row.label} value={val} step={row.step} unit={row.unit}
-                          onChange={(value) => onUpdateProperty(selectedClip.id, row.prop, value)}
+                        <ScrubbyNumberInput ariaLabel={row.label} value={val} step={row.step} unit={row.unit} mixed={isMixedValue}
+                          onChange={(value) => compatibleSelectedIds.forEach((id) => onUpdateProperty(id, row.prop, value))}
                           className="w-[66px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                       </div>
                     </div>
@@ -895,6 +1012,11 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   </div>
                 );
               })}
+              {activeInspectorTab === 'favorites' && favoriteProperties.length === 0 && (
+                <div className="rounded-lg border border-dashed border-[#40536B] px-3 py-4 text-center text-[10px] text-[#8FA6C1]">
+                  No saved properties yet. Press the star beside any Transform property to pin it here.
+                </div>
+              )}
             </div>
 
             {/* Parent Layer, Blend Mode, Track Matte & Speed Remapping */}
@@ -1139,7 +1261,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Physical Camera Layer Options */}
         {selectedClip.kind === 'camera' && selectedClip.cameraProps && (
-          <div className="p-3 space-y-3">
+          <div data-inspector-category="3d" data-inspector-search-group className="p-3 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-[#FBBF24]">3D Camera · Cinematic Optics</span>
               <span className="text-[9px] text-[#7E8594] rounded bg-[#252932] px-1.5 py-0.5">CAMERA RIG</span>
@@ -1343,7 +1465,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Light Layer Options */}
         {selectedClip.kind === 'light' && selectedClip.lightProps && (
-          <div className="p-3 space-y-3">
+          <div data-inspector-category="3d" data-inspector-search-group className="p-3 space-y-3">
             <span className="text-xs font-semibold text-[#FDE047] block">3D Light · Source &amp; Beam Controls</span>
             <label className="flex items-center justify-between gap-2 text-[11px] text-[#C8CDD6]">
               <span>Light Type</span>
@@ -1496,7 +1618,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Solid Layer Options */}
         {selectedClip.kind === 'solid' && selectedClip.solidProps && (
-          <div className="p-3 space-y-2.5">
+          <div data-inspector-category="graphics" data-inspector-search-group className="p-3 space-y-2.5">
             <span className="text-xs font-semibold text-[#E6E8EC] block">
               Fill / Solid Color
             </span>
@@ -1510,7 +1632,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Pen Path Options */}
         {selectedClip.kind === 'path' && selectedClip.pathProps && (
-          <div className="p-3 space-y-2.5">
+          <div data-inspector-category="graphics motion" data-inspector-search-group className="p-3 space-y-2.5">
             <span className="text-xs font-semibold text-[#60A5FA] block">
               Pen Vector Path &amp; Trim Paths
             </span>
@@ -1579,7 +1701,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Text Layer Properties — direct typography controls, no preset palette. */}
         {selectedClip.kind === 'text' && selectedClip.textProps && (
-          <div className="p-3 space-y-3">
+          <div data-inspector-category="text" data-inspector-search-group className="p-3 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#E6E8EC]">Text & Typography</span>
               <button
@@ -2015,7 +2137,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Particle System Properties */}
         {selectedClip.kind === 'particles' && selectedClip.particleProps && (
-          <div className="p-3 space-y-2.5">
+          <div data-inspector-category="3d effects" data-inspector-search-group className="p-3 space-y-2.5">
             <span className="text-xs font-semibold text-[#F59E0B] block">
               CC Particle World
             </span>
@@ -2065,7 +2187,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Audio Visualizer Properties */}
         {selectedClip.kind === 'visualizer' && selectedClip.visualizerProps && (
-          <div className="p-3 space-y-2.5">
+          <div data-inspector-category="audio graphics" data-inspector-search-group className="p-3 space-y-2.5">
             <span className="text-xs font-semibold text-[#14B8A6] block">
               Audio Spectrum Analyzer
             </span>
@@ -2098,7 +2220,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Shape Layer Properties */}
         {selectedClip.kind === 'shape' && selectedClip.shapeProps && (
-          <div className="p-3 space-y-2.5">
+          <div data-inspector-category="graphics" data-inspector-search-group className="p-3 space-y-2.5">
             <span className="text-xs font-semibold text-[#E6E8EC] block">
               Vector Shape
             </span>
@@ -2228,7 +2350,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Audio Volume & Fades */}
         {(selectedClip.kind === 'audio' || selectedClip.kind === 'video') && (
-          <div className="p-3 space-y-2.5">
+          <div data-inspector-category="audio" data-inspector-search-group className="p-3 space-y-2.5">
             <span className="text-xs font-semibold text-[#E6E8EC] block">
               Audio Level &amp; Fades
             </span>
@@ -2331,7 +2453,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Layer Mask (Rectangle / Ellipse / Feather / Invert) */}
         {isVisual && selectedClip.kind !== 'null' && selectedClip.kind !== 'adjustment' && (
-          <div className="p-3 space-y-2.5">
+          <div data-inspector-category="effects" data-inspector-search-group className="p-3 space-y-2.5">
             {(() => {
               const mask: LayerMask = evaluateClipMask(selectedClip, playheadTime) ?? selectedClip.mask ?? {
                 enabled: false,
@@ -2469,7 +2591,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
         {/* Applied Effects Stack */}
         {isVisual && selectedClip.kind !== 'null' && (
-          <div className="p-3 space-y-2.5">
+          <div data-inspector-category="effects" data-inspector-search-group className="p-3 space-y-2.5">
             {selectedClip.rotoBrush?.enabled && selectedClip.rotoBrush.frames.length > 0 && (
               <div className="rounded border border-[#31534A] bg-[#101B19] p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -2536,6 +2658,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   return (
                   <div
                     key={fx.id}
+                    data-inspector-search-group
                     className={`kinetix-effect-stack-card rounded-xl border p-2.5 space-y-2 ${expanded ? 'border-[#6B59A2] bg-[#191827]' : 'border-[#303949] bg-[#151B24]'}`}
                   >
                     <div className="flex items-center justify-between gap-2">
