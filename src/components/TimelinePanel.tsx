@@ -61,6 +61,18 @@ import {
 import { VoiceoverRecorder } from './VoiceoverRecorder';
 import { Shared3DKeyframeTracks } from './Shared3DKeyframeTracks';
 import { matchesShortcut } from '../data/keyboardShortcuts';
+import {
+  getVisibleTimelineItems,
+  resolveTimelineFitScale,
+  resolveTimelineVisibleRange,
+  resolveTimelineClipWidth,
+  sampleTimelineWaveform,
+  timelineZoomFromSliderValue,
+  timelineZoomSliderValue,
+  TIMELINE_BASE_PX_PER_SECOND,
+  TIMELINE_MAX_PX_PER_SECOND,
+  TIMELINE_MIN_PX_PER_SECOND,
+} from '../engine/timelineViewport';
 
 
 const KEYFRAME_LANE_HEIGHT = 18;
@@ -214,11 +226,11 @@ function getTextAnimationSubtracks(clip: TimelineClip | null): TextAnimationSubt
   return rows;
 }
 
-const TimelineClipMediaPreview: React.FC<{
+const TimelineClipMediaPreview = React.memo<{
   src: string;
   kind: 'video' | 'image';
   sourceTime: number;
-}> = ({ src, kind, sourceTime }) => {
+}>(({ src, kind, sourceTime }) => {
   const [failed, setFailed] = useState(false);
   const [frameReady, setFrameReady] = useState(false);
 
@@ -248,7 +260,7 @@ const TimelineClipMediaPreview: React.FC<{
       className={'h-full w-full object-cover transition-opacity duration-150 ' + (frameReady ? 'opacity-85' : 'opacity-0')}
     />
   );
-};
+});
 
 interface TimelinePanelProps {
   composition: CompositionSettings;
@@ -404,7 +416,15 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   revealAnimatedPropertiesShortcut = 'U',
 
 }) => {
-  const [pxPerSecond, setPxPerSecond] = useState(72);
+  const [pxPerSecond, setPxPerSecond] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem('kinetix_timeline_horizontal_zoom');
+      const stored = raw === null ? TIMELINE_BASE_PX_PER_SECOND : Number(raw);
+      return Number.isFinite(stored)
+        ? clamp(stored, TIMELINE_MIN_PX_PER_SECOND, TIMELINE_MAX_PX_PER_SECOND)
+        : TIMELINE_BASE_PX_PER_SECOND;
+    } catch { return TIMELINE_BASE_PX_PER_SECOND; }
+  });
   const [verticalTimelineZoom, setVerticalTimelineZoom] = useState(() => {
     try {
       const raw = window.localStorage.getItem('kinetix_timeline_vertical_zoom');
@@ -429,6 +449,8 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   const trackHeightResizeRef = useRef<{ pointerId: number; trackId: string; startY: number; height: number } | null>(null);
   const timelineHorizontalRailRef = useRef<HTMLDivElement>(null);
   const timelineHorizontalDragRef = useRef<{ pointerId: number; startX: number; startScroll: number; railWidth: number; totalWidth: number; viewportWidth: number } | null>(null);
+  const timelineScrollFrameRef = useRef<number | null>(null);
+  const pendingTimelineScrollLeftRef = useRef(0);
   const [timelineScrollLeft, setTimelineScrollLeft] = useState(0);
   const [timelineViewportWidth, setTimelineViewportWidth] = useState(0);
   const [selectedGap, setSelectedGap] = useState<{ trackId: string; start: number; duration: number } | null>(null);
@@ -621,7 +643,13 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     if (headers && Math.abs(headers.scrollTop - event.currentTarget.scrollTop) > 1) {
       headers.scrollTop = event.currentTarget.scrollTop;
     }
-    setTimelineScrollLeft(event.currentTarget.scrollLeft);
+    pendingTimelineScrollLeftRef.current = event.currentTarget.scrollLeft;
+    if (timelineScrollFrameRef.current === null) {
+      timelineScrollFrameRef.current = window.requestAnimationFrame(() => {
+        timelineScrollFrameRef.current = null;
+        setTimelineScrollLeft(pendingTimelineScrollLeftRef.current);
+      });
+    }
   };
 
   useEffect(() => {
@@ -641,6 +669,12 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       observer.disconnect();
       window.removeEventListener('resize', updateSize);
     };
+  }, []);
+
+  useEffect(() => () => {
+    if (timelineScrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(timelineScrollFrameRef.current);
+    }
   }, []);
 
   useEffect(() => {
@@ -663,6 +697,11 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     viewport.scrollTop = Math.max(0, anchor.logicalY * verticalTimelineZoom / 100 - anchor.viewportY);
     pendingVerticalZoomAnchorRef.current = null;
   }, [verticalTimelineZoom]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem('kinetix_timeline_horizontal_zoom', String(pxPerSecond)); }
+    catch { /* Session-only when storage is unavailable. */ }
+  }, [pxPerSecond]);
 
   useEffect(() => {
     try { window.localStorage.setItem('kinetix_timeline_vertical_zoom', String(verticalTimelineZoom)); }
@@ -753,7 +792,6 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
       const nextScroll = clamp(drag.startScroll + (moveEvent.clientX - drag.startX) * drag.totalWidth / drag.railWidth,
         0, Math.max(0, drag.totalWidth - drag.viewportWidth));
       viewport.scrollLeft = nextScroll;
-      setTimelineScrollLeft(nextScroll);
     };
     const finish = (upEvent: PointerEvent) => {
       if (upEvent.pointerId !== drag.pointerId) return;
@@ -1004,7 +1042,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
   }, [clips]);
 
   const timelineEndTime = clips.reduce((end, clip) => Math.max(end, clip.start + clip.duration), composition.duration);
-  const maxTimelineZoom = Math.max(2400, composition.fps * 1000);
+  const maxTimelineZoom = TIMELINE_MAX_PX_PER_SECOND;
   const adjustVerticalTimelineZoom = (direction: 'in' | 'out') => {
     const viewport = lanesScrollRef.current;
     if (viewport) {
@@ -1023,7 +1061,30 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     const anchorX = clamp(playheadTime * pxPerSecond - viewport.scrollLeft, 0, viewport.clientWidth);
     pendingZoomAnchorRef.current = { time: playheadTime, viewportX: anchorX };
     const factor = direction === 'in' ? 1.2 : 1 / 1.2;
-    setPxPerSecond((value) => clamp(Math.round(value * factor), 4, maxTimelineZoom));
+    setPxPerSecond((value) => clamp(value * factor, TIMELINE_MIN_PX_PER_SECOND, maxTimelineZoom));
+  };
+  const setTimelineZoomFromSlider = (sliderValue: number) => {
+    const viewport = lanesScrollRef.current;
+    if (viewport) {
+      const anchorX = clamp(playheadTime * pxPerSecond - viewport.scrollLeft, 0, viewport.clientWidth);
+      pendingZoomAnchorRef.current = { time: playheadTime, viewportX: anchorX };
+    }
+    setPxPerSecond(timelineZoomFromSliderValue(sliderValue));
+  };
+  const fitTimelineToView = () => {
+    const viewport = lanesScrollRef.current;
+    const availableWidth = viewport?.clientWidth || timelineViewportWidth || 1100;
+    pendingZoomAnchorRef.current = { time: 0, viewportX: 0 };
+    setPxPerSecond(resolveTimelineFitScale(availableWidth, Math.max(1, timelineEndTime)));
+    if (viewport) viewport.scrollLeft = 0;
+  };
+  const resetTimelineZoom = () => {
+    const viewport = lanesScrollRef.current;
+    if (viewport) {
+      const anchorX = clamp(playheadTime * pxPerSecond - viewport.scrollLeft, 0, viewport.clientWidth);
+      pendingZoomAnchorRef.current = { time: playheadTime, viewportX: anchorX };
+    }
+    setPxPerSecond(TIMELINE_BASE_PX_PER_SECOND);
   };
   const openSpeedDurationDialog = (clipIds: string[]) => {
     const ids = Array.from(new Set(clipIds)).filter((id) => {
@@ -1203,19 +1264,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
         event.preventDefault();
         const anchorX = Math.max(0, Math.min(viewport.clientWidth, playheadTime * pxPerSecond - viewport.scrollLeft));
         pendingZoomAnchorRef.current = { time: playheadTime, viewportX: anchorX };
-        setPxPerSecond((value) => Math.min(Math.max(2400, composition.fps * 1000), Math.round(value * 1.2)));
+        setPxPerSecond((value) => Math.min(maxTimelineZoom, value * 1.2));
       } else if (event.key === '-') {
         event.preventDefault();
         const anchorX = Math.max(0, Math.min(viewport.clientWidth, playheadTime * pxPerSecond - viewport.scrollLeft));
         pendingZoomAnchorRef.current = { time: playheadTime, viewportX: anchorX };
-        setPxPerSecond((value) => Math.max(4, Math.round(value / 1.2)));
+        setPxPerSecond((value) => Math.max(TIMELINE_MIN_PX_PER_SECOND, value / 1.2));
       }
     };
     window.addEventListener('keydown', handleTimelineNavigation);
     return () => window.removeEventListener('keydown', handleTimelineNavigation);
-  }, [composition.fps, composition.duration, clips, tracks, playheadTime, selectedClipId, onSeek, onRippleTrim, editPointTimes]);
+  }, [composition.fps, composition.duration, clips, tracks, playheadTime, selectedClipId, onSeek, onRippleTrim, editPointTimes, pxPerSecond, maxTimelineZoom]);
 
   const totalWidth = Math.max(timelineViewportWidth || 1100, Math.ceil((timelineEndTime + 4) * pxPerSecond));
+  const effectiveTimelineViewportWidth = Math.max(1, timelineViewportWidth || lanesScrollRef.current?.clientWidth || 1100);
+  const visibleTimeRange = resolveTimelineVisibleRange(timelineScrollLeft, effectiveTimelineViewportWidth, pxPerSecond, timelineEndTime + 4);
   const timelineHorizontalMetrics = getTimelineHorizontalMetrics();
   const timelineThumbLeft = timelineHorizontalMetrics.left;
   const timelineThumbWidth = timelineHorizontalMetrics.thumbWidth;
@@ -1708,17 +1771,21 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
     !tracks.find((item) => item.id === selectedClip?.trackId)?.locked
   );
 
-  // Build tick marks every second
+  // Render ruler ticks only around the visible time range; long sequences must not
+  // create thousands of off-screen DOM nodes just to draw the ruler.
   const maxRulerSec = Math.ceil(totalWidth / pxPerSecond);
-  const ticks: number[] = [];
-  for (let s = 0; s <= maxRulerSec; s++) ticks.push(s);
+  const firstVisibleSecond = Math.max(0, Math.floor(visibleTimeRange.start));
+  const lastVisibleSecond = Math.min(maxRulerSec, Math.ceil(visibleTimeRange.end));
+  const ticks = Array.from({ length: Math.max(0, lastVisibleSecond - firstVisibleSecond + 1) }, (_, index) => firstVisibleSecond + index);
   const framePixelWidth = pxPerSecond / Math.max(1, composition.fps);
-  const totalFrameTicks = Math.ceil(maxRulerSec * composition.fps);
+  const firstVisibleFrame = Math.max(0, Math.floor(visibleTimeRange.start * composition.fps));
+  const lastVisibleFrame = Math.min(Math.ceil(maxRulerSec * composition.fps), Math.ceil(visibleTimeRange.end * composition.fps));
+  const visibleFrameCount = Math.max(0, lastVisibleFrame - firstVisibleFrame);
   const frameTickStep = framePixelWidth >= 7
-    ? Math.max(1, Math.ceil(totalFrameTicks / 16000))
-    : framePixelWidth >= 3.5 ? Math.max(2, Math.ceil(totalFrameTicks / 16000)) : 0;
+    ? Math.max(1, Math.ceil(visibleFrameCount / 900))
+    : framePixelWidth >= 3.5 ? Math.max(2, Math.ceil(visibleFrameCount / 900)) : 0;
   const frameTicks = frameTickStep > 0
-    ? Array.from({ length: Math.ceil(totalFrameTicks / frameTickStep) }, (_, index) => index * frameTickStep)
+    ? Array.from({ length: Math.ceil(visibleFrameCount / frameTickStep) }, (_, index) => firstVisibleFrame + index * frameTickStep)
       .filter((frame) => frame > 0 && frame % composition.fps !== 0)
     : [];
 
@@ -1960,12 +2027,23 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
 
         <div className="flex items-center gap-2">
         {/* Horizontal time zoom */}
-        <div className="flex items-center gap-1 rounded border border-[#39465A] bg-[#182231] p-0.5" data-testid="timeline-horizontal-zoom">
+        <div className="flex items-center gap-1 rounded border border-[#39465A] bg-[#182231] px-1 py-0.5" data-testid="timeline-horizontal-zoom">
           <span className="px-1 text-[8px] font-bold text-[#8297B4]">H</span>
           <button type="button" onClick={() => adjustTimelineZoom('out')} aria-label="Zoom horizontal timeline out" title="Horizontal time zoom out (−)"
-            className="h-6 w-7 rounded text-[15px] font-semibold leading-none text-[#BBD5F5] hover:bg-[#263B56]">−</button>
+            className="h-6 w-6 rounded text-[15px] font-semibold leading-none text-[#BBD5F5] hover:bg-[#263B56]">−</button>
+          <input type="range" min={0} max={1000} step={1} value={timelineZoomSliderValue(pxPerSecond)}
+            onChange={(event) => setTimelineZoomFromSlider(Number(event.target.value))}
+            aria-label="Timeline horizontal zoom level"
+            title={`Timeline scale · ${pxPerSecond.toFixed(0)} pixels per second`}
+            style={{ width: 76, flex: '0 0 76px' }}
+            className="timeline-zoom-scrollbar shrink-0" />
           <button type="button" onClick={() => adjustTimelineZoom('in')} aria-label="Zoom horizontal timeline in" title="Horizontal time zoom in (+)"
-            className="h-6 w-7 rounded text-[15px] font-semibold leading-none text-[#BBD5F5] hover:bg-[#263B56]">+</button>
+            className="h-6 w-6 rounded text-[15px] font-semibold leading-none text-[#BBD5F5] hover:bg-[#263B56]">+</button>
+          <span className="min-w-[34px] text-center font-mono-tabular text-[8px] text-[#9DB6D7]">{(pxPerSecond / TIMELINE_BASE_PX_PER_SECOND).toFixed(1)}×</span>
+          <button type="button" onClick={fitTimelineToView} aria-label="Fit entire sequence in timeline" title="Fit the full sequence in the visible timeline"
+            className="rounded px-1.5 py-1 text-[8px] font-bold text-[#BBD5F5] hover:bg-[#263B56]">Fit</button>
+          <button type="button" onClick={resetTimelineZoom} aria-label="Reset timeline zoom to 100 percent" title="Reset horizontal zoom to 1.0×"
+            className="rounded px-1.5 py-1 text-[8px] font-bold text-[#91A4BC] hover:bg-[#263B56]">1:1</button>
         </div>
         {/* Full timeline vertical zoom */}
         <div className="flex items-center gap-1 rounded border border-[#39465A] bg-[#182231] p-0.5" data-testid="timeline-vertical-zoom">
@@ -2310,6 +2388,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
           onClick={() => setSelectedKf(null)}
         >
           <div
+            data-timeline-zoom-px-per-second={pxPerSecond}
             style={{ width: totalWidth, height: timelineCanvasContentHeight, minHeight: '100%' }}
             className="relative"
           >
@@ -2359,7 +2438,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
               )}
 
               {/* Timeline Markers */}
-              {markers.map((m) => (
+              {markers.filter((marker) => marker.time >= visibleTimeRange.start && marker.time <= visibleTimeRange.end).map((m) => (
                 <button
                   key={m.id}
                   type="button"
@@ -2393,6 +2472,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
             >
               {tracks.map((track) => {
                 const trackClips = clipsByTrack.get(track.id) ?? [];
+                const visibleTrackClips = getVisibleTimelineItems(trackClips, visibleTimeRange.start, visibleTimeRange.end);
                 const activeTrackClip = trackClips.find((clip) => clip.id === selectedClipId) ?? trackClips[0] ?? null;
                 const baseHeight = getTrackBaseHeight(track);
                 const expandedClip = expandedKeyframeTrackIds.includes(track.id) ? activeTrackClip : null;
@@ -2506,10 +2586,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         <span className="absolute left-1 top-1 rounded bg-[#2C2111]/90 px-1 py-0.5 text-[8px] font-bold text-[#FDE68A]">GAP · DEL</span>
                       </div>
                     )}
-                    {trackClips.map((clip) => {
+                    {visibleTrackClips.map((clip) => {
                       const activeRatePreview = rateStretchPreview?.clipId === clip.id ? rateStretchPreview : null;
                       const left = (activeRatePreview?.start ?? clip.start) * pxPerSecond;
-                      const width = Math.max(18, (activeRatePreview?.duration ?? clip.duration) * pxPerSecond);
+                      const width = resolveTimelineClipWidth(activeRatePreview?.duration ?? clip.duration, pxPerSecond);
                       const isSelected = selectedClipIds.includes(clip.id);
                       const audioVolumeKeyframes = [...(clip.keyframes.volume ?? [])].sort((a, b) => a.time - b.time);
                       const volumeEnvelope = audioVolumeKeyframes.length > 0
@@ -2524,6 +2604,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         <div
                           key={clip.id}
                           data-testid={`timeline-clip-${clip.id}`}
+                          data-timeline-clip-scale={pxPerSecond}
                           onPointerDown={(e) => handleClipPointerDown(e, clip, track)}
                           onContextMenu={(event) => {
                             if (track.locked) return;
@@ -2596,7 +2677,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             className="relative z-10 h-1.5 w-full"
                           />
 
-                          {baseHeight >= 48 && (clip.kind === 'video' || clip.kind === 'image') && clip.src && (
+                          {baseHeight >= 48 && width >= 36 && (clip.kind === 'video' || clip.kind === 'image') && clip.src && (
                             <div className="pointer-events-none absolute inset-x-1 top-[18px] bottom-1 z-0 overflow-hidden rounded-sm bg-[#0B1320]">
                               <TimelineClipMediaPreview src={clip.proxySrc || clip.src} kind={clip.kind} sourceTime={clip.sourceIn} />
                             </div>
@@ -2739,7 +2820,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                             <>
                               {clip.waveform && (
                                 <div className="absolute inset-x-1 bottom-1 top-6 flex items-end gap-[2px] opacity-45 pointer-events-none">
-                                  {clip.waveform.slice(0, Math.max(12, Math.floor(width / 5))).map((peak, i) => (
+                                  {sampleTimelineWaveform(clip.waveform, Math.min(900, Math.max(12, Math.floor(width / 5)))).map((peak, i) => (
                                     <div key={i} style={{ height: `${Math.round(peak * 100)}%` }} className="flex-1 bg-[#2DD4BF] rounded-t-[1px] min-w-[2px]" />
                                   ))}
                                 </div>
@@ -2829,7 +2910,7 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                       );
                     })}
                     {/* Premiere-style transition objects sit centred on the cut and span their real duration. */}
-                    {trackClips.map((incoming) => {
+                    {visibleTrackClips.map((incoming) => {
                       const outgoing = findAdjacentOutgoingClip(clips, incoming, composition.fps);
                       if (!outgoing) return null;
                       const existing = incoming.transitionIn;
@@ -3018,7 +3099,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                         }}
                         className="absolute border-t border-[#252A34]/90 bg-[#151922]/75 hover:bg-[#1C2230]/90"
                         title={`Double-click the ${KEYFRAME_PROPERTY_LABELS[property]} row to add a keyframe to ${expandedClip.name}`}>
-                        {(expandedClip.keyframes[property] ?? []).map((kf) => {
+                        {(expandedClip.keyframes[property] ?? []).filter((kf) => {
+                          const time = expandedClip.start + kf.time;
+                          return time >= visibleTimeRange.start && time <= visibleTimeRange.end;
+                        }).map((kf) => {
                           const isKfSelected = selectedKfGroup.some((item) =>
                             item.clipId === expandedClip.id && item.prop === property && item.kfId === kf.id
                           ) || (selectedKfGroup.length === 0 && selectedKf?.clipId === expandedClip.id &&
@@ -3143,7 +3227,10 @@ export const TimelinePanel: React.FC<TimelinePanelProps> = ({
                           className={'absolute border-t border-[#293342]/90 ' + (lane.kind === 'label' ? 'bg-[#101923]/90' : 'bg-[#131D29]/85 hover:bg-[#1A2939]/95')}
                           title={lane.kind === 'label' ? lane.label : 'Double-click the row to add a keyframe · Double-click a diamond to remove it'}>
                           <span className={'pointer-events-none absolute left-2 top-0.5 max-w-[220px] truncate text-[8px] ' + (lane.kind === 'label' ? 'font-semibold text-[#8EA4BE]' : 'text-[#738AA5]')}>{lane.label}</span>
-                          {lane.keyframes.map((keyframe) => (
+                          {lane.keyframes.filter((keyframe) => {
+                            const time = expandedClip.start + keyframe.time;
+                            return time >= visibleTimeRange.start && time <= visibleTimeRange.end;
+                          }).map((keyframe) => (
                             <button key={keyframe.id} type="button"
                               data-testid={'text-animation-keyframe-' + keyframe.id}
                               title={lane.label + ' · ' + keyframe.time.toFixed(3) + 's · double-click to remove'}
