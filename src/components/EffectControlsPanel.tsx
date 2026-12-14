@@ -864,7 +864,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onResetTransform(selectedClip.id)}
+                  onClick={() => compatibleSelectedIds.forEach((id) => onResetTransform(id))}
                   title="Reset Transform"
                   aria-label="Reset Transform"
                   className="flex items-center gap-1 text-[11px] text-[#9BA1AD] hover:text-white transition-colors"
@@ -2641,7 +2641,15 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             )}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#E6E8EC]">Effects</span>
-              <span className="rounded-md border border-[#37465B] bg-[#192535] px-1.5 py-0.5 text-[9px] font-mono-tabular text-[#BFD7F5]">{selectedClip.effects.length} active</span>
+              <div className="flex items-center gap-1">
+                <button type="button" disabled={selectedClip.effects.length === 0}
+                  onClick={() => setExpandedAppliedEffectIds(selectedClip.effects.map((effect) => effect.id))}
+                  className="rounded border border-[#394D65] bg-[#172536] px-1.5 py-1 text-[8px] font-semibold text-[#AFC8E8] hover:bg-[#243B55] disabled:opacity-40">Expand All</button>
+                <button type="button" disabled={expandedAppliedEffectIds.length === 0}
+                  onClick={() => setExpandedAppliedEffectIds([])}
+                  className="rounded border border-[#394D65] bg-[#172536] px-1.5 py-1 text-[8px] font-semibold text-[#AFC8E8] hover:bg-[#243B55] disabled:opacity-40">Collapse All</button>
+                <span className="rounded-md border border-[#37465B] bg-[#192535] px-1.5 py-0.5 text-[9px] font-mono-tabular text-[#BFD7F5]">{selectedClip.effects.length} active</span>
+              </div>
             </div>
             {!canEditEffectParams && selectedClip.effects.length > 0 && (
               <div role="status" className="rounded-lg border border-[#655035] bg-[#211B13] px-2.5 py-2 text-[9px] leading-4 text-[#E7C99C]">
