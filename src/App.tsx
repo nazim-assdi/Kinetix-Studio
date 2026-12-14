@@ -5813,6 +5813,7 @@ export default function App() {
             <EffectControlsPanel
               key="inspector-panel"
               selectedClip={selectedClip}
+              selectedClipIds={selectedClipIds}
               allClips={clips}
               onSelectClip={(clipId) => {
                 setSelectedClipIds(clipId ? [clipId] : []);
