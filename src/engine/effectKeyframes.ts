@@ -51,6 +51,29 @@ export function toggleEffectParamKeyframing(effect: EffectItem, paramKey: string
   return upsertEffectParamKeyframe(effect, paramKey, localTime, effect.params[paramKey] ?? 0);
 }
 
+/**
+ * Apply an inspector value to an effect. Unanimated parameters update their
+ * base value; animated parameters create/update a keyframe at the edit time.
+ * Returning the original reference for a no-op lets callers avoid needless
+ * timeline renders and history entries.
+ */
+export function updateEffectParamValue(
+  effect: EffectItem,
+  paramKey: string,
+  localTime: number,
+  value: number
+): EffectItem {
+  if (!Number.isFinite(value) || !Object.prototype.hasOwnProperty.call(effect.params, paramKey)) return effect;
+  const keyframes = effect.keyframes?.[paramKey] ?? [];
+  if (keyframes.length > 0) {
+    const existing = keyframes.find((frame) => Math.abs(frame.time - localTime) <= 0.0005);
+    if (existing && Math.abs(existing.value - value) <= 0.000001) return effect;
+    return upsertEffectParamKeyframe(effect, paramKey, localTime, value);
+  }
+  if (Math.abs((effect.params[paramKey] ?? 0) - value) <= 0.000001) return effect;
+  return { ...effect, params: { ...effect.params, [paramKey]: value } };
+}
+
 export function evaluateEffectStackAtTime(effects: EffectItem[], localTime: number): EffectItem[] {
   return effects.map((effect) => {
     const params = { ...effect.params };

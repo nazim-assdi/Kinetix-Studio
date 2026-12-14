@@ -714,8 +714,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   return (
     <aside
       aria-label="Project Bin, Assets Library, Effects Library, Transitions Library, Presets Library, SFX, DaVinci Color, Fairlight Audio, Fusion, Tracker, Captions, and AI Studio"
+      data-library-tab={activeTab}
       style={{ width: panelWidth }}
-      className="shrink-0 h-full w-full bg-gradient-to-b from-[#1B2028] via-[#171B22] to-[#14171D] border-x border-[#303A49] shadow-[0_8px_28px_rgba(0,0,0,0.16)] flex flex-col min-h-0"
+      className="kinetix-library-shell shrink-0 h-full w-full bg-gradient-to-b from-[#171E28] via-[#141B25] to-[#111720] border-x border-[#303A49] shadow-[0_8px_28px_rgba(0,0,0,0.22)] flex flex-col min-h-0"
     >
       {/* Draggable Panel Swap Bar + Studio Tab Matrix */}
       <div
@@ -728,7 +729,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           }
         }}
         title="Drag tab bar to swap panel side"
-        className="grid grid-cols-6 border-b border-[#2B303A] px-1 pt-1 pb-0.5 gap-0.5 bg-[#14161A] cursor-grab"
+        className="kinetix-library-tabbar grid grid-cols-6 border-b border-[#29384A] px-1.5 pt-1.5 pb-1 gap-1 bg-[#101720] cursor-grab"
       >
         {tabs.map((tab) => (
           <button
@@ -741,7 +742,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             }}
             title={tab.label}
             aria-label={tab.label}
-            className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[9px] font-medium rounded border-b-2 transition-colors whitespace-nowrap ${
+            className={`kinetix-library-tab flex flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[9px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
               activeTab === tab.id
                 ? 'border-[#3B82F6] text-white bg-[#181A1F]'
                 : 'border-transparent text-[#9BA1AD] hover:text-white'
@@ -754,7 +755,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
       {/* Search Bar for Bin / Effects / Packs */}
       {(['bin', 'assets', 'fonts', 'effects', 'packs', 'sfx', 'transitions'] as LeftDockTab[]).includes(activeTab) && (
-        <div className="p-2.5 border-b border-[#242831] flex flex-col gap-2">
+        <div className="kinetix-library-search p-2.5 border-b border-[#273447] flex flex-col gap-2">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#6E7685] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -776,7 +777,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   : activeTab === 'sfx' ? 'Search recorded and procedural SFX...' : activeTab === 'transitions' ? 'Search transitions...' : `Search ${PRESET_LIBRARY_ITEMS.length.toLocaleString()} presets...`
               }
               aria-label="Search dock items"
-              className="w-full bg-[#111215] border border-[#2B303A] rounded pl-8 pr-2.5 py-1.5 text-[10px] text-[#E6E8EC] placeholder:text-[#6E7685] focus:outline-none focus:border-[#3B82F6]"
+              className="w-full bg-[#0B121B] border border-[#34465D] rounded-lg pl-8 pr-2.5 py-2 text-[10px] text-[#E6E8EC] placeholder:text-[#78899F] focus:outline-none focus:border-[#79AFFF] focus:ring-2 focus:ring-[#3B82F6]/15"
             />
           </div>
 
@@ -1232,7 +1233,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
         {activeTab === 'effects' && (
           <div className="space-y-1.5">
-            <section className="space-y-2 rounded-lg border border-[#5B4A32] bg-[#201B15] p-2.5">
+            <section className="kinetix-library-feature-card space-y-2 rounded-xl border border-[#4B5B75] bg-gradient-to-br from-[#1D293A] via-[#182332] to-[#141D29] p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-semibold text-[#F2D6A6]">Native OpenFX</span>
               </div>
@@ -1258,7 +1259,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             </section>
             {filteredEffectGroups.map((group) => (
               <details key={group.category} open={q.length > 0}
-                className="group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]">
+                className="kinetix-library-category group overflow-hidden rounded-xl border border-[#304158] bg-gradient-to-b from-[#172231] to-[#121A24]">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#252B35] bg-[#192231] px-2.5 py-2 text-[10px] font-semibold text-[#C7D7EA] hover:bg-[#202D3E]">
                   <span>{group.category}<span className="ml-1.5 text-[9px] font-normal text-[#72839A]">{group.items.length}</span></span>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FA7C5] transition-transform group-open:rotate-180" />
@@ -1285,7 +1286,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         }}
                         onMouseEnter={() => onPreviewCatalogPreset(previewItem)}
                         onMouseLeave={() => { if (expandedEffectId !== fx.type) onPreviewCatalogPreset(null); }}
-                        className={`rounded bg-[#14161A] border transition-colors ${expanded ? 'border-[#8B5CF6]/65 bg-[#171923]' : 'border-[#262B34] hover:border-[#8B5CF6]/50'} ${disabled ? 'opacity-80' : ''}`}
+                        className={`kinetix-effect-library-card rounded-xl border transition-colors ${expanded ? 'border-[#8D7BD4]/70 bg-[#1B1B2B] shadow-[0_8px_20px_rgba(47,35,91,0.18)]' : 'border-[#2C3B50] bg-[#121B27] hover:border-[#7189B3] hover:bg-[#172334]'} ${disabled ? 'opacity-70' : ''}`}
                       >
                         <div className="flex items-stretch gap-1.5 p-2">
                           <button
@@ -1300,7 +1301,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           >
                             <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#A78BFA] transition-transform ${expanded ? 'rotate-180' : ''}`} />
                             <span className="min-w-0">
-                              <span className="block text-[10px] font-medium text-[#E6E8EC]">{fx.name}</span>
+                              <span className="block text-[10px] font-semibold text-[#E8EDF6]">{fx.name}</span>
+                              <span className="mt-0.5 block line-clamp-2 text-[9px] leading-4 text-[#899BB2]">{fx.description}</span>
                             </span>
                           </button>
                           <button
@@ -1317,11 +1319,14 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         {expanded && (
                           <div className="flex items-center gap-2 border-t border-[#30283F] p-2">
                             <div
-                              className="flex min-h-10 flex-1 items-center gap-2 rounded border border-dashed border-[#67518A] bg-[#201A2E] px-2 text-[10px] text-[#E6D8FF]"
+                              className="flex min-h-10 flex-1 items-center gap-2 rounded-lg border border-[#4A4569] bg-gradient-to-r from-[#211D34] to-[#182334] px-2.5 text-[10px] text-[#E6E0F7]"
                               title={fx.name}
                             >
                               <Sparkles className="h-4 w-4 shrink-0 text-[#C4B5FD]" />
-                              <span className="truncate">{fx.name}</span>
+                              <span className="min-w-0">
+                                <span className="block truncate font-semibold">{fx.name}</span>
+                                <span className="block truncate text-[8px] text-[#9CABC4]">{fx.category} · Live preview available</span>
+                              </span>
                             </div>
                           </div>
                         )}
@@ -1455,7 +1460,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   }}
                   onMouseLeave={() => { if (expandedPresetId !== preset.id) onPreviewCatalogPreset(null); }}
                   title={activeTab === 'sfx' || activeTab === 'transitions' ? undefined : isAsset ? 'Drag to the timeline or add as a new editable layer' : 'Drag onto a timeline clip to apply'}
-                  className={`rounded border transition-colors p-2 ${expandedPresetId === preset.id ? 'border-[#3B82F6]/70 bg-[#17202D]' : 'border-[#262B34] bg-[#14161A] hover:border-[#3B82F6]/60'}`}
+                  className={`kinetix-library-card rounded-xl border transition-colors p-2.5 ${expandedPresetId === preset.id ? 'border-[#72A5E7]/70 bg-[#172437] shadow-[0_8px_22px_rgba(29,78,137,0.16)]' : 'border-[#2E3D50] bg-[#121B26] hover:border-[#627EA4] hover:bg-[#172333]'}`}
                 >
                   <div className="flex items-start gap-2">
                     <div className="w-1 self-stretch min-h-8 rounded-full shrink-0" style={{ backgroundColor: preset.accentColor }} />
@@ -1471,9 +1476,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     >
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
-                          <span className="truncate text-[10px] font-medium text-[#E6E8EC]">{preset.name}</span>
+                          <span className="truncate text-[10px] font-semibold text-[#E6EDF7]">{preset.name}</span>
                           {(preset.sfxPreset || preset.audioAssetUrl) && <Volume2 className="h-3 w-3 shrink-0 text-[#14B8A6]" aria-label="Includes SFX" />}
                         </span>
+                        <span className="mt-0.5 block line-clamp-2 text-[9px] leading-4 text-[#8798AD]">{preset.description}</span>
                       </span>
                       <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#91A4BA] transition-transform ${expandedPresetId === preset.id ? 'rotate-180' : ''}`} />
                     </button>

@@ -100,7 +100,7 @@ export const EffectTemplateShelf: React.FC<EffectTemplateShelfProps> = ({ effect
   };
 
   return (
-    <section className="space-y-2.5">
+    <section className="kinetix-effect-template-shelf space-y-2.5">
       <div className="grid grid-cols-2 gap-1.5">
         <button type="button" disabled={disabled || effects.length === 0} onClick={saveCurrent}
           className="flex items-center justify-center gap-1.5 rounded border border-[#36517A] bg-[#1A2B43] px-2 py-1.5 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#243B5C] disabled:opacity-40 disabled:cursor-not-allowed">
@@ -125,11 +125,12 @@ export const EffectTemplateShelf: React.FC<EffectTemplateShelfProps> = ({ effect
         {filtered.map((template) => {
           const isCustom = savedTemplates.some((item) => item.id === template.id);
           return (
-            <article key={template.id} className="rounded border border-[#2A323E] bg-[#171C24] p-2 space-y-1.5">
+            <article key={template.id} className="kinetix-library-card rounded-xl border border-[#304057] bg-gradient-to-br from-[#182435] to-[#131C28] p-2.5 space-y-2">
               <div className="flex items-start gap-2">
                 <div className="mt-0.5 text-[#A78BFA]"><Sparkles className="h-3.5 w-3.5" /></div>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[10px] font-semibold text-[#E5EAF2]">{template.name}</div>
+                  <div className="truncate text-[10px] font-semibold text-[#EAF1FA]">{template.name}</div>
+                  <p className="mt-0.5 line-clamp-2 text-[9px] leading-4 text-[#8FA2BB]">{template.description}</p>
                                     <div className="mt-1 flex flex-wrap gap-1">
                     {template.effects.map((effect) => (
                       <span key={effect.type} className="rounded bg-[#252D39] px-1.5 py-0.5 text-[8px] text-[#B9C4D4]">{effect.name}</span>

@@ -286,3 +286,109 @@ input[type='range'].studio-slider::-moz-range-thumb {
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
+
+
+/* Unified compact library surfaces: Project Bin, Effects, Presets, Assets, SFX and Transitions. */
+.kinetix-library-shell {
+  --library-surface: #121b27;
+  --library-surface-raised: #182536;
+  --library-border: #304158;
+  --library-muted: #8fa0b6;
+  color: #e4ebf5;
+}
+.kinetix-library-tabbar {
+  background: linear-gradient(180deg, #111a26, #0e151f);
+}
+.kinetix-library-tab {
+  background: rgba(25, 38, 55, 0.52);
+  border-color: transparent;
+  color: #92a4bb;
+}
+.kinetix-library-tab:hover {
+  background: #1b2a3c;
+  color: #e6f0ff;
+}
+.kinetix-library-tab[aria-label][class*="border-[#3B82F6]"] {
+  background: linear-gradient(180deg, #22364e, #19283a);
+  border-color: #3c6ca7;
+  color: #e7f2ff;
+  box-shadow: inset 0 0 0 1px rgba(112, 170, 235, 0.12);
+}
+.kinetix-library-search {
+  background: linear-gradient(180deg, rgba(25, 39, 56, 0.5), rgba(16, 25, 37, 0.78));
+}
+.kinetix-library-search input {
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+.kinetix-library-shell details,
+.kinetix-library-card,
+.kinetix-effect-library-card,
+.kinetix-library-feature-card {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+.kinetix-library-shell details > summary {
+  min-height: 34px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  background: linear-gradient(90deg, rgba(34, 52, 74, 0.76), rgba(24, 37, 54, 0.76));
+  color: #d4e3f5;
+}
+.kinetix-library-shell details > summary:hover {
+  background: linear-gradient(90deg, rgba(43, 68, 96, 0.88), rgba(29, 45, 65, 0.88));
+}
+.kinetix-library-shell button:not(:disabled) {
+  transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+.kinetix-library-shell button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+.kinetix-library-card:hover,
+.kinetix-effect-library-card:hover {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.22);
+}
+.kinetix-library-shell img {
+  transition: transform 180ms ease, filter 180ms ease;
+}
+.kinetix-library-shell button:hover img,
+.kinetix-library-shell article:hover img {
+  filter: saturate(1.08) brightness(1.04);
+}
+.kinetix-library-shell input[type="search"],
+.kinetix-library-shell input[type="text"],
+.kinetix-library-shell select {
+  color-scheme: dark;
+}
+.kinetix-library-shell ::-webkit-scrollbar-thumb {
+  background: #607790;
+}
+
+/* Effect inspector uses a clearer stack hierarchy and direct, live parameter controls. */
+.kinetix-effect-controls {
+  background: linear-gradient(180deg, #171e29 0%, #121923 100%) !important;
+}
+.kinetix-effect-stack-card {
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.16);
+}
+.kinetix-effect-stack-card:focus-within {
+  border-color: #6f8fc0;
+}
+.kinetix-effect-param {
+  border-top: 1px solid rgba(74, 95, 125, 0.22);
+  padding-top: 7px;
+}
+.kinetix-effect-range {
+  display: block;
+  margin-top: 2px;
+  accent-color: #80b4ff;
+}
+.kinetix-effect-range::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, #395d86, #34445a);
+}
+.kinetix-effect-range::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(105, 165, 238, 0.12);
+}
+.kinetix-effect-template-shelf .kinetix-library-card:hover {
+  border-color: #6c8db8;
+}

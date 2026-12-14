@@ -135,6 +135,7 @@ interface EffectControlsPanelProps {
     paramKey: string,
     value: number
   ) => void;
+  isEffectEditable?: boolean;
   onUpdateNativeOpenFx?: (
     clipId: string,
     effectId: string,
@@ -163,11 +164,11 @@ interface EffectControlsPanelProps {
 
 interface ScrubbyNumberInputProps {
   value: number; step: number;
-  unit?: string; ariaLabel: string; onChange: (value: number) => void; className?: string;
+  unit?: string; ariaLabel: string; onChange: (value: number) => void; className?: string; disabled?: boolean;
 }
 
 /** Number fields accept unrestricted numeric values and can be edited or scrubbed by dragging. */
-const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, unit = '', ariaLabel, onChange, className }) => {
+const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, unit = '', ariaLabel, onChange, className, disabled = false }) => {
   const pointer = React.useRef<{ id: number; startX: number; startValue: number; scrubbing: boolean } | null>(null);
   const editing = React.useRef(false);
   const [draft, setDraft] = React.useState(String(value));
@@ -185,6 +186,7 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, un
   };
   return <div className="inline-flex items-center gap-1">
     <input type="number" aria-label={ariaLabel} aria-valuetext={`${value}${unit}`} step={step}
+      disabled={disabled}
       value={draft} title={`Drag left/right to scrub ${unit || 'value'} · Shift: fine · Alt: fast`}
     onPointerDown={(event) => {
       if (event.button !== 0) return;
@@ -360,6 +362,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   onUpdateAudioProps,
   onToggleEffect,
   onUpdateEffectParam,
+  isEffectEditable = true,
   onUpdateNativeOpenFx,
   onUpdateEffectRange,
   onToggleEffectParamKeyframing,
@@ -383,6 +386,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 }) => {
   const [expandedAppliedEffectIds, setExpandedAppliedEffectIds] = React.useState<string[]>([]);
   const [expandedExpressionKeys, setExpandedExpressionKeys] = React.useState<string[]>([]);
+  const canEditEffectParams = isEffectEditable;
   const [rotoPropagationBusy, setRotoPropagationBusy] = React.useState(false);
   const [rotoPropagationProgress, setRotoPropagationProgress] = React.useState(0);
   const [rotoPropagationNotice, setRotoPropagationNotice] = React.useState('');
@@ -606,7 +610,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     <aside
       aria-label="Effect Controls"
       style={{ width: panelWidth }}
-      className="shrink-0 h-full w-full bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
+      className="kinetix-effect-controls shrink-0 h-full w-full bg-[#181A1F] border-x border-[#2B303A] flex flex-col min-h-0"
     >
       {/* Header */}
       <div
@@ -2521,7 +2525,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             )}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#E6E8EC]">Effects</span>
+              <span className="rounded-md border border-[#37465B] bg-[#192535] px-1.5 py-0.5 text-[9px] font-mono-tabular text-[#BFD7F5]">{selectedClip.effects.length} active</span>
             </div>
+            {!canEditEffectParams && selectedClip.effects.length > 0 && (
+              <div role="status" className="rounded-lg border border-[#655035] bg-[#211B13] px-2.5 py-2 text-[9px] leading-4 text-[#E7C99C]">
+                This layer or its track is locked. Unlock it in the Timeline to edit effect parameters.
+              </div>
+            )}
 
             {selectedClip.effects.length === 0 ? (
               <div className="px-2 py-1.5 text-[10px] text-[#69778B]">No effects applied</div>
@@ -2532,7 +2542,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   return (
                   <div
                     key={fx.id}
-                    className={`rounded border p-2.5 space-y-2 ${expanded ? 'border-[#51416F] bg-[#17151E]' : 'border-[#262B34] bg-[#14161A]'}`}
+                    className={`kinetix-effect-stack-card rounded-xl border p-2.5 space-y-2 ${expanded ? 'border-[#6B59A2] bg-[#191827]' : 'border-[#303949] bg-[#151B24]'}`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <button
@@ -2546,19 +2556,19 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         <span className={`shrink-0 rounded px-1 py-0.5 text-[8px] font-semibold ${fx.enabled ? 'bg-[#17372E] text-[#73D9B3]' : 'bg-[#252A33] text-[#929CAB]'}`}>{fx.enabled ? 'ON' : 'BYPASS'}</span>
                       </button>
                       <div className="flex items-center gap-1">
-                        <button type="button" disabled={effectIndex === 0}
+                        <button type="button" disabled={!canEditEffectParams || effectIndex === 0}
                           onClick={() => onMoveEffect(selectedClip.id, fx.id, 'up')}
                           aria-label={`Move ${fx.name} up`} title="Move effect earlier in stack"
                           className="rounded p-1 text-[#758195] hover:bg-[#252C37] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed">
                           <ArrowUp className="h-3.5 w-3.5" />
                         </button>
-                        <button type="button" disabled={effectIndex === selectedClip.effects.length - 1}
+                        <button type="button" disabled={!canEditEffectParams || effectIndex === selectedClip.effects.length - 1}
                           onClick={() => onMoveEffect(selectedClip.id, fx.id, 'down')}
                           aria-label={`Move ${fx.name} down`} title="Move effect later in stack"
                           className="rounded p-1 text-[#758195] hover:bg-[#252C37] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed">
                           <ArrowDown className="h-3.5 w-3.5" />
                         </button>
-                        <button type="button" onClick={() => onResetEffect(selectedClip.id, fx.id)}
+                        <button type="button" disabled={!canEditEffectParams} onClick={() => onResetEffect(selectedClip.id, fx.id)}
                           title="Reset this effect and clear its animation"
                           aria-label={`Reset ${fx.name}`}
                           className="rounded p-1 text-[#758195] hover:bg-[#252C37] hover:text-[#FBBF24]">
@@ -2566,6 +2576,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={!canEditEffectParams}
                           onClick={() => onToggleEffect(selectedClip.id, fx.id)}
                           aria-label={`Toggle ${fx.name}`}
                           className={`p-1 rounded transition-colors ${
@@ -2582,6 +2593,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={!canEditEffectParams}
                           onClick={() => onRemoveEffect(selectedClip.id, fx.id)}
                           aria-label={`Remove ${fx.name}`}
                           className="p-1 rounded text-[#6E7685] hover:text-[#EF4444] transition-colors"
@@ -2632,7 +2644,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           Context: {fx.nativeOpenFx.context?.replace('OfxImageEffectContext', '') ?? 'Filter'} · 8-bit RGBA · up to 4 MP. Named multi-input clip connections are supported. GPU rendering remains unavailable. OverlayInteractV2 DrawSuite line/shape/text commands are captured and drawn in the editor preview; mouse/keyboard gesture forwarding and persistent interactive state are still being integrated. Tile/multiresolution rendering and temporal clip sampling remain unsupported. Native OFX image processing is rendered on demand, not during real-time playback.
                           {fx.nativeOpenFx.contexts && fx.nativeOpenFx.contexts.length > 1 && (
                             <label className="mt-2 block text-[9px] text-[#E5D0AF]">Render Context
-                              <select aria-label="OpenFX render context" value={fx.nativeOpenFx.context ?? fx.nativeOpenFx.contexts[0]}
+                              <select aria-label="OpenFX render context" value={fx.nativeOpenFx.context ?? fx.nativeOpenFx.contexts[0]} disabled={!canEditEffectParams}
                                 onChange={(event) => {
                                   const selectedContext = event.target.value;
                                   void window.kinetixDesktop?.describeOpenFxPlugin(fx.nativeOpenFx!.identifier, selectedContext)
@@ -2659,6 +2671,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                   </span>
                                   <select aria-label={'OpenFX input connection ' + inputClip.name}
                                     value={fx.nativeOpenFx?.inputConnections?.[inputClip.name] ?? ''}
+                                    disabled={!canEditEffectParams}
                                     onChange={(event) => {
                                       const next = { ...(fx.nativeOpenFx?.inputConnections ?? {}) };
                                       if (event.target.value) next[inputClip.name] = event.target.value;
@@ -2694,8 +2707,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                   <span className="font-mono-tabular text-[#F0D7B4]">{value.toFixed(2)}</span>
                                 </span>
                                 <input type="range" min={parameter.min} max={parameter.max} step={parameter.step} value={value}
+                                  disabled={!canEditEffectParams}
                                   onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, parameter.id, Number(event.target.value))}
-                                  className="w-full studio-slider" />
+                                  className="w-full studio-slider disabled:cursor-not-allowed disabled:opacity-40" />
                               </label>
                             );
                           })}
@@ -2707,6 +2721,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                             <label className="text-[9px] text-[#A6C7B9]">Key Method
                               <select aria-label="Keylight matching method"
                                 value={Math.round(fx.params.mode ?? 0)}
+                                disabled={!canEditEffectParams}
                                 onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, 'mode', Number(event.target.value))}
                                 className="mt-1 w-full rounded border border-[#31534A] bg-[#0A1311] px-2 py-1.5 text-[10px] text-white">
                                 <option value={0}>Chroma / Hue</option>
@@ -2714,7 +2729,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               </select>
                             </label>
                             <div className="flex flex-col justify-end">
-                              <button type="button"
+                              <button type="button" disabled={!canEditEffectParams}
                                 onClick={() => onUpdateEffectParam(selectedClip.id, fx.id, 'customColor', (fx.params.customColor ?? 0) >= 0.5 ? 0 : 1)}
                                 className="rounded border border-[#31534A] bg-[#172823] px-2 py-2 text-[9px] font-semibold text-[#A7F3D0] hover:bg-[#1D382F]">
                                 {(fx.params.customColor ?? 0) >= 0.5 ? 'Use Hue Target' : 'Use Custom RGB'}
@@ -2724,7 +2739,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           <RgbColorControl compact label="Screen / Key Color"
                             value={'#' + [fx.params.keyRed ?? 0, fx.params.keyGreen ?? 255, fx.params.keyBlue ?? 0]
                               .map((channel) => Math.round(Math.max(0, Math.min(255, channel))).toString(16).padStart(2, '0')).join('')}
-                            disabled={(fx.params.customColor ?? 0) < 0.5}
+                            disabled={!canEditEffectParams || (fx.params.customColor ?? 0) < 0.5}
                             onChange={(hex) => {
                               onUpdateEffectParam(selectedClip.id, fx.id, 'keyRed', Number.parseInt(hex.slice(1, 3), 16));
                               onUpdateEffectParam(selectedClip.id, fx.id, 'keyGreen', Number.parseInt(hex.slice(3, 5), 16));
@@ -2736,7 +2751,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       )}
                       {fx.type === 'lumakey' && (
                         <label className="block rounded border border-[#3C4658] bg-[#101821] p-2 text-[9px] text-[#A8B8CC]">Key Side
-                          <select aria-label="Luma key side" value={Math.round(fx.params.keySide ?? 0)}
+                          <select aria-label="Luma key side" value={Math.round(fx.params.keySide ?? 0)} disabled={!canEditEffectParams}
                             onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, 'keySide', Number(event.target.value))}
                             className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-2 py-1.5 text-[10px] text-white">
                             <option value={0}>Remove Dark Areas</option>
@@ -2751,6 +2766,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       ).map(([key]) => {
                       const step = getParamStep(fx.type, key);
                       const value = evaluateEffectParamValue(fx, key, localTime);
+                      const controlRange = getParamControlRange(fx.type, key, value);
                       const keyframes = fx.keyframes?.[key] ?? [];
                       const sortedKeyframes = [...keyframes].sort((a, b) => a.time - b.time);
                       const previousKeyframe = sortedKeyframes.filter((item) => item.time < localTime - 0.0005).pop();
@@ -2758,10 +2774,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       const keyframingActive = keyframes.length > 0;
                       const hasKeyframeHere = keyframes.some((item) => Math.abs(item.time - localTime) <= 0.0005);
                       return (
-                        <div key={key} className="space-y-1.5">
+                        <div key={key} className="kinetix-effect-param space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-[11px]">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <button type="button"
+                              <button type="button" disabled={!canEditEffectParams}
                                 onClick={() => onToggleEffectParamKeyframing(selectedClip.id, fx.id, key)}
                                 title={`Toggle ${fx.name} ${key} animation`}
                                 aria-label={`Toggle ${fx.name} ${key} animation`}
@@ -2773,7 +2789,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                                 onClick={() => previousKeyframe && onSeek(selectedClip.start + previousKeyframe.time)}
                                 title={previousKeyframe ? `Previous ${key} keyframe` : 'No previous keyframe'} aria-label={`Previous ${fx.name} ${key} keyframe`}
                                 className="text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronLeft className="w-3 h-3" /></button>
-                              <button type="button"
+                              <button type="button" disabled={!canEditEffectParams}
                                 onClick={() => onToggleEffectParamKeyframeAtPlayhead(selectedClip.id, fx.id, key)}
                                 title={`Add or remove ${key} keyframe at playhead`}
                                 aria-label={`Add or remove ${fx.name} ${key} keyframe`}
@@ -2790,9 +2806,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                             <div className="flex items-center gap-1">
                               <ScrubbyNumberInput ariaLabel={`${fx.name} ${key} numeric value`}
                                 step={step} value={Number(value.toFixed(2))}
+                                disabled={!canEditEffectParams}
                                 onChange={(next) => onUpdateEffectParam(selectedClip.id, fx.id, key, next)}
-                                className="w-[68px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#E0E6F0] focus:border-[#4B75B5] focus:outline-none" />
-                              <button type="button"
+                                className="w-[76px] rounded-lg border border-[#3B4A60] bg-[#0A111B] px-2 py-1.5 text-right font-mono-tabular text-[10px] text-[#C9E0FF] focus:border-[#78AFFF] focus:outline-none disabled:cursor-not-allowed disabled:opacity-45" />
+                              <button type="button" disabled={!canEditEffectParams}
                                 onClick={() => onResetEffectParam(selectedClip.id, fx.id, key)}
                                 title={`Reset ${key} to default`} aria-label={`Reset ${fx.name} ${key}`}
                                 className="rounded p-1 text-[#697486] hover:bg-[#252C37] hover:text-[#FBBF24]">
@@ -2800,6 +2817,17 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               </button>
                             </div>
                           </div>
+                          <input
+                            type="range"
+                            aria-label={`${fx.name} ${key} slider`}
+                            min={controlRange.min}
+                            max={controlRange.max}
+                            step={step}
+                            value={Math.max(controlRange.min, Math.min(controlRange.max, value))}
+                            disabled={!canEditEffectParams}
+                            onChange={(event) => onUpdateEffectParam(selectedClip.id, fx.id, key, Number(event.target.value))}
+                            className="kinetix-effect-range studio-slider w-full disabled:cursor-not-allowed disabled:opacity-40"
+                          />
                         </div>
                       );
                     })}
@@ -2903,4 +2931,26 @@ function getParamStep(
   };
   const registeredRange = EFFECT_LIBRARY.find((effect) => effect.type === type)?.parameterRanges?.[key];
   return registeredRange?.step ?? ranges[type]?.[key]?.step ?? 0.1;
+}
+
+function getParamControlRange(type: EffectType, key: string, currentValue: number): { min: number; max: number } {
+  const registered = EFFECT_LIBRARY.find((effect) => effect.type === type)?.parameterRanges?.[key];
+  if (registered) return { min: registered.min, max: registered.max };
+
+  const name = key.toLowerCase();
+  if (name === 'stops' || name.includes('exposure')) return { min: -10, max: 10 };
+  if (name.includes('hue')) return { min: 0, max: 360 };
+  if (name.includes('angle') || name.includes('rotation')) return { min: -180, max: 180 };
+  if (name === 'mode' || name === 'invert' || name === 'monochrome' || name === 'customcolor') return { min: 0, max: 4 };
+  if (/^(segments|slices|iterations|levels|blades|samples)$/.test(name)) return { min: 1, max: 64 };
+  if (name === 'x' || name === 'y' || name.endsWith('x') || name.endsWith('y')) {
+    return type === 'offset' ? { min: -200, max: 200 } : { min: 0, max: 100 };
+  }
+  if (/^(size|radius|width|height|distance|spread|feather|softness|amount|intensity|opacity|contrast|saturation|brightness|threshold|strength|density|frequency)$/.test(name)) {
+    const negative = ['amount', 'strength', 'threshold'].includes(name) && ['vibrance', 'bulge', 'spherize', 'twirl', 'lensdistortion', 'offset'].includes(type);
+    return negative ? { min: -200, max: 200 } : { min: 0, max: 300 };
+  }
+  const definitionDefault = EFFECT_LIBRARY.find((effect) => effect.type === type)?.defaultParams[key] ?? 0;
+  const extent = Math.max(20, Math.abs(definitionDefault) * 3, Math.abs(currentValue) * 2);
+  return { min: Math.min(0, definitionDefault - extent), max: Math.max(100, definitionDefault + extent) };
 }

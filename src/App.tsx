@@ -90,7 +90,7 @@ import { clamp, snapToFrame } from './engine/timecode';
 import { computePreviewLayerAlignment, type PreviewLayerAlignment } from './engine/previewAlignment';
 import { findTimelineEditPoint, getClipIdsAtEditPoint, nudgeTimelineClips } from './engine/adobeTimelineWorkflow';
 import { parseSrtSubtitles } from './engine/srt';
-import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, upsertEffectParamKeyframe } from './engine/effectKeyframes';
+import { toggleEffectParamKeyframe, toggleEffectParamKeyframing, updateEffectParamValue } from './engine/effectKeyframes';
 import { captureClipFrameForRotoBrush, createMediaCache } from './renderer/canvasRenderer';
 import { combineRotoAiMattes, decodeRotoAlpha, encodeRotoAlpha, segmentRotoSubject } from './engine/rotoBrush';
 import { generateLocalEditPlan } from './engine/localAiDirector';
@@ -910,6 +910,12 @@ export default function App() {
   }, [playheadTime, isPlaying]);
   const clipsRef = useRef(clips);
   clipsRef.current = clips;
+  // Coalesce rapid slider/scrubby edits into one undo checkpoint per parameter.
+  const effectParamHistoryTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  useEffect(() => () => {
+    effectParamHistoryTimersRef.current.forEach((timer) => clearTimeout(timer));
+    effectParamHistoryTimersRef.current.clear();
+  }, []);
   const rotoStrokeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const tracksRef = useRef(tracks);
   tracksRef.current = tracks;
@@ -3513,18 +3519,37 @@ export default function App() {
     );
   };
 
-  const handleUpdateEffectParam = (clipId: string, effectId: string, paramKey: string, value: number) => {
+  const handleUpdateEffectParam = useCallback((clipId: string, effectId: string, paramKey: string, value: number) => {
+    if (!Number.isFinite(value)) return;
+    const target = clipsRef.current.find((clip) => clip.id === clipId);
+    if (!target || target.locked || tracksRef.current.find((track) => track.id === target.trackId)?.locked) return;
+    const editTime = clamp(playheadRef.current - target.start, 0, target.duration);
+    const targetEffect = target.effects.find((effect) => effect.id === effectId);
+    if (!targetEffect || updateEffectParamValue(targetEffect, paramKey, editTime, value) === targetEffect) return;
+    const historyKey = [clipId, effectId, paramKey].join(':');
+    const pendingTimer = effectParamHistoryTimersRef.current.get(historyKey);
+    const recordHistory = !pendingTimer;
+    if (pendingTimer) clearTimeout(pendingTimer);
+    let timer: ReturnType<typeof setTimeout>;
+    timer = setTimeout(() => {
+      if (effectParamHistoryTimersRef.current.get(historyKey) === timer) {
+        effectParamHistoryTimersRef.current.delete(historyKey);
+      }
+    }, 700);
+    effectParamHistoryTimersRef.current.set(historyKey, timer);
+
     updateClipById(clipId, (clip) => {
       const localTime = clamp(playheadRef.current - clip.start, 0, clip.duration);
-      return {
-        ...clip,
-        effects: clip.effects.map((effect) => effect.id !== effectId ? effect :
-          (effect.keyframes?.[paramKey]?.length ?? 0) > 0
-            ? upsertEffectParamKeyframe(effect, paramKey, localTime, value)
-            : { ...effect, params: { ...effect.params, [paramKey]: value } }),
-      };
-    });
-  };
+      let changed = false;
+      const effects = clip.effects.map((effect) => {
+        if (effect.id !== effectId) return effect;
+        const next = updateEffectParamValue(effect, paramKey, localTime, value);
+        changed = next !== effect;
+        return next;
+      });
+      return changed ? { ...clip, effects } : clip;
+    }, recordHistory);
+  }, [updateClipById]);
 
   const handleToggleEffectParamKeyframing = (clipId: string, effectId: string, paramKey: string) => {
     updateClipById(clipId, (clip) => {
@@ -5993,6 +6018,7 @@ export default function App() {
               onOpenFontBrowser={() => setLeftTab('fonts')}
               onDeleteClip={handleDeleteClip}
               panelWidth={panelLayout[selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls'].w}
+              isEffectEditable={!selectedClip?.locked && !tracks.find((track) => track.id === selectedClip?.trackId)?.locked}
               onSwapDockPanels={undefined}
             />
           );
