@@ -94,12 +94,12 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[300] bg-black/70 flex items-center justify-center p-4">
-      <section role="dialog" aria-modal="true" aria-labelledby="project-manager-title" className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-xl border border-[#303744] bg-[#181A1F] shadow-2xl overflow-hidden">
+      <section role="dialog" aria-modal="true" aria-labelledby="project-manager-title" className="kinetix-project-manager-dialog w-full max-w-4xl max-h-[88vh] flex flex-col rounded-xl border border-[#303744] bg-[#181A1F] shadow-2xl overflow-hidden">
         <header className="flex items-center justify-between px-5 py-4 border-b border-[#2B303A]">
           <div><h2 id="project-manager-title" className="text-base font-semibold text-white">Project Manager</h2><p className="text-[11px] text-[#8D95A5] mt-0.5">Manage projects and virtual folders stored on this device</p></div>
           <button type="button" onClick={onClose} aria-label="Close Project Manager" className="p-2 rounded hover:bg-[#2B303A] text-[#AAB2C0]"><X className="w-4 h-4" /></button>
         </header>
-        <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(260px,0.8fr)] min-h-0 flex-1">
+        <div className="kinetix-project-manager-layout grid grid-cols-[minmax(0,1.4fr)_minmax(260px,0.8fr)] min-h-0 flex-1">
           <div className="p-4 min-h-0 flex flex-col border-r border-[#2B303A]">
             <div className="flex gap-2 mb-3">
               <div className="relative flex-1"><Search className="absolute left-2.5 top-2 w-3.5 h-3.5 text-[#697386]" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search projects..." className="w-full bg-[#0E1013] border border-[#303744] rounded pl-8 pr-3 py-2 text-xs text-white outline-none focus:border-[#3B82F6]" /></div>
@@ -108,7 +108,7 @@ export const ProjectManagerModal: React.FC<ProjectManagerModalProps> = ({
             </div>
             <div className="flex-1 overflow-auto space-y-2">
               {filtered.length === 0 ? <div className="py-12 text-center text-xs text-[#758094]"><FolderOpen className="w-8 h-8 mx-auto mb-2 opacity-50" />No saved projects in this folder</div> : filtered.map((project) => (
-                <div key={project.id} className={`flex items-center gap-3 border rounded-lg p-3 ${currentProjectId === project.id ? 'border-[#3B82F6] bg-[#18263C]' : 'border-[#2B303A] bg-[#111318]'}`}>
+                <div key={project.id} className={`kinetix-project-row flex items-center gap-3 border rounded-lg p-3 ${currentProjectId === project.id ? 'border-[#3B82F6] bg-[#18263C]' : 'border-[#2B303A] bg-[#111318]'}`}>
                   <div className="w-10 h-10 rounded bg-[#202A39] flex items-center justify-center text-[#60A5FA]"><FileVideo className="w-5 h-5" /></div>
                   <div className="min-w-0 flex-1"><div className="text-xs font-semibold text-white truncate">{project.name}</div><div className="text-[10px] text-[#8D95A5] truncate">{project.folder || 'My Projects'} · {project.clipCount} layers · {new Date(project.savedAt).toLocaleString()}</div></div>
                   <button type="button" disabled={busyId === project.id} onClick={() => void openProject(project)} className="px-3 py-1.5 rounded bg-[#2563EB] hover:bg-[#1D4ED8] text-[10px] font-semibold text-white disabled:opacity-50">{busyId === project.id ? 'Opening…' : 'Open'}</button>

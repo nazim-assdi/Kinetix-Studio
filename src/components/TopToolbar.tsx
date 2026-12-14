@@ -258,7 +258,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       <input ref={subtitleInputRef} type="file" accept=".srt,application/x-subrip,text/plain" className="hidden" onChange={(e) => { const file = e.currentTarget.files?.[0]; if (file) onImportSrt(file); e.currentTarget.value = ''; }} />
 
       {/* Left: Brand & Workspaces */}
-      <div className="flex items-center gap-2 min-w-0">
+      <div data-toolbar-section="navigation" className="flex items-center gap-2 min-w-0">
         <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
           <div className="w-7 h-7 rounded-md overflow-hidden border border-[#34415B] shadow-[0_0_12px_rgba(59,130,246,0.22)] shrink-0">
             <img
@@ -388,7 +388,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       </div>
 
       {/* Center: Primary Tools + New AE Layer Menu */}
-      <div className="flex items-center gap-2 app-titlebar-no-drag">
+      <div data-toolbar-section="editing" className="flex items-center gap-2 app-titlebar-no-drag">
         <div
           role="toolbar"
           aria-label="Editing Tools"
@@ -539,9 +539,37 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       </div>
 
       {/* Right: Save status and shortcuts */}
-      <div className="flex items-center gap-1.5 shrink-0 app-titlebar-no-drag">
-        {saveBadgeText && <span role="status" aria-live="polite" title="Project save status" className="text-[10px] font-mono-tabular text-[#5EEAD4] px-1.5 whitespace-nowrap">{saveBadgeText}</span>}
-            </div>
+      <div data-toolbar-section="actions" className="flex items-center gap-1.5 shrink-0 app-titlebar-no-drag">
+        <button
+          type="button"
+          data-toolbar-action="save"
+          onClick={onSaveProject}
+          title="Save Project · Ctrl+S"
+          aria-label="Save Project"
+          className="inline-flex h-7 items-center gap-1.5 rounded-md border border-[#426A98] bg-gradient-to-b from-[#27476B] to-[#1A3452] px-2.5 text-[10px] font-semibold text-[#E5F1FF] shadow-[0_2px_8px_rgba(0,0,0,0.18)] transition-colors hover:border-[#6FA7E7] hover:from-[#315A86] hover:to-[#234568] active:translate-y-px"
+        >
+          <Save className="h-3.5 w-3.5" />
+          <span>Save</span>
+        </button>
+        <button
+          type="button"
+          data-toolbar-action="autosave"
+          onClick={onToggleAutoSave}
+          aria-pressed={autoSaveEnabled}
+          title={autoSaveEnabled ? 'Auto Save is on · Click to turn off' : 'Auto Save is off · Click to turn on'}
+          aria-label={autoSaveEnabled ? 'Turn Auto Save off' : 'Turn Auto Save on'}
+          className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-[9px] font-semibold transition-colors ${
+            autoSaveEnabled
+              ? 'border-[#2D786B] bg-[#142D2A] text-[#9CE8D8] hover:bg-[#1B3D37]'
+              : 'border-[#4A5260] bg-[#202630] text-[#AAB6C6] hover:bg-[#2B3442]'
+          }`}
+        >
+          <span className={`h-1.5 w-1.5 rounded-full ${autoSaveEnabled ? 'bg-[#4CD6B1] shadow-[0_0_7px_rgba(76,214,177,0.55)]' : 'bg-[#7D8797]'}`} />
+          <span>Auto</span>
+          <span className="font-mono-tabular">{autoSaveEnabled ? 'ON' : 'OFF'}</span>
+        </button>
+        {saveBadgeText && <span role="status" aria-live="polite" title="Project save status" className="max-w-[190px] truncate rounded-md border border-[#286B61]/60 bg-[#10251F] px-2 py-1 text-[9px] font-medium text-[#8FE2CD]">{saveBadgeText}</span>}
+      </div>
     </header>
   );
 };
