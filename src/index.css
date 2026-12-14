@@ -869,3 +869,7 @@ input[type='range'].studio-slider::-moz-range-thumb {
 .kinetix-inspector-scroll .kinetix-effect-stack-card { border-radius:9px; background-color:rgba(13,22,33,.84); }
 .kinetix-inspector-scroll :disabled { cursor:not-allowed; }
 @media (prefers-reduced-motion: reduce) { .kinetix-inspector-header *, .kinetix-inspector-scroll *, .kinetix-inspector-actions * { transition-duration:.01ms !important; } }
+
+.kinetix-inspector-icon-button.is-3d { color:#eee8ff; border-color:rgba(167,139,250,.38); background:linear-gradient(180deg,#55418c,#3c3167); }
+.kinetix-inspector-icon-button.is-3d-off { color:#a9bacf; border-color:rgba(130,161,199,.14); background:rgba(35,49,67,.48); }
+.kinetix-inspector-icon-button.is-ripple:hover { color:#ffd27a; border-color:rgba(245,177,74,.3); background:rgba(111,72,24,.25); }
