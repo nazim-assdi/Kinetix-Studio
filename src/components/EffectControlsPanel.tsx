@@ -848,7 +848,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           </div>
         )}
         {showTransform && (
-          <div data-inspector-category={selectedClip.is3D ? "motion 3d" : "motion"} data-inspector-search-group className="kinetix-inspector-section kinetix-inspector-transform-section p-3 space-y-2.5">
+          <div data-inspector-category={selectedClip.is3D || selectedClip.kind === "camera" || selectedClip.kind === "light" ? "motion 3d" : "motion"} data-inspector-search-group className="kinetix-inspector-section kinetix-inspector-transform-section p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-xs font-semibold text-[#E6E8EC]">
                 {selectedClip.is3D ? '3D Transform' : 'Motion & Transform'}
