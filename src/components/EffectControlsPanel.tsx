@@ -516,10 +516,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           className="kinetix-inspector-header h-10 shrink-0 px-3 flex items-center gap-2 cursor-grab sticky top-0 z-20"
         >
           <GripVertical className="w-3 h-3 text-[#6E7685]" />
-          <Sliders className="w-3.5 h-3.5 text-[#8B5CF6]" />
-          <span className="text-xs font-semibold text-[#E6E8EC]">
-            {textLayers.length > 0 ? "Editable Text Graphics" : "Effect Controls"}
-          </span>
+          <span className="kinetix-inspector-icon-tile"><Sliders className="w-4 h-4" /></span>
+          <span className="kinetix-inspector-title-stack"><span className="kinetix-inspector-eyebrow">INSPECTOR</span><span className="kinetix-inspector-title">{textLayers.length > 0 ? "Text Graphics" : "Effect Controls"}</span></span>
         </div>
         <div className="kinetix-inspector-scroll flex-1 min-h-0 overflow-y-auto p-2.5 space-y-3">
           {renderTextLayerDropdown()}
@@ -656,11 +654,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               title="Toggle 3D Layer"
               aria-label="Toggle 3D Layer"
               aria-pressed={selectedClip.is3D}
-              className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold transition-colors ${
-                selectedClip.is3D
-                  ? 'bg-[#8B5CF6] text-white'
-                  : 'bg-[#232730] text-[#9BA1AD] hover:text-white'
-              }`}
+              className={`kinetix-inspector-icon-button ${selectedClip.is3D ? 'is-3d' : 'is-3d-off'}`}
             >
               <Box className="w-3 h-3" />
               <span>3D</span>
