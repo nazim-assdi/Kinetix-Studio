@@ -1140,7 +1140,7 @@ export interface MotionPresetItem {
   texturePresetId?: string;
   /** Deterministic transparent vector-style PNG icon preset. */
   iconPresetId?: string;
-  /** Deterministic transparent PNG clipart preset. */
+  /** Deterministic opaque zigzag-gradient artwork preset (legacy field name retained for saved-project compatibility). */
   pngAssetPresetId?: string;
   motionVariant?: CatalogMotionVariant;
   assetTemplate?: CatalogAssetTemplate;

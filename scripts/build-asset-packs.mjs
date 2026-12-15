@@ -109,10 +109,10 @@ async function exportGraphics() {
         description: preset.description,
       });
       completed += 1;
-      if (completed % 20 === 0) process.stdout.write('Exported ' + completed + '/' + (iconAssets.length + gradientAssets.length) + ' unique graphic subjects\\n');
+      if (completed % 20 === 0) process.stdout.write('Exported ' + completed + '/' + (iconAssets.length + gradientAssets.length) + ' unique graphic subjects\n');
     }
   }
-  await writeText(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\\n');
+  await writeText(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   await writeText(join(root, 'LICENSE.txt'), generatedLicense());
   await writeText(join(root, 'README.md'), [
     '# Kinetix Unique Graphics Library',
@@ -126,7 +126,7 @@ async function exportGraphics() {
     '',
     'All files are generated from the Kinetix Studio subject catalogue; no external stock imagery is downloaded.',
     '',
-  ].join('\\n'));
+  ].join('\n'));
   process.stdout.write('Graphics export complete: ' + completed + ' unique subjects, ' + (completed * 2) + ' SVG/PNG files.\\n');
 }
 

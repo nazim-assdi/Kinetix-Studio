@@ -16,7 +16,7 @@ Kinetix defines 1,000 individually named SVG icon subjects and 1,000 individuall
 - 1,000 procedural PBR material presets across the existing material taxonomy.
 - Each material contains seamless base-colour, tangent-space normal, roughness, metallic and height PNG maps.
 - Each material includes material.json with metallic-roughness workflow factors and relative map paths.
-- A material-category pack contains its selected procedural surfaces. Category packs support 2K or 4K maps.
+- A PBR family pack contains its existing 40 material finishes. Individual PBR family packs support 2K or 4K maps.
 - The full 1,000-material collection remains available as the existing PBR collection workflow.
 
 The normal, roughness, metallic and height maps are procedurally derived from the base-colour texture. They are useful starting material maps, not scanned laboratory measurements; review them before final production use.
@@ -35,8 +35,8 @@ Generated files are written to dist-asset-packs/. The exporter uses the existing
 
 Open Actions → Build Kinetix downloadable asset packs → Run workflow on the main branch. Choose:
 - graphics for all 2,000 unique graphic subjects in SVG and PNG formats.
-- pbr-family for one selected PBR material group at 2K or 4K.
-- pbr-all for the complete 1,000-material PBR collection at 2K.
+- pbr-family for one selected existing PBR material family at 2K or 4K.
+- pbr-all for the complete 1,000-material PBR collection at 2K, split into separate family archives.
 
 The workflow publishes the archives as a GitHub Release and also provides a downloadable Actions artifact for graphics and individual-family runs.
 

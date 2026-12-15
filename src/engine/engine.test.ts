@@ -3366,7 +3366,7 @@ test('icon library exposes 1,000 individually named vector subjects with unique 
   assert.ok(GRAPHIC_ICON_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.iconPresetId === item.iconPresetId)));
   const geometry = GRAPHIC_ICON_PRESETS.map((preset) => {
     const svg = renderGraphicSvgMarkup(preset.id, 'icon') ?? '';
-    return (svg.match(/<g transform=[\\s\\S]*?<\\/g>/)?.[0] ?? svg).replace(/#[0-9A-F]{6}/gi, '#COLOR');
+    return (svg.slice(svg.indexOf('<g transform=')).replace(/#[0-9A-F]{6}/gi, '#COLOR'));
   });
   assert.equal(new Set(geometry).size, 1000, 'icon geometry must be unique independently of palette colour');
 });
@@ -3391,7 +3391,7 @@ test('gradient artwork library exposes 1,000 individually named opaque subject d
   assert.doesNotMatch(icon ?? '', /width='100%' height='100%' fill='url\\(#graphic-backdrop\\)'/);
   const geometry = GRADIENT_ARTWORK_PRESETS.map((preset) => {
     const svg = renderGraphicSvgMarkup(preset.id, 'png') ?? '';
-    return (svg.match(/<g transform=[\\s\\S]*?<\\/g>/)?.[0] ?? svg).replace(/#[0-9A-F]{6}/gi, '#COLOR');
+    return (svg.slice(svg.indexOf('<g transform=')).replace(/#[0-9A-F]{6}/gi, '#COLOR'));
   });
   assert.equal(new Set(geometry).size, 1000, 'artwork geometry must be unique independently of gradient colour');
 });
