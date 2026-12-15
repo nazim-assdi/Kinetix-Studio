@@ -911,6 +911,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const showTransform = selectedClip.kind !== 'audio' && selectedClip.kind !== 'adjustment';
   const textBatch = {
     content: getBatchStringState((clip) => clip.textProps?.text, selectedClip.textProps?.text ?? ''),
+    align: getBatchStringState((clip) => clip.textProps?.align, selectedClip.textProps?.align ?? 'left'),
     fontWeight: getBatchNumberState((clip) => clip.textProps?.fontWeight, selectedClip.textProps?.fontWeight ?? 400),
     fontSize: getBatchNumberState((clip) => clip.textProps?.fontSize, selectedClip.textProps?.fontSize ?? 48),
     letterSpacing: getBatchNumberState((clip) => clip.textProps?.letterSpacing, selectedClip.textProps?.letterSpacing ?? 0),
