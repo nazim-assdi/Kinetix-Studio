@@ -4506,6 +4506,32 @@ export default function App() {
       selectedClipKind: selected?.kind ?? null,
       clipCount: clips.length,
       duration: composition.duration,
+      projectName: composition.name,
+      sequence: { width: composition.width, height: composition.height, fps: composition.fps, duration: composition.duration },
+      selectedClipIds: selectedClipIds.slice(0, 32),
+      mediaAssets: assets.filter((asset) => ['video', 'audio', 'image'].includes(asset.kind)).slice(0, 80).map((asset) => ({
+        id: asset.id, name: asset.name, kind: asset.kind, duration: asset.duration,
+        width: asset.width, height: asset.height,
+        sizeMB: asset.fileSizeBytes ? Number((asset.fileSizeBytes / (1024 * 1024)).toFixed(1)) : null,
+        hasProxy: Boolean(asset.proxyId || asset.proxySrc),
+      })),
+      tracks: tracks.map((track) => ({
+        id: track.id, name: track.name, kind: track.kind, locked: track.locked,
+        muted: track.muted, visible: track.visible,
+        clipCount: clips.filter((clip) => clip.trackId === track.id).length,
+      })),
+      projectFacts: {
+        assetCount: assets.length,
+        unusedSourceMediaCount: assets.filter((asset) =>
+          ['video', 'audio', 'image'].includes(asset.kind) && !clips.some((clip) => clip.assetId === asset.id)
+        ).length,
+        captionCueCount: clips.reduce((count, clip) =>
+          count + (clip.kind === 'caption' ? (clip.captionProps?.cues.length ?? 0) : 0), 0),
+        highResolutionVideosWithoutProxy: assets.filter((asset) =>
+          asset.kind === 'video' && !asset.proxyId && !asset.proxySrc &&
+          (Math.max(asset.width ?? 0, asset.height ?? 0) >= 1920 || (asset.fileSizeBytes ?? 0) >= 80 * 1024 * 1024)
+        ).length,
+      },
       layers: [
         ...(selected ? [selected] : []),
         ...clips.filter((clip) => clip.id !== selected?.id),
@@ -4521,7 +4547,27 @@ export default function App() {
     const data = await generateLocalEditPlan(prompt, context);
     const actions: AiAction[] = Array.isArray(data.actions) ? data.actions : [];
     if (actions.length === 0) {
-      throw new Error(data.summary || 'AI returned no timeline actions. Try describing one specific edit, effect, mask, transition or grade.');
+      return { summary: data.summary || 'Project review complete. No timeline changes were made.' };
+    }
+    const destructiveActions = actions.filter((action) =>
+      action.actionType === 'delete_layer' || action.actionType === 'remove_range'
+    );
+    if (destructiveActions.length > 0) {
+      const descriptions = destructiveActions.map((action) => {
+        const target = action.targetClipId
+          ? clips.find((clip) => clip.id === action.targetClipId)
+          : action.targetLayerName
+            ? clips.find((clip) => clip.name.toLowerCase() === action.targetLayerName!.trim().toLowerCase())
+            : selected;
+        return (action.actionType === 'delete_layer' ? 'Delete' : 'Remove range from') + ': ' + (target?.name ?? 'selected item');
+      });
+      const approved = typeof window !== 'undefined' && window.confirm(
+        'AI Assistant is requesting destructive timeline changes:\\n\\n' +
+        descriptions.slice(0, 8).join('\\n') +
+        (descriptions.length > 8 ? '\\n…and ' + (descriptions.length - 8) + ' more' : '') +
+        '\\n\\nContinue? You can still use Undo afterward.'
+      );
+      if (!approved) return { summary: 'Canceled. No project changes were made.' };
     }
     let nextClips = [...clips];
     let latestSelected = selectedClipId;

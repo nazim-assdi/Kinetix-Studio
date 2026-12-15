@@ -67,6 +67,7 @@ import { CaptionsPanel } from './CaptionsPanel';
 import { SourceMonitorPanel } from './SourceMonitorPanel';
 import { ContentAwareFillPanel } from './ContentAwareFillPanel';
 import { MediaBackupPanel } from './MediaBackupPanel';
+import { ProjectAssistantPanel } from './ProjectAssistantPanel';
 import { GraphicStudioPanel, type SvgMeshRequest } from './GraphicStudioPanel';
 import { StudioToolsPanel, type UserMotionTemplate } from './StudioToolsPanel';
 import type { ContentAwareFillSettings } from '../types/editor';
@@ -2063,6 +2064,21 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
 
         {activeTab === 'ai' && (
           <div className="space-y-3 p-1">
+            <ProjectAssistantPanel
+              projectName={projectName}
+              assets={assets}
+              clips={allClips}
+              tracks={tracks}
+              fps={fps}
+              sequenceWidth={compositionWidth}
+              sequenceHeight={compositionHeight}
+              proxySupported={proxySupported}
+              proxyProgress={proxyProgress}
+              onGenerateProxy={onGenerateProxy}
+              onChangeTab={onChangeTab}
+              onAssetSelectionChange={onAssetSelectionChange}
+              onSetPrompt={setAiPrompt}
+            />
             <div className="rounded border border-[#2B303A] bg-[#14161A] p-2 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold text-[#D6D9E0]">Optional Gemini API Key</span>
@@ -2134,7 +2150,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             <form onSubmit={handleAiSubmit} className="space-y-2">
               <div className="text-xs font-semibold text-[#E6E8EC] flex items-center gap-1.5">
                 <Wand2 className="w-3.5 h-3.5 text-[#3B82F6]" />
-                <span>Local AI Director &amp; Motion Generator</span>
+                <span>Ask or edit with local AI</span>
               </div>
               <textarea
                 rows={3}
@@ -2157,7 +2173,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 ) : (
                   <>
                     <Wand2 className="w-3.5 h-3.5" />
-                    <span>Run Local AI Edit</span>
+                    <span>Ask / Apply</span>
                   </>
                 )}
               </button>
