@@ -27,6 +27,7 @@ import {
   Search,
   Star,
   Pin,
+  Sparkles,
 } from 'lucide-react';
 import { getOpenTypeFontName } from '../engine/opentypeTextGeometry';
 import { ensureCanvasTextFontLoaded } from '../engine/textFonts';
@@ -982,6 +983,25 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     fadeIn: getBatchNumberState((clip) => clip.fadeIn ?? 0, selectedClip.fadeIn ?? 0, audioCompatibleSelectedIds),
     fadeOut: getBatchNumberState((clip) => clip.fadeOut ?? 0, selectedClip.fadeOut ?? 0, audioCompatibleSelectedIds),
   };
+  const focusInspectorSection = (sectionId: string, tab: InspectorTab) => {
+    setActiveInspectorTab(tab);
+    setCollapsedSections((current) => current.filter((item) => item !== sectionId));
+    window.requestAnimationFrame(() => {
+      const section = inspectorScrollRef.current?.querySelector<HTMLElement>(`[data-inspector-section-id="${sectionId}"]`);
+      section?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+  const inspectorSuggestion = selectedClip.kind === 'text' && (!selectedClip.textProps?.animator || selectedClip.textProps.animator === 'none')
+    ? { title: 'Bring this text to life', detail: 'Explore an entrance animator and fine-tune its timing.', action: 'Open text animation', run: () => focusInspectorSection('text', 'text') }
+    : (selectedClip.kind === 'audio' || selectedClip.kind === 'video')
+      ? { title: 'Polish the sound', detail: 'Balance level, cleanup and fades from one compact control group.', action: 'Open audio controls', run: () => focusInspectorSection('audio', 'audio') }
+      : (selectedClip.kind === 'camera' || selectedClip.kind === 'light' || selectedClip.is3D)
+        ? { title: 'Shape the 3D scene', detail: 'Jump to the relevant transform, camera or lighting controls.', action: 'Open 3D controls', run: () => focusInspectorSection(selectedClip.kind === 'camera' ? 'camera' : selectedClip.kind === 'light' ? 'light' : 'transform', '3d') }
+        : isVisual && selectedClip.effects.length === 0 && selectedClip.kind !== 'null'
+          ? { title: 'Build your look', detail: 'This layer has no effects yet. Browse the effect library to get started.', action: 'Browse effects', run: () => onOpenEffectsLibrary?.() }
+          : selectedClip.effects.length > 0
+            ? { title: 'Refine the effect stack', detail: 'Open a matching effect and batch-tune its parameters across selected layers.', action: 'Review effects', run: () => focusInspectorSection('effects', 'effects') }
+            : { title: 'Animate this layer', detail: 'Use the graph editor to shape the timing of its keyframes.', action: 'Open graph editor', run: onOpenGraphEditor };
   const visibleRows = BASE_ROWS.filter(
     (r) => (!r.only3D || selectedClip.is3D || selectedClip.kind === 'camera' || selectedClip.kind === 'light') && (!r.only2D || !selectedClip.is3D) && (!r.onlyShape || selectedClip.kind === 'shape')
   );
@@ -1121,6 +1141,18 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       </div>
 
       {renderInspectorTools()}
+      {inspectorSuggestion && (
+        <div className="kinetix-inspector-suggestion" aria-label="Suggested next action">
+          <div className="kinetix-inspector-suggestion-icon"><Sparkles className="h-3.5 w-3.5" /></div>
+          <div className="min-w-0 flex-1">
+            <div className="kinetix-inspector-suggestion-title">{inspectorSuggestion.title}</div>
+            <div className="kinetix-inspector-suggestion-detail">{inspectorSuggestion.detail}</div>
+          </div>
+          <button type="button" onClick={inspectorSuggestion.run} disabled={inspectorSuggestion.action === 'Browse effects' && !onOpenEffectsLibrary}>
+            {inspectorSuggestion.action}
+          </button>
+        </div>
+      )}
       {/* Scrollable Inspector */}
       <div ref={inspectorScrollRef} data-active-tab={activeInspectorTab} data-compact={compactInspector ? "true" : "false"} className="kinetix-inspector-scroll flex-1 overflow-y-auto min-h-0">
         {selectedClip.graphicAssetPresetId && selectedClip.graphicAssetKind && (
