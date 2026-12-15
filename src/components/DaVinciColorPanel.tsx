@@ -462,7 +462,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
     }
   };
   const copyPaletteCss = async (palette: (typeof COLOR_PALETTES)[number]) => {
-    const css = `:root {\\n${palette.colors.map((color, index) => `  --${palette.id}-${index + 1}: ${color};`).join('\\n')}\\n}`;
+    const css = `:root {\n${palette.colors.map((color, index) => `  --${palette.id}-${index + 1}: ${color};`).join('\n')}\n}`;
     try {
       await navigator.clipboard.writeText(css);
       setStatus(palette.name + ' CSS variables copied.');
@@ -524,7 +524,7 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
                       aria-label={favoritePaletteIds.includes(palette.id) ? 'Remove palette favorite' : 'Save palette favorite'}
                       aria-pressed={favoritePaletteIds.includes(palette.id)}
                       className={`shrink-0 rounded p-1 ${favoritePaletteIds.includes(palette.id) ? 'text-[#F5C76E]' : 'text-[#6F829A] hover:text-white'}`}>
-                      <Palette className="h-3 w-3" />
+                      <Star className={`h-3 w-3 ${favoritePaletteIds.includes(palette.id) ? 'fill-current' : ''}`} />
                     </button>
                   </div>
                   <div className="grid grid-cols-5 gap-1">
