@@ -1,9 +1,10 @@
 import type { MotionPresetItem } from '../types/editor';
+import { GRAPHIC_CONCEPTS, type GraphicConceptMotif } from './graphicConceptCatalog';
 
 export interface GraphicAssetPreset {
   id: string;
-  familyId: string;
-  familyName: string;
+  category: string;
+  motif: GraphicConceptMotif;
   name: string;
   description: string;
   index: number;
@@ -14,34 +15,6 @@ export interface GraphicAssetPreset {
   kind: 'icon' | 'png';
 }
 
-const families = [
-  { id: 'laptops', name: 'Laptop Computers', glyph: 'laptop', desc: 'Modern laptop computers, notebooks, ultrabooks and mobile workstations' },
-  { id: 'desktop-pcs', name: 'Desktop Computers', glyph: 'desktop', desc: 'Desktop PC towers, custom builds and workstation computers' },
-  { id: 'monitors', name: 'Computer Monitors', glyph: 'monitor', desc: 'Professional displays, widescreen monitors and dual-screen setups' },
-  { id: 'all-in-one', name: 'All-in-One Computers', glyph: 'aio', desc: 'All-in-one desktop computers and integrated displays' },
-  { id: 'tablets', name: 'Tablet Devices', glyph: 'tablet', desc: 'Tablets, digital drawing pads and pen displays' },
-  { id: 'smartphones', name: 'Smartphones', glyph: 'phone', desc: 'Smartphones, mobile screens and communication devices' },
-  { id: 'keyboards', name: 'Keyboards', glyph: 'keyboard', desc: 'Mechanical keyboards, compact boards and office keyboards' },
-  { id: 'mice', name: 'Computer Mice', glyph: 'mouse', desc: 'Computer mice, precision pointing devices and trackpads' },
-  { id: 'headphones', name: 'Headphones & Headsets', glyph: 'headset', desc: 'Headphones, headsets and audio monitoring equipment' },
-  { id: 'cameras', name: 'Cameras & Webcams', glyph: 'camera', desc: 'Cameras, webcams, lenses and streaming equipment' },
-  { id: 'servers', name: 'Servers & Storage', glyph: 'server', desc: 'Server racks, NAS, storage units and enterprise hardware' },
-  { id: 'networking', name: 'Networking Devices', glyph: 'network', desc: 'Routers, switches, network nodes and connectivity equipment' },
-  { id: 'cloud', name: 'Cloud & Data', glyph: 'cloud', desc: 'Cloud computing, databases, storage and data infrastructure' },
-  { id: 'cybersecurity', name: 'Cybersecurity', glyph: 'security', desc: 'Security shields, locks, privacy and digital protection' },
-  { id: 'artificial-intelligence', name: 'AI & Automation', glyph: 'ai', desc: 'Artificial intelligence, neural networks, robotics and automation' },
-  { id: 'company-buildings', name: 'Company Buildings', glyph: 'building', desc: 'Company headquarters, office towers and commercial buildings' },
-  { id: 'office-workspaces', name: 'Office Workspaces', glyph: 'workspace', desc: 'Office desks, workstations, studio desks and workspaces' },
-  { id: 'office-furniture', name: 'Office Furniture', glyph: 'chair', desc: 'Office chairs, desks, shelves and professional furniture' },
-  { id: 'faceless-men', name: 'Faceless Men', glyph: 'man', desc: 'Faceless male business people, professionals and office characters' },
-  { id: 'faceless-women', name: 'Faceless Women', glyph: 'woman', desc: 'Faceless female professionals, business people and office characters' },
-  { id: 'faceless-teams', name: 'Faceless Business Teams', glyph: 'team', desc: 'Faceless corporate teams, colleagues and professional groups' },
-  { id: 'meetings', name: 'Meetings & Collaboration', glyph: 'meeting', desc: 'Business meetings, brainstorming, teamwork and collaboration' },
-  { id: 'presentations', name: 'Presentations & Reports', glyph: 'presentation', desc: 'Business presentations, charts, reports and conference visuals' },
-  { id: 'developers-designers', name: 'Developers & Designers', glyph: 'creative', desc: 'Faceless developers, designers, creators and digital freelancers' },
-  { id: 'finance-commerce', name: 'Finance & Commerce', glyph: 'commerce', desc: 'Business finance, e-commerce, payments and online retail' },
-] as const;
-
 const palettes = [
   ['#5B8DEF', '#DCE9FF', '#244778'], ['#16A68A', '#D2F7E9', '#145247'],
   ['#9B7BEA', '#E9DEFF', '#4C347F'], ['#E58B47', '#FFE7D1', '#7B4621'],
@@ -50,326 +23,230 @@ const palettes = [
   ['#E46B50', '#FFE3D9', '#7D3829'], ['#51A66A', '#DFF5E2', '#245A37'],
 ] as const;
 
-const GRAPHIC_VARIANTS_PER_FAMILY = 40;
+function hashString(value: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
 
 function makePresets(kind: 'icon' | 'png'): GraphicAssetPreset[] {
-  return families.flatMap((family, familyIndex) =>
-    Array.from({ length: GRAPHIC_VARIANTS_PER_FAMILY }, (_, variantIndex) => {
-      const index = variantIndex + 1;
-      const palette = palettes[(familyIndex + variantIndex) % palettes.length];
-      const id = (kind === 'icon' ? 'iconset_' : 'pngasset_') + family.id + '_' + String(index).padStart(2, '0');
-      return {
-        id,
-        familyId: family.id,
-        familyName: family.name,
-        name: family.name + ' · ' + String(index).padStart(2, '0'),
-        description: family.desc + '. Variation ' + String(index).padStart(2, '0') + ' with a distinct deterministic geometry, zigzag-gradient backdrop and surface texture. Add it as editable ' + (kind === 'icon' ? 'vector icon' : 'opaque gradient-texture artwork') + ' and recolour it on the Timeline.',
-        index,
-        seed: 3571 * (familyIndex + 1) + 104729 * index,
-        accent: palette[0],
-        base: palette[1],
-        detail: palette[2],
-        kind,
-      };
-    })
-  );
+  return GRAPHIC_CONCEPTS.map((concept, index) => {
+    const seed = hashString(concept.category + '|' + concept.name + '|' + kind);
+    const palette = palettes[seed % palettes.length];
+    const id = (kind === 'icon' ? 'iconset_' : 'pngasset_') + String(index + 1).padStart(4, '0');
+    return {
+      id,
+      category: concept.category,
+      motif: concept.motif,
+      name: concept.name,
+      description: 'Distinct ' + concept.name.toLowerCase() + ' artwork in ' + concept.category +
+        '. Individual silhouette, geometry and detail layout; this is not a recolour of another asset.',
+      index: index + 1,
+      seed,
+      accent: palette[0],
+      base: palette[1],
+      detail: palette[2],
+      kind,
+    };
+  });
 }
 
 export const GRAPHIC_ICON_PRESETS: readonly GraphicAssetPreset[] = makePresets('icon');
-export const TRANSPARENT_PNG_PRESETS: readonly GraphicAssetPreset[] = makePresets('png');
+export const GRADIENT_ARTWORK_PRESETS: readonly GraphicAssetPreset[] = makePresets('png');
+/** Backward-compatible alias for existing saved projects and external extensions. */
+export const TRANSPARENT_PNG_PRESETS = GRADIENT_ARTWORK_PRESETS;
 
 export const GRAPHIC_ICON_CATALOG: MotionPresetItem[] = GRAPHIC_ICON_PRESETS.map((preset) => ({
   id: 'lib_' + preset.id,
   name: preset.name,
   vendor: 'FX',
   category: 'Icon Sets',
+  assetSubcategory: preset.category,
   description: preset.description,
   accentColor: preset.accent,
   iconPresetId: preset.id,
 }));
 
-export const TRANSPARENT_PNG_CATALOG: MotionPresetItem[] = TRANSPARENT_PNG_PRESETS.map((preset) => ({
+export const GRADIENT_ARTWORK_CATALOG: MotionPresetItem[] = GRADIENT_ARTWORK_PRESETS.map((preset) => ({
   id: 'lib_' + preset.id,
   name: preset.name,
   vendor: 'FX',
   category: 'PNG Assets',
+  assetSubcategory: preset.category,
   description: preset.description,
   accentColor: preset.accent,
   pngAssetPresetId: preset.id,
 }));
+export const TRANSPARENT_PNG_CATALOG = GRADIENT_ARTWORK_CATALOG;
 
 const previewCache = new Map<string, string>();
+type GraphicPoint = { x: number; y: number };
+type GraphicGeometry = {
+  outer: GraphicPoint[];
+  inner: GraphicPoint[];
+  nodes: Array<GraphicPoint & { radius: number }>;
+  segments: Array<[GraphicPoint, GraphicPoint]>;
+  orbits: Array<{ rx: number; ry: number; rotation: number }>;
+  rotation: number;
+  scale: number;
+};
 
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  const radius = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.lineTo(x + w - radius, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-  ctx.lineTo(x + w, y + h - radius);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-  ctx.lineTo(x + radius, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
-  ctx.lineTo(x, y + radius);
-  ctx.quadraticCurveTo(x, y, x + radius, y);
-  ctx.closePath();
-}
-
-function drawPerson(ctx: CanvasRenderingContext2D, cx: number, cy: number, scale: number, color: string, accent: string, variant: number) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(scale, scale);
-  const head = 38 + (variant % 4) * 2;
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.ellipse(0, -91, head * 0.78, head, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillRect(-13, -58, 26, 27);
-  ctx.fillStyle = accent;
-  ctx.beginPath();
-  ctx.moveTo(-54, -38);
-  ctx.quadraticCurveTo(-42, -54, -18, -54);
-  ctx.lineTo(18, -54);
-  ctx.quadraticCurveTo(44, -54, 57, -35);
-  ctx.lineTo(78, 82);
-  ctx.quadraticCurveTo(0, 103, -78, 82);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(-52, -34); ctx.lineTo(-83, 30); ctx.lineTo(-70, 40); ctx.lineTo(-26, -2);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(52, -34); ctx.lineTo(83, 30); ctx.lineTo(70, 40); ctx.lineTo(26, -2);
-  ctx.closePath(); ctx.fill();
-  // No eyes, nose or mouth: every character is intentionally faceless.
-  if (variant % 3 === 0) {
-    ctx.fillStyle = '#F8FAFC';
-    ctx.beginPath(); ctx.moveTo(-12, -48); ctx.lineTo(0, -22); ctx.lineTo(12, -48); ctx.lineTo(0, -35); ctx.closePath(); ctx.fill();
-  } else if (variant % 3 === 1) {
-    ctx.fillStyle = '#F8FAFC';
-    ctx.beginPath(); ctx.moveTo(-9, -49); ctx.lineTo(0, -26); ctx.lineTo(9, -49); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#E7C56F';
-    ctx.beginPath(); ctx.moveTo(0, -28); ctx.lineTo(-5, 15); ctx.lineTo(0, 23); ctx.lineTo(5, 15); ctx.closePath(); ctx.fill();
+function createGraphicGeometry(preset: GraphicAssetPreset): GraphicGeometry {
+  let state = preset.seed >>> 0;
+  const random = () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+  const sides = 7 + Math.floor(random() * 8);
+  const outer = Array.from({ length: sides }, (_, index) => {
+    const angle = (index / sides) * Math.PI * 2 - Math.PI / 2 + (random() - 0.5) * 0.18;
+    const radius = 105 + random() * 48;
+    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+  });
+  const innerCount = 5 + Math.floor(random() * 5);
+  const inner = Array.from({ length: innerCount }, (_, index) => {
+    const angle = (index / innerCount) * Math.PI * 2 - Math.PI / 2 + (random() - 0.5) * 0.22;
+    const radius = 38 + random() * 52;
+    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+  });
+  const nodes = Array.from({ length: 4 + Math.floor(random() * 7) }, () => {
+    const angle = random() * Math.PI * 2;
+    const radius = 42 + random() * 126;
+    return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, radius: 5 + random() * 11 };
+  });
+  const segments: Array<[GraphicPoint, GraphicPoint]> = [];
+  for (let index = 0; index < 3 + Math.floor(random() * 6); index++) {
+    const a = nodes[Math.floor(random() * nodes.length)];
+    const b = nodes[Math.floor(random() * nodes.length)];
+    if (a !== b) segments.push([a, b]);
   }
-  ctx.restore();
-}
-
-function drawBuilding(ctx: CanvasRenderingContext2D, accent: string, base: string, detail: string, variant: number) {
-  const floors = 3 + variant % 5;
-  const cols = 3 + (variant % 3);
-  const width = 250 + (variant % 4) * 18;
-  const height = 230 + (variant % 5) * 16;
-  ctx.save();
-  ctx.translate(-width / 2, -height / 2 + 42);
-  ctx.fillStyle = accent;
-  roundRect(ctx, 0, 0, width, height, 16);
-  ctx.fill();
-  ctx.fillStyle = base;
-  ctx.fillRect(16, 16, width - 32, height - 32);
-  const gap = 12, cellW = (width - 42 - gap * (cols - 1)) / cols;
-  const cellH = (height - 48 - gap * (floors - 1)) / floors;
-  for (let row = 0; row < floors; row++) for (let col = 0; col < cols; col++) {
-    ctx.fillStyle = (row + col + variant) % 4 === 0 ? detail : accent;
-    roundRect(ctx, 22 + col * (cellW + gap), 22 + row * (cellH + gap), cellW, cellH, 4);
-    ctx.fill();
-  }
-  ctx.fillStyle = detail;
-  ctx.fillRect(width / 2 - 25, height - 48, 50, 48);
-  ctx.restore();
+  const orbits = Array.from({ length: 1 + Math.floor(random() * 3) }, () => ({
+    rx: 70 + random() * 110,
+    ry: 28 + random() * 78,
+    rotation: Math.round(random() * 170 - 85),
+  }));
+  return { outer, inner, nodes, segments, orbits, rotation: Math.round(random() * 34 - 17), scale: 0.91 + random() * 0.14 };
 }
 
 function drawGlyph(ctx: CanvasRenderingContext2D, preset: GraphicAssetPreset, rich: boolean) {
-  const size = 512;
-  const variant = preset.index;
-  const c = preset.accent;
-  const pale = preset.base;
-  const dark = preset.detail;
-  const stroke = rich ? 13 : 17;
+  const g = createGraphicGeometry(preset);
   ctx.save();
-  ctx.translate(size / 2, size / 2);
-  const scale = 0.84 + (variant % 6) * 0.025;
-  ctx.scale(scale, scale);
-  ctx.lineWidth = stroke;
+  ctx.translate(256, 256);
+  ctx.rotate((g.rotation * Math.PI) / 180);
+  ctx.scale(g.scale, g.scale);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.strokeStyle = rich ? dark : c;
-  ctx.fillStyle = rich ? c : 'rgba(255,255,255,0.035)';
-  ctx.shadowColor = rich ? 'rgba(10,20,35,0.20)' : 'transparent';
-  ctx.shadowBlur = rich ? 14 : 0;
-  ctx.shadowOffsetY = rich ? 10 : 0;
+  ctx.lineWidth = rich ? 11 : 14;
+  ctx.strokeStyle = rich ? preset.detail : preset.accent;
+  ctx.fillStyle = rich ? preset.accent : 'rgba(255,255,255,0.035)';
+  ctx.shadowColor = rich ? 'rgba(4,10,18,0.28)' : 'transparent';
+  ctx.shadowBlur = rich ? 12 : 0;
+  ctx.shadowOffsetY = rich ? 7 : 0;
 
-  const screen = (x: number, y: number, w: number, h: number) => {
-    roundRect(ctx, x, y, w, h, 22);
-    if (rich) ctx.fill(); else ctx.stroke();
-    ctx.save();
-    roundRect(ctx, x + 13, y + 13, w - 26, h - 26, 12);
-    ctx.clip();
-    ctx.fillStyle = rich ? pale : 'rgba(91,141,239,0.12)';
-    ctx.fillRect(x + 13, y + 13, w - 26, h - 26);
-    ctx.fillStyle = c;
-    ctx.fillRect(x + 30, y + 32, Math.max(35, w * 0.28), 12);
-    ctx.fillStyle = rich ? dark : c;
-    ctx.fillRect(x + 30, y + 58, w * (0.35 + (variant % 4) * 0.08), 8);
-    ctx.fillRect(x + 30, y + 78, w * 0.52, 8);
-    ctx.restore();
+  const polygon = (points: GraphicPoint[]) => {
+    ctx.beginPath();
+    points.forEach((point, index) => index === 0 ? ctx.moveTo(point.x, point.y) : ctx.lineTo(point.x, point.y));
+    ctx.closePath();
   };
+  polygon(g.outer);
+  if (rich) ctx.fill();
+  ctx.stroke();
 
-  switch (preset.familyId) {
-    case 'laptops':
-      screen(-133, -128, 266, 205);
-      ctx.beginPath(); ctx.moveTo(-166, 91); ctx.lineTo(166, 91); ctx.lineTo(130, 125); ctx.lineTo(-130, 125); ctx.closePath();
-      if (rich) ctx.fillStyle = dark;
-      if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(-166, 91); ctx.lineTo(166, 91);
-      break;
-    case 'desktop-pcs':
-      screen(-151, -129, 220, 185);
-      roundRect(ctx, 96, -94, 94, 178, 15); if (rich) ctx.fill(); else ctx.stroke();
-      ctx.fillStyle = rich ? pale : c; ctx.fillRect(112, -69, 60, 7); ctx.fillRect(112, -50, 42, 7);
-      roundRect(ctx, -40, 63, 42, 62, 6); if (rich) ctx.fill(); else ctx.stroke();
-      roundRect(ctx, -114, 130, 230, 20, 7); if (rich) ctx.fill(); else ctx.stroke();
-      break;
-    case 'monitors':
-    case 'all-in-one':
-      screen(-157, -119, 314, 210);
-      ctx.beginPath(); ctx.moveTo(0, 92); ctx.lineTo(0, 139); ctx.moveTo(-80, 142); ctx.lineTo(80, 142); ctx.stroke();
-      if (preset.familyId === 'all-in-one') {
-        ctx.fillStyle = rich ? dark : c; ctx.beginPath(); ctx.arc(0, -105, 5, 0, Math.PI * 2); ctx.fill();
-      }
-      break;
-    case 'tablets':
-    case 'smartphones':
-      if (preset.familyId === 'tablets') {
-        roundRect(ctx, -135, -165, 270, 330, 30); if (rich) ctx.fill(); else ctx.stroke();
-        ctx.fillStyle = rich ? pale : c; roundRect(ctx, -113, -135, 226, 260, 12); if (rich) ctx.fill(); else ctx.stroke();
-      } else {
-        roundRect(ctx, -97, -174, 194, 348, 34); if (rich) ctx.fill(); else ctx.stroke();
-        ctx.fillStyle = rich ? pale : c; roundRect(ctx, -78, -139, 156, 278, 15); if (rich) ctx.fill(); else ctx.stroke();
-        ctx.beginPath(); ctx.arc(0, 151, 7, 0, Math.PI * 2); ctx.stroke();
-      }
-      break;
-    case 'keyboards':
-      roundRect(ctx, -183, -87, 366, 174, 20); if (rich) ctx.fill(); else ctx.stroke();
-      for (let row = 0; row < 4; row++) for (let col = 0; col < 12; col++) {
-        ctx.fillStyle = rich ? pale : c;
-        roundRect(ctx, -166 + col * 28, -68 + row * 37, 21, 25, 4); if (rich) ctx.fill(); else ctx.stroke();
-      }
-      break;
-    case 'mice':
-      ctx.beginPath(); ctx.ellipse(0, 0, 77, 115, 0, 0, Math.PI * 2); if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, -108); ctx.lineTo(0, -28); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, -51, 9, 0, Math.PI * 2); ctx.stroke();
-      break;
-    case 'headphones':
-      ctx.beginPath(); ctx.arc(0, -10, 130, Math.PI, Math.PI * 2); ctx.stroke();
-      roundRect(ctx, -146, -10, 64, 152, 25); if (rich) ctx.fill(); else ctx.stroke();
-      roundRect(ctx, 82, -10, 64, 152, 25); if (rich) ctx.fill(); else ctx.stroke();
-      break;
-    case 'cameras':
-      roundRect(ctx, -162, -85, 324, 195, 30); if (rich) ctx.fill(); else ctx.stroke();
-      roundRect(ctx, -91, -121, 105, 42, 12); if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.arc(33, 12, 77, 0, Math.PI * 2); if (rich) ctx.fillStyle = pale; if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.arc(33, 12, 47, 0, Math.PI * 2); ctx.stroke();
-      break;
-    case 'servers':
+  ctx.save();
+  ctx.scale(0.64, 0.64);
+  polygon(g.inner);
+  ctx.fillStyle = rich ? preset.base : 'rgba(255,255,255,0.06)';
+  if (rich) ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 0.86;
+  ctx.lineWidth = rich ? 6 : 8;
+  for (const [start, end] of g.segments) {
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.quadraticCurveTo((start.x + end.x) * 0.18, (start.y + end.y) * 0.18, end.x, end.y);
+    ctx.stroke();
+  }
+  for (const orbit of g.orbits) {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, orbit.rx, orbit.ry, (orbit.rotation * Math.PI) / 180, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = rich ? preset.base : preset.accent;
+  for (const node of g.nodes) {
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, node.radius, 0, Math.PI * 2);
+    if (rich) ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.lineWidth = rich ? 8 : 10;
+  ctx.strokeStyle = rich ? preset.base : preset.accent;
+  ctx.fillStyle = rich ? preset.detail : 'rgba(255,255,255,0.08)';
+  switch (preset.motif) {
+    case 'architecture': case 'construction': case 'home': case 'furniture': case 'office':
       for (let i = 0; i < 3; i++) {
-        roundRect(ctx, -139, -146 + i * 101, 278, 82, 14); if (rich) ctx.fill(); else ctx.stroke();
-        ctx.fillStyle = rich ? pale : c;
-        ctx.beginPath(); ctx.arc(-100, -106 + i * 101, 9, 0, Math.PI * 2); ctx.fill();
-        ctx.fillRect(-69, -113 + i * 101, 156, 8);
-        ctx.fillRect(-69, -94 + i * 101, 117, 8);
+        const x = -68 + i * 48, h = 46 + ((preset.seed >>> (i * 3)) % 64);
+        ctx.strokeRect(x, 64 - h, 29, h);
+        ctx.beginPath(); ctx.moveTo(x + 8, 64 - h + 15); ctx.lineTo(x + 21, 64 - h + 15); ctx.stroke();
       }
       break;
-    case 'networking':
-      ctx.beginPath(); ctx.arc(0, -80, 42, 0, Math.PI * 2); ctx.stroke();
+    case 'network': case 'device': case 'machine': case 'logistics':
+      ctx.beginPath(); ctx.arc(0, 0, 27, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill();
+      break;
+    case 'transport': case 'marine':
+      for (const x of [-62, 62]) {
+        ctx.beginPath(); ctx.arc(x, 90, 24, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x, 90, 7, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.beginPath(); ctx.moveTo(-104, 55); ctx.lineTo(104, 55); ctx.stroke();
+      break;
+    case 'nature': case 'animal': case 'weather':
+      ctx.beginPath(); ctx.moveTo(-74, 38); ctx.quadraticCurveTo(-18, -76, 74, -38);
+      ctx.quadraticCurveTo(19, 75, -74, 38); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-60, 29); ctx.quadraticCurveTo(0, 0, 61, -30); ctx.stroke();
+      break;
+    case 'science': case 'medical': case 'optics':
+      ctx.beginPath(); ctx.ellipse(0, 0, 96, 35, Math.PI / 4, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(0, 0, 96, 35, -Math.PI / 4, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.fill();
+      break;
+    case 'commerce': case 'food':
       for (let i = 0; i < 4; i++) {
-        const angle = i * Math.PI / 2;
-        const x = Math.cos(angle) * 139, y = -80 + Math.sin(angle) * 139;
-        ctx.beginPath(); ctx.moveTo(0, -80); ctx.lineTo(x, y); ctx.stroke();
-        ctx.beginPath(); ctx.arc(x, y, 32, 0, Math.PI * 2); if (rich) ctx.fill(); else ctx.stroke();
+        const h = 24 + ((preset.seed >>> (i * 4)) % 76);
+        ctx.fillRect(-72 + i * 43, 82 - h, 25, h);
       }
       break;
-    case 'cloud':
-      ctx.beginPath(); ctx.arc(-71, 20, 72, Math.PI * .8, Math.PI * 1.9); ctx.arc(0, -40, 94, Math.PI, Math.PI * 2); ctx.arc(82, 22, 68, Math.PI * 1.15, Math.PI * 2.1); ctx.closePath();
-      if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, 51); ctx.lineTo(0, 133); ctx.moveTo(-34, 99); ctx.lineTo(0, 133); ctx.lineTo(34, 99); ctx.stroke();
+    case 'security': case 'safety': case 'law':
+      ctx.beginPath(); ctx.moveTo(0, -94); ctx.lineTo(82, -56); ctx.lineTo(72, 42);
+      ctx.quadraticCurveTo(54, 104, 0, 121); ctx.quadraticCurveTo(-54, 104, -72, 42);
+      ctx.lineTo(-82, -56); ctx.closePath(); ctx.stroke();
       break;
-    case 'cybersecurity':
-      ctx.beginPath(); ctx.moveTo(0, -165); ctx.lineTo(135, -110); ctx.lineTo(115, 55); ctx.quadraticCurveTo(88, 135, 0, 173); ctx.quadraticCurveTo(-88, 135, -115, 55); ctx.lineTo(-135, -110); ctx.closePath();
-      if (rich) ctx.fill(); else ctx.stroke();
-      roundRect(ctx, -48, -9, 96, 75, 14); if (rich) ctx.fillStyle = pale; if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, -12, 34, Math.PI, 0); ctx.stroke();
-      break;
-    case 'artificial-intelligence':
-      roundRect(ctx, -122, -125, 244, 250, 38); if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(-62, -125); ctx.lineTo(-62, -164); ctx.moveTo(62, -125); ctx.lineTo(62, -164); ctx.stroke();
-      ctx.beginPath(); ctx.arc(-51, -10, 17, 0, Math.PI * 2); ctx.arc(51, -10, 17, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(-52, 62); ctx.lineTo(52, 62); ctx.stroke();
-      break;
-    case 'company-buildings':
-      drawBuilding(ctx, c, pale, dark, variant);
-      break;
-    case 'office-workspaces':
-      roundRect(ctx, -183, 7, 366, 22, 9); if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(-143, 29); ctx.lineTo(-143, 129); ctx.moveTo(143, 29); ctx.lineTo(143, 129); ctx.stroke();
-      screen(-85, -162, 170, 130);
-      ctx.beginPath(); ctx.moveTo(110, -43); ctx.lineTo(140, -90); ctx.lineTo(170, -43); ctx.stroke();
-      ctx.beginPath(); ctx.arc(140, -97, 22, 0, Math.PI * 2); ctx.stroke();
-      break;
-    case 'office-furniture':
-      roundRect(ctx, -105, -130, 210, 105, 28); if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(-76, -25); ctx.lineTo(-76, 95); ctx.moveTo(76, -25); ctx.lineTo(76, 95); ctx.stroke();
-      roundRect(ctx, -139, 91, 278, 36, 10); if (rich) ctx.fill(); else ctx.stroke();
-      break;
-    case 'faceless-men':
-      drawPerson(ctx, 0, 8, 1.28, dark, c, variant);
-      break;
-    case 'faceless-women':
-      drawPerson(ctx, 0, 8, 1.28, dark, c, variant + 1);
-      ctx.fillStyle = c;
-      ctx.beginPath(); ctx.moveTo(-47, -124); ctx.quadraticCurveTo(-72, -184, 0, -193); ctx.quadraticCurveTo(72, -184, 47, -124); ctx.closePath(); ctx.fill();
-      break;
-    case 'faceless-teams':
-      drawPerson(ctx, -105, 58, .78, dark, c, variant);
-      drawPerson(ctx, 0, 22, 1.02, dark, pale, variant + 1);
-      drawPerson(ctx, 105, 58, .78, dark, c, variant + 2);
-      break;
-    case 'meetings':
-      ctx.beginPath(); ctx.ellipse(0, 15, 150, 81, 0, 0, Math.PI * 2); if (rich) ctx.fill(); else ctx.stroke();
-      for (let i = 0; i < 4; i++) {
-        const x = -112 + i * 74;
-        ctx.beginPath(); ctx.arc(x, -104 + Math.abs(i - 1.5) * 13, 23, 0, Math.PI * 2); if (rich) ctx.fill(); else ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(x, -77); ctx.lineTo(x, -17); ctx.stroke();
+    case 'audio': case 'music': case 'broadcast': case 'stage':
+      for (let i = 0; i < 5; i++) {
+        const x = -72 + i * 36, h = 18 + ((preset.seed >>> (i * 5)) % 65);
+        ctx.beginPath(); ctx.moveTo(x, -h); ctx.lineTo(x, h); ctx.stroke();
       }
       break;
-    case 'presentations':
-      screen(-165, -125, 330, 220);
-      ctx.beginPath(); ctx.moveTo(-99, 47); ctx.lineTo(-99, 12); ctx.lineTo(-46, 12); ctx.lineTo(-46, 47); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(-20, 47); ctx.lineTo(-20, -22); ctx.lineTo(34, -22); ctx.lineTo(34, 47); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(58, 47); ctx.lineTo(58, -53); ctx.lineTo(113, -53); ctx.lineTo(113, 47); ctx.stroke();
-      break;
-    case 'developers-designers':
-      drawPerson(ctx, -38, 10, 1.06, dark, c, variant);
-      roundRect(ctx, 65, -88, 116, 160, 15); if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(91, -48); ctx.lineTo(158, -48); ctx.moveTo(91, -16); ctx.lineTo(143, -16); ctx.moveTo(91, 15); ctx.lineTo(150, 15); ctx.stroke();
-      break;
-    case 'finance-commerce':
-      roundRect(ctx, -139, -83, 278, 191, 22); if (rich) ctx.fill(); else ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(-139, -32); ctx.lineTo(139, -32); ctx.stroke();
-      ctx.fillStyle = rich ? pale : c;
-      ctx.font = 'bold 86px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(variant % 2 === 0 ? '$' : '৳', 0, 33);
-      ctx.beginPath(); ctx.arc(103, -50, 13, 0, Math.PI * 2); ctx.fill();
+    default:
+      ctx.beginPath(); ctx.moveTo(-75, 0); ctx.quadraticCurveTo(0, -80, 75, 0);
+      ctx.quadraticCurveTo(0, 80, -75, 0); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 16 + (preset.index % 17), 0, Math.PI * 2); ctx.stroke();
       break;
   }
-
-  // Small decorative signal marks are inside the artwork, not a background plate.
-  if (variant % 5 === 0 && !['faceless-men', 'faceless-women', 'faceless-teams'].includes(preset.familyId)) {
-    ctx.strokeStyle = c;
-    ctx.lineWidth = 7;
-    ctx.beginPath(); ctx.arc(157, -153, 15, 0, Math.PI * 1.5); ctx.stroke();
-  }
+  ctx.restore();
   ctx.restore();
 }
 
@@ -449,11 +326,12 @@ function drawGraphicTextureBackdrop(ctx: CanvasRenderingContext2D, preset: Graph
 }
 
 function resolvePreset(id: string, kind: 'icon' | 'png'): GraphicAssetPreset | undefined {
-  const presets = kind === 'icon' ? GRAPHIC_ICON_PRESETS : TRANSPARENT_PNG_PRESETS;
+  const presets = kind === 'icon' ? GRAPHIC_ICON_PRESETS : GRADIENT_ARTWORK_PRESETS;
   const exact = presets.find((preset) => preset.id === id);
   if (exact) return exact;
   const legacy = /^(?:iconset_|pngasset_)(.+)_\d{2}$/.exec(id);
-  return legacy ? presets.find((preset) => preset.familyId === legacy[1]) : undefined;
+  if (!legacy) return undefined;
+  return presets[hashString(legacy[1] + ':' + legacy[2]) % presets.length];
 }
 
 function mixGraphicHex(hex: string, target: number, amount: number): string {
@@ -463,210 +341,82 @@ function mixGraphicHex(hex: string, target: number, amount: number): string {
 
 /** Renders a full-bleed opaque PNG with zigzag-gradient bands and a deterministic surface texture. */
 
+function graphicPointsPath(points: GraphicPoint[]): string {
+  return points.map((point, index) => (index === 0 ? 'M' : 'L') +
+    point.x.toFixed(2) + ' ' + point.y.toFixed(2)).join(' ') + ' Z';
+}
+
 function buildGraphicSvgMarkup(preset: GraphicAssetPreset, colourOverride?: string): string {
   const rich = preset.kind === 'png';
   const customColour = colourOverride && /^#[0-9a-f]{6}$/i.test(colourOverride) ? colourOverride.toUpperCase() : undefined;
   const color = customColour ?? preset.accent;
   const pale = customColour ? mixGraphicHex(customColour, 255, 0.76) : preset.base;
   const dark = customColour ? mixGraphicHex(customColour, 0, 0.58) : preset.detail;
-  const line = 10 + (preset.index % 5);
-  const outline = rich ? dark : color;
-  const mainFill = rich ? 'url(#graphic-accent)' : 'none';
-  const softFill = rich ? pale : 'none';
-  const rect = (x: number, y: number, w: number, h: number, radius = 16, fill = softFill, stroke = outline, width = line) =>
-    "<rect x='" + x + "' y='" + y + "' width='" + w + "' height='" + h + "' rx='" + radius + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + width + "'/>";
-  const circle = (x: number, y: number, r: number, fill = mainFill, stroke = outline, width = line) =>
-    "<circle cx='" + x + "' cy='" + y + "' r='" + r + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + width + "'/>";
-  const ellipse = (x: number, y: number, rx: number, ry: number, fill = mainFill, stroke = outline, width = line) =>
-    "<ellipse cx='" + x + "' cy='" + y + "' rx='" + rx + "' ry='" + ry + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + width + "'/>";
-  const path = (d: string, fill = 'none', stroke = outline, width = line) =>
-    "<path d='" + d + "' fill='" + fill + "' stroke='" + stroke + "' stroke-width='" + width + "' stroke-linecap='round' stroke-linejoin='round'/>";
-  const screen = (x: number, y: number, w: number, h: number) =>
-    rect(x, y, w, h, 22, rich ? dark : 'none', outline) +
-    rect(x + 13, y + 13, w - 26, h - 26, 11, softFill, rich ? dark : color, Math.max(5, line - 3)) +
-    rect(x + 31, y + 34, Math.max(42, w * 0.3), 10, 5, mainFill, 'none', 0) +
-    rect(x + 31, y + 57, w * 0.55, 7, 3, rich ? dark : color, 'none', 0) +
-    rect(x + 31, y + 77, w * 0.4, 7, 3, rich ? dark : color, 'none', 0);
-  const person = (cx: number, cy: number, scale: number, jacket: string, variant: number) => {
-    const hair = variant % 2 === 0
-      ? "<path d='M-48 -79 Q-55 -153 0 -153 Q55 -153 48 -79 Q30 -112 0 -110 Q-30 -112 -48 -79Z' fill='" + dark + "'/>"
-      : '';
-    const lapel = variant % 3 === 0
-      ? path('M-18 -35 L0 5 L18 -35', 'none', '#F8FAFC', 8)
-      : variant % 3 === 1
-        ? path('M0 -35 L0 54', 'none', '#F8FAFC', 7)
-        : '';
-    return "<g transform='translate(" + cx + " " + cy + ") scale(" + scale + ")'>" +
-      hair +
-      ellipse(0, -79, 39, 49, dark, dark, 5) +
-      rect(-13, -39, 26, 27, 5, dark, dark, 2) +
-      path('M-76 118 L-54 -20 Q-47 -43 -18 -47 L18 -47 Q47 -43 54 -20 L76 118 Q0 145 -76 118Z', jacket, outline, 7) +
-      path('M-54 -20 L-20 -39 L0 6 L20 -39 L54 -20', 'none', outline, 6) +
-      lapel +
-      "</g>";
-  };
-
-  let art = '';
-  const variant = preset.index;
-  switch (preset.familyId) {
-    case 'laptops':
-      art = screen(-136, -139, 272, 207) +
-        path('M-171 83 L171 83 L137 119 Q0 132 -137 119Z', mainFill, outline) +
-        path('M-171 83 L171 83', 'none', outline, line + 3);
-      break;
-    case 'desktop-pcs':
-      art = screen(-161, -139, 222, 190) +
-        rect(91, -111, 99, 228, 16, mainFill) +
-        rect(108, -84, 65, 10, 4, rich ? pale : color, 'none', 0) +
-        rect(108, -61, 48, 8, 4, rich ? pale : color, 'none', 0) +
-        circle(157, 68, 9, rich ? color : 'none', outline, 5) +
-        rect(-42, 52, 44, 68, 7, mainFill) +
-        rect(-119, 123, 240, 18, 8, mainFill);
-      break;
-    case 'monitors':
-    case 'all-in-one':
-      art = screen(-161, -137, 322, 218) +
-        path('M0 82 L0 136 M-83 141 L83 141', 'none', outline, line + 2) +
-        (preset.familyId === 'all-in-one' ? circle(0, -122, 5, rich ? pale : color, outline, 2) : '');
-      break;
-    case 'tablets':
-      art = rect(-145, -177, 290, 354, 30, mainFill) +
-        rect(-123, -151, 246, 302, 15, softFill, outline, 5) +
-        circle(0, 163, 7, rich ? color : 'none', outline, 4);
-      break;
-    case 'smartphones':
-      art = rect(-106, -181, 212, 362, 34, mainFill) +
-        rect(-86, -145, 172, 286, 16, softFill, outline, 5) +
-        rect(-20, -166, 40, 6, 3, rich ? pale : color, 'none', 0) +
-        circle(0, 160, 7, rich ? color : 'none', outline, 4);
-      break;
-    case 'keyboards':
-      art = rect(-187, -91, 374, 182, 22, mainFill);
-      for (let row = 0; row < 4; row++) for (let col = 0; col < 12; col++) {
-        art += rect(-169 + col * 28, -70 + row * 37, 21, 25, 5, rich ? pale : 'none', outline, 4);
-      }
-      art += rect(-90, 64, 180, 12, 5, rich ? pale : 'none', outline, 4);
-      break;
-    case 'mice':
-      art = ellipse(0, 0, 81, 119, mainFill, outline, line + 2) +
-        path('M0 -116 L0 -30', 'none', outline) +
-        rect(-8, -84, 16, 30, 8, rich ? pale : 'none', outline, 4);
-      break;
-    case 'headphones':
-      art = path('M-132 26 A132 132 0 0 1 132 26', 'none', outline, line + 8) +
-        rect(-158, 2, 62, 154, 25, mainFill) +
-        rect(96, 2, 62, 154, 25, mainFill) +
-        path('M-127 120 Q0 175 127 120', 'none', rich ? color : outline, 7);
-      break;
-    case 'cameras':
-      art = rect(-171, -92, 342, 205, 30, mainFill) +
-        rect(-103, -128, 108, 42, 12, mainFill) +
-        circle(37, 12, 82, softFill, outline, line + 2) +
-        circle(37, 12, 48, mainFill, outline, 7) +
-        circle(37, 12, 17, rich ? dark : 'none', outline, 5) +
-        circle(-124, -52, 9, rich ? pale : 'none', outline, 4);
-      break;
-    case 'servers':
-      for (let i = 0; i < 3; i++) {
-        art += rect(-145, -150 + i * 104, 290, 84, 15, mainFill);
-        art += circle(-105, -108 + i * 104, 9, rich ? pale : 'none', outline, 4);
-        art += rect(-77, -116 + i * 104, 178, 8, 4, rich ? pale : color, 'none', 0);
-        art += rect(-77, -96 + i * 104, 128, 7, 3, rich ? pale : color, 'none', 0);
-      }
-      break;
-    case 'networking':
-      art = circle(0, -80, 44, mainFill, outline);
-      for (let i = 0; i < 4; i++) {
-        const angle = i * Math.PI / 2;
-        const x = Math.round(Math.cos(angle) * 143);
-        const y = Math.round(-80 + Math.sin(angle) * 143);
-        art += path('M0 -80 L' + x + ' ' + y, 'none', outline, 9);
-        art += circle(x, y, 34, mainFill, outline);
-      }
-      break;
-    case 'cloud':
-      art = path('M-147 43 Q-177 -32 -103 -62 Q-69 -143 8 -112 Q85 -147 126 -69 Q197 -45 161 34 Q152 72 104 72 L-101 72 Q-137 72 -147 43Z', mainFill, outline, line + 2) +
-        path('M0 12 L0 142 M-38 104 L0 142 L38 104', 'none', outline, line + 2);
-      break;
-    case 'cybersecurity':
-      art = path('M0 -175 L143 -117 L126 43 Q104 130 0 177 Q-104 130 -126 43 L-143 -117Z', mainFill, outline, line + 2) +
-        rect(-51, -7, 102, 82, 15, softFill, outline) +
-        path('M-31 -7 L-31 -37 A31 31 0 0 1 31 -37 L31 -7', 'none', outline, line);
-      break;
-    case 'artificial-intelligence':
-      art = rect(-125, -133, 250, 266, 42, mainFill) +
-        path('M-65 -133 L-65 -174 M65 -133 L65 -174', 'none', outline, line) +
-        circle(-52, -15, 19, rich ? pale : 'none', outline, 7) +
-        circle(52, -15, 19, rich ? pale : 'none', outline, 7) +
-        path('M-54 63 L54 63', 'none', outline, line + 2) +
-        circle(0, -174, 10, rich ? color : 'none', outline, 5);
-      break;
-    case 'company-buildings':
-      art = rect(-151, -132, 302, 281, 17, mainFill);
-      for (let row = 0; row < 4 + (variant % 2); row++) for (let col = 0; col < 4; col++) {
-        art += rect(-126 + col * 67, -105 + row * 47, 43, 28, 5,
-          (row + col + variant) % 4 === 0 ? (rich ? pale : 'none') : (rich ? color : 'none'), outline, 4);
-      }
-      art += rect(-35, 93, 70, 56, 8, softFill, outline, 5);
-      break;
-    case 'office-workspaces':
-      art = screen(-91, -165, 182, 139) +
-        rect(-185, 3, 370, 22, 9, mainFill) +
-        path('M-147 25 L-147 139 M147 25 L147 139', 'none', outline, line + 2) +
-        path('M116 -43 L145 -95 L175 -43 M145 -95 L145 -108', 'none', outline, line) +
-        circle(145, -116, 22, softFill, outline, 6);
-      break;
-    case 'office-furniture':
-      art = rect(-110, -151, 220, 117, 28, mainFill) +
-        rect(-79, -32, 158, 120, 18, softFill, outline) +
-        path('M-77 87 L-77 141 M77 87 L77 141 M-135 98 L135 98', 'none', outline, line + 2) +
-        path('M-127 98 L-127 142 M127 98 L127 142', 'none', outline, line);
-      break;
-    case 'faceless-men':
-      art = person(0, 0, 1.28, mainFill, variant);
-      break;
-    case 'faceless-women':
-      art = person(0, 0, 1.28, mainFill, variant + 1) +
-        path('M-54 -91 Q-84 -197 0 -200 Q84 -197 54 -91 Q31 -133 0 -130 Q-31 -133 -54 -91Z', dark, dark, 3);
-      break;
-    case 'faceless-teams':
-      art = person(-112, 58, 0.76, mainFill, variant) +
-        person(0, 7, 1.02, softFill, variant + 1) +
-        person(112, 58, 0.76, mainFill, variant + 2);
-      break;
-    case 'meetings':
-      art = person(-112, -24, 0.55, mainFill, variant) +
-        person(-38, -55, 0.62, softFill, variant + 1) +
-        person(38, -55, 0.62, softFill, variant + 2) +
-        person(112, -24, 0.55, mainFill, variant + 3) +
-        ellipse(0, 80, 163, 57, mainFill, outline, line);
-      break;
-    case 'presentations':
-      art = screen(-167, -139, 334, 220) +
-        rect(-115, 21, 52, 42, 5, mainFill, outline, 5) +
-        rect(-30, -13, 52, 76, 5, mainFill, outline, 5) +
-        rect(55, -55, 52, 118, 5, mainFill, outline, 5) +
-        path('M0 82 L0 139 M-80 143 L80 143', 'none', outline, line + 2);
-      break;
-    case 'developers-designers':
-      art = person(-49, 7, 0.98, mainFill, variant) +
-        rect(73, -104, 118, 187, 17, mainFill) +
-        path('M97 -61 L167 -61 M97 -24 L149 -24 M97 13 L160 13 M97 50 L142 50', 'none', rich ? pale : color, 7);
-      break;
-    case 'finance-commerce':
-      art = rect(-147, -98, 294, 207, 23, mainFill) +
-        path('M-147 -37 L147 -37', 'none', outline, line + 3) +
-        rect(-109, 17, 92, 18, 6, rich ? pale : color, 'none', 0) +
-        circle(76, 41, 49, softFill, outline, line) +
-        path('M76 12 L76 70 M96 25 Q88 8 69 15 Q48 22 68 39 Q98 45 89 64 Q78 78 55 63', 'none', outline, 7);
-      break;
-    default:
-      art = circle(0, 0, 120, mainFill, outline, line + 2);
+  const g = createGraphicGeometry(preset);
+  const body = graphicPointsPath(g.outer);
+  const inner = graphicPointsPath(g.inner);
+  const segments = g.segments.map(([a, b]) =>
+    "<path d='M" + a.x.toFixed(2) + " " + a.y.toFixed(2) + " Q" +
+    ((a.x + b.x) * 0.18).toFixed(2) + " " + ((a.y + b.y) * 0.18).toFixed(2) +
+    " " + b.x.toFixed(2) + " " + b.y.toFixed(2) + "' fill='none' stroke='" +
+    (rich ? pale : color) + "' stroke-width='7' stroke-linecap='round'/>"
+  ).join('');
+  const orbits = g.orbits.map((orbit) =>
+    "<ellipse cx='0' cy='0' rx='" + orbit.rx.toFixed(2) + "' ry='" + orbit.ry.toFixed(2) +
+    "' transform='rotate(" + orbit.rotation + ")' fill='none' stroke='" + (rich ? pale : color) +
+    "' stroke-width='6' opacity='.86'/>"
+  ).join('');
+  const nodes = g.nodes.map((node) =>
+    "<circle cx='" + node.x.toFixed(2) + "' cy='" + node.y.toFixed(2) + "' r='" + node.radius.toFixed(2) +
+    "' fill='" + (rich ? pale : 'none') + "' stroke='" + (rich ? dark : color) + "' stroke-width='5'/>"
+  ).join('');
+  let motif = '';
+  if (['architecture', 'construction', 'home', 'furniture', 'office'].includes(preset.motif)) {
+    motif = Array.from({ length: 3 }, (_, i) => {
+      const x = -68 + i * 48, h = 46 + ((preset.seed >>> (i * 3)) % 64);
+      return "<rect x='" + x + "' y='" + (64 - h) + "' width='29' height='" + h +
+        "' fill='none' stroke='" + (rich ? dark : color) + "' stroke-width='7'/><path d='M" +
+        (x + 8) + " " + (64 - h + 15) + " h13' stroke='" + (rich ? dark : color) + "' stroke-width='6'/>";
+    }).join('');
+  } else if (['network', 'device', 'machine', 'logistics'].includes(preset.motif)) {
+    motif = "<circle cx='0' cy='0' r='27' fill='none' stroke='" + (rich ? pale : color) +
+      "' stroke-width='8'/><circle cx='0' cy='0' r='10' fill='" + (rich ? dark : color) + "'/>";
+  } else if (['transport', 'marine'].includes(preset.motif)) {
+    motif = [-62, 62].map((x) =>
+      "<circle cx='" + x + "' cy='90' r='24' fill='" + (rich ? dark : 'none') +
+      "' stroke='" + (rich ? pale : color) + "' stroke-width='7'/><circle cx='" + x +
+      "' cy='90' r='7' fill='" + (rich ? pale : color) + "'/>"
+    ).join('') + "<path d='M-104 55 H104' stroke='" + (rich ? pale : color) + "' stroke-width='8'/>";
+  } else if (['nature', 'animal', 'weather'].includes(preset.motif)) {
+    motif = "<path d='M-74 38 Q-18 -76 74 -38 Q19 75 -74 38Z M-60 29 Q0 0 61 -30' fill='none' stroke='" +
+      (rich ? pale : color) + "' stroke-width='8' stroke-linecap='round'/>";
+  } else if (['science', 'medical', 'optics'].includes(preset.motif)) {
+    motif = "<ellipse cx='0' cy='0' rx='96' ry='35' transform='rotate(45)' fill='none' stroke='" +
+      (rich ? pale : color) + "' stroke-width='7'/><ellipse cx='0' cy='0' rx='96' ry='35' transform='rotate(-45)' fill='none' stroke='" +
+      (rich ? pale : color) + "' stroke-width='7'/><circle cx='0' cy='0' r='10' fill='" + (rich ? dark : color) + "'/>";
+  } else if (['commerce', 'food'].includes(preset.motif)) {
+    motif = Array.from({ length: 4 }, (_, i) => {
+      const h = 24 + ((preset.seed >>> (i * 4)) % 76);
+      return "<rect x='" + (-72 + i * 43) + "' y='" + (82 - h) + "' width='25' height='" + h +
+        "' rx='3' fill='" + (rich ? pale : 'none') + "' stroke='" + (rich ? dark : color) + "' stroke-width='6'/>";
+    }).join('');
+  } else if (['security', 'safety', 'law'].includes(preset.motif)) {
+    motif = "<path d='M0 -94 L82 -56 L72 42 Q54 104 0 121 Q-54 104 -72 42 L-82 -56Z' fill='none' stroke='" +
+      (rich ? pale : color) + "' stroke-width='8'/>";
+  } else if (['audio', 'music', 'broadcast', 'stage'].includes(preset.motif)) {
+    motif = Array.from({ length: 5 }, (_, i) => {
+      const x = -72 + i * 36, h = 18 + ((preset.seed >>> (i * 5)) % 65);
+      return "<path d='M" + x + " " + (-h) + " V" + h + "' stroke='" + (rich ? pale : color) +
+        "' stroke-width='9' stroke-linecap='round'/>";
+    }).join('');
+  } else {
+    motif = "<path d='M-75 0 Q0 -80 75 0 Q0 80 -75 0Z' fill='none' stroke='" +
+      (rich ? pale : color) + "' stroke-width='8'/><circle cx='0' cy='0' r='" +
+      (16 + (preset.index % 17)) + "' fill='none' stroke='" + (rich ? dark : color) + "' stroke-width='7'/>";
   }
-
-  const scale = 0.97 + (preset.index % 5) * 0.012;
-  const rotation = (preset.index % 7) - 3;
-  const width = line + 2;
+  const background = rich
+    ? "<rect width='100%' height='100%' fill='url(#graphic-backdrop)'/><rect width='100%' height='100%' fill='url(#graphic-zigzag)' opacity='.30'/><rect width='100%' height='100%' fill='url(#graphic-texture)' opacity='.18'/>"
+    : '';
   const texturePattern = preset.index % 4 === 0
     ? "<pattern id='graphic-texture' width='22' height='22' patternUnits='userSpaceOnUse'><circle cx='5' cy='5' r='2.4' fill='#FFFFFF'/><circle cx='16' cy='16' r='1.8' fill='#FFFFFF'/></pattern>"
     : preset.index % 4 === 1
@@ -674,17 +424,18 @@ function buildGraphicSvgMarkup(preset: GraphicAssetPreset, colourOverride?: stri
       : preset.index % 4 === 2
         ? "<pattern id='graphic-texture' width='26' height='26' patternUnits='userSpaceOnUse'><path d='M0 0 H26 M0 0 V26' stroke='#FFFFFF' stroke-width='1.2' fill='none'/></pattern>"
         : "<pattern id='graphic-texture' width='28' height='28' patternUnits='userSpaceOnUse'><path d='M0 14 Q7 2 14 14 T28 14' stroke='#FFFFFF' stroke-width='1.5' fill='none'/></pattern>";
-  const richBackdrop = rich
-    ? "<rect width='100%' height='100%' fill='url(#graphic-backdrop)'/><rect width='100%' height='100%' fill='url(#graphic-zigzag)' opacity='.30'/><rect width='100%' height='100%' fill='url(#graphic-texture)' opacity='.18'/>"
-    : '';
+  const accentFill = rich ? 'url(#graphic-accent)' : 'none';
   return "<svg xmlns='http://www.w3.org/2000/svg' width='2048' height='2048' viewBox='0 0 512 512' role='img' aria-label='" +
     preset.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') +
     "'><defs><linearGradient id='graphic-accent' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='" + color +
-    "'/><stop offset='100%' stop-color='" + dark + "'/></linearGradient><linearGradient id='graphic-backdrop' x1='0' y1='0' x2='1' y2='1' gradientTransform='rotate(" + ((preset.index * 17) % 360) + " .5 .5)'><stop offset='0%' stop-color='" + color +
-    "'/><stop offset='48%' stop-color='" + pale + "'/><stop offset='100%' stop-color='" + dark + "'/></linearGradient><pattern id='graphic-zigzag' width='56' height='40' patternUnits='userSpaceOnUse'><path d='M-14 0 L14 20 L42 0 L70 20' fill='none' stroke='#FFFFFF' stroke-width='8' stroke-linecap='round' stroke-linejoin='round'/></pattern>" + texturePattern +
-    "<filter id='graphic-shadow' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='8' stdDeviation='7' flood-color='#0B1220' flood-opacity='.18'/></filter></defs>" + richBackdrop +
-    "<g transform='translate(256 256) rotate(" + rotation + ") scale(" + scale + ")' stroke-width='" + width +
-    "' filter='url(#graphic-shadow)'>" + art + "</g></svg>";
+    "'/><stop offset='100%' stop-color='" + dark + "'/></linearGradient><linearGradient id='graphic-backdrop' x1='0' y1='0' x2='1' y2='1' gradientTransform='rotate(" +
+    ((preset.seed % 360) + 360) % 360 + " .5 .5)'><stop offset='0%' stop-color='" + color + "'/><stop offset='48%' stop-color='" + pale +
+    "'/><stop offset='100%' stop-color='" + dark + "'/></linearGradient><pattern id='graphic-zigzag' width='56' height='40' patternUnits='userSpaceOnUse'><path d='M-14 0 L14 20 L42 0 L70 20' fill='none' stroke='#FFFFFF' stroke-width='8' stroke-linecap='round' stroke-linejoin='round'/></pattern>" +
+    texturePattern + "<filter id='graphic-shadow' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='8' stdDeviation='7' flood-color='#0B1220' flood-opacity='.18'/></filter></defs>" + background +
+    "<g transform='translate(256 256) rotate(" + g.rotation + ") scale(" + g.scale.toFixed(3) + ")' stroke-width='" + (rich ? 11 : 14) +
+    "' stroke-linecap='round' stroke-linejoin='round' filter='url(#graphic-shadow)'><path d='" + body + "' fill='" + accentFill +
+    "' stroke='" + (rich ? dark : color) + "'/><path d='" + inner + "' transform='scale(.64)' fill='" + (rich ? pale : 'none') +
+    "' stroke='" + (rich ? dark : color) + "' stroke-width='8'/>" + orbits + segments + nodes + motif + "</g></svg>";
 }
 
 /** Returns editable SVG vectors; icon masters stay transparent while gradient artwork has a full-canvas opaque surface. */
@@ -710,7 +461,7 @@ export function renderGraphicPngDataUrl(presetId: string, size = 2048, kind: 'ic
   canvas.height = outputSize;
   const context = canvas.getContext('2d', { alpha: true, willReadFrequently: true });
   if (!context) return null;
-  context.clearRect(0, 0, size, size);
+  context.clearRect(0, 0, outputSize, outputSize);
   context.save();
   context.scale(outputSize / 512, outputSize / 512);
   if (kind === 'png') drawGraphicTextureBackdrop(context, preset);
