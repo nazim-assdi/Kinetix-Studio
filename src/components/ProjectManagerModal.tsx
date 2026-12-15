@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FolderOpen, FileVideo, Plus, Search, Trash2, X, Save, RefreshCw, History, RotateCcw } from 'lucide-react';
-import { deleteNamedProject, listSavedProjects, ProjectLibraryEntry, listProjectRecoveryPoints, loadProjectRecoveryPoint, deleteProjectRecoveryPoint, ProjectRecoveryPoint } from '../engine/projectStorage';
+import { deleteNamedProject, listSavedProjects, ProjectLibraryEntry, listProjectRecoveryPoints, loadProjectRecoveryPoint, deleteProjectRecoveryPoint } from '../engine/projectStorage';
+import type { ProjectRecoveryPoint } from '../engine/projectRecovery';
 import type { SavedProjectPayload } from '../types/editor';
 
 interface ProjectManagerModalProps {
