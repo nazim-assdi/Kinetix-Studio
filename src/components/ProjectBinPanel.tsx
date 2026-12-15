@@ -323,7 +323,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       return [];
     }
   });
-  const [sortMode, setSortMode] = useState<'catalog' | 'name' | 'favorites'>('catalog');
+  const [sortMode, setSortMode] = useState<'catalog' | 'name' | 'favorites' | 'recent'>('catalog');
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiApiKey, setAiApiKey] = useState('');
   const [aiKeySaved, setAiKeySaved] = useState(false);
@@ -515,13 +515,15 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const selectedTextProps = selectedClip?.kind === 'text' ? selectedClip.textProps ?? null : null;
   const filteredEffects = EFFECT_LIBRARY.filter(
     (e) =>
-      e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q)
+      (!favoritesOnly || favoriteIds.includes('core_' + e.type)) &&
+      (e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q))
   );
   const filteredEffectGroups = EFFECT_CATEGORY_ORDER
     .map((category) => ({ category, items: filteredEffects.filter((effect) => effect.category === category) }))
     .filter((group) => group.items.length > 0);
   const filteredEffectPresets = SHADER_EFFECT_PRESET_ITEMS.filter((item) =>
-    !q || [item.name, item.description, item.effectType ?? ''].join(' ').toLowerCase().includes(q)
+    (!favoritesOnly || favoriteIds.includes(item.id)) &&
+    (!q || [item.name, item.description, item.effectType ?? ''].join(' ').toLowerCase().includes(q))
   );
   const filteredThreeDEffectGroups = THREE_D_EFFECT_GROUPS.map((group) => ({
     ...group,
@@ -859,7 +861,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             </>
           )}
 
-          {(activeTab === 'packs' || activeTab === 'assets') && (
+          {(['packs', 'assets', 'transitions', 'sfx', 'effects'] as LeftDockTab[]).includes(activeTab) && (
             <div className="space-y-1.5">
               {activeTab === 'packs' && (
                 <details className="group overflow-hidden rounded border border-[#303744] bg-[#11151B]">
@@ -892,12 +894,13 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <select
                   aria-label={activeTab === 'assets' ? 'Sort Assets' : 'Sort Presets'}
                   value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value as 'catalog' | 'name' | 'favorites')}
+                  onChange={(e) => setSortMode(e.target.value as 'catalog' | 'name' | 'favorites' | 'recent')}
                   className="flex-1 min-w-0 bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-[#C8CDD6]"
                 >
                   <option value="catalog">Catalog Order</option>
                   <option value="name">Name A–Z</option>
                   <option value="favorites">Favorites First</option>
+                  <option value="recent">Recently Used</option>
                 </select>
               </div>
 
@@ -922,6 +925,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
               </div>
               )}
 
+              {activeTab === 'sfx' && (
+                <div className="flex items-center gap-1 rounded border border-[#262B34] bg-[#111215] p-1">
+                  {(['All', 'Recorded', 'Procedural'] as const).map((source) => (
+                    <button key={source} type="button" onClick={() => { setSfxSourceFilter(source); setPackLimit(60); }}
+                      aria-pressed={sfxSourceFilter === source}
+                      className={`flex-1 rounded px-2 py-1 text-[9px] font-semibold ${sfxSourceFilter === source ? 'bg-[#1D3C3A] text-[#9CE6D8]' : 'text-[#8797A9] hover:text-white'}`}>
+                      {source}
+                    </button>
+                  ))}
+                </div>
+              )}
               {(activeTab === 'packs' || activeTab === 'assets') && <select
                 aria-label={activeTab === 'assets' ? 'Filter Asset Category' : 'Filter Preset Category'}
                 value={categoryFilter}
@@ -942,8 +956,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <option value="UI Elements">UI Elements &amp; Widgets</option>
                 <option value="Decorative">Decorative Overlays</option>
                 <option value="Textures">Texture &amp; Finishing Effects</option>
-                <option value="Icon Sets">1,000 Transparent Icon Sets</option>
-                <option value="PNG Assets">1,000 Transparent PNG Assets</option>
+                <option value="Icon Sets">Vector Icons · 1,000 variants</option>
+                <option value="PNG Assets">Transparent PNG · 1,000 variants</option>
                 <option value="Shapes">Vector Shapes</option>
                 <option value="Backgrounds">Backgrounds &amp; Solids</option>
                 <option value="Particles">Particles &amp; Atmosphere</option>
@@ -1310,6 +1324,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         key={fx.type}
                         draggable
                         onDragStart={(event) => {
+                          recordLibraryUse('core_' + fx.type);
                           event.dataTransfer.setData('application/x-kinetix-effect', fx.type);
                           event.dataTransfer.effectAllowed = 'copy';
                         }}
@@ -1334,10 +1349,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                               <span className="mt-0.5 block line-clamp-2 text-[9px] leading-4 text-[#899BB2]">{fx.description}</span>
                             </span>
                           </button>
+                          <button type="button" onClick={() => toggleFavorite('core_' + fx.type)}
+                            aria-label={favoriteIds.includes('core_' + fx.type) ? 'Remove ' + fx.name + ' from favorites' : 'Save ' + fx.name + ' to favorites'}
+                            aria-pressed={favoriteIds.includes('core_' + fx.type)}
+                            title={favoriteIds.includes('core_' + fx.type) ? 'Remove favorite' : 'Add to favorites'}
+                            className={`shrink-0 self-start rounded p-1.5 ${favoriteIds.includes('core_' + fx.type) ? 'text-[#FBBF24]' : 'text-[#65758A] hover:text-white'}`}>
+                            <Star className={`h-3 w-3 ${favoriteIds.includes('core_' + fx.type) ? 'fill-current' : ''}`} />
+                          </button>
                           <button
                             type="button"
                             disabled={disabled}
-                            onClick={() => { setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
+                            onClick={() => { recordLibraryUse('core_' + fx.type); setExpandedEffectId(null); onPreviewCatalogPreset(null); onApplyEffectToSelected(fx.type); }}
                             aria-label={`Apply ${fx.name}`}
                             title={disabled ? 'Select a compatible visual clip first' : `Apply ${fx.name}`}
                             className="shrink-0 self-start rounded bg-[#28213B] p-1.5 text-[#D8C8FF] hover:bg-[#48346C] disabled:cursor-not-allowed disabled:opacity-35"
@@ -1403,8 +1425,14 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                               <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#C4B5FD]" />
                               <span className="truncate">{preset.name}</span>
                             </div>
+                            <button type="button" onClick={() => toggleFavorite(preset.id)}
+                              aria-label={favoriteIds.includes(preset.id) ? 'Remove ' + preset.name + ' from favorites' : 'Save ' + preset.name + ' to favorites'}
+                              aria-pressed={favoriteIds.includes(preset.id)}
+                              className={`shrink-0 rounded p-1.5 ${favoriteIds.includes(preset.id) ? 'text-[#FBBF24]' : 'text-[#65758A] hover:text-white'}`}>
+                              <Star className={`h-3 w-3 ${favoriteIds.includes(preset.id) ? 'fill-current' : ''}`} />
+                            </button>
                             <button type="button" disabled={disabled}
-                              onClick={() => { onPreviewCatalogPreset(null); onApplyCatalogPreset(preset); }}
+                              onClick={() => { recordLibraryUse(preset.id); onPreviewCatalogPreset(null); onApplyCatalogPreset(preset); }}
                               aria-label={`Apply ${preset.name}`}
                               title={disabled ? 'Select a compatible visual clip first' : preset.name}
                               className="shrink-0 rounded bg-[#3A2A5A] p-1.5 text-white hover:bg-[#513879] disabled:cursor-not-allowed disabled:opacity-35">
@@ -1632,8 +1660,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     <div className="mt-2 flex items-center gap-1.5 pl-3">
                       {activeTab === 'sfx' ? (
                         <>
-                          <button type="button" onClick={() => onPreviewSfx(preset.sfxPreset!)} className="rounded bg-[#1E3332] px-2 py-1 text-[10px] text-[#5EEAD4] hover:bg-[#24504D]">Play</button>
-                          <button type="button" onClick={() => onAddSfxToTimeline(preset.sfxPreset!)} className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A]">Add to Timeline</button>
+                          <button type="button" onClick={() => previewSfxPreset(preset)} className="rounded bg-[#1E3332] px-2 py-1 text-[10px] text-[#5EEAD4] hover:bg-[#24504D]">Play</button>
+                          <button type="button" onClick={() => addSfxPreset(preset)} className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A]">Add to Timeline</button>
                         </>
                       ) : (
                         <>
