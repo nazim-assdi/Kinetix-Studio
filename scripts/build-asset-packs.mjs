@@ -122,8 +122,8 @@ async function exportGraphics() {
   await writeText(join(root, 'README.md'), [
     '# Kinetix Graphics Asset Pack',
     '',
-    '- ' + GRAPHIC_ICON_PRESETS.length + ' editable SVG icon masters, one per family.',
-    '- ' + TRANSPARENT_PNG_PRESETS.length + ' transparent graphic masters, one per family.',
+    '- ' + iconMasters.length + ' editable SVG icon masters, one per family.',
+    '- ' + transparentMasters.length + ' transparent graphic masters, one per family.',
     '- Every item includes an SVG source and a transparent PNG export at ' + resolution + ' × ' + resolution + ' pixels.',
     '- Original vector markup is kept alongside the PNG output.',
     '- Browse manifest.json for names, categories, IDs and file paths.',
