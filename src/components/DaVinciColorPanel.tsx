@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Palette, Upload, Pipette, Camera, Eye, EyeOff, SlidersHorizontal } from 'lucide-react';
 import type { ColorWheelChannel, ColorWheelGrade, HslSecondaryGrade, LumetriRgbCurves, LumetriSecondaryCurves, TimelineClip } from '../types/editor';
 import { DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
+import { COLOR_PALETTES } from '../data/colorPalettes';
 import { VideoScopesPanel } from './VideoScopesPanel';
 import { parseCubeLut } from '../engine/lut';
 import { createDefaultColorNodeGraph, updateColorNode, updateColorNodeGrade } from '../engine/colorGraph';
@@ -285,6 +286,23 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   // no selected clip and receive one later without changing React hook order.
   const pendingGradeHistoryRef = useRef(false);
   const [status, setStatus] = useState<string | null>(null);
+  const [paletteQuery, setPaletteQuery] = useState('');
+  const [paletteFavoritesOnly, setPaletteFavoritesOnly] = useState(false);
+  const [favoritePaletteIds, setFavoritePaletteIds] = useState<string[]>(() => {
+    try {
+      const stored = JSON.parse(window.localStorage.getItem('kinetix_color_palette_favorites_v1') || '[]');
+      return Array.isArray(stored) ? stored.filter((item): item is string => typeof item === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const filteredColorPalettes = useMemo(() => {
+    const query = paletteQuery.trim().toLowerCase();
+    return COLOR_PALETTES.filter((palette) =>
+      (!paletteFavoritesOnly || favoritePaletteIds.includes(palette.id)) &&
+      (!query || palette.name.toLowerCase().includes(query) || palette.id.toLowerCase().includes(query))
+    );
+  }, [paletteQuery, paletteFavoritesOnly, favoritePaletteIds]);
   const [referenceFrame, setReferenceFrame] = useState<string | null>(null);
   const [comparisonFrame, setComparisonFrame] = useState<string | null>(null);
   const [selectedColorNodeId, setSelectedColorNodeId] = useState('color-primary');
@@ -292,6 +310,10 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
     () => selectedClip?.colorGraph ?? createDefaultColorNodeGraph(selectedClip?.colorGrade),
     [selectedClip?.id, selectedClip?.colorGraph, selectedClip?.colorGrade]
   );
+  useEffect(() => {
+    try { window.localStorage.setItem('kinetix_color_palette_favorites_v1', JSON.stringify(favoritePaletteIds)); } catch { /* palette favorites remain for this session */ }
+  }, [favoritePaletteIds]);
+
   useEffect(() => {
     pendingGradeHistoryRef.current = false;
     if (!selectedClip) return;
@@ -426,6 +448,35 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
   const updateRgbCurve = (channel: keyof LumetriRgbCurves, key: 'shadows' | 'midtones' | 'highlights', value: number) => {
     patchGrade({ rgbCurves: { ...rgbCurves, [channel]: { ...rgbCurves[channel], [key]: value } } });
   };
+  const togglePaletteFavorite = (id: string) => {
+    setFavoritePaletteIds((current) => current.includes(id)
+      ? current.filter((item) => item !== id)
+      : [...current, id]);
+  };
+  const copyPaletteHex = async (hex: string) => {
+    try {
+      await navigator.clipboard.writeText(hex.toUpperCase());
+      setStatus('Copied ' + hex.toUpperCase());
+    } catch {
+      setStatus('Clipboard access is unavailable in this window.');
+    }
+  };
+  const copyPaletteCss = async (palette: (typeof COLOR_PALETTES)[number]) => {
+    const css = `:root {\\n${palette.colors.map((color, index) => `  --${palette.id}-${index + 1}: ${color};`).join('\\n')}\\n}`;
+    try {
+      await navigator.clipboard.writeText(css);
+      setStatus(palette.name + ' CSS variables copied.');
+    } catch {
+      setStatus('Clipboard access is unavailable in this window.');
+    }
+  };
+  const applyPaletteMood = (palette: (typeof COLOR_PALETTES)[number]) => {
+    patchGrade({
+      shadowTint: hexToWheelChannel(palette.colors[1]),
+      highlightTint: hexToWheelChannel(palette.colors[4]),
+    });
+    setStatus(palette.name + ' applied to shadow and highlight tint.');
+  };
 
   return (
     <div
@@ -442,6 +493,66 @@ export const DaVinciColorPanel: React.FC<DaVinciColorPanelProps> = ({
     >
       <ColorNodeGraphEditor graph={colorGraph} selectedNodeId={activeColorNode.id} onSelectNode={setSelectedColorNodeId} onChange={(nextGraph) => onUpdateColorGraph(selectedClip.id, nextGraph)} />
       <VideoScopesPanel playheadTime={playheadTime} gradeSignature={gradeSignature} scopeRefreshKey={scopeRefreshKey} />
+
+      <details className="rounded border border-[#303744] bg-[#121821]" data-testid="color-palette-library">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-2 text-[10px] font-semibold text-[#D9E7F7]">
+          <span className="flex items-center gap-1.5"><Palette className="h-3.5 w-3.5 text-[#D6B56F]" />Color Palette Library</span>
+          <span className="text-[8px] font-medium text-[#8195AD]">{filteredColorPalettes.length}/{COLOR_PALETTES.length}</span>
+        </summary>
+        <div className="space-y-2 border-t border-[#293545] p-2">
+          <div className="flex items-center gap-1.5">
+            <input type="search" value={paletteQuery} onChange={(event) => setPaletteQuery(event.target.value)}
+              placeholder="Search palettes..." aria-label="Search color palettes"
+              className="min-w-0 flex-1 rounded border border-[#303C4D] bg-[#0C121A] px-2 py-1.5 text-[9px] text-[#E6EDF7]" />
+            <button type="button" onClick={() => setPaletteFavoritesOnly((value) => !value)}
+              aria-pressed={paletteFavoritesOnly}
+              className={`rounded border px-2 py-1.5 text-[9px] font-semibold ${paletteFavoritesOnly ? 'border-[#8A6A35] bg-[#362A19] text-[#F5D18A]' : 'border-[#303C4D] bg-[#151E29] text-[#8FA2B9]'}`}>
+              ★ Saved
+            </button>
+          </div>
+          {filteredColorPalettes.length === 0 ? (
+            <div className="rounded border border-dashed border-[#34445A] px-3 py-4 text-center text-[9px] text-[#8193A8]">
+              No matching palettes. Clear search or turn off Saved only.
+            </div>
+          ) : (
+            <div className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
+              {filteredColorPalettes.map((palette) => (
+                <div key={palette.id} className="rounded border border-[#293746] bg-[#0E151F] p-2">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-[9px] font-semibold text-[#DCE7F5]">{palette.name}</span>
+                    <button type="button" onClick={() => togglePaletteFavorite(palette.id)}
+                      aria-label={favoritePaletteIds.includes(palette.id) ? 'Remove palette favorite' : 'Save palette favorite'}
+                      aria-pressed={favoritePaletteIds.includes(palette.id)}
+                      className={`shrink-0 rounded p-1 ${favoritePaletteIds.includes(palette.id) ? 'text-[#F5C76E]' : 'text-[#6F829A] hover:text-white'}`}>
+                      <Palette className="h-3 w-3" />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {palette.colors.map((color, index) => (
+                      <button key={index} type="button" onClick={() => void copyPaletteHex(color)}
+                        title={color + ' · Copy HEX'} aria-label={palette.name + ' color ' + (index + 1) + ' ' + color + ' · Copy HEX'}
+                        className="group relative h-7 min-w-0 rounded border border-white/10 transition-transform hover:scale-[1.04]"
+                        style={{ backgroundColor: color }}>
+                        <span className="sr-only">{color}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-1.5 flex items-center gap-1">
+                    <button type="button" onClick={() => applyPaletteMood(palette)}
+                      className="flex-1 rounded border border-[#42536A] bg-[#1A2A3C] px-2 py-1.5 text-[8px] font-semibold text-[#C7DDF7] hover:bg-[#243A53]">
+                      Apply Shadow / Highlight Mood
+                    </button>
+                    <button type="button" onClick={() => void copyPaletteCss(palette)}
+                      className="rounded border border-[#343B47] bg-[#171E28] px-2 py-1.5 text-[8px] font-semibold text-[#9FB1C7] hover:text-white">
+                      Copy CSS
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </details>
 
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
