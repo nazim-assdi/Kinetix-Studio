@@ -97,7 +97,7 @@ import { generateLocalEditPlan } from './engine/localAiDirector';
 import { createSpeechCutPieces, createTranscriptPaperEdit, type SpeechInterval } from './engine/speechAnalysis';
 import { propagateRotoMatteFrame } from './engine/rotoTracking';
 import { getRotoAiBackend, isRotoAiModelReady, resizeRotoAlphaMask, segmentRotoAiMatteFromRgba } from './engine/aiRotoSegmentation';
-import { loadNamedProject, loadProjectFromIndexedDb, requestPersistentProjectStorage, saveNamedProject, saveProjectToIndexedDb, saveProjectRecoveryPoint, loadProjectRecoveryPoint } from './engine/projectStorage';
+import { loadNamedProject, loadProjectFromIndexedDb, requestPersistentProjectStorage, saveNamedProject, saveProjectToIndexedDb, saveProjectRecoveryPoint } from './engine/projectStorage';
 import { AUTO_PROXY_MAX_HEIGHT, getVideoPosterSize, shouldAutoGenerateProxy } from './engine/automation';
 import { orderFusionEffectIds } from './engine/fusionGraph';
 import { evaluateColorNodeGraph } from './engine/colorGraph';
