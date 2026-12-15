@@ -306,6 +306,15 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [transitionDurationOverrides, setTransitionDurationOverrides] = useState<Record<string, string>>({});
   const [graphicExportSize, setGraphicExportSize] = useState<2048 | 4096>(2048);
   const [recordedSfxPresets, setRecordedSfxPresets] = useState<MotionPresetItem[]>([]);
+  const [sfxSourceFilter, setSfxSourceFilter] = useState<'All' | 'Recorded' | 'Procedural'>('All');
+  const [recentLibraryIds, setRecentLibraryIds] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('kinetix_library_recent_v1') || '[]');
+      return Array.isArray(saved) ? saved.filter((item): item is string => typeof item === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem('kinetix_library_favorites_v1') || '[]');
@@ -378,7 +387,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         if (cancelled || !Array.isArray(manifest.assets)) return;
         const baseUrl = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
         setRecordedSfxPresets(manifest.assets.filter((asset) => asset && typeof asset.file === 'string').map((asset) => ({
-          id: asset.id,
+          id: 'recorded-sfx-' + asset.id,
           name: asset.name,
           vendor: 'FX',
           category: 'Effects',
@@ -531,18 +540,28 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     });
   };
 
+  const recordLibraryUse = (id: string) => {
+    setRecentLibraryIds((current) => {
+      const next = [id, ...current.filter((item) => item !== id)].slice(0, 120);
+      try { window.localStorage.setItem('kinetix_library_recent_v1', JSON.stringify(next)); } catch { /* session ordering still works */ }
+      return next;
+    });
+  };
+
   const previewSfxPreset = (preset: MotionPresetItem) => {
+    recordLibraryUse(preset.id);
     if (preset.audioAssetUrl) onPreviewRecordedSfx?.(preset.audioAssetUrl);
     else if (preset.sfxPreset) onPreviewSfx(preset.sfxPreset);
   };
   const addSfxPreset = (preset: MotionPresetItem) => {
+    recordLibraryUse(preset.id);
     if (preset.audioAssetUrl) onAddRecordedSfxToTimeline?.(preset);
     else if (preset.sfxPreset) onAddSfxToTimeline(preset.sfxPreset);
   };
 
   const filteredPacks = useMemo(() => {
     const source = activeTab === 'sfx'
-      ? (recordedSfxPresets.length > 0 ? recordedSfxPresets : SFX_LIBRARY)
+      ? [...SFX_LIBRARY, ...recordedSfxPresets]
       : activeTab === 'transitions'
         ? TRANSITION_LIBRARY_ITEMS
         : activeTab === 'assets'
@@ -551,9 +570,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     const filtered = source.filter(
       (p) =>
         (activeTab !== 'sfx' || Boolean(p.sfxPreset || p.audioAssetUrl)) &&
+        (activeTab !== 'sfx' || sfxSourceFilter === 'All' ||
+          (sfxSourceFilter === 'Recorded' ? Boolean(p.audioAssetUrl) : Boolean(p.sfxPreset))) &&
         (vendorFilter === 'All' || p.vendor === vendorFilter) &&
         (activeTab !== 'packs' && activeTab !== 'assets' || categoryFilter === 'All' || p.category === categoryFilter) &&
-        (!favoritesOnly || activeTab === 'sfx' || favoriteIds.includes(p.id)) &&
+        (!favoritesOnly || favoriteIds.includes(p.id)) &&
         (!q ||
           p.name.toLowerCase().includes(q) ||
           p.vendor.toLowerCase().includes(q) ||
@@ -564,8 +585,15 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     if (sortMode === 'favorites') return filtered.sort((a, b) =>
       Number(favoriteIds.includes(b.id)) - Number(favoriteIds.includes(a.id)) || a.name.localeCompare(b.name)
     );
+    if (sortMode === 'recent') {
+      const recency = new Map(recentLibraryIds.map((id, index) => [id, index]));
+      return filtered.sort((a, b) =>
+        (recency.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (recency.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
+        a.name.localeCompare(b.name)
+      );
+    }
     return filtered;
-  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets]);
+  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets, sfxSourceFilter, recentLibraryIds]);
   const filteredEffectPresetGroups = Array.from(new Set(filteredEffectPresets.map((preset) =>
     EFFECT_LIBRARY.find((effect) => effect.type === preset.effectType)?.category ?? 'Looks'
   ))).map((category) => ({
@@ -576,7 +604,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   }));
   const visiblePackGroups = (() => {
     const visible = filteredPacks.slice(0, packLimit);
-    if (activeTab !== 'packs' && activeTab !== 'transitions') {
+    if (activeTab !== 'packs' && activeTab !== 'transitions' && activeTab !== 'assets') {
       return [{ category: '', items: visible }];
     }
     const grouped = new Map<string, MotionPresetItem[]>();
@@ -597,6 +625,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   };
   const startCatalogPresetDrag = (event: React.DragEvent<HTMLElement>, item: MotionPresetItem) => {
     const payload = getCatalogDragItem(item);
+    recordLibraryUse(item.id);
     event.dataTransfer.setData('application/x-kinetix-preset', JSON.stringify(payload));
     if (payload.category === 'Transition') event.dataTransfer.setData('application/x-kinetix-transition', 'true');
     event.dataTransfer.effectAllowed = 'copy';
@@ -1591,7 +1620,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                             <button
                               type="button"
                               disabled={needsSelectedClip}
-                              onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(getCatalogDragItem(preset), undefined, graphicExportSize); }}
+                              onClick={() => { recordLibraryUse(preset.id); setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(getCatalogDragItem(preset), undefined, graphicExportSize); }}
                               className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-35"
                             >{isAsset ? 'Add to Timeline' : 'Apply Preset'}</button>
                           </>
@@ -1612,7 +1641,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           <button
                             type="button"
                             disabled={needsSelectedClip}
-                            onClick={() => { setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(getCatalogDragItem(preset), undefined, graphicExportSize); }}
+                            onClick={() => { recordLibraryUse(preset.id); setExpandedPresetId(null); onPreviewCatalogPreset(null); onApplyCatalogPreset(getCatalogDragItem(preset), undefined, graphicExportSize); }}
                             className="ml-auto rounded bg-[#26364D] px-2.5 py-1 text-[10px] font-semibold text-[#BFDBFE] hover:bg-[#31517A] disabled:cursor-not-allowed disabled:opacity-35"
                           >{isAsset ? 'Add to Timeline' : 'Apply'}</button>
                         </>
