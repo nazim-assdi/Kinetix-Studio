@@ -1,6 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 type ProxyProgressUpdate = { assetId: string; progress: number };
+type NativeVideoFramePayload = {
+  key: string; sessionId: string; sequence: number; pts: number;
+  width: number; height: number; rgba: Uint8Array;
+};
 
 type RenderStream = 'video' | 'audio';
 type OpenFxOverlayCommand = {
@@ -49,6 +53,19 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   removeGeminiApiKey: (): Promise<boolean> => ipcRenderer.invoke('kinetix:remove-gemini-key'),
   listSystemFonts: (): Promise<string[]> => ipcRenderer.invoke('kinetix:list-system-fonts'),
   getFilePath: (file: File): string => webUtils.getPathForFile(file),
+  syncNativeVideoDecoder: (request: {
+    key: string; sourcePath: string; sourceTime: number; fps: number;
+    playbackRate: number; direction: 1 | -1; playing: boolean;
+  }): void => ipcRenderer.send('kinetix:native-video:sync', request),
+  ackNativeVideoFrame: (key: string, sessionId: string, sequence: number): void => {
+    ipcRenderer.send('kinetix:native-video:ack', { key, sessionId, sequence });
+  },
+  stopNativeVideoDecoder: (key: string): void => ipcRenderer.send('kinetix:native-video:stop', key),
+  onNativeVideoFrame: (callback: (frame: NativeVideoFramePayload) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, frame: NativeVideoFramePayload) => callback(frame);
+    ipcRenderer.on('kinetix:native-video:frame', listener);
+    return () => ipcRenderer.removeListener('kinetix:native-video:frame', listener);
+  },
   installTemporalRoto: (): Promise<{ installed: true; output: string }> =>
     ipcRenderer.invoke('kinetix:temporal-roto:install'),
   beginTemporalRoto: (request: { width: number; height: number; rgba: Uint8Array; alpha: Uint8Array }) =>

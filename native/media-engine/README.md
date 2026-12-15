@@ -15,6 +15,7 @@ The desktop media pipeline has three layers:
 
 ## Known limits
 
-- The interactive Program Monitor still uses Chromium for original-media playback and frame seeking; the persistent native playback decoder and renderer frame-cache integration are the next milestone.
-- The current compositing and IPC frame path is not a complete 10/16-bit/float colour pipeline.
+- The Program Monitor now has a persistent per-clip FFmpeg playback session for imported local video assets. Decoded 8-bit RGBA frames travel over Electron IPC with one-frame acknowledgements, a three-session cap, and a four-frame-per-clip renderer cache. Forward playback is rate-matched; reverse playback uses bounded 0.5-second decode windows; paused seeking requests a single frame.
+- Media without an authorized local `sourcePath`, unsupported decoder sessions, or unavailable FFmpeg still use the existing Chromium HTML video path. This keeps browser-only and legacy project media compatible.
+- The current RGBA IPC path still copies CPU memory. D3D11/WebGPU/Vulkan shared textures and a complete 10/16-bit/float preview/export pipeline are not implemented.
 - Hardware availability depends on FFmpeg compile options, GPU model, driver version and OS. A listed backend alone is not proof that the device can run it; Kinetix performs a runtime encoder smoke test and software fallback.

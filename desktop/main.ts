@@ -17,6 +17,7 @@ import { decodeAudioFileToFloat32Pcm, decodeAudioSegmentToMonoFloat32Pcm } from 
 import { isAllowedOfflineCoreRequest } from './offlineNetworkPolicy';
 import { TemporalRotoWorker, resolveTemporalRotoPaths } from './temporalRotoWorker';
 import { buildH264EncoderArgs, buildHardwareDecodeInputArgs, selectHardwareH264Encoder, summarizeFfmpegCapabilities, type H264EncoderId, type FfmpegRuntimeCapabilities } from './ffmpegCapabilities';
+import { NativeFrameDecoderManager, type NativeDecoderRequest } from './nativeFrameDecoder';
 
 let localServer: Server | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -213,6 +214,15 @@ function ffmpegExecutablePath(): string {
     ? path.join(process.resourcesPath, 'ffmpeg', executable)
     : path.join(app.getAppPath(), 'node_modules', 'ffmpeg-static', executable);
 }
+
+const nativeFrameDecoderManager = new NativeFrameDecoderManager(
+  ffmpegExecutablePath,
+  (frame) => {
+    const window = mainWindow;
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return;
+    window.webContents.send('kinetix:native-video:frame', frame);
+  },
+);
 
 let ffmpegCapabilitiesPromise: Promise<FfmpegRuntimeCapabilities> | null = null;
 const hardwareEncoderProbeCache = new Map<string, Promise<boolean>>();
@@ -1074,6 +1084,24 @@ function startFfmpegForSession(session: RenderSession): void {
   });
 }
 
+ipcMain.on('kinetix:native-video:sync', (event, request: NativeDecoderRequest) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  void nativeFrameDecoderManager.sync(request).catch((error) => {
+    console.warn('Native video decoder could not start:', error);
+  });
+});
+
+ipcMain.on('kinetix:native-video:ack', (event, payload: { key?: unknown; sessionId?: unknown; sequence?: unknown }) => {
+  if (event.sender !== mainWindow?.webContents) return;
+  if (typeof payload?.key !== 'string' || typeof payload.sessionId !== 'string' || !Number.isSafeInteger(payload.sequence)) return;
+  nativeFrameDecoderManager.ack(payload.key, payload.sessionId, Number(payload.sequence));
+});
+
+ipcMain.on('kinetix:native-video:stop', (event, key: unknown) => {
+  if (event.sender !== mainWindow?.webContents || typeof key !== 'string') return;
+  nativeFrameDecoderManager.stop(key);
+});
+
 ipcMain.handle('kinetix:proxy-generate', async (_event, request: ProxyMediaRequest) => {
   if (!proxyMediaManager) throw new Error('The native proxy media service is not ready.');
   if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Kinetix Editor window is not available.');
@@ -1914,6 +1942,7 @@ async function createMainWindow(): Promise<void> {
     }
   });
   mainWindow.on('closed', () => {
+    nativeFrameDecoderManager.stopAll();
     mainWindow = null;
     audioStudioActive = false;
   });
@@ -1946,6 +1975,7 @@ app.on('activate', () => {
 app.on('before-quit', () => {
   quitting = true;
   proxyMediaManager?.cancelAll();
+  nativeFrameDecoderManager.stopAll();
   temporalRotoWorker?.stop();
   temporalRotoWorker = null;
   // Native OFX code runs outside Electron. Stop every active worker before

@@ -835,6 +835,17 @@ export default function App() {
 
 
   const mediaCache = useMemo(() => createMediaCache(), []);
+  useEffect(() => {
+    const sourcePaths = mediaCache.nativeSourcePaths;
+    sourcePaths.clear();
+    assets.forEach((asset) => {
+      if (asset.kind !== 'video' || !asset.sourcePath) return;
+      sourcePaths.set(asset.id, asset.sourcePath);
+      if (asset.src) sourcePaths.set(asset.src, asset.sourcePath);
+      if (asset.proxySrc) sourcePaths.set(asset.proxySrc, asset.sourcePath);
+    });
+    return () => sourcePaths.clear();
+  }, [assets, mediaCache]);
   const portableMediaCacheRef = useRef(new Map<string, string>());
   const autosaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const autosaveRevisionRef = useRef(0);

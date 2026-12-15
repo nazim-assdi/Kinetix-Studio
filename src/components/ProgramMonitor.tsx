@@ -39,7 +39,7 @@ import {
 } from '../types/editor';
 import { formatTimecode } from '../engine/timecode';
 import { buildCanvasFontShorthand, ensureCanvasTextFontLoaded } from '../engine/textFonts';
-import { evaluateClipMask, evaluateClipTransform, getClipSourceElapsedTime } from '../engine/keyframes';
+import { evaluateClipMask, evaluateClipTransform, getClipLocalTime, getClipSourceElapsedTime, getClipSpeedAtLocalTime } from '../engine/keyframes';
 import { applyMotionPresetToClip } from '../data/motionPresets';
 import { applyCatalogMotionVariant, buildCatalogColorGrade } from '../engine/catalogVariants';
 import { DAVINCI_LUTS } from '../data/megaCatalog';
@@ -680,6 +680,78 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
   const [editingTimecode, setEditingTimecode] = useState(false);
   const [timecodeDraft, setTimecodeDraft] = useState(() => formatTimecode(playheadTime, composition.fps));
   const handleMediaLoaded = React.useCallback(() => setRenderTick((value) => value + 1), []);
+  const nativeDecoderKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const desktop = window.kinetixDesktop;
+    if (!desktop?.onNativeVideoFrame) return;
+    const unsubscribe = desktop.onNativeVideoFrame((frame) => {
+      try {
+        const bytes = frame.rgba instanceof Uint8Array ? frame.rgba : new Uint8Array(frame.rgba);
+        if (bytes.byteLength !== frame.width * frame.height * 4 || frame.width < 2 || frame.height < 2) return;
+        const canvas = document.createElement('canvas');
+        canvas.width = frame.width;
+        canvas.height = frame.height;
+        const context = canvas.getContext('2d');
+        if (!context) return;
+        const pixels = new Uint8ClampedArray(bytes.byteLength);
+        pixels.set(bytes);
+        context.putImageData(new ImageData(pixels, frame.width, frame.height), 0, 0);
+        const previous = mediaCache.nativeVideoFrames.get(frame.key) ?? [];
+        if (!mediaCache.nativeVideoFrames.has(frame.key) && mediaCache.nativeVideoFrames.size >= 3) {
+          const oldestKey = mediaCache.nativeVideoFrames.keys().next().value;
+          if (oldestKey) mediaCache.nativeVideoFrames.delete(oldestKey);
+        }
+        mediaCache.nativeVideoFrames.set(frame.key, [...previous, {
+          pts: frame.pts, sequence: frame.sequence, canvas,
+        }].slice(-4));
+        handleMediaLoaded();
+      } finally {
+        desktop.ackNativeVideoFrame(frame.key, frame.sessionId, frame.sequence);
+      }
+    });
+    return unsubscribe;
+  }, [mediaCache, handleMediaLoaded]);
+
+  useEffect(() => {
+    const desktop = window.kinetixDesktop;
+    if (!desktop?.syncNativeVideoDecoder) return;
+    const videoTracks = tracks.filter((track) => track.kind === 'video');
+    const hasSoloVideo = videoTracks.some((track) => track.solo);
+    const visibleTrackIds = new Set(videoTracks
+      .filter((track) => track.visible !== false && (!hasSoloVideo || track.solo))
+      .map((track) => track.id));
+    const requests = clips.flatMap((clip) => {
+      if (clip.kind !== 'video' || clip.enabled === false || !clip.src || !visibleTrackIds.has(clip.trackId) ||
+          playheadTime < clip.start || playheadTime > clip.start + clip.duration) return [];
+      const sourcePath = mediaCache.nativeSourcePaths.get(clip.assetId) ?? mediaCache.nativeSourcePaths.get(clip.src);
+      if (!sourcePath) return [];
+      const clipTime = Math.max(0, Math.min(clip.duration, playheadTime - clip.start));
+      return [{
+        key: clip.id,
+        sourcePath,
+        sourceTime: Math.max(0, clip.sourceIn + getClipLocalTime(clip, playheadTime)),
+        fps: composition.fps,
+        playbackRate: getClipSpeedAtLocalTime(clip, clipTime),
+        direction: clip.reversed ? -1 as const : 1 as const,
+        playing: isPlaying,
+      }];
+    });
+    const nextKeys = new Set(requests.map((request) => request.key));
+    nativeDecoderKeysRef.current.forEach((key) => {
+      if (nextKeys.has(key)) return;
+      desktop.stopNativeVideoDecoder(key);
+      mediaCache.nativeVideoFrames.delete(key);
+    });
+    nativeDecoderKeysRef.current = nextKeys;
+    requests.forEach((request) => desktop.syncNativeVideoDecoder(request));
+  }, [clips, tracks, playheadTime, isPlaying, composition.fps, mediaCache]);
+
+  useEffect(() => () => {
+    nativeDecoderKeysRef.current.forEach((key) => window.kinetixDesktop?.stopNativeVideoDecoder(key));
+    nativeDecoderKeysRef.current.clear();
+    mediaCache.nativeVideoFrames.clear();
+  }, [mediaCache]);
+
   const textFontLoadSignature = clips
     .filter((clip) => clip.kind === 'text' && clip.textProps)
     .map((clip) => {

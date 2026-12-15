@@ -85,8 +85,12 @@ type NativeOpenFxOverlayCommand = {
   stipple: number;
 };
 
+export type NativeVideoFrame = { pts: number; sequence: number; canvas: HTMLCanvasElement };
+
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
+  nativeSourcePaths: Map<string, string>;
+  nativeVideoFrames: Map<string, NativeVideoFrame[]>;
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
   textFluidPreviews: Map<string, TextFluidPreviewCache>;
@@ -110,6 +114,8 @@ export interface MediaCache {
 export function createMediaCache(): MediaCache {
   return {
     images: new Map(),
+    nativeSourcePaths: new Map(),
+    nativeVideoFrames: new Map(),
     videos: new Map(),
     scratch: new Map(),
     textFluidPreviews: new Map(),
@@ -873,8 +879,22 @@ function getOrLoadVideo(
   isPlaying: boolean,
   onReady?: () => void,
   playbackRate = 1,
-  reversed = false
-): HTMLVideoElement | null {
+  reversed = false,
+  nativeKey = src
+): HTMLVideoElement | HTMLCanvasElement | null {
+  const nativeFrames = cache.nativeVideoFrames.get(nativeKey);
+  if (nativeFrames?.length) {
+    const browserVideo = cache.videos.get(src);
+    if (browserVideo && !browserVideo.paused) browserVideo.pause();
+    let nearest: (typeof nativeFrames)[number] | null = null;
+    let nearestDelta = Number.POSITIVE_INFINITY;
+    nativeFrames.forEach((frame) => {
+      const delta = Math.abs(frame.pts - localMediaTime);
+      if (delta < nearestDelta) { nearest = frame; nearestDelta = delta; }
+    });
+    const tolerance = Math.max(0.08, Math.min(0.2, playbackRate * 0.1));
+    if (nearest && nearestDelta <= tolerance) return nearest.canvas;
+  }
   let video = cache.videos.get(src);
   if (!video) {
     video = document.createElement('video');
@@ -931,7 +951,7 @@ export function captureClipFrameForRotoBrush(
 ): HTMLCanvasElement | null {
   if (!clip.src || (clip.kind !== 'image' && clip.kind !== 'video')) return null;
   const localTime = getClipLocalTime(clip, playheadTime);
-  let source: HTMLImageElement | HTMLVideoElement | null = null;
+  let source: CanvasImageSource | null = null;
   let sourceWidth = 0, sourceHeight = 0;
   if (clip.kind === 'image') {
     const image = getOrLoadImage(cache, clip.src, onMediaLoaded);
@@ -948,12 +968,13 @@ export function captureClipFrameForRotoBrush(
       false,
       onMediaLoaded,
       getClipSpeedAtLocalTime(clip, timelineLocal),
-      Boolean(clip.reversed)
+      Boolean(clip.reversed),
+      clip.id
     );
-    if (!video || video.readyState < 2) return null;
+    if (!video) return null;
     source = video;
-    sourceWidth = video.videoWidth;
-    sourceHeight = video.videoHeight;
+    sourceWidth = 'videoWidth' in video ? video.videoWidth : video.width;
+    sourceHeight = 'videoHeight' in video ? video.videoHeight : video.height;
   }
   if (!source || sourceWidth < 2 || sourceHeight < 2) return null;
   const analysisScale = Math.min(1, 512 / Math.max(composition.width, composition.height));
@@ -2496,7 +2517,7 @@ function applyPostOverlays(
 
 function applyKeyingToSource(
   cache: MediaCache,
-  source: HTMLImageElement | HTMLVideoElement,
+  source: CanvasImageSource,
   w: number,
   h: number,
   effect: EffectItem,
@@ -3678,13 +3699,16 @@ export function renderCompositionFrame(options: RenderOptions): BoundingBox | nu
         isPlaying,
         onMediaLoaded,
         mediaSpeed,
-        Boolean(clip.reversed)
+        Boolean(clip.reversed),
+        clip.id
       );
       if (video) {
         const fitMode = composition.fitMode ?? 'contain';
+        const mediaWidth = 'videoWidth' in video ? video.videoWidth : video.width;
+        const mediaHeight = 'videoHeight' in video ? video.videoHeight : video.height;
         const mediaSize = getFittedMediaSize(
-          video.videoWidth || width,
-          video.videoHeight || height,
+          mediaWidth || width,
+          mediaHeight || height,
           width,
           height,
           fitMode
