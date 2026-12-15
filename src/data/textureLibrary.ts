@@ -1,9 +1,10 @@
 import type { MotionPresetItem } from '../types/editor';
+import { SURFACE_CONCEPTS, SURFACE_CATEGORIES, type SurfacePattern } from './surfaceConceptCatalog';
 
 export interface ProceduralTexturePreset {
   id: string;
-  familyId: string;
-  familyName: string;
+  category: string;
+  categoryId: string;
   name: string;
   description: string;
   index: number;
@@ -11,83 +12,56 @@ export interface ProceduralTexturePreset {
   scale: number;
   roughness: number;
   palette: readonly [number, number, number, number, number, number];
-  pattern: 'stone' | 'marble' | 'wood' | 'metal' | 'fabric' | 'paper' | 'tile' | 'glass' | 'organic' | 'grunge' | 'water' | 'digital' | 'geometric' | 'rubber' | 'sand';
+  pattern: SurfacePattern;
 }
 
-const families: Array<{
-  id: string; name: string; pattern: ProceduralTexturePreset['pattern'];
-  palette: readonly [number, number, number, number, number, number];
-  roughness: number; description: string;
-}> = [
-  { id: 'concrete', name: 'Concrete & Cement', pattern: 'stone', palette: [78, 78, 76, 184, 181, 170], roughness: .92, description: 'Architectural concrete, poured cement and aggregate surfaces' },
-  { id: 'marble', name: 'Marble & Veined Stone', pattern: 'marble', palette: [54, 62, 72, 226, 221, 211], roughness: .24, description: 'Luxury marble with fine mineral veins and natural depth' },
-  { id: 'granite', name: 'Granite & Terrazzo', pattern: 'stone', palette: [48, 51, 54, 190, 184, 166], roughness: .72, description: 'Granular granite, speckled terrazzo and composite stone' },
-  { id: 'slate', name: 'Slate & Shale', pattern: 'stone', palette: [25, 37, 48, 132, 145, 151], roughness: .84, description: 'Layered slate, dark shale and cleft stone' },
-  { id: 'sandstone', name: 'Sandstone & Limestone', pattern: 'sand', palette: [105, 78, 50, 222, 194, 147], roughness: .88, description: 'Sedimentary stone, warm limestone and carved sandstone' },
-  { id: 'oak', name: 'Oak & Natural Timber', pattern: 'wood', palette: [54, 29, 14, 190, 125, 65], roughness: .72, description: 'Natural oak grain, timber pores and saw-cut wood' },
-  { id: 'walnut', name: 'Walnut & Dark Wood', pattern: 'wood', palette: [28, 16, 12, 126, 76, 43], roughness: .58, description: 'Rich walnut, dark hardwood and figured veneer' },
-  { id: 'bamboo', name: 'Bamboo & Rattan', pattern: 'wood', palette: [74, 67, 34, 205, 181, 111], roughness: .68, description: 'Bamboo fibers, cane and woven rattan' },
-  { id: 'aluminum', name: 'Brushed Aluminum', pattern: 'metal', palette: [63, 72, 83, 215, 222, 228], roughness: .28, description: 'Anodized and brushed aluminium with directional grain' },
-  { id: 'steel', name: 'Steel & Stainless', pattern: 'metal', palette: [35, 43, 53, 180, 192, 201], roughness: .3, description: 'Stainless steel, cold rolled metal and satin steel' },
-  { id: 'copper', name: 'Copper & Brass', pattern: 'metal', palette: [54, 30, 18, 208, 139, 82], roughness: .38, description: 'Copper, brass, bronze and warm metal patina' },
-  { id: 'rust', name: 'Rust & Corroded Metal', pattern: 'grunge', palette: [45, 24, 14, 184, 103, 51], roughness: .95, description: 'Oxidized metal, rust bloom and corroded industrial surfaces' },
-  { id: 'leather', name: 'Leather & Suede', pattern: 'organic', palette: [35, 20, 14, 153, 97, 59], roughness: .76, description: 'Fine leather pores, suede nap and embossed hides' },
-  { id: 'denim', name: 'Denim & Canvas', pattern: 'fabric', palette: [14, 32, 56, 105, 138, 171], roughness: .9, description: 'Denim weave, canvas, twill and heavy cotton' },
-  { id: 'linen', name: 'Linen & Silk', pattern: 'fabric', palette: [88, 79, 64, 230, 220, 194], roughness: .54, description: 'Natural linen, silk, satin and woven cloth' },
-  { id: 'wool', name: 'Wool & Knit', pattern: 'fabric', palette: [55, 48, 43, 185, 170, 151], roughness: .98, description: 'Wool fibers, knit loops, felt and carpet pile' },
-  { id: 'paper', name: 'Paper & Cardstock', pattern: 'paper', palette: [115, 104, 82, 244, 235, 213], roughness: .82, description: 'Uncoated paper, handmade stock, pulp and cardboard' },
-  { id: 'ceramic', name: 'Ceramic & Porcelain', pattern: 'tile', palette: [72, 86, 96, 230, 229, 217], roughness: .22, description: 'Glazed ceramic, porcelain, enamel and fired clay' },
-  { id: 'brick', name: 'Brick & Masonry', pattern: 'tile', palette: [66, 30, 21, 184, 98, 65], roughness: .94, description: 'Brickwork, mortar, masonry and reclaimed brick' },
-  { id: 'glass', name: 'Glass & Crystal', pattern: 'glass', palette: [45, 91, 111, 206, 232, 237], roughness: .1, description: 'Frosted, etched, translucent and faceted glass' },
-  { id: 'ice', name: 'Ice & Frost', pattern: 'glass', palette: [100, 145, 169, 238, 250, 255], roughness: .16, description: 'Ice crystals, frost bloom and frozen surfaces' },
-  { id: 'water', name: 'Water & Liquid', pattern: 'water', palette: [5, 38, 61, 67, 163, 190], roughness: .08, description: 'Ripples, liquid caustics and flowing water' },
-  { id: 'sand', name: 'Sand & Soil', pattern: 'sand', palette: [75, 54, 33, 210, 177, 126], roughness: .98, description: 'Fine sand, earth, soil, gravel and sediment' },
-  { id: 'plaster', name: 'Plaster & Paint', pattern: 'organic', palette: [66, 66, 62, 226, 220, 204], roughness: .78, description: 'Painted walls, stucco, plaster and limewash' },
-  { id: 'grunge', name: 'Grunge & Distressed', pattern: 'grunge', palette: [25, 25, 25, 172, 147, 118], roughness: .98, description: 'Scratches, dust, stains, peeling paint and distressed overlays' },
-];
-
-const variants = [
-  'Micro Grain', 'Fine Grain', 'Medium Grain', 'Coarse Grain', 'Soft Noise',
-  'Natural Variation', 'Aged Surface', 'Weathered Surface', 'Polished Finish', 'Satin Finish',
-  'Matte Finish', 'Rough Finish', 'Fine Pores', 'Deep Pores', 'Linear Grain',
-  'Cross Grain', 'Broken Veins', 'Fine Veins', 'Clouded Veins', 'Speckled Detail',
-  'Dense Detail', 'Sparse Detail', 'Soft Relief', 'Deep Relief', 'Worn Edges',
-  'Industrial Finish', 'Studio Finish', 'Architectural Finish', 'Premium Finish', 'Vintage Finish',
-  'Clean Sample', 'Organic Sample', 'Directional Pattern', 'Random Pattern', 'Layered Pattern',
-  'High Contrast', 'Low Contrast', 'Warm Variation', 'Cool Variation', 'Signature Finish',
-];
-
-const presets: ProceduralTexturePreset[] = [];
-const catalog: MotionPresetItem[] = [];
-let serial = 1;
-for (const family of families) {
-  for (let variant = 0; variant < variants.length; variant++) {
-    const id = 'texture_' + family.id + '_' + String(variant + 1).padStart(2, '0');
-    const seed = 7919 * serial + 104729 * (variant + 1);
-    const scale = 0.65 + ((variant * 17) % 41) / 18;
-    const roughness = Math.max(0.04, Math.min(1, family.roughness + (((variant * 7) % 13) - 6) / 100));
-    const item: ProceduralTexturePreset = {
-      id, familyId: family.id, familyName: family.name,
-      name: family.name + ' · ' + variants[variant] + ' ' + String(variant + 1).padStart(2, '0'),
-      description: family.description + '. ' + variants[variant] + ' procedural variant with seamless pattern sampling, adjustable scale and physically-based roughness metadata.',
-      index: variant + 1, seed, scale, roughness, palette: family.palette, pattern: family.pattern,
-    };
-    presets.push(item);
-    catalog.push({
-      id: 'lib_' + id,
-      name: item.name,
-      vendor: 'FX',
-      category: 'Textures',
-      description: item.description,
-      accentColor: '#' + family.palette.slice(3, 6).map((v) => Math.round(v).toString(16).padStart(2, '0')).join(''),
-      texturePresetId: id,
-    });
-    serial++;
+function hashString(value: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index++) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
   }
+  return hash >>> 0;
+}
+
+const presets: ProceduralTexturePreset[] = SURFACE_CONCEPTS.map((concept, index) => {
+  const seed = hashString(concept.category + '|' + concept.name);
+  const scale = 0.58 + (seed % 2731) / 1000;
+  const roughness = Math.max(0.04, Math.min(1, concept.roughness + (((seed >>> 9) % 17) - 8) / 180));
+  return {
+    id: 'texture_' + String(index + 1).padStart(4, '0'),
+    category: concept.category,
+    categoryId: concept.categoryId,
+    name: concept.name,
+    description: concept.name + ' — ' + concept.category +
+      '. Individually named procedural surface with its own deterministic grain, relief, scale, roughness and seamless material pattern.',
+    index: index + 1,
+    seed,
+    scale,
+    roughness,
+    palette: concept.palette,
+    pattern: concept.pattern,
+  };
+});
+
+if (presets.length !== 1000 ||
+  new Set(presets.map((preset) => preset.categoryId + '|' + preset.name)).size !== 1000 ||
+  new Set(presets.map((preset) => preset.seed)).size !== 1000) {
+  throw new Error('Kinetix must expose 1,000 individually seeded and named material concepts.');
 }
 
 export const PROCEDURAL_TEXTURE_PRESETS: readonly ProceduralTexturePreset[] = presets;
-export const PROCEDURAL_TEXTURE_CATALOG: MotionPresetItem[] = catalog;
+export const PROCEDURAL_TEXTURE_CATEGORIES = SURFACE_CATEGORIES;
+export const PROCEDURAL_TEXTURE_CATALOG: MotionPresetItem[] = presets.map((preset) => ({
+  id: 'lib_' + preset.id,
+  name: preset.name,
+  vendor: 'FX',
+  category: 'Textures',
+  assetSubcategory: preset.category,
+  description: preset.description,
+  accentColor: '#' + preset.palette.slice(3, 6).map((value) => Math.round(value).toString(16).padStart(2, '0')).join(''),
+  texturePresetId: preset.id,
+}));
 
 const thumbnailCache = new Map<string, string>();
 
@@ -116,7 +90,11 @@ function smoothStep(a: number, b: number, x: number): number {
 export function renderProceduralTextureDataUrl(presetId: string, size = 256): string | null {
   const cached = thumbnailCache.get(presetId + ':' + size);
   if (cached) return cached;
-  const preset = presets.find((item) => item.id === presetId);
+  const exactPreset = presets.find((item) => item.id === presetId);
+  const legacyId = /^texture_(.+)_([0-9]{2})$/.exec(presetId);
+  const preset = exactPreset ?? (legacyId
+    ? presets[hashString(legacyId[1] + ':' + legacyId[2]) % presets.length]
+    : undefined);
   if (!preset || typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = size; canvas.height = size;
@@ -124,7 +102,7 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
   if (!context) return null;
   const image = context.createImageData(size, size);
   const [r0, g0, b0, r1, g1, b1] = preset.palette;
-  const timeSeed = preset.seed % 997;
+  const timeSeed = preset.seed % 1000003
   const freq = Math.max(2, Math.round(7 * preset.scale));
   for (let y = 0; y < size; y++) {
     const v = y / size;
@@ -137,18 +115,18 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
       const broad = n0 * 0.5 + n1 * 0.27 + n2 * 0.15 + n3 * 0.08;
       const detail = n2 * 0.65 + n3 * 0.35;
       let pattern = broad;
-      const grain = preset.scale * (0.6 + (preset.index % 7) * 0.08);
+      const grain = preset.scale * (0.6 + (preset.seed % 7) * 0.08);
       if (preset.pattern === 'wood') {
         const warp = (n0 - 0.5) * 0.2 + (n1 - 0.5) * 0.08;
-        const grainCycles = 9 + (preset.index % 9);
+        const grainCycles = 9 + (preset.seed % 9);
         const phase = (v * grainCycles + warp * 0.16 + n2 * 0.025) * Math.PI * 2;
         pattern = 0.52 + 0.23 * Math.sin(phase) + (n2 - 0.5) * 0.5;
       } else if (preset.pattern === 'metal') {
-        const axis = preset.index % 2 ? v : u;
-        const cycles = 18 + (preset.index % 17);
+        const axis = preset.seed % 2 ? v : u;
+        const cycles = 18 + (preset.seed % 17);
         pattern = 0.54 + (n3 - 0.5) * 0.35 + Math.sin(axis * cycles * Math.PI * 2) * 0.055;
       } else if (preset.pattern === 'fabric') {
-        const cycles = 24 + (preset.index % 17);
+        const cycles = 24 + (preset.seed % 17);
         const gx = Math.pow(Math.max(0, Math.cos(u * cycles * Math.PI * 2)), 12);
         const gy = Math.pow(Math.max(0, Math.cos(v * cycles * Math.PI * 2)), 12);
         pattern = 0.4 + (gx + gy) * 0.19 + broad * 0.25;
@@ -156,7 +134,7 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
         const vein = Math.abs(Math.sin((u * 7 + v * 4 + (n0 - 0.5) * 1.8) * Math.PI * 2 + n1 * 3));
         pattern = 0.62 - smoothStep(0.0, 0.22, vein) * 0.25 + broad * 0.22;
       } else if (preset.pattern === 'tile') {
-        const cells = 4 + (preset.index % 8);
+        const cells = 4 + (preset.seed % 8);
         const gx = Math.min(u * cells % 1, 1 - (u * cells % 1));
         const gy = Math.min(v * cells % 1, 1 - (v * cells % 1));
         const grout = Math.min(gx, gy);
@@ -178,20 +156,20 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
         const fiber = Math.sin((u * 6 + v * 11 + n1 * 0.4) * Math.PI * 2) * 0.06;
         pattern = 0.5 + broad * 0.34 + fiber + (n3 - 0.5) * 0.18;
       } else if (preset.pattern === 'digital') {
-        const cells = 12 + (preset.index % 13);
+        const cells = 12 + (preset.seed % 13);
         const cellX = Math.floor(u * cells) % cells;
         const cellY = Math.floor(v * cells) % cells;
         const cellNoise = valueNoise(u, v, cells, timeSeed + 77);
         const stepped = Math.round(cellNoise * 8) / 8;
         pattern = 0.5 + broad * 0.25 + (stepped - 0.5) * 0.45;
       } else if (preset.pattern === 'geometric') {
-        const cycles = 4 + (preset.index % 8);
+        const cycles = 4 + (preset.seed % 8);
         const gx = Math.abs(Math.sin(u * Math.PI * 2 * cycles));
         const gy = Math.abs(Math.sin(v * Math.PI * 2 * cycles));
         pattern = 0.35 + Math.min(gx, gy) * 0.45 + broad * 0.2;
       } else if (preset.pattern === 'rubber') {
-        const xCycles = 8 + (preset.index % 7);
-        const yCycles = 3 + (preset.index % 5);
+        const xCycles = 8 + (preset.seed % 7);
+        const yCycles = 3 + (preset.seed % 5);
         const ridges = Math.sin((u * xCycles + v * yCycles) * Math.PI * 2);
         pattern = 0.42 + ridges * 0.08 + broad * 0.45;
       } else if (preset.pattern === 'organic') {
