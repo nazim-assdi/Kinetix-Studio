@@ -986,3 +986,82 @@ input[type='range'].studio-slider::-moz-range-thumb {
   .kinetix-inspector-suggestion { flex-wrap:wrap; }
   .kinetix-inspector-suggestion > button { margin-left:33px; }
 }
+
+
+/* Kinetix Studio · minimal chrome across the complete workspace */
+.kinetix-app-root { background:#0c1118 !important; color:#dce5f0; }
+.kinetix-app-toolbar {
+  height:46px;
+  gap:6px;
+  padding-left:9px;
+  background:#121a25 !important;
+  border-bottom:1px solid rgba(132,157,188,.16) !important;
+  box-shadow:0 3px 10px rgba(0,0,0,.18);
+}
+.kinetix-app-toolbar [data-toolbar-section="navigation"] { gap:7px; }
+.kinetix-app-toolbar [data-toolbar-section="navigation"] > nav[aria-label="Workspace Presets"],
+.kinetix-app-toolbar [data-toolbar-section="editing"] [role="toolbar"] {
+  border-color:rgba(133,159,190,.15);
+  border-radius:6px;
+  background:#0d151f;
+}
+.kinetix-app-toolbar [data-toolbar-section="editing"] [role="toolbar"] button[aria-pressed="true"] {
+  background:#254363;
+  box-shadow:inset 0 0 0 1px rgba(129,180,235,.18);
+}
+.kinetix-app-toolbar [data-toolbar-action="save"] { box-shadow:none; }
+.kinetix-app-toolbar [data-kinetix-toolbar-dropdown="menu"] {
+  border-color:rgba(133,159,190,.2) !important;
+  border-radius:8px !important;
+  background:#172230 !important;
+  box-shadow:0 12px 32px rgba(0,0,0,.38);
+  backdrop-filter:blur(12px);
+}
+.kinetix-app-stage { background:#0b1118 !important; }
+.kinetix-dock-panel {
+  border:1px solid rgba(132,157,188,.17) !important;
+  border-radius:8px !important;
+  background:#111a25 !important;
+  box-shadow:0 8px 24px rgba(0,0,0,.24) !important;
+}
+.kinetix-dock-panel-header {
+  min-height:30px;
+  background:#172332 !important;
+  border-bottom:1px solid rgba(132,157,188,.12) !important;
+  color:#c8d6e6 !important;
+}
+.kinetix-dock-panel-content { background:#0f1721 !important; }
+.kinetix-dock-panel [data-dock-tab="true"][aria-pressed="true"] {
+  color:#e4effd !important;
+  background:#1d3045 !important;
+  border-color:rgba(120,167,220,.24) !important;
+  box-shadow:none;
+}
+.kinetix-library-shell,
+.kinetix-effect-controls {
+  border-color:rgba(132,157,188,.17) !important;
+  background:#101923 !important;
+}
+.kinetix-library-tabbar { background:#121d2a; }
+.kinetix-library-search { background:#121d2a; }
+.kinetix-library-card,
+.kinetix-effect-library-card,
+.kinetix-effect-stack-card {
+  border-radius:7px;
+  box-shadow:none;
+}
+.kinetix-app-footer {
+  height:25px;
+  background:#101720 !important;
+  border-top:1px solid rgba(132,157,188,.12) !important;
+  box-shadow:none !important;
+  color:#8395aa !important;
+}
+.kinetix-app-footer strong { color:#b9c8da !important; }
+.timeline-zoom-scrollbar,
+.timeline-zoom-scrollbar-vertical { opacity:.86; }
+.kinetix-app-root ::selection { color:#f5f9ff; background:rgba(81,139,204,.38); }
+@media (max-width:1100px) {
+  .kinetix-app-toolbar { height:44px; gap:4px; padding-left:6px; }
+  .kinetix-app-toolbar [data-toolbar-section="editing"] { max-width:40%; }
+}
