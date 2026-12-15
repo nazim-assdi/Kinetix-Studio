@@ -538,7 +538,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       : playheadTime >= selectedClip.start + selectedClip.duration - 0.0005
         ? 'after'
         : 'inside';
-  const skippedSelectionCount = Math.max(0, selectedInspectorClipIds.length - compatibleSelectedIds.length);
+  const skippedSelectionCount = Math.max(0, selectedInspectorClipIds.length - editableSelectedIds.length);
   React.useEffect(() => {
     try { window.localStorage.setItem('kinetix-inspector-favorites', JSON.stringify(favoriteProperties)); } catch { /* storage may be unavailable */ }
   }, [favoriteProperties]);
@@ -2206,10 +2206,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <p className="text-[9px] leading-4 text-[#74859B]">The font file is embedded in this text layer. Its vector outlines create real extruded glyph meshes; a CPU depth fallback preserves the chosen font when WebGL is unavailable.</p>
               </div>
               <label className="text-[10px] text-[#9BA1AD]">Alignment
-                <select aria-label="Text Alignment" value={selectedClip.textProps.align}
+                <select aria-label="Text Alignment" value={textBatch.align.mixed ? '' : selectedClip.textProps.align}
                   onChange={(e) => updateSelectedTextProps({ align: e.target.value as 'left' | 'center' | 'right' | 'justify' })}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white">
-                  <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option>
+                  <option value="" disabled>Mixed values</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option>
                 </select>
               </label>
             <div className="grid grid-cols-2 gap-2">
@@ -2723,7 +2723,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 className="bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-xs text-[#E6E8EC]"
               >
                 <optgroup label="Basic">
-                  <option value="rect">Rectangle</option>
+                  <option value="" disabled>Mixed values</option>
+                <option value="rect">Rectangle</option>
                   <option value="rounded-rect">Rounded Rectangle</option>
                   <option value="circle">Circle</option>
                   <option value="ellipse">Ellipse</option>
@@ -2797,7 +2798,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   ><Diamond className="w-3 h-3 fill-current" /></button>
                 </div>
                 <span className="font-mono-tabular text-[#14B8A6]">
-                  {Math.round((currentTransform.volume ?? selectedClip.volume))}%
+                  {audioBatch.volume.mixed ? 'Mixed' : Math.round((currentTransform.volume ?? selectedClip.volume)) + '%'}
                 </span>
               </div>
               <ScrubbyNumberInput ariaLabel="Audio Volume" step={1} unit="%" value={audioBatch.volume.value} mixed={audioBatch.volume.mixed}
@@ -2807,7 +2808,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="rounded border border-[#2B303A] bg-[#111215] p-2 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-[11px] text-[#C8CDD6]">Noise Reduction</label>
-                <span className="text-[10px] font-mono-tabular text-[#14B8A6]">{selectedClip.noiseReduction ?? 0}%</span>
+                <span className="text-[10px] font-mono-tabular text-[#14B8A6]">{audioBatch.noiseReduction.mixed ? 'Mixed' : (selectedClip.noiseReduction ?? 0) + '%'}</span>
               </div>
               <ScrubbyNumberInput ariaLabel="Audio Noise Reduction" step={1} unit="%" value={audioBatch.noiseReduction.value} mixed={audioBatch.noiseReduction.mixed}
                 onChange={(value) => updateSelectedAudioProps({ noiseReduction: value })}
@@ -2843,7 +2844,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <div>
                     <div className="flex justify-between text-[10px] mb-1">
                       <span className="text-[#9BA1AD]">Duck Amount</span>
-                      <span className="font-mono-tabular text-[#14B8A6]">{selectedClip.duckingAmount ?? 12} dB</span>
+                      <span className="font-mono-tabular text-[#14B8A6]">{audioBatch.duckingAmount.mixed ? 'Mixed' : (selectedClip.duckingAmount ?? 12) + ' dB'}</span>
                     </div>
                     <ScrubbyNumberInput ariaLabel="Voiceover Ducking Amount" step={1} unit="dB" value={audioBatch.duckingAmount.value} mixed={audioBatch.duckingAmount.mixed}
                       onChange={(value) => updateSelectedAudioProps({ duckingAmount: value })}
@@ -2855,7 +2856,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
-                  Fade In ({selectedClip.fadeIn.toFixed(1)}s)
+                  Fade In ({audioBatch.fadeIn.mixed ? 'Mixed' : selectedClip.fadeIn.toFixed(1) + 's'})
                 </label>
                 <ScrubbyNumberInput ariaLabel="Audio Fade In" step={0.1} unit="s" value={audioBatch.fadeIn.value} mixed={audioBatch.fadeIn.mixed}
                   onChange={(value) => updateSelectedAudioProps({ fadeIn: value })}
@@ -2863,7 +2864,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </div>
               <div>
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
-                  Fade Out ({selectedClip.fadeOut.toFixed(1)}s)
+                  Fade Out ({audioBatch.fadeOut.mixed ? 'Mixed' : selectedClip.fadeOut.toFixed(1) + 's'})
                 </label>
                 <ScrubbyNumberInput ariaLabel="Audio Fade Out" step={0.1} unit="s" value={audioBatch.fadeOut.value} mixed={audioBatch.fadeOut.mixed}
                   onChange={(value) => updateSelectedAudioProps({ fadeOut: value })}
@@ -2878,17 +2879,11 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
           <div data-inspector-category="effects" data-inspector-search-group className="p-3 space-y-2.5" data-inspector-section-id="mask">
             {renderInspectorSectionTools('mask')}
             {(() => {
-              const mask: LayerMask = evaluateClipMask(selectedClip, playheadTime) ?? selectedClip.mask ?? {
-                enabled: false,
-                shape: 'rect',
-                x: 0,
-                y: 0,
-                width: 65,
-                height: 65,
-                feather: 0,
-                inverted: false,
-                opacity: 100,
+              const fallbackMask: LayerMask = {
+                enabled: false, shape: 'rect', x: 0, y: 0, width: 65, height: 65,
+                feather: 0, inverted: false, opacity: 100,
               };
+              const mask: LayerMask = evaluateClipMask(selectedClip, playheadTime) ?? selectedClip.mask ?? fallbackMask;
               const patchMask = (patch: Partial<LayerMask>) => updateSelectedMask(patch);
               const renderMaskField = (
                 label: string,
@@ -2899,6 +2894,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 step = 1
               ) => {
                 const value = mask[field];
+                const maskBatch = getBatchNumberState((clip) => {
+                  const currentMask = evaluateClipMask(clip, playheadTime) ?? clip.mask ?? fallbackMask;
+                  return currentMask[field];
+                }, value, compatibleSelectedIds);
                 const keyframes = selectedClip.keyframes[prop] ?? [];
                 const keyframingActive = keyframes.length > 0;
                 const hasKeyframeHere = keyframes.some((key) => Math.abs(key.time - localTime) <= 0.0005);
@@ -2906,12 +2905,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <div key={prop} className="min-w-0">
                     <div className="mb-1 flex items-center justify-between gap-1">
                       <label className="truncate text-[10px] text-[#9BA1AD]">
-                        {label} ({Number(value.toFixed(1))}{field === 'width' || field === 'height' || field === 'x' || field === 'y' || field === 'opacity' ? '%' : 'px'})
+                        {label} ({maskBatch.mixed ? 'Mixed' : Number(maskBatch.value.toFixed(1))}{field === 'width' || field === 'height' || field === 'x' || field === 'y' || field === 'opacity' ? '%' : 'px'})
                       </label>
                       <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => onToggleStopwatch(selectedClip.id, prop)}
+                          onClick={() => compatibleSelectedIds.forEach((id) => onToggleStopwatch(id, prop))}
                           title={`Toggle ${label} keyframing`}
                           aria-label={`Toggle ${label} keyframing`}
                           aria-pressed={keyframingActive}
@@ -2921,7 +2920,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => onToggleKeyframeAtPlayhead(selectedClip.id, prop)}
+                          onClick={() => compatibleSelectedIds.forEach((id) => onToggleKeyframeAtPlayhead(id, prop))}
                           title={hasKeyframeHere ? `Remove ${label} keyframe` : `Add ${label} keyframe at playhead`}
                           aria-label={`${hasKeyframeHere ? 'Remove' : 'Add'} ${label} keyframe at playhead`}
                           aria-pressed={hasKeyframeHere}
