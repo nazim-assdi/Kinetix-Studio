@@ -75,7 +75,7 @@ import { THREE_D_EFFECT_GROUPS } from './EffectControlsPanel';
 import { EffectTemplateShelf } from './EffectTemplateShelf';
 import { OnlineAssetLibrary } from './OnlineAssetLibrary';
 import { renderProceduralTextureDataUrl } from '../data/textureLibrary';
-import { PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
+import { LEATHER_TEXTURE_COUNT, LEATHER_TEXTURE_PRESET_IDS, PROCEDURAL_TEXTURE_CATALOG } from '../data/textureLibrary';
 import { GRAPHIC_ICON_CATALOG, GRADIENT_ARTWORK_CATALOG, renderGraphicPngDataUrl, renderGraphicSvgDataUrl } from '../data/graphicAssetLibrary';
 
 export type { LeftDockTab } from '../types/editor';
@@ -325,6 +325,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [collectionNameDraft, setCollectionNameDraft] = useState('');
   const [collectionFilter, setCollectionFilter] = useState('all');
   const [assetSubcategoryFilter, setAssetSubcategoryFilter] = useState('All');
+  const [assetFamilyFilter, setAssetFamilyFilter] = useState<'All' | 'Leather'>('All');
   const [libraryExporting, setLibraryExporting] = useState(false);
   const [libraryExportStatus, setLibraryExportStatus] = useState('');
   const [recordedSfxPresets, setRecordedSfxPresets] = useState<MotionPresetItem[]>([]);
@@ -742,6 +743,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
         (vendorFilter === 'All' || p.vendor === vendorFilter) &&
         (activeTab !== 'packs' && activeTab !== 'assets' || categoryFilter === 'All' || p.category === categoryFilter) &&
         (activeTab !== 'assets' || assetSubcategoryFilter === 'All' || p.assetSubcategory === assetSubcategoryFilter) &&
+        (activeTab !== 'assets' || categoryFilter !== 'Textures' || assetFamilyFilter !== 'Leather' || Boolean(p.texturePresetId && LEATHER_TEXTURE_PRESET_IDS.has(p.texturePresetId))) &&
         (activeTab !== 'assets' || collectionFilter === 'all' ||
           Boolean(assetCollections.find((collection) => collection.id === collectionFilter)?.assetIds.includes(p.id))) &&
         (!favoritesOnly || favoriteIds.includes(p.id)) &&
@@ -764,7 +766,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       );
     }
     return filtered;
-  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets, sfxSourceFilter, recentLibraryIds, collectionFilter, assetCollections, assetSubcategoryFilter]);
+  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets, sfxSourceFilter, recentLibraryIds, collectionFilter, assetCollections, assetSubcategoryFilter, assetFamilyFilter]);
   const filteredEffectPresetGroups = Array.from(new Set(filteredEffectPresets.map((preset) =>
     EFFECT_LIBRARY.find((effect) => effect.type === preset.effectType)?.category ?? 'Looks'
   ))).map((category) => ({
@@ -1115,6 +1117,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 onChange={(e) => {
                   setCategoryFilter(e.target.value as 'All' | PresetCategory);
                   setAssetSubcategoryFilter('All');
+                  setAssetFamilyFilter('All');
                 }}
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-[#C8CDD6] focus:outline-none"
               >
@@ -1145,11 +1148,19 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <select
                   aria-label="Filter Asset Subject"
                   value={assetSubcategoryFilter}
-                  onChange={(event) => { setAssetSubcategoryFilter(event.target.value); setPackLimit(60); }}
+                  onChange={(event) => { setAssetSubcategoryFilter(event.target.value); setAssetFamilyFilter('All'); setPackLimit(60); }}
                   className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-[#C8CDD6] focus:outline-none"
                 >
                   <option value="All">All subject topics ({ASSET_SUBCATEGORY_OPTIONS.length})</option>
                   {ASSET_SUBCATEGORY_OPTIONS.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
+                </select>
+              )}
+              {activeTab === 'assets' && categoryFilter === 'Textures' && (
+                <select aria-label="Filter Texture Family" value={assetFamilyFilter}
+                  onChange={(event) => { setAssetFamilyFilter(event.target.value as 'All' | 'Leather'); setPackLimit(60); }}
+                  className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-[#C8CDD6] focus:outline-none">
+                  <option value="All">All Materials ({PROCEDURAL_TEXTURE_CATALOG.length.toLocaleString()})</option>
+                  <option value="Leather">Leather Textures ({LEATHER_TEXTURE_COUNT.toLocaleString()})</option>
                 </select>
               )}
             </div>
@@ -1486,7 +1497,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             </details>
             <details className="group overflow-hidden rounded border border-[#315047] bg-[#121D1B]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#263F37] bg-[#172923] px-2.5 py-2 text-[10px] font-semibold text-[#C6E9DA] hover:bg-[#1F3A30]">
-                <span>Professional Textures<span className="ml-1.5 text-[9px] font-normal text-[#7DAF9C]">1,000 materials</span></span>
+                <span>Professional Textures<span className="ml-1.5 text-[9px] font-normal text-[#7DAF9C]">{PROCEDURAL_TEXTURE_CATALOG.length.toLocaleString()} materials · {LEATHER_TEXTURE_COUNT} leather</span></span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#8FBBAA] transition-transform group-open:rotate-180" />
               </summary>
               <div className="space-y-2 p-2">
@@ -1497,11 +1508,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     </div>
                   ))}
                 </div>
-                <p className="text-[9px] leading-4 text-[#91A99E]">1,000 distinct procedural material variants across stone, marble, granite, wood, metal, leather, fabric, paper, ceramic, brick, glass, ice, water, sand, plaster and distressed surfaces. Preview a texture, then add its generated image layer to the timeline.</p>
-                <button type="button" onClick={() => { setCategoryFilter('Textures'); setAssetSubcategoryFilter('All'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
-                  className="w-full rounded bg-[#245444] px-2 py-1.5 text-[9px] font-semibold text-[#D7F4E8] hover:bg-[#2F6D56]">
-                  Browse all {PROCEDURAL_TEXTURE_CATALOG.length.toLocaleString()} textures
-                </button>
+                <p className="text-[9px] leading-4 text-[#91A99E]">1,480 individually named procedural materials, including 500 leather surfaces across 25 specialist categories. Grain, pebble, reptile scale, suede nap, emboss, gloss, perforation and quilt relief use dedicated patterns—not colour-only variants.</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button type="button" onClick={() => { setCategoryFilter('Textures'); setAssetSubcategoryFilter('All'); setAssetFamilyFilter('All'); setQuery(''); setPackLimit(60); setFavoritesOnly(false); setCollectionFilter('all'); onChangeTab('assets'); }} className="w-full rounded bg-[#245444] px-2 py-1.5 text-[9px] font-semibold text-[#D7F4E8] hover:bg-[#2F6D56]">Browse all {PROCEDURAL_TEXTURE_CATALOG.length.toLocaleString()}</button>
+                  <button type="button" onClick={() => { setCategoryFilter('Textures'); setAssetSubcategoryFilter('All'); setAssetFamilyFilter('Leather'); setQuery(''); setPackLimit(60); setFavoritesOnly(false); setCollectionFilter('all'); onChangeTab('assets'); }} className="w-full rounded bg-[#304B42] px-2 py-1.5 text-[9px] font-semibold text-[#D7F4E8] hover:bg-[#3E6758]">Browse {LEATHER_TEXTURE_COUNT} leather</button>
+                </div>
               </div>
             </details>
           </div>

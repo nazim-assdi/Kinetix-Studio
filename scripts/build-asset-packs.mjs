@@ -169,7 +169,7 @@ async function exportPbrCategory(selectedCategory) {
     const heightImage = mapContext.createImageData(resolution, resolution);
     const normal = normalImage.data, roughness = roughnessImage.data, metallic = metallicImage.data, height = heightImage.data;
     const metalFactor = preset.pattern === 'metal' ? 0.92 : (preset.pattern === 'grunge' ? 0.28 : 0);
-    const normalStrength = 0.75 + preset.scale * 0.65;
+    const normalStrength = preset.pattern === 'leather' ? 1.45 + preset.scale * 0.18 : 0.75 + preset.scale * 0.65;
     for (let y = 0; y < resolution; y++) {
       const upY = (y + resolution - 1) % resolution, downY = (y + 1) % resolution;
       for (let x = 0; x < resolution; x++) {
@@ -216,6 +216,8 @@ async function exportPbrCategory(selectedCategory) {
       category: preset.category,
       categoryId: preset.categoryId,
       description: preset.description,
+      surfacePattern: preset.pattern,
+      textureSeed: preset.seed,
       resolution,
       tileable: true,
       workflow: 'metallic-roughness',

@@ -13,7 +13,8 @@ Kinetix defines 1,000 individually named SVG icon subjects and 1,000 individuall
 - Includes a manifest with preset IDs, subject topics, names, descriptions and file paths.
 
 ### PBR material packs
-- 1,000 individually named procedural PBR material subjects across 50 topic categories. The 20 materials within each topic are distinct named material concepts, not recoloured variants.
+- 1,480 individually named procedural PBR material subjects across 74 topic categories. The 20 materials within each topic are distinct named material concepts, not recoloured variants.
+- Includes 500 dedicated leather designs across 25 leather categories (20 each), covering grain, tanning, finish, embossing, reptile patterns, suede/nubuck, patent, perforation, quilting, upholstery, automotive and bio-based materials.
 - Each material contains seamless base-colour, tangent-space normal, roughness, metallic and height PNG maps.
 - Each material includes material.json with metallic-roughness workflow factors and relative map paths.
 - A PBR topic pack contains 20 distinct material concepts. Individual topic packs support 2K or 4K maps.
@@ -57,7 +58,7 @@ Run `npm run assets:creative -- --pack all` to write the three folders into `dis
 
 ## Complete downloadable 2K release
 
-Use **Actions → Build Full Kinetix 2K Asset Collection → Run workflow** to generate the graphics pack and all 50 PBR topic packs independently. This avoids filling one build runner with the entire PBR collection. The Release includes one 2K graphics ZIP, 50 PBR topic ZIPs (20 unique materials per topic, five maps per material), and SHA-256 checksums.
+Use **Actions → Build Full Kinetix 2K Asset Collection → Run workflow** to generate the graphics pack and all 50 PBR topic packs independently. This avoids filling one build runner with the entire PBR collection. The Release includes one 2K graphics ZIP, 74 PBR topic ZIPs (20 unique materials per topic, five maps per material), including 25 leather topics and 500 distinct leather surfaces, and SHA-256 checksums.
 
 For a 4K output, use **Actions → Build Kinetix downloadable asset packs** and choose `pbr-category` or `graphics` with resolution `4096`. A complete 1,000-material 4K collection is not bundled into one giant archive; export it topic-by-topic to keep individual downloads manageable.
 

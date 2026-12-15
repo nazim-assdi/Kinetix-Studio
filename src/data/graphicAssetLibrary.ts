@@ -32,10 +32,21 @@ function hashString(value: string): number {
   return hash >>> 0;
 }
 
+function hslToHex(hue: number, saturation: number, lightness: number): string {
+  const h = ((hue % 360) + 360) % 360 / 360, s = Math.max(0, Math.min(1, saturation)), l = Math.max(0, Math.min(1, lightness));
+  const hueToRgb = (p: number, q: number, t: number) => { let v=t; if(v<0)v+=1; if(v>1)v-=1; if(v<1/6)return p+(q-p)*6*v; if(v<1/2)return q; if(v<2/3)return p+(q-p)*(2/3-v)*6; return p; };
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+  return '#' + [hueToRgb(p,q,h+1/3),hueToRgb(p,q,h),hueToRgb(p,q,h-1/3)].map(c=>Math.round(c*255).toString(16).padStart(2,'0')).join('').toUpperCase();
+}
+function uniqueGradientPalette(index: number, seed: number): readonly [string, string, string] {
+  const hue = (index * 137.507764 + (seed % 41) * 0.29) % 360;
+  return [hslToHex(hue,0.78,0.57),hslToHex(hue+36+(seed%13),0.72,0.76),hslToHex(hue+188+(seed%29),0.62,0.29)];
+}
+
 function makePresets(kind: 'icon' | 'png'): GraphicAssetPreset[] {
   return GRAPHIC_CONCEPTS.map((concept, index) => {
     const seed = hashString(concept.category + '|' + concept.name + '|' + kind);
-    const palette = palettes[seed % palettes.length];
+    const palette = kind === 'png' ? uniqueGradientPalette(index, seed) : palettes[seed % palettes.length];
     const id = (kind === 'icon' ? 'iconset_' : 'pngasset_') + String(index + 1).padStart(4, '0');
     return {
       id,
@@ -283,7 +294,7 @@ function drawGraphicTextureBackdrop(ctx: CanvasRenderingContext2D, preset: Graph
   ctx.strokeStyle = preset.base;
   ctx.fillStyle = '#FFFFFF';
   ctx.lineWidth = 1.4;
-  const textureMode = preset.index % 4;
+  const textureMode = preset.index % 12;
   if (textureMode === 0) {
     for (let y = 10; y < 512; y += 22) for (let x = 10; x < 512; x += 22) {
       ctx.beginPath();
@@ -308,13 +319,24 @@ function drawGraphicTextureBackdrop(ctx: CanvasRenderingContext2D, preset: Graph
     for (let y = 0; y <= 512; y += 28) {
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(512, y); ctx.stroke();
     }
+  } else if (textureMode === 3) {
+    for (let y=12;y<512;y+=28){ctx.beginPath();ctx.moveTo(0,y);ctx.bezierCurveTo(128,y-14,256,y+14,512,y);ctx.stroke();}
+  } else if (textureMode === 4) {
+    for(let r=12;r<300;r+=22){ctx.beginPath();ctx.ellipse(256,256,r*1.25,r,preset.index%9,0,Math.PI*2);ctx.stroke();}
+  } else if (textureMode === 5) {
+    for(let y=-60;y<570;y+=34)for(let x=-60;x<570;x+=34){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+17,y+29);ctx.lineTo(x+34,y);ctx.stroke();}
+  } else if (textureMode === 6) {
+    for(let y=10;y<512;y+=18)for(let x=10;x<512;x+=18){ctx.beginPath();ctx.arc(x,y,1.2+((x+y+preset.seed)%5)*.32,0,Math.PI*2);ctx.fill();}
+  } else if (textureMode === 7) {
+    for(let o=-512;o<=512;o+=30){ctx.beginPath();ctx.moveTo(o,0);ctx.lineTo(o+512,512);ctx.stroke();}
+  } else if (textureMode === 8) {
+    for(let y=14;y<512;y+=24){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(512,y+((preset.seed%9)-4));ctx.stroke();}
+  } else if (textureMode === 9) {
+    for(let y=0;y<512;y+=42)for(let x=0;x<512;x+=42){ctx.beginPath();ctx.rect(x+5,y+5,30,30);ctx.stroke();}
+  } else if (textureMode === 10) {
+    for(let y=-512;y<1024;y+=32){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(512,y+512);ctx.moveTo(0,y+512);ctx.lineTo(512,y);ctx.stroke();}
   } else {
-    for (let y = 12; y < 512; y += 28) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.bezierCurveTo(128, y - 14, 256, y + 14, 512, y);
-      ctx.stroke();
-    }
+    for(let y=12;y<512;y+=28)for(let x=12;x<512;x+=28){ctx.beginPath();ctx.arc(x,y,8,0,Math.PI*2);ctx.stroke();}
   }
   ctx.restore();
 
@@ -417,13 +439,21 @@ function buildGraphicSvgMarkup(preset: GraphicAssetPreset, colourOverride?: stri
   const background = rich
     ? "<rect width='100%' height='100%' fill='url(#graphic-backdrop)'/><rect width='100%' height='100%' fill='url(#graphic-zigzag)' opacity='.30'/><rect width='100%' height='100%' fill='url(#graphic-texture)' opacity='.18'/>"
     : '';
-  const texturePattern = preset.index % 4 === 0
-    ? "<pattern id='graphic-texture' width='22' height='22' patternUnits='userSpaceOnUse'><circle cx='5' cy='5' r='2.4' fill='#FFFFFF'/><circle cx='16' cy='16' r='1.8' fill='#FFFFFF'/></pattern>"
-    : preset.index % 4 === 1
-      ? "<pattern id='graphic-texture' width='18' height='18' patternUnits='userSpaceOnUse'><path d='M-4 0 L18 22 M5 -5 L23 13' stroke='#FFFFFF' stroke-width='1.5' fill='none'/></pattern>"
-      : preset.index % 4 === 2
-        ? "<pattern id='graphic-texture' width='26' height='26' patternUnits='userSpaceOnUse'><path d='M0 0 H26 M0 0 V26' stroke='#FFFFFF' stroke-width='1.2' fill='none'/></pattern>"
-        : "<pattern id='graphic-texture' width='28' height='28' patternUnits='userSpaceOnUse'><path d='M0 14 Q7 2 14 14 T28 14' stroke='#FFFFFF' stroke-width='1.5' fill='none'/></pattern>";
+  const texturePatterns = [
+    "<pattern id='graphic-texture' width='22' height='22' patternUnits='userSpaceOnUse'><circle cx='5' cy='5' r='2.4' fill='#FFFFFF'/><circle cx='16' cy='16' r='1.8' fill='#FFFFFF'/></pattern>",
+    "<pattern id='graphic-texture' width='18' height='18' patternUnits='userSpaceOnUse'><path d='M-4 0 L18 22 M5 -5 L23 13' stroke='#FFFFFF' stroke-width='1.5' fill='none'/></pattern>",
+    "<pattern id='graphic-texture' width='26' height='26' patternUnits='userSpaceOnUse'><path d='M0 0 H26 M0 0 V26' stroke='#FFFFFF' stroke-width='1.2' fill='none'/></pattern>",
+    "<pattern id='graphic-texture' width='28' height='28' patternUnits='userSpaceOnUse'><path d='M0 14 Q7 2 14 14 T28 14' stroke='#FFFFFF' stroke-width='1.5' fill='none'/></pattern>",
+    "<pattern id='graphic-texture' width='36' height='36' patternUnits='userSpaceOnUse'><circle cx='18' cy='18' r='14' fill='none' stroke='#FFFFFF' stroke-width='1.5'/></pattern>",
+    "<pattern id='graphic-texture' width='36' height='30' patternUnits='userSpaceOnUse'><path d='M0 0 L18 15 L36 0' fill='none' stroke='#FFFFFF' stroke-width='2'/></pattern>",
+    "<pattern id='graphic-texture' width='18' height='18' patternUnits='userSpaceOnUse'><circle cx='4' cy='4' r='1.4' fill='#FFFFFF'/><circle cx='13' cy='13' r='1.4' fill='#FFFFFF'/></pattern>",
+    "<pattern id='graphic-texture' width='24' height='24' patternUnits='userSpaceOnUse'><path d='M0 24 L24 0 M-6 6 L6 -6 M18 30 L30 18' stroke='#FFFFFF' stroke-width='1.4'/></pattern>",
+    "<pattern id='graphic-texture' width='32' height='32' patternUnits='userSpaceOnUse'><path d='M0 16 H32 M16 0 V32' stroke='#FFFFFF' stroke-width='1.2'/></pattern>",
+    "<pattern id='graphic-texture' width='34' height='34' patternUnits='userSpaceOnUse'><rect x='4' y='4' width='26' height='26' rx='5' fill='none' stroke='#FFFFFF' stroke-width='1.4'/></pattern>",
+    "<pattern id='graphic-texture' width='28' height='28' patternUnits='userSpaceOnUse'><path d='M0 0 L28 28 M28 0 L0 28' stroke='#FFFFFF' stroke-width='1.1'/></pattern>",
+    "<pattern id='graphic-texture' width='30' height='30' patternUnits='userSpaceOnUse'><circle cx='15' cy='15' r='8' fill='none' stroke='#FFFFFF' stroke-width='1.4'/></pattern>",
+  ];
+  const texturePattern = texturePatterns[(preset.index - 1) % texturePatterns.length];
   const accentFill = rich ? 'url(#graphic-accent)' : 'none';
   return "<svg xmlns='http://www.w3.org/2000/svg' width='2048' height='2048' viewBox='0 0 512 512' role='img' aria-label='" +
     preset.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') +

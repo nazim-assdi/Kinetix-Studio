@@ -44,13 +44,16 @@ const presets: ProceduralTexturePreset[] = SURFACE_CONCEPTS.map((concept, index)
   };
 });
 
-if (presets.length !== 1000 ||
-  new Set(presets.map((preset) => preset.categoryId + '|' + preset.name)).size !== 1000 ||
-  new Set(presets.map((preset) => preset.seed)).size !== 1000) {
-  throw new Error('Kinetix must expose 1,000 individually seeded and named material concepts.');
+const leatherPresets = presets.filter((preset) => preset.pattern === 'leather');
+if (presets.length !== 1480 || new Set(presets.map((preset) => preset.categoryId + '|' + preset.name)).size !== 1480 ||
+  new Set(presets.map((preset) => preset.seed)).size !== 1480 || leatherPresets.length !== 500 || new Set(leatherPresets.map((preset) => preset.categoryId)).size !== 25) {
+  throw new Error('Kinetix must expose 1,480 unique materials, including 500 leather designs across 25 categories.');
 }
 
 export const PROCEDURAL_TEXTURE_PRESETS: readonly ProceduralTexturePreset[] = presets;
+export const LEATHER_TEXTURE_PRESETS: readonly ProceduralTexturePreset[] = leatherPresets;
+export const LEATHER_TEXTURE_COUNT = LEATHER_TEXTURE_PRESETS.length;
+export const LEATHER_TEXTURE_PRESET_IDS: ReadonlySet<string> = new Set(LEATHER_TEXTURE_PRESETS.map((preset) => preset.id));
 export const PROCEDURAL_TEXTURE_CATEGORIES = SURFACE_CATEGORIES;
 export const PROCEDURAL_TEXTURE_CATALOG: MotionPresetItem[] = presets.map((preset) => ({
   id: 'lib_' + preset.id,
@@ -175,6 +178,41 @@ export function renderProceduralTextureDataUrl(presetId: string, size = 256): st
       } else if (preset.pattern === 'organic') {
         const cells = Math.sin((n0 * 4 + n1 * 1.5) * Math.PI);
         pattern = 0.5 + cells * 0.15 + (broad - 0.5) * 0.55 + (n3 - 0.5) * 0.2;
+      } else if (preset.pattern === 'leather') {
+        const variant = preset.seed % 12, angle = (preset.seed % 6283) / 1000;
+        const lx = u * Math.cos(angle) + v * Math.sin(angle), ly = -u * Math.sin(angle) + v * Math.cos(angle);
+        const fineGrain = valueNoise(u, v, Math.max(8, freq * 5), timeSeed + 101);
+        const pores = valueNoise(u, v, Math.max(12, freq * 9), timeSeed + 211);
+        const grainLines = Math.sin((ly * (20 + preset.seed % 19) + (n0 - 0.5) * 0.18) * Math.PI * 2);
+        const pebble = Math.sin((lx * (18 + preset.seed % 13) + Math.sin(ly * 17) * 0.045) * Math.PI * 2) * Math.sin((ly * (17 + preset.seed % 11) + Math.sin(lx * 16) * 0.04) * Math.PI * 2);
+        if (variant <= 1) pattern = 0.51 + (broad - 0.5) * 0.42 + grainLines * 0.035 + (pores - 0.5) * 0.12;
+        else if (variant <= 3) pattern = 0.49 + (broad - 0.5) * 0.34 + pebble * 0.12 + (fineGrain - 0.5) * 0.12;
+        else if (variant === 4) {
+          const rows = 6 + (preset.seed % 5), cols = 7 + ((preset.seed >>> 5) % 5);
+          const sx = Math.abs(((u * cols + 0.24 * Math.sin(v * rows * Math.PI * 2)) % 1) - 0.5), sy = Math.abs(((v * rows) % 1) - 0.5);
+          pattern = 0.45 + smoothStep(0.22, 0.48, Math.min(sx, sy)) * 0.18 + broad * 0.24 + pores * 0.13;
+        } else if (variant === 5) {
+          const nap = Math.sin((lx * (40 + preset.seed % 31) + (n1 - 0.5) * 0.3) * Math.PI * 2);
+          pattern = 0.48 + (broad - 0.5) * 0.38 + nap * 0.08 + fineGrain * 0.12;
+        } else if (variant === 6) {
+          const cross = Math.sin(lx * (26 + preset.seed % 9) * Math.PI * 2) * Math.sin(ly * (24 + preset.seed % 7) * Math.PI * 2);
+          pattern = 0.47 + (broad - 0.5) * 0.3 + Math.abs(cross) * 0.22 + (n3 - 0.5) * 0.12;
+        } else if (variant === 7) {
+          const gloss = Math.pow(Math.max(0, Math.sin((lx * 5 + ly * 2 + n0 * 0.4) * Math.PI * 2)), 8);
+          pattern = 0.42 + broad * 0.2 + gloss * 0.26 + (fineGrain - 0.5) * 0.09;
+        } else if (variant === 8) {
+          const hx = Math.min((u * 30) % 1, 1 - ((u * 30) % 1)), hy = Math.min((v * 30) % 1, 1 - ((v * 30) % 1));
+          pattern = 0.38 + smoothStep(0.035, 0.12, Math.hypot(hx, hy)) * 0.28 + broad * 0.2 + fineGrain * 0.14;
+        } else if (variant === 9) {
+          const diamond = Math.abs(((lx * 12 + ly * 12) % 1) - 0.5) + Math.abs(((lx * 12 - ly * 12) % 1) - 0.5);
+          pattern = 0.43 + smoothStep(0.24, 0.72, diamond) * 0.26 + broad * 0.24 + n2 * 0.07;
+        } else if (variant === 10) {
+          const crease = Math.sin((ly * 7 + (n0 - 0.5) * 0.3) * Math.PI * 2), scratch = valueNoise(u, v, Math.max(5, freq * 2), timeSeed + 307);
+          pattern = 0.5 + (broad - 0.5) * 0.42 + crease * 0.1 + (scratch - 0.5) * 0.16;
+        } else {
+          const weave = Math.sin(lx * 23 * Math.PI * 2) * Math.cos(ly * 21 * Math.PI * 2);
+          pattern = 0.48 + (broad - 0.5) * 0.32 + weave * 0.11 + (fineGrain - 0.5) * 0.15;
+        }
       }
       const lighting = 0.94 + 0.06 * Math.sin((u * 2 + v * 3) * Math.PI * 2);
       const t = Math.max(0, Math.min(1, pattern * lighting));

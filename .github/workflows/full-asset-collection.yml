@@ -79,6 +79,30 @@ jobs:
           - silk-fine-textiles
           - synthetic-textiles
           - leather-hides
+          - full-grain-natural-leather
+          - vegetable-tanned-leather
+          - chrome-tanned-leather
+          - aniline-semi-aniline-leather
+          - pigmented-protected-leather
+          - pull-up-waxed-oiled-leather
+          - distressed-vintage-leather
+          - embossed-stamped-leather
+          - crocodile-reptile-grain-leather
+          - ostrich-specialty-exotic-leather
+          - pebbled-saffiano-leather
+          - nubuck-suede-leather
+          - split-bonded-leather
+          - patent-gloss-leather
+          - perforated-laser-cut-leather
+          - quilted-padded-leather
+          - upholstery-furniture-leather
+          - automotive-motorsport-leather
+          - footwear-fashion-leather
+          - handbag-luxury-leather
+          - saddlery-equestrian-leather
+          - bookbinding-artisan-leather
+          - industrial-protective-leather
+          - vegan-bio-based-leather-alternatives
           - paper-cardstock
           - print-packaging-surfaces
           - plastics-polymers
@@ -150,4 +174,4 @@ jobs:
         run: |
           gh release create "kinetix-full-${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }}-assets-${{ github.run_number }}" archives/*.zip archives/SHA256SUMS.txt \
             --title "Kinetix Full ${{ github.event_name == 'workflow_dispatch' && inputs.resolution || '2048' }} Asset Collection #${{ github.run_number }}" \
-            --notes "Complete collection: 1,000 individually designed vector icons, 1,000 individually designed zigzag-gradient artworks and 1,000 distinct procedural PBR materials distributed across 50 topic-category archives. Each PBR category contains 20 unique materials with five generated maps each."
+            --notes "Complete collection: 1,000 individually designed vector icons, 1,000 individually designed zigzag-gradient artworks and 1,480 distinct procedural PBR materials distributed across 74 topic-category archives. Includes 500 leather designs across 25 specialist leather categories. Each PBR category contains 20 unique materials with five generated maps each."
