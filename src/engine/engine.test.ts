@@ -3385,10 +3385,10 @@ test('gradient artwork library exposes 1,000 individually named opaque subject d
   assert.match(artwork ?? '', /id='graphic-backdrop'/);
   assert.match(artwork ?? '', /id='graphic-zigzag'/);
   assert.match(artwork ?? '', /id='graphic-texture'/);
-  assert.match(artwork ?? '', /<rect width='100%' height='100%' fill='url\\(#graphic-backdrop\\)'\\/>/);
+  assert.ok(artwork?.includes("<rect width='100%' height='100%' fill='url(#graphic-backdrop)'/>"));
   const icon = renderGraphicSvgMarkup(GRAPHIC_ICON_PRESETS[0].id, 'icon');
   assert.ok(icon);
-  assert.doesNotMatch(icon ?? '', /width='100%' height='100%' fill='url\\(#graphic-backdrop\\)'/);
+  assert.ok(!icon?.includes("width='100%' height='100%' fill='url(#graphic-backdrop)'"));
   const geometry = GRADIENT_ARTWORK_PRESETS.map((preset) => {
     const svg = renderGraphicSvgMarkup(preset.id, 'png') ?? '';
     return (svg.slice(svg.indexOf('<g transform=')).replace(/#[0-9A-F]{6}/gi, '#COLOR'));
