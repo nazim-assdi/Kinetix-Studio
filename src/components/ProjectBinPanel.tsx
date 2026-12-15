@@ -523,7 +523,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       Number(favoriteIds.includes('core_' + b.type)) - Number(favoriteIds.includes('core_' + a.type)) || a.name.localeCompare(b.name)
     );
     if (sortMode === 'recent') {
-      const recency = new Map(recentLibraryIds.map((id, index) => [id, index]));
+      const recency = new Map<string, number>(recentLibraryIds.map((id, index) => [id, index] as const));
       return items.sort((a, b) =>
         (recency.get('core_' + a.type) ?? Number.MAX_SAFE_INTEGER) - (recency.get('core_' + b.type) ?? Number.MAX_SAFE_INTEGER) ||
         a.name.localeCompare(b.name)
@@ -544,7 +544,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       Number(favoriteIds.includes(b.id)) - Number(favoriteIds.includes(a.id)) || a.name.localeCompare(b.name)
     );
     if (sortMode === 'recent') {
-      const recency = new Map(recentLibraryIds.map((id, index) => [id, index]));
+      const recency = new Map<string, number>(recentLibraryIds.map((id, index) => [id, index] as const));
       return items.sort((a, b) =>
         (recency.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (recency.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
         a.name.localeCompare(b.name)
@@ -615,7 +615,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       Number(favoriteIds.includes(b.id)) - Number(favoriteIds.includes(a.id)) || a.name.localeCompare(b.name)
     );
     if (sortMode === 'recent') {
-      const recency = new Map(recentLibraryIds.map((id, index) => [id, index]));
+      const recency = new Map<string, number>(recentLibraryIds.map((id, index) => [id, index] as const));
       return filtered.sort((a, b) =>
         (recency.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (recency.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
         a.name.localeCompare(b.name)
