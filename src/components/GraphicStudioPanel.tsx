@@ -122,7 +122,7 @@ function makeProjectAsset(name: string, src: string, width: number, height: numb
 export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAssetToTimeline, onCreateSvgMesh }) => {
   const [kind, setKind] = useState<GraphicKind>('icon');
   const [search, setSearch] = useState('');
-  const [family, setFamily] = useState('All families');
+  const [topic, setTopic] = useState('All topics');
   const [activeId, setActiveId] = useState(GRAPHIC_ICON_PRESETS[0]?.id ?? '');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [visibleCount, setVisibleCount] = useState(48);
@@ -149,16 +149,16 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
 
   const presets = kind === 'icon' ? GRAPHIC_ICON_PRESETS : TRANSPARENT_PNG_PRESETS;
   const allPresets = useMemo(() => [...GRAPHIC_ICON_PRESETS, ...TRANSPARENT_PNG_PRESETS], []);
-  const familyOptions = useMemo(() => [...new Set(presets.map((item) => item.familyName))].sort(), [presets]);
+  const categoryOptions = useMemo(() => [...new Set(presets.map((item) => item.category))].sort(), [presets]);
   const filtered = useMemo(() => presets.filter((item) => {
     const term = search.trim().toLowerCase();
-    return (family === 'All families' || item.familyName === family) &&
-      (!term || (item.name + ' ' + item.description + ' ' + item.familyName).toLowerCase().includes(term));
-  }), [presets, family, search]);
+    return (topic === 'All topics' || item.category === topic) &&
+      (!term || (item.name + ' ' + item.description + ' ' + item.category).toLowerCase().includes(term));
+  }), [presets, topic, search]);
   const active = allPresets.find((item) => item.id === activeId) ?? presets[0] ?? null;
   const visiblePresets = filtered.slice(0, visibleCount);
 
-  useEffect(() => { setVisibleCount(48); }, [kind, family, search]);
+  useEffect(() => { setVisibleCount(48); }, [kind, topic, search]);
 
   useEffect(() => {
     if (!active) return;
@@ -289,10 +289,10 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
       for (const preset of chosen) {
         const svg = buildSvg(preset);
         if (!svg) continue;
-        if (format === 'svg') files.push({ name: preset.familyId + '/' + preset.id + '.svg', blob: new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }) });
+        if (format === 'svg') files.push({ name: preset.category.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '/' + preset.id + '.svg', blob: new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }) });
         else {
           const raster = await rasterizeSvg(svg, size, format === 'webp' ? 'image/webp' : 'image/png', crop);
-          files.push({ name: preset.familyId + '/' + preset.id + '-' + raster.width + 'x' + raster.height + '.' + format, blob: raster.blob });
+          files.push({ name: preset.category.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '/' + preset.id + '-' + raster.width + 'x' + raster.height + '.' + format, blob: raster.blob });
         }
       }
       downloadBlob(await makeZip(files), 'kinetix-' + (fromCollection ? 'collection' : 'graphic-batch') + '-' + Date.now() + '.zip');
@@ -374,19 +374,19 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
 
       <div className="space-y-3 p-3">
         <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-[#0D131B] p-1">
-          <button type="button" onClick={() => { setKind('icon'); setFamily('All families'); setActiveId(GRAPHIC_ICON_PRESETS[0]?.id ?? ''); setSourceOverride(''); }}
+          <button type="button" onClick={() => { setKind('icon'); setTopic('All topics'); setActiveId(GRAPHIC_ICON_PRESETS[0]?.id ?? ''); setSourceOverride(''); }}
             className={'rounded-md px-2 py-2 text-[10px] font-semibold ' + (kind === 'icon' ? 'bg-[#294B70] text-white shadow' : 'text-[#8FA0B5] hover:text-white')}>Icon Sets · 1,000</button>
-          <button type="button" onClick={() => { setKind('png'); setFamily('All families'); setActiveId(TRANSPARENT_PNG_PRESETS[0]?.id ?? ''); setSourceOverride(''); }}
-            className={'rounded-md px-2 py-2 text-[10px] font-semibold ' + (kind === 'png' ? 'bg-[#715033] text-white shadow' : 'text-[#A99884] hover:text-white')}>PNG Assets · 1,000</button>
+          <button type="button" onClick={() => { setKind('png'); setTopic('All topics'); setActiveId(TRANSPARENT_PNG_PRESETS[0]?.id ?? ''); setSourceOverride(''); }}
+            className={'rounded-md px-2 py-2 text-[10px] font-semibold ' + (kind === 'png' ? 'bg-[#715033] text-white shadow' : 'text-[#A99884] hover:text-white')}>Gradient Artwork · 1,000</button>
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <label className="block"><span className="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-[#8294AA]">Search assets</span>
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Laptop, faceless people, office..." className="w-full rounded-md border border-[#344354] bg-[#0B1118] px-2.5 py-2 text-[10px] text-[#E6EDF6] outline-none focus:border-[#5F92C6]" />
+            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Laptop, robot, timber, glass..." className="w-full rounded-md border border-[#344354] bg-[#0B1118] px-2.5 py-2 text-[10px] text-[#E6EDF6] outline-none focus:border-[#5F92C6]" />
           </label>
-          <label className="block"><span className="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-[#8294AA]">Family</span>
-            <select value={family} onChange={(event) => setFamily(event.target.value)} className="w-full rounded-md border border-[#344354] bg-[#0B1118] px-2.5 py-2 text-[10px] text-[#E6EDF6]">
-              <option>All families</option>{familyOptions.map((item) => <option key={item}>{item}</option>)}
+          <label className="block"><span className="mb-1 block text-[9px] font-semibold uppercase tracking-wide text-[#8294AA]">Topic</span>
+            <select value={topic} onChange={(event) => setTopic(event.target.value)} className="w-full rounded-md border border-[#344354] bg-[#0B1118] px-2.5 py-2 text-[10px] text-[#E6EDF6]">
+              <option>All topics</option>{categoryOptions.map((item) => <option key={item}>{item}</option>)}
             </select>
           </label>
         </div>
@@ -409,7 +409,7 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
                     <div className="flex aspect-square items-center justify-center rounded-md border border-[#354456] bg-[linear-gradient(45deg,#26313A_25%,transparent_25%,transparent_75%,#26313A_75%),linear-gradient(45deg,#26313A_25%,#101820_25%,#101820_75%,#26313A_75%)] bg-[length:14px_14px] bg-[position:0_0,7px_7px]">
                       <img src={svgUrl(thumb)} alt={preset.name} loading="lazy" className="h-full w-full object-contain p-1" />
                     </div>
-                    <span className="mt-1 block truncate text-[8px] font-medium text-[#D4DFEC]">{preset.name.replace(preset.familyName + ' · ', '')}</span>
+                    <span className="mt-1 block truncate text-[8px] font-medium text-[#D4DFEC]">{preset.name}</span>
                   </button>
                   <label className="absolute right-1 top-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded border border-[#54708E] bg-[#0C131C]/90">
                     <input type="checkbox" checked={checked} onChange={() => toggleSelected(preset.id)} aria-label={'Select ' + preset.name} className="h-3 w-3 accent-[#65A5E8]" />
@@ -422,7 +422,7 @@ export const GraphicStudioPanel: React.FC<GraphicStudioPanelProps> = ({ onAddAss
 
           <div className="min-w-0 space-y-2.5 rounded-lg border border-[#2D3D4F] bg-[#0D141D] p-2.5">
             {active ? <>
-              <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-[10px] font-semibold text-[#E0ECF9]">{active.name}</div><p className="mt-0.5 text-[8px] text-[#8094AA]">{active.familyName}</p></div><span className="shrink-0 rounded bg-[#1D2B3B] px-1.5 py-1 text-[8px] text-[#9EB8D3]">SVG vector</span></div>
+              <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-[10px] font-semibold text-[#E0ECF9]">{active.name}</div><p className="mt-0.5 text-[8px] text-[#8094AA]">{active.category}</p></div><span className="shrink-0 rounded bg-[#1D2B3B] px-1.5 py-1 text-[8px] text-[#9EB8D3]">SVG vector</span></div>
               <div className="flex aspect-square max-h-[185px] items-center justify-center rounded-lg border border-[#35465A] bg-[linear-gradient(45deg,#222E3B_25%,transparent_25%,transparent_75%,#222E3B_75%),linear-gradient(45deg,#222E3B_25%,#101820_25%,#101820_75%,#222E3B_75%)] bg-[length:18px_18px] bg-[position:0_0,9px_9px] p-2">
                 {preview && <img src={preview} alt="Graphic asset preview" className="h-full w-full object-contain" />}
               </div>
