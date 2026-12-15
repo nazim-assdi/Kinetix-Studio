@@ -1160,7 +1160,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 const nextKeyframe = sortedKfs.find((keyframe) => keyframe.time > localTime + 0.0005);
                 const hasKfHere = kfs.some((k) => Math.abs(k.time - localTime) <= 0.05);
                 const val = Number((((currentTransform as unknown as Record<string, number>)[row.prop]) ?? 0).toFixed(1));
-                const batchValues = compatibleSelectedIds.map((id) => {
+                const propertyTargetIds = transformCompatibleSelectedIds.filter((id) => {
+                  const clip = allClips.find((item) => item.id === id);
+                  return Boolean(clip &&
+                    (!row.only3D || clip.is3D || clip.kind === 'camera' || clip.kind === 'light') &&
+                    (!row.only2D || !clip.is3D) &&
+                    (!row.onlyShape || clip.kind === 'shape'));
+                });
+                const batchValues = propertyTargetIds.map((id) => {
                   const clip = allClips.find((item) => item.id === id);
                   if (!clip) return val;
                   const transform = evaluateClipTransform(clip, playheadTime) as unknown as Record<string, number>;
@@ -1191,11 +1198,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                               );
                               return;
                             }
-                            compatibleSelectedIds.forEach((id) => onToggleStopwatch(id, row.prop));
+                            propertyTargetIds.forEach((id) => onToggleStopwatch(id, row.prop));
                           }}
                           title={`Toggle ${row.label} keyframes · Alt+click opens/closes its expression editor`}
                           aria-label={`Toggle ${row.label} keyframing or Alt+click expression editor`}
                           aria-pressed={keyframingActive}
+                          disabled={propertyTargetIds.length === 0}
                           className={`p-0.5 rounded transition-colors ${
                             keyframingActive
                               ? 'text-[#3B82F6] bg-[#3B82F6]/15'
@@ -1227,7 +1235,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           type="button"
                           disabled={!canEditSelection}
                           onClick={() =>
-                            compatibleSelectedIds.forEach((id) => onToggleKeyframeAtPlayhead(id, row.prop))
+                            propertyTargetIds.forEach((id) => onToggleKeyframeAtPlayhead(id, row.prop))
                           }
                           title={`Add or remove ${row.label} keyframe at playhead`}
                           aria-label={`Add or remove ${row.label} keyframe`}
@@ -1246,8 +1254,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           title={nextKeyframe ? `Next ${row.label} keyframe` : 'No next keyframe'}
                           aria-label={`Next ${row.label} keyframe`}
                           className="p-0.5 rounded text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronRight className="w-3 h-3" /></button>
-                        <ScrubbyNumberInput ariaLabel={row.label} value={val} step={row.step} unit={row.unit} mixed={isMixedValue} disabled={!canEditSelection}
-                          onChange={(value) => compatibleSelectedIds.forEach((id) => onUpdateProperty(id, row.prop, value))}
+                        <ScrubbyNumberInput ariaLabel={row.label} value={val} step={row.step} unit={row.unit} mixed={isMixedValue} disabled={propertyTargetIds.length === 0}
+                          onChange={(value) => propertyTargetIds.forEach((id) => onUpdateProperty(id, row.prop, value))}
                           className="w-[66px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                       </div>
                     </div>
