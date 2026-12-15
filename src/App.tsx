@@ -5814,6 +5814,11 @@ export default function App() {
               key="inspector-panel"
               selectedClip={selectedClip}
               selectedClipIds={selectedClipIds}
+              editableClipIds={(selectedClipIds.length > 1 ? selectedClipIds : selectedClip ? [selectedClip.id] : []).filter((id) => {
+                const clip = clips.find((item) => item.id === id);
+                const track = tracks.find((item) => item.id === clip?.trackId);
+                return Boolean(clip && !clip.locked && !track?.locked);
+              })}
               allClips={clips}
               onSelectClip={(clipId) => {
                 setSelectedClipIds(clipId ? [clipId] : []);
