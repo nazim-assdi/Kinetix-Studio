@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw, Palette, Upload, Pipette, Camera, Eye, EyeOff, SlidersHorizontal } from 'lucide-react';
+import { RotateCcw, Palette, Upload, Pipette, Camera, Eye, EyeOff, SlidersHorizontal, Star } from 'lucide-react';
 import type { ColorWheelChannel, ColorWheelGrade, HslSecondaryGrade, LumetriRgbCurves, LumetriSecondaryCurves, TimelineClip } from '../types/editor';
 import { DEFAULT_COLOR_GRADE } from '../data/megaCatalog';
 import { COLOR_PALETTES } from '../data/colorPalettes';
