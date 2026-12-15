@@ -191,9 +191,9 @@ const ScrubbyNumberInput: React.FC<ScrubbyNumberInputProps> = ({ value, step, un
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
   return <div className="inline-flex items-center gap-1">
-    <input type="number" aria-label={ariaLabel} aria-valuetext={`${value}${unit}`} step={step}
+    <input type="number" aria-label={ariaLabel} aria-valuetext={mixed ? 'Mixed values' : `${value}${unit}`} step={step}
       disabled={disabled}
-      value={draft} placeholder={mixed ? 'Mixed' : undefined} title={`Drag left/right to scrub ${unit || 'value'} · Shift: fine · Alt: fast`}
+      value={draft} placeholder={mixed ? 'Mixed values' : undefined} title={`Drag left/right to scrub ${unit || 'value'} · Shift: fine · Alt: fast`}
     onPointerDown={(event) => {
       if (event.button !== 0) return;
       pointer.current = { id: event.pointerId, startX: event.clientX, startValue: value, scrubbing: false };
@@ -713,9 +713,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       </div>
       {selectedInspectorClipIds.length > 1 && (
         <div className="kinetix-inspector-batch-note">
-          {selectedInspectorClipIds.length} selected · {compatibleSelectedIds.length} compatible + editable
-          {skippedSelectionCount > 0 ? ` · ${skippedSelectionCount} skipped (locked or different type)` : ' · all selected layers ready'}.
-          Matching properties and effects update together.
+          {selectedInspectorClipIds.length} selected · Transform {transformCompatibleSelectedIds.length} · Type-specific {compatibleSelectedIds.length} · Effects {effectCompatibleSelectedIds.length} · Audio {audioCompatibleSelectedIds.length}.
+          {skippedSelectionCount > 0 ? ` ${skippedSelectionCount} locked layer(s) skipped.` : ' Locked layers are protected.'}
         </div>
       )}
     </div>
@@ -2079,7 +2078,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <input
                 type="text"
                 aria-label="Text Content"
-                value={selectedClip.textProps.text}
+                value={textBatch.content.mixed ? '' : selectedClip.textProps.text}
+                placeholder={textBatch.content.mixed ? 'Mixed text · type to replace on all selected layers' : undefined}
                 onChange={(e) => updateSelectedTextProps({ text: e.target.value })}
                 className="min-w-0 flex-1 bg-[#111215] border border-[#2B303A] rounded px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-[#3B82F6]"
               />
@@ -2215,16 +2215,16 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </label>
             </div>
             <div className="space-y-2">
-              <RgbColorControl label="Text Fill" value={selectedClip.textProps.color}
+              <RgbColorControl label="Text Fill" value={selectedClip.textProps.color} mixed={textBatch.fillColor.mixed}
                 onChange={(color) => updateSelectedTextProps({ color, fillGradient: undefined })} />
-              <RgbColorControl label="Text Outline" value={selectedClip.textProps.strokeColor ?? '#0F172A'}
+              <RgbColorControl label="Text Outline" value={selectedClip.textProps.strokeColor ?? '#0F172A'} mixed={textBatch.strokeColor.mixed}
                 onChange={(strokeColor) => updateSelectedTextProps({ strokeColor, strokeGradient: undefined, strokeEnabled: true })} />
               <div className="flex justify-end -mt-1">
                 <button type="button" aria-label="Remove text outline" title="Remove text border"
                   onClick={() => updateSelectedTextProps({ strokeEnabled: false, strokeWidth: 0, strokeColor: undefined, strokeGradient: undefined })}
                   className="rounded px-2 py-0.5 text-[10px] font-semibold text-[#9BA1AD] border border-[#303744] bg-[#11151B] hover:border-[#60A5FA] hover:text-white">None</button>
               </div>
-              <RgbColorControl label="Text Background" value={selectedClip.textProps.backgroundColor ?? '#111827'}
+              <RgbColorControl label="Text Background" value={selectedClip.textProps.backgroundColor ?? '#111827'} mixed={textBatch.backgroundColor.mixed}
                 onChange={(backgroundColor) => updateSelectedTextProps({ backgroundColor, backgroundGradient: undefined, backgroundEnabled: true })} />
               <GradientEditor label="Text Background Gradient" value={selectedClip.textProps.backgroundGradient}
                 fallbackStart={selectedClip.textProps.backgroundColor ?? '#111827'} fallbackEnd="#3B82F6"
@@ -2725,7 +2725,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => compatibleSelectedIds.forEach((id) => onToggleStopwatch(id, 'volume'))}
+                    disabled={audioCompatibleSelectedIds.length === 0}
+                    onClick={() => audioCompatibleSelectedIds.forEach((id) => onToggleStopwatch(id, 'volume'))}
                     aria-label="Toggle audio volume keyframing"
                     aria-pressed={(selectedClip.keyframes.volume?.length ?? 0) > 0}
                     title="Enable / disable volume keyframes"
@@ -2734,7 +2735,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <span className="text-[#C8CDD6]">Volume</span>
                   <button
                     type="button"
-                    onClick={() => compatibleSelectedIds.forEach((id) => onToggleKeyframeAtPlayhead(id, 'volume'))}
+                    disabled={audioCompatibleSelectedIds.length === 0}
+                    onClick={() => audioCompatibleSelectedIds.forEach((id) => onToggleKeyframeAtPlayhead(id, 'volume'))}
                     aria-label="Add or remove volume keyframe at playhead"
                     title="Add / remove volume keyframe"
                     className={(selectedClip.keyframes.volume ?? []).some((key) => Math.abs(key.time - localTime) < 0.05) ? 'text-[#F59E0B]' : 'text-[#6E7685] hover:text-white'}
@@ -2745,7 +2747,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </span>
               </div>
               <ScrubbyNumberInput ariaLabel="Audio Volume" step={1} unit="%" value={audioBatch.volume.value} mixed={audioBatch.volume.mixed}
-                onChange={(value) => compatibleSelectedIds.forEach((id) => onUpdateProperty(id, 'volume', value))}
+                onChange={(value) => audioCompatibleSelectedIds.forEach((id) => onUpdateProperty(id, 'volume', value))}
                 className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
             </div>
             <div className="rounded border border-[#2B303A] bg-[#111215] p-2 space-y-2">
@@ -2833,8 +2835,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 inverted: false,
                 opacity: 100,
               };
-              const patchMask = (patch: Partial<LayerMask>) =>
-                onUpdateMask(selectedClip.id, { ...mask, ...patch });
+              const patchMask = (patch: Partial<LayerMask>) => updateSelectedMask(patch);
               const renderMaskField = (
                 label: string,
                 field: 'x' | 'y' | 'width' | 'height' | 'feather' | 'opacity',
@@ -3051,7 +3052,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         <span className="truncate text-xs font-medium text-[#E6E8EC]">{fx.name}</span>
                         {selectedInspectorClipIds.length > 1 && (
                           <span className="shrink-0 rounded border border-[#526A89] bg-[#1A2C41] px-1 py-0.5 text-[8px] text-[#C3DFFF]">
-                            {getMatchingBatchEffects(fx.id).length}/{selectedInspectorClipIds.length}
+                            {getMatchingBatchEffects(fx.id).length}/{effectCompatibleSelectedIds.length}
                           </span>
                         )}
                         <span className={`shrink-0 rounded px-1 py-0.5 text-[8px] font-semibold ${fx.enabled ? 'bg-[#17372E] text-[#73D9B3]' : 'bg-[#252A33] text-[#929CAB]'}`}>{fx.enabled ? 'ON' : 'BYPASS'}</span>
@@ -3266,7 +3267,14 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                         !(fx.type === 'lumakey' && key === 'keySide')
                       ).map(([key]) => {
                       const step = getParamStep(fx.type, key);
-                      const value = evaluateEffectParamValue(fx, key, localTime);
+                      const batchEffectValues = getMatchingBatchEffects(fx.id).flatMap(({ clipId, effect }) => {
+                        const targetClip = allClips.find((clip) => clip.id === clipId);
+                        if (!targetClip) return [];
+                        const targetLocalTime = Math.max(0, Math.min(targetClip.duration, playheadTime - targetClip.start));
+                        return [evaluateEffectParamValue(effect, key, targetLocalTime)];
+                      });
+                      const value = batchEffectValues[0] ?? evaluateEffectParamValue(fx, key, localTime);
+                      const isMixedValue = batchEffectValues.length > 1 && batchEffectValues.some((item) => Math.abs(item - value) > 0.0001);
                       const controlRange = getParamControlRange(fx.type, key, value);
                       const keyframes = fx.keyframes?.[key] ?? [];
                       const sortedKeyframes = [...keyframes].sort((a, b) => a.time - b.time);
@@ -3306,7 +3314,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                             </div>
                             <div className="flex items-center gap-1">
                               <ScrubbyNumberInput ariaLabel={`${fx.name} ${key} numeric value`}
-                                step={step} value={Number(value.toFixed(2))}
+                                step={step} value={Number(value.toFixed(2))} mixed={isMixedValue}
                                 disabled={!canEditEffectParams}
                                 onChange={(next) => updateMatchingEffectParams(fx.id, key, next)}
                                 className="w-[76px] rounded-lg border border-[#3B4A60] bg-[#0A111B] px-2 py-1.5 text-right font-mono-tabular text-[10px] text-[#C9E0FF] focus:border-[#78AFFF] focus:outline-none disabled:cursor-not-allowed disabled:opacity-45" />
@@ -3325,7 +3333,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                             max={controlRange.max}
                             step={step}
                             value={Math.max(controlRange.min, Math.min(controlRange.max, value))}
-                            disabled={!canEditEffectParams}
+                            disabled={!canEditEffectParams || isMixedValue}
                             onChange={(event) => updateMatchingEffectParams(fx.id, key, Number(event.target.value))}
                             className="kinetix-effect-range studio-slider w-full disabled:cursor-not-allowed disabled:opacity-40"
                           />
