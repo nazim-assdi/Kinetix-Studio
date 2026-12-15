@@ -910,3 +910,16 @@ input[type='range'].studio-slider::-moz-range-thumb {
 .kinetix-inspector-scroll[data-compact="true"] .kinetix-effect-stack-card { padding:7px; }
 .kinetix-inspector-empty .kinetix-inspector-tools { border-bottom:1px solid rgba(130,161,199,.18); }
 @media (max-width:280px) { .kinetix-inspector-header { align-items:flex-start; } .kinetix-inspector-actions { flex-wrap:wrap; } .kinetix-inspector-search-row { flex-wrap:wrap; } .kinetix-inspector-density { flex:0 0 auto; } }
+
+/* Smart Inspector · collapsible, pinnable and reorderable sections. */
+.kinetix-inspector-scroll > [data-inspector-section-id] { position:relative; }
+.kinetix-inspector-section-tools { display:flex; align-items:center; justify-content:flex-end; gap:3px; min-height:18px; margin:-3px -3px 5px; padding:0 1px 4px; border-bottom:1px solid rgba(125,157,194,.12); }
+.kinetix-inspector-section-tools::before { content:"SECTION"; margin-right:auto; color:#7088a3; font-size:7px; font-weight:800; letter-spacing:.14em; }
+.kinetix-inspector-section-tool { display:inline-grid; place-items:center; width:20px; height:19px; border:1px solid transparent; border-radius:5px; color:#7188a4; background:rgba(7,14,22,.26); transition:all 120ms ease; }
+.kinetix-inspector-section-tool:hover { color:#e2efff; border-color:rgba(131,174,226,.26); background:rgba(68,104,147,.24); }
+.kinetix-inspector-section-tool.is-pinned { color:#f5cb76; border-color:rgba(245,203,118,.22); background:rgba(132,93,35,.18); }
+.kinetix-inspector-scroll [data-inspector-section-id][data-collapsed="true"] > :not(.kinetix-inspector-section-tools) { display:none !important; }
+.kinetix-inspector-scroll [data-inspector-section-id][data-pinned="true"] { border-color:rgba(229,184,100,.35) !important; box-shadow:inset 2px 0 rgba(229,184,100,.48),0 3px 12px rgba(0,0,0,.13); }
+.kinetix-inspector-layout-actions { display:flex; gap:4px; overflow-x:auto; padding:5px 9px 6px; border-top:1px solid rgba(130,161,199,.11); background:rgba(12,19,28,.44); }
+.kinetix-inspector-layout-action { flex:0 0 auto; padding:4px 6px; border:1px solid rgba(130,161,199,.17); border-radius:5px; color:#849bb5; background:rgba(24,39,56,.65); font-size:8px; font-weight:700; white-space:nowrap; }
+.kinetix-inspector-layout-action:hover { color:#e4f1ff; border-color:rgba(117,173,244,.38); background:rgba(58,95,139,.3); }
