@@ -56,56 +56,56 @@ jobs:
       max-parallel: 8
       matrix:
         category:
-          - igneous-and-volcanic-stone
+          - igneous-volcanic-stone
           - sedimentary-stone
-          - marble-and-veined-stone
-          - granite-and-composite-stone
-          - concrete-and-cement
-          - brick-and-masonry
-          - ceramic-and-porcelain
+          - marble-veined-stone
+          - granite-composite-stone
+          - concrete-cement
+          - brick-masonry
+          - ceramic-porcelain
           - architectural-glass
-          - crystal-and-gemstone
+          - crystal-gemstone
           - ferrous-metals
           - nonferrous-metals
-          - metal-finishes-and-alloys
-          - precious-and-decorative-metals
+          - metal-finishes-alloys
+          - precious-decorative-metals
           - softwoods
           - hardwoods
-          - exotic-woods-and-veneers
-          - engineered-wood-and-panels
-          - bamboo-cane-and-natural-fibres
-          - cotton-and-plant-textiles
-          - wool-and-knitted-textiles
-          - silk-and-fine-textiles
+          - exotic-woods-veneers
+          - engineered-wood-panels
+          - bamboo-cane-natural-fibres
+          - cotton-plant-textiles
+          - wool-knitted-textiles
+          - silk-fine-textiles
           - synthetic-textiles
-          - leather-and-hides
-          - paper-and-cardstock
-          - print-and-packaging-surfaces
-          - plastics-and-polymers
-          - rubber-and-elastomers
-          - paint-and-coatings
-          - asphalt-and-road-surfaces
-          - sand-and-granular-surfaces
-          - soil-and-earth-surfaces
-          - water-and-liquid-patterns
-          - ice-and-snow-surfaces
-          - organic-and-bio-surfaces
-          - food-and-botanical-surfaces
-          - mineral-crystals-and-ores
-          - roofing-and-exterior-surfaces
-          - interior-and-decorative-surfaces
-          - digital-and-screen-surfaces
-          - geometric-and-patterned-materials
-          - industrial-and-workshop-surfaces
-          - marine-and-coastal-surfaces
-          - automotive-and-transport-surfaces
-          - building-and-infrastructure-surfaces
-          - ceremonial-and-artisan-materials
-          - recycled-and-sustainable-materials
-          - automotive-paint-and-finishes
+          - leather-hides
+          - paper-cardstock
+          - print-packaging-surfaces
+          - plastics-polymers
+          - rubber-elastomers
+          - paint-coatings
+          - asphalt-road-surfaces
+          - sand-granular-surfaces
+          - soil-earth-surfaces
+          - water-liquid-patterns
+          - ice-snow-surfaces
+          - organic-bio-surfaces
+          - food-botanical-surfaces
+          - mineral-crystals-ores
+          - roofing-exterior-surfaces
+          - interior-decorative-surfaces
+          - digital-screen-surfaces
+          - geometric-patterned-materials
+          - industrial-workshop-surfaces
+          - marine-coastal-surfaces
+          - automotive-transport-surfaces
+          - building-infrastructure-surfaces
+          - ceremonial-artisan-materials
+          - recycled-sustainable-materials
+          - automotive-paint-finishes
           - architectural-stone-finishes
-          - studio-and-acoustic-surfaces
-          - scientific-and-technical-surfaces
+          - studio-acoustic-surfaces
+          - scientific-technical-surfaces
     steps:
       - uses: actions/checkout@v4
         with:

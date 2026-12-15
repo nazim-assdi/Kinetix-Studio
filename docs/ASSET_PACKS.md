@@ -38,7 +38,7 @@ Open Actions → Build Kinetix downloadable asset packs → Run workflow on the 
 - pbr-category for one selected material topic at 2K or 4K.
 - pbr-all for the complete 1,000-material PBR collection at 2K, split into 50 topic-category archives.
 
-The workflow publishes the archives as a GitHub Release and also provides a downloadable Actions artifact for graphics and individual-family runs.
+The workflow publishes the archives as a GitHub Release and also provides a downloadable Actions artifact for graphics and individual-topic runs.
 
 ## Formats
 
@@ -50,14 +50,14 @@ The workflow publishes the archives as a GitHub Release and also provides a down
 
 - **Camera Studio:** 80 camera moves, 40 framing/shot presets, 64 camera transitions, 48 camera effects and 12 camera rig recipes. Each is an individual editable JSON preset.
 - **SFX:** 150 original WAV files across 15 groups, rendered as 48 kHz, 16-bit mono PCM. Includes shutter, film transport, whoosh, impact, riser, glitch, interface, laser and atmosphere.
-- **3D models:** 500 separate GLB files across 50 families (10 variants per family), with separate mesh parts, normals, transforms and metallic-roughness materials.
+- **3D models:** 500 separate GLB models across 50 subject categories (10 distinct model subjects per category), with separate mesh parts, normals, transforms and metallic-roughness materials.
 - These are editable procedural starting assets, not scanned photogrammetry, commercial sound recordings or proprietary camera profiles.
 
 Run `npm run assets:creative -- --pack all` to write the three folders into `dist-asset-packs/`. The GitHub workflow creates separate ZIP downloads and a release.
 
 ## Complete downloadable 2K release
 
-Use **Actions → Build Full Kinetix 2K Asset Collection → Run workflow** to generate the graphics pack and all 25 PBR family packs independently. This avoids filling one build runner with the entire PBR collection. The Release includes one 2K graphics ZIP, 50 PBR topic ZIPs (20 unique materials per topic, five maps per material), and SHA-256 checksums.
+Use **Actions → Build Full Kinetix 2K Asset Collection → Run workflow** to generate the graphics pack and all 50 PBR topic packs independently. This avoids filling one build runner with the entire PBR collection. The Release includes one 2K graphics ZIP, 50 PBR topic ZIPs (20 unique materials per topic, five maps per material), and SHA-256 checksums.
 
 For a 4K output, use **Actions → Build Kinetix downloadable asset packs** and choose `pbr-category` or `graphics` with resolution `4096`. A complete 1,000-material 4K collection is not bundled into one giant archive; export it topic-by-topic to keep individual downloads manageable.
 

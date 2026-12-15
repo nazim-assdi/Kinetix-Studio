@@ -749,7 +749,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           p.name.toLowerCase().includes(q) ||
           p.vendor.toLowerCase().includes(q) ||
           p.category.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q))
+          p.description.toLowerCase().includes(q) ||
+          (p.assetSubcategory ?? '').toLowerCase().includes(q))
     );
     if (sortMode === 'name') return filtered.sort((a, b) => a.name.localeCompare(b.name));
     if (sortMode === 'favorites') return filtered.sort((a, b) =>
@@ -1111,9 +1112,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
               {(activeTab === 'packs' || activeTab === 'assets') && <select
                 aria-label={activeTab === 'assets' ? 'Filter Asset Category' : 'Filter Preset Category'}
                 value={categoryFilter}
-                onChange={(e) =>
-                  setCategoryFilter(e.target.value as 'All' | PresetCategory)
-                }
+                onChange={(e) => {
+                  setCategoryFilter(e.target.value as 'All' | PresetCategory);
+                  setAssetSubcategoryFilter('All');
+                }}
                 className="w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[10px] text-[#C8CDD6] focus:outline-none"
               >
                 <option value="All">{activeTab === 'assets' ? 'All Asset Categories (' + ASSET_LIBRARY_ITEMS.length.toLocaleString() + ')' : 'All Preset Categories (' + PRESET_LIBRARY_ITEMS.length.toLocaleString() + ')'}</option>
@@ -1456,7 +1458,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   ))}
                 </div>
                 <p className="text-[9px] leading-4 text-[#9CB0CA]">1,000 individually designed subject icons across technology, nature, transport, science, business, tools, lifestyle and more. Each icon has its own vector geometry; export SVG or transparent PNG.</p>
-                <button type="button" onClick={() => { setCategoryFilter('Icon Sets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
+                <button type="button" onClick={() => { setCategoryFilter('Icon Sets'); setAssetSubcategoryFilter('All'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
                   className="w-full rounded bg-[#294C78] px-2 py-1.5 text-[9px] font-semibold text-[#DCEBFF] hover:bg-[#365F91]">
                   Browse all {GRAPHIC_ICON_CATALOG.length.toLocaleString()} unique icons
                 </button>
@@ -1476,7 +1478,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   ))}
                 </div>
                 <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 individually named subject artworks—not repeated family variants. Every design has its own silhouette and layout on an opaque zigzag-gradient background with a surface texture. SVG stays editable; PNG is ready to use.</p>
-                <button type="button" onClick={() => { setCategoryFilter('PNG Assets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
+                <button type="button" onClick={() => { setCategoryFilter('PNG Assets'); setAssetSubcategoryFilter('All'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
                   className="w-full rounded bg-[#67462B] px-2 py-1.5 text-[9px] font-semibold text-[#FFF0D8] hover:bg-[#805A38]">
                   Browse all {GRADIENT_ARTWORK_CATALOG.length.toLocaleString()} unique gradient artworks
                 </button>
@@ -1496,7 +1498,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                   ))}
                 </div>
                 <p className="text-[9px] leading-4 text-[#91A99E]">1,000 distinct procedural material variants across stone, marble, granite, wood, metal, leather, fabric, paper, ceramic, brick, glass, ice, water, sand, plaster and distressed surfaces. Preview a texture, then add its generated image layer to the timeline.</p>
-                <button type="button" onClick={() => { setCategoryFilter('Textures'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
+                <button type="button" onClick={() => { setCategoryFilter('Textures'); setAssetSubcategoryFilter('All'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
                   className="w-full rounded bg-[#245444] px-2 py-1.5 text-[9px] font-semibold text-[#D7F4E8] hover:bg-[#2F6D56]">
                   Browse all {PROCEDURAL_TEXTURE_CATALOG.length.toLocaleString()} textures
                 </button>
