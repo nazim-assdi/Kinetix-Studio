@@ -504,6 +504,9 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const updateSelectedAudioProps = (patch: Parameters<EffectControlsPanelProps['onUpdateAudioProps']>[1]) => {
     compatibleSelectedIds.forEach((id) => onUpdateAudioProps(id, patch));
   };
+  const updateSelectedVisualizerProps = (patch: Partial<NonNullable<TimelineClip['visualizerProps']>>) => {
+    compatibleSelectedIds.forEach((id) => onUpdateVisualizerProps(id, patch));
+  };
   const toggleFavoriteProperty = (prop: AnimatableProperty) => {
     setFavoriteProperties((current) => current.includes(prop)
       ? current.filter((item) => item !== prop)
@@ -2321,7 +2324,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 aria-label="Visualizer Style"
                 value={selectedClip.visualizerProps.style}
                 onChange={(e) =>
-                  onUpdateVisualizerProps(selectedClip.id, {
+                  updateSelectedVisualizerProps({
                     style: e.target.value as 'bars' | 'radial' | 'waveform',
                   })
                 }
@@ -2336,7 +2339,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 Sensitivity ({selectedClip.visualizerProps.sensitivity.toFixed(1)}x)
               </label>
               <ScrubbyNumberInput ariaLabel="Visualizer Sensitivity" step={0.1} unit="x" value={selectedClip.visualizerProps.sensitivity}
-                onChange={(value) => onUpdateVisualizerProps(selectedClip.id, { sensitivity: value })}
+                onChange={(value) => updateSelectedVisualizerProps({ sensitivity: value })}
                 className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
             </div>
           </div>
