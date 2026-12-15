@@ -427,6 +427,9 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       });
       renderId = renderSession.renderId;
       activeRenderIdRef.current = renderId;
+      setFrameLabel(renderSession.hardwareAccelerated
+        ? `GPU encoding active · ${renderSession.videoEncoder}`
+        : `Software encoding · ${renderSession.videoEncoder}`);
       if (sceneLinearPassRequired || hdr10Active) {
         setFrameLabel('Preparing Float32 scene-linear colour pipeline...');
         hdrCompositor = await createHdrTimelineCompositor(true);

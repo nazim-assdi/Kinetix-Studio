@@ -1,24 +1,20 @@
-# Kinetix Native Media Core
+# Kinetix Native Media Engine
 
-First C++17 foundation for the Kinetix media pipeline, isolated from React/Electron.
+The desktop media pipeline has three layers:
 
-Current responsibilities:
-- Rational frame timebase and integer PTS planning, including 24000/1001.
-- Integer 48 kHz audio sample clock.
-- Render resolution, duration, frame-count and RGBA transfer-size validation.
-- Byte-bounded, thread-safe frame queue with back-pressure and clean shutdown.
-- JSON CLI called by Electron before it accepts render frame/audio streams.
+1. **Native timeline clock:** the C++17 media core validates rational frame timing, 48 kHz audio sample counts, render dimensions and bounded frame-transfer queues.
+2. **FFmpeg media services:** FFmpeg handles audio decode, proxy transcode and final export. Kinetix reads the bundled FFmpeg build's `-hwaccels` and `-encoders` reports instead of assuming a GPU feature exists.
+3. **Renderer preview:** regular timeline playback still uses Electron's Chromium media decoder. Native FFmpeg hardware decode is used for proxy generation when the bundled build exposes a compatible backend; if that backend fails to initialise for a source, Kinetix retries that proxy in software.
 
-Electron uses `kinetix-media-engine --plan` to establish the frame count, rational
-timebase, PCM sample count and RGBA byte contract. ExportModal consumes and validates
-that native plan before sending frames and audio to the existing FFmpeg encoder.
+## Hardware paths and fallbacks
 
-Offline operation: the current Electron renderer reads local file/blob media through its bundled Chromium decoder, while audio preview/mixing uses local Web Audio and export uses the bundled FFmpeg executable. The desktop shell blocks renderer HTTP/HTTPS/WebSocket requests to non-loopback hosts, so core editing does not depend on a CDN or remote media service.
+- H.264 export checks the available `h264_nvenc`, `h264_amf` and `h264_qsv` encoders. A one-frame runtime smoke test must succeed before a hardware encoder is selected for the export.
+- If no hardware encoder is compiled in, or its runtime smoke test fails, exports use the existing `libx264` software path.
+- Proxy generation prefers a platform-compatible FFmpeg hardware decoder (D3D11VA/DXVA2/CUDA/QSV on Windows, VideoToolbox on macOS, VAAPI/CUDA/QSV on Linux). If decoding fails, the exact proxy job is retried without hardware acceleration.
+- Hardware decode may still copy frames back into system memory for scaling and software H.264 proxy encoding. This is not a zero-copy GPU pipeline.
 
-Current limitations: frames are still rendered as 8-bit RGBA; video decoding remains
-on Chromium (not a completed native libav decoder); FFmpeg is still launched by Electron for encoding. There is not yet an
-in-process libavformat/libavcodec decoder, GPU compositor, 16-bit/float colour
-pipeline or native audio DSP graph.
+## Known limits
 
-The existing native CMake build compiles the engine and its unit tests, runs CTest
-and a render-plan smoke test, then packages the executable in dist-electron/native.
+- The interactive Program Monitor still uses Chromium for original-media playback and frame seeking; the persistent native playback decoder and renderer frame-cache integration are the next milestone.
+- The current compositing and IPC frame path is not a complete 10/16-bit/float colour pipeline.
+- Hardware availability depends on FFmpeg compile options, GPU model, driver version and OS. A listed backend alone is not proof that the device can run it; Kinetix performs a runtime encoder smoke test and software fallback.

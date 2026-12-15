@@ -16,6 +16,7 @@ import { ProxyMediaManager, type ProxyMediaRequest } from './proxyMedia';
 import { decodeAudioFileToFloat32Pcm, decodeAudioSegmentToMonoFloat32Pcm } from './ffmpegAudioDecoder';
 import { isAllowedOfflineCoreRequest } from './offlineNetworkPolicy';
 import { TemporalRotoWorker, resolveTemporalRotoPaths } from './temporalRotoWorker';
+import { buildH264EncoderArgs, buildHardwareDecodeInputArgs, selectHardwareH264Encoder, summarizeFfmpegCapabilities, type H264EncoderId, type FfmpegRuntimeCapabilities } from './ffmpegCapabilities';
 
 let localServer: Server | null = null;
 let mainWindow: BrowserWindow | null = null;
@@ -132,6 +133,7 @@ type RenderSession = {
   quality: RenderQualityId;
   format: RenderFormatId;
   hdr10: boolean;
+  videoEncoder: string;
   videoFrameBytes: number;
   stderr: string;
   done: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | null;
@@ -211,6 +213,76 @@ function ffmpegExecutablePath(): string {
     ? path.join(process.resourcesPath, 'ffmpeg', executable)
     : path.join(app.getAppPath(), 'node_modules', 'ffmpeg-static', executable);
 }
+
+let ffmpegCapabilitiesPromise: Promise<FfmpegRuntimeCapabilities> | null = null;
+const hardwareEncoderProbeCache = new Map<string, Promise<boolean>>();
+
+async function getFfmpegRuntimeCapabilities(): Promise<FfmpegRuntimeCapabilities> {
+  if (!ffmpegCapabilitiesPromise) {
+    ffmpegCapabilitiesPromise = (async () => {
+      const executable = ffmpegExecutablePath();
+      const [version, hardware, encoders] = await Promise.all([
+        execFileAsync(executable, ['-hide_banner', '-version'], { windowsHide: true, timeout: 10_000, maxBuffer: 2 * 1024 * 1024 }),
+        execFileAsync(executable, ['-hide_banner', '-hwaccels'], { windowsHide: true, timeout: 10_000, maxBuffer: 2 * 1024 * 1024 }),
+        execFileAsync(executable, ['-hide_banner', '-encoders'], { windowsHide: true, timeout: 10_000, maxBuffer: 8 * 1024 * 1024 }),
+      ]);
+      return summarizeFfmpegCapabilities(String(version.stdout ?? ''), String(hardware.stdout ?? ''), String(encoders.stdout ?? ''));
+    })().catch((error) => {
+      ffmpegCapabilitiesPromise = null;
+      throw error;
+    });
+  }
+  return ffmpegCapabilitiesPromise;
+}
+
+async function canUseHardwareH264Encoder(
+  ffmpegPath: string,
+  encoder: H264EncoderId,
+  width: number,
+  height: number,
+  fps: number,
+  quality: RenderQualityId,
+): Promise<boolean> {
+  if (encoder === 'libx264') return true;
+  const probeWidth = Math.max(160, Math.min(1280, width - (width % 2)));
+  const probeHeight = Math.max(120, Math.min(720, height - (height % 2)));
+  const key = [encoder, probeWidth, probeHeight, fps, quality].join(':');
+  let pending = hardwareEncoderProbeCache.get(key);
+  if (!pending) {
+    pending = execFileAsync(ffmpegPath, [
+      '-hide_banner', '-loglevel', 'error', '-nostdin',
+      '-f', 'lavfi', '-i', `color=c=black:s=${probeWidth}x${probeHeight}:r=${fps}`,
+      '-frames:v', '1',
+      ...buildH264EncoderArgs(encoder, quality, fps),
+      '-f', 'null', '-',
+    ], { windowsHide: true, timeout: 20_000, maxBuffer: 2 * 1024 * 1024 })
+      .then(() => true)
+      .catch(() => false);
+    hardwareEncoderProbeCache.set(key, pending);
+  }
+  return pending;
+}
+
+async function selectVerifiedH264Encoder(
+  ffmpegPath: string,
+  width: number,
+  height: number,
+  fps: number,
+  quality: RenderQualityId,
+): Promise<H264EncoderId> {
+  let capabilities: FfmpegRuntimeCapabilities;
+  try {
+    capabilities = await getFfmpegRuntimeCapabilities();
+  } catch {
+    return 'libx264';
+  }
+  const candidate = selectHardwareH264Encoder(capabilities.encoders, process.platform);
+  if (!candidate) return 'libx264';
+  return await canUseHardwareH264Encoder(ffmpegPath, candidate, width, height, fps, quality)
+    ? candidate
+    : 'libx264';
+}
+
 function nativeMediaEnginePath(): string {
   const executable = process.platform === 'win32' ? 'kinetix-media-engine.exe' : 'kinetix-media-engine';
   return app.isPackaged
@@ -953,9 +1025,7 @@ function startFfmpegForSession(session: RenderSession): void {
   const quality = RENDER_QUALITY[session.quality];
   const format = RENDER_FORMATS[session.format];
   const videoArgs = session.format === 'h264'
-    ? ['-c:v', 'libx264', '-preset', quality.preset, '-crf', String(quality.crf),
-      '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-tag:v', 'avc1',
-      '-g', String(session.fps * 2), '-keyint_min', String(session.fps)]
+    ? buildH264EncoderArgs(session.videoEncoder as H264EncoderId, session.quality, session.fps)
     : [...format.videoArgs];
   const audioArgs = session.format === 'h264'
     ? ['-c:a', 'aac', '-b:a', quality.audioBitrate]
@@ -1162,6 +1232,9 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
   const audioPath = path.join(outputDirectory, `.${renderId}.audio.f32le.tmp`);
   const audioInput = createWriteStream(audioPath, { flags: 'wx' });
   const quality = request.quality && request.quality in RENDER_QUALITY ? request.quality : 'compact';
+  const videoEncoder = format === 'h264'
+    ? await selectVerifiedH264Encoder(ffmpegPath, width, height, fps, quality)
+    : String(RENDER_FORMATS[format].videoArgs[1] ?? 'unknown');
 
   const session: RenderSession = {
     child: null,
@@ -1177,6 +1250,7 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
     quality,
     format,
     hdr10,
+    videoEncoder,
     videoFrameBytes,
     stderr: '',
     done: null,
@@ -1187,7 +1261,9 @@ ipcMain.handle('kinetix:render-start', async (_event, request: RenderRequest) =>
     timeBaseDenominator:nativePlan.timeBaseDenominator,audioSampleRate:nativePlan.audioSampleRate,
     audioSampleFrames:nativePlan.audioSampleFrames,rgbaFrameBytes:nativePlan.rgbaFrameBytes,
     videoFrameBytes,
-    recommendedQueueFrames:nativePlan.recommendedQueueFrames };
+    recommendedQueueFrames:nativePlan.recommendedQueueFrames,
+    videoEncoder,
+    hardwareAccelerated: videoEncoder !== 'libx264' && format === 'h264' };
 });
 
 ipcMain.handle('kinetix:project-save-file', async (event, request: unknown) => {
@@ -1765,6 +1841,14 @@ async function createMainWindow(): Promise<void> {
     (assetId, progress) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('kinetix:proxy-progress', { assetId, progress });
+      }
+    },
+    async () => {
+      try {
+        const capabilities = await getFfmpegRuntimeCapabilities();
+        return buildHardwareDecodeInputArgs(capabilities.hardwareAccelerationMethods, process.platform);
+      } catch {
+        return [];
       }
     },
   );

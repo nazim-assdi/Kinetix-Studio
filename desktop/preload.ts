@@ -122,7 +122,7 @@ contextBridge.exposeInMainWorld('kinetixDesktop', {
   }): Promise<{
     renderId:string; fileName:string; width:number; height:number; fps:number; duration:number;
     frameCount:number; timeBaseNumerator:number; timeBaseDenominator:number;
-    audioSampleRate:number; audioSampleFrames:number; rgbaFrameBytes:number; videoFrameBytes:number; recommendedQueueFrames:number;
+    audioSampleRate:number; audioSampleFrames:number; rgbaFrameBytes:number; videoFrameBytes:number; recommendedQueueFrames:number; videoEncoder:string; hardwareAccelerated:boolean;
   }> => ipcRenderer.invoke('kinetix:render-start', options),
   writeRenderChunk: (renderId: string, stream: RenderStream, bytes: ArrayBuffer): Promise<boolean> =>
     ipcRenderer.invoke('kinetix:render-write-chunk', renderId, stream, bytes),
