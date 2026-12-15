@@ -4326,22 +4326,27 @@ export default function App() {
   };
 
   const handleOpenLibraryProject = async (id: string, libraryName: string, libraryFolder: string) => {
-    if (currentProjectId) {
+    // Preserve an unsaved, untitled session before replacing the global autosave
+    // with the project being opened. Named sessions keep their existing library ID.
+    if (currentProjectId || clips.length > 0 || assets.length > 0) {
       try {
         const outgoing = await createPortableProjectPayload(
           { composition, tracks, clips, assets, markers, workArea, compositionStack, sharedSceneDocument },
           portableMediaCacheRef.current,
           true
         );
+        const outgoingProjectId = currentProjectId ?? `recovered_session_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+        const outgoingProjectName = currentProjectName || composition.name || 'Untitled Project';
+        const outgoingProjectFolder = currentProjectId ? currentProjectFolder : 'Recovered Sessions';
         await saveProjectRecoveryPoint(outgoing, {
-          projectId: currentProjectId,
-          projectName: currentProjectName || composition.name,
+          projectId: outgoingProjectId,
+          projectName: outgoingProjectName,
           reason: 'before-open',
         });
         await saveNamedProject(outgoing, {
-          id: currentProjectId,
-          name: currentProjectName || composition.name,
-          folder: currentProjectFolder,
+          id: outgoingProjectId,
+          name: outgoingProjectName,
+          folder: outgoingProjectFolder,
         });
       } catch (recoveryError) {
         console.warn('The current project could not be checkpointed before opening another project:', recoveryError);
