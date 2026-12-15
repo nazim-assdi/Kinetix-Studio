@@ -912,6 +912,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   const textBatch = {
     content: getBatchStringState((clip) => clip.textProps?.text, selectedClip.textProps?.text ?? ''),
     align: getBatchStringState((clip) => clip.textProps?.align, selectedClip.textProps?.align ?? 'left'),
+    fontStyle: getBatchStringState((clip) => `${clip.textProps?.fontStyle ?? 'normal'}:${(clip.textProps?.fontWeight ?? 400) >= 600 ? 'bold' : 'regular'}`, `${selectedClip.textProps?.fontStyle ?? 'normal'}:${(selectedClip.textProps?.fontWeight ?? 400) >= 600 ? 'bold' : 'regular'}`),
     fontWeight: getBatchNumberState((clip) => clip.textProps?.fontWeight, selectedClip.textProps?.fontWeight ?? 400),
     fontSize: getBatchNumberState((clip) => clip.textProps?.fontSize, selectedClip.textProps?.fontSize ?? 48),
     letterSpacing: getBatchNumberState((clip) => clip.textProps?.letterSpacing, selectedClip.textProps?.letterSpacing ?? 0),
@@ -2215,7 +2216,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <label className="text-[10px] text-[#9BA1AD]">Font Style
                 <select aria-label="Text Font Style"
-                  value={selectedClip.textProps.fontStyle === 'italic' ? (selectedClip.textProps.fontWeight >= 600 ? 'bold-italic' : 'italic') : (selectedClip.textProps.fontWeight >= 600 ? 'bold' : 'regular')}
+                  value={textBatch.fontStyle.mixed ? '' : (selectedClip.textProps.fontStyle === 'italic' ? (selectedClip.textProps.fontWeight >= 600 ? 'bold-italic' : 'italic') : (selectedClip.textProps.fontWeight >= 600 ? 'bold' : 'regular'))}
                   onChange={(e) => {
                     const style = e.target.value;
                     updateSelectedTextProps({
@@ -2224,7 +2225,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     });
                   }}
                   className="mt-1 w-full bg-[#111215] border border-[#2B303A] rounded px-2 py-1 text-[11px] text-white">
-                  <option value="regular">Regular</option><option value="bold">Bold</option><option value="italic">Italic</option><option value="bold-italic">Bold Italic</option>
+                  <option value="" disabled>Mixed values</option>                  <option value="regular">Regular</option><option value="bold">Bold</option><option value="italic">Italic</option><option value="bold-italic">Bold Italic</option>
                 </select>
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
