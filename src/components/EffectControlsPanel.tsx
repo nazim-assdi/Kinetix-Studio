@@ -1655,7 +1655,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       {(['lookAtX', 'lookAtY', 'lookAtZ'] as const).map((axis) => (
                         <label key={axis} className="text-[9px] text-[#9BA1AD]">
                           {axis.replace('lookAt', '')}
-                          <ScrubbyNumberInput ariaLabel={`Camera Point of Interest ${axis}`} step={1} value={selectedClip.cameraProps?.[axis] ?? 0}
+                          <ScrubbyNumberInput ariaLabel={`Camera Point of Interest ${axis}`} step={1} value={cameraBatch[axis].value} mixed={cameraBatch[axis].mixed}
                             onChange={(value) => updateSelectedCameraProps( { [axis]: value })}
                             className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
                         </label>
@@ -1690,7 +1690,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </select>
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-[10px] text-[#9BA1AD]">Sensor Width
-                  <ScrubbyNumberInput ariaLabel="Camera Sensor Width" step={0.1} unit="mm" value={selectedClip.cameraProps.sensorWidth ?? 36}
+                  <ScrubbyNumberInput ariaLabel="Camera Sensor Width" step={0.1} unit="mm" value={cameraBatch.sensorWidth.value} mixed={cameraBatch.sensorWidth.mixed}
                     onChange={(sensorWidth) => {
                       const focalLength = selectedClip.cameraProps?.focalLength ?? 35;
                       const fov = 2 * Math.atan(sensorWidth / (2 * focalLength)) * 180 / Math.PI;
@@ -1700,10 +1700,10 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 </label>
                 <label className="block text-[10px] text-[#9BA1AD]">Near / Far Clips
                   <div className="mt-1 grid grid-cols-2 gap-1">
-                    <ScrubbyNumberInput ariaLabel="Camera Near Clip" step={0.1} value={selectedClip.cameraProps.nearClip ?? 10}
+                    <ScrubbyNumberInput ariaLabel="Camera Near Clip" step={0.1} value={cameraBatch.nearClip.value} mixed={cameraBatch.nearClip.mixed}
                       onChange={(value) => updateSelectedCameraProps( { nearClip: value })}
                       className="w-full rounded border border-[#303744] bg-[#0C1015] px-1 py-1 text-right text-[10px] text-[#60A5FA]" />
-                    <ScrubbyNumberInput ariaLabel="Camera Far Clip" step={10} value={selectedClip.cameraProps.farClip ?? 100000}
+                    <ScrubbyNumberInput ariaLabel="Camera Far Clip" step={10} value={cameraBatch.farClip.value} mixed={cameraBatch.farClip.mixed}
                       onChange={(value) => updateSelectedCameraProps( { farClip: value })}
                       className="w-full rounded border border-[#303744] bg-[#0C1015] px-1 py-1 text-right text-[10px] text-[#60A5FA]" />
                   </div>
@@ -1711,7 +1711,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-[10px] text-[#9BA1AD]">Focal Length
-                  <ScrubbyNumberInput ariaLabel="Camera Focal Length" step={1} unit="mm" value={selectedClip.cameraProps.focalLength}
+                  <ScrubbyNumberInput ariaLabel="Camera Focal Length" step={1} unit="mm" value={cameraBatch.focalLength.value} mixed={cameraBatch.focalLength.mixed}
                     onChange={(focalLength) => {
                       const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
                       const fov = 2 * Math.atan(sensorWidth / (2 * Math.max(0.001, focalLength))) * 180 / Math.PI;
@@ -1720,7 +1720,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
                 </label>
                 <label className="block text-[10px] text-[#9BA1AD]">Field of View
-                  <ScrubbyNumberInput ariaLabel="Camera Field of View" step={0.5} unit="°" value={selectedClip.cameraProps.fov}
+                  <ScrubbyNumberInput ariaLabel="Camera Field of View" step={0.5} unit="°" value={cameraBatch.fov.value} mixed={cameraBatch.fov.mixed}
                     onChange={(fov) => {
                       const sensorWidth = selectedClip.cameraProps?.sensorWidth ?? 36;
                       const focalLength = sensorWidth / (2 * Math.tan(fov * Math.PI / 360));
@@ -1736,7 +1736,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 ] as const).map(([label, key]) => (
                   <label key={key} className="block text-[10px] text-[#9BA1AD]">
                     {label}
-                    <ScrubbyNumberInput ariaLabel={label} step={0.1} unit="%" value={selectedClip.cameraProps?.[key] ?? 0}
+                    <ScrubbyNumberInput ariaLabel={label} step={0.1} unit="%" value={cameraBatch[key].value} mixed={cameraBatch[key].mixed}
                       onChange={(value) => updateSelectedCameraProps( { [key]: value })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                   </label>
@@ -1764,18 +1764,18 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block text-[10px] text-[#9BA1AD]">Focus Distance
-                      <ScrubbyNumberInput ariaLabel="Camera Focus Distance" step={10} unit="units" value={selectedClip.cameraProps.focusDistance ?? 900}
+                      <ScrubbyNumberInput ariaLabel="Camera Focus Distance" step={10} unit="units" value={cameraBatch.focusDistance.value} mixed={cameraBatch.focusDistance.mixed}
                         onChange={(value) => updateSelectedCameraProps( { focusDistance: value, focusTargetClipId: undefined })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                     </label>
                     <label className="block text-[10px] text-[#9BA1AD]">Aperture · F-Stop
-                      <ScrubbyNumberInput ariaLabel="Camera Aperture" step={0.1} unit="f" value={selectedClip.cameraProps.aperture}
+                      <ScrubbyNumberInput ariaLabel="Camera Aperture" step={0.1} unit="f" value={cameraBatch.aperture.value} mixed={cameraBatch.aperture.mixed}
                         onChange={(value) => updateSelectedCameraProps( { aperture: value })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                     </label>
                   </div>
                   <label className="block text-[10px] text-[#9BA1AD]">Blur Strength · {selectedClip.cameraProps.dofBlurStrength ?? 1}×
-                    <ScrubbyNumberInput ariaLabel="Camera DOF Blur Strength" step={0.1} value={selectedClip.cameraProps.dofBlurStrength ?? 1}
+                    <ScrubbyNumberInput ariaLabel="Camera DOF Blur Strength" step={0.1} value={cameraBatch.dofBlurStrength.value} mixed={cameraBatch.dofBlurStrength.mixed}
                       onChange={(value) => updateSelectedCameraProps( { dofBlurStrength: value })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                   </label>
@@ -1792,7 +1792,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       </select>
                     </label>
                     <label className="block text-[10px] text-[#9BA1AD]">Iris Rotation · {selectedClip.cameraProps.irisRotation ?? 0}°
-                      <ScrubbyNumberInput ariaLabel="Camera Iris Rotation" step={1} unit="°" value={selectedClip.cameraProps.irisRotation ?? 0}
+                      <ScrubbyNumberInput ariaLabel="Camera Iris Rotation" step={1} unit="°" value={cameraBatch.irisRotation.value} mixed={cameraBatch.irisRotation.mixed}
                         onChange={(value) => updateSelectedCameraProps( { irisRotation: value })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                     </label>
@@ -1806,12 +1806,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <span className="text-[11px] font-semibold text-[#C8CDD6] block">Handheld Camera Shake</span>
               <div className="grid grid-cols-2 gap-2">
                 <label className="block text-[10px] text-[#9BA1AD]">Amplitude
-                  <ScrubbyNumberInput ariaLabel="Camera Shake Amplitude" step={0.1} unit="units" value={selectedClip.cameraProps.shakeAmplitude ?? 0}
+                  <ScrubbyNumberInput ariaLabel="Camera Shake Amplitude" step={0.1} unit="units" value={cameraBatch.shakeAmplitude.value} mixed={cameraBatch.shakeAmplitude.mixed}
                     onChange={(value) => updateSelectedCameraProps( { shakeAmplitude: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
                 <label className="block text-[10px] text-[#9BA1AD]">Frequency
-                  <ScrubbyNumberInput ariaLabel="Camera Shake Frequency" step={0.1} unit="Hz" value={selectedClip.cameraProps.shakeFrequency ?? 0}
+                  <ScrubbyNumberInput ariaLabel="Camera Shake Frequency" step={0.1} unit="Hz" value={cameraBatch.shakeFrequency.value} mixed={cameraBatch.shakeFrequency.mixed}
                     onChange={(value) => updateSelectedCameraProps( { shakeFrequency: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
@@ -1844,7 +1844,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
             <div className="grid grid-cols-2 gap-2">
               <label className="block text-[10px] text-[#9BA1AD]">Intensity
-                <ScrubbyNumberInput ariaLabel="Light Intensity" step={1} unit="%" value={selectedClip.lightProps.intensity}
+                <ScrubbyNumberInput ariaLabel="Light Intensity" step={1} unit="%" value={lightBatch.intensity.value} mixed={lightBatch.intensity.mixed}
                   onChange={(value) => updateSelectedLightProps( { intensity: value })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
               </label>
@@ -1862,7 +1862,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </label>
               {selectedClip.lightProps.useTemperature && (
                 <label className="block text-[10px] text-[#9BA1AD]">Color Temperature
-                  <ScrubbyNumberInput ariaLabel="Light Temperature Kelvin" step={100} unit="K" value={selectedClip.lightProps.temperatureKelvin ?? 5600}
+                  <ScrubbyNumberInput ariaLabel="Light Temperature Kelvin" step={100} unit="K" value={lightBatch.temperatureKelvin.value} mixed={lightBatch.temperatureKelvin.mixed}
                     onChange={(value) => updateSelectedLightProps( { temperatureKelvin: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
@@ -1872,12 +1872,12 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             {selectedClip.lightProps.lightType === 'spot' && (
               <div className="border-t border-[#2B303A] pt-3 grid grid-cols-2 gap-2">
                 <label className="block text-[10px] text-[#9BA1AD]">Cone Angle
-                  <ScrubbyNumberInput ariaLabel="Spot Light Cone Angle" step={1} unit="°" value={selectedClip.lightProps.coneAngle}
+                  <ScrubbyNumberInput ariaLabel="Spot Light Cone Angle" step={1} unit="°" value={lightBatch.coneAngle.value} mixed={lightBatch.coneAngle.mixed}
                     onChange={(value) => updateSelectedLightProps( { coneAngle: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
                 <label className="block text-[10px] text-[#9BA1AD]">Cone Feather
-                  <ScrubbyNumberInput ariaLabel="Spot Light Cone Feather" step={1} unit="%" value={selectedClip.lightProps.coneFeather ?? 25}
+                  <ScrubbyNumberInput ariaLabel="Spot Light Cone Feather" step={1} unit="%" value={lightBatch.coneFeather.value} mixed={lightBatch.coneFeather.mixed}
                     onChange={(value) => updateSelectedLightProps( { coneFeather: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
@@ -1886,7 +1886,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
 
             {selectedClip.lightProps.lightType === 'area' && (
               <label className="block border-t border-[#2B303A] pt-3 text-[10px] text-[#9BA1AD]">Area Source Size
-                <ScrubbyNumberInput ariaLabel="Area Light Source Size" step={10} unit="units" value={selectedClip.lightProps.areaSize ?? 140}
+                <ScrubbyNumberInput ariaLabel="Area Light Source Size" step={10} unit="units" value={lightBatch.areaSize.value} mixed={lightBatch.areaSize.mixed}
                   onChange={(value) => updateSelectedLightProps( { areaSize: value })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
               </label>
@@ -1965,7 +1965,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               ) : null}
               {selectedClip.lightProps.goboPattern && selectedClip.lightProps.goboPattern !== 'none' && (
                 <label className="block text-[10px] text-[#9BA1AD]">Pattern Scale
-                  <ScrubbyNumberInput ariaLabel="Gobo Pattern Scale" step={0.1} value={selectedClip.lightProps.goboScale ?? 1}
+                  <ScrubbyNumberInput ariaLabel="Gobo Pattern Scale" step={0.1} value={lightBatch.goboScale.value} mixed={lightBatch.goboScale.mixed}
                     onChange={(value) => updateSelectedLightProps( { goboScale: value })}
                     className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right text-[10px] text-[#60A5FA]" />
                 </label>
@@ -2002,7 +2002,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
                   Trim Start ({selectedClip.pathProps.trimStart}%)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Path Trim Start" step={1} unit="%" value={selectedClip.pathProps.trimStart}
+                <ScrubbyNumberInput ariaLabel="Path Trim Start" step={1} unit="%" value={pathBatch.trimStart.value} mixed={pathBatch.trimStart.mixed}
                   onChange={(value) => updateSelectedPathProps( { trimStart: value })}
                   className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -2010,7 +2010,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
                   Trim End ({selectedClip.pathProps.trimEnd}%)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Path Trim End" step={1} unit="%" value={selectedClip.pathProps.trimEnd}
+                <ScrubbyNumberInput ariaLabel="Path Trim End" step={1} unit="%" value={pathBatch.trimEnd.value} mixed={pathBatch.trimEnd.mixed}
                   onChange={(value) => updateSelectedPathProps( { trimEnd: value })}
                   className="w-[78px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -2044,7 +2044,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="text-[10px] text-[#9BA1AD]">Stroke Width · {selectedClip.pathProps.strokeWidth}px</label>
-                <ScrubbyNumberInput ariaLabel="Path Stroke Width" step={0.5} value={selectedClip.pathProps.strokeWidth}
+                <ScrubbyNumberInput ariaLabel="Path Stroke Width" step={0.5} value={pathBatch.strokeWidth.value} mixed={pathBatch.strokeWidth.mixed}
                   onChange={(strokeWidth) => updateSelectedPathProps( { strokeWidth: Math.max(0, strokeWidth) })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA]" />
               </div>
@@ -2177,7 +2177,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
                 Font Weight · {selectedClip.textProps.fontWeight}
-                <ScrubbyNumberInput ariaLabel="Font Weight" step={100} value={selectedClip.textProps.fontWeight}
+                <ScrubbyNumberInput ariaLabel="Font Weight" step={100} value={textBatch.fontWeight.value} mixed={textBatch.fontWeight.mixed}
                   onChange={(value) => updateSelectedTextProps({ fontWeight: value })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
@@ -2185,31 +2185,31 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-[10px] text-[#9BA1AD]">
                 Font Size · {selectedClip.textProps.fontSize}px
-                <ScrubbyNumberInput ariaLabel="Font Size" step={1} unit="px" value={selectedClip.textProps.fontSize}
+                <ScrubbyNumberInput ariaLabel="Font Size" step={1} unit="px" value={textBatch.fontSize.value} mixed={textBatch.fontSize.mixed}
                   onChange={(value) => updateSelectedTextProps({ fontSize: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
                 Tracking · {selectedClip.textProps.letterSpacing}px
-                <ScrubbyNumberInput ariaLabel="Letter Spacing" step={1} unit="px" value={selectedClip.textProps.letterSpacing}
+                <ScrubbyNumberInput ariaLabel="Letter Spacing" step={1} unit="px" value={textBatch.letterSpacing.value} mixed={textBatch.letterSpacing.mixed}
                   onChange={(value) => updateSelectedTextProps({ letterSpacing: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
                 Line Height · {Math.round(selectedClip.textProps.lineHeight ?? selectedClip.textProps.fontSize * 1.22)}px
-                <ScrubbyNumberInput ariaLabel="Line Height" step={1} unit="px" value={selectedClip.textProps.lineHeight ?? Math.round(selectedClip.textProps.fontSize * 1.22)}
+                <ScrubbyNumberInput ariaLabel="Line Height" step={1} unit="px" value={Math.round(textBatch.lineHeight.value)} mixed={textBatch.lineHeight.mixed}
                   onChange={(value) => updateSelectedTextProps({ lineHeight: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
                 Baseline Shift · {selectedClip.textProps.baselineShift ?? 0}px
-                <ScrubbyNumberInput ariaLabel="Baseline Shift" step={1} unit="px" value={selectedClip.textProps.baselineShift ?? 0}
+                <ScrubbyNumberInput ariaLabel="Baseline Shift" step={1} unit="px" value={textBatch.baselineShift.value} mixed={textBatch.baselineShift.mixed}
                   onChange={(value) => updateSelectedTextProps({ baselineShift: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
                 Outline · {selectedClip.textProps.strokeWidth ?? 0}px
-                <ScrubbyNumberInput ariaLabel="Text Outline Width" step={0.5} unit="px" value={selectedClip.textProps.strokeWidth ?? 0}
+                <ScrubbyNumberInput ariaLabel="Text Outline Width" step={0.5} unit="px" value={textBatch.strokeWidth.value} mixed={textBatch.strokeWidth.mixed}
                   onChange={(value) => updateSelectedTextProps({ strokeWidth: value, strokeEnabled: value > 0 })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
@@ -2238,13 +2238,13 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-[10px] text-[#9BA1AD]">
                 Background Padding · {selectedClip.textProps.backgroundPadding ?? 16}px
-                <ScrubbyNumberInput ariaLabel="Text Background Padding" step={1} unit="px" value={selectedClip.textProps.backgroundPadding ?? 16}
+                <ScrubbyNumberInput ariaLabel="Text Background Padding" step={1} unit="px" value={textBatch.backgroundPadding.value} mixed={textBatch.backgroundPadding.mixed}
                   onChange={(value) => updateSelectedTextProps({ backgroundPadding: value })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
               <label className="block text-[10px] text-[#9BA1AD]">
                 Corner Radius · {selectedClip.textProps.backgroundRadius ?? 6}px
-                <ScrubbyNumberInput ariaLabel="Text Background Corner Radius" step={1} unit="px" value={selectedClip.textProps.backgroundRadius ?? 6}
+                <ScrubbyNumberInput ariaLabel="Text Background Corner Radius" step={1} unit="px" value={textBatch.backgroundRadius.value} mixed={textBatch.backgroundRadius.mixed}
                   onChange={(value) => updateSelectedTextProps({ backgroundRadius: value })}
                   className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </label>
@@ -2269,25 +2269,25 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block text-[10px] text-[#9BA1AD]">
                       Distance · {selectedClip.textProps.shadowDistance ?? 6}px
-                      <ScrubbyNumberInput ariaLabel="Shadow Distance" step={1} unit="px" value={selectedClip.textProps.shadowDistance ?? 6}
+                      <ScrubbyNumberInput ariaLabel="Shadow Distance" step={1} unit="px" value={textBatch.shadowDistance.value} mixed={textBatch.shadowDistance.mixed}
                         onChange={(value) => updateSelectedTextProps({ shadowDistance: value })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                     </label>
                     <label className="block text-[10px] text-[#9BA1AD]">
                       Blur · {selectedClip.textProps.shadowBlur ?? 12}px
-                      <ScrubbyNumberInput ariaLabel="Shadow Blur" step={1} unit="px" value={selectedClip.textProps.shadowBlur ?? 12}
+                      <ScrubbyNumberInput ariaLabel="Shadow Blur" step={1} unit="px" value={textBatch.shadowBlur.value} mixed={textBatch.shadowBlur.mixed}
                         onChange={(value) => updateSelectedTextProps({ shadowBlur: value })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                     </label>
                     <label className="block text-[10px] text-[#9BA1AD]">
                       Opacity · {selectedClip.textProps.shadowOpacity ?? 70}%
-                      <ScrubbyNumberInput ariaLabel="Shadow Opacity" step={1} unit="%" value={selectedClip.textProps.shadowOpacity ?? 70}
+                      <ScrubbyNumberInput ariaLabel="Shadow Opacity" step={1} unit="%" value={textBatch.shadowOpacity.value} mixed={textBatch.shadowOpacity.mixed}
                         onChange={(value) => updateSelectedTextProps({ shadowOpacity: value })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                     </label>
                     <label className="block text-[10px] text-[#9BA1AD]">
                       Angle · {selectedClip.textProps.shadowAngle ?? 45}°
-                      <ScrubbyNumberInput ariaLabel="Shadow Angle" step={1} unit="°" value={selectedClip.textProps.shadowAngle ?? 45}
+                      <ScrubbyNumberInput ariaLabel="Shadow Angle" step={1} unit="°" value={textBatch.shadowAngle.value} mixed={textBatch.shadowAngle.mixed}
                         onChange={(value) => updateSelectedTextProps({ shadowAngle: value })}
                         className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                     </label>
@@ -2301,24 +2301,24 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <span className="text-[11px] font-semibold text-[#C4B5FD]">3D Text Extrusion</span>
                   <span className="text-[10px] font-mono-tabular text-[#DDD6FE]">{selectedClip.textProps.extrusionDepth ?? 24}px</span>
                 </div>
-                <ScrubbyNumberInput ariaLabel="3D Text Extrusion Depth" step={1} unit="px" value={selectedClip.textProps.extrusionDepth ?? 24}
+                <ScrubbyNumberInput ariaLabel="3D Text Extrusion Depth" step={1} unit="px" value={textBatch.extrusionDepth.value} mixed={textBatch.extrusionDepth.mixed}
                   onChange={(value) => updateSelectedTextProps({ extrusionDepth: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-[10px] text-[#9BA1AD]">Extrusion Angle · {selectedClip.textProps.extrusionAngle ?? 60}°
-                    <ScrubbyNumberInput ariaLabel="3D Text Extrusion Angle" step={1} unit="°" value={selectedClip.textProps.extrusionAngle ?? 60}
+                    <ScrubbyNumberInput ariaLabel="3D Text Extrusion Angle" step={1} unit="°" value={textBatch.extrusionAngle.value} mixed={textBatch.extrusionAngle.mixed}
                       onChange={(value) => updateSelectedTextProps({ extrusionAngle: value })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </label>
                   <label className="text-[10px] text-[#9BA1AD]">Bevel Size · {selectedClip.textProps.bevelSize ?? 0}px
-                    <ScrubbyNumberInput ariaLabel="3D Text Bevel Size" step={0.5} unit="px" value={selectedClip.textProps.bevelSize ?? 0}
+                    <ScrubbyNumberInput ariaLabel="3D Text Bevel Size" step={0.5} unit="px" value={textBatch.bevelSize.value} mixed={textBatch.bevelSize.mixed}
                       onChange={(value) => updateSelectedTextProps({ bevelSize: value })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </label>
                 </div>
                 <div className="grid grid-cols-2 gap-2 items-end">
                   <label className="text-[10px] text-[#9BA1AD]">Bevel Passes
-                    <ScrubbyNumberInput ariaLabel="3D Text Bevel Passes" step={1} value={selectedClip.textProps.bevelSegments ?? 3}
+                    <ScrubbyNumberInput ariaLabel="3D Text Bevel Passes" step={1} value={textBatch.bevelSegments.value} mixed={textBatch.bevelSegments.mixed}
                       onChange={(value) => updateSelectedTextProps({ bevelSegments: Math.round(value) })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </label>
@@ -2530,7 +2530,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[10px] text-[#9BA1AD] block mb-1">
                   Count ({selectedClip.particleProps.count})
                 </label>
-                <ScrubbyNumberInput ariaLabel="Particle Count" step={1} value={selectedClip.particleProps.count}
+                <ScrubbyNumberInput ariaLabel="Particle Count" step={1} value={particleBatch.count.value} mixed={particleBatch.count.mixed}
                   onChange={(value) => updateSelectedParticleProps( { count: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -2538,7 +2538,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[10px] text-[#9BA1AD] block mb-1">
                   Speed ({selectedClip.particleProps.speed}x)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Particle Speed" step={0.2} unit="x" value={selectedClip.particleProps.speed}
+                <ScrubbyNumberInput ariaLabel="Particle Speed" step={0.2} unit="x" value={particleBatch.speed.value} mixed={particleBatch.speed.mixed}
                   onChange={(value) => updateSelectedParticleProps( { speed: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -2575,7 +2575,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
               <label className="text-[10px] text-[#9BA1AD] block mb-1">
                 Sensitivity ({selectedClip.visualizerProps.sensitivity.toFixed(1)}x)
               </label>
-              <ScrubbyNumberInput ariaLabel="Visualizer Sensitivity" step={0.1} unit="x" value={selectedClip.visualizerProps.sensitivity}
+              <ScrubbyNumberInput ariaLabel="Visualizer Sensitivity" step={0.1} unit="x" value={visualizerBatch.sensitivity.value} mixed={visualizerBatch.sensitivity.mixed}
                 onChange={(value) => updateSelectedVisualizerProps({ sensitivity: value })}
                 className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
             </div>
@@ -2613,17 +2613,17 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   <span className="text-[#C4B5FD] font-medium">3D Extrusion Depth</span>
                   <span className="font-mono-tabular text-[#C4B5FD]">{selectedClip.shapeProps.depth ?? 0}</span>
                 </div>
-                <ScrubbyNumberInput ariaLabel="3D Shape Extrusion Depth" step={1} unit="px" value={selectedClip.shapeProps.depth ?? 0}
+                <ScrubbyNumberInput ariaLabel="3D Shape Extrusion Depth" step={1} unit="px" value={shapeBatch.depth.value} mixed={shapeBatch.depth.mixed}
                   onChange={(value) => updateSelectedShapeProps( { depth: value })}
                   className="w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                 <div className="grid grid-cols-2 gap-2">
                   <label className="text-[10px] text-[#9BA1AD]">Bevel Size · {selectedClip.shapeProps.bevelSize ?? 0}px
-                    <ScrubbyNumberInput ariaLabel="3D Shape Bevel Size" step={0.5} unit="px" value={selectedClip.shapeProps.bevelSize ?? 0}
+                    <ScrubbyNumberInput ariaLabel="3D Shape Bevel Size" step={0.5} unit="px" value={shapeBatch.bevelSize.value} mixed={shapeBatch.bevelSize.mixed}
                       onChange={(value) => updateSelectedShapeProps( { bevelSize: value })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </label>
                   <label className="text-[10px] text-[#9BA1AD]">Bevel Passes
-                    <ScrubbyNumberInput ariaLabel="3D Shape Bevel Passes" step={1} value={selectedClip.shapeProps.bevelSegments ?? 3}
+                    <ScrubbyNumberInput ariaLabel="3D Shape Bevel Passes" step={1} value={shapeBatch.bevelSegments.value} mixed={shapeBatch.bevelSegments.mixed}
                       onChange={(value) => updateSelectedShapeProps( { bevelSegments: Math.round(value) })}
                       className="mt-1 w-full rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </label>
@@ -2744,7 +2744,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                   {Math.round((currentTransform.volume ?? selectedClip.volume))}%
                 </span>
               </div>
-              <ScrubbyNumberInput ariaLabel="Audio Volume" step={1} unit="%" value={currentTransform.volume ?? selectedClip.volume}
+              <ScrubbyNumberInput ariaLabel="Audio Volume" step={1} unit="%" value={audioBatch.volume.value} mixed={audioBatch.volume.mixed}
                 onChange={(value) => compatibleSelectedIds.forEach((id) => onUpdateProperty(id, 'volume', value))}
                 className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
             </div>
@@ -2753,7 +2753,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#C8CDD6]">Noise Reduction</label>
                 <span className="text-[10px] font-mono-tabular text-[#14B8A6]">{selectedClip.noiseReduction ?? 0}%</span>
               </div>
-              <ScrubbyNumberInput ariaLabel="Audio Noise Reduction" step={1} unit="%" value={selectedClip.noiseReduction ?? 0}
+              <ScrubbyNumberInput ariaLabel="Audio Noise Reduction" step={1} unit="%" value={audioBatch.noiseReduction.value} mixed={audioBatch.noiseReduction.mixed}
                 onChange={(value) => updateSelectedAudioProps({ noiseReduction: value })}
                 className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               <span className="text-[9px] text-[#707A89]">Adaptive noise gate and low-frequency rumble cut</span>
@@ -2789,7 +2789,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       <span className="text-[#9BA1AD]">Duck Amount</span>
                       <span className="font-mono-tabular text-[#14B8A6]">{selectedClip.duckingAmount ?? 12} dB</span>
                     </div>
-                    <ScrubbyNumberInput ariaLabel="Voiceover Ducking Amount" step={1} unit="dB" value={selectedClip.duckingAmount ?? 12}
+                    <ScrubbyNumberInput ariaLabel="Voiceover Ducking Amount" step={1} unit="dB" value={audioBatch.duckingAmount.value} mixed={audioBatch.duckingAmount.mixed}
                       onChange={(value) => updateSelectedAudioProps({ duckingAmount: value })}
                       className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
                   </div>
@@ -2801,7 +2801,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
                   Fade In ({selectedClip.fadeIn.toFixed(1)}s)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Audio Fade In" step={0.1} unit="s" value={selectedClip.fadeIn}
+                <ScrubbyNumberInput ariaLabel="Audio Fade In" step={0.1} unit="s" value={audioBatch.fadeIn.value} mixed={audioBatch.fadeIn.mixed}
                   onChange={(value) => updateSelectedAudioProps({ fadeIn: value })}
                   className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
@@ -2809,7 +2809,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                 <label className="text-[11px] text-[#9BA1AD] block mb-1">
                   Fade Out ({selectedClip.fadeOut.toFixed(1)}s)
                 </label>
-                <ScrubbyNumberInput ariaLabel="Audio Fade Out" step={0.1} unit="s" value={selectedClip.fadeOut}
+                <ScrubbyNumberInput ariaLabel="Audio Fade Out" step={0.1} unit="s" value={audioBatch.fadeOut.value} mixed={audioBatch.fadeOut.mixed}
                   onChange={(value) => updateSelectedAudioProps({ fadeOut: value })}
                   className="w-[88px] rounded border border-[#303744] bg-[#0C1015] px-1.5 py-1 text-right font-mono-tabular text-[10px] text-[#60A5FA] focus:border-[#4B75B5] focus:outline-none" />
               </div>
