@@ -1307,7 +1307,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                       <div className="flex items-center gap-1.5 min-w-0">
                         <button
                           type="button"
-                          disabled={!canEditSelection}
+                          disabled={propertyTargetIds.length === 0}
                           onClick={(event) => {
                             if (event.altKey) {
                               event.preventDefault();
@@ -1326,7 +1326,6 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           title={`Toggle ${row.label} keyframes · Alt+click opens/closes its expression editor`}
                           aria-label={`Toggle ${row.label} keyframing or Alt+click expression editor`}
                           aria-pressed={keyframingActive}
-                          disabled={propertyTargetIds.length === 0}
                           className={`p-0.5 rounded transition-colors ${
                             keyframingActive
                               ? 'text-[#3B82F6] bg-[#3B82F6]/15'
