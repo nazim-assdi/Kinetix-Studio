@@ -544,7 +544,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     graphics: hasInspectorGraphics,
     favorites: hasInspectorFavorites,
   };
-  const inspectorTabs: { id: InspectorTab; label: string }[] = [
+  const inspectorTabOptions: { id: InspectorTab; label: string }[] = [
     { id: 'all', label: 'All' },
     { id: 'motion', label: 'Motion' },
     { id: 'effects', label: 'Effects' },
@@ -553,7 +553,8 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     { id: '3d', label: '3D' },
     { id: 'graphics', label: 'Graphics' },
     { id: 'favorites', label: '★ Saved' },
-  ].filter((tab) => !selectedClip || inspectorTabAvailability[tab.id]);
+  ];
+  const inspectorTabs = inspectorTabOptions.filter((tab) => !selectedClip || inspectorTabAvailability[tab.id]);
   React.useEffect(() => {
     if (!selectedClip) return;
     const nextTab: InspectorTab = selectedClip.kind === 'audio' || selectedClip.kind === 'visualizer'
