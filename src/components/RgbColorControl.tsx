@@ -7,6 +7,7 @@ interface RgbColorControlProps {
   onChange: (value: string) => void;
   disabled?: boolean;
   compact?: boolean;
+  mixed?: boolean;
 }
 
 function normalizeHex(value?: string): string {
@@ -60,10 +61,11 @@ export const RgbColorControl: React.FC<RgbColorControlProps> = ({
   onChange,
   disabled = false,
   compact = false,
+  mixed = false,
 }) => {
   const hex = normalizeHex(value);
   const [hexDraft, setHexDraft] = useState(hex);
-  useEffect(() => setHexDraft(hex), [hex]);
+  useEffect(() => setHexDraft(mixed ? '' : hex), [hex, mixed]);
   const channels = toChannels(hex);
   const updateChannel = (channel: 'r' | 'g' | 'b', nextValue: number) => {
     const next = { ...channels, [channel]: Math.max(0, Math.min(255, Math.round(nextValue))) };
@@ -93,6 +95,7 @@ export const RgbColorControl: React.FC<RgbColorControlProps> = ({
     <div className={`min-w-0 rounded border border-[#303744] bg-[#11151C] ${compact ? 'p-1.5 space-y-1' : 'p-2 space-y-1.5'} ${disabled ? 'opacity-50' : ''}`}>
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="min-w-0 flex-1 truncate text-[10px] font-medium text-[#C8D5E6]">{label}</span>
+        {mixed && <span className="shrink-0 rounded border border-[#7895B9]/30 bg-[#24364D] px-1 py-0.5 text-[7px] font-bold tracking-wider text-[#C6DFFF]">MIXED</span>}
         <input
           type="color"
           aria-label={`${label} color swatch`}
@@ -106,7 +109,8 @@ export const RgbColorControl: React.FC<RgbColorControlProps> = ({
             <input
               type="text"
               aria-label={`${label} HEX color`}
-              value={hexDraft}
+              value={mixed ? '' : hexDraft}
+              placeholder={mixed ? 'Mixed' : undefined}
               disabled={disabled}
               maxLength={7}
               spellCheck={false}
