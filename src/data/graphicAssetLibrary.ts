@@ -63,7 +63,7 @@ function makePresets(kind: 'icon' | 'png'): GraphicAssetPreset[] {
         familyId: family.id,
         familyName: family.name,
         name: family.name + ' · ' + String(index).padStart(2, '0'),
-        description: family.desc + '. Variation ' + String(index).padStart(2, '0') + ' with a distinct deterministic geometry and colour treatment. Add it as an editable ' + (kind === 'icon' ? 'vector icon' : 'transparent cutout') + ' and recolour it on the Timeline.',
+        description: family.desc + '. Variation ' + String(index).padStart(2, '0') + ' with a distinct deterministic geometry, zigzag-gradient backdrop and surface texture. Add it as editable ' + (kind === 'icon' ? 'vector icon' : 'opaque gradient-texture artwork') + ' and recolour it on the Timeline.',
         index,
         seed: 3571 * (familyIndex + 1) + 104729 * index,
         accent: palette[0],
@@ -373,6 +373,81 @@ function drawGlyph(ctx: CanvasRenderingContext2D, preset: GraphicAssetPreset, ri
   ctx.restore();
 }
 
+function drawGraphicTextureBackdrop(ctx: CanvasRenderingContext2D, preset: GraphicAssetPreset) {
+  const gradient = ctx.createLinearGradient(0, 0, 512, 512);
+  gradient.addColorStop(0, preset.accent);
+  gradient.addColorStop(0.48, preset.base);
+  gradient.addColorStop(1, preset.detail);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Full-bleed repeating zigzag bands give every artwork a recognisable graphic surface.
+  ctx.save();
+  ctx.globalAlpha = 0.27;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 5 + (preset.index % 5) * 1.5;
+  const bandHeight = 34 + (preset.index % 3) * 8;
+  const bandWidth = 48 + (preset.index % 4) * 8;
+  for (let y = -bandHeight; y < 512 + bandHeight; y += bandHeight * 1.35) {
+    ctx.beginPath();
+    ctx.moveTo(-bandWidth, y);
+    let step = 0;
+    for (let x = -bandWidth; x <= 512 + bandWidth; x += bandWidth / 2) {
+      ctx.lineTo(x, y + (step % 2 === 0 ? 0 : bandHeight * 0.5));
+      step += 1;
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Rotate between dots, crosshatch, fine grain and grid so all 40 variations feel distinct.
+  ctx.save();
+  ctx.globalAlpha = 0.16;
+  ctx.strokeStyle = preset.base;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.lineWidth = 1.4;
+  const textureMode = preset.index % 4;
+  if (textureMode === 0) {
+    for (let y = 10; y < 512; y += 22) for (let x = 10; x < 512; x += 22) {
+      ctx.beginPath();
+      ctx.arc(x + ((y / 22) % 2) * 8, y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (textureMode === 1) {
+    for (let offset = -512; offset <= 512; offset += 18) {
+      ctx.beginPath();
+      ctx.moveTo(offset, 0);
+      ctx.lineTo(offset + 512, 512);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(offset + 512, 0);
+      ctx.lineTo(offset, 512);
+      ctx.stroke();
+    }
+  } else if (textureMode === 2) {
+    for (let x = 0; x <= 512; x += 28) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 512); ctx.stroke();
+    }
+    for (let y = 0; y <= 512; y += 28) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(512, y); ctx.stroke();
+    }
+  } else {
+    for (let y = 12; y < 512; y += 28) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(128, y - 14, 256, y + 14, 512, y);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  const vignette = ctx.createRadialGradient(256, 230, 80, 256, 256, 380);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(0,0,0,0.22)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, 512, 512);
+}
+
 function resolvePreset(id: string, kind: 'icon' | 'png'): GraphicAssetPreset | undefined {
   const presets = kind === 'icon' ? GRAPHIC_ICON_PRESETS : TRANSPARENT_PNG_PRESETS;
   const exact = presets.find((preset) => preset.id === id);
@@ -386,7 +461,7 @@ function mixGraphicHex(hex: string, target: number, amount: number): string {
   return '#' + channels.map((channel) => Math.round(channel + (target - channel) * amount).toString(16).padStart(2, '0')).join('').toUpperCase();
 }
 
-/** Renders a genuine transparent PNG using an unpainted canvas; the canvas background remains alpha=0. */
+/** Renders a full-bleed opaque PNG with zigzag-gradient bands and a deterministic surface texture. */
 
 function buildGraphicSvgMarkup(preset: GraphicAssetPreset, colourOverride?: string): string {
   const rich = preset.kind === 'png';
@@ -592,10 +667,22 @@ function buildGraphicSvgMarkup(preset: GraphicAssetPreset, colourOverride?: stri
   const scale = 0.97 + (preset.index % 5) * 0.012;
   const rotation = (preset.index % 7) - 3;
   const width = line + 2;
+  const texturePattern = preset.index % 4 === 0
+    ? "<pattern id='graphic-texture' width='22' height='22' patternUnits='userSpaceOnUse'><circle cx='5' cy='5' r='2.4' fill='#FFFFFF'/><circle cx='16' cy='16' r='1.8' fill='#FFFFFF'/></pattern>"
+    : preset.index % 4 === 1
+      ? "<pattern id='graphic-texture' width='18' height='18' patternUnits='userSpaceOnUse'><path d='M-4 0 L18 22 M5 -5 L23 13' stroke='#FFFFFF' stroke-width='1.5' fill='none'/></pattern>"
+      : preset.index % 4 === 2
+        ? "<pattern id='graphic-texture' width='26' height='26' patternUnits='userSpaceOnUse'><path d='M0 0 H26 M0 0 V26' stroke='#FFFFFF' stroke-width='1.2' fill='none'/></pattern>"
+        : "<pattern id='graphic-texture' width='28' height='28' patternUnits='userSpaceOnUse'><path d='M0 14 Q7 2 14 14 T28 14' stroke='#FFFFFF' stroke-width='1.5' fill='none'/></pattern>";
+  const richBackdrop = rich
+    ? "<rect width='512' height='512' fill='url(#graphic-backdrop)'/><rect width='512' height='512' fill='url(#graphic-zigzag)' opacity='.30'/><rect width='512' height='512' fill='url(#graphic-texture)' opacity='.18'/>"
+    : '';
   return "<svg xmlns='http://www.w3.org/2000/svg' width='2048' height='2048' viewBox='0 0 512 512' role='img' aria-label='" +
     preset.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') +
     "'><defs><linearGradient id='graphic-accent' x1='0' y1='0' x2='1' y2='1'><stop offset='0%' stop-color='" + color +
-    "'/><stop offset='100%' stop-color='" + dark + "'/></linearGradient><filter id='graphic-shadow' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='8' stdDeviation='7' flood-color='#0B1220' flood-opacity='.18'/></filter></defs>" +
+    "'/><stop offset='100%' stop-color='" + dark + "'/></linearGradient><linearGradient id='graphic-backdrop' x1='0' y1='0' x2='1' y2='1' gradientTransform='rotate(" + ((preset.index * 17) % 360) + " .5 .5)'><stop offset='0%' stop-color='" + color +
+    "'/><stop offset='48%' stop-color='" + pale + "'/><stop offset='100%' stop-color='" + dark + "'/></linearGradient><pattern id='graphic-zigzag' width='56' height='40' patternUnits='userSpaceOnUse'><path d='M-14 0 L14 20 L42 0 L70 20' fill='none' stroke='#FFFFFF' stroke-width='8' stroke-linecap='round' stroke-linejoin='round'/></pattern>" + texturePattern +
+    "<filter id='graphic-shadow' x='-30%' y='-30%' width='160%' height='160%'><feDropShadow dx='0' dy='8' stdDeviation='7' flood-color='#0B1220' flood-opacity='.18'/></filter></defs>" + richBackdrop +
     "<g transform='translate(256 256) rotate(" + rotation + ") scale(" + scale + ")' stroke-width='" + width +
     "' filter='url(#graphic-shadow)'>" + art + "</g></svg>";
 }
@@ -626,6 +713,7 @@ export function renderGraphicPngDataUrl(presetId: string, size = 2048, kind: 'ic
   context.clearRect(0, 0, size, size);
   context.save();
   context.scale(outputSize / 512, outputSize / 512);
+  if (kind === 'png') drawGraphicTextureBackdrop(context, preset);
   drawGlyph(context, preset, kind === 'png');
   context.restore();
   const result = canvas.toDataURL('image/png');

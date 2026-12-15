@@ -67,27 +67,27 @@ function generatedLicense() {
 
 async function exportGraphics() {
   const iconFamilyCount = new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.familyId)).size;
-  const transparentFamilyCount = new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId)).size;
+  const gradientArtworkFamilyCount = new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId)).size;
   // The in-app library exposes 40 generated variants per family. The downloadable
   // starter pack intentionally exports one master per family to stay lightweight.
   const iconMasters = GRAPHIC_ICON_PRESETS.filter((preset) => preset.index === 1);
-  const transparentMasters = TRANSPARENT_PNG_PRESETS.filter((preset) => preset.index === 1);
+  const gradientMasters = TRANSPARENT_PNG_PRESETS.filter((preset) => preset.index === 1);
   assert(iconMasters.length === iconFamilyCount, 'Icon pack must contain one editable master per family.');
-  assert(transparentMasters.length === transparentFamilyCount, 'Transparent graphics pack must contain one editable master per family.');
+  assert(gradientMasters.length === gradientArtworkFamilyCount, 'Gradient-texture artworks pack must contain one editable master per family.');
   assert(new Set(GRAPHIC_ICON_PRESETS.map((preset) => preset.id)).size === GRAPHIC_ICON_PRESETS.length, 'Icon IDs must be unique.');
-  assert(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size === TRANSPARENT_PNG_PRESETS.length, 'Transparent graphic IDs must be unique.');
+  assert(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size === TRANSPARENT_PNG_PRESETS.length, 'Gradient-texture artwork IDs must be unique.');
   const root = join(outputRoot, 'graphics');
   await ensureDir(root);
   const manifest = {
     title: 'Kinetix Graphics Asset Pack',
     version: 1,
     resolution,
-    totals: { svgIcons: iconMasters.length, transparentGraphics: transparentMasters.length },
+    totals: { svgIcons: iconMasters.length, gradientTextureArtwork: gradientMasters.length },
     assets: [],
   };
   const groups = [
     { kind: 'icon', folder: 'icons', items: smoke ? iconMasters.slice(0, 2) : iconMasters },
-    { kind: 'png', folder: 'transparent-png', items: smoke ? transparentMasters.slice(0, 2) : transparentMasters },
+    { kind: 'png', folder: 'gradient-texture-artwork', items: smoke ? gradientMasters.slice(0, 2) : gradientMasters },
   ];
   let completed = 0;
   for (const group of groups) {
@@ -100,7 +100,7 @@ async function exportGraphics() {
       assert(svg, 'Could not render SVG preset: ' + preset.id);
       await writeFile(join(folder, id + '.svg'), svg, 'utf8');
       const pngUrl = renderGraphicPngDataUrl(preset.id, resolution, group.kind);
-      assert(pngUrl && pngUrl.startsWith('data:image/png'), 'Could not render transparent PNG preset: ' + preset.id);
+      assert(pngUrl && pngUrl.startsWith('data:image/png'), 'Could not render opaque PNG artwork preset: ' + preset.id);
       await writeFile(join(folder, id + '.png'), dataUrlToBuffer(pngUrl));
       manifest.assets.push({
         id: preset.id,
@@ -114,7 +114,7 @@ async function exportGraphics() {
         description: preset.description,
       });
       completed += 1;
-      if (completed % 10 === 0) process.stdout.write('Exported ' + completed + '/' + (iconMasters.length + transparentMasters.length) + ' unique graphic masters\n');
+      if (completed % 10 === 0) process.stdout.write('Exported ' + completed + '/' + (iconMasters.length + gradientMasters.length) + ' unique graphic masters\n');
     }
   }
   await writeText(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -123,8 +123,8 @@ async function exportGraphics() {
     '# Kinetix Graphics Asset Pack',
     '',
     '- ' + iconMasters.length + ' editable SVG icon masters, one per family.',
-    '- ' + transparentMasters.length + ' transparent graphic masters, one per family.',
-    '- Every item includes an SVG source and a transparent PNG export at ' + resolution + ' × ' + resolution + ' pixels.',
+    '- ' + gradientMasters.length + ' gradient-texture artwork masters, one per family.',
+    '- Every item includes an SVG source and a opaque PNG export at ' + resolution + ' × ' + resolution + ' pixels.',
     '- Original vector markup is kept alongside the PNG output.',
     '- Browse manifest.json for names, categories, IDs and file paths.',
     '',

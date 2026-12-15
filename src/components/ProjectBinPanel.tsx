@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import JSZip from 'jszip';
 import {
   FolderOpen,
   Eraser,
@@ -84,6 +85,7 @@ const isCatalogAsset = (item: (typeof LIBRARY_CATALOG_ITEMS)[number]) =>
   Boolean(item.assetTemplate || item.assetTemplates?.length || item.texturePresetId || item.iconPresetId || item.pngAssetPresetId);
 const ASSET_LIBRARY_ITEMS = LIBRARY_CATALOG_ITEMS.filter(isCatalogAsset);
 const PRESET_LIBRARY_ITEMS = LIBRARY_CATALOG_ITEMS.filter((item) => !isCatalogAsset(item));
+type LibraryAssetCollection = { id: string; name: string; assetIds: string[] };
 const TRANSITION_LIBRARY_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Transition');
 const SHADER_EFFECT_PRESET_ITEMS = MEGA_CATALOG.filter((item) => item.category === 'Effects');
 const TRANSITION_CATEGORY_LABELS: Record<string, string> = {
@@ -305,6 +307,23 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   const [expandedPresetId, setExpandedPresetId] = useState<string | null>(null);
   const [transitionDurationOverrides, setTransitionDurationOverrides] = useState<Record<string, string>>({});
   const [graphicExportSize, setGraphicExportSize] = useState<2048 | 4096>(2048);
+  const [selectedLibraryAssetIds, setSelectedLibraryAssetIds] = useState<string[]>([]);
+  const [assetCollections, setAssetCollections] = useState<LibraryAssetCollection[]>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('kinetix_asset_collections_v1') || '[]');
+      return Array.isArray(saved)
+        ? saved.filter((item): item is LibraryAssetCollection =>
+            Boolean(item && typeof item.id === 'string' && typeof item.name === 'string' &&
+              Array.isArray(item.assetIds) && item.assetIds.every((id: unknown) => typeof id === 'string')))
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [collectionNameDraft, setCollectionNameDraft] = useState('');
+  const [collectionFilter, setCollectionFilter] = useState('all');
+  const [libraryExporting, setLibraryExporting] = useState(false);
+  const [libraryExportStatus, setLibraryExportStatus] = useState('');
   const [recordedSfxPresets, setRecordedSfxPresets] = useState<MotionPresetItem[]>([]);
   const [sfxSourceFilter, setSfxSourceFilter] = useState<'All' | 'Recorded' | 'Procedural'>('All');
   const [recentLibraryIds, setRecentLibraryIds] = useState<string[]>(() => {
@@ -347,6 +366,14 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     folderInputRef.current?.setAttribute('webkitdirectory', '');
     folderInputRef.current?.setAttribute('directory', '');
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('kinetix_asset_collections_v1', JSON.stringify(assetCollections));
+    } catch {
+      // Collections remain available for this session if browser storage is unavailable.
+    }
+  }, [assetCollections]);
 
   useEffect(() => {
     let cancelled = false;
@@ -577,6 +604,114 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     });
   };
 
+  const toggleLibraryAssetSelection = (assetId: string) => {
+    setSelectedLibraryAssetIds((current) =>
+      current.includes(assetId) ? current.filter((id) => id !== assetId) : [...current, assetId]
+    );
+  };
+
+  const createAssetCollection = () => {
+    const name = collectionNameDraft.trim().slice(0, 48);
+    if (!name) return;
+    const id = window.crypto?.randomUUID?.() ?? ('asset-collection-' + Date.now().toString(36));
+    setAssetCollections((current) => [...current, { id, name, assetIds: [...selectedLibraryAssetIds] }]);
+    setCollectionFilter(id);
+    setCollectionNameDraft('');
+  };
+
+  const addSelectedAssetsToCollection = () => {
+    if (collectionFilter === 'all' || selectedLibraryAssetIds.length === 0) return;
+    setAssetCollections((current) => current.map((collection) =>
+      collection.id === collectionFilter
+        ? { ...collection, assetIds: Array.from(new Set([...collection.assetIds, ...selectedLibraryAssetIds])) }
+        : collection
+    ));
+  };
+
+  const deleteActiveAssetCollection = () => {
+    if (collectionFilter === 'all') return;
+    setAssetCollections((current) => current.filter((collection) => collection.id !== collectionFilter));
+    setCollectionFilter('all');
+  };
+
+  const exportSelectedLibraryAssets = async () => {
+    const selected = ASSET_LIBRARY_ITEMS.filter((item) => selectedLibraryAssetIds.includes(item.id));
+    const exportable = selected.filter((item) => Boolean(item.iconPresetId || item.pngAssetPresetId || item.texturePresetId));
+    if (exportable.length === 0) {
+      setLibraryExportStatus('Select graphic, gradient-artwork or texture assets to export.');
+      return;
+    }
+    if (exportable.length > 50) {
+      setLibraryExportStatus('A ZIP can contain up to 50 selected assets at a time.');
+      return;
+    }
+
+    setLibraryExporting(true);
+    setLibraryExportStatus('Preparing ' + exportable.length + ' assets…');
+    try {
+      const zip = new JSZip();
+      const manifest: Array<{ id: string; name: string; category: string; files: string[] }> = [];
+      let completed = 0;
+      for (const item of exportable) {
+        const safeName = item.name.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || item.id;
+        const folder = item.category.replace(/[^a-zA-Z0-9_-]+/g, '-').toLowerCase();
+        const files: string[] = [];
+        if (item.iconPresetId || item.pngAssetPresetId) {
+          const presetId = item.iconPresetId ?? item.pngAssetPresetId!;
+          const kind = item.iconPresetId ? 'icon' : 'png';
+          const svgUrl = renderGraphicSvgDataUrl(presetId, kind);
+          const pngUrl = renderGraphicPngDataUrl(presetId, graphicExportSize, kind);
+          if (svgUrl) {
+            const svg = await (await fetch(svgUrl)).text();
+            const path = folder + '/' + safeName + '.svg';
+            zip.file(path, svg);
+            files.push(path);
+          }
+          if (pngUrl) {
+            const png = await (await fetch(pngUrl)).blob();
+            const path = folder + '/' + safeName + '.png';
+            zip.file(path, png);
+            files.push(path);
+          }
+        } else if (item.texturePresetId) {
+          const textureUrl = renderProceduralTextureDataUrl(item.texturePresetId, graphicExportSize);
+          if (textureUrl) {
+            const texture = await (await fetch(textureUrl)).blob();
+            const extension = texture.type === 'image/jpeg' ? 'jpg' : 'png';
+            const path = folder + '/' + safeName + '.' + extension;
+            zip.file(path, texture);
+            files.push(path);
+          }
+        }
+        manifest.push({ id: item.id, name: item.name, category: item.category, files });
+        completed += 1;
+        setLibraryExportStatus('Rendering ' + completed + '/' + exportable.length + '…');
+      }
+      zip.file('manifest.json', JSON.stringify({
+        title: 'Kinetix selected Library assets',
+        resolution: graphicExportSize,
+        count: manifest.length,
+        assets: manifest,
+      }, null, 2));
+      const archive = await zip.generateAsync({ type: 'blob' }, (metadata) => {
+        setLibraryExportStatus('Packing ZIP ' + Math.round(metadata.percent) + '%…');
+      });
+      const url = URL.createObjectURL(archive);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Kinetix-Selected-Assets.zip';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      setLibraryExportStatus('Exported ' + manifest.length + ' assets to ZIP.');
+    } catch (error) {
+      setLibraryExportStatus(error instanceof Error ? error.message : 'Could not export selected assets.');
+    } finally {
+      setLibraryExporting(false);
+    }
+  };
+
   const previewSfxPreset = (preset: MotionPresetItem) => {
     recordLibraryUse(preset.id);
     if (preset.audioAssetUrl) onPreviewRecordedSfx?.(preset.audioAssetUrl);
@@ -603,6 +738,8 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
           (sfxSourceFilter === 'Recorded' ? Boolean(p.audioAssetUrl) : Boolean(p.sfxPreset))) &&
         (vendorFilter === 'All' || p.vendor === vendorFilter) &&
         (activeTab !== 'packs' && activeTab !== 'assets' || categoryFilter === 'All' || p.category === categoryFilter) &&
+        (activeTab !== 'assets' || collectionFilter === 'all' ||
+          Boolean(assetCollections.find((collection) => collection.id === collectionFilter)?.assetIds.includes(p.id))) &&
         (!favoritesOnly || favoriteIds.includes(p.id)) &&
         (!q ||
           p.name.toLowerCase().includes(q) ||
@@ -622,7 +759,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
       );
     }
     return filtered;
-  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets, sfxSourceFilter, recentLibraryIds]);
+  }, [vendorFilter, categoryFilter, q, activeTab, favoritesOnly, favoriteIds, sortMode, recordedSfxPresets, sfxSourceFilter, recentLibraryIds, collectionFilter, assetCollections]);
   const filteredEffectPresetGroups = Array.from(new Set(filteredEffectPresets.map((preset) =>
     EFFECT_LIBRARY.find((effect) => effect.type === preset.effectType)?.category ?? 'Looks'
   ))).map((category) => ({
@@ -638,7 +775,11 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
     }
     const grouped = new Map<string, MotionPresetItem[]>();
     visible.forEach((item) => {
-      const category = activeTab === 'transitions' ? getTransitionLibraryCategory(item) : item.category;
+      const category = activeTab === 'transitions'
+        ? getTransitionLibraryCategory(item)
+        : activeTab === 'assets' && item.category === 'PNG Assets'
+          ? 'Zigzag Gradient Textures'
+          : item.category;
       const group = grouped.get(category) ?? [];
       group.push(item);
       grouped.set(category, group);
@@ -984,7 +1125,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <option value="Decorative">Decorative Overlays</option>
                 <option value="Textures">Texture &amp; Finishing Effects</option>
                 <option value="Icon Sets">Vector Icons · 1,000 variants</option>
-                <option value="PNG Assets">Transparent PNG · 1,000 variants</option>
+                <option value="PNG Assets">Zigzag Gradient Textures · 1,000 variants</option>
                 <option value="Shapes">Vector Shapes</option>
                 <option value="Backgrounds">Backgrounds &amp; Solids</option>
                 <option value="Particles">Particles &amp; Atmosphere</option>
@@ -1229,6 +1370,54 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
               <p className="mt-2 rounded border border-[#344A63] bg-[#142236] px-2.5 py-2 text-[9px] leading-4 text-[#BBD7F5]">
                 Import GLB, GLTF, OBJ or FBX models into the Project Bin, add them to the Timeline, then choose View → Orbit 3D in the Preview Monitor.
               </p>
+              <div className="mt-3 space-y-2 rounded-lg border border-[#334B68] bg-[#111C2A] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold text-[#C5DDF8]">Custom Collections</span>
+                  <span className="text-[9px] text-[#829AB7]">{assetCollections.length} saved</span>
+                </div>
+                <div className="flex gap-1.5">
+                  <select
+                    aria-label="Filter by custom asset collection"
+                    value={collectionFilter}
+                    onChange={(event) => setCollectionFilter(event.target.value)}
+                    className="min-w-0 flex-1 rounded border border-[#344A63] bg-[#17263A] px-2 py-1.5 text-[9px] text-[#DCEBFA]"
+                  >
+                    <option value="all">All Library Assets</option>
+                    {assetCollections.map((collection) => (
+                      <option key={collection.id} value={collection.id}>{collection.name} ({collection.assetIds.length})</option>
+                    ))}
+                  </select>
+                  {collectionFilter !== 'all' && (
+                    <button type="button" onClick={deleteActiveAssetCollection} title="Delete collection"
+                      className="rounded border border-[#68404A] bg-[#321E29] px-2 text-[#F0A7B5] hover:bg-[#482634]">
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    value={collectionNameDraft}
+                    onChange={(event) => setCollectionNameDraft(event.target.value)}
+                    onKeyDown={(event) => { if (event.key === 'Enter') createAssetCollection(); }}
+                    maxLength={48}
+                    placeholder="New collection name…"
+                    aria-label="New asset collection name"
+                    className="min-w-0 flex-1 rounded border border-[#344A63] bg-[#17263A] px-2 py-1.5 text-[9px] text-white placeholder:text-[#71849A]"
+                  />
+                  <button type="button" onClick={createAssetCollection} disabled={!collectionNameDraft.trim()}
+                    className="rounded bg-[#28517B] px-2.5 py-1.5 text-[9px] font-semibold text-[#E3F0FF] hover:bg-[#35689A] disabled:opacity-40">
+                    <Plus className="mr-1 inline h-3 w-3" />Create
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[9px] text-[#8DA3BC]">{selectedLibraryAssetIds.length} selected</span>
+                  <button type="button" onClick={addSelectedAssetsToCollection}
+                    disabled={collectionFilter === 'all' || selectedLibraryAssetIds.length === 0}
+                    className="rounded bg-[#214A42] px-2.5 py-1.5 text-[9px] font-semibold text-[#BCEBDD] hover:bg-[#2A6657] disabled:cursor-not-allowed disabled:opacity-40">
+                    Save selected to collection
+                  </button>
+                </div>
+              </div>
             </section>
             <GraphicStudioPanel onAddAssetToTimeline={onAddAssetToTimeline} onCreateSvgMesh={onCreateSvgMesh} />
             <section className="space-y-1.5 rounded-lg border border-[#2C394A] bg-[#111923] p-2.5">
@@ -1240,7 +1429,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             </section>
             <details className="group overflow-hidden rounded border border-[#385078] bg-[#121A27]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#2B3D59] bg-[#19283D] px-2.5 py-2 text-[10px] font-semibold text-[#D0E2FA] hover:bg-[#203653]">
-                <span>Icon Sets<span className="ml-1.5 text-[9px] font-normal text-[#8CAACF]">1,000 transparent PNGs</span></span>
+                <span>Icon Sets<span className="ml-1.5 text-[9px] font-normal text-[#8CAACF]">1,000 vector icons</span></span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#9BB7DB] transition-transform group-open:rotate-180" />
               </summary>
               <div className="space-y-2 p-2">
@@ -1260,7 +1449,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
             </details>
             <details className="group overflow-hidden rounded border border-[#684A37] bg-[#201811]">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 border-b border-[#493524] bg-[#302216] px-2.5 py-2 text-[10px] font-semibold text-[#F2D8B5] hover:bg-[#3B2A1C]">
-                <span>Transparent Graphic Masters<span className="ml-1.5 text-[9px] font-normal text-[#C2A17B]">{TRANSPARENT_PNG_CATALOG.length} designs</span></span>
+                <span>Zigzag Gradient Texture Artwork<span className="ml-1.5 text-[9px] font-normal text-[#C2A17B]">{TRANSPARENT_PNG_CATALOG.length} designs</span></span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#D0AD82] transition-transform group-open:rotate-180" />
               </summary>
               <div className="space-y-2 p-2">
@@ -1271,10 +1460,10 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                     </div>
                   ))}
                 </div>
-                <p className="text-[9px] leading-4 text-[#C3AC92]">One transparent vector master per family: laptops, PCs, servers, phones, buildings, teams, developers and commerce. Recolour the SVG after adding it to the Timeline; export PNG when you need a flattened copy.</p>
+                <p className="text-[9px] leading-4 text-[#C3AC92]">1,000 full-bleed graphic artworks across 25 families, each with zigzag-gradient bands and a rotating dot, hatch, grid or wave texture. SVG stays editable; PNG exports as an opaque finished artwork.</p>
                 <button type="button" onClick={() => { setCategoryFilter('PNG Assets'); setPackLimit(60); setFavoritesOnly(false); onChangeTab('assets'); }}
                   className="w-full rounded bg-[#67462B] px-2 py-1.5 text-[9px] font-semibold text-[#FFF0D8] hover:bg-[#805A38]">
-                  Browse all {TRANSPARENT_PNG_CATALOG.length.toLocaleString()} PNG assets
+                  Browse all {TRANSPARENT_PNG_CATALOG.length.toLocaleString()} gradient artworks
                 </button>
               </div>
             </details>
@@ -1513,6 +1702,33 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                 <p className="text-[10px] text-[#A7B8CC]">{activeTab === 'assets' ? 'No assets match this category or search.' : activeTab === 'packs' ? 'No presets match this category or search.' : 'No items found.'}</p>
               </div>
             )}
+            {activeTab === 'assets' && (
+              <div className="space-y-1.5 rounded-lg border border-[#33475F] bg-[#111B29] p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold text-[#C6DDF5]">
+                    {selectedLibraryAssetIds.length} selected <span className="font-normal text-[#8197AF]">· batch limit 50</span>
+                  </span>
+                  <div className="flex gap-1">
+                    <button type="button"
+                      onClick={() => setSelectedLibraryAssetIds((current) => Array.from(new Set([...current, ...filteredPacks.slice(0, packLimit).map((item) => item.id)])))}
+                      className="rounded border border-[#344B67] bg-[#17273A] px-2 py-1 text-[9px] text-[#C8DDF5] hover:bg-[#203A58]">
+                      Select visible
+                    </button>
+                    <button type="button" onClick={() => setSelectedLibraryAssetIds([])}
+                      className="rounded border border-[#3B414B] bg-[#1A202A] px-2 py-1 text-[9px] text-[#AAB6C5] hover:text-white">
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                <button type="button" onClick={() => void exportSelectedLibraryAssets()}
+                  disabled={libraryExporting || selectedLibraryAssetIds.length === 0 || selectedLibraryAssetIds.length > 50}
+                  className="flex w-full items-center justify-center gap-1.5 rounded bg-[#235448] px-2.5 py-2 text-[10px] font-semibold text-[#D2F7E9] hover:bg-[#2E6E5D] disabled:cursor-not-allowed disabled:opacity-40">
+                  {libraryExporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Package className="h-3.5 w-3.5" />}
+                  {libraryExporting ? 'Exporting…' : 'Export selected assets · ZIP'}
+                </button>
+                {libraryExportStatus && <p role="status" className="text-[9px] leading-4 text-[#91B9AD]">{libraryExportStatus}</p>}
+              </div>
+            )}
             {visiblePackGroups.map((group, groupIndex) => (
               <details key={group.category || 'library'} open={q.length > 0 || groupIndex === 0}
                 className={group.category ? "group overflow-hidden rounded border border-[#2B3441] bg-[#141A22]" : "space-y-1.5"}>
@@ -1558,6 +1774,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                       }}
                       className="flex min-w-0 flex-1 items-start gap-2 text-left"
                     >
+                      {activeTab === 'assets' && (
+                        <span className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#35485F] bg-[#0C1420]">
+                          {preset.texturePresetId ? (
+                            <img src={renderProceduralTextureDataUrl(preset.texturePresetId, 96) ?? ''} alt="" className="h-full w-full object-cover" loading="lazy" />
+                          ) : preset.iconPresetId ? (
+                            <img src={renderGraphicSvgDataUrl(preset.iconPresetId, 'icon') ?? ''} alt="" className="h-full w-full object-contain p-1" loading="lazy" />
+                          ) : preset.pngAssetPresetId ? (
+                            <img src={renderGraphicSvgDataUrl(preset.pngAssetPresetId, 'png') ?? ''} alt="" className="h-full w-full object-cover" loading="lazy" />
+                          ) : <ImageIcon className="h-4 w-4 text-[#71849A]" />}
+                        </span>
+                      )}
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate text-[10px] font-semibold text-[#E6EDF7]">{preset.name}</span>
@@ -1568,6 +1795,17 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                       <ChevronDown className={`mt-0.5 h-3.5 w-3.5 shrink-0 text-[#91A4BA] transition-transform ${expandedPresetId === preset.id ? 'rotate-180' : ''}`} />
                     </button>
                     <div className="flex shrink-0 flex-col items-end gap-1">
+                      {activeTab === 'assets' && (
+                        <input
+                          type="checkbox"
+                          checked={selectedLibraryAssetIds.includes(preset.id)}
+                          onChange={() => toggleLibraryAssetSelection(preset.id)}
+                          onClick={(event) => event.stopPropagation()}
+                          aria-label={'Select ' + preset.name + ' for batch export'}
+                          title="Select for batch export or collection"
+                          className="h-3.5 w-3.5 accent-[#60A5FA]"
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={() => toggleFavorite(preset.id)}
@@ -1590,9 +1828,9 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                           {preset.texturePresetId ? (
                             <img src={renderProceduralTextureDataUrl(preset.texturePresetId, 128) ?? ''} alt={preset.name + ' texture preview'} className="absolute inset-0 h-full w-full object-cover" />
                           ) : preset.iconPresetId ? (
-                            <img src={renderGraphicSvgDataUrl(preset.iconPresetId, 'icon') ?? ''} alt={preset.name + ' transparent icon preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
+                            <img src={renderGraphicSvgDataUrl(preset.iconPresetId, 'icon') ?? ''} alt={preset.name + ' vector icon preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
                           ) : preset.pngAssetPresetId ? (
-                            <img src={renderGraphicSvgDataUrl(preset.pngAssetPresetId, 'png') ?? ''} alt={preset.name + ' transparent PNG preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
+                            <img src={renderGraphicSvgDataUrl(preset.pngAssetPresetId, 'png') ?? ''} alt={preset.name + ' zigzag-gradient artwork preview'} className="absolute inset-0 h-full w-full object-contain p-1" />
                           ) : (
                             <>
                               <div className="absolute inset-y-0 left-1/2 w-px bg-white/30" />
@@ -1636,7 +1874,7 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
                         {(preset.iconPresetId || preset.pngAssetPresetId) && (
                           <div className="mt-2 space-y-1.5 rounded border border-[#2D4056] bg-[#111A26] p-2">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[9px] font-semibold text-[#BBD7F7]">Transparent asset export</span>
+                              <span className="text-[9px] font-semibold text-[#BBD7F7]">Graphic asset export</span>
                               <select
                                 aria-label="Graphic PNG export resolution"
                                 value={graphicExportSize}

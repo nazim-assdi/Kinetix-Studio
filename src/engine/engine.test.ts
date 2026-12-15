@@ -3368,12 +3368,12 @@ test('icon library exposes 1000 editable, categorized SVG variants across 25 fam
   assert.ok(GRAPHIC_ICON_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.iconPresetId === item.iconPresetId)));
 });
 
-test('transparent asset library exposes 1000 editable SVG masters across 25 cutout families', () => {
+test('gradient texture artwork library exposes 1000 opaque SVG masters across 25 families', () => {
   assert.equal(TRANSPARENT_PNG_PRESETS.length, 1000);
   assert.equal(TRANSPARENT_PNG_CATALOG.length, 1000);
   assert.equal(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.id)).size, 1000);
   assert.equal(new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId)).size, 25);
-  assert.ok(TRANSPARENT_PNG_PRESETS.every((preset) => preset.kind === 'png' && preset.description.includes('transparent cutout')));
+  assert.ok(TRANSPARENT_PNG_PRESETS.every((preset) => preset.kind === 'png' && preset.description.includes('opaque gradient-texture artwork')));
   for (const familyId of new Set(TRANSPARENT_PNG_PRESETS.map((preset) => preset.familyId))) {
     assert.equal(TRANSPARENT_PNG_PRESETS.filter((preset) => preset.familyId === familyId).length, 40, familyId + ' should expose 40 variants');
   }
@@ -3388,6 +3388,15 @@ test('transparent asset library exposes 1000 editable SVG masters across 25 cuto
   const catalog = MEGA_CATALOG.filter((item) => item.category === 'PNG Assets');
   assert.equal(catalog.length, 1000);
   assert.ok(TRANSPARENT_PNG_CATALOG.every((item) => catalog.some((entry) => entry.id === item.id && entry.pngAssetPresetId === item.pngAssetPresetId)));
+  const artwork = renderGraphicSvgMarkup(TRANSPARENT_PNG_PRESETS[0].id, 'png');
+  assert.ok(artwork);
+  assert.match(artwork ?? '', /id='graphic-backdrop'/);
+  assert.match(artwork ?? '', /id='graphic-zigzag'/);
+  assert.match(artwork ?? '', /id='graphic-texture'/);
+  assert.match(artwork ?? '', /<rect width='512' height='512' fill='url\(#graphic-backdrop\)'\/>/);
+  const icon = renderGraphicSvgMarkup(GRAPHIC_ICON_PRESETS[0].id, 'icon');
+  assert.ok(icon);
+  assert.doesNotMatch(icon ?? '', /graphic-backdrop/);
 });
 
 test('Roto Brush matte controls feather and choke without changing mask dimensions', () => {

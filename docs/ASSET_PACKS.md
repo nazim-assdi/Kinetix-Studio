@@ -1,13 +1,13 @@
 # Kinetix downloadable asset packs
 
-Kinetix already defines 1,000 procedural texture presets, 1,000 SVG icon presets and 1,000 transparent graphic presets. Those definitions power the in-app previews; this exporter turns them into individual files and distributable archives.
+Kinetix already defines 1,000 procedural texture presets, 1,000 SVG icon presets and 1,000 opaque zigzag-gradient texture artwork presets. Those definitions power the in-app previews; this exporter turns them into individual files and distributable archives.
 
 ## What is generated
 
 ### Graphics pack
 - 1,000 editable SVG icons.
-- 1,000 transparent graphic illustrations.
-- Each preset is exported as both SVG and transparent PNG.
+- 1,000 full-bleed zigzag-gradient and textured graphic illustrations.
+- Each preset is exported as both SVG and opaque PNG artwork.
 - PNG resolution is selectable: 2048 or 4096 pixels.
 - Includes a manifest with preset IDs, family names, descriptions and file paths.
 
@@ -42,7 +42,7 @@ The workflow publishes the archives as a GitHub Release and also provides a down
 ## Formats
 
 - SVG: editable vector source.
-- PNG: transparent graphics or texture maps.
+- PNG: opaque graphic artworks or texture maps.
 - PBR material JSON: map references and physically based material factors.
 
 ## Camera, sound and 3D asset packs
