@@ -675,7 +675,7 @@ function buildGraphicSvgMarkup(preset: GraphicAssetPreset, colourOverride?: stri
         ? "<pattern id='graphic-texture' width='26' height='26' patternUnits='userSpaceOnUse'><path d='M0 0 H26 M0 0 V26' stroke='#FFFFFF' stroke-width='1.2' fill='none'/></pattern>"
         : "<pattern id='graphic-texture' width='28' height='28' patternUnits='userSpaceOnUse'><path d='M0 14 Q7 2 14 14 T28 14' stroke='#FFFFFF' stroke-width='1.5' fill='none'/></pattern>";
   const richBackdrop = rich
-    ? "<rect width='512' height='512' fill='url(#graphic-backdrop)'/><rect width='512' height='512' fill='url(#graphic-zigzag)' opacity='.30'/><rect width='512' height='512' fill='url(#graphic-texture)' opacity='.18'/>"
+    ? "<rect width='100%' height='100%' fill='url(#graphic-backdrop)'/><rect width='100%' height='100%' fill='url(#graphic-zigzag)' opacity='.30'/><rect width='100%' height='100%' fill='url(#graphic-texture)' opacity='.18'/>"
     : '';
   return "<svg xmlns='http://www.w3.org/2000/svg' width='2048' height='2048' viewBox='0 0 512 512' role='img' aria-label='" +
     preset.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') +
@@ -687,7 +687,7 @@ function buildGraphicSvgMarkup(preset: GraphicAssetPreset, colourOverride?: stri
     "' filter='url(#graphic-shadow)'>" + art + "</g></svg>";
 }
 
-/** Returns genuine editable SVG vector markup with no embedded raster image and no background rectangle. */
+/** Returns editable SVG vectors; icon masters stay transparent while gradient artwork has a full-canvas opaque surface. */
 export function renderGraphicSvgMarkup(presetId: string, kind: 'icon' | 'png' = 'png', colourOverride?: string): string | null {
   const preset = resolvePreset(presetId, kind);
   return preset ? buildGraphicSvgMarkup(preset, colourOverride) : null;

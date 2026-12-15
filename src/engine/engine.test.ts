@@ -1260,7 +1260,8 @@ test('graphic asset library exports real scalable SVG vectors for icon and PNG p
   assert.ok(person?.includes("aria-label='Faceless Men"));
   assert.ok(!laptop?.includes("<image"), 'SVG output must contain vector paths, not an embedded raster');
   assert.ok(!person?.includes("<image"), 'PNG asset family must also have a true vector SVG export');
-  assert.ok(!person?.includes("width='512' height='512'"), 'SVG viewBox must remain resolution independent');
+  assert.ok(person?.includes("viewBox='0 0 512 512'"), 'SVG viewBox must remain resolution independent');
+  assert.ok(person?.includes("width='100%' height='100%'"), 'gradient artwork must fill its scalable SVG viewport');
   const recoloured = renderGraphicSvgMarkup('pngasset_faceless-men_40', 'png', '#FF00AA');
   assert.ok(recoloured?.includes('#FF00AA'), 'Legacy graphic IDs should resolve and custom SVG colour should be applied');
   assert.notEqual(recoloured, person, 'Changing the colour should change the SVG output');
@@ -3393,10 +3394,10 @@ test('gradient texture artwork library exposes 1000 opaque SVG masters across 25
   assert.match(artwork ?? '', /id='graphic-backdrop'/);
   assert.match(artwork ?? '', /id='graphic-zigzag'/);
   assert.match(artwork ?? '', /id='graphic-texture'/);
-  assert.match(artwork ?? '', /<rect width='512' height='512' fill='url\(#graphic-backdrop\)'\/>/);
+  assert.match(artwork ?? '', /<rect width='100%' height='100%' fill='url\(#graphic-backdrop\)'\/>/);
   const icon = renderGraphicSvgMarkup(GRAPHIC_ICON_PRESETS[0].id, 'icon');
   assert.ok(icon);
-  assert.doesNotMatch(icon ?? '', /graphic-backdrop/);
+  assert.doesNotMatch(icon ?? '', /width='100%' height='100%' fill='url\(#graphic-backdrop\)'/);
 });
 
 test('Roto Brush matte controls feather and choke without changing mask dimensions', () => {
