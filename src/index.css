@@ -923,3 +923,19 @@ input[type='range'].studio-slider::-moz-range-thumb {
 .kinetix-inspector-layout-actions { display:flex; gap:4px; overflow-x:auto; padding:5px 9px 6px; border-top:1px solid rgba(130,161,199,.11); background:rgba(12,19,28,.44); }
 .kinetix-inspector-layout-action { flex:0 0 auto; padding:4px 6px; border:1px solid rgba(130,161,199,.17); border-radius:5px; color:#849bb5; background:rgba(24,39,56,.65); font-size:8px; font-weight:700; white-space:nowrap; }
 .kinetix-inspector-layout-action:hover { color:#e4f1ff; border-color:rgba(117,173,244,.38); background:rgba(58,95,139,.3); }
+
+
+/* Selection-aware Inspector context */
+.kinetix-inspector-context { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:6px; padding:7px 8px; border:1px solid rgba(117,173,244,.2); border-radius:8px; background:linear-gradient(120deg,rgba(41,69,102,.42),rgba(15,25,38,.78)); }
+.kinetix-inspector-context-main { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; flex:1 1 148px; }
+.kinetix-inspector-context-label { color:#7089a7; font-size:7px; line-height:1; font-weight:800; letter-spacing:.14em; }
+.kinetix-inspector-context-state { padding:3px 5px; border:1px solid rgba(94,157,222,.22); border-radius:4px; color:#b9dcff; background:rgba(47,91,139,.24); font-size:8px; font-weight:800; letter-spacing:.04em; white-space:nowrap; }
+.kinetix-inspector-context-state.is-before, .kinetix-inspector-context-state.is-after { color:#f3d19a; border-color:rgba(221,167,84,.28); background:rgba(112,75,27,.22); }
+.kinetix-inspector-context-time { color:#d8e8fb; font:700 9px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:nowrap; }
+.kinetix-inspector-context-time span { color:#627b98; padding:0 2px; }
+.kinetix-inspector-context-actions { display:flex; gap:4px; }
+.kinetix-inspector-context-actions button { min-width:30px; height:22px; padding:0 7px; border:1px solid rgba(117,173,244,.22); border-radius:5px; color:#a9cefa; background:rgba(50,83,122,.3); font-size:8px; font-weight:800; letter-spacing:.06em; }
+.kinetix-inspector-context-actions button:hover { color:#fff; border-color:rgba(139,190,255,.55); background:rgba(64,111,165,.42); }
+.kinetix-inspector-context-lock { flex:1 0 100%; color:#f1c987; font-size:8px; font-weight:700; letter-spacing:.04em; }
+.kinetix-inspector-context-warning { margin-top:5px; padding:6px 8px; border:1px solid rgba(211,157,76,.24); border-radius:6px; color:#d9bd8d; background:rgba(91,62,25,.18); font-size:8px; line-height:1.45; }
+.kinetix-inspector-scroll button:disabled, .kinetix-inspector-scroll input:disabled, .kinetix-inspector-scroll select:disabled { cursor:not-allowed; }
