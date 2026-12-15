@@ -513,18 +513,45 @@ export const ProjectBinPanel: React.FC<ProjectBinPanelProps> = ({
   };
   const filteredFonts = systemFonts.filter((font) => font.toLowerCase().includes(q));
   const selectedTextProps = selectedClip?.kind === 'text' ? selectedClip.textProps ?? null : null;
-  const filteredEffects = EFFECT_LIBRARY.filter(
-    (e) =>
-      (!favoritesOnly || favoriteIds.includes('core_' + e.type)) &&
-      (e.name.toLowerCase().includes(q) || e.category.toLowerCase().includes(q))
-  );
+  const filteredEffects = (() => {
+    const items = EFFECT_LIBRARY.filter((effect) =>
+      (!favoritesOnly || favoriteIds.includes('core_' + effect.type)) &&
+      (effect.name.toLowerCase().includes(q) || effect.category.toLowerCase().includes(q))
+    );
+    if (sortMode === 'name') return items.sort((a, b) => a.name.localeCompare(b.name));
+    if (sortMode === 'favorites') return items.sort((a, b) =>
+      Number(favoriteIds.includes('core_' + b.type)) - Number(favoriteIds.includes('core_' + a.type)) || a.name.localeCompare(b.name)
+    );
+    if (sortMode === 'recent') {
+      const recency = new Map(recentLibraryIds.map((id, index) => [id, index]));
+      return items.sort((a, b) =>
+        (recency.get('core_' + a.type) ?? Number.MAX_SAFE_INTEGER) - (recency.get('core_' + b.type) ?? Number.MAX_SAFE_INTEGER) ||
+        a.name.localeCompare(b.name)
+      );
+    }
+    return items;
+  })();
   const filteredEffectGroups = EFFECT_CATEGORY_ORDER
     .map((category) => ({ category, items: filteredEffects.filter((effect) => effect.category === category) }))
     .filter((group) => group.items.length > 0);
-  const filteredEffectPresets = SHADER_EFFECT_PRESET_ITEMS.filter((item) =>
-    (!favoritesOnly || favoriteIds.includes(item.id)) &&
-    (!q || [item.name, item.description, item.effectType ?? ''].join(' ').toLowerCase().includes(q))
-  );
+  const filteredEffectPresets = (() => {
+    const items = SHADER_EFFECT_PRESET_ITEMS.filter((item) =>
+      (!favoritesOnly || favoriteIds.includes(item.id)) &&
+      (!q || [item.name, item.description, item.effectType ?? ''].join(' ').toLowerCase().includes(q))
+    );
+    if (sortMode === 'name') return items.sort((a, b) => a.name.localeCompare(b.name));
+    if (sortMode === 'favorites') return items.sort((a, b) =>
+      Number(favoriteIds.includes(b.id)) - Number(favoriteIds.includes(a.id)) || a.name.localeCompare(b.name)
+    );
+    if (sortMode === 'recent') {
+      const recency = new Map(recentLibraryIds.map((id, index) => [id, index]));
+      return items.sort((a, b) =>
+        (recency.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (recency.get(b.id) ?? Number.MAX_SAFE_INTEGER) ||
+        a.name.localeCompare(b.name)
+      );
+    }
+    return items;
+  })();
   const filteredThreeDEffectGroups = THREE_D_EFFECT_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => !q || [item.name, item.detail, group.category].join(' ').toLowerCase().includes(q)),
