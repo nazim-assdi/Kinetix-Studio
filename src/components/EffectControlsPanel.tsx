@@ -482,7 +482,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     const clip = allClips.find((item) => item.id === id);
     return Boolean(clip && selectedClip && clip.kind === selectedClip.kind && editableClipIds.includes(id));
   });
-  const canEditSelectedClip = Boolean(selectedClip && compatibleSelectedIds.includes(selectedClip.id));
+  const canEditSelection = compatibleSelectedIds.length > 0;
   const selectedPlayheadLocalTime = selectedClip
     ? Math.max(0, Math.min(selectedClip.duration, playheadTime - selectedClip.start))
     : 0;
@@ -525,7 +525,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
       : [...current, prop]);
   };
   const hasInspectorMotion = Boolean(selectedClip && !['audio', 'adjustment', 'camera', 'light'].includes(selectedClip.kind));
-  const hasInspectorEffects = Boolean(selectedClip && selectedClip.kind !== 'audio' && selectedClip.kind !== 'camera' && selectedClip.kind !== 'light');
+  const hasInspectorEffects = Boolean(selectedClip && !['audio', 'camera', 'light', 'null'].includes(selectedClip.kind));
   const hasInspectorText = Boolean(selectedClip?.kind === 'text' || allClips.some((clip) => clip.kind === 'text' && Boolean(clip.textProps)));
   const hasInspectorAudio = Boolean(selectedClip && ['audio', 'video', 'visualizer'].includes(selectedClip.kind));
   const hasInspector3D = Boolean(selectedClip && (selectedClip.is3D || ['camera', 'light', 'particles'].includes(selectedClip.kind)));
@@ -558,7 +558,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
     if (!selectedClip) return;
     const nextTab: InspectorTab = selectedClip.kind === 'audio' || selectedClip.kind === 'visualizer'
       ? 'audio'
-      : selectedClip.kind === 'text' || selectedClip.kind === 'caption'
+      : selectedClip.kind === 'text'
         ? 'text'
         : selectedClip.kind === 'camera' || selectedClip.kind === 'light' || selectedClip.is3D || selectedClip.kind === 'particles'
           ? '3d'
@@ -618,7 +618,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
             <button type="button" onClick={() => onSeek(selectedClip.start)} title="Move playhead to selected clip In point">IN</button>
             <button type="button" onClick={() => onSeek(selectedClip.start + selectedClip.duration)} title="Move playhead to selected clip Out point">OUT</button>
           </div>
-          {!canEditSelectedClip && (
+          {!canEditSelection && (
             <span className="kinetix-inspector-context-lock" role="status">LOCKED · editing disabled</span>
           )}
         </div>
@@ -644,7 +644,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
   );
 
   const [expandedExpressionKeys, setExpandedExpressionKeys] = React.useState<string[]>([]);
-  const canEditEffectParams = isEffectEditable;
+  const canEditEffectParams = compatibleSelectedIds.length > 0;
   const getMatchingBatchEffects = (effectId: string): { clipId: string; effect: EffectItem }[] => {
     if (!selectedClip) return [];
     const sourceIndex = selectedClip.effects.findIndex((effect) => effect.id === effectId);
@@ -1145,6 +1145,7 @@ export const EffectControlsPanel: React.FC<EffectControlsPanelProps> = ({
                           className="p-0.5 rounded text-[#738096] hover:text-white disabled:opacity-25 disabled:cursor-not-allowed"><ChevronLeft className="w-3 h-3" /></button>
                         <button
                           type="button"
+                          disabled={!canEditSelection}
                           onClick={() =>
                             compatibleSelectedIds.forEach((id) => onToggleKeyframeAtPlayhead(id, row.prop))
                           }
