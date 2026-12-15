@@ -40,6 +40,7 @@ export class ProxyMediaManager {
     private readonly root: string,
     private readonly ffmpegPath: () => string,
     private readonly onProgress: (assetId: string, progress: number) => void,
+    private readonly getHardwareDecodeArgs?: () => Promise<string[]>,
   ) {
     this.indexPath = path.join(root, 'proxy-index.json');
   }
@@ -135,59 +136,79 @@ export class ProxyMediaManager {
 
     await mkdir(this.root, { recursive: true });
     const temporaryPath = path.join(this.root, `.${id}.${randomUUID()}.partial.mp4`);
-    const args = [
-      '-hide_banner', '-loglevel', 'error', '-nostats', '-y',
-      '-fflags', '+genpts',
-      '-i', sourcePath,
-      '-map', '0:v:0',
-      '-map', '0:a:0?',
-      '-vf', `scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=${fps}`,
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27',
-      '-profile:v', 'main', '-pix_fmt', 'yuv420p',
-      '-fps_mode', 'cfr', '-r', String(fps),
-      '-g', String(fps * 2), '-keyint_min', String(fps), '-sc_threshold', '0',
-      '-c:a', 'aac', '-b:a', '96k', '-ac', '2', '-ar', '48000',
-      '-af', 'aresample=async=1:first_pts=0',
-      '-threads', '2', '-filter_threads', '1',
-      '-map_metadata', '-1', '-map_chapters', '-1',
-      '-avoid_negative_ts', 'make_zero',
-      '-movflags', '+faststart', '-max_muxing_queue_size', '1024',
-      '-progress', 'pipe:1',
-      temporaryPath,
-    ];
-
     let child: ChildProcess | null = null;
-    let stderr = '';
-    let stdoutBuffer = '';
-    try {
-      child = spawn(ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-      if (!child.stdout || !child.stderr) throw new Error('Could not open FFmpeg proxy progress streams.');
-      this.jobs.set(assetId, child);
-      child.stderr.on('data', (chunk: Buffer | string) => {
-        stderr = (stderr + String(chunk)).slice(-16_000);
-      });
-      child.stdout.on('data', (chunk: Buffer | string) => {
-        stdoutBuffer += String(chunk);
-        let newline = stdoutBuffer.indexOf('\n');
-        while (newline >= 0) {
-          const line = stdoutBuffer.slice(0, newline).trim();
-          stdoutBuffer = stdoutBuffer.slice(newline + 1);
-          if (line.startsWith('out_time_ms=')) {
-            const microseconds = Number(line.slice('out_time_ms='.length));
-            if (Number.isFinite(microseconds) && microseconds >= 0) {
-              const percent = Math.min(99, Math.max(0, Math.floor((microseconds / 1_000_000 / duration) * 100)));
-              this.onProgress(assetId, percent);
-            }
-          }
-          newline = stdoutBuffer.indexOf('\n');
-        }
-        if (stdoutBuffer.length > 32_768) stdoutBuffer = stdoutBuffer.slice(-8_192);
-      });
+    const decodeArgs = await this.getHardwareDecodeArgs?.().catch(() => []) ?? [];
 
-      const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-        child!.once('error', reject);
-        child!.once('close', (code, signal) => resolve({ code, signal }));
+    const runTranscodeAttempt = async (hardwareArgs: string[]) => {
+      let attemptStderr = '';
+      let stdoutBuffer = '';
+      const args = [
+        '-hide_banner', '-loglevel', 'error', '-nostats', '-nostdin', '-y',
+        '-fflags', '+genpts',
+        ...hardwareArgs,
+        '-i', sourcePath,
+        '-map', '0:v:0',
+        '-map', '0:a:0?',
+        '-vf', `scale=${outputWidth}:${outputHeight}:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=${fps}`,
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27',
+        '-profile:v', 'main', '-pix_fmt', 'yuv420p',
+        '-fps_mode', 'cfr', '-r', String(fps),
+        '-g', String(fps * 2), '-keyint_min', String(fps), '-sc_threshold', '0',
+        '-c:a', 'aac', '-b:a', '96k', '-ac', '2', '-ar', '48000',
+        '-af', 'aresample=async=1:first_pts=0',
+        '-threads', '2', '-filter_threads', '1',
+        '-map_metadata', '-1', '-map_chapters', '-1',
+        '-avoid_negative_ts', 'make_zero',
+        '-movflags', '+faststart', '-max_muxing_queue_size', '1024',
+        '-progress', 'pipe:1',
+        temporaryPath,
+      ];
+      return new Promise<{ code: number | null; signal: NodeJS.Signals | null; stderr: string }>((resolve) => {
+        child = spawn(ffmpeg, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        const activeChild = child;
+        this.jobs.set(assetId, activeChild);
+        if (!activeChild.stdout || !activeChild.stderr) {
+          activeChild.kill();
+          resolve({ code: null, signal: null, stderr: 'Could not open FFmpeg proxy progress streams.' });
+          return;
+        }
+        activeChild.stderr.on('data', (chunk: Buffer | string) => {
+          attemptStderr = (attemptStderr + String(chunk)).slice(-16_000);
+        });
+        activeChild.stdout.on('data', (chunk: Buffer | string) => {
+          stdoutBuffer += String(chunk);
+          let newline = stdoutBuffer.indexOf('\n');
+          while (newline >= 0) {
+            const line = stdoutBuffer.slice(0, newline).trim();
+            stdoutBuffer = stdoutBuffer.slice(newline + 1);
+            if (line.startsWith('out_time_ms=')) {
+              const microseconds = Number(line.slice('out_time_ms='.length));
+              if (Number.isFinite(microseconds) && microseconds >= 0) {
+                const percent = Math.min(99, Math.max(0, Math.floor((microseconds / 1_000_000 / duration) * 100)));
+                this.onProgress(assetId, percent);
+              }
+            }
+            newline = stdoutBuffer.indexOf('\n');
+          }
+          if (stdoutBuffer.length > 32_768) stdoutBuffer = stdoutBuffer.slice(-8_192);
+        });
+        activeChild.once('error', (error) => {
+          attemptStderr = (attemptStderr + '\n' + error.message).slice(-16_000);
+        });
+        activeChild.once('close', (code, signal) => resolve({ code, signal, stderr: attemptStderr }));
       });
+    };
+
+    try {
+      let result = await runTranscodeAttempt(decodeArgs);
+      if (result.code !== 0 && decodeArgs.length > 0 && this.jobs.get(assetId) === child) {
+        // A backend may be compiled in but fail to initialise with the active driver.
+        // Retry the same proxy job in software instead of failing media import.
+        await unlink(temporaryPath).catch(() => undefined);
+        this.onProgress(assetId, 0);
+        result = await runTranscodeAttempt([]);
+      }
+      const stderr = result.stderr;
       if (result.code !== 0) {
         throw new Error(stderr.trim()
           ? `FFmpeg proxy generation failed: ${stderr.trim()}`
