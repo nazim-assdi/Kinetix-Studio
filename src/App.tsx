@@ -835,7 +835,8 @@ export default function App() {
 
 
   const mediaCache = useMemo(() => createMediaCache(), []);
-  useEffect(() => {
+  const nativeSourcePathsAssetsRef = useRef<typeof assets | null>(null);
+  if (nativeSourcePathsAssetsRef.current !== assets) {
     const sourcePaths = mediaCache.nativeSourcePaths;
     sourcePaths.clear();
     assets.forEach((asset) => {
@@ -844,8 +845,9 @@ export default function App() {
       if (asset.src) sourcePaths.set(asset.src, asset.sourcePath);
       if (asset.proxySrc) sourcePaths.set(asset.proxySrc, asset.sourcePath);
     });
-    return () => sourcePaths.clear();
-  }, [assets, mediaCache]);
+    mediaCache.nativeSourcePathsVersion += 1;
+    nativeSourcePathsAssetsRef.current = assets;
+  }
   const portableMediaCacheRef = useRef(new Map<string, string>());
   const autosaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const autosaveRevisionRef = useRef(0);

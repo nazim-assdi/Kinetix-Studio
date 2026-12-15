@@ -744,7 +744,7 @@ export const ProgramMonitor: React.FC<ProgramMonitorProps> = ({
     });
     nativeDecoderKeysRef.current = nextKeys;
     requests.forEach((request) => desktop.syncNativeVideoDecoder(request));
-  }, [clips, tracks, playheadTime, isPlaying, composition.fps, mediaCache]);
+  }, [clips, tracks, playheadTime, isPlaying, composition.fps, mediaCache, mediaCache.nativeSourcePathsVersion]);
 
   useEffect(() => () => {
     nativeDecoderKeysRef.current.forEach((key) => window.kinetixDesktop?.stopNativeVideoDecoder(key));

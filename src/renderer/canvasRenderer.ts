@@ -90,6 +90,7 @@ export type NativeVideoFrame = { pts: number; sequence: number; canvas: HTMLCanv
 export interface MediaCache {
   images: Map<string, HTMLImageElement>;
   nativeSourcePaths: Map<string, string>;
+  nativeSourcePathsVersion: number;
   nativeVideoFrames: Map<string, NativeVideoFrame[]>;
   videos: Map<string, HTMLVideoElement>;
   scratch: Map<string, HTMLCanvasElement>;
@@ -115,6 +116,7 @@ export function createMediaCache(): MediaCache {
   return {
     images: new Map(),
     nativeSourcePaths: new Map(),
+    nativeSourcePathsVersion: 0,
     nativeVideoFrames: new Map(),
     videos: new Map(),
     scratch: new Map(),

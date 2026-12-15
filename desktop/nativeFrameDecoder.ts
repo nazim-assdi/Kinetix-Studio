@@ -145,11 +145,11 @@ export class NativeFrameDecoderManager {
         existing.request.playing === request.playing &&
         existing.request.direction === request.direction &&
         existing.request.fps === request.fps &&
-        Math.abs(existing.request.playbackRate - request.playbackRate) < 0.15) {
+        Math.abs(existing.request.playbackRate - request.playbackRate) < 0.05) {
       if (!request.playing && existing.stillFrameComplete &&
           Math.abs(existing.request.sourceTime - request.sourceTime) <= 0.5 / request.fps) return true;
       if (request.playing) {
-        const driftLimit = Math.max(0.4, (request.playbackRate * 3) / request.fps);
+        const driftLimit = Math.max(0.035, (request.playbackRate * 1.25) / request.fps);
         if (Math.abs(request.sourceTime - existing.nextFrameTime) <= driftLimit) return true;
       }
     }
