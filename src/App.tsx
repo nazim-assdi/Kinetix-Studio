@@ -6022,6 +6022,7 @@ export default function App() {
               onPropagateRotoBrush={handlePropagateRotoBrush}
               onOpenGraphEditor={() => { setGraphEditorTarget(null); setGraphEditorOpen(true); }}
               onOpenFontBrowser={() => setLeftTab('fonts')}
+              onOpenEffectsLibrary={() => setLeftTab('effects')}
               onDeleteClip={handleDeleteClip}
               panelWidth={panelLayout[selectedClip?.kind === 'text' ? 'text' : selectedClip?.kind === 'shape' ? 'shape' : 'controls'].w}
               isEffectEditable={!selectedClip?.locked && !tracks.find((track) => track.id === selectedClip?.trackId)?.locked}
